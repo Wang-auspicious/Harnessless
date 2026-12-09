@@ -124,6 +124,74 @@ function buildCodexTurnInput(
   return input;
 }
 
+function unwrapCodexShellCommand(raw: string): string {
+  let cmd = raw.trim();
+  if (!cmd) return '';
+  // Unwrap Windows PowerShell / pwsh wrappers: "C:\...\powershell.exe" -Command "..."
+  const psMatch =
+    /^(?:"[^"]*?(?:powershell|pwsh)(?:\.exe)?"|(?:powershell|pwsh)(?:\.exe)?)\s+(?:(?:-\w+(?:\s+(?!-Command\b|-c\b)\S+)?\s+)*)?(?:-[Cc]ommand|-c)\s+([\s\S]+)$/i.exec(
+      cmd,
+    );
+  if (psMatch?.[1]) {
+    cmd = psMatch[1].trim();
+  } else {
+    // Unwrap cmd /c or POSIX /bin/sh -lc / bash -lc
+    const shMatch =
+      /^(?:"[^"]*?(?:cmd\.exe|bash|zsh|sh)"|cmd(?:\.exe)?|\/(?:usr\/)?bin\/(?:bash|zsh|sh)|bash|zsh|sh)\s+(?:\/[cC]|-[a-zA-Z]*c)\s+([\s\S]+)$/.exec(
+        cmd,
+      );
+    if (shMatch?.[1]) {
+      cmd = shMatch[1].trim();
+    }
+  }
+  if (
+    (cmd.startsWith('"') && cmd.endsWith('"')) ||
+    (cmd.startsWith("'") && cmd.endsWith("'"))
+  ) {
+    cmd = cmd.slice(1, -1).trim();
+  }
+  return cmd;
+}
+
+function summarizeUnwrappedShellCommand(cmd: string): string | undefined {
+  const trimmed = cmd.trim();
+  if (!trimmed) return undefined;
+  const firstLine =
+    trimmed
+      .split(/\r?\n/)
+      .find(l => l.trim())
+      ?.trim() ?? '';
+  if (!firstLine) return undefined;
+  // Detect Python inline heredoc / script blocks
+  if (
+    /\bpython3?\b/i.test(trimmed) &&
+    (trimmed.includes('\n') || /\s-c\s/.test(trimmed))
+  ) {
+    return '运行 Python 数据处理脚本';
+  }
+  // Detect PowerShell Get-Command / Test-Path tool checks
+  if (/^Get-Command\b/i.test(firstLine)) {
+    return '检查本机命令与工具环境';
+  }
+  if (/^Get-ChildItem\b/i.test(firstLine)) {
+    return '列出工作区目录文件';
+  }
+  if (/^Get-Content\b/i.test(firstLine)) {
+    const fileMatch = /-(?:LiteralPath|Path)\s+['"]?([^'"\s;]+)/i.exec(
+      firstLine,
+    );
+    if (fileMatch?.[1]) {
+      const leaf = fileMatch[1].replaceAll('\\', '/').split('/').at(-1);
+      return leaf ? `读取 ${leaf}` : undefined;
+    }
+  }
+  if (trimmed.includes('\n')) {
+    const compact = firstLine.replace(/\s+/g, ' ').slice(0, 64);
+    return compact.length < firstLine.length ? `${compact}…` : compact;
+  }
+  return undefined;
+}
+
 function readCodexToolMeta(item: Record<string, unknown>): {
   readonly toolName: string;
   readonly args: Record<string, unknown>;
@@ -132,15 +200,91 @@ function readCodexToolMeta(item: Record<string, unknown>): {
 } | null {
   const itemType = typeof item.type === 'string' ? item.type : '';
   if (itemType === 'commandExecution') {
-    const command = typeof item.command === 'string' ? item.command : '';
+    const rawCommand = typeof item.command === 'string' ? item.command : '';
+    const unwrapped = unwrapCodexShellCommand(rawCommand);
+    const command = unwrapped || rawCommand;
     const exitCode = typeof item.exitCode === 'number' ? item.exitCode : 0;
     const output =
       typeof item.aggregatedOutput === 'string' ? item.aggregatedOutput : '';
+    const ok = exitCode === 0 && item.status !== 'failed';
+
+    const actions = Array.isArray(item.commandActions)
+      ? item.commandActions.filter(
+          (a): a is Record<string, unknown> =>
+            Boolean(a) && typeof a === 'object',
+        )
+      : [];
+    if (actions.length === 1) {
+      const action = actions[0]!;
+      const actionType = typeof action.type === 'string' ? action.type : '';
+      if (actionType === 'read') {
+        const filePath =
+          (typeof action.path === 'string' && action.path.trim()) ||
+          (typeof action.name === 'string' && action.name.trim()) ||
+          '';
+        if (filePath) {
+          return {
+            toolName: 'Read',
+            args: {file_path: filePath, command},
+            output,
+            ok,
+          };
+        }
+      } else if (actionType === 'listFiles' || actionType === 'list_files') {
+        const dirPath =
+          typeof action.path === 'string' ? action.path.trim() : '';
+        return {
+          toolName: 'Glob',
+          args: {path: dirPath || '.', command},
+          output,
+          ok,
+        };
+      } else if (actionType === 'search') {
+        const query =
+          typeof action.query === 'string' ? action.query.trim() : '';
+        const dirPath =
+          typeof action.path === 'string' ? action.path.trim() : '';
+        if (query || dirPath) {
+          return {
+            toolName: 'Grep',
+            args: {
+              ...(query ? {pattern: query} : {}),
+              ...(dirPath ? {path: dirPath} : {}),
+              command,
+            },
+            output,
+            ok,
+          };
+        }
+      }
+    }
+
+    // Fallback: single PowerShell Get-Content command -> Read tool when commandActions absent
+    if (
+      /^Get-Content\b/i.test(command) &&
+      !command.includes(';') &&
+      !command.includes('\n')
+    ) {
+      const m = /-(?:LiteralPath|Path)\s+['"]?([^'"\s;]+)/i.exec(command);
+      if (m?.[1]) {
+        return {
+          toolName: 'Read',
+          args: {file_path: m[1], command},
+          output,
+          ok,
+        };
+      }
+    }
+
+    const derivedDescription = summarizeUnwrappedShellCommand(command);
     return {
       toolName: 'Bash',
-      args: {command},
+      args: {
+        command,
+        ...(derivedDescription ? {description: derivedDescription} : {}),
+      },
       output,
-      ok: exitCode === 0 && item.status !== 'failed',
+      ok,
     };
   }
   if (itemType === 'mcpToolCall') {

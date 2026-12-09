@@ -13,6 +13,7 @@ import {
   ClaudeToolActivityStack,
   IncomingMailReceiptCard,
   TurnInlineNoticeRow,
+  type MailTraceTarget,
   type StreamToolCallItem,
 } from '../v4/ClaudeStreamCards.tsx';
 import {ConversationTurn} from '../v4/ConversationTurn.tsx';
@@ -69,6 +70,8 @@ export interface SessionTurnViewProps {
     images: readonly LightboxImageItem[],
     index: number,
   ) => void;
+  readonly onOpenMailTarget?: (target: MailTraceTarget) => void;
+  readonly groupNameLookup?: Readonly<Record<string, string>>;
 }
 
 function formatClock(iso: string, language: StudioLang): string {
@@ -277,6 +280,8 @@ export function SessionTurnView({
   onMentionClick,
   onImageClick,
   onOpenLightbox,
+  onOpenMailTarget,
+  groupNameLookup,
 }: SessionTurnViewProps): ReactElement | null {
   const [expandedChild, setExpandedChild] = useState(false);
 
@@ -410,6 +415,8 @@ export function SessionTurnView({
             language={language}
             batchLabel={enrichedItems.find(item => item.batchLabel)?.batchLabel}
             onOpenLightbox={onOpenLightbox}
+            onOpenMailTarget={onOpenMailTarget}
+            groupNameLookup={groupNameLookup}
           />
         </div>
       );

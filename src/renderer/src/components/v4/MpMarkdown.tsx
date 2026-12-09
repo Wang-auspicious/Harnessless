@@ -123,7 +123,7 @@ export function MpMarkdown({
         files.openFile(targets.current[path]!);
         return;
       }
-      if (path && !files && onFileClick) {
+      if (path && onFileClick) {
         e.preventDefault();
         onFileClick(path);
         return;

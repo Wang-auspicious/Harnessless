@@ -181,6 +181,7 @@ function Preview({
   wordWrap = true,
   onCommands,
   onDraft,
+  onOpenFileLink,
 }: {
   tab: Tab;
   sessionId: string;
@@ -190,6 +191,7 @@ function Preview({
   wordWrap?: boolean;
   onCommands: (commands: PreviewCommands) => void;
   onDraft: (patch: Pick<Tab, 'draft' | 'saved'>) => void;
+  onOpenFileLink?: (filePath: string) => void;
 }) {
   const [result, setResult] = useState<WorkspacePreview>();
   const [error, setError] = useState('');
@@ -358,7 +360,7 @@ function Preview({
                 language={language}
               />
             ) : null}
-            <MpMarkdown text={body} />
+            <MpMarkdown text={body} onFileClick={onOpenFileLink} />
           </div>
         ) : save ? (
           <textarea
@@ -893,6 +895,20 @@ export function WorkspaceFileBrowser({
             language={language}
             dark={dark}
             onDraft={updateDraft}
+            onOpenFileLink={rawPath => {
+              const cleaned = rawPath
+                .trim()
+                .replace(/^file:\/\/\/?/i, '')
+                .replaceAll('\\', '/');
+              if (!cleaned) return;
+              if (cleaned.endsWith('/')) {
+                const dir = cleaned.replace(/\/+$/, '');
+                setState(old => ({...old, tree: true}));
+                setFilter(dir);
+                return;
+              }
+              openPath(cleaned);
+            }}
           />
         ) : (
           <section className="wf-empty">

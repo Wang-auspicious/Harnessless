@@ -11,6 +11,7 @@ import {
 import type {ConversationActivity} from '../../../../shared/v4-types.ts';
 import {useTranscriptView} from './transcript-view.ts';
 import {
+  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -19,6 +20,9 @@ import {
   useState,
   type ReactElement,
 } from 'react';
+import {AgentBrandIcon, resolveBrandFromModelOrCli} from './AgentAvatar.tsx';
+import {BotAvatar} from './bots/BotAvatar.tsx';
+import {resolveBotVisual} from './bots/resolveBotIdentity.ts';
 import type {TurnNoticeRecord} from '../../api/v4-types.ts';
 import {
   formatToolLabel,
@@ -233,10 +237,12 @@ export function ClaudeThinkingCard({
   thinkingText,
   isStreaming,
   language,
+  embedded = false,
 }: {
   readonly thinkingText: string;
   readonly isStreaming: boolean;
   readonly language: StudioLang;
+  readonly embedded?: boolean;
 }): ReactElement | null {
   const [manualOpen, setManualOpen] = useState<boolean | null>(null);
   const open = resolveThinkingCardExpanded(isStreaming, manualOpen);
@@ -267,7 +273,7 @@ export function ClaudeThinkingCard({
       : '';
   return (
     <div
-      className="mp-chat-disclosure mp-chat-think cds-think-card"
+      className={`mp-chat-disclosure mp-chat-think cds-think-card${embedded ? ' is-embedded' : ''}`}
       data-cds="TurnStatus"
       data-testid="chat-thinking-card"
       data-open={open ? 'true' : 'false'}
@@ -373,6 +379,11 @@ export interface ParsedMessageTrace {
     | 'mail';
   readonly headline: string;
   readonly recipient?: string;
+  readonly targetBotId?: string;
+  readonly targetGroupId?: string;
+  readonly targetThreadId?: string;
+  readonly cliId?: string;
+  readonly model?: string;
   readonly mode?: string;
   readonly modelLabel?: string;
   readonly durationLabel?: string;
@@ -382,6 +393,45 @@ export interface ParsedMessageTrace {
   readonly note?: string;
   readonly replies: readonly MessageTraceReply[];
   readonly mailItems: readonly MessageTraceMailItem[];
+}
+
+export interface MailTraceTarget {
+  readonly botId?: string;
+  readonly groupId?: string;
+  readonly threadId?: string;
+}
+
+function formatReadOnlyComposerModel(
+  cliId?: string,
+  model?: string,
+  modelLabel?: string,
+): {
+  readonly brand: ReturnType<typeof resolveBrandFromModelOrCli> | null;
+  readonly label: string;
+} | null {
+  const rawCli = (cliId ?? '').trim();
+  const rawModel = (model ?? '').trim();
+  const rawCombined = (modelLabel ?? '').trim();
+  let parsedCli = rawCli;
+  let parsedModel = rawModel;
+  if (!parsedModel && rawCombined) {
+    const parts = rawCombined.split(/\s*·\s*/);
+    if (parts.length >= 2) {
+      parsedCli = parsedCli || parts[0]!.trim();
+      parsedModel = parts.slice(1).join(' · ').trim();
+    } else {
+      parsedModel = rawCombined;
+    }
+  }
+  const shortModel = parsedModel.includes('/')
+    ? parsedModel.slice(parsedModel.lastIndexOf('/') + 1).trim()
+    : parsedModel;
+  if (!shortModel && !parsedCli) return null;
+  const brand =
+    parsedCli || parsedModel || rawCombined
+      ? resolveBrandFromModelOrCli(parsedModel || rawCombined, parsedCli)
+      : null;
+  return {brand, label: shortModel || parsedCli};
 }
 
 function readTraceString(
@@ -573,11 +623,29 @@ export function parseMessageToolTrace(
     }
   }
 
+  const targetBotId =
+    readTraceString(out, 'botId') ||
+    readTraceString(inp, 'botId', 'targetBotId', 'to') ||
+    undefined;
+  const targetGroupId =
+    readTraceString(out, 'groupId') ||
+    readTraceString(inp, 'groupId') ||
+    undefined;
+  const targetThreadId =
+    readTraceString(out, 'threadId') ||
+    readTraceString(inp, 'threadId') ||
+    undefined;
+
   return {
     kind,
     headline,
     recipient:
       botName || groupName || readTraceString(inp, 'threadId') || undefined,
+    targetBotId,
+    targetGroupId,
+    targetThreadId,
+    cliId: cli || undefined,
+    model: model || undefined,
     mode: mode || undefined,
     modelLabel,
     durationLabel,
@@ -696,6 +764,8 @@ export function ClaudeToolActivityStack({
   triggerTestId,
   batchLabel,
   onOpenLightbox,
+  onOpenMailTarget,
+  groupNameLookup,
 }: {
   readonly items: readonly StreamToolCallItem[];
   readonly language: StudioLang;
@@ -707,6 +777,8 @@ export function ClaudeToolActivityStack({
     images: readonly LightboxImageItem[],
     index: number,
   ) => void;
+  readonly onOpenMailTarget?: (target: MailTraceTarget) => void;
+  readonly groupNameLookup?: Readonly<Record<string, string>>;
 }): ReactElement | null {
   const cleanedItems = useMemo(() => {
     const filtered = items.filter(it => toolIdentifier(it.name) !== 'protocol');
@@ -888,44 +960,142 @@ export function ClaudeToolActivityStack({
     // 0. Inter-bot / group / mailbox message trace card (lossless sent + reply inspection)
     const mailTrace = parseMessageToolTrace(item, language);
     if (mailTrace) {
-      const fullCopy = [
-        mailTrace.sentBody ? `--- Sent ---\n${mailTrace.sentBody}` : '',
-        mailTrace.replyBody ? `--- Reply ---\n${mailTrace.replyBody}` : '',
-        ...mailTrace.replies.map(r => `--- ${r.botName} ---\n${r.reply}`),
-        ...mailTrace.mailItems.map(
-          m =>
-            `--- ${[m.from, m.subject].filter(Boolean).join(' · ')} ---\n${m.body}`,
-        ),
-      ]
-        .filter(Boolean)
-        .join('\n\n');
-      const metaChips = [
-        mailTrace.recipient
-          ? `${t(language, '对象', 'To')}: ${mailTrace.recipient}`
-          : '',
-        mailTrace.mode ? mailTrace.mode : '',
-        mailTrace.modelLabel ?? '',
-        mailTrace.durationLabel ?? '',
-      ].filter(Boolean);
+      const renderInlineCopyBtn = (copyKey: string, payload: string) => (
+        <button
+          type="button"
+          className={`code-mail-trace-copy-btn${copiedId === copyKey ? ' is-copied' : ''}`}
+          aria-label={t(language, '复制', 'Copy')}
+          title={
+            copiedId === copyKey
+              ? t(language, '已复制', 'Copied')
+              : t(language, '复制', 'Copy')
+          }
+          onClick={e => {
+            e.stopPropagation();
+            void handleCopy(copyKey, payload);
+          }}
+        >
+          <CdsIcon name={copiedId === copyKey ? 'Check' : 'Copy'} size="xs" />
+        </button>
+      );
+
+      const resolvedBot = resolveBotVisual(
+        mailTrace.targetBotId || mailTrace.recipient,
+      );
+      const resolvedGroupLabel =
+        mailTrace.targetGroupId && groupNameLookup?.[mailTrace.targetGroupId]
+          ? groupNameLookup[mailTrace.targetGroupId]!
+          : undefined;
+      const toDisplayName =
+        resolvedGroupLabel ||
+        (resolvedBot
+          ? language === 'en'
+            ? resolvedBot.nameEn
+            : resolvedBot.nameZh
+          : mailTrace.recipient || '');
+      const jumpTarget: MailTraceTarget | null = mailTrace.targetGroupId
+        ? {groupId: mailTrace.targetGroupId}
+        : mailTrace.targetBotId || resolvedBot?.botId
+          ? {botId: mailTrace.targetBotId || resolvedBot?.botId}
+          : mailTrace.targetThreadId
+            ? {threadId: mailTrace.targetThreadId}
+            : null;
+      const canJump = Boolean(jumpTarget && onOpenMailTarget);
+      const readonlyModel = formatReadOnlyComposerModel(
+        mailTrace.cliId,
+        mailTrace.model,
+        mailTrace.modelLabel,
+      );
+
       return (
         <div
           className="code-mail-trace-card"
           data-testid="message-trace-card-body"
           data-mail-kind={mailTrace.kind}
         >
-          {standalone && renderCardCopyButton(item.id, fullCopy || copyPayload)}
-          {(metaChips.length > 0 ||
-            (mailTrace.members && mailTrace.members.length > 0)) && (
+          {(toDisplayName || readonlyModel) && (
             <div className="code-mail-trace-meta">
-              {metaChips.map((chip, idx) => (
-                <span key={`${chip}-${idx}`} className="code-mail-trace-chip">
-                  {chip}
-                </span>
-              ))}
-              {mailTrace.members && mailTrace.members.length > 0 ? (
-                <span className="code-mail-trace-chip">
-                  {t(language, '成员', 'Members')}:{' '}
-                  {mailTrace.members.join(', ')}
+              <div className="code-mail-trace-to-wrap">
+                {toDisplayName ? (
+                  canJump ? (
+                    <button
+                      type="button"
+                      className="code-mail-trace-to-link"
+                      data-testid="mail-trace-jump-target"
+                      title={t(
+                        language,
+                        `进入 ${toDisplayName}`,
+                        `Open ${toDisplayName}`,
+                      )}
+                      onClick={e => {
+                        e.stopPropagation();
+                        if (jumpTarget) onOpenMailTarget?.(jumpTarget);
+                      }}
+                    >
+                      <span className="code-mail-trace-to-prefix">To:</span>
+                      {resolvedBot ? (
+                        <BotAvatar
+                          avatar={resolvedBot.avatar}
+                          avatarColor={resolvedBot.avatarColor}
+                          avatarOutfit={resolvedBot.avatarOutfit}
+                          name={toDisplayName}
+                          size={16}
+                          rounded="circle"
+                        />
+                      ) : mailTrace.targetGroupId ? (
+                        <CdsIcon name="AgentsSimple" size="xs" />
+                      ) : null}
+                      <span className="code-mail-trace-to-name">
+                        {toDisplayName}
+                      </span>
+                    </button>
+                  ) : (
+                    <span className="code-mail-trace-to-static">
+                      <span className="code-mail-trace-to-prefix">To:</span>
+                      {resolvedBot ? (
+                        <BotAvatar
+                          avatar={resolvedBot.avatar}
+                          avatarColor={resolvedBot.avatarColor}
+                          avatarOutfit={resolvedBot.avatarOutfit}
+                          name={toDisplayName}
+                          size={16}
+                          rounded="circle"
+                        />
+                      ) : mailTrace.targetGroupId ? (
+                        <CdsIcon name="AgentsSimple" size="xs" />
+                      ) : null}
+                      <span className="code-mail-trace-to-name">
+                        {toDisplayName}
+                      </span>
+                    </span>
+                  )
+                ) : null}
+                {mailTrace.members && mailTrace.members.length > 0 ? (
+                  <span className="code-mail-trace-members">
+                    ·{' '}
+                    {mailTrace.members
+                      .map(m => {
+                        const vis = resolveBotVisual(m);
+                        return vis
+                          ? language === 'en'
+                            ? vis.nameEn
+                            : vis.nameZh
+                          : m;
+                      })
+                      .join('、')}
+                  </span>
+                ) : null}
+              </div>
+
+              {readonlyModel ? (
+                <span
+                  className="code-mail-trace-model-readonly"
+                  aria-label={readonlyModel.label}
+                >
+                  {readonlyModel.brand ? (
+                    <AgentBrandIcon kernelId={readonlyModel.brand} size={13} />
+                  ) : null}
+                  <span>{readonlyModel.label}</span>
                 </span>
               ) : null}
             </div>
@@ -935,11 +1105,11 @@ export function ClaudeToolActivityStack({
             <section className="code-mail-trace-section">
               <div className="code-mail-trace-sec-head">
                 <span>{t(language, '发送内容', 'Sent message')}</span>
-                <span className="code-mail-trace-len">
-                  {mailTrace.sentBody.length} {t(language, '字', 'chars')}
-                </span>
+                {renderInlineCopyBtn(`${item.id}:sent`, mailTrace.sentBody)}
               </div>
-              <div className="code-mail-trace-body">{mailTrace.sentBody}</div>
+              <div className="code-mail-trace-body">
+                <MpMarkdown text={mailTrace.sentBody} />
+              </div>
             </section>
           ) : null}
 
@@ -947,11 +1117,11 @@ export function ClaudeToolActivityStack({
             <section className="code-mail-trace-section">
               <div className="code-mail-trace-sec-head">
                 <span>{t(language, '返回回执', 'Reply')}</span>
-                <span className="code-mail-trace-len">
-                  {mailTrace.replyBody.length} {t(language, '字', 'chars')}
-                </span>
+                {renderInlineCopyBtn(`${item.id}:reply`, mailTrace.replyBody)}
               </div>
-              <div className="code-mail-trace-body">{mailTrace.replyBody}</div>
+              <div className="code-mail-trace-body">
+                <MpMarkdown text={mailTrace.replyBody} />
+              </div>
             </section>
           ) : null}
 
@@ -974,27 +1144,38 @@ export function ClaudeToolActivityStack({
                   >
                     <div className="code-mail-trace-reply-head">
                       <strong>{r.botName}</strong>
-                      <span>
-                        {[
-                          typeof r.toolCallsCount === 'number'
-                            ? t(
-                                language,
-                                `${r.toolCallsCount} 次工具`,
-                                `${r.toolCallsCount} tools`,
-                              )
-                            : '',
-                          typeof r.durationMs === 'number' && r.durationMs > 0
-                            ? `${(r.durationMs / 1000).toFixed(1)}s`
-                            : '',
-                          r.status || '',
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </span>
+                      <div className="code-mail-trace-reply-actions">
+                        <span>
+                          {[
+                            typeof r.toolCallsCount === 'number'
+                              ? t(
+                                  language,
+                                  `${r.toolCallsCount} 次工具`,
+                                  `${r.toolCallsCount} tools`,
+                                )
+                              : '',
+                            typeof r.durationMs === 'number' && r.durationMs > 0
+                              ? `${(r.durationMs / 1000).toFixed(1)}s`
+                              : '',
+                            r.status || '',
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </span>
+                        {r.reply
+                          ? renderInlineCopyBtn(
+                              `${item.id}:reply:${idx}`,
+                              r.reply,
+                            )
+                          : null}
+                      </div>
                     </div>
                     <div className="code-mail-trace-body">
-                      {r.reply ||
-                        t(language, '（无正文输出）', '(empty reply)')}
+                      {r.reply ? (
+                        <MpMarkdown text={r.reply} />
+                      ) : (
+                        t(language, '（无正文输出）', '(empty reply)')
+                      )}
                     </div>
                   </div>
                 ))}
@@ -1021,11 +1202,21 @@ export function ClaudeToolActivityStack({
                   >
                     <div className="code-mail-trace-reply-head">
                       <strong>{m.subject || m.from || m.type || 'Mail'}</strong>
-                      <span>
-                        {[m.from, m.type].filter(Boolean).join(' · ')}
-                      </span>
+                      <div className="code-mail-trace-reply-actions">
+                        <span>
+                          {[m.from, m.type].filter(Boolean).join(' · ')}
+                        </span>
+                        {m.body
+                          ? renderInlineCopyBtn(
+                              `${item.id}:mail:${idx}`,
+                              m.body,
+                            )
+                          : null}
+                      </div>
                     </div>
-                    <div className="code-mail-trace-body">{m.body}</div>
+                    <div className="code-mail-trace-body">
+                      <MpMarkdown text={m.body} />
+                    </div>
                   </div>
                 ))}
               </div>
@@ -1775,9 +1966,6 @@ export function ClaudeToolActivityStack({
             text={mailHeader.headline}
             active={item.state === 'busy'}
           />
-          {mailHeader.mode ? (
-            <span className="code-mail-trace-mode">{mailHeader.mode}</span>
-          ) : null}
         </span>
       );
     }
@@ -1895,11 +2083,12 @@ export function ClaudeToolActivityStack({
         ) : (
           <ClaudeToolGroupFrame>
             {thinkingText && (
-              <div className="code-tool-cell">
+              <div className="code-tool-cell is-thinking-cell">
                 <ClaudeThinkingCard
                   thinkingText={thinkingText}
                   isStreaming={hasActive}
                   language={language}
+                  embedded
                 />
               </div>
             )}
@@ -1918,62 +2107,45 @@ export function ClaudeToolActivityStack({
                   )
                 : 0;
               return (
-                <div
-                  key={item.id}
-                  className="code-tool-cell"
-                  data-state={item.state}
-                >
-                  {item.precedingThinking &&
-                  item.precedingThinking.length > 0 ? (
-                    <div
-                      className="claude-tool-preceding-thinking"
-                      data-testid="tool-preceding-thinking"
-                    >
-                      {item.precedingThinking.map((thought, tIdx) => (
-                        <p key={tIdx} className="claude-tool-thinking-line">
-                          {thought}
-                        </p>
-                      ))}
-                    </div>
-                  ) : null}
-                  {item.onSelect || expandable ? (
-                    <button
-                      type="button"
-                      className="code-tool-row"
-                      aria-expanded={item.onSelect ? undefined : open}
-                      onClick={() =>
-                        item.onSelect ? item.onSelect() : toggleItem(item.id)
-                      }
-                    >
-                      <span className="code-tool-row-main">
-                        {label(item)}
-                        {caret(open)}
-                      </span>
-                      {!open && readImgUrl ? (
-                        <span
-                          className="cds-read-row-thumb"
-                          data-testid="read-row-mini-thumb"
-                          role="button"
-                          tabIndex={0}
-                          aria-label={readImgName}
-                          onClick={event => {
-                            event.stopPropagation();
-                            onOpenLightbox?.(
-                              batchReadImages.length > 0
-                                ? batchReadImages
-                                : [
-                                    {
-                                      src: readImgUrl,
-                                      alt: readImgName,
-                                      fileName: readImgName,
-                                    },
-                                  ],
-                              readImgIdx,
-                            );
-                          }}
-                          onKeyDown={event => {
-                            if (event.key === 'Enter' || event.key === ' ') {
-                              event.preventDefault();
+                <Fragment key={item.id}>
+                  {item.precedingThinking && item.precedingThinking.length > 0
+                    ? item.precedingThinking.map((thought, tIdx) => (
+                        <div
+                          key={`${item.id}-think-${tIdx}`}
+                          className="code-tool-cell is-thinking-cell"
+                          data-testid="tool-preceding-thinking"
+                        >
+                          <ClaudeThinkingCard
+                            thinkingText={thought}
+                            isStreaming={false}
+                            language={language}
+                            embedded
+                          />
+                        </div>
+                      ))
+                    : null}
+                  <div className="code-tool-cell" data-state={item.state}>
+                    {item.onSelect || expandable ? (
+                      <button
+                        type="button"
+                        className="code-tool-row"
+                        aria-expanded={item.onSelect ? undefined : open}
+                        onClick={() =>
+                          item.onSelect ? item.onSelect() : toggleItem(item.id)
+                        }
+                      >
+                        <span className="code-tool-row-main">
+                          {label(item)}
+                          {caret(open)}
+                        </span>
+                        {!open && readImgUrl ? (
+                          <span
+                            className="cds-read-row-thumb"
+                            data-testid="read-row-mini-thumb"
+                            role="button"
+                            tabIndex={0}
+                            aria-label={readImgName}
+                            onClick={event => {
                               event.stopPropagation();
                               onOpenLightbox?.(
                                 batchReadImages.length > 0
@@ -1987,25 +2159,43 @@ export function ClaudeToolActivityStack({
                                     ],
                                 readImgIdx,
                               );
-                            }
-                          }}
-                        >
-                          <img
-                            src={resolveApiMediaUrl(readImgUrl)}
-                            alt={readImgName}
-                          />
-                        </span>
-                      ) : null}
-                    </button>
-                  ) : (
-                    <div className="code-tool-static">{label(item)}</div>
-                  )}
-                  {open && expandable && (
-                    <div className="code-tool-cell-detail">
-                      {renderToolDetail(item, false)}
-                    </div>
-                  )}
-                </div>
+                            }}
+                            onKeyDown={event => {
+                              if (event.key === 'Enter' || event.key === ' ') {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                onOpenLightbox?.(
+                                  batchReadImages.length > 0
+                                    ? batchReadImages
+                                    : [
+                                        {
+                                          src: readImgUrl,
+                                          alt: readImgName,
+                                          fileName: readImgName,
+                                        },
+                                      ],
+                                  readImgIdx,
+                                );
+                              }
+                            }}
+                          >
+                            <img
+                              src={resolveApiMediaUrl(readImgUrl)}
+                              alt={readImgName}
+                            />
+                          </span>
+                        ) : null}
+                      </button>
+                    ) : (
+                      <div className="code-tool-static">{label(item)}</div>
+                    )}
+                    {open && expandable && (
+                      <div className="code-tool-cell-detail">
+                        {renderToolDetail(item, false)}
+                      </div>
+                    )}
+                  </div>
+                </Fragment>
               );
             })}
           </ClaudeToolGroupFrame>

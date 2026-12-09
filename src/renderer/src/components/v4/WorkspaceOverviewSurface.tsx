@@ -4,8 +4,8 @@ import {
   FolderOpen,
   GitBranch,
   GitPullRequest,
+  Globe,
   Search,
-  Settings,
   ShieldCheck,
   Workflow,
   FileText,
@@ -100,7 +100,6 @@ export function WorkspaceOverviewSurface({
   liveThreads,
   onOpenTab,
   onSelectLiveThread,
-  onOpenSettings,
   onClosePopover,
 }: WorkspaceOverviewSurfaceProps): ReactElement {
   const [query, setQuery] = useState('');
@@ -214,28 +213,18 @@ export function WorkspaceOverviewSurface({
           onClosePopover?.();
         },
       },
-    ];
-    if (mode === 'drawer' && onOpenSettings) {
-      rows.push({
-        id: 'settings',
-        label: t(language, '工作区设置', 'Settings'),
-        icon: <Settings size={15} aria-hidden="true" />,
+      {
+        id: 'browser',
+        label: t(language, '浏览器', 'Browser'),
+        icon: <Globe size={15} aria-hidden="true" />,
         onClick: () => {
-          onOpenSettings();
+          onOpenTab('browser');
           onClosePopover?.();
         },
-      });
-    }
+      },
+    ];
     return rows.filter(r => !needle || r.label.toLowerCase().includes(needle));
-  }, [
-    diffStats,
-    language,
-    mode,
-    needle,
-    onClosePopover,
-    onOpenSettings,
-    onOpenTab,
-  ]);
+  }, [diffStats, language, mode, needle, onClosePopover, onOpenTab]);
 
   const visiblePrs = showAllPrs ? prThreads : prThreads.slice(0, 4);
   const visibleThreads = activeThreads.slice(0, mode === 'popover' ? 6 : 12);

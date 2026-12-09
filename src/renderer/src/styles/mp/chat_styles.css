@@ -525,6 +525,38 @@
   padding-left: 22px;
 }
 
+.mp-chat-markdown ul.contains-task-list {
+  list-style: none;
+  padding-left: 0;
+  gap: 10px;
+}
+
+.mp-chat-markdown li.mp-md-task-item {
+  list-style: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+}
+
+.mp-chat-markdown input.mp-md-task-checkbox {
+  appearance: auto;
+  width: 15px;
+  height: 15px;
+  min-width: 15px;
+  min-height: 15px;
+  padding: 0;
+  margin: 4px 0 0;
+  flex: none;
+  accent-color: var(--ws-accent, #2563eb);
+  border-radius: 3px;
+  cursor: default;
+}
+
+.mp-chat-markdown .mp-md-task-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .mp-chat-markdown li + li {
   margin-top: 0;
 }

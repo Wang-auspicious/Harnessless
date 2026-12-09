@@ -471,6 +471,18 @@ body[data-ds-dark-theme] .claude-approval-btn.is-retry-white:hover:not(:disabled
   overflow: hidden;
 }
 
+.cds-think-card.mp-chat-think.is-embedded {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.cds-think-card.mp-chat-think.is-embedded > .mp-chat-row {
+  min-height: 34px;
+  padding: 6px 12px;
+}
+
 .cds-think-card.mp-chat-think > .mp-chat-row {
   display: flex;
   align-items: center;

@@ -246,6 +246,8 @@ export const ChatMarkdown = (() => {
   function looksLikeFilePathCode(raw: string): boolean {
     const value = raw
       .trim()
+      .replace(/^<(.*)>$/, '$1')
+      .trim()
       .replace(/(?:#L[1-9]\d*(?:-L?[1-9]\d*)?|:[1-9]\d*(?::\d+|-\d+)?)$/i, '');
     if (
       !value ||
@@ -256,6 +258,21 @@ export const ChatMarkdown = (() => {
       return false;
     const basename = value.split(/[/\\]/).at(-1) ?? '';
     return fileSuffix.test(basename) || namedFile.test(basename);
+  }
+
+  function looksLikeWorkspaceDirLink(raw: string): boolean {
+    const value = raw
+      .trim()
+      .replace(/^<(.*)>$/, '$1')
+      .trim();
+    if (
+      !value ||
+      value.length > 1024 ||
+      /[\r\n=<>"'`*?|]/.test(value) ||
+      /^(?:[a-z][\w+.-]*:\/\/|\/\/)/i.test(value)
+    )
+      return false;
+    return value.endsWith('/') && value.length > 1 && !/^\s|\s$/.test(value);
   }
 
   // ASCII paths can directly follow Chinese prose. Quoted and Markdown paths also
@@ -413,10 +430,13 @@ export const ChatMarkdown = (() => {
       add(match, src ? [h('img', attrs)] : [match[0]]);
     }
 
-    match = /\[([^\]]+)\]\(([^\s)]+)(?:\s+"([^"]*)")?\)/.exec(text);
+    match =
+      /\[([^\]]+)\]\((?:<([^>\n]+)>|((?:[^()\s]|\([^()\s]*\))+))(?:\s+"([^"]*)")?\)/.exec(
+        text,
+      );
     if (match) {
-      const target = (match[2] ?? '').trim();
-      const linkTitle = ((match[3] ?? '') || '').trim().toLowerCase();
+      const target = ((match[2] ?? '') || (match[3] ?? '')).trim();
+      const linkTitle = ((match[4] ?? '') || '').trim().toLowerCase();
       if (/^artifact:([^\s#?]+)/i.test(target)) {
         const artifactId = (
           target.replace(/^artifact:(?:\/\/)?/i, '').split(/[?#]/)[0] ?? ''
@@ -436,12 +456,15 @@ export const ChatMarkdown = (() => {
         ]);
       } else if (
         /^file:\/\//i.test(target) ||
-        looksLikeFilePathCode(target.replace(/#L(\d+)(?:-L?(\d+))?$/i, ':$1'))
+        looksLikeFilePathCode(
+          target.replace(/#L(\d+)(?:-L?(\d+))?$/i, ':$1'),
+        ) ||
+        looksLikeWorkspaceDirLink(target)
       ) {
         add(match, [
           h(
             'span',
-            {'data-mp-file-ref': target},
+            {'data-mp-file-ref': target, title: target},
             ...inlineNodes(match[1] ?? ''),
           ),
         ]);
@@ -466,7 +489,7 @@ export const ChatMarkdown = (() => {
                   ...inlineNodes(match[1] ?? ''),
                 ),
               ]
-            : [match[1] ?? '', ` (${match[2] ?? ''})`],
+            : [match[1] ?? '', ` (${target})`],
         );
       }
     }
@@ -1445,6 +1468,7 @@ export const ChatMarkdown = (() => {
       if (listMatch) {
         const ordered = /^\d/.test(listMatch[1] ?? '');
         const list = h(ordered ? 'ol' : 'ul');
+        let hasTaskItems = false;
         while (index < lines.length) {
           const item = /^\s{0,3}([-+*]|\d+[.)])\s+(.+)$/.exec(
             lines[index] ?? '',
@@ -1456,8 +1480,11 @@ export const ChatMarkdown = (() => {
           const li = h('li');
           const task = /^\[([ xX])\]\s+(.+)$/.exec(content);
           if (task) {
+            hasTaskItems = true;
+            li.setAttribute('class', 'mp-md-task-item');
             const attrs: Record<string, string> = {
               type: 'checkbox',
+              class: 'mp-md-task-checkbox',
               disabled: 'true',
             };
             if ((task[1] ?? '').toLowerCase() === 'x') {
@@ -1465,12 +1492,21 @@ export const ChatMarkdown = (() => {
             }
             append(li, h('input', attrs));
             content = task[2] ?? '';
-          }
-          for (const child of inlineNodes(content)) {
-            append(li, child);
+            const bodySpan = h('span', {class: 'mp-md-task-body'});
+            for (const child of inlineNodes(content)) {
+              append(bodySpan, child);
+            }
+            append(li, bodySpan);
+          } else {
+            for (const child of inlineNodes(content)) {
+              append(li, child);
+            }
           }
           append(list, li);
           index += 1;
+        }
+        if (hasTaskItems && !ordered) {
+          list.setAttribute('class', 'contains-task-list');
         }
         blocks.push(list);
         continue;

@@ -1,5 +1,6 @@
 import {BOT_INBOX_SESSION_ID} from '../../../../shared/bot-chat.ts';
 import {WorkspaceFileBrowser} from './WorkspaceFileBrowser.tsx';
+import {WorkspaceBrowserPane} from './WorkspaceBrowserPane.tsx';
 import {
   openWorkspaceFile,
   type WorkspaceFileRequest,
@@ -273,21 +274,23 @@ export function RightWorkspacePane({
   const contextualTitle =
     activeTab === 'overview'
       ? t(language, '工作区概览', 'Overview')
-      : activeTab === 'delivery'
-        ? t(language, '工程交付现场', 'Delivery history')
-        : activeTab === 'thread'
-          ? t(language, '线程讨论', 'Thread')
-          : activeTab === 'profile'
-            ? t(language, '成员资料', 'Member Profile')
-            : activeTab === 'preview'
-              ? t(language, '媒体预览', 'Preview')
-              : activeTab === 'tasks'
-                ? t(language, '任务拆解', 'Tasks')
-                : activeTab === 'dag'
-                  ? t(language, '执行流程', 'Execution Flow')
-                  : activeTab === 'verify'
-                    ? t(language, '验证与交付', 'Verify & Deliver')
-                    : t(language, '运行详情', 'Inspector');
+      : activeTab === 'browser'
+        ? t(language, '浏览器', 'Browser')
+        : activeTab === 'delivery'
+          ? t(language, '工程交付现场', 'Delivery history')
+          : activeTab === 'thread'
+            ? t(language, '线程讨论', 'Thread')
+            : activeTab === 'profile'
+              ? t(language, '成员资料', 'Member Profile')
+              : activeTab === 'preview'
+                ? t(language, '媒体预览', 'Preview')
+                : activeTab === 'tasks'
+                  ? t(language, '任务拆解', 'Tasks')
+                  : activeTab === 'dag'
+                    ? t(language, '执行流程', 'Execution Flow')
+                    : activeTab === 'verify'
+                      ? t(language, '验证与交付', 'Verify & Deliver')
+                      : t(language, '运行详情', 'Inspector');
 
   const activeMember =
     activeTab === 'profile'
@@ -509,6 +512,9 @@ export function RightWorkspacePane({
                 onSelectLiveThread={onSelectLiveThread}
                 onOpenSettings={onOpenSettings}
               />
+            )}
+            {activeTab === 'browser' && (
+              <WorkspaceBrowserPane language={language} />
             )}
             {activeTab === 'delivery' && <DeliveryHistoryPane theme={theme} />}
             {activeTab === 'doc' && (
