@@ -1,4 +1,8 @@
 import {BOT_INBOX_SESSION_ID} from '../../../../shared/bot-chat.ts';
+import {
+  isForkSessionId,
+  isProjectSessionId,
+} from '../../../../shared/session-id-prefixes.ts';
 import {useEffect, useRef, useState, type ReactElement} from 'react';
 import type {
   BotSidebarSummaryPayload,
@@ -123,6 +127,7 @@ import {
   localizeSessionTitle,
   localizeThreadTitle,
   t,
+  workspaceConversationTitle,
   type StudioLang,
 } from './studioLocale.ts';
 import {sessionStatusDot} from './v4-labels.ts';
@@ -264,7 +269,6 @@ function resolveSessionDotTone(
     return 'attention';
   }
   if (node.activeWorkerCount > 0) return 'running';
-  if (stageDot === 'active') return 'running';
   if (stageDot === 'awaiting') return 'attention';
   return 'idle';
 }
@@ -1183,8 +1187,18 @@ export function StudioSidebar({
                       const hiddenWorkerCount = workerPage.hiddenCount;
                       const totalChildCount =
                         node.totalWorkerCount + node.forkChildren.length;
+                      const isPrimaryMaster =
+                        !isForkSessionId(s.id) &&
+                        !isProjectSessionId(s.id) &&
+                        !node.isOrchestrationInbox;
                       const cleanTitle = cleanSidebarDisplayTitle(
-                        localizeSessionTitle(node.baseTitle, language),
+                        isPrimaryMaster
+                          ? workspaceConversationTitle(
+                              s,
+                              language,
+                              node.baseTitle,
+                            )
+                          : localizeSessionTitle(node.baseTitle, language),
                       );
                       const sessionMetaParts: string[] = [];
                       if (showWorkspaceBadge && projectName) {
@@ -1249,6 +1263,13 @@ export function StudioSidebar({
                                   <span className="csb-card-title">
                                     {cleanTitle}
                                   </span>
+                                  {isPrimaryMaster &&
+                                  cleanTitle !==
+                                    t(language, '主聊天', 'Master chat') ? (
+                                    <span className="csb-master-pill">
+                                      {t(language, '主聊', 'Master')}
+                                    </span>
+                                  ) : null}
                                   {node.relativeTimeLabel ? (
                                     <time className="csb-card-tail">
                                       {node.relativeTimeLabel}
@@ -1704,6 +1725,13 @@ export function StudioSidebar({
                               className="csb-project-body"
                               data-testid={`sidebar-project-body-${project.folderName}`}
                             >
+                              {project.sessions.map(sessionNode =>
+                                renderSessionNode(
+                                  sessionNode,
+                                  0,
+                                  project.folderName,
+                                ),
+                              )}
                               {project.directWorkers.map(worker =>
                                 renderWorkerNode(
                                   worker,
@@ -1711,13 +1739,6 @@ export function StudioSidebar({
                                   1,
                                   undefined,
                                   false,
-                                ),
-                              )}
-                              {project.sessions.map(sessionNode =>
-                                renderSessionNode(
-                                  sessionNode,
-                                  0,
-                                  project.folderName,
                                 ),
                               )}
                             </div>

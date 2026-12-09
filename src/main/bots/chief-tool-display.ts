@@ -16,11 +16,26 @@ export function chiefToolTarget(args: Record<string, unknown>) {
 }
 
 const PRIMITIVE_OUTPUT_KEYS = [
+  'ok',
+  'mode',
   'title',
   'name',
   'repoId',
   'threadId',
+  'threadKind',
   'id',
+  'botId',
+  'botName',
+  'homeGroupId',
+  'groupId',
+  'messageId',
+  'cliId',
+  'model',
+  'modelLabel',
+  'cwd',
+  'awake',
+  'durationMs',
+  'toolCallsCount',
   'branch',
   'status',
   'verdict',
@@ -38,6 +53,7 @@ const PRIMITIVE_OUTPUT_KEYS = [
   'verifyCommand',
   'passed',
   'exitCode',
+  'reply',
   'lastSummary',
   'summary',
   'note',
@@ -115,13 +131,16 @@ export function chiefToolOutput(result: unknown): string | undefined {
   for (const key of PRIMITIVE_OUTPUT_KEYS) {
     const value = record[key];
     if (typeof value === 'string' && value.trim()) {
-      selected[key] = value.slice(0, 800);
+      const limit = key === 'reply' || key === 'lastSummary' ? 4000 : 800;
+      selected[key] = value.slice(0, limit);
     } else if (typeof value === 'boolean' || typeof value === 'number') {
       selected[key] = value;
     }
   }
 
   for (const listKey of [
+    'wokenBotIds',
+    'memberBotIds',
     'changedFiles',
     'untrackedFiles',
     'outOfScopeFiles',
@@ -130,6 +149,59 @@ export function chiefToolOutput(result: unknown): string | undefined {
   ] as const) {
     const list = compactStringList(record[listKey], 16);
     if (list) selected[listKey] = list;
+  }
+
+  if (Array.isArray(record.replies) && record.replies.length > 0) {
+    const replies = record.replies.slice(0, 12).flatMap(item => {
+      if (!item || typeof item !== 'object') return [];
+      const r = item as Record<string, unknown>;
+      return [
+        {
+          ...(typeof r.botId === 'string' ? {botId: r.botId} : {}),
+          ...(typeof r.botName === 'string' ? {botName: r.botName} : {}),
+          ...(typeof r.status === 'string' ? {status: r.status} : {}),
+          ...(typeof r.reply === 'string' && r.reply.trim()
+            ? {reply: r.reply.trim().slice(0, 3000)}
+            : {}),
+          ...(typeof r.toolCallsCount === 'number'
+            ? {toolCallsCount: r.toolCallsCount}
+            : {}),
+          ...(typeof r.durationMs === 'number'
+            ? {durationMs: r.durationMs}
+            : {}),
+        },
+      ];
+    });
+    if (replies.length > 0) selected.replies = replies;
+  }
+
+  if (Array.isArray(record.messages) && record.messages.length > 0) {
+    const messages = record.messages.slice(0, 12).flatMap(item => {
+      if (!item || typeof item !== 'object') return [];
+      const m = item as Record<string, unknown>;
+      return [
+        {
+          ...(typeof m.id === 'string' ? {id: m.id} : {}),
+          ...(typeof m.from === 'string'
+            ? {from: m.from}
+            : typeof m.fromHandle === 'string'
+              ? {from: m.fromHandle}
+              : {}),
+          ...(typeof m.to === 'string' ? {to: m.to} : {}),
+          ...(typeof m.type === 'string' ? {type: m.type} : {}),
+          ...(typeof m.subject === 'string'
+            ? {subject: m.subject.slice(0, 200)}
+            : {}),
+          ...(typeof m.body === 'string'
+            ? {body: m.body.slice(0, 2000)}
+            : typeof m.content === 'string'
+              ? {body: m.content.slice(0, 2000)}
+              : {}),
+          ...(typeof m.createdAt === 'string' ? {createdAt: m.createdAt} : {}),
+        },
+      ];
+    });
+    if (messages.length > 0) selected.messages = messages;
   }
 
   if (Array.isArray(record.entries)) {

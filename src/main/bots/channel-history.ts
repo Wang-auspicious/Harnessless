@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {formatForkSessionId} from '../../shared/session-id-prefixes.ts';
 import {isBotInboxConversation} from '../../shared/bot-chat.ts';
 import {ForgeError} from '../../shared/errors.ts';
 import type {
@@ -254,7 +255,7 @@ export function forkConversation(
       forkTitle = `${baseTitle} (fork ${idx})`;
     }
     const fork = store.v4.createSession({
-      id: `${isBotInboxConversation(sessionId) ? 'inbox-fork' : 'v4fork'}-${randomUUID()}`,
+      id: formatForkSessionId(randomUUID(), isBotInboxConversation(sessionId)),
       title: forkTitle,
       mode: source.mode,
       executionMode: source.executionMode,

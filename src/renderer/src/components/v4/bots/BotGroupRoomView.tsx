@@ -17,6 +17,10 @@ import {
   botRoomSessionId,
   isBotHomeRoom,
 } from '../../../../../shared/bot-group.ts';
+import type {
+  UnifiedThreadProjection,
+  WorkspaceTabId,
+} from '../../../api/v4-types.ts';
 import {v4Api} from '../../../api/v4-client.ts';
 import type {DiscoveredLocalCli} from '../../../../../main/providers/local-cli-discovery.ts';
 import {
@@ -46,6 +50,8 @@ import {
   ConversationTranscript,
 } from '../ConversationTurn.tsx';
 import {MessageActions, type ActionMessage} from '../MessageActions.tsx';
+import {InteractiveBreadcrumbBar} from '../InteractiveBreadcrumbBar.tsx';
+import type {BreadcrumbSegment} from '../conversation-breadcrumb-model.ts';
 import {t, type StudioLang} from '../studioLocale.ts';
 import {BotAvatar} from './BotAvatar.tsx';
 import {
@@ -66,6 +72,17 @@ export interface BotGroupRoomViewProps {
   readonly groupId: string;
   readonly bots: readonly BotSidebarBotSummary[];
   readonly language: StudioLang;
+  readonly liveThreads?: readonly UnifiedThreadProjection[];
+  readonly onOpenLiveThread?: (thread: UnifiedThreadProjection) => void;
+  readonly onOpenTab?: (
+    tab: WorkspaceTabId,
+    extra?: {readonly blockId?: string; readonly threadId?: string},
+  ) => void;
+  readonly breadcrumbSegments?: readonly BreadcrumbSegment[];
+  readonly inspectorOpen?: boolean;
+  readonly activeTab?: WorkspaceTabId;
+  readonly onToggleFlow?: () => void;
+  readonly onToggleDocs?: () => void;
   readonly onGroupChanged?: () => void;
   readonly onGroupDeleted?: (groupId: string) => void;
 }
@@ -87,6 +104,14 @@ export function BotGroupRoomView({
   theme,
   bots,
   language,
+  liveThreads = [],
+  onOpenLiveThread,
+  onOpenTab,
+  breadcrumbSegments,
+  inspectorOpen = false,
+  activeTab = 'thread',
+  onToggleFlow,
+  onToggleDocs,
   onGroupChanged,
   onGroupDeleted,
 }: BotGroupRoomViewProps): ReactElement {
@@ -459,87 +484,106 @@ export function BotGroupRoomView({
 
   return (
     <div className="bgr-page" data-testid="bot-group-room-view">
-      <header className="bgr-header">
-        <div className="bgr-header-left">
-          <h1 className="bgr-title">
-            {homeBotId
+      <header className="mpw-header bgr-header-bar">
+        <InteractiveBreadcrumbBar
+          segments={breadcrumbSegments}
+          currentTitle={
+            homeBotId
               ? `${homeName || group?.name || ''} · ${t(language, '主聊天', 'Home chat')}`
-              : group?.name || t(language, 'Bot 群聊', 'Bot Group')}
-          </h1>
-          {!homeBotId && (
-            <div className="bgr-member-strip">
-              {memberBots.map(bot => (
+              : group?.name || t(language, 'Bot 群聊', 'Bot Group')
+          }
+          statusTone={
+            isRunning
+              ? 'running'
+              : latestTurn?.state === 'failed'
+                ? 'failed'
+                : 'idle'
+          }
+          statusLabel={
+            isRunning
+              ? t(language, '运行中', 'Running')
+              : t(language, '就绪', 'Ready')
+          }
+          inspectorOpen={inspectorOpen}
+          activeTab={activeTab}
+          showFlowButton={Boolean(onToggleFlow)}
+          showDocButton={Boolean(onToggleDocs)}
+          language={language}
+          onToggleFlow={onToggleFlow}
+          onToggleDocs={onToggleDocs}
+          rightExtra={
+            <div className="bgr-header-actions">
+              {isRunning ? (
                 <button
-                  key={bot.botId}
                   type="button"
-                  className={`bgr-member-chip${speakingBotIds.has(bot.botId) ? ' is-speaking' : ''}`}
-                  title={t(
-                    language,
-                    `点名 @${bot.name}`,
-                    `Mention @${bot.name}`,
-                  )}
-                  onClick={() => insertMention(bot.name)}
+                  className="bgr-btn is-danger"
+                  data-testid="bot-group-stop-btn"
+                  disabled={stopping}
+                  onClick={() => void handleStop()}
                 >
-                  <BotAvatar
-                    avatar={bot.avatar}
-                    avatarColor={bot.avatarColor}
-                    avatarOutfit={bot.avatarOutfit}
-                    name={bot.name}
-                    size={16}
-                    rounded="circle"
-                  />
-                  <span>{bot.name}</span>
+                  {t(language, '停止回复', 'Stop')}
                 </button>
-              ))}
+              ) : null}
+              {!homeBotId && (
+                <>
+                  <button
+                    type="button"
+                    className="bgr-btn"
+                    data-testid="bot-group-reply-mode-btn"
+                    onClick={() => void handleToggleReplyMode()}
+                  >
+                    {group?.replyMode === 'all'
+                      ? t(language, '全员回复', 'All reply')
+                      : t(language, '仅 @ 回复', '@mentions only')}
+                  </button>
+                  <button
+                    type="button"
+                    className="bgr-btn"
+                    onClick={() => {
+                      setMemberDraft((group?.members ?? []).map(m => m.botId));
+                      setEditingMembers(true);
+                    }}
+                  >
+                    {t(language, '成员', 'Members')}
+                  </button>
+                  <button
+                    type="button"
+                    className="bgr-btn"
+                    onClick={() => void handleDelete()}
+                  >
+                    {t(language, '删除', 'Delete')}
+                  </button>
+                </>
+              )}
             </div>
-          )}
-        </div>
-
-        <div className="bgr-header-actions">
-          {isRunning ? (
-            <button
-              type="button"
-              className="bgr-btn is-danger"
-              data-testid="bot-group-stop-btn"
-              disabled={stopping}
-              onClick={() => void handleStop()}
-            >
-              {t(language, '停止回复', 'Stop')}
-            </button>
-          ) : null}
-          {!homeBotId && (
-            <>
-              <button
-                type="button"
-                className="bgr-btn"
-                data-testid="bot-group-reply-mode-btn"
-                onClick={() => void handleToggleReplyMode()}
-              >
-                {group?.replyMode === 'all'
-                  ? t(language, '全员回复', 'All reply')
-                  : t(language, '仅 @ 回复', '@mentions only')}
-              </button>
-              <button
-                type="button"
-                className="bgr-btn"
-                onClick={() => {
-                  setMemberDraft((group?.members ?? []).map(m => m.botId));
-                  setEditingMembers(true);
-                }}
-              >
-                {t(language, '成员', 'Members')}
-              </button>
-              <button
-                type="button"
-                className="bgr-btn"
-                onClick={() => void handleDelete()}
-              >
-                {t(language, '删除', 'Delete')}
-              </button>
-            </>
-          )}
-        </div>
+          }
+        />
       </header>
+      {!homeBotId && memberBots.length > 0 ? (
+        <div className="bgr-member-bar">
+          <div className="bgr-member-strip">
+            {memberBots.map(bot => (
+              <button
+                key={bot.botId}
+                type="button"
+                className={`bgr-member-chip${speakingBotIds.has(bot.botId) ? ' is-speaking' : ''}`}
+                title={t(language, `点名 @${bot.name}`, `Mention @${bot.name}`)}
+                onClick={() => insertMention(bot.name)}
+              >
+                <BotAvatar
+                  avatar={bot.avatar}
+                  avatarColor={bot.avatarColor}
+                  avatarOutfit={bot.avatarOutfit}
+                  name={bot.name}
+                  size={16}
+                  rounded="circle"
+                />
+                <span>{bot.name}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
 
       <div
         ref={viewportRef}
@@ -572,6 +616,9 @@ export function BotGroupRoomView({
               activeModelLabel={
                 [cliId, model].filter(Boolean).join(' · ') || undefined
               }
+              liveThreads={liveThreads}
+              onOpenLiveThread={onOpenLiveThread}
+              onOpenTab={onOpenTab}
               testId="bot-room-session-timeline"
               onRetryTurn={handleRetryTurn}
               onResolveDecision={async input => {

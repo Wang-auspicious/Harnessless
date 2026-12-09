@@ -1169,8 +1169,14 @@ export function buildBotSidebarSummary(
   };
 
   const threads = listUnifiedThreads(hostStore, master);
+  const workspaceSessionList = hostStore.v4.listSessions('workspace');
   const workspaceSessions = new Set(
-    hostStore.v4.listSessions('workspace').map(session => session.id),
+    workspaceSessionList.map(session => session.id),
+  );
+  const workspacePathBySessionId = new Map(
+    workspaceSessionList
+      .filter(session => session.workspacePath.trim().length > 0)
+      .map(session => [session.id, session.workspacePath.trim()]),
   );
   const owners = new Map<string, string>();
   for (const bot of bots) {
@@ -1257,6 +1263,26 @@ export function buildBotSidebarSummary(
       undefined,
     );
     const home = master.botGroups.store.getGroup(botHomeRoomId(bot.id));
+    const openedProjectPathSet = new Set<string>();
+    const homeProjectPath = home?.projectPath?.trim() || undefined;
+    if (homeProjectPath) openedProjectPathSet.add(homeProjectPath);
+    for (const g of groups) {
+      if (g.projectPath?.trim() && g.members.some(m => m.botId === bot.id)) {
+        openedProjectPathSet.add(g.projectPath.trim());
+      }
+    }
+    for (const worker of allWorkers) {
+      const workerPath = workspacePathBySessionId.get(worker.sessionId);
+      if (workerPath) openedProjectPathSet.add(workerPath);
+    }
+    const homeLatestMessage = home
+      ? master.botGroups.store.listMessages(home.id, 'main', {limit: 1}).at(-1)
+      : undefined;
+    const homeLatestFailed = Boolean(
+      homeLatestMessage?.turns.some(
+        turn => turn.botId === bot.id && turn.status === 'failed',
+      ),
+    );
     const latestRoom = [
       home,
       ...groups.filter(g => g.members.some(m => m.botId === bot.id)),
@@ -1268,6 +1294,9 @@ export function buildBotSidebarSummary(
     const roomMessage = latestRoom?.latest;
     const roomIsLatest =
       roomMessage && (!newest || roomMessage.createdAt >= newest.updatedAt);
+    const hasFailed = Boolean(
+      homeLatestFailed || (!roomIsLatest && newest?.status === 'failed'),
+    );
 
     const newestRunningChief = threads.find(
       th =>
@@ -1327,6 +1356,9 @@ export function buildBotSidebarSummary(
           }
         : undefined,
       homeUpdatedAt: home?.latest?.createdAt,
+      homeProjectPath,
+      openedProjectPaths: [...openedProjectPathSet],
+      hasFailed,
       runningTotal: runningWorkers.length,
       finishedTotal: finishedWorkers.length,
     };
@@ -1336,13 +1368,22 @@ export function buildBotSidebarSummary(
     const activeTurnCount = master.botGroups.store.countActiveOperations(
       group.id,
     );
+    const latestGroupMsg = master.botGroups.store
+      .listMessages(group.id, 'main', {limit: 1})
+      .at(-1);
+    const hasFailed = Boolean(
+      activeTurnCount === 0 &&
+      latestGroupMsg?.turns.some(turn => turn.status === 'failed'),
+    );
     return {
       groupId: group.id,
       name: group.name,
       replyMode: group.replyMode,
       memberBotIds: group.members.map(m => m.botId),
+      projectPath: group.projectPath?.trim() || undefined,
       activeTurnCount,
       signal: activeTurnCount > 0 ? 'working' : null,
+      hasFailed,
       latestPreview: group.latest
         ? `${group.latest.authorName}: ${group.latest.preview}`
         : '',

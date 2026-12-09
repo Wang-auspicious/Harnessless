@@ -150,6 +150,9 @@ export interface BotSidebarBotSummary {
   readonly activeActivity?: string;
   readonly updatedAt: string;
   readonly homeUpdatedAt?: string;
+  readonly homeProjectPath?: string;
+  readonly openedProjectPaths?: readonly string[];
+  readonly hasFailed?: boolean;
   readonly runningWorkers: readonly BotSidebarWorkerSummary[];
   readonly finishedWorkers: readonly BotSidebarWorkerSummary[];
   readonly runningTotal: number;
@@ -161,8 +164,10 @@ export interface BotSidebarGroupSummary {
   readonly name: string;
   readonly replyMode: BotGroupReplyMode;
   readonly memberBotIds: readonly string[];
+  readonly projectPath?: string;
   readonly activeTurnCount: number;
   readonly signal: BotSidebarSignal;
+  readonly hasFailed?: boolean;
   readonly latestPreview: string;
   readonly updatedAt: string;
 }

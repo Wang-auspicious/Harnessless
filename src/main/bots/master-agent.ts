@@ -1,5 +1,9 @@
 import type {CliPermissionMode} from '../../shared/cli-permission-mode.ts';
 import {
+  formatProjectSessionId,
+  formatSessionId,
+} from '../../shared/session-id-prefixes.ts';
+import {
   listLiveDeliveries,
   readLiveDelivery,
 } from '../orchestration/delivery-history.ts';
@@ -1249,7 +1253,10 @@ export class MasterAgentEngine {
       throw new ForgeError('VALIDATION_ERROR', '新工程请求编号无效。', 400);
     }
     const key = input.requestId.toLowerCase();
-    const sessionId = `v4s-${key}`;
+    const legacySessionId = `v4s-${key}`;
+    if (this.store.v4.getSession(legacySessionId))
+      return this.getSessionDetail(legacySessionId);
+    const sessionId = formatSessionId(key);
     if (this.store.v4.getSession(sessionId))
       return this.getSessionDetail(sessionId);
     const inProgress = this.startingProjects.get(key);
@@ -1641,7 +1648,7 @@ export class MasterAgentEngine {
     }
     const session = this.store.atomic(() => {
       const created = this.store.v4.createSession({
-        id: `v4project-${randomUUID()}`,
+        id: formatProjectSessionId(randomUUID()),
         title: language === 'en' ? 'New conversation' : '新对话',
         mode: 'solo',
         executionMode: 'auto',

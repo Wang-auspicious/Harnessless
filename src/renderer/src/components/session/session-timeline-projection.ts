@@ -47,6 +47,14 @@ export interface TimelineToolItem extends Partial<ShellToolTrace> {
   readonly fileEvidence?: 'archived-base' | 'archived-diff';
   readonly fileRead?: ConversationFileRead;
   readonly publication?: PostAttachment;
+  readonly sessionMeta?: {
+    readonly title?: string;
+    readonly caption?: string;
+    readonly modelLabel?: string;
+    readonly threadId?: string;
+    readonly pullRequest?:
+      import('../../../../shared/swarm-types.ts').ThreadPullRequestMeta | null;
+  };
   readonly addedLines?: number;
   readonly removedLines?: number;
   readonly durationMs?: number;
@@ -142,6 +150,9 @@ export type SessionTimelineBlock =
       readonly turnId: string;
       readonly attemptId: number;
       readonly runId?: string;
+      readonly threadId?: string;
+      readonly title?: string;
+      readonly caption?: string;
       readonly workers: number;
       readonly content: string;
       readonly modelLabel?: string;
@@ -409,6 +420,46 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
+function parseJsonRecord(raw?: string): Record<string, unknown> | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) return undefined;
+  try {
+    return asRecord(JSON.parse(trimmed));
+  } catch {
+    return undefined;
+  }
+}
+
+function normalizeToolKey(name: string): string {
+  const leaf = name.trim().replace(/^mcp__[^_]+__/, '');
+  return leaf.toLowerCase();
+}
+
+export function isThreadLaunchToolName(name: string): boolean {
+  const key = normalizeToolKey(name);
+  return key === 'thread_spawn' || key === 'start_session';
+}
+
+export function isMessageTraceToolName(name: string): boolean {
+  const key = normalizeToolKey(name);
+  return (
+    key === 'bot_message' ||
+    key === 'bot_wake' ||
+    key === 'group_convene' ||
+    key === 'group_message' ||
+    key === 'thread_mailbox_check' ||
+    key === 'thread_steer' ||
+    key === 'mail_send' ||
+    key === 'send_mail' ||
+    key === 'send_message' ||
+    key.endsWith('_mail') ||
+    key.endsWith('_message') ||
+    key.startsWith('mail_') ||
+    key.startsWith('mailbox_')
+  );
+}
+
 function mapToolEntry(entry: SessionJournalEntry): TimelineToolItem {
   const payload = entry.payload;
   const tool = asString(payload.tool) || asString(payload.name) || 'tool';
@@ -433,6 +484,44 @@ function mapToolEntry(entry: SessionJournalEntry): TimelineToolItem {
   const busy = entry.status === 'running' || entry.status === 'streaming';
   const fileChange =
     failed || busy ? undefined : readFileChange(payload.fileChange);
+
+  let sessionMeta: TimelineToolItem['sessionMeta'];
+  if (isThreadLaunchToolName(tool)) {
+    const parsedOut = parseJsonRecord(output);
+    const threadId =
+      asString(payload.threadId) ||
+      asString(parsedOut?.threadId) ||
+      asString(parsedOut?.id) ||
+      asString(inputObj?.threadId) ||
+      undefined;
+    const launchTitle =
+      asString(payload.title) ||
+      asString(inputObj?.title) ||
+      asString(parsedOut?.title) ||
+      target ||
+      tool;
+    const rawCaption =
+      asString(inputObj?.goal) ||
+      description ||
+      asString(parsedOut?.lastSummary) ||
+      '';
+    const launchCaption = rawCaption
+      ? rawCaption.replace(/\s+/g, ' ').trim().slice(0, 140)
+      : undefined;
+    const launchModel =
+      asString(parsedOut?.modelLabel) ||
+      [asString(inputObj?.cliId), asString(inputObj?.model)]
+        .filter(Boolean)
+        .join(' · ') ||
+      undefined;
+    sessionMeta = {
+      threadId,
+      title: launchTitle,
+      caption: launchCaption,
+      modelLabel: launchModel,
+    };
+  }
+
   return {
     id: entry.entryId,
     callId,
@@ -445,6 +534,7 @@ function mapToolEntry(entry: SessionJournalEntry): TimelineToolItem {
     output: fileChange?.patch ?? output,
     fileChange,
     fileRead: readFileOutput(payload.fileRead),
+    sessionMeta,
     command,
     description,
     batchLabel,
@@ -663,7 +753,28 @@ export function projectSessionTimeline(input: {
     const payload = entry.payload;
     if (entry.kind === 'turn_completed') {
       const postId = asString(payload.postId);
-      if (postId) representedPostIds.add(postId);
+      if (postId) {
+        representedPostIds.add(postId);
+        const linkedPost = postById.get(postId);
+        for (let bi = blocks.length - 1; bi >= 0; bi -= 1) {
+          const blk = blocks[bi];
+          if (
+            blk &&
+            blk.kind === 'assistant_text' &&
+            blk.turnId === entry.turnId &&
+            blk.attemptId === entry.attemptId
+          ) {
+            if (!blk.postId || !blk.post) {
+              blocks[bi] = {
+                ...blk,
+                postId: blk.postId ?? postId,
+                post: blk.post ?? linkedPost,
+              };
+            }
+            break;
+          }
+        }
+      }
       continue;
     }
 
@@ -712,20 +823,41 @@ export function projectSessionTimeline(input: {
 
     if (entry.kind === 'tool_call') {
       const toolItem = mapToolEntry(entry);
+      const isStandaloneTool =
+        isThreadLaunchToolName(toolItem.name) ||
+        isMessageTraceToolName(toolItem.name);
       const prev = blocks.at(-1);
-      if (
+      const prevHasStandalone =
+        prev?.kind === 'tool_batch' &&
+        prev.items.some(
+          item =>
+            isThreadLaunchToolName(item.name) ||
+            isMessageTraceToolName(item.name),
+        );
+      const matchingExistingIdx =
         prev &&
         prev.kind === 'tool_batch' &&
         prev.turnId === entry.turnId &&
         prev.attemptId === entry.attemptId
+          ? prev.items.findIndex(
+              item =>
+                item.callId &&
+                toolItem.callId &&
+                item.callId === toolItem.callId,
+            )
+          : -1;
+      if (
+        prev &&
+        prev.kind === 'tool_batch' &&
+        prev.turnId === entry.turnId &&
+        prev.attemptId === entry.attemptId &&
+        (matchingExistingIdx >= 0 || (!isStandaloneTool && !prevHasStandalone))
       ) {
-        const existingIdx = prev.items.findIndex(
-          item =>
-            item.callId && toolItem.callId && item.callId === toolItem.callId,
-        );
         const nextItems =
-          existingIdx >= 0
-            ? prev.items.map((item, i) => (i === existingIdx ? toolItem : item))
+          matchingExistingIdx >= 0
+            ? prev.items.map((item, i) =>
+                i === matchingExistingIdx ? toolItem : item,
+              )
             : [...prev.items, toolItem];
         blocks[blocks.length - 1] = {
           ...prev,
@@ -780,11 +912,54 @@ export function projectSessionTimeline(input: {
     if (entry.kind === 'dispatch_notice') {
       const postId = asString(payload.postId);
       if (postId) representedPostIds.add(postId);
+      const threadId = asString(payload.threadId) || undefined;
+      const title = asString(payload.title) || undefined;
+      const caption = asString(payload.caption) || undefined;
+      const modelLabel = asString(payload.modelLabel) || undefined;
+      if (threadId) {
+        let mergedIntoExisting = false;
+        for (let bi = blocks.length - 1; bi >= 0; bi -= 1) {
+          const blk = blocks[bi];
+          if (!blk || blk.kind !== 'tool_batch') continue;
+          const idx = blk.items.findIndex(
+            it =>
+              isThreadLaunchToolName(it.name) &&
+              (it.sessionMeta?.threadId === threadId ||
+                (!it.sessionMeta?.threadId &&
+                  title &&
+                  it.sessionMeta?.title?.trim() === title.trim())),
+          );
+          if (idx >= 0) {
+            const matched = blk.items[idx]!;
+            const nextItems = blk.items.map((it, i) =>
+              i === idx
+                ? {
+                    ...matched,
+                    sessionMeta: {
+                      ...matched.sessionMeta,
+                      threadId,
+                      title: matched.sessionMeta?.title || title,
+                      caption: matched.sessionMeta?.caption || caption,
+                      modelLabel: matched.sessionMeta?.modelLabel || modelLabel,
+                    },
+                  }
+                : it,
+            );
+            blocks[bi] = {...blk, items: nextItems};
+            mergedIntoExisting = true;
+            break;
+          }
+        }
+        if (mergedIntoExisting) {
+          continue;
+        }
+      }
       const workers = typeof payload.workers === 'number' ? payload.workers : 1;
       const content =
         asString(payload.content).trim() ||
+        asString(payload.text).trim() ||
         (language === 'en'
-          ? `Dispatched ${workers} child thread(s).`
+          ? `Dispatched ${workers} thread(s).`
           : `已派发 ${workers} 条线程。`);
       blocks.push({
         kind: 'dispatch_notice',
@@ -793,9 +968,12 @@ export function projectSessionTimeline(input: {
         turnId: entry.turnId,
         attemptId: entry.attemptId,
         runId: asString(payload.runId) || undefined,
+        threadId,
+        title,
+        caption,
         workers,
         content,
-        modelLabel: asString(payload.modelLabel) || undefined,
+        modelLabel,
         createdAt: entry.createdAt,
       });
       continue;
@@ -939,6 +1117,7 @@ export function projectSessionTimeline(input: {
   // such as polls, approval receipts, mockups, wrap-up cards) without string-ID hacks.
   if (posts.length > 0) {
     interface JournalMatchCandidate {
+      readonly blockIndex: number;
       readonly authorKind: 'human' | 'agent';
       readonly text: string;
       readonly createdAtMs: number;
@@ -946,11 +1125,13 @@ export function projectSessionTimeline(input: {
       consumed: boolean;
     }
     const journalCandidates: JournalMatchCandidate[] = [];
-    for (const block of blocks) {
+    for (let blockIndex = 0; blockIndex < blocks.length; blockIndex += 1) {
+      const block = blocks[blockIndex]!;
       if (block.kind === 'assistant_text') {
         const text = block.text.trim();
         if (text) {
           journalCandidates.push({
+            blockIndex,
             authorKind: 'agent',
             text,
             createdAtMs: Date.parse(block.createdAt),
@@ -964,6 +1145,7 @@ export function projectSessionTimeline(input: {
         const text = block.content.trim();
         if (text) {
           journalCandidates.push({
+            blockIndex,
             authorKind: 'agent',
             text,
             createdAtMs: Date.parse(block.createdAt),
@@ -974,6 +1156,7 @@ export function projectSessionTimeline(input: {
         const text = block.content.trim();
         if (text) {
           journalCandidates.push({
+            blockIndex,
             authorKind: block.senderKind === 'bot' ? 'agent' : 'human',
             text,
             createdAtMs: Date.parse(block.createdAt),
@@ -1037,6 +1220,19 @@ export function projectSessionTimeline(input: {
         }
         if (bestCandidate) {
           bestCandidate.consumed = true;
+          const targetBlk = blocks[bestCandidate.blockIndex];
+          if (
+            targetBlk &&
+            (targetBlk.kind === 'assistant_text' ||
+              targetBlk.kind === 'user_message') &&
+            !targetBlk.post
+          ) {
+            blocks[bestCandidate.blockIndex] = {
+              ...targetBlk,
+              postId: targetBlk.postId ?? post.id,
+              post,
+            };
+          }
           continue;
         }
       }

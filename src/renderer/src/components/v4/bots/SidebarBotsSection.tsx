@@ -36,14 +36,25 @@ export interface SidebarBotsSectionProps {
 function resolveBotSignalTone(
   bot: BotSidebarBotSummary,
   hasLiveStream: boolean,
-): 'attention' | 'running' | 'unread' | null {
-  if (bot.attentionCount > 0 || bot.signal === 'attention') return 'attention';
+): 'attention' | 'running' | 'error' | 'idle' {
   if (hasLiveStream || bot.workingCount > 0 || bot.signal === 'working') {
     return 'running';
   }
-  if (bot.signal === 'unread') return 'unread';
-  return null;
+  if (bot.attentionCount > 0 || bot.signal === 'attention' || bot.paused) {
+    return 'attention';
+  }
+  if (bot.hasFailed) return 'error';
+  return 'idle';
 }
+
+const LAMP_SORT_ORDER: Readonly<
+  Record<'running' | 'attention' | 'error' | 'idle', number>
+> = {
+  running: 0,
+  attention: 1,
+  error: 2,
+  idle: 3,
+};
 
 function isChiefBot(bot: BotSidebarBotSummary): boolean {
   return bot.botId === 'chief-supervisor' || bot.kind === 'chief';
@@ -116,6 +127,7 @@ export function SidebarBotsSection({
   onOpenBotManager,
 }: SidebarBotsSectionProps): ReactElement {
   const [specGroupsExpanded, setSpecGroupsExpanded] = useState(false);
+  const [projectGroupsExpanded, setProjectGroupsExpanded] = useState(false);
   const [expandedWorkerBots, setExpandedWorkerBots] = useState<Set<string>>(
     () => new Set(),
   );
@@ -165,15 +177,31 @@ export function SidebarBotsSection({
     );
   }, [groups, hideSleeping, activeBotGroupId]);
 
-  const {regularGroups, specReviewGroups} = useMemo(() => {
-    const regular: BotSidebarGroupSummary[] = [];
-    const spec: BotSidebarGroupSummary[] = [];
-    for (const g of visibleGroups) {
-      if (/^Spec\s*评审/i.test(g.name) && !needle) spec.push(g);
-      else regular.push(g);
-    }
-    return {regularGroups: regular, specReviewGroups: spec};
-  }, [visibleGroups, needle]);
+  const {regularGroups, projectArchiveGroups, specReviewGroups} =
+    useMemo(() => {
+      const regular: BotSidebarGroupSummary[] = [];
+      const projectArchive: BotSidebarGroupSummary[] = [];
+      const spec: BotSidebarGroupSummary[] = [];
+      for (const g of visibleGroups) {
+        if (/^Spec\s*评审/i.test(g.name) && !needle) {
+          spec.push(g);
+        } else if (
+          Boolean(g.projectPath) &&
+          !needle &&
+          g.signal === null &&
+          g.groupId !== activeBotGroupId
+        ) {
+          projectArchive.push(g);
+        } else {
+          regular.push(g);
+        }
+      }
+      return {
+        regularGroups: regular,
+        projectArchiveGroups: projectArchive,
+        specReviewGroups: spec,
+      };
+    }, [visibleGroups, needle, activeBotGroupId]);
 
   const urgencyLabel =
     totals.attention > 0
@@ -244,13 +272,11 @@ export function SidebarBotsSection({
               />
             </span>
             <span className="sbs-row-name">{bot.name}</span>
-            {tone ? (
-              <span
-                className="sbs-live-dot"
-                data-tone={tone}
-                aria-hidden="true"
-              />
-            ) : null}
+            <span
+              className="sbs-live-dot"
+              data-tone={tone}
+              aria-hidden="true"
+            />
           </button>
           {workers.length > 0 ? (
             <button
@@ -287,11 +313,14 @@ export function SidebarBotsSection({
           >
             {workers.slice(0, 6).map(w => {
               const workerActive = activeLiveThreadId === w.threadId;
-              const workerTone = w.needsAttention
-                ? 'attention'
-                : w.active
-                  ? 'running'
-                  : 'done';
+              const workerTone =
+                w.status === 'failed' || w.status === 'interrupted'
+                  ? 'error'
+                  : w.needsAttention
+                    ? 'attention'
+                    : w.active
+                      ? 'running'
+                      : 'idle';
               return (
                 <button
                   key={w.threadId}
@@ -328,13 +357,13 @@ export function SidebarBotsSection({
       .filter((b): b is BotSidebarBotSummary => Boolean(b))
       .slice(0, 2);
     const groupTone =
-      group.signal === 'attention'
-        ? 'attention'
-        : group.signal === 'working'
-          ? 'running'
-          : group.signal === 'unread'
-            ? 'unread'
-            : null;
+      group.signal === 'working' || group.activeTurnCount > 0
+        ? 'running'
+        : group.signal === 'attention'
+          ? 'attention'
+          : group.hasFailed
+            ? 'error'
+            : 'idle';
 
     return (
       <div
@@ -364,17 +393,12 @@ export function SidebarBotsSection({
               ))}
             </span>
             <span className="sbs-row-name">{group.name}</span>
-            {groupTone ? (
-              <span
-                className="sbs-live-dot"
-                data-tone={groupTone}
-                aria-hidden="true"
-              />
-            ) : (
-              <span className="sbs-group-count">
-                {group.memberBotIds.length}
-              </span>
-            )}
+            <span className="sbs-group-count">{group.memberBotIds.length}</span>
+            <span
+              className="sbs-live-dot"
+              data-tone={groupTone}
+              aria-hidden="true"
+            />
           </button>
         </div>
       </div>
@@ -534,11 +558,61 @@ export function SidebarBotsSection({
               const aBot = 'botId' in a ? 0 : 1;
               const bBot = 'botId' in b ? 0 : 1;
               if (aBot !== bBot) return aBot - bBot;
+              const aTone =
+                'botId' in a
+                  ? resolveBotSignalTone(a, Boolean(liveBotActivity[a.botId]))
+                  : a.signal === 'working' || a.activeTurnCount > 0
+                    ? 'running'
+                    : a.signal === 'attention'
+                      ? 'attention'
+                      : a.hasFailed
+                        ? 'error'
+                        : 'idle';
+              const bTone =
+                'botId' in b
+                  ? resolveBotSignalTone(b, Boolean(liveBotActivity[b.botId]))
+                  : b.signal === 'working' || b.activeTurnCount > 0
+                    ? 'running'
+                    : b.signal === 'attention'
+                      ? 'attention'
+                      : b.hasFailed
+                        ? 'error'
+                        : 'idle';
+              if (LAMP_SORT_ORDER[aTone] !== LAMP_SORT_ORDER[bTone]) {
+                return LAMP_SORT_ORDER[aTone] - LAMP_SORT_ORDER[bTone];
+              }
               return b.updatedAt.localeCompare(a.updatedAt);
             })
             .map(entry =>
               'botId' in entry ? renderBotRow(entry) : renderGroupRow(entry),
             )}
+          {projectArchiveGroups.length > 0 ? (
+            <div
+              className="sbs-spec-folder"
+              data-testid="sidebar-project-groups-folder"
+            >
+              <button
+                type="button"
+                className="sbs-spec-folder-toggle"
+                aria-expanded={projectGroupsExpanded}
+                onClick={() => setProjectGroupsExpanded(prev => !prev)}
+              >
+                <span
+                  className="sbs-spec-folder-chevron"
+                  data-open={projectGroupsExpanded || undefined}
+                >
+                  <CdsIcon name="CaretDown" size="xs" />
+                </span>
+                <span>{t(language, '项目讨论组', 'Project discussions')}</span>
+                <span className="sbs-count">{projectArchiveGroups.length}</span>
+              </button>
+              {projectGroupsExpanded ? (
+                <div className="sbs-spec-folder-list">
+                  {projectArchiveGroups.map(renderGroupRow)}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
           {specReviewGroups.length === 1 ? (
             renderGroupRow(specReviewGroups[0]!)
           ) : specReviewGroups.length > 1 ? (

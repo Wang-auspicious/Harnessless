@@ -49,6 +49,7 @@ import {TurnActivityBlocks, TurnInlineNoticeRow} from './ClaudeStreamCards.tsx';
 import {MpMarkdown} from './MpMarkdown.tsx';
 import {NativeProviderPromptCard} from './approval/NativeProviderPromptCard.tsx';
 import {InteractiveBreadcrumbBar} from './InteractiveBreadcrumbBar.tsx';
+import type {BreadcrumbSegment} from './conversation-breadcrumb-model.ts';
 import {
   localizeAgentName,
   localizeThreadTitle,
@@ -103,6 +104,7 @@ export interface ThreadDrawerTabProps {
     extra?: {readonly blockId?: string; readonly threadId?: string},
   ) => void;
   readonly breadcrumbContext?: {
+    readonly segments?: readonly BreadcrumbSegment[];
     readonly projectName?: string | null;
     readonly parentTitle?: string | null;
     readonly inspectorOpen: boolean;
@@ -594,6 +596,7 @@ function ThreadConversation({
         {breadcrumbContext ? (
           <header ref={menuHeader} className="mpw-header code-thread-header">
             <InteractiveBreadcrumbBar
+              segments={breadcrumbContext.segments}
               projectName={
                 breadcrumbContext.projectName || th.repoLabel || null
               }

@@ -326,6 +326,7 @@ export interface StreamToolCallItem extends Partial<ShellToolTrace> {
   readonly addedLines?: number;
   readonly removedLines?: number;
   readonly exitCode?: number;
+  readonly durationMs?: number;
   readonly truncated?: boolean;
   readonly state:
     'pending' | 'busy' | 'done' | 'failed' | 'stopped' | 'blocked';
@@ -334,8 +335,255 @@ export interface StreamToolCallItem extends Partial<ShellToolTrace> {
     readonly caption?: string;
     readonly modelLabel?: string;
     readonly threadId?: string;
+    readonly pullRequest?:
+      import('../../../../shared/swarm-types.ts').ThreadPullRequestMeta | null;
   };
   readonly onSelect?: () => void;
+}
+
+interface MessageTraceReply {
+  readonly botName: string;
+  readonly status?: string;
+  readonly reply: string;
+  readonly toolCallsCount?: number;
+  readonly durationMs?: number;
+}
+
+interface MessageTraceMailItem {
+  readonly from?: string;
+  readonly to?: string;
+  readonly subject?: string;
+  readonly body: string;
+  readonly type?: string;
+  readonly createdAt?: string;
+}
+
+export interface ParsedMessageTrace {
+  readonly kind:
+    | 'bot_message'
+    | 'bot_wake'
+    | 'group_convene'
+    | 'group_message'
+    | 'mailbox'
+    | 'steer'
+    | 'mail';
+  readonly headline: string;
+  readonly recipient?: string;
+  readonly mode?: string;
+  readonly modelLabel?: string;
+  readonly durationLabel?: string;
+  readonly members?: readonly string[];
+  readonly sentBody?: string;
+  readonly replyBody?: string;
+  readonly note?: string;
+  readonly replies: readonly MessageTraceReply[];
+  readonly mailItems: readonly MessageTraceMailItem[];
+}
+
+function readTraceString(
+  obj: Readonly<Record<string, unknown>> | undefined,
+  ...keys: readonly string[]
+): string {
+  if (!obj) return '';
+  for (const k of keys) {
+    const val = obj[k];
+    if (typeof val === 'string' && val.trim()) return val.trim();
+  }
+  return '';
+}
+
+function parseTraceOutputJson(
+  raw?: string,
+): Record<string, unknown> | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) return undefined;
+  try {
+    const parsed = JSON.parse(trimmed);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function parseMessageToolTrace(
+  item: StreamToolCallItem,
+  language: StudioLang,
+): ParsedMessageTrace | null {
+  const key = toolIdentifier(item.name).toLowerCase();
+  const kind: ParsedMessageTrace['kind'] | null =
+    key === 'bot_message'
+      ? 'bot_message'
+      : key === 'bot_wake'
+        ? 'bot_wake'
+        : key === 'group_convene'
+          ? 'group_convene'
+          : key === 'group_message'
+            ? 'group_message'
+            : key === 'thread_mailbox_check' || key.startsWith('mailbox_')
+              ? 'mailbox'
+              : key === 'thread_steer'
+                ? 'steer'
+                : key.endsWith('_mail') ||
+                    key.startsWith('mail_') ||
+                    key.endsWith('_message')
+                  ? 'mail'
+                  : null;
+  if (!kind) return null;
+
+  const inp = item.input;
+  const out = parseTraceOutputJson(item.output);
+  const botName =
+    readTraceString(out, 'botName') ||
+    readTraceString(inp, 'botId', 'targetBotId', 'to') ||
+    readTraceString(out, 'botId');
+  const groupName =
+    readTraceString(out, 'name') ||
+    readTraceString(inp, 'name', 'groupId') ||
+    readTraceString(out, 'groupId');
+  const membersRaw = out?.memberBotIds ?? inp?.memberBotIds ?? out?.wokenBotIds;
+  const members = Array.isArray(membersRaw)
+    ? membersRaw.filter(
+        (m): m is string => typeof m === 'string' && m.trim().length > 0,
+      )
+    : undefined;
+  const mode =
+    readTraceString(out, 'mode') ||
+    (inp?.waitForReply === true || inp?.waitForReplies === true
+      ? 'sync'
+      : inp?.waitForReply === false || inp?.waitForReplies === false
+        ? 'async'
+        : '');
+  const cli = readTraceString(out, 'cliId') || readTraceString(inp, 'cliId');
+  const model = readTraceString(out, 'model') || readTraceString(inp, 'model');
+  const modelLabel =
+    readTraceString(out, 'modelLabel') ||
+    [cli, model].filter(Boolean).join(' · ') ||
+    undefined;
+  const durationMs =
+    typeof out?.durationMs === 'number'
+      ? out.durationMs
+      : typeof item.durationMs === 'number'
+        ? item.durationMs
+        : undefined;
+  const durationLabel =
+    typeof durationMs === 'number' && durationMs > 0
+      ? durationMs >= 1000
+        ? `${(durationMs / 1000).toFixed(1)}s`
+        : `${durationMs}ms`
+      : undefined;
+
+  const sentBody =
+    readTraceString(
+      inp,
+      'message',
+      'initialMessage',
+      'instruction',
+      'body',
+      'goal',
+    ) || undefined;
+  const replyBody = readTraceString(out, 'reply') || undefined;
+  const note =
+    readTraceString(out, 'error', 'note', 'summary') ||
+    (!out && item.output?.trim() ? item.output.trim() : undefined);
+
+  const replies: MessageTraceReply[] = Array.isArray(out?.replies)
+    ? out.replies.flatMap(entry => {
+        if (!entry || typeof entry !== 'object') return [];
+        const r = entry as Record<string, unknown>;
+        const reply = typeof r.reply === 'string' ? r.reply.trim() : '';
+        const name =
+          (typeof r.botName === 'string' && r.botName.trim()) ||
+          (typeof r.botId === 'string' && r.botId.trim()) ||
+          'Bot';
+        return [
+          {
+            botName: name,
+            status: typeof r.status === 'string' ? r.status : undefined,
+            reply,
+            toolCallsCount:
+              typeof r.toolCallsCount === 'number'
+                ? r.toolCallsCount
+                : undefined,
+            durationMs:
+              typeof r.durationMs === 'number' ? r.durationMs : undefined,
+          },
+        ];
+      })
+    : [];
+
+  const mailItems: MessageTraceMailItem[] = Array.isArray(out?.messages)
+    ? out.messages.flatMap(entry => {
+        if (!entry || typeof entry !== 'object') return [];
+        const m = entry as Record<string, unknown>;
+        const body =
+          typeof m.body === 'string'
+            ? m.body.trim()
+            : typeof m.content === 'string'
+              ? m.content.trim()
+              : '';
+        return [
+          {
+            from: typeof m.from === 'string' ? m.from : undefined,
+            to: typeof m.to === 'string' ? m.to : undefined,
+            subject: typeof m.subject === 'string' ? m.subject : undefined,
+            body,
+            type: typeof m.type === 'string' ? m.type : undefined,
+            createdAt:
+              typeof m.createdAt === 'string' ? m.createdAt : undefined,
+          },
+        ];
+      })
+    : [];
+
+  let headline = item.description?.trim() || '';
+  if (!headline) {
+    if (kind === 'bot_message') {
+      headline = botName
+        ? t(language, `向 ${botName} 发消息`, `Message ${botName}`)
+        : t(language, '向 Bot 发消息', 'Message Bot');
+    } else if (kind === 'bot_wake') {
+      headline = botName
+        ? t(language, `唤醒 ${botName}`, `Wake ${botName}`)
+        : t(language, '唤醒 Bot', 'Wake Bot');
+    } else if (kind === 'group_convene') {
+      headline = groupName
+        ? t(
+            language,
+            `拉起讨论组 · ${groupName}`,
+            `Convene group · ${groupName}`,
+          )
+        : t(language, '拉起讨论组', 'Convene group');
+    } else if (kind === 'group_message') {
+      headline = groupName
+        ? t(language, `向讨论组「${groupName}」发消息`, `Post to ${groupName}`)
+        : t(language, '向讨论组发消息', 'Post to group');
+    } else if (kind === 'mailbox') {
+      headline = t(language, '查看邮箱回执', 'Check mailbox');
+    } else if (kind === 'steer') {
+      headline = t(language, '向线程追加指令', 'Steer thread');
+    } else {
+      headline = t(language, '发送消息', 'Send message');
+    }
+  }
+
+  return {
+    kind,
+    headline,
+    recipient:
+      botName || groupName || readTraceString(inp, 'threadId') || undefined,
+    mode: mode || undefined,
+    modelLabel,
+    durationLabel,
+    members,
+    sentBody,
+    replyBody,
+    note,
+    replies,
+    mailItems,
+  };
 }
 
 function normalizeLabelState(
@@ -426,6 +674,7 @@ function hasToolDetail(item: StreamToolCallItem) {
     item.fileRead ||
     displayOutput(item) ||
     visibleToolInput(item).length ||
+    parseMessageToolTrace(item, 'en') ||
     parseSkillTool(item.name, item.input, item.target) ||
     parseToolSearchResult(item.name, item.input, item.output, item.target) ||
     parseWebFetchOutcome(item.name, item.input, item.output, item.target) ||
@@ -478,7 +727,22 @@ export function ClaudeToolActivityStack({
   const hasActive = cleanedItems.some(
     i => i.state === 'busy' || i.state === 'pending',
   );
-  const [groupOpen, setGroupOpen] = useState(defaultExpanded);
+  const singleMessageTrace = useMemo(() => {
+    if (cleanedItems.length !== 1 || thinkingText) return null;
+    const only = cleanedItems[0]!;
+    const parsed = parseMessageToolTrace(only, language);
+    if (!parsed) return null;
+    const hasRichContent = Boolean(
+      parsed.sentBody ||
+      parsed.replyBody ||
+      parsed.replies.length > 0 ||
+      parsed.mailItems.length > 0,
+    );
+    return hasRichContent ? parsed : null;
+  }, [cleanedItems, thinkingText, language]);
+  const [groupOpen, setGroupOpen] = useState(
+    () => defaultExpanded || Boolean(singleMessageTrace),
+  );
   const [openIds, setOpenIds] = useState<Record<string, boolean>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -616,6 +880,163 @@ export function ClaudeToolActivityStack({
           <CdsIcon name={copiedId === id ? 'Check' : 'Copy'} size="xs" />
         </button>
       ) : null;
+
+    // 0. Inter-bot / group / mailbox message trace card (lossless sent + reply inspection)
+    const mailTrace = parseMessageToolTrace(item, language);
+    if (mailTrace) {
+      const fullCopy = [
+        mailTrace.sentBody ? `--- Sent ---\n${mailTrace.sentBody}` : '',
+        mailTrace.replyBody ? `--- Reply ---\n${mailTrace.replyBody}` : '',
+        ...mailTrace.replies.map(r => `--- ${r.botName} ---\n${r.reply}`),
+        ...mailTrace.mailItems.map(
+          m =>
+            `--- ${[m.from, m.subject].filter(Boolean).join(' · ')} ---\n${m.body}`,
+        ),
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+      const metaChips = [
+        mailTrace.recipient
+          ? `${t(language, '对象', 'To')}: ${mailTrace.recipient}`
+          : '',
+        mailTrace.mode ? mailTrace.mode : '',
+        mailTrace.modelLabel ?? '',
+        mailTrace.durationLabel ?? '',
+      ].filter(Boolean);
+      return (
+        <div
+          className="code-mail-trace-card"
+          data-testid="message-trace-card-body"
+          data-mail-kind={mailTrace.kind}
+        >
+          {standalone && renderCardCopyButton(item.id, fullCopy || copyPayload)}
+          {(metaChips.length > 0 ||
+            (mailTrace.members && mailTrace.members.length > 0)) && (
+            <div className="code-mail-trace-meta">
+              {metaChips.map((chip, idx) => (
+                <span key={`${chip}-${idx}`} className="code-mail-trace-chip">
+                  {chip}
+                </span>
+              ))}
+              {mailTrace.members && mailTrace.members.length > 0 ? (
+                <span className="code-mail-trace-chip">
+                  {t(language, '成员', 'Members')}:{' '}
+                  {mailTrace.members.join(', ')}
+                </span>
+              ) : null}
+            </div>
+          )}
+
+          {mailTrace.sentBody ? (
+            <section className="code-mail-trace-section">
+              <div className="code-mail-trace-sec-head">
+                <span>{t(language, '发送内容', 'Sent message')}</span>
+                <span className="code-mail-trace-len">
+                  {mailTrace.sentBody.length} {t(language, '字', 'chars')}
+                </span>
+              </div>
+              <div className="code-mail-trace-body">{mailTrace.sentBody}</div>
+            </section>
+          ) : null}
+
+          {mailTrace.replyBody ? (
+            <section className="code-mail-trace-section">
+              <div className="code-mail-trace-sec-head">
+                <span>{t(language, '返回回执', 'Reply')}</span>
+                <span className="code-mail-trace-len">
+                  {mailTrace.replyBody.length} {t(language, '字', 'chars')}
+                </span>
+              </div>
+              <div className="code-mail-trace-body">{mailTrace.replyBody}</div>
+            </section>
+          ) : null}
+
+          {mailTrace.replies.length > 0 ? (
+            <section className="code-mail-trace-section">
+              <div className="code-mail-trace-sec-head">
+                <span>
+                  {t(
+                    language,
+                    `群组回复 (${mailTrace.replies.length})`,
+                    `Group replies (${mailTrace.replies.length})`,
+                  )}
+                </span>
+              </div>
+              <div className="code-mail-trace-replies">
+                {mailTrace.replies.map((r, idx) => (
+                  <div
+                    key={`${r.botName}-${idx}`}
+                    className="code-mail-trace-reply-row"
+                  >
+                    <div className="code-mail-trace-reply-head">
+                      <strong>{r.botName}</strong>
+                      <span>
+                        {[
+                          typeof r.toolCallsCount === 'number'
+                            ? t(
+                                language,
+                                `${r.toolCallsCount} 次工具`,
+                                `${r.toolCallsCount} tools`,
+                              )
+                            : '',
+                          typeof r.durationMs === 'number' && r.durationMs > 0
+                            ? `${(r.durationMs / 1000).toFixed(1)}s`
+                            : '',
+                          r.status || '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </span>
+                    </div>
+                    <div className="code-mail-trace-body">
+                      {r.reply ||
+                        t(language, '（无正文输出）', '(empty reply)')}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          ) : null}
+
+          {mailTrace.mailItems.length > 0 ? (
+            <section className="code-mail-trace-section">
+              <div className="code-mail-trace-sec-head">
+                <span>
+                  {t(
+                    language,
+                    `邮箱消息 (${mailTrace.mailItems.length})`,
+                    `Mailbox (${mailTrace.mailItems.length})`,
+                  )}
+                </span>
+              </div>
+              <div className="code-mail-trace-replies">
+                {mailTrace.mailItems.map((m, idx) => (
+                  <div
+                    key={`${m.subject ?? m.from ?? idx}-${idx}`}
+                    className="code-mail-trace-reply-row"
+                  >
+                    <div className="code-mail-trace-reply-head">
+                      <strong>{m.subject || m.from || m.type || 'Mail'}</strong>
+                      <span>
+                        {[m.from, m.type].filter(Boolean).join(' · ')}
+                      </span>
+                    </div>
+                    <div className="code-mail-trace-body">{m.body}</div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          ) : null}
+
+          {mailTrace.note &&
+          !mailTrace.replyBody &&
+          mailTrace.replies.length === 0 &&
+          mailTrace.mailItems.length === 0 ? (
+            <div className="code-mail-trace-note">{mailTrace.note}</div>
+          ) : null}
+        </div>
+      );
+    }
 
     // 1. Skill tool card (Fig 4 & multi-tool inline skill)
     const skill = parseSkillTool(item.name, item.input, item.target);
@@ -1337,11 +1758,34 @@ export function ClaudeToolActivityStack({
     );
   };
 
-  const singleHeader = (item: StreamToolCallItem) =>
-    batchLabel &&
-    inferToolKind(item) !== 'edit' &&
-    !parseSkillTool(item.name, item.input, item.target) &&
-    !parseToolSearchResult(item.name, item.input, item.output, item.target) ? (
+  const singleHeader = (item: StreamToolCallItem) => {
+    const mailHeader = parseMessageToolTrace(item, language);
+    if (mailHeader) {
+      return (
+        <span
+          className="code-tool-label code-mail-trace-trigger-label"
+          data-failed={item.state === 'failed' || undefined}
+        >
+          <CdsIcon name="Email" size="xs" />
+          <ClaudeShimmerText
+            text={mailHeader.headline}
+            active={item.state === 'busy'}
+          />
+          {mailHeader.mode ? (
+            <span className="code-mail-trace-mode">{mailHeader.mode}</span>
+          ) : null}
+        </span>
+      );
+    }
+    return batchLabel &&
+      inferToolKind(item) !== 'edit' &&
+      !parseSkillTool(item.name, item.input, item.target) &&
+      !parseToolSearchResult(
+        item.name,
+        item.input,
+        item.output,
+        item.target,
+      ) ? (
       <span
         className="code-tool-label"
         data-failed={item.state === 'failed' || undefined}
@@ -1351,6 +1795,7 @@ export function ClaudeToolActivityStack({
     ) : (
       label(item)
     );
+  };
 
   // Child session / thread launch standalone card (BF — Fig 5 & Fig 6)
   if (
@@ -1382,6 +1827,7 @@ export function ClaudeToolActivityStack({
         state={cardState}
         language={language}
         threadId={singleItem.sessionMeta?.threadId}
+        pullRequest={singleItem.sessionMeta?.pullRequest}
         canOpen={Boolean(singleItem.onSelect)}
         onOpen={singleItem.onSelect}
         testId={triggerTestId}

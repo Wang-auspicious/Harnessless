@@ -4,6 +4,7 @@ import {
   markEscalationsDelivered,
 } from '../bots/chief-worker-reports.ts';
 import type {ConversationActivity} from '../../shared/v4-types.ts';
+import {isProjectSessionId} from '../../shared/session-id-prefixes.ts';
 import type {
   ChatReasoningEffort,
   ConversationRunOptions,
@@ -1722,7 +1723,7 @@ export class RequirementsCollabEngine {
               ),
         });
         if (
-          sessionId.startsWith('v4project-') &&
+          isProjectSessionId(sessionId) &&
           !input.parentPostId &&
           trimmed &&
           !trimmed.startsWith('/')

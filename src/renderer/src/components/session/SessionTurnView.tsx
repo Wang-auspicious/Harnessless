@@ -5,9 +5,14 @@ import type {
   WorkspaceTabId,
 } from '../../api/v4-types.ts';
 import {
+  ClaudeSessionLaunchCard,
+  type SessionCardState,
+} from '../v4/ClaudeSessionLaunchCard.tsx';
+import {
   ClaudeThinkingCard,
   ClaudeToolActivityStack,
   TurnInlineNoticeRow,
+  type StreamToolCallItem,
 } from '../v4/ClaudeStreamCards.tsx';
 import {ConversationTurn} from '../v4/ConversationTurn.tsx';
 import {ConversationFileReceipts} from '../v4/ConversationFileReceipts.tsx';
@@ -214,6 +219,44 @@ function InlineDecisionPromptCard({
   );
 }
 
+function mapLiveThreadToCardState(
+  status: UnifiedThreadProjection['status'],
+): SessionCardState {
+  if (status === 'running' || status === 'monitoring' || status === 'queued') {
+    return 'running';
+  }
+  if (status === 'starting') return 'starting';
+  if (
+    status === 'awaiting_human' ||
+    status === 'stalled' ||
+    status === 'waiting'
+  ) {
+    return 'needs_you';
+  }
+  if (status === 'paused') return 'stopped';
+  if (status === 'failed' || status === 'interrupted') return 'failed';
+  return 'done';
+}
+
+function mapLiveThreadToToolState(
+  status: UnifiedThreadProjection['status'],
+): StreamToolCallItem['state'] {
+  if (status === 'running' || status === 'monitoring' || status === 'queued') {
+    return 'busy';
+  }
+  if (status === 'starting') return 'pending';
+  if (
+    status === 'awaiting_human' ||
+    status === 'stalled' ||
+    status === 'waiting'
+  ) {
+    return 'blocked';
+  }
+  if (status === 'paused') return 'stopped';
+  if (status === 'failed' || status === 'interrupted') return 'failed';
+  return 'done';
+}
+
 export function SessionTurnView({
   block,
   language,
@@ -300,6 +343,36 @@ export function SessionTurnView({
     }
 
     case 'tool_batch': {
+      const enrichedItems: StreamToolCallItem[] = block.items.map(item => {
+        if (!item.sessionMeta) return item;
+        const threadId = item.sessionMeta.threadId;
+        const matchedThread = threadId
+          ? liveThreads.find(th => th.threadId === threadId)
+          : undefined;
+        const openDispatched =
+          matchedThread && onOpenLiveThread
+            ? () => onOpenLiveThread(matchedThread)
+            : threadId && onOpenTab
+              ? () => onOpenTab('thread', {threadId})
+              : undefined;
+        return {
+          ...item,
+          state: matchedThread
+            ? mapLiveThreadToToolState(matchedThread.status)
+            : item.state,
+          sessionMeta: {
+            ...item.sessionMeta,
+            title: matchedThread?.title || item.sessionMeta.title,
+            modelLabel:
+              matchedThread?.modelLabel || item.sessionMeta.modelLabel,
+            caption:
+              item.sessionMeta.caption ||
+              matchedThread?.lastSummary?.slice(0, 140),
+            pullRequest: matchedThread?.pullRequest ?? null,
+          },
+          onSelect: openDispatched,
+        };
+      });
       return (
         <div
           className="mp-chat-assistant-body"
@@ -315,9 +388,9 @@ export function SessionTurnView({
             </div>
           ) : null}
           <ClaudeToolActivityStack
-            items={block.items}
+            items={enrichedItems}
             language={language}
-            batchLabel={block.items.find(item => item.batchLabel)?.batchLabel}
+            batchLabel={enrichedItems.find(item => item.batchLabel)?.batchLabel}
             onOpenLightbox={onOpenLightbox}
           />
         </div>
@@ -384,6 +457,42 @@ export function SessionTurnView({
     }
 
     case 'dispatch_notice': {
+      if (block.threadId) {
+        const matchedThread = liveThreads.find(
+          th => th.threadId === block.threadId,
+        );
+        const cardState: SessionCardState = matchedThread
+          ? mapLiveThreadToCardState(matchedThread.status)
+          : 'running';
+        const openDispatched =
+          matchedThread && onOpenLiveThread
+            ? () => onOpenLiveThread(matchedThread)
+            : onOpenTab
+              ? () => onOpenTab('thread', {threadId: block.threadId})
+              : undefined;
+        return (
+          <div
+            className="mp-chat-assistant-body"
+            data-testid="session-timeline-dispatch"
+            data-seq={block.seq}
+          >
+            <ClaudeSessionLaunchCard
+              title={matchedThread?.title || block.title || block.content}
+              caption={
+                block.caption || matchedThread?.lastSummary?.slice(0, 140)
+              }
+              meta={matchedThread?.modelLabel || block.modelLabel}
+              state={cardState}
+              language={language}
+              threadId={block.threadId}
+              pullRequest={matchedThread?.pullRequest ?? null}
+              canOpen={Boolean(openDispatched)}
+              onOpen={openDispatched}
+              testId={`dispatch-launch-card-${block.threadId}`}
+            />
+          </div>
+        );
+      }
       const clock = formatClock(block.createdAt, language);
       return (
         <div

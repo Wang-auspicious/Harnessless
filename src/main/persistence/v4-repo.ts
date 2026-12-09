@@ -13,6 +13,11 @@ import {
   type CliPermissionMode,
 } from '../../shared/cli-permission-mode.ts';
 import {ForgeError} from '../../shared/errors.ts';
+import {
+  formatSessionId,
+  isForkSessionId,
+  isProjectSessionId,
+} from '../../shared/session-id-prefixes.ts';
 import type {ScopedEditReceipt} from '../../shared/scoped-edit-receipt.ts';
 import type {VerifiedEngineeringEdit} from '../../shared/workspace-suite-types.ts';
 import type {
@@ -56,16 +61,25 @@ function nowIso(): string {
   return new Date().toISOString();
 }
 
-const sessionSelect = `SELECT s.*, f.source_session_id AS fork_parent, r.name AS project_name
+const sessionSelect = `SELECT s.*, f.source_session_id AS fork_parent, f.source_post_id AS fork_source_post, r.name AS project_name
   FROM v4_master_sessions s
   LEFT JOIN v4_conversation_forks f ON f.session_id=s.id
   LEFT JOIN repositories r ON r.id=s.repo_id`;
+
+function parseForkSourceThreadId(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const slash = raw.indexOf('/');
+  if (slash <= 0) return undefined;
+  const prefix = raw.slice(0, slash).trim();
+  return prefix || undefined;
+}
 
 function mapSession(row: SqlRow): MasterSession {
   return {
     id: str(row, 'id'),
     forkParentSessionId:
       typeof row.fork_parent === 'string' ? row.fork_parent : undefined,
+    forkSourceThreadId: parseForkSourceThreadId(row.fork_source_post),
     title: str(row, 'title'),
     titleCustomized: num(row, 'title_customized') === 1,
     mode: str(row, 'mode') as MasterSessionMode,
@@ -335,7 +349,7 @@ export class V4Repository {
     readonly stage?: MasterStage;
     readonly term?: number;
   }): MasterSession {
-    const id = input.id ?? `v4s-${randomUUID().slice(0, 12)}`;
+    const id = input.id ?? formatSessionId(randomUUID().slice(0, 12));
     const now = nowIso();
     this.ctx.db
       .prepare(
@@ -396,12 +410,12 @@ export class V4Repository {
 
   listWorkspaceSessions(): MasterSession[] {
     const roots = this.listSessions('workspace').filter(
-      s => !s.id.startsWith('v4fork-') && !s.id.startsWith('inbox-fork-'),
+      s => !isForkSessionId(s.id),
     );
     return uniqueWorkspacePaths(
       [
-        ...roots.filter(s => !s.id.startsWith('v4project-')),
-        ...roots.filter(s => s.id.startsWith('v4project-')),
+        ...roots.filter(s => !isProjectSessionId(s.id)),
+        ...roots.filter(s => isProjectSessionId(s.id)),
       ],
       session => session.workspacePath,
     );
@@ -414,9 +428,8 @@ export class V4Repository {
     return this.listSessions('workspace').filter(
       session =>
         canonical.has(session.id) ||
-        session.id.startsWith('v4project-') ||
-        session.id.startsWith('v4fork-') ||
-        session.id.startsWith('inbox-fork-'),
+        isProjectSessionId(session.id) ||
+        isForkSessionId(session.id),
     );
   }
 
