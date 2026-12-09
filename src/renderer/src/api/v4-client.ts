@@ -302,6 +302,20 @@ export const v4Api = {
       {method: 'PUT', body: {permissionMode}},
     ),
 
+  setThreadPermissionMode: (
+    threadId: string,
+    permissionMode: CliPermissionMode,
+  ): Promise<{
+    readonly threadId: string;
+    readonly permissionMode: CliPermissionMode;
+    readonly appliedLive: number;
+    readonly invalidated: number;
+  }> =>
+    v4Fetch(`/api/v4/threads/${encodeURIComponent(threadId)}/permission-mode`, {
+      method: 'PUT',
+      body: {permissionMode},
+    }),
+
   getCliRuntimeSettings: (): Promise<{readonly inheritExternalMcp: boolean}> =>
     v4Fetch<{readonly inheritExternalMcp: boolean}>(
       '/api/v4/settings/cli-runtime',

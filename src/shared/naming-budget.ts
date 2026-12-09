@@ -76,3 +76,109 @@ export function clampVisualName(
   }
   return `${acc.trimEnd()}…`;
 }
+
+function takeLeadingVisualUnits(text: string, maxUnits: number): string {
+  if (maxUnits <= 0) return '';
+  let acc = '';
+  let used = 0;
+  for (const ch of text) {
+    const w = isFullWidthCodePoint(ch.codePointAt(0) ?? 0) ? 2 : 1;
+    if (used + w > maxUnits) break;
+    acc += ch;
+    used += w;
+  }
+  return acc.trimEnd();
+}
+
+function takeTrailingVisualUnits(text: string, maxUnits: number): string {
+  if (maxUnits <= 0) return '';
+  const chars = [...text];
+  const kept: string[] = [];
+  let used = 0;
+  for (let i = chars.length - 1; i >= 0; i -= 1) {
+    const ch = chars[i]!;
+    const w = isFullWidthCodePoint(ch.codePointAt(0) ?? 0) ? 2 : 1;
+    if (used + w > maxUnits) break;
+    kept.push(ch);
+    used += w;
+  }
+  return kept.reverse().join('').trimStart();
+}
+
+/**
+ * Middle-ellipsis clamp preserving BOTH opening and closing characters.
+ * Protected suffixes such as `(fork)`, `(fork 2)`, `（分叉）`, or `Bot` stay
+ * visible at the end instead of being clipped by trailing ellipsis.
+ */
+export function clampMiddleVisualName(
+  raw: string | null | undefined,
+  maxUnits: number = MAX_NAME_VISUAL_UNITS,
+  options?: {readonly preserveFork?: boolean},
+): string {
+  if (!raw) return '';
+  const preserveFork = options?.preserveFork ?? true;
+  let cleaned = raw
+    .replace(/\s+/g, ' ')
+    .replace(
+      /^(?:工作者回执|需要复核|待复核|协同会话|工程会话)\s*[·:：-]\s*/i,
+      '',
+    )
+    .trim();
+  if (!preserveFork) {
+    cleaned = cleaned
+      .replace(/\s*\(fork(?:\s*\d+)?\)\s*$/i, '')
+      .replace(/\s*（分叉）\s*$/i, '')
+      .trim();
+  }
+  if (!cleaned) return '';
+  if (measureVisualUnits(cleaned) <= maxUnits) {
+    return cleaned;
+  }
+
+  // Keep short labels intact when budget cannot safely show prefix + ellipsis + suffix.
+  const effectiveMax = Math.max(7, maxUnits);
+  if (measureVisualUnits(cleaned) <= effectiveMax) {
+    return cleaned;
+  }
+
+  // Extract a protected suffix (` (fork)`, ` (fork 2)`, `（分叉）`, or ` Bot`) if present.
+  const forkSuffixMatch = cleaned.match(
+    /(\s*\(fork(?:\s*\d+)?\)|\s*（分叉）)$/i,
+  );
+  const botSuffixMatch = !forkSuffixMatch ? cleaned.match(/(\s+Bot)$/i) : null;
+  const protectedSuffix = forkSuffixMatch?.[1] ?? botSuffixMatch?.[1] ?? '';
+
+  if (protectedSuffix) {
+    const base = cleaned
+      .slice(0, cleaned.length - protectedSuffix.length)
+      .trim();
+    const suffixUnits = measureVisualUnits(protectedSuffix);
+    const availableForBase = effectiveMax - suffixUnits - 1; // 1 unit for '…'
+    if (base && availableForBase >= 4) {
+      // Reserve leading + trailing parts of base when there is enough room, else leading + … + suffix.
+      if (availableForBase >= 8) {
+        const leadBudget = Math.max(4, Math.ceil(availableForBase * 0.56));
+        const tailBudget = Math.max(2, availableForBase - leadBudget);
+        const lead = takeLeadingVisualUnits(base, leadBudget);
+        const tail = takeTrailingVisualUnits(base, tailBudget);
+        if (lead && tail) {
+          return `${lead}…${tail}${protectedSuffix}`;
+        }
+      }
+      const lead = takeLeadingVisualUnits(base, availableForBase);
+      if (lead) {
+        return `${lead}…${protectedSuffix}`;
+      }
+    }
+  }
+
+  const innerBudget = Math.max(6, effectiveMax - 1);
+  const leadBudget = Math.max(3, Math.ceil(innerBudget * 0.55));
+  const tailBudget = Math.max(3, innerBudget - leadBudget);
+  const lead = takeLeadingVisualUnits(cleaned, leadBudget);
+  const tail = takeTrailingVisualUnits(cleaned, tailBudget);
+  if (!lead || !tail) {
+    return `${takeLeadingVisualUnits(cleaned, innerBudget)}…`;
+  }
+  return `${lead}…${tail}`;
+}

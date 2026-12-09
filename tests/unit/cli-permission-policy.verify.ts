@@ -19,7 +19,9 @@ import {
 import {
   agentChatPermissionModes,
   chatAsksNoApprovals,
+  claudeNativePermissionMode,
   cliMcpIsolationArgs,
+  cliNativePermissionOptions,
   cliPermissionLaunchArgs,
   resolveCliPermissionMode,
   savedChatPermissionMode,
@@ -31,11 +33,15 @@ describe('shared CLI permission mode & policy', () => {
     assert.equal(DEFAULT_CLI_PERMISSION_MODE, 'full-access');
     assert.deepEqual(CLI_PERMISSION_MODES, [
       'ask',
+      'plan',
       'accept-edits',
+      'dont-ask',
       'auto',
       'full-access',
     ]);
     assert.equal(isCliPermissionMode('full-access'), true);
+    assert.equal(isCliPermissionMode('plan'), true);
+    assert.equal(isCliPermissionMode('dont-ask'), true);
     assert.equal(isCliPermissionMode('yolo'), false);
     assert.equal(normalizeCliPermissionMode('auto'), 'auto');
     assert.equal(normalizeCliPermissionMode('yolo'), 'ask');
@@ -56,20 +62,57 @@ describe('shared CLI permission mode & policy', () => {
     ]);
     assert.deepEqual(agentChatPermissionModes('claude')?.modes, [
       'ask',
+      'plan',
       'accept-edits',
+      'dont-ask',
       'auto',
       'full-access',
     ]);
     assert.deepEqual(agentChatPermissionModes('agy')?.modes, [
       'ask',
+      'plan',
       'accept-edits',
       'auto',
       'full-access',
     ]);
-    assert.equal(agentChatPermissionModes('pi'), null);
+    assert.deepEqual(agentChatPermissionModes('pi')?.modes, [
+      'ask',
+      'full-access',
+    ]);
     assert.equal(chatAsksNoApprovals('pi'), true);
     assert.equal(chatAsksNoApprovals('codex'), false);
-    assert.equal(resolveCliPermissionMode('pi', 'ask'), 'full-access');
+    assert.equal(resolveCliPermissionMode('pi', 'full-access'), 'full-access');
+    assert.equal(resolveCliPermissionMode('pi', 'ask'), 'ask');
+
+    assert.deepEqual(
+      cliNativePermissionOptions('claude').map(o => o.nativeName),
+      [
+        'bypassPermissions',
+        'auto',
+        'acceptEdits',
+        'dontAsk',
+        'plan',
+        'default',
+      ],
+    );
+    assert.deepEqual(
+      cliNativePermissionOptions('codex').map(o => o.nativeName),
+      ['danger-full-access', 'workspace-write', 'read-only'],
+    );
+    assert.deepEqual(
+      cliNativePermissionOptions('agy').map(o => o.nativeName),
+      ['bypassPermissions', 'auto', 'accept-edits', 'plan', 'sandbox'],
+    );
+    assert.deepEqual(
+      cliNativePermissionOptions('pi').map(o => o.nativeName),
+      ['full-access', 'read-only'],
+    );
+    assert.equal(
+      claudeNativePermissionMode('full-access'),
+      'bypassPermissions',
+    );
+    assert.equal(claudeNativePermissionMode('dont-ask'), 'dontAsk');
+    assert.equal(claudeNativePermissionMode('plan'), 'plan');
 
     const codexSupport = agentChatPermissionModes('codex')!;
     assert.equal(savedChatPermissionMode(codexSupport, 'accept-edits'), 'ask');
@@ -119,6 +162,14 @@ describe('shared CLI permission mode & policy', () => {
       '--permission-mode',
       'acceptEdits',
     ]);
+    assert.deepEqual(cliPermissionLaunchArgs('claude', 'dont-ask'), [
+      '--permission-mode',
+      'dontAsk',
+    ]);
+    assert.deepEqual(cliPermissionLaunchArgs('claude', 'plan'), [
+      '--permission-mode',
+      'plan',
+    ]);
     assert.deepEqual(cliPermissionLaunchArgs('claude', 'ask'), [
       '--permission-prompt-tool',
       'stdio',
@@ -135,9 +186,16 @@ describe('shared CLI permission mode & policy', () => {
       '--mode',
       'accept-edits',
     ]);
+    assert.deepEqual(cliPermissionLaunchArgs('agy', 'plan'), [
+      '--mode',
+      'plan',
+    ]);
     assert.deepEqual(cliPermissionLaunchArgs('agy', 'ask'), ['--sandbox']);
 
-    assert.deepEqual(cliPermissionLaunchArgs('pi', 'ask'), []);
+    assert.deepEqual(cliPermissionLaunchArgs('pi', 'ask'), [
+      '--tools',
+      'read,grep,find,ls',
+    ]);
     assert.deepEqual(cliPermissionLaunchArgs('pi', 'full-access'), []);
 
     assert.deepEqual(cliMcpIsolationArgs('claude', false), [

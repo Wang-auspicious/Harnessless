@@ -1,5 +1,8 @@
 import {executeNativeRewind} from '../session/native-history-ops.ts';
-import {DEFAULT_CLI_PERMISSION_MODE} from '../../shared/cli-permission-mode.ts';
+import {
+  DEFAULT_CLI_PERMISSION_MODE,
+  type CliPermissionMode,
+} from '../../shared/cli-permission-mode.ts';
 import {randomUUID} from 'node:crypto';
 import {join} from 'node:path';
 import type {DatabaseSync} from 'node:sqlite';
@@ -17,6 +20,7 @@ import {
   type BotGroupReplyMode,
   type BotGroupToolTrace,
   type BotGroupTurn,
+  type IncomingMailReceiptItem,
 } from '../../shared/bot-group.ts';
 import {
   buildJournalItemKey,
@@ -71,6 +75,7 @@ export interface GroupMemberInvokeInput {
   readonly thinkingLevel?: NonNullable<
     BotGroupTurn['composerRun']
   >['thinkingLevel'];
+  readonly permissionMode?: CliPermissionMode;
   readonly systemPrompt: string;
   readonly userPrompt: string;
   readonly signal: AbortSignal;
@@ -92,6 +97,7 @@ export interface GroupMemberInvokeResult {
   readonly durationMs?: number;
   readonly transcriptPath?: string;
   readonly providerSessionId?: string;
+  readonly usage?: import('../session/persistent-cli/persistent-cli-types.ts').PersistentTurnContextUsage;
 }
 
 export interface BotGroupRuntimeOptions {
@@ -175,6 +181,7 @@ export class BotGroupRuntime {
   >();
   private readonly inflightTasks = new Set<Promise<void>>();
   private readonly turnRequesters = new Map<string, BotTurnRequester>();
+  private readonly roomPermissionModes = new Map<string, CliPermissionMode>();
   private readonly turnSettledListeners = new Set<
     (ev: BotTurnSettledEvent) => void
   >();
@@ -524,7 +531,9 @@ export class BotGroupRuntime {
           thinkingLevel: input.thinkingLevel,
           systemPrompt: baseSystemPrompt,
           readOnly: false,
-          permissionMode: DEFAULT_CLI_PERMISSION_MODE,
+          permissionMode:
+            this.roomPermissionModes.get(home.id) ??
+            DEFAULT_CLI_PERMISSION_MODE,
           inheritExternalMcp: this.getInheritExternalMcp?.() ?? false,
           sessionFile,
           resumeSessionId:
@@ -598,22 +607,55 @@ export class BotGroupRuntime {
     this.emitJournalEntry(entry);
   }
 
+  async applyRoomPermissionMode(
+    groupId: string,
+    permissionMode: CliPermissionMode,
+  ): Promise<{
+    readonly permissionMode: CliPermissionMode;
+    readonly appliedLive: number;
+    readonly invalidated: number;
+  }> {
+    this.roomPermissionModes.set(groupId, permissionMode);
+    const outcome = this.persistentPool
+      ? await this.persistentPool.applyPermissionModeByPrefix(
+          botRoomSessionId(groupId),
+          permissionMode,
+        )
+      : {appliedLive: 0, invalidated: 0};
+    return {
+      permissionMode,
+      appliedLive: outcome.appliedLive,
+      invalidated: outcome.invalidated,
+    };
+  }
+
+  getRoomPermissionMode(groupId: string): CliPermissionMode {
+    return this.roomPermissionModes.get(groupId) ?? DEFAULT_CLI_PERMISSION_MODE;
+  }
+
   async deliverMailboxWake(input: {
     readonly botId: string;
     readonly text: string;
     readonly batchCount: number;
     readonly latencyMs: number;
     readonly mailIds: readonly string[];
+    readonly mailReceipts?: readonly IncomingMailReceiptItem[];
   }): Promise<{
     readonly message: BotGroupMessage;
     readonly wokenBotIds: readonly string[];
   }> {
     const home = this.openHome(input.botId);
+    const firstReceipt = input.mailReceipts?.[0];
+    const cleanSender =
+      input.batchCount === 1
+        ? firstReceipt?.senderName || firstReceipt?.subject || '线程回执'
+        : `${input.batchCount} 条线程回执`;
     const sent = await this.sendMessage({
       groupId: home.id,
       text: input.text,
-      authorName: `Mailbox (${input.batchCount} 回执 · ${input.latencyMs}ms)`,
-      senderKind: 'bot',
+      authorName: cleanSender,
+      senderKind: 'mail_wake',
+      mailReceipts: input.mailReceipts,
       skipSteerIfBusy: true,
     });
     return {message: sent.message, wokenBotIds: sent.wokenBotIds};
@@ -837,7 +879,8 @@ export class BotGroupRuntime {
     readonly composerRun?: BotGroupTurn['composerRun'];
     readonly protocolPrompt?: string;
     readonly authorName?: string;
-    readonly senderKind?: 'human' | 'bot';
+    readonly senderKind?: 'human' | 'bot' | 'mail_wake';
+    readonly mailReceipts?: readonly IncomingMailReceiptItem[];
     readonly projectPath?: string;
     readonly requester?: BotTurnRequester;
     readonly skipSteerIfBusy?: boolean;
@@ -1015,6 +1058,9 @@ export class BotGroupRuntime {
             content: result.message.text,
             senderName: result.message.author.name,
             senderKind: input.senderKind ?? 'human',
+            ...(input.mailReceipts?.length
+              ? {mailReceipts: input.mailReceipts}
+              : {}),
           },
         });
         this.emitJournalEntry(entry);
@@ -1703,6 +1749,10 @@ export class BotGroupRuntime {
           providerRoute: run?.cliId ? null : bot.providerRoute,
         },
         thinkingLevel: run?.thinkingLevel,
+        permissionMode:
+          run?.permissionMode ??
+          this.roomPermissionModes.get(group.id) ??
+          DEFAULT_CLI_PERMISSION_MODE,
         sessionId: member.sessionId,
         sessionFile,
         operationId: delivery.operationId,
@@ -2023,13 +2073,17 @@ export class BotGroupRuntime {
             finalSegmentText,
             'completed',
             outcome.modelLabel,
-            {durationMs},
+            {
+              durationMs,
+              ...(outcome.usage ? {usage: outcome.usage} : {}),
+            },
           );
           activeAssistantText = '';
         }
         this.turnMachine?.completeTurn(delivery.operationId, attemptId, {
           modelLabel: outcome.modelLabel,
           postId: delivery.operationId,
+          ...(outcome.usage ? {usage: outcome.usage} : {}),
         });
       }
       if (settledMsg) {
@@ -2186,7 +2240,10 @@ export class BotGroupRuntime {
             thinkingLevel: input.thinkingLevel,
             systemPrompt: input.systemPrompt,
             readOnly: false,
-            permissionMode: DEFAULT_CLI_PERMISSION_MODE,
+            permissionMode:
+              input.permissionMode ??
+              this.roomPermissionModes.get(input.group.id) ??
+              DEFAULT_CLI_PERMISSION_MODE,
             inheritExternalMcp: this.getInheritExternalMcp?.() ?? false,
             sessionFile: cliId === 'pi' ? input.sessionFile : undefined,
             resumeSessionId:
@@ -2218,11 +2275,18 @@ export class BotGroupRuntime {
                 }
               : async () => null,
         });
+        let capturedUsage:
+          | import('../session/persistent-cli/persistent-cli-types.ts').PersistentTurnContextUsage
+          | undefined;
         try {
           const reply = await acquired.handle.runTurn({
             prompt: input.userPrompt,
             model: input.bot.model || undefined,
             thinkingLevel: input.thinkingLevel,
+            permissionMode:
+              input.permissionMode ??
+              this.roomPermissionModes.get(input.group.id) ??
+              DEFAULT_CLI_PERMISSION_MODE,
             signal: input.signal,
             onProgress: (kind, delta) => {
               if (kind === 'summary') {
@@ -2232,6 +2296,9 @@ export class BotGroupRuntime {
                 textBuf += delta;
                 input.onStream?.({liveText: textBuf});
               }
+            },
+            onContextUsage: usage => {
+              capturedUsage = usage;
             },
             onToolEvent: ev => {
               let enrichedEv = ev;
@@ -2267,6 +2334,7 @@ export class BotGroupRuntime {
             durationMs: 0,
             transcriptPath: reply.transcriptPath || input.sessionFile,
             providerSessionId: reply.providerSessionId,
+            usage: capturedUsage,
           };
         } finally {
           if (!acquired.handle.isAlive) {

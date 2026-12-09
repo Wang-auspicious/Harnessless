@@ -8,7 +8,9 @@ import {
   type BotSidebarWorkerSummary,
 } from '../../../../../shared/bot-group.ts';
 import {useSessionStoreSelector} from '../../../store/session-store.ts';
+import {AgentBrandIcon, resolveBrandFromModelOrCli} from '../AgentAvatar.tsx';
 import {CdsIcon} from '../CdsIcon.tsx';
+import {SidebarStatusMark} from '../SidebarStatusMark.tsx';
 import {t, type StudioLang} from '../studioLocale.ts';
 import {BotAvatar} from './BotAvatar.tsx';
 import './sidebar-bots-section.css';
@@ -118,6 +120,7 @@ export function SidebarBotsSection({
   collapsed,
   hideSleeping,
   language,
+  theme,
   onToggleCollapsed,
   onToggleHideSleeping,
   onOpenBot,
@@ -272,11 +275,7 @@ export function SidebarBotsSection({
               />
             </span>
             <span className="sbs-row-name">{bot.name}</span>
-            <span
-              className="sbs-live-dot"
-              data-tone={tone}
-              aria-hidden="true"
-            />
+            <SidebarStatusMark tone={tone} language={language} />
           </button>
           {workers.length > 0 ? (
             <button
@@ -332,15 +331,18 @@ export function SidebarBotsSection({
                     .join(' · ')}
                   onClick={() => onOpenWorker(w)}
                 >
-                  <span
-                    className="sbs-worker-dot"
-                    data-tone={workerTone}
-                    aria-hidden="true"
-                  />
+                  <span className="csb-harness-icon" aria-hidden="true">
+                    <AgentBrandIcon
+                      kernelId={resolveBrandFromModelOrCli(w.modelLabel)}
+                      theme={theme}
+                      size={14}
+                    />
+                  </span>
                   <span className="sbs-worker-title">{w.title}</span>
                   {w.projectName ? (
                     <span className="sbs-worker-meta">{w.projectName}</span>
                   ) : null}
+                  <SidebarStatusMark tone={workerTone} language={language} />
                 </button>
               );
             })}
@@ -394,11 +396,7 @@ export function SidebarBotsSection({
             </span>
             <span className="sbs-row-name">{group.name}</span>
             <span className="sbs-group-count">{group.memberBotIds.length}</span>
-            <span
-              className="sbs-live-dot"
-              data-tone={groupTone}
-              aria-hidden="true"
-            />
+            <SidebarStatusMark tone={groupTone} language={language} />
           </button>
         </div>
       </div>

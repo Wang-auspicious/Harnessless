@@ -512,3 +512,87 @@ test('turn_completed back-binds persisted CollabPostRecord onto streamed assista
     assert.equal(blocks[0]!.post?.channelId, 'ch-main-1');
   }
 });
+
+test('middle-ellipsis preserves opening/closing chars and (fork) suffix; legacy wakeup latency text parses cleanly into mailReceipts', async () => {
+  const {clampMiddleVisualName} =
+    await import('../../src/shared/naming-budget.ts');
+  const {parseLegacyMailboxWakeReceipts} =
+    await import('../../src/renderer/src/components/session/session-timeline-projection.ts');
+  const {workspaceConversationTitle} =
+    await import('../../src/renderer/src/components/v4/studioLocale.ts');
+
+  // Middle-ellipsis must preserve leading chars, trailing chars, and (fork) / Bot suffix
+  const clampedFork = clampMiddleVisualName(
+    '核查 persistent-cli 三家适配器历史操作 (fork)',
+    20,
+    {preserveFork: true},
+  );
+  assert.ok(
+    clampedFork.includes('…'),
+    `expected middle ellipsis: ${clampedFork}`,
+  );
+  assert.ok(
+    clampedFork.startsWith('核查'),
+    `expected prefix kept: ${clampedFork}`,
+  );
+  assert.ok(
+    clampedFork.endsWith('(fork)'),
+    `expected (fork) kept: ${clampedFork}`,
+  );
+
+  const clampedBot = clampMiddleVisualName('架构与规格 Bot', 11);
+  assert.ok(
+    clampedBot.startsWith('架构'),
+    `expected prefix kept: ${clampedBot}`,
+  );
+  assert.ok(
+    clampedBot.endsWith('Bot'),
+    `expected Bot suffix kept: ${clampedBot}`,
+  );
+
+  // Root master chat fork should display as 主聊天 (fork), never bare repo name
+  const forkSession: MasterSession = {
+    id: 'fork-11111111-2222-3333-4444-555555555555',
+    title: 'repo-software-factory (fork)',
+    mode: 'team',
+    executionMode: 'auto',
+    workspacePath: '/tmp/repo-software-factory',
+    projectName: 'repo-software-factory',
+    sessionKind: 'workspace',
+    stage: 'intent',
+    forkParentSessionId: 'v4s-master-1',
+    hubId: 'hub-1',
+    repoId: 'repo-1',
+    term: 1,
+    crPassed: false,
+    activePlanId: null,
+    createdAt: '2026-12-09T02:00:00.000Z',
+    updatedAt: '2026-12-09T02:00:00.000Z',
+  };
+  assert.equal(
+    workspaceConversationTitle(forkSession, 'zh-CN'),
+    '主聊天 (fork)',
+  );
+  assert.equal(
+    workspaceConversationTitle(forkSession, 'en'),
+    'Master chat (fork)',
+  );
+
+  // Legacy latency-tagged wakeup text should strip latency telemetry into structured mailReceipts
+  const legacyText = [
+    '收到 1 条新回执（事件边沿唤醒延迟 60ms）：',
+    '',
+    '1. **架构与规格 Bot 完成：核查 persistent-cli 三家适配器历史操作**（来自 `bot:architect-lead:b28f2c`）',
+    '核查完成，未改任何文件。',
+    '',
+    '请基于以上真实结果核查并给出你的汇总结论；如需继续推进请直接行动。',
+  ].join('\n');
+  const parsed = parseLegacyMailboxWakeReceipts(
+    legacyText,
+    'Mailbox (1 回执 · 60ms)',
+  );
+  assert.equal(parsed?.length, 1);
+  assert.equal(parsed?.[0]?.subject, '核查 persistent-cli 三家适配器历史操作');
+  assert.equal(parsed?.[0]?.body, '核查完成，未改任何文件。');
+  assert.ok(!JSON.stringify(parsed).includes('60ms'));
+});

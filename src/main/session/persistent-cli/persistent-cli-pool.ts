@@ -304,6 +304,43 @@ export class PersistentCliPool {
     return matchingKeys.length;
   }
 
+  /**
+   * Live-switches permission mode on matching warm CLI handles when supported
+   * (e.g. Claude `set_permission_mode` control request, Codex per-turn policy);
+   * otherwise cleanly invalidates the handle so the next turn respawns with
+   * the new native CLI flags while preserving session resume history.
+   */
+  async applyPermissionModeByPrefix(
+    sessionId: string,
+    mode: import('../../../shared/cli-permission-mode.ts').CliPermissionMode,
+  ): Promise<{readonly appliedLive: number; readonly invalidated: number}> {
+    const prefix = `${sessionId}::`;
+    const matchingKeys = [...this.entries.keys()].filter(
+      key => key === sessionId || key.startsWith(prefix),
+    );
+    let appliedLive = 0;
+    let invalidated = 0;
+    for (const key of matchingKeys) {
+      const entry = this.entries.get(key);
+      if (!entry) continue;
+      if (
+        entry.handle.isAlive &&
+        typeof entry.handle.setPermissionMode === 'function'
+      ) {
+        const ok = await entry.handle
+          .setPermissionMode(mode)
+          .catch(() => false);
+        if (ok) {
+          appliedLive += 1;
+          continue;
+        }
+      }
+      await this.invalidate(key);
+      invalidated += 1;
+    }
+    return {appliedLive, invalidated};
+  }
+
   async invalidateAll(): Promise<number> {
     const keys = [...this.entries.keys()];
     if (keys.length === 0) return 0;

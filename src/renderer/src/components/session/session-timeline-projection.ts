@@ -83,6 +83,17 @@ export interface TimelineDecisionPrompt {
   readonly threadId?: string;
 }
 
+export interface TimelineMailReceipt {
+  readonly id?: string;
+  readonly fromHandle?: string;
+  readonly senderName?: string;
+  readonly subject?: string;
+  readonly type?: string;
+  readonly outcome?: 'succeeded' | 'failed';
+  readonly body: string;
+  readonly threadId?: string;
+}
+
 export type SessionTimelineBlock =
   | {
       readonly kind: 'user_message';
@@ -94,8 +105,9 @@ export type SessionTimelineBlock =
       readonly authorName?: string;
       readonly createdAt: string;
       readonly post?: CollabPostRecord;
-      readonly senderKind?: 'human' | 'bot';
+      readonly senderKind?: 'human' | 'bot' | 'mail_wake';
       readonly senderName?: string;
+      readonly mailReceipts?: readonly TimelineMailReceipt[];
     }
   | {
       readonly kind: 'thinking';
@@ -664,6 +676,105 @@ function extractPlanItems(
   return [];
 }
 
+function parseStructuredMailReceipts(
+  raw: unknown,
+): readonly TimelineMailReceipt[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const out: TimelineMailReceipt[] = [];
+  for (const item of raw) {
+    const rec = asRecord(item);
+    if (!rec) continue;
+    const body = asString(rec.body);
+    const subject = asString(rec.subject) || undefined;
+    const senderName = asString(rec.senderName) || undefined;
+    const fromHandle = asString(rec.fromHandle) || undefined;
+    if (!body && !subject && !senderName) continue;
+    out.push({
+      id: asString(rec.id) || undefined,
+      fromHandle,
+      senderName: senderName || fromHandle,
+      subject,
+      type: asString(rec.type) || undefined,
+      outcome: rec.outcome === 'failed' ? 'failed' : 'succeeded',
+      body,
+      threadId: asString(rec.threadId) || undefined,
+    });
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function stripWakeFooterBoilerplate(body: string): string {
+  return body
+    .replace(
+      /\n+请基于以上(?:真实结果核查并给出你的汇总结论；如需继续推进请直接行动|回执继续处理或给出汇总结论)[。.]?\s*$/,
+      '',
+    )
+    .trim();
+}
+
+export function parseLegacyMailboxWakeReceipts(
+  content: string,
+  senderName?: string,
+): readonly TimelineMailReceipt[] | undefined {
+  const trimmed = content.trim();
+  if (!trimmed) return undefined;
+  const isLegacyWake =
+    /^收到\s+\d+\s+条新回执（事件边沿唤醒延迟\s+\d+ms）[:：]/.test(trimmed) ||
+    /^Mailbox\s*\(\d+\s*回执/i.test(senderName ?? '');
+  if (!isLegacyWake) return undefined;
+
+  const cleaned = stripWakeFooterBoilerplate(
+    trimmed.replace(
+      /^收到\s+\d+\s+条新回执（事件边沿唤醒延迟\s+\d+ms）[:：]\s*/,
+      '',
+    ),
+  );
+  if (!cleaned) return undefined;
+
+  const itemRegex =
+    /(?:^|\n)\d+\.\s+\*\*([^*]+)\*\*（来自\s*`([^`]+)`）\s*\n?/g;
+  const matches = [...cleaned.matchAll(itemRegex)];
+  if (matches.length === 0) {
+    return [
+      {
+        senderName:
+          senderName && !/^Mailbox\s*\(/i.test(senderName)
+            ? senderName
+            : '线程回执',
+        subject: '线程回执',
+        outcome: /失败|error|failed/i.test(cleaned.slice(0, 120))
+          ? 'failed'
+          : 'succeeded',
+        body: cleaned,
+      },
+    ];
+  }
+
+  const out: TimelineMailReceipt[] = [];
+  for (let i = 0; i < matches.length; i += 1) {
+    const m = matches[i]!;
+    const subject = (m[1] ?? '').trim();
+    const fromHandle = (m[2] ?? '').trim();
+    const startIdx = (m.index ?? 0) + m[0].length;
+    const endIdx =
+      i + 1 < matches.length
+        ? (matches[i + 1]!.index ?? cleaned.length)
+        : cleaned.length;
+    const body = stripWakeFooterBoilerplate(cleaned.slice(startIdx, endIdx));
+    const displaySubject = subject
+      .replace(/^[^\s]+(?:\s+Bot)?\s+完成[:：]\s*/i, '')
+      .trim();
+    out.push({
+      fromHandle,
+      senderName: subject.match(/^(.+?\s+Bot)\s+完成[:：]/)?.[1] || fromHandle,
+      subject: displaySubject || subject || '线程回执',
+      outcome: /失败|error|failed/i.test(subject) ? 'failed' : 'succeeded',
+      body,
+    });
+  }
+  return out.length > 0 ? out : undefined;
+}
+
 /**
  * Pure monotonic timeline projection from `SessionJournalEntry[]`.
  *
@@ -782,14 +893,37 @@ export function projectSessionTimeline(input: {
       const postId = asString(payload.postId) || entry.turnId;
       representedPostIds.add(postId);
       const linkedPost = postById.get(postId);
+      const content = asString(payload.content) || linkedPost?.content || '';
+      const rawSenderName =
+        asString(payload.senderName) ||
+        asString(payload.authorName) ||
+        linkedPost?.authorName;
+      const rawSenderKind = asString(payload.senderKind);
+      const structuredReceipts = parseStructuredMailReceipts(
+        payload.mailReceipts,
+      );
+      const parsedReceipts =
+        structuredReceipts ??
+        parseLegacyMailboxWakeReceipts(content, rawSenderName);
+      const senderKind: 'human' | 'bot' | 'mail_wake' | undefined =
+        parsedReceipts?.length || rawSenderKind === 'mail_wake'
+          ? 'mail_wake'
+          : rawSenderKind === 'bot'
+            ? 'bot'
+            : rawSenderKind === 'human'
+              ? 'human'
+              : undefined;
       blocks.push({
         kind: 'user_message',
         key: `entry-${entry.entryId}`,
         seq: entry.seq,
         turnId: entry.turnId,
         postId,
-        content: asString(payload.content) || linkedPost?.content || '',
-        authorName: asString(payload.authorName) || linkedPost?.authorName,
+        content,
+        authorName: rawSenderName,
+        senderName: rawSenderName,
+        senderKind,
+        mailReceipts: parsedReceipts,
         createdAt: linkedPost?.createdAt ?? entry.createdAt,
         post: linkedPost,
       });

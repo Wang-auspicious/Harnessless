@@ -72,6 +72,7 @@ export interface PersistentCliTurnRequest {
   readonly onShellCalls?: (calls: readonly ShellCall[]) => void;
   readonly onWebFetch?: (call: WebFetchCall) => void;
   readonly onContextUsage?: (usage: PersistentTurnContextUsage) => void;
+  readonly permissionMode?: CliPermissionMode;
 }
 
 export interface NativeRewindOutcome {
@@ -102,6 +103,7 @@ export interface PersistentCliHandle {
   readonly lastUsedAt: number;
   runTurn(req: PersistentCliTurnRequest): Promise<LocalCliInvokeResult>;
   steer(text: string): Promise<boolean>;
+  setPermissionMode?(mode: CliPermissionMode): Promise<boolean>;
   rewindBeforeMessage?(input: {
     readonly targetText?: string;
     readonly entryId?: string;

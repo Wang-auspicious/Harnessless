@@ -2,7 +2,11 @@ import {spawn, type ChildProcessWithoutNullStreams} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {tmpdir} from 'node:os';
 import {getNativeCliHistoryCapabilities} from '../../shared/cli-history-capabilities.ts';
-import {DEFAULT_CLI_PERMISSION_MODE} from '../../shared/cli-permission-mode.ts';
+import {
+  DEFAULT_CLI_PERMISSION_MODE,
+  type CliPermissionMode,
+} from '../../shared/cli-permission-mode.ts';
+import {codexStructuredPermissionPolicy} from '../../shared/codex-permission-policy.ts';
 import {readProviderPlan} from '../orchestration/conversation-plan.ts';
 import {resolveNormalizedModelLaunch} from '../providers/agent-model-probe.ts';
 import {CodexNativeQuestions} from '../providers/codex-native-questions.ts';
@@ -179,7 +183,7 @@ function readCodexToolMeta(item: Record<string, unknown>): {
 export class CodexAppServerSession implements PersistentCliHandle {
   readonly cliId = 'codex' as const;
   readonly key: string;
-  readonly identity: string;
+  identity: string;
   readonly capabilities = getNativeCliHistoryCapabilities('codex');
 
   private readonly spec: PersistentCliLaunchSpec;
@@ -191,6 +195,7 @@ export class CodexAppServerSession implements PersistentCliHandle {
   private initializedPromise: Promise<void> | null = null;
   private threadId = '';
   private currentModel: string;
+  private currentPermissionMode: CliPermissionMode;
   private lastTurnId = '';
   private completedTurns = 0;
   private activeTurn: ActiveCodexTurn | null = null;
@@ -204,6 +209,8 @@ export class CodexAppServerSession implements PersistentCliHandle {
     this.key = spec.key;
     this.identity = buildPersistentIdentity(spec);
     this.currentModel = spec.model?.trim() ?? '';
+    this.currentPermissionMode =
+      spec.permissionMode ?? DEFAULT_CLI_PERMISSION_MODE;
 
     const override = spec.commandOverride;
     let exe: string;
@@ -418,8 +425,7 @@ export class CodexAppServerSession implements PersistentCliHandle {
           );
           const openMethod = resume ? 'thread/resume' : 'thread/start';
           const threadOpenConfig = buildCodexThreadOpenConfig({
-            permissionMode:
-              this.spec.permissionMode ?? DEFAULT_CLI_PERMISSION_MODE,
+            permissionMode: this.currentPermissionMode,
             inheritExternalMcp: Boolean(this.spec.inheritExternalMcp),
             servers,
             hostTools:
@@ -492,6 +498,17 @@ export class CodexAppServerSession implements PersistentCliHandle {
       this.initializedPromise = null;
       throw error;
     }
+  }
+
+  async setPermissionMode(mode: CliPermissionMode): Promise<boolean> {
+    if (!this.isAlive) return false;
+    if (this.spec.readOnly || this.spec.strictToolFree) return false;
+    this.currentPermissionMode = mode;
+    this.identity = buildPersistentIdentity({
+      ...this.spec,
+      permissionMode: mode,
+    });
+    return true;
   }
 
   async runTurn(req: PersistentCliTurnRequest): Promise<LocalCliInvokeResult> {
@@ -660,11 +677,28 @@ export class CodexAppServerSession implements PersistentCliHandle {
       };
 
       const promptText = (warm ? req.decisionDelta : undefined) ?? req.prompt;
+      const effectiveMode = req.permissionMode ?? this.currentPermissionMode;
+      this.currentPermissionMode = effectiveMode;
+      const livePolicy = codexStructuredPermissionPolicy(effectiveMode);
+      const sandboxPolicy =
+        this.spec.readOnly || this.spec.strictToolFree
+          ? {type: 'readOnly'}
+          : livePolicy.sandbox === 'danger-full-access'
+            ? {type: 'dangerFullAccess'}
+            : livePolicy.sandbox === 'workspace-write'
+              ? {type: 'workspaceWrite'}
+              : {type: 'readOnly'};
+      const approvalPolicy =
+        this.spec.readOnly || this.spec.strictToolFree
+          ? 'never'
+          : livePolicy.approvalPolicy;
       void this.request('turn/start', {
         threadId: this.threadId,
         ...(req.model?.trim() ? {model: req.model.trim()} : {}),
         effort,
         summary: 'auto',
+        approvalPolicy,
+        sandboxPolicy,
         ...(req.outputSchema ? {outputSchema: req.outputSchema} : {}),
         ...(this.spec.hostToolsOnly ? {environments: []} : {}),
         input: buildCodexTurnInput(promptText, req.inputImages),
@@ -910,8 +944,7 @@ export class CodexAppServerSession implements PersistentCliHandle {
             turnId: turn.turnId,
             cwd: this.spec.cwd,
             mountedHost: Boolean(this.spec.hostBridge?.bridgeScriptPath),
-            permissionMode:
-              this.spec.permissionMode ?? DEFAULT_CLI_PERMISSION_MODE,
+            permissionMode: this.currentPermissionMode,
             hostPermission: turn.req.hostPermission,
             promptTimeoutMs: turn.req.promptTimeoutMs,
           },

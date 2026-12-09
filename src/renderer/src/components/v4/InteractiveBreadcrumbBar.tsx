@@ -9,7 +9,10 @@ import {
 } from 'react';
 import {createPortal} from 'react-dom';
 import type {WorkspaceTabId} from '../../api/v4-types.ts';
-import {clampVisualName} from '../../../../shared/naming-budget.ts';
+import {
+  clampMiddleVisualName,
+  measureVisualUnits,
+} from '../../../../shared/naming-budget.ts';
 import {CdsIcon} from './CdsIcon.tsx';
 import {BotAvatar} from './bots/BotAvatar.tsx';
 import type {
@@ -68,6 +71,106 @@ function lampTitle(tone: ConversationLampTone, language: StudioLang): string {
   }
 }
 
+/**
+ * Allocates visual-unit budgets across breadcrumb segments for a given pixel width.
+ * Short segments (`<= 8` visual units like `主聊天` or `2 条线程`) keep their full text,
+ * while longer segments shrink with middle-ellipsis so both opening & closing characters
+ * (including `(fork)` / `Bot`) stay visible even when the right drawer is open.
+ */
+export function computeBreadcrumbUnitBudgets(
+  segments: readonly BreadcrumbSegment[],
+  availableWidthPx: number,
+): readonly number[] {
+  if (segments.length === 0) return [];
+  const compact =
+    availableWidthPx > 0 &&
+    (availableWidthPx < 540 ||
+      (segments.length >= 4 && availableWidthPx < 600));
+  const UNIT_PX = 7.8; // ~13px font: 1 ASCII unit ≈ 7.8px, 1 CJK char (2 units) ≈ 15.6px
+  let fixedChromePx = 74; // status dot + `...` menu button + outer spacing
+  const naturalUnits = segments.map((seg, idx) => {
+    fixedChromePx += idx > 0 ? (compact ? 10 : 14) : 0; // `/` separator + gap
+    fixedChromePx += compact ? 16 : 20; // button padding + internal flex gaps
+    if (seg.botAvatar) fixedChromePx += compact ? 18 : 20;
+    else if (seg.groupAvatars?.length)
+      fixedChromePx += 12 + seg.groupAvatars.slice(0, 2).length * 11;
+    else if (seg.previewAvatars?.length)
+      fixedChromePx += 10 + seg.previewAvatars.slice(0, 3).length * 10;
+    else if (seg.projectColor) fixedChromePx += 12;
+    if (typeof seg.countBadge === 'number' && seg.countBadge > 0)
+      fixedChromePx += 16;
+    if (seg.lamp && (!compact || seg.isLeaf)) fixedChromePx += 11;
+    if (seg.items && seg.items.length > 0) fixedChromePx += compact ? 12 : 14;
+    return measureVisualUnits(seg.label.trim());
+  });
+
+  const totalNaturalUnits = naturalUnits.reduce((sum, u) => sum + u, 0);
+  const availUnits = Math.max(
+    segments.length * 4 + 4,
+    Math.floor((availableWidthPx - fixedChromePx) / UNIT_PX),
+  );
+  if (availUnits >= totalNaturalUnits) {
+    return naturalUnits.map(u => Math.max(u, 30));
+  }
+
+  // Minimum floor per segment: keep short labels intact, reserve extra room for leaf/fork labels.
+  const floors = segments.map((seg, idx) => {
+    const nat = naturalUnits[idx]!;
+    if (nat <= 6) return nat;
+    const isFork = /\(fork(?:\s*\d+)?\)|（分叉）$/i.test(seg.label);
+    if (seg.isLeaf) return Math.min(nat, isFork ? 14 : 11);
+    if (seg.kind === 'master_chat' || seg.kind === 'explorer')
+      return Math.min(nat, compact ? 6 : 8);
+    return Math.min(nat, compact ? 5 : 8);
+  });
+
+  const floorTotal = floors.reduce((sum, u) => sum + u, 0);
+  if (floorTotal > availUnits) {
+    let over = floorTotal - availUnits;
+    for (let i = 0; i < floors.length && over > 0; i += 1) {
+      const seg = segments[i]!;
+      const minKeep = seg.isLeaf ? 8 : 4;
+      const reducible = Math.max(0, floors[i]! - minKeep);
+      const cut = Math.min(reducible, over);
+      floors[i]! -= cut;
+      over -= cut;
+    }
+  }
+
+  const budgets = [...floors];
+  let remaining = availUnits - budgets.reduce((sum, u) => sum + u, 0);
+  if (remaining > 0) {
+    // Distribute leftover budget weighted toward leaf -> project -> collaborator -> root.
+    const weights = segments.map((seg, idx) => {
+      if (budgets[idx]! >= naturalUnits[idx]!) return 0;
+      if (seg.isLeaf) return 3;
+      if (seg.kind === 'project' || seg.kind === 'collaborator') return 1.5;
+      return 1;
+    });
+    for (let pass = 0; pass < 3 && remaining > 0; pass += 1) {
+      const activeWeight = weights.reduce<number>(
+        (sum, w, idx) => (budgets[idx]! < naturalUnits[idx]! ? sum + w : sum),
+        0,
+      );
+      if (activeWeight <= 0) break;
+      let spent = 0;
+      for (let i = 0; i < segments.length; i += 1) {
+        const deficit = naturalUnits[i]! - budgets[i]!;
+        if (deficit <= 0 || weights[i]! <= 0) continue;
+        const share = Math.min(
+          deficit,
+          Math.max(1, Math.floor((remaining * weights[i]!) / activeWeight)),
+        );
+        budgets[i]! += share;
+        spent += share;
+      }
+      if (spent <= 0) break;
+      remaining -= spent;
+    }
+  }
+  return budgets;
+}
+
 export function InteractiveBreadcrumbBar({
   segments,
   projectName,
@@ -99,7 +202,32 @@ export function InteractiveBreadcrumbBar({
   const [focusedItemIdx, setFocusedItemIdx] = useState(0);
   const statusWrapRef = useRef<HTMLDivElement | null>(null);
   const barRef = useRef<HTMLDivElement | null>(null);
+  const clusterRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const [clusterWidth, setClusterWidth] = useState<number>(720);
+
+  useEffect(() => {
+    const el = clusterRef.current;
+    if (!el) return;
+    const update = () => {
+      const w = el.getBoundingClientRect().width;
+      if (w > 0) setClusterWidth(w);
+    };
+    update();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => update());
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const isCompactTrail = Boolean(
+    segments?.length &&
+    clusterWidth > 0 &&
+    (clusterWidth < 540 || (segments.length >= 4 && clusterWidth < 600)),
+  );
+  const segmentBudgets = segments?.length
+    ? computeBreadcrumbUnitBudgets(segments, clusterWidth)
+    : [];
 
   const openSegment = segments?.find(seg => seg.id === openSegmentId) ?? null;
 
@@ -287,10 +415,13 @@ export function InteractiveBreadcrumbBar({
       data-testid="interactive-breadcrumb-bar"
       ref={barRef}
     >
-      <div className="mpw-title-cluster cds-breadcrumb-cluster">
+      <div
+        className="mpw-title-cluster cds-breadcrumb-cluster"
+        ref={clusterRef}
+      >
         {segments && segments.length > 0 ? (
           <nav
-            className="cds-conv-trail"
+            className={`cds-conv-trail${isCompactTrail ? ' is-compact' : ''}`}
             aria-label={t(language, '对话层级导航', 'Conversation hierarchy')}
           >
             {segments.map((seg, index) => {
@@ -369,7 +500,11 @@ export function InteractiveBreadcrumbBar({
                     ) : null}
 
                     <span className="cds-crumb-seg-label">
-                      {clampVisualName(seg.label)}
+                      {clampMiddleVisualName(
+                        seg.label,
+                        segmentBudgets[index] ?? 24,
+                        {preserveFork: true},
+                      )}
                     </span>
 
                     {typeof seg.countBadge === 'number' &&
@@ -377,7 +512,7 @@ export function InteractiveBreadcrumbBar({
                       <span className="cds-crumb-count">{seg.countBadge}</span>
                     ) : null}
 
-                    {seg.lamp ? (
+                    {seg.lamp && (!isCompactTrail || seg.isLeaf) ? (
                       <span
                         className="cds-nav-lamp"
                         data-tone={seg.lamp}
@@ -475,7 +610,7 @@ export function InteractiveBreadcrumbBar({
               onClick={onToggleTitleMenu}
             >
               <b className="mpw-title" id="chat-title">
-                {clampVisualName(currentTitle)}
+                {clampMiddleVisualName(currentTitle, 26, {preserveFork: true})}
               </b>
               {onToggleTitleMenu ? (
                 <CdsIcon name="CaretDown" size="xs" />

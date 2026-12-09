@@ -217,7 +217,10 @@ export class PiPersistentSession implements PersistentCliHandle {
     }
 
     const hostBridgeArgs = buildCliHostBridgeArgs('pi', spec.hostBridge);
-    if (spec.readOnly && hostBridgeArgs.length === 0) {
+    if (
+      (spec.readOnly || spec.permissionMode === 'ask') &&
+      hostBridgeArgs.length === 0
+    ) {
       args.push('--tools', PI_READ_ONLY_TOOLS, '--no-mcp');
     }
 

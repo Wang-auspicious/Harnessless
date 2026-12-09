@@ -1631,11 +1631,22 @@ export class MasterAgentEngine {
     permissionMode: CliPermissionMode,
   ): Promise<MasterSession> {
     const updated = this.store.v4.updateSession(sessionId, {permissionMode});
-    await this.sessionRunner.persistentPool.invalidateBySessionPrefix(
+    await this.sessionRunner.persistentPool.applyPermissionModeByPrefix(
       sessionId,
+      permissionMode,
     );
     this.publish({type: 'v4.session.updated', session: updated});
     return updated;
+  }
+
+  async updateThreadPermissionMode(
+    threadId: string,
+    permissionMode: CliPermissionMode,
+  ): Promise<{readonly appliedLive: number; readonly invalidated: number}> {
+    return await this.sessionRunner.persistentPool.applyPermissionModeByPrefix(
+      threadId,
+      permissionMode,
+    );
   }
 
   createProjectConversation(

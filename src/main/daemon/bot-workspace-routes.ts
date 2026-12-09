@@ -1,3 +1,4 @@
+import {isCliPermissionMode} from '../../shared/cli-permission-mode.ts';
 import {parseComposerRun} from './composer-run-options.ts';
 import type {IncomingMessage, ServerResponse} from 'node:http';
 import {basename} from 'node:path';
@@ -1525,6 +1526,25 @@ export async function handleBotGroupRoute(
     const b = await body();
     const messageId = reqString(b, 'messageId', 200);
     const outcome = await master.botGroups.rewindGroup(groupId, messageId);
+    return send(outcome);
+  }
+  if (
+    groupId &&
+    action === 'permission-mode' &&
+    (req.method === 'PUT' || req.method === 'PATCH' || req.method === 'POST')
+  ) {
+    const b = await body();
+    if (!isCliPermissionMode(b.permissionMode)) {
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'Invalid permissionMode value',
+        400,
+      );
+    }
+    const outcome = await master.botGroups.applyRoomPermissionMode(
+      groupId,
+      b.permissionMode,
+    );
     return send(outcome);
   }
 

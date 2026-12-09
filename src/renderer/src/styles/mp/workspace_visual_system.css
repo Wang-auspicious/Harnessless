@@ -148,7 +148,7 @@ body.studio {
  * 1. Rounded island shell (clean sidebar well + rounded main & right cards)
  * ---------------------------------------------------------------------------- */
 body.studio .mp-shell {
-  --mp-sidebar-width: clamp(232px, 20vw, 280px);
+  --mp-sidebar-width: clamp(232px, 20vw, 268px);
   --hrd-well: var(--ws-sidebar);
   --hrd-center-bg: var(--ws-surface);
   --hrd-right-bg: var(--ws-surface);
@@ -6118,10 +6118,16 @@ body.studio .cds-conv-trail {
 }
 
 body.studio .cds-crumb-seg {
+  flex: 0 1 auto;
   min-width: 0;
-  max-width: 220px;
+  max-width: 260px;
   gap: 5px;
   padding: 0 6px;
+}
+
+body.studio .cds-crumb-seg.is-master_chat,
+body.studio .cds-crumb-seg.is-explorer {
+  flex: 0 0 auto;
 }
 
 body.studio .cds-crumb-seg.is-open {
@@ -6132,7 +6138,18 @@ body.studio .cds-crumb-seg.is-open {
 body.studio .cds-crumb-seg.is-leaf {
   color: var(--ws-ink);
   font-weight: 600;
-  max-width: 260px;
+  max-width: 320px;
+  min-width: 72px;
+  flex: 0 1 auto;
+}
+
+body.studio .cds-conv-trail.is-compact .cds-crumb-seg {
+  padding: 0 4px;
+  gap: 3px;
+}
+
+body.studio .cds-conv-trail.is-compact .cds-crumb-sep {
+  margin: 0 -1px;
 }
 
 body.studio .cds-crumb-seg.is-explorer {
@@ -6142,7 +6159,6 @@ body.studio .cds-crumb-seg.is-explorer {
 
 body.studio .cds-crumb-seg-label {
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
 }
@@ -7175,4 +7191,10 @@ body.studio .is-claude-popup {
 
 body.studio .mpw-model-menu.is-claude-model-card {
   width: min(326px, calc(100vw - 20px));
+}
+
+body.studio .mpw-perm-default-tag {
+  font-weight: 450;
+  font-size: 11px;
+  color: var(--ws-ink-muted);
 }

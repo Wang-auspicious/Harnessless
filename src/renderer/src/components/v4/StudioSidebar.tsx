@@ -25,8 +25,10 @@ import type {
   UnifiedThreadProjection,
 } from '../../api/v4-types.ts';
 import {isActiveTurnState} from '../session/session-timeline-projection.ts';
-import {AgentBrandIcon} from './AgentAvatar.tsx';
+import {AgentBrandIcon, resolveBrandFromModelOrCli} from './AgentAvatar.tsx';
+import {clampMiddleVisualName} from '../../../../shared/naming-budget.ts';
 import {visibleWithOverflow} from '../../../../shared/sidebar-list-overflow.ts';
+import {SidebarStatusMark} from './SidebarStatusMark.tsx';
 import {BotAvatar} from './bots/BotAvatar.tsx';
 import {SidebarBotsSection} from './bots/SidebarBotsSection.tsx';
 import type {WorkspaceItem} from './WorkspaceItemDialog.tsx';
@@ -388,7 +390,38 @@ export function StudioSidebar({
   );
   const [expandedWorkflows, setExpandedWorkflows] = useState<
     Record<string, boolean>
-  >({});
+  >(() => {
+    try {
+      const raw = window.localStorage.getItem(
+        'harnessless.sidebar.expandedWorkflows.v1',
+      );
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, boolean>)
+        : {};
+    } catch {
+      return {};
+    }
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        'harnessless.sidebar.expandedWorkflows.v1',
+        JSON.stringify(expandedWorkflows),
+      );
+    } catch {
+      // Storage may be unavailable in restricted contexts.
+    }
+  }, [expandedWorkflows]);
+  const chiefPrimaryCli =
+    botSidebarSummary?.bots.find(b => b.botId === 'chief-supervisor')
+      ?.primaryCli ??
+    botSidebarSummary?.bots[0]?.primaryCli ??
+    'pi';
+  const botCliById = new Map(
+    (botSidebarSummary?.bots ?? []).map(b => [b.botId, b.primaryCli]),
+  );
   const prevDirectCountByProjectRef = useRef<Record<string, number>>({});
   const [expandedWorkerLists, setExpandedWorkerLists] = useState<
     Record<string, boolean>
@@ -934,40 +967,34 @@ export function StudioSidebar({
                             language,
                           )
                         : th.modelLabel;
-                      const displayTitle = cleanSidebarDisplayTitle(
+                      const displayTitle = clampMiddleVisualName(
                         localizeThreadTitle(th.title, language, displayBot),
+                        inFamily ? 16 : 19,
+                        {preserveFork: true},
                       );
-                      const shortModelTag = th.modelLabel
-                        ? th.modelLabel
-                            .split('·')
-                            .at(-1)
-                            ?.trim()
-                            .split('/')
-                            .at(-1)
-                            ?.trim() || ''
-                        : '';
-                      const metaParts: string[] = [];
-                      if (workspaceName) metaParts.push(workspaceName);
-                      if (node.statusTag) metaParts.push(node.statusTag);
-                      if (
-                        shortModelTag &&
-                        shortModelTag !== 'CLI default' &&
-                        shortModelTag !== 'chief'
-                      ) {
-                        metaParts.push(shortModelTag);
-                      } else if (!node.statusTag && displayBot) {
-                        metaParts.push(displayBot);
-                      }
                       const branchText = node.branchLabel || '';
-                      const hasMetaLine =
-                        metaParts.length > 0 || Boolean(branchText);
                       const timeLabel =
                         node.relativeTimeLabel || node.durationLabel;
+                      const harnessBrand = resolveBrandFromModelOrCli(
+                        th.modelLabel,
+                        th.botId ? botCliById.get(th.botId) : undefined,
+                      );
+                      const statusMarkTone =
+                        node.dotTone === 'running'
+                          ? 'running'
+                          : node.dotTone === 'attention'
+                            ? 'attention'
+                            : node.dotTone === 'error'
+                              ? 'error'
+                              : th.completed && !isSelected && node.statusTag
+                                ? 'done'
+                                : 'idle';
                       const tooltipParts = [
-                        displayTitle,
+                        th.title,
                         [
                           workspaceName,
                           displayBot,
+                          th.modelLabel,
                           branchText,
                           node.statusTag || timeLabel,
                         ]
@@ -983,7 +1010,7 @@ export function StudioSidebar({
                           data-level={level}
                         >
                           <div
-                            className={`csb-card-shell${isSelected ? ' is-active' : ''}${th.completed ? ' is-completed' : ''}${!hasMetaLine ? ' is-single-line' : ''}`}
+                            className={`csb-card-shell${isSelected ? ' is-active' : ''}${statusMarkTone === 'idle' ? ' is-idle' : ''}${th.completed ? ' is-completed' : ''}`}
                             data-menu-open={isMenuOpen ? 'true' : undefined}
                             draggable
                             onDragStart={event => {
@@ -1010,10 +1037,11 @@ export function StudioSidebar({
                           >
                             <button
                               type="button"
-                              className={`csb-card-btn${!hasMetaLine ? ' is-single-line' : ''}`}
+                              className="csb-card-btn"
                               data-testid={`sidebar-live-thread-${th.threadId}`}
                               data-thread-status={th.status}
                               data-dot-tone={node.dotTone}
+                              data-harness-brand={harnessBrand}
                               title={tooltipParts.join('\n')}
                               onClick={() => {
                                 if (onOpenLiveThread) {
@@ -1026,97 +1054,85 @@ export function StudioSidebar({
                                 }
                               }}
                             >
-                              <span className="csb-dot-slot" aria-hidden="true">
-                                <span
-                                  className="csb-status-dot"
-                                  data-tone={node.dotTone}
+                              <span
+                                className="csb-harness-icon"
+                                aria-hidden="true"
+                              >
+                                <AgentBrandIcon
+                                  kernelId={harnessBrand}
+                                  theme={theme}
+                                  size={inFamily ? 14 : 15}
                                 />
                               </span>
-                              <span className="csb-card-body">
-                                <span className="csb-card-title-row">
-                                  <span className="csb-card-title">
-                                    {displayTitle}
-                                  </span>
-                                  {th.pullRequest ? (
-                                    <ThreadPrIcon
-                                      pr={th.pullRequest}
-                                      language={language}
-                                      size="xs"
-                                      onOpen={
-                                        onThreadMenuAction
-                                          ? () =>
-                                              onThreadMenuAction(th, {
-                                                type: 'open_pr',
-                                              })
-                                          : undefined
-                                      }
-                                    />
-                                  ) : null}
-                                  {timeLabel ? (
-                                    <span className="csb-card-tail">
-                                      {timeLabel}
-                                    </span>
-                                  ) : null}
+                              <span className="csb-card-title-wrap">
+                                <span className="csb-card-title">
+                                  {displayTitle}
                                 </span>
-                                {hasMetaLine ? (
-                                  <span className="csb-card-meta">
-                                    {metaParts.map((part, idx) => (
-                                      <span key={`${part}-${idx}`}>
-                                        {idx > 0 ? (
-                                          <span className="csb-card-meta-sep">
-                                            {' · '}
-                                          </span>
-                                        ) : null}
-                                        {part}
-                                      </span>
-                                    ))}
-                                    {branchText ? (
-                                      <>
-                                        {metaParts.length > 0 ? (
-                                          <span className="csb-card-meta-sep">
-                                            ·
-                                          </span>
-                                        ) : null}
-                                        <span className="csb-card-meta-branch">
-                                          {branchText}
-                                        </span>
-                                      </>
-                                    ) : null}
+                                {workspaceName ? (
+                                  <span className="csb-card-detail">
+                                    · {workspaceName}
                                   </span>
+                                ) : null}
+                                {th.pullRequest ? (
+                                  <ThreadPrIcon
+                                    pr={th.pullRequest}
+                                    language={language}
+                                    size="xs"
+                                    onOpen={
+                                      onThreadMenuAction
+                                        ? () =>
+                                            onThreadMenuAction(th, {
+                                              type: 'open_pr',
+                                            })
+                                        : undefined
+                                    }
+                                  />
                                 ) : null}
                               </span>
                             </button>
-                            {onThreadMenuAction ? (
-                              <button
-                                type="button"
-                                className="csb-more-btn"
-                                data-testid={`thread-more-${th.threadId}`}
-                                aria-label={t(
-                                  language,
-                                  `线程操作：${displayTitle}`,
-                                  `Thread options: ${displayTitle}`,
-                                )}
-                                aria-haspopup="menu"
-                                aria-expanded={isMenuOpen}
-                                onClick={event => {
-                                  event.stopPropagation();
-                                  setSessionCtxMenu(null);
-                                  const rect =
-                                    event.currentTarget.getBoundingClientRect();
-                                  setThreadCtxMenu({
-                                    thread: th,
-                                    rect: {
-                                      top: rect.top,
-                                      bottom: rect.bottom,
-                                      left: rect.left,
-                                      right: rect.right,
-                                    },
-                                  });
-                                }}
-                              >
-                                <MoreDotsIcon />
-                              </button>
-                            ) : null}
+                            <span className="csb-row-right">
+                              {onThreadMenuAction ? (
+                                <button
+                                  type="button"
+                                  className="csb-more-btn"
+                                  data-testid={`thread-more-${th.threadId}`}
+                                  aria-label={t(
+                                    language,
+                                    `线程操作：${displayTitle}`,
+                                    `Thread options: ${displayTitle}`,
+                                  )}
+                                  aria-haspopup="menu"
+                                  aria-expanded={isMenuOpen}
+                                  onClick={event => {
+                                    event.stopPropagation();
+                                    setSessionCtxMenu(null);
+                                    const rect =
+                                      event.currentTarget.getBoundingClientRect();
+                                    setThreadCtxMenu({
+                                      thread: th,
+                                      rect: {
+                                        top: rect.top,
+                                        bottom: rect.bottom,
+                                        left: rect.left,
+                                        right: rect.right,
+                                      },
+                                    });
+                                  }}
+                                >
+                                  <MoreDotsIcon />
+                                </button>
+                              ) : null}
+                              {timeLabel ? (
+                                <span className="csb-card-tail">
+                                  {timeLabel}
+                                </span>
+                              ) : null}
+                              <SidebarStatusMark
+                                tone={statusMarkTone}
+                                compact={threadViewMode !== 'threads'}
+                                language={language}
+                              />
+                            </span>
                           </div>
 
                           {node.children.length > 0 ? (
@@ -1171,12 +1187,15 @@ export function StudioSidebar({
                       const archivedWorkers = node.historyNodes.filter(
                         w => w.thread.archived,
                       );
+                      const childAttention =
+                        node.needsYouCount > 0 || node.attentionWorkerCount > 0;
+                      const forcedExpanded =
+                        Boolean(searchQuery.trim()) || childAttention;
                       const defaultExpanded =
-                        Boolean(searchQuery.trim()) ||
-                        s.id === activeSessionId ||
-                        node.activeWorkerCount > 0;
-                      const isExpanded =
-                        expandedWorkflows[foldKey] ?? defaultExpanded;
+                        s.id === activeSessionId || node.activeWorkerCount > 0;
+                      const isExpanded = forcedExpanded
+                        ? true
+                        : (expandedWorkflows[foldKey] ?? defaultExpanded);
                       const showAllWorkers =
                         expandedWorkerLists[foldKey] ?? false;
                       const workerPage = visibleWithOverflow(
@@ -1191,44 +1210,38 @@ export function StudioSidebar({
                         !isForkSessionId(s.id) &&
                         !isProjectSessionId(s.id) &&
                         !node.isOrchestrationInbox;
-                      const cleanTitle = cleanSidebarDisplayTitle(
-                        isPrimaryMaster
-                          ? workspaceConversationTitle(
-                              s,
-                              language,
-                              node.baseTitle,
-                            )
-                          : localizeSessionTitle(node.baseTitle, language),
+                      const isForkRow = Boolean(
+                        s.forkParentSessionId || isForkSessionId(s.id),
                       );
-                      const sessionMetaParts: string[] = [];
-                      if (showWorkspaceBadge && projectName) {
-                        sessionMetaParts.push(projectName);
-                      }
-                      if (node.activeWorkerCount > 0) {
-                        sessionMetaParts.push(
-                          t(
-                            language,
-                            `${node.activeWorkerCount} 运行中`,
-                            `${node.activeWorkerCount} running`,
-                          ),
-                        );
-                      } else if (
-                        node.needsYouCount > 0 ||
-                        node.attentionWorkerCount > 0
-                      ) {
-                        sessionMetaParts.push(
-                          t(language, '待确认', 'Needs input'),
-                        );
-                      } else if (totalChildCount > 0 && !showWorkspaceBadge) {
-                        sessionMetaParts.push(
-                          t(
-                            language,
-                            `${totalChildCount} 条线程`,
-                            `${totalChildCount} threads`,
-                          ),
-                        );
-                      }
-                      const hasSessionMeta = sessionMetaParts.length > 0;
+                      const rawTitle =
+                        isPrimaryMaster || isForkRow
+                          ? workspaceConversationTitle(s, language)
+                          : localizeSessionTitle(node.baseTitle, language);
+                      const cleanTitle = isForkRow
+                        ? clampMiddleVisualName(rawTitle, inFamily ? 16 : 20, {
+                            preserveFork: true,
+                          })
+                        : cleanSidebarDisplayTitle(rawTitle);
+                      const sessionBrand = resolveBrandFromModelOrCli(
+                        s.forkSourceThreadId
+                          ? liveThreads.find(
+                              th => th.threadId === s.forkSourceThreadId,
+                            )?.modelLabel
+                          : undefined,
+                        chiefPrimaryCli,
+                      );
+                      const childTone = childAttention
+                        ? 'attention'
+                        : node.activeWorkerCount > 0
+                          ? 'running'
+                          : 'idle';
+                      const toggleChildren = () => {
+                        if (forcedExpanded) return;
+                        setExpandedWorkflows(prev => ({
+                          ...prev,
+                          [foldKey]: !isExpanded,
+                        }));
+                      };
 
                       return (
                         <div
@@ -1239,129 +1252,152 @@ export function StudioSidebar({
                           data-level={depth > 0 ? 3 : 2}
                         >
                           <div
-                            className={`csb-card-shell${isSelected ? ' is-active' : ''}${!hasSessionMeta ? ' is-single-line' : ''}`}
+                            className={`csb-card-shell${isSelected ? ' is-active' : ''}${dotTone === 'idle' ? ' is-idle' : ''}`}
                             data-menu-open={isMenuOpen ? 'true' : undefined}
                           >
                             <button
                               type="button"
-                              className={`csb-card-btn${!hasSessionMeta ? ' is-single-line' : ''}`}
+                              className="csb-card-btn"
                               data-dot-tone={dotTone}
+                              data-harness-brand={sessionBrand}
                               onClick={() => {
                                 onSelectNav('chat');
                                 onSelectSession(s.id);
                               }}
-                              title={cleanTitle}
+                              title={rawTitle}
                             >
-                              <span className="csb-dot-slot" aria-hidden="true">
-                                <span
-                                  className="csb-status-dot"
-                                  data-tone={dotTone}
+                              <span
+                                className={`csb-harness-icon${hasChildren && !forcedExpanded ? ' is-toggleable' : ''}`}
+                                aria-hidden="true"
+                                onClick={e => {
+                                  if (hasChildren && !forcedExpanded) {
+                                    e.stopPropagation();
+                                    toggleChildren();
+                                  }
+                                }}
+                              >
+                                <AgentBrandIcon
+                                  kernelId={sessionBrand}
+                                  theme={theme}
+                                  size={inFamily ? 14 : 15}
                                 />
                               </span>
-                              <span className="csb-card-body">
-                                <span className="csb-card-title-row">
-                                  <span className="csb-card-title">
-                                    {cleanTitle}
-                                  </span>
-                                  {isPrimaryMaster &&
-                                  cleanTitle !==
-                                    t(language, '主聊天', 'Master chat') ? (
-                                    <span className="csb-master-pill">
-                                      {t(language, '主聊', 'Master')}
-                                    </span>
-                                  ) : null}
-                                  {node.relativeTimeLabel ? (
-                                    <time className="csb-card-tail">
-                                      {node.relativeTimeLabel}
-                                    </time>
-                                  ) : null}
+                              <span className="csb-card-title-wrap">
+                                <span className="csb-card-title">
+                                  {cleanTitle}
                                 </span>
-                                {hasSessionMeta ? (
-                                  <span className="csb-card-meta">
-                                    {sessionMetaParts.join(' · ')}
+                                {isPrimaryMaster &&
+                                cleanTitle !==
+                                  t(language, '主聊天', 'Master chat') ? (
+                                  <span className="csb-master-pill">
+                                    {t(language, '主聊', 'Master')}
+                                  </span>
+                                ) : null}
+                                {showWorkspaceBadge && projectName ? (
+                                  <span className="csb-card-detail">
+                                    · {projectName}
                                   </span>
                                 ) : null}
                               </span>
                             </button>
 
-                            <button
-                              type="button"
-                              className="csb-more-btn"
-                              data-testid={`session-more-${s.id}`}
-                              aria-label={t(
-                                language,
-                                `对话操作：${cleanTitle}`,
-                                `Session options: ${cleanTitle}`,
-                              )}
-                              aria-haspopup="menu"
-                              aria-expanded={isMenuOpen}
-                              onClick={event => {
-                                event.stopPropagation();
-                                setThreadCtxMenu(null);
-                                const rect =
-                                  event.currentTarget.getBoundingClientRect();
-                                const top = Math.min(
-                                  rect.bottom + 4,
-                                  Math.max(12, window.innerHeight - 180),
-                                );
-                                const left = Math.min(
-                                  rect.left,
-                                  Math.max(12, window.innerWidth - 224),
-                                );
-                                setSessionCtxMenu(prev =>
-                                  prev?.session.id === s.id
-                                    ? null
-                                    : {
-                                        session: s,
-                                        isOrchestrationInbox:
-                                          node.isOrchestrationInbox,
-                                        top,
-                                        left,
-                                      },
-                                );
-                              }}
-                            >
-                              <MoreDotsIcon />
-                            </button>
-                          </div>
+                            <span className="csb-row-right">
+                              {hasChildren ? (
+                                <button
+                                  type="button"
+                                  className="csb-inline-fold"
+                                  data-child-tone={
+                                    !isExpanded ? childTone : undefined
+                                  }
+                                  aria-expanded={isExpanded}
+                                  aria-label={t(
+                                    language,
+                                    isExpanded
+                                      ? `收起 ${totalChildCount} 条线程`
+                                      : `展开 ${totalChildCount} 条线程`,
+                                    isExpanded
+                                      ? `Collapse ${totalChildCount} child threads`
+                                      : `Expand ${totalChildCount} child threads`,
+                                  )}
+                                  title={t(
+                                    language,
+                                    isExpanded
+                                      ? `收起 ${totalChildCount} 条线程`
+                                      : `展开 ${totalChildCount} 条线程`,
+                                    isExpanded
+                                      ? `Hide ${totalChildCount} sub-threads`
+                                      : `Show ${totalChildCount} sub-threads`,
+                                  )}
+                                  onClick={e => {
+                                    e.stopPropagation();
+                                    toggleChildren();
+                                  }}
+                                >
+                                  <CdsIcon
+                                    name={
+                                      isExpanded ? 'CaretDown' : 'CaretRight'
+                                    }
+                                    size="xs"
+                                  />
+                                  {!isExpanded ? (
+                                    <span>{totalChildCount}</span>
+                                  ) : null}
+                                </button>
+                              ) : null}
 
-                          {hasChildren ? (
-                            <button
-                              type="button"
-                              className="csb-child-fold-btn"
-                              aria-expanded={isExpanded}
-                              aria-label={t(
-                                language,
-                                isExpanded
-                                  ? `收起 ${totalChildCount} 条线程`
-                                  : `展开 ${totalChildCount} 条线程`,
-                                isExpanded
-                                  ? `Collapse ${totalChildCount} child threads`
-                                  : `Expand ${totalChildCount} child threads`,
-                              )}
-                              onClick={e => {
-                                e.stopPropagation();
-                                setExpandedWorkflows(prev => ({
-                                  ...prev,
-                                  [foldKey]: !isExpanded,
-                                }));
-                              }}
-                            >
-                              <span
-                                className="csb-fold-chevron"
-                                data-open={isExpanded ? 'true' : undefined}
-                              >
-                                <CdsIcon name="CaretDown" size="xs" />
-                              </span>
-                              <span>
-                                {t(
+                              <button
+                                type="button"
+                                className="csb-more-btn"
+                                data-testid={`session-more-${s.id}`}
+                                aria-label={t(
                                   language,
-                                  `${totalChildCount} 条线程`,
-                                  `${totalChildCount} threads`,
+                                  `对话操作：${cleanTitle}`,
+                                  `Session options: ${cleanTitle}`,
                                 )}
-                              </span>
-                            </button>
-                          ) : null}
+                                aria-haspopup="menu"
+                                aria-expanded={isMenuOpen}
+                                onClick={event => {
+                                  event.stopPropagation();
+                                  setThreadCtxMenu(null);
+                                  const rect =
+                                    event.currentTarget.getBoundingClientRect();
+                                  const top = Math.min(
+                                    rect.bottom + 4,
+                                    Math.max(12, window.innerHeight - 180),
+                                  );
+                                  const left = Math.min(
+                                    rect.left,
+                                    Math.max(12, window.innerWidth - 224),
+                                  );
+                                  setSessionCtxMenu(prev =>
+                                    prev?.session.id === s.id
+                                      ? null
+                                      : {
+                                          session: s,
+                                          isOrchestrationInbox:
+                                            node.isOrchestrationInbox,
+                                          top,
+                                          left,
+                                        },
+                                  );
+                                }}
+                              >
+                                <MoreDotsIcon />
+                              </button>
+
+                              {node.relativeTimeLabel ? (
+                                <time className="csb-card-tail">
+                                  {node.relativeTimeLabel}
+                                </time>
+                              ) : null}
+
+                              <SidebarStatusMark
+                                tone={dotTone}
+                                compact={threadViewMode !== 'threads'}
+                                language={language}
+                              />
+                            </span>
+                          </div>
 
                           {isExpanded && hasWorkers ? (
                             <div
@@ -1635,15 +1671,17 @@ export function StudioSidebar({
                                 <CdsIcon name="CaretDown" size="xs" />
                               </span>
                               <span
-                                className="csb-project-badge"
-                                style={{
-                                  color: resolveProjectDotColor(
-                                    project.folderName,
-                                  ),
-                                }}
+                                className="csb-project-dot-slot"
                                 aria-hidden="true"
                               >
-                                {project.folderName.slice(0, 1).toUpperCase()}
+                                <span
+                                  className="csb-project-dot"
+                                  style={{
+                                    background: resolveProjectDotColor(
+                                      project.folderName,
+                                    ),
+                                  }}
+                                />
                               </span>
                               <span className="csb-project-name">
                                 {project.folderName}

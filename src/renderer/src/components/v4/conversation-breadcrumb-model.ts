@@ -870,9 +870,7 @@ export function buildConversationBreadcrumbSegments(
     level3Entries.push({
       id: `fork:${fork.id}`,
       kind: 'thread',
-      label: cleanSidebarDisplayTitle(
-        workspaceConversationTitle(fork, language),
-      ),
+      label: workspaceConversationTitle(fork, language),
       badge: t(language, '分叉', 'Fork'),
       lamp,
       active: activeLevel3ForkId === fork.id,
@@ -930,9 +928,7 @@ export function buildConversationBreadcrumbSegments(
       ...botForks.map(fork => ({
         id: `fork:${fork.id}`,
         kind: 'thread' as const,
-        label: cleanSidebarDisplayTitle(
-          workspaceConversationTitle(fork, language),
-        ),
+        label: workspaceConversationTitle(fork, language),
         badge: t(language, '分叉', 'Fork'),
         lamp:
           activeView.kind === 'master_chat' &&

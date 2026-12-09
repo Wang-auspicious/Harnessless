@@ -1,8 +1,12 @@
 import {spawn, type ChildProcessWithoutNullStreams} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {getNativeCliHistoryCapabilities} from '../../../shared/cli-history-capabilities.ts';
-import {DEFAULT_CLI_PERMISSION_MODE} from '../../../shared/cli-permission-mode.ts';
 import {
+  DEFAULT_CLI_PERMISSION_MODE,
+  type CliPermissionMode,
+} from '../../../shared/cli-permission-mode.ts';
+import {
+  claudeNativePermissionMode,
   cliMcpIsolationArgs,
   cliPermissionLaunchArgs,
 } from '../../../shared/cli-permission-support.ts';
@@ -128,13 +132,21 @@ function readClaudeUsage(raw: unknown): PersistentTurnContextUsage | undefined {
 export class ClaudePersistentSession implements PersistentCliHandle {
   readonly cliId = 'claude' as const;
   readonly key: string;
-  readonly identity: string;
+  identity: string;
   readonly capabilities = getNativeCliHistoryCapabilities('claude');
 
   private readonly spec: PersistentCliLaunchSpec;
   private child: ChildProcessWithoutNullStreams;
   private framer: NdjsonLineFramer;
   private currentModel: string;
+  private currentPermissionMode: CliPermissionMode;
+  private readonly pendingControlResponses = new Map<
+    string,
+    {
+      readonly resolve: (ok: boolean) => void;
+      readonly timer: ReturnType<typeof setTimeout>;
+    }
+  >();
   private _providerSessionId: string | undefined;
   private activeTurn: ActiveClaudeTurn | null = null;
   private _lastUsedAt = Date.now();
@@ -148,6 +160,8 @@ export class ClaudePersistentSession implements PersistentCliHandle {
     this.key = spec.key;
     this.identity = buildPersistentIdentity(spec);
     this.currentModel = spec.model?.trim() ?? '';
+    this.currentPermissionMode =
+      spec.permissionMode ?? DEFAULT_CLI_PERMISSION_MODE;
     this._providerSessionId = spec.resumeSessionId;
 
     this.framer = this.createFramer();
@@ -204,10 +218,15 @@ export class ClaudePersistentSession implements PersistentCliHandle {
     );
 
     const args: string[] = cli.directNodeEntry ? [cli.directNodeEntry] : [];
-    const permissionArgs = cliPermissionLaunchArgs(
-      'claude',
-      this.spec.permissionMode ?? DEFAULT_CLI_PERMISSION_MODE,
-    );
+    const effectiveMode =
+      this.currentPermissionMode ??
+      this.spec.permissionMode ??
+      DEFAULT_CLI_PERMISSION_MODE;
+    const permissionArgs = cliPermissionLaunchArgs('claude', effectiveMode);
+    const allowLiveBypassArg =
+      effectiveMode !== 'full-access' && !this.spec.readOnly
+        ? ['--allow-dangerously-skip-permissions']
+        : [];
     const mcpIsolationArgs = cliMcpIsolationArgs(
       'claude',
       Boolean(this.spec.inheritExternalMcp),
@@ -219,6 +238,7 @@ export class ClaudePersistentSession implements PersistentCliHandle {
       '--output-format',
       'stream-json',
       '--verbose',
+      ...allowLiveBypassArg,
       ...permissionArgs,
       ...mcpIsolationArgs,
     );
@@ -370,6 +390,11 @@ export class ClaudePersistentSession implements PersistentCliHandle {
       };
     }
 
+    const requestedMode = req.permissionMode;
+    if (requestedMode && requestedMode !== this.currentPermissionMode) {
+      await this.setPermissionMode(requestedMode);
+    }
+
     const requestedModel = req.model?.trim();
     if (requestedModel && requestedModel !== this.currentModel) {
       this.writeFrame({
@@ -511,9 +536,43 @@ export class ClaudePersistentSession implements PersistentCliHandle {
     return outcome;
   }
 
+  async setPermissionMode(mode: CliPermissionMode): Promise<boolean> {
+    if (!this.isAlive) return false;
+    if (mode === this.currentPermissionMode) return true;
+    const requestId = randomUUID();
+    const nativeMode = claudeNativePermissionMode(mode);
+    const sent = this.writeFrame({
+      type: 'control_request',
+      request_id: requestId,
+      request: {subtype: 'set_permission_mode', mode: nativeMode},
+    });
+    if (!sent) return false;
+    const accepted = await new Promise<boolean>(resolve => {
+      const timer = setTimeout(() => {
+        this.pendingControlResponses.delete(requestId);
+        resolve(false);
+      }, 2_500);
+      timer.unref?.();
+      this.pendingControlResponses.set(requestId, {resolve, timer});
+    });
+    if (accepted) {
+      this.currentPermissionMode = mode;
+      this.identity = buildPersistentIdentity({
+        ...this.spec,
+        permissionMode: mode,
+      });
+    }
+    return accepted;
+  }
+
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    for (const pending of this.pendingControlResponses.values()) {
+      clearTimeout(pending.timer);
+      pending.resolve(false);
+    }
+    this.pendingControlResponses.clear();
     if (this.activeTurn && !this.activeTurn.settled) {
       const turn = this.activeTurn;
       turn.settled = true;
@@ -593,6 +652,25 @@ export class ClaudePersistentSession implements PersistentCliHandle {
     const type = typeof record.type === 'string' ? record.type : '';
     if (typeof record.session_id === 'string' && record.session_id) {
       this._providerSessionId = record.session_id;
+    }
+
+    if (type === 'control_response') {
+      const resp = asObj(record.response);
+      const reqId =
+        typeof resp.request_id === 'string'
+          ? resp.request_id
+          : typeof record.request_id === 'string'
+            ? record.request_id
+            : '';
+      const pending = reqId
+        ? this.pendingControlResponses.get(reqId)
+        : undefined;
+      if (pending) {
+        clearTimeout(pending.timer);
+        this.pendingControlResponses.delete(reqId);
+        pending.resolve(resp.subtype !== 'error');
+      }
+      return;
     }
 
     const turn = this.activeTurn;

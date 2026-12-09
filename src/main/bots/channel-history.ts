@@ -1,5 +1,8 @@
 import {randomUUID} from 'node:crypto';
-import {formatForkSessionId} from '../../shared/session-id-prefixes.ts';
+import {
+  formatForkSessionId,
+  isProjectSessionId,
+} from '../../shared/session-id-prefixes.ts';
 import {isBotInboxConversation} from '../../shared/bot-chat.ts';
 import {ForgeError} from '../../shared/errors.ts';
 import type {
@@ -236,10 +239,25 @@ export function forkConversation(
       .get(sessionId, channelId);
     if (!channel)
       throw new ForgeError('NOT_FOUND', 'Channel no longer exists', 404);
-    const baseTitle = (title || source.title).replace(
+    const sourceFolder = source.workspacePath
+      .replace(/[\\/]+$/, '')
+      .split(/[\\/]/)
+      .pop();
+    const rawBaseTitle = (title || source.title).replace(
       /(?: \(fork(?: \d+)?\)|（分叉）)$/i,
       '',
     );
+    const isRootMasterChat =
+      !title &&
+      !isProjectSessionId(source.id) &&
+      !source.forkParentSessionId &&
+      (!rawBaseTitle ||
+        rawBaseTitle === source.projectName ||
+        rawBaseTitle === sourceFolder ||
+        /^(?:新对话|新会话|未命名会话|主聊天|new (?:conversation|session)|master chat|untitled)$/i.test(
+          rawBaseTitle,
+        ));
+    const baseTitle = isRootMasterChat ? '主聊天' : rawBaseTitle;
     const existingForkTitles = new Set(
       db
         .prepare('SELECT title FROM v4_master_sessions')

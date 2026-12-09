@@ -1,6 +1,6 @@
 import {useEffect, useRef, useState, type ReactElement} from 'react';
 import type {DiscoveredLocalCli} from '../../../../main/providers/local-cli-discovery.ts';
-import {clampVisualName} from '../../../../shared/naming-budget.ts';
+import {clampMiddleVisualName} from '../../../../shared/naming-budget.ts';
 import {CdsIcon} from './CdsIcon.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
 
@@ -278,7 +278,9 @@ export function TitleBar({
       >
         {openTabs.map(tab => {
           const isActive = activeCenterTabId === tab.id;
-          const label = clampVisualName(tab.title);
+          const label = clampMiddleVisualName(tab.title, 24, {
+            preserveFork: true,
+          });
           const dotClass = 'is-coordinator';
           return (
             <div

@@ -1,44 +1,61 @@
 /* ============================================================================
- * Claude Desktop 1:1 Left Thread Sidebar Styles (REA-verified from ion-dist.asar)
- * Tokens derived directly from shared-styles-CNVwaWaA.css & c6a992d55-x6jr7I9j.css
+ * Compact Workspace Sidebar: Spaces (Projects), Threads & Nested Sub-Threads
+ * Measurements: 268px default width, 8px horizontal list inset, 30px parent
+ * rows (7px radius, 7px/9px gaps), 26px nested child rows with 1.5px curved
+ * 9x17px L-connectors, bare 15px/14px leading CLI harness icons, and a
+ * trailing 14px status slot (900ms arc spinner, translucent attention pill,
+ * 7px filled done dot, 7px 1.5px hollow idle ring).
  * ============================================================================ */
 
 :root,
 :root[data-theme='light'],
 :root[data-mode='light'] {
-  --csb-row-h: 32px;
-  --csb-row-ctl: 24px;
-  --csb-radius-pill: 8px;
-  --csb-row-stack-gap: 2px;
-  --csb-ink-primary: rgba(0, 0, 0, 0.9);
-  --csb-ink-secondary: rgba(0, 0, 0, 0.6);
-  --csb-ink-muted: rgba(0, 0, 0, 0.47);
-  --csb-hover: rgba(0, 0, 0, 0.05);
-  --csb-selected: rgba(0, 0, 0, 0.095);
-  --csb-tree-line: rgba(0, 0, 0, 0.2);
+  --csb-row-h: 30px;
+  --csb-subrow-h: 26px;
+  --csb-row-ctl: 22px;
+  --csb-radius-pill: 7px;
+  --csb-row-stack-gap: 1px;
+  --csb-ink-primary: #1b1b1e;
+  --csb-ink-secondary: #565658;
+  --csb-ink-muted: #69696a;
+  --csb-ink-dim: #7f7f81;
+  --csb-hover: rgba(0, 0, 0, 0.047);
+  --csb-selected: rgba(0, 0, 0, 0.071);
+  --csb-tree-line: rgba(0, 0, 0, 0.149);
   --csb-menu-bg: var(--cds-surface-popover, #ffffff);
-  --csb-menu-border: rgba(0, 0, 0, 0.1);
+  --csb-menu-border: rgba(0, 0, 0, 0.09);
   --csb-dot-running: #22965a;
   --csb-dot-attention: #d28e05;
-  --csb-dot-error: #c83839;
-  --csb-dot-idle: #8e95a0;
+  --csb-dot-error: #c93c2c;
+  --csb-dot-idle: #a8a8aa;
+  --csb-status-working: #9a6700;
+  --csb-status-blocked: #c93c2c;
+  --csb-status-blocked-bg: rgba(201, 60, 44, 0.15);
+  --csb-status-done: #2f6fe4;
+  --csb-status-idle: #a8a8aa;
 }
 
 :root[data-theme='dark'],
 :root[data-mode='dark'],
 body[data-ds-dark-theme] {
-  --csb-ink-primary: rgba(255, 255, 255, 0.93);
-  --csb-ink-secondary: rgba(255, 255, 255, 0.57);
-  --csb-ink-muted: rgba(255, 255, 255, 0.44);
-  --csb-hover: rgba(255, 255, 255, 0.075);
-  --csb-selected: rgba(255, 255, 255, 0.15);
-  --csb-tree-line: rgba(255, 255, 255, 0.2);
-  --csb-menu-bg: var(--cds-surface-popover, #1f1f1f);
-  --csb-menu-border: rgba(255, 255, 255, 0.12);
+  --csb-ink-primary: #eeeeef;
+  --csb-ink-secondary: #b4b5b8;
+  --csb-ink-muted: #98999b;
+  --csb-ink-dim: #696a6d;
+  --csb-hover: rgba(255, 255, 255, 0.055);
+  --csb-selected: rgba(255, 255, 255, 0.09);
+  --csb-tree-line: rgba(255, 255, 255, 0.141);
+  --csb-menu-bg: var(--cds-surface-popover, #25272b);
+  --csb-menu-border: rgba(255, 255, 255, 0.1);
   --csb-dot-running: #34d399;
   --csb-dot-attention: #fbb315;
-  --csb-dot-error: #f17778;
-  --csb-dot-idle: #878d96;
+  --csb-dot-error: #f0705f;
+  --csb-dot-idle: #696a6d;
+  --csb-status-working: #e5c07b;
+  --csb-status-blocked: #f0705f;
+  --csb-status-blocked-bg: rgba(240, 112, 95, 0.15);
+  --csb-status-done: #76a8ff;
+  --csb-status-idle: #696a6d;
 }
 
 /* Primary vertical seat for Projects & Threads */
@@ -50,6 +67,7 @@ body[data-ds-dark-theme] {
   scrollbar-width: thin;
   scrollbar-gutter: stable;
   padding: 2px 8px 10px;
+  font-size: 13px;
 }
 
 .csb-session-list {
@@ -64,8 +82,9 @@ body[data-ds-dark-theme] {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  min-height: 28px;
-  padding: 2px 4px 4px;
+  height: 30px;
+  padding: 0 8px;
+  margin-top: 2px;
 }
 
 .csb-section-left {
@@ -77,8 +96,8 @@ body[data-ds-dark-theme] {
 
 .csb-section-title {
   font-size: 11.5px;
-  font-weight: 600;
-  color: var(--csb-ink-secondary);
+  font-weight: 500;
+  color: var(--csb-ink-dim);
   letter-spacing: 0.01em;
 }
 
@@ -87,12 +106,12 @@ body[data-ds-dark-theme] {
   align-items: center;
   gap: 4px;
   padding: 1px 6px;
-  border-radius: 999px;
+  border-radius: 5px;
   font-size: 10.5px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  color: var(--csb-dot-running);
-  background: color-mix(in srgb, var(--csb-dot-running) 12%, transparent);
+  color: var(--csb-status-working);
+  background: color-mix(in srgb, var(--csb-status-working) 14%, transparent);
 }
 
 .csb-section-actions {
@@ -106,16 +125,13 @@ body[data-ds-dark-theme] {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 7px;
   background: transparent;
-  color: var(--csb-ink-muted);
+  color: var(--csb-ink-dim);
   cursor: pointer;
-  transition:
-    background-color 110ms ease,
-    color 110ms ease;
 }
 
 .csb-hdr-btn:hover {
@@ -128,17 +144,17 @@ body[data-ds-dark-theme] {
   color: var(--csb-ink-primary);
 }
 
-/* Project groups */
+/* Project (Space) groups */
 .csb-project-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 4px;
 }
 
 .csb-project-group {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--csb-row-stack-gap);
 }
 
 .csb-project-head {
@@ -147,10 +163,9 @@ body[data-ds-dark-theme] {
   align-items: center;
   justify-content: space-between;
   gap: 4px;
-  min-height: 28px;
-  padding: 0 4px;
+  height: 30px;
+  padding: 0 8px;
   border-radius: var(--csb-radius-pill);
-  transition: background-color 110ms ease;
 }
 
 .csb-project-head:hover {
@@ -160,17 +175,17 @@ body[data-ds-dark-theme] {
 .csb-project-toggle {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 9px;
   flex: 1 1 auto;
   min-width: 0;
-  min-height: 28px;
+  height: 30px;
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--csb-ink-secondary);
+  color: var(--csb-ink-muted);
   font: inherit;
-  font-size: 12px;
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 500;
   text-align: left;
   cursor: pointer;
 }
@@ -187,11 +202,10 @@ body[data-ds-dark-theme] {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 14px;
-  height: 14px;
+  width: 11px;
+  height: 11px;
   flex: none;
-  color: var(--csb-ink-muted);
-  transition: transform 120ms ease;
+  color: var(--csb-ink-dim);
 }
 
 .csb-fold-chevron[data-open='true'] {
@@ -202,22 +216,27 @@ body[data-ds-dark-theme] {
   transform: rotate(-90deg);
 }
 
-.csb-project-badge {
-  display: inline-grid;
-  place-items: center;
-  width: 16px;
-  height: 16px;
+/* 9x9 rounded-3px project color dot inside a 15px centered slot */
+.csb-project-dot-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
   flex: none;
-  border-radius: 5px;
-  background: var(--csb-hover);
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 1;
+}
+
+.csb-project-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  display: block;
+  flex: none;
 }
 
 .csb-project-name {
   flex: 1 1 auto;
-  min-width: 0;
+  min-width: 48px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -230,7 +249,6 @@ body[data-ds-dark-theme] {
   flex: none;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 110ms ease;
 }
 
 .csb-project-head:hover .csb-project-actions,
@@ -246,15 +264,15 @@ body[data-ds-dark-theme] {
 }
 
 /* ============================================================================
- * 1:1 Claude Desktop Thread & Session Cards
+ * Compact Single-Line Agent / Thread Rows (30px parent, 26px nested child)
  * ============================================================================ */
 
 .csb-card-shell {
   position: relative;
   display: flex;
-  align-items: stretch;
+  align-items: center;
+  height: var(--csb-row-h);
   border-radius: var(--csb-radius-pill);
-  transition: background-color 110ms ease;
 }
 
 .csb-card-shell:hover,
@@ -267,236 +285,173 @@ body[data-ds-dark-theme] {
   background: var(--csb-selected);
 }
 
-.csb-card-shell.is-completed .csb-card-title {
-  color: var(--csb-ink-secondary);
-}
-
 .csb-card-btn {
   display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  width: 100%;
+  align-items: center;
+  gap: 7px;
+  flex: 1 1 auto;
   min-width: 0;
-  min-height: 46px;
-  padding: 6px 8px;
+  height: 100%;
+  padding: 0 8px;
   border: 0;
   border-radius: var(--csb-radius-pill);
   background: transparent;
   color: var(--csb-ink-primary);
   font: inherit;
+  font-size: 13px;
   text-align: left;
   cursor: pointer;
 }
 
-.csb-card-btn.is-single-line {
-  align-items: center;
-  min-height: 36px;
+.csb-card-shell.is-idle:not(.is-active) .csb-card-title {
+  color: var(--csb-ink-muted);
 }
 
 .csb-card-btn:focus-visible {
-  outline: 1.5px solid var(--csb-dot-running);
+  outline: 1.5px solid var(--csb-status-done);
   outline-offset: -1.5px;
 }
 
-/* Leading 6px 4-color breathing status dot inside 12px centered slot (center x = 14px) */
-.csb-dot-slot {
+/* Leading bare 15px (parent) / 14px (child) CLI harness icon */
+.csb-harness-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 12px;
-  height: 19px;
   flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--csb-ink-primary);
 }
 
-.csb-card-btn.is-single-line .csb-dot-slot {
-  height: 16px;
+.csb-harness-icon.is-toggleable {
+  cursor: pointer;
+  border-radius: 4px;
 }
 
-.csb-status-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  display: block;
-  flex: none;
-  position: relative;
+.csb-harness-icon.is-toggleable:hover {
+  background: var(--csb-hover);
 }
 
-.csb-status-dot[data-tone='running'] {
-  background: var(--csb-dot-running);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--csb-dot-running) 22%, transparent);
-  animation: csb-dot-breathe 1.2s ease-in-out infinite;
-}
-
-.csb-status-dot[data-tone='attention'] {
-  background: var(--csb-dot-attention);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--csb-dot-attention) 22%, transparent);
-  animation: csb-dot-breathe 1.5s ease-in-out infinite;
-}
-
-.csb-status-dot[data-tone='error'] {
-  background: var(--csb-dot-error);
-}
-
-.csb-status-dot[data-tone='idle'] {
-  background: var(--csb-dot-idle);
-  opacity: 0.65;
-}
-
-@keyframes csb-dot-breathe {
-  0%,
-  100% {
-    opacity: 0.3;
-  }
-  50% {
-    opacity: 1;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .csb-status-dot {
-    animation: none !important;
-  }
-}
-
-/* Card content body: title + optional secondary metadata line */
-.csb-card-body {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.csb-card-title-row {
+.csb-card-title-wrap {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  flex: 1 1 auto;
   min-width: 0;
 }
 
 .csb-card-title {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
   font-size: 13px;
-  line-height: 19px;
-  font-weight: 450;
+  line-height: 1.25;
+  font-weight: 430;
   color: var(--csb-ink-primary);
   white-space: nowrap;
   overflow: hidden;
-  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 14px), transparent 100%);
-  mask-image: linear-gradient(90deg, #000 calc(100% - 14px), transparent 100%);
-  transition: padding-inline-end 110ms ease;
+  text-overflow: ellipsis;
 }
 
 .csb-card-shell.is-active .csb-card-title {
-  font-weight: 560;
+  font-weight: 520;
+  color: var(--csb-ink-primary);
+}
+
+.csb-card-detail {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--csb-ink-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .csb-master-pill {
   flex: none;
   font-size: 10px;
   line-height: 14px;
-  padding: 0 5px;
-  border-radius: 999px;
+  padding: 0 4px;
+  border-radius: 4px;
   background: var(--csb-hover);
-  color: var(--csb-ink-secondary);
+  color: var(--csb-ink-dim);
   font-weight: 500;
 }
 
-/* Collision-free fade mask when right-side 3-dot button reveals on hover/open */
-.csb-card-shell:hover .csb-card-title,
-.csb-card-shell:focus-within .csb-card-title,
-.csb-card-shell[data-menu-open='true'] .csb-card-title {
-  padding-inline-end: 24px;
-  -webkit-mask-image: linear-gradient(
-    90deg,
-    #000 calc(100% - 34px),
-    transparent calc(100% - 18px)
-  );
-  mask-image: linear-gradient(
-    90deg,
-    #000 calc(100% - 34px),
-    transparent calc(100% - 18px)
-  );
+/* Inline helper/child fold pill (h:18px px:3px gap:2px rounded:4px 11.5px) */
+.csb-inline-fold {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 18px;
+  padding: 0 3px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--csb-ink-dim);
+  font: inherit;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+  cursor: pointer;
 }
 
-.csb-card-meta {
-  display: flex;
+.csb-inline-fold:hover {
+  background: var(--csb-hover);
+  color: var(--csb-ink-primary);
+}
+
+.csb-inline-fold[data-child-tone='running'] {
+  color: var(--csb-status-working);
+}
+
+.csb-inline-fold[data-child-tone='attention'],
+.csb-inline-fold[data-child-tone='error'] {
+  color: var(--csb-status-blocked);
+}
+
+/* Right-edge cluster: duration (swaps to ... menu button on hover) + 14px status mark */
+.csb-row-right {
+  display: inline-flex;
   align-items: center;
   gap: 5px;
-  min-width: 0;
-  font-size: 11.5px;
-  line-height: 16px;
-  color: var(--csb-ink-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 12px), transparent 100%);
-  mask-image: linear-gradient(90deg, #000 calc(100% - 12px), transparent 100%);
-}
-
-.csb-card-meta-sep {
-  opacity: 0.55;
   flex: none;
+  padding-right: 8px;
 }
 
-.csb-card-meta-branch {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* Resting right-edge timestamp (yields cleanly to 3-dot button on hover) */
 .csb-card-tail {
   flex: none;
-  font-size: 11px;
-  line-height: 19px;
-  color: var(--csb-ink-muted);
+  font-size: 11.5px;
+  color: var(--csb-ink-dim);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  transition: opacity 110ms ease;
 }
 
 .csb-card-shell:hover .csb-card-tail,
 .csb-card-shell:focus-within .csb-card-tail,
 .csb-card-shell[data-menu-open='true'] .csb-card-tail {
-  opacity: 0;
+  display: none;
 }
 
-/* Right-side 24x24 3-dot (...) hover action button */
 .csb-more-btn {
-  position: absolute;
-  right: 4px;
-  top: 6px;
-  display: inline-flex;
+  display: none;
   align-items: center;
   justify-content: center;
-  width: var(--csb-row-ctl);
-  height: var(--csb-row-ctl);
-  padding: 0;
+  padding: 2px;
+  width: 20px;
+  height: 20px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 4px;
   background: transparent;
-  color: var(--csb-ink-secondary);
+  color: var(--csb-ink-dim);
   cursor: pointer;
-  opacity: 0;
-  pointer-events: none;
-  transition:
-    opacity 110ms ease,
-    background-color 110ms ease,
-    color 110ms ease;
-}
-
-.csb-card-shell.is-single-line .csb-more-btn {
-  top: 50%;
-  transform: translateY(-50%);
+  flex: none;
 }
 
 .csb-card-shell:hover .csb-more-btn,
 .csb-card-shell:focus-within .csb-more-btn,
 .csb-card-shell[data-menu-open='true'] .csb-more-btn {
-  opacity: 1;
-  pointer-events: auto;
+  display: inline-flex;
 }
 
 .csb-more-btn:hover,
@@ -505,34 +460,83 @@ body[data-ds-dark-theme] {
   color: var(--csb-ink-primary);
 }
 
-/* Subtle inline child-fold trigger beneath session card */
-.csb-child-fold-btn {
+/* ============================================================================
+ * Trailing 14px Status Slot (900ms spinner, blocked pill, 7px done dot / idle ring)
+ * ============================================================================ */
+
+.csb-status-slot {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  margin: 1px 0 2px 24px;
-  padding: 2px 7px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--csb-ink-muted);
-  font: inherit;
-  font-size: 11px;
-  cursor: pointer;
-  transition:
-    background-color 110ms ease,
-    color 110ms ease;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex: none;
 }
 
-.csb-child-fold-btn:hover {
-  background: var(--csb-hover);
-  color: var(--csb-ink-primary);
+.csb-status-spinner {
+  width: 12px;
+  height: 12px;
+  color: var(--csb-status-working);
+  animation: csb-spinner-rotate 900ms linear infinite;
+  display: block;
+}
+
+@keyframes csb-spinner-rotate {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.csb-status-dot-filled {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--csb-status-done);
+  display: block;
+}
+
+.csb-status-ring-idle {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  border: 1.5px solid var(--csb-status-idle);
+  background: transparent;
+  box-sizing: border-box;
+  display: block;
+}
+
+.csb-status-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  flex: none;
+  background: var(--csb-status-blocked-bg);
+  color: var(--csb-status-blocked);
+}
+
+.csb-status-pill.is-compact {
+  padding: 0 4px;
+  min-width: 14px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .csb-status-spinner {
+    animation: none;
+  }
 }
 
 /* ============================================================================
- * Curved L-Connector Hierarchy Tree (.csb-family / .csb-family-item)
- * Exact Claude Desktop geometry: 1px border, 6px bottom-left curve, 10px arm,
- * dropping cleanly from center of parent dot (x = 14px) and staggering right +24px
+ * Nested Sub-Thread / Fork Tree (.csb-family / .csb-family-item)
+ * 26px child rows, 1.5px rounded 9x17px L-connectors (6px bottom-left radius)
  * ============================================================================ */
 
 .csb-family {
@@ -540,58 +544,63 @@ body[data-ds-dark-theme] {
   display: flex;
   flex-direction: column;
   gap: var(--csb-row-stack-gap);
-  padding-inline-start: 24px;
-  margin-top: 2px;
-  margin-bottom: 2px;
+  padding-inline-start: 28px;
 }
 
 .csb-family .csb-family {
-  padding-inline-start: 20px;
+  padding-inline-start: 13px;
 }
 
 .csb-family-item {
   position: relative;
 }
 
-/* Curved L-connector elbow joining vertical rail to each child row's title midline */
 .csb-family-item::before {
   content: '';
   position: absolute;
-  left: -10px;
-  top: -2px;
-  width: 10px;
-  height: 19px;
-  border-left: 1px solid var(--csb-tree-line);
-  border-bottom: 1px solid var(--csb-tree-line);
+  left: -13px;
+  top: -4px;
+  width: 9px;
+  height: 17px;
+  border-left: 1.5px solid var(--csb-tree-line);
+  border-bottom: 1.5px solid var(--csb-tree-line);
   border-bottom-left-radius: 6px;
+  box-sizing: border-box;
   pointer-events: none;
 }
 
-.csb-family-item:first-child::before {
-  top: -5px;
-  height: 22px;
-}
-
-/* Vertical rail continuation to next sibling; absent on :last-child so curve terminates cleanly */
 .csb-family-item:not(:last-child)::after {
   content: '';
   position: absolute;
-  left: -10px;
-  top: 12px;
+  left: -13px;
+  top: 10px;
   bottom: -4px;
-  width: 1px;
+  width: 1.5px;
   background: var(--csb-tree-line);
   pointer-events: none;
 }
 
-/* Nested sub-family cards slightly trimmer so deep hierarchies stay crisp */
-.csb-family .csb-card-btn {
-  min-height: 42px;
-  padding: 5px 8px;
+.csb-family .csb-card-shell {
+  height: var(--csb-subrow-h);
 }
 
-.csb-family .csb-card-btn.is-single-line {
-  min-height: 34px;
+.csb-family .csb-card-btn {
+  padding: 0 4px 0 6px;
+  font-size: 12.5px;
+}
+
+.csb-family .csb-harness-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.csb-family .csb-card-title {
+  font-size: 12.5px;
+  color: var(--csb-ink-muted);
+}
+
+.csb-family .csb-card-shell.is-active .csb-card-title {
+  color: var(--csb-ink-primary);
 }
 
 /* "Show more" / "Thread history" quiet disclosure links */
@@ -599,12 +608,12 @@ body[data-ds-dark-theme] {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  margin: 2px 0 2px 6px;
-  padding: 3px 8px;
+  margin: 1px 0 2px 4px;
+  padding: 2px 6px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 5px;
   background: transparent;
-  color: var(--csb-ink-muted);
+  color: var(--csb-ink-dim);
   font: inherit;
   font-size: 11.5px;
   cursor: pointer;
@@ -624,7 +633,7 @@ body[data-ds-dark-theme] {
 .csb-flat-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
 .csb-flat-group {
@@ -637,19 +646,20 @@ body[data-ds-dark-theme] {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 4px 6px 2px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  color: var(--csb-ink-muted);
+  height: 26px;
+  padding: 0 8px;
+  margin-top: 4px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--csb-ink-dim);
 }
 
 .csb-flat-head small {
-  font-size: 10.5px;
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
 
-/* Claude Desktop-styled Session 3-dot Dropdown Popover */
+/* Session 3-dot Dropdown Popover */
 .csb-session-menu {
   position: fixed;
   z-index: 1200;
@@ -673,8 +683,8 @@ body[data-ds-dark-theme] {
   justify-content: space-between;
   gap: 8px;
   width: 100%;
-  min-height: 30px;
-  padding: 5px 10px;
+  min-height: 28px;
+  padding: 4px 10px;
   border: 0;
   border-radius: 6px;
   background: transparent;

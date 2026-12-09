@@ -1,4 +1,7 @@
-import {botHomeRoomId} from '../../shared/bot-group.ts';
+import {
+  botHomeRoomId,
+  type IncomingMailReceiptItem,
+} from '../../shared/bot-group.ts';
 import type {OrchMessageRecord} from '../orchestration/types.ts';
 import type {OrchestrationStore} from '../orchestration/store.ts';
 import type {
@@ -287,17 +290,42 @@ export class BotMailboxWakeup {
 
     const wokeAtMs = Date.now();
     const latencyMs = Math.max(0, wokeAtMs - bucket.firstEnqueuedAtMs);
+    const mailReceipts: IncomingMailReceiptItem[] = mails.map(m => {
+      const sender = (m.fromHandle || 'worker').trim();
+      const payloadRec =
+        m.payload && typeof m.payload === 'object'
+          ? (m.payload as Record<string, unknown>)
+          : undefined;
+      const payloadBotName =
+        typeof payloadRec?.botName === 'string' && payloadRec.botName.trim()
+          ? payloadRec.botName.trim()
+          : undefined;
+      const outcome =
+        payloadRec?.outcome === 'failed' || m.type === 'escalation'
+          ? 'failed'
+          : 'succeeded';
+      return {
+        id: m.id,
+        fromHandle: sender,
+        senderName: payloadBotName || sender,
+        subject: (m.subject || m.type || '').trim() || undefined,
+        type: m.type,
+        outcome,
+        body: (m.body || '').trim(),
+        threadId: m.threadId || undefined,
+      };
+    });
     const lines = [
-      `收到 ${mails.length} 条新回执（事件边沿唤醒延迟 ${latencyMs}ms）：`,
-      '',
-      ...mails.map((m, idx) => {
-        const sender = m.fromHandle || 'worker';
-        const header = `${idx + 1}. **${m.subject || m.type}**（来自 \`${sender}\`）`;
-        const excerpt = (m.body || '').trim().slice(0, 1600);
-        return excerpt ? `${header}\n${excerpt}` : header;
+      ...mailReceipts.map((item, idx) => {
+        const heading =
+          mailReceipts.length > 1
+            ? `${idx + 1}. **${item.subject || item.type || '回执'}**（来自 \`${item.fromHandle || 'worker'}\`）`
+            : `**${item.subject || item.type || '线程回执'}**（来自 \`${item.fromHandle || 'worker'}\`）`;
+        const excerpt = item.body.slice(0, 3200);
+        return excerpt ? `${heading}\n${excerpt}` : heading;
       }),
       '',
-      '请基于以上真实结果核查并给出你的汇总结论；如需继续推进请直接行动。',
+      '请基于以上回执继续处理或给出汇总结论。',
     ];
     const receipt: WakeLatencyReceipt = {
       targetHandle: bucket.targetHandle,
@@ -321,6 +349,7 @@ export class BotMailboxWakeup {
         batchCount: mails.length,
         latencyMs,
         mailIds,
+        mailReceipts,
       });
     } finally {
       this.orchestration.settleMailWake(targetKey, claim.wakeId);
