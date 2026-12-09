@@ -59,6 +59,7 @@ export interface TimelineToolItem extends Partial<ShellToolTrace> {
   readonly removedLines?: number;
   readonly durationMs?: number;
   readonly precedingThinking?: readonly string[];
+  readonly followingThinking?: readonly string[];
   readonly batchLabel?: string;
   readonly state: 'pending' | 'busy' | 'done' | 'failed';
 }
@@ -1507,21 +1508,35 @@ function isStandaloneRichToolBatch(
 function fuseThinkingIntoAdjacentToolBatches(
   blocks: readonly SessionTimelineBlock[],
 ): SessionTimelineBlock[] {
+  type ScopedBlock = Extract<
+    SessionTimelineBlock,
+    {kind: 'thinking' | 'tool_batch'}
+  >;
+  const sameScope = (a: ScopedBlock, b: ScopedBlock): boolean =>
+    a.turnId === b.turnId &&
+    a.attemptId === b.attemptId &&
+    (a.botId ?? '') === (b.botId ?? '');
+
   const out: SessionTimelineBlock[] = [];
   for (let i = 0; i < blocks.length; i += 1) {
     const cur = blocks[i]!;
     if (cur.kind === 'thinking') {
+      const prevOut = out.at(-1);
       const next = blocks[i + 1];
-      if (
+      const nextMergeable =
         next &&
         next.kind === 'tool_batch' &&
-        next.turnId === cur.turnId &&
-        next.attemptId === cur.attemptId &&
-        (next.botId ?? '') === (cur.botId ?? '') &&
+        sameScope(cur, next) &&
         !isStandaloneRichToolBatch(next) &&
-        next.items.length > 0
-      ) {
-        const prevOut = out.at(-1);
+        next.items.length > 0;
+      const prevMergeable =
+        prevOut &&
+        prevOut.kind === 'tool_batch' &&
+        sameScope(cur, prevOut) &&
+        !isStandaloneRichToolBatch(prevOut) &&
+        prevOut.items.length > 0;
+
+      if (nextMergeable) {
         const firstNextItem = next.items[0]!;
         const annotatedFirst: TimelineToolItem = {
           ...firstNextItem,
@@ -1534,14 +1549,7 @@ function fuseThinkingIntoAdjacentToolBatches(
           annotatedFirst,
           ...next.items.slice(1),
         ];
-        if (
-          prevOut &&
-          prevOut.kind === 'tool_batch' &&
-          prevOut.turnId === cur.turnId &&
-          prevOut.attemptId === cur.attemptId &&
-          (prevOut.botId ?? '') === (cur.botId ?? '') &&
-          !isStandaloneRichToolBatch(prevOut)
-        ) {
+        if (prevMergeable) {
           out[out.length - 1] = {
             ...prevOut,
             items: [...prevOut.items, ...annotatedItems],
@@ -1557,7 +1565,37 @@ function fuseThinkingIntoAdjacentToolBatches(
         i += 1;
         continue;
       }
+
+      if (prevMergeable) {
+        const lastPrev = prevOut.items[prevOut.items.length - 1]!;
+        const annotatedLast: TimelineToolItem = {
+          ...lastPrev,
+          followingThinking: [...(lastPrev.followingThinking ?? []), cur.text],
+        };
+        out[out.length - 1] = {
+          ...prevOut,
+          items: [...prevOut.items.slice(0, -1), annotatedLast],
+        };
+        continue;
+      }
     }
+
+    if (cur.kind === 'tool_batch' && !isStandaloneRichToolBatch(cur)) {
+      const prevOut = out.at(-1);
+      if (
+        prevOut &&
+        prevOut.kind === 'tool_batch' &&
+        sameScope(cur, prevOut) &&
+        !isStandaloneRichToolBatch(prevOut)
+      ) {
+        out[out.length - 1] = {
+          ...prevOut,
+          items: [...prevOut.items, ...cur.items],
+        };
+        continue;
+      }
+    }
+
     out.push(cur);
   }
   return out;

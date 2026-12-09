@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
-import {mkdtempSync, rmSync} from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {dirname, join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {test} from 'node:test';
 import {
@@ -743,6 +750,122 @@ test('BotGroup keeps out-of-band protocolPrompt out of visible message text and 
     assert.equal(rewound.removedText, '@架构与规格 Bot 第二轮问题');
     assert.equal(runtime.listMessages(group.id).length, 1);
     assert.equal(runtime.listMessages(group.id)[0]?.id, first.message.id);
+  } finally {
+    db.close();
+    rmSync(root, {recursive: true, force: true});
+  }
+});
+
+test('BotGroup forks each member from its project-home native Pi session without mutating the home transcript', async () => {
+  const {root, db, botWorkspaces} = makeEnv('bot-group-home-fork-');
+  const projectDir = join(root, 'repo-demo');
+  mkdirSync(projectDir, {recursive: true});
+  try {
+    const observedFiles: Record<string, string> = {};
+    const observedSysPrompts: Record<string, string> = {};
+    const runtime = new BotGroupRuntime({
+      db,
+      botWorkspaces,
+      gateway: {
+        invokeAgentModel: async () => {
+          throw Error('unexpected model invocation');
+        },
+      } as never,
+      invokeMember: async input => {
+        observedFiles[input.bot.id] = input.sessionFile;
+        observedSysPrompts[input.bot.id] = input.systemPrompt;
+        return {
+          text: `${input.bot.name} discussion reply`,
+          modelLabel: 'pi · test-model',
+          transcriptPath: input.sessionFile,
+          providerSessionId: input.member.providerSessionId,
+        };
+      },
+    });
+
+    // 1. Seed project-scoped home rooms & write realistic Pi native JSONL transcripts
+    const pmHome = runtime.openHome('pm-analyst', projectDir);
+    const archHome = runtime.openHome('architect-lead', projectDir);
+    const pmHomeSessionFile = join(
+      botWorkspaces.botDirectory('pm-analyst'),
+      'sessions',
+      'home',
+      `${pmHome.members[0]!.sessionId}.jsonl`,
+    );
+    mkdirSync(dirname(pmHomeSessionFile), {recursive: true});
+    const piHomeContent =
+      [
+        JSON.stringify({
+          type: 'session',
+          version: 3,
+          id: 'pm-home-native-orig',
+          timestamp: '2026-12-09T01:00:00Z',
+          cwd: projectDir,
+        }),
+        JSON.stringify({
+          type: 'message',
+          id: 'm1',
+          parentId: null,
+          message: {role: 'user', content: 'Inspect checklist.md thoroughly'},
+        }),
+        JSON.stringify({
+          type: 'message',
+          id: 'm2',
+          parentId: 'm1',
+          message: {
+            role: 'assistant',
+            content: 'Found 3 P0 checklist findings from deep codebase scan.',
+          },
+        }),
+      ].join('\n') + '\n';
+    writeFileSync(pmHomeSessionFile, piHomeContent, 'utf8');
+
+    // Architect has a completed home turn without a native JSONL file (tests summary fallback)
+    await runtime.sendMessage({
+      groupId: archHome.id,
+      text: 'Analyze schema keys in checklist.md',
+    });
+    await runtime.waitForIdle();
+    assert.ok(archHome.id);
+
+    // 2. Create discussion group for the same project -> must fork PM's Pi JSONL natively
+    const group = runtime.createGroup({
+      name: '需求评审组',
+      memberBotIds: ['pm-analyst', 'architect-lead'],
+      replyMode: 'all',
+      projectPath: projectDir,
+    });
+    const pmMember = group.members.find(m => m.botId === 'pm-analyst');
+    assert.ok(pmMember?.sessionFile);
+    assert.notEqual(pmMember?.sessionFile, pmHomeSessionFile);
+    assert.equal(existsSync(pmMember!.sessionFile!), true);
+    assert.ok(pmMember?.providerSessionId);
+    assert.notEqual(pmMember?.providerSessionId, 'pm-home-native-orig');
+
+    const forkedLines = readFileSync(pmMember!.sessionFile!, 'utf8')
+      .trim()
+      .split('\n')
+      .map(l => JSON.parse(l) as Record<string, unknown>);
+    assert.equal(forkedLines.length, 3);
+    assert.equal(forkedLines[0]!['parentSession'], pmHomeSessionFile);
+    assert.equal(forkedLines[0]!['id'], pmMember!.providerSessionId);
+    assert.match(JSON.stringify(forkedLines[2]), /3 P0 checklist findings/);
+
+    // Original home JSONL must remain byte-for-byte identical
+    assert.equal(readFileSync(pmHomeSessionFile, 'utf8'), piHomeContent);
+
+    // 3. Send round 1 in group -> PM runs on the forked group session file, Architect gets fallback digest
+    await runtime.sendMessage({
+      groupId: group.id,
+      text: '@everyone Round 1 sync',
+    });
+    await runtime.waitForIdle();
+    assert.equal(observedFiles['pm-analyst'], pmMember!.sessionFile);
+    assert.equal(readFileSync(pmHomeSessionFile, 'utf8'), piHomeContent);
+    assert.match(
+      observedSysPrompts['architect-lead'] ?? '',
+      /<prior_project_home_context>[\s\S]*Analyze schema keys/,
+    );
   } finally {
     db.close();
     rmSync(root, {recursive: true, force: true});

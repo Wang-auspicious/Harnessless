@@ -23,6 +23,9 @@ import {
   NativeProviderPromptCard,
   NativeProviderPromptReceipt,
 } from '../v4/approval/NativeProviderPromptCard.tsx';
+import {BotAvatar} from '../v4/bots/BotAvatar.tsx';
+import {resolveBotVisual} from '../v4/bots/resolveBotIdentity.ts';
+import {normalizeChiefDisplayName} from '../v4/ConversationDotMinimap.tsx';
 import {CdsIcon} from '../v4/CdsIcon.tsx';
 import type {LightboxImageItem} from '../v4/ImageCarouselLightbox.tsx';
 import {t, type StudioLang} from '../v4/studioLocale.ts';
@@ -72,6 +75,7 @@ export interface SessionTurnViewProps {
   ) => void;
   readonly onOpenMailTarget?: (target: MailTraceTarget) => void;
   readonly groupNameLookup?: Readonly<Record<string, string>>;
+  readonly groupRoomMode?: boolean;
 }
 
 function formatClock(iso: string, language: StudioLang): string {
@@ -282,8 +286,51 @@ export function SessionTurnView({
   onOpenLightbox,
   onOpenMailTarget,
   groupNameLookup,
+  groupRoomMode = false,
 }: SessionTurnViewProps): ReactElement | null {
   const [expandedChild, setExpandedChild] = useState(false);
+
+  const renderGroupAuthorHeader = (meta: {
+    readonly isGroupRoom?: boolean;
+    readonly authorName?: string;
+    readonly botId?: string;
+    readonly avatar?: string;
+    readonly avatarColor?: string;
+    readonly avatarOutfit?: string;
+    readonly modelLabel?: string;
+    readonly hideAuthorHeader?: boolean;
+  }): ReactElement | null => {
+    if (!(groupRoomMode || meta.isGroupRoom) || meta.hideAuthorHeader) {
+      return null;
+    }
+    const vis = resolveBotVisual(meta.botId || meta.authorName);
+    const displayName =
+      meta.authorName ||
+      (vis ? (language === 'en' ? vis.nameEn : vis.nameZh) : '');
+    if (!displayName) return null;
+    const rawModel = (meta.modelLabel ?? '').trim();
+    const shortModel = rawModel.includes('/')
+      ? rawModel.slice(rawModel.lastIndexOf('/') + 1).trim()
+      : rawModel.includes('·')
+        ? rawModel.split('·').at(-1)!.trim()
+        : rawModel;
+    return (
+      <div className="session-group-bot-head" data-testid="group-author-head">
+        <BotAvatar
+          avatar={meta.avatar || vis?.avatar}
+          avatarColor={meta.avatarColor || vis?.avatarColor}
+          avatarOutfit={meta.avatarOutfit || vis?.avatarOutfit}
+          name={displayName}
+          size={18}
+          rounded="circle"
+        />
+        <span className="session-group-author-name">{displayName}</span>
+        {shortModel ? (
+          <span className="session-sender-model">{shortModel}</span>
+        ) : null}
+      </div>
+    );
+  };
 
   switch (block.kind) {
     case 'user_message': {
@@ -310,6 +357,50 @@ export function SessionTurnView({
       const actionPost = renderMessageActions
         ? buildActionPostForBlock(block)
         : null;
+      if (groupRoomMode) {
+        const hostName = normalizeChiefDisplayName(block.senderName, language);
+        const isChief =
+          !block.senderName ||
+          /^(?:Harnessless Bot|管家|Chief|chief-supervisor|master)$/i.test(
+            block.senderName.trim(),
+          );
+        const hostVis = isChief
+          ? resolveBotVisual('chief')
+          : resolveBotVisual(block.senderName);
+        return (
+          <div
+            className="session-group-host-turn"
+            data-testid="group-host-turn"
+          >
+            <div className="session-group-host-head">
+              <span className="session-group-author-name">{hostName}</span>
+              <BotAvatar
+                avatar={hostVis?.avatar}
+                avatarColor={hostVis?.avatarColor}
+                avatarOutfit={hostVis?.avatarOutfit}
+                name={hostName}
+                size={18}
+                rounded="circle"
+              />
+            </div>
+            <ConversationTurn
+              human
+              testId={`collab-post-${block.postId}`}
+              actions={
+                actionPost && renderMessageActions
+                  ? renderMessageActions(actionPost)
+                  : null
+              }
+            >
+              <MpMarkdown
+                text={block.content}
+                onMentionClick={onMentionClick}
+                onImageClick={onImageClick}
+              />
+            </ConversationTurn>
+          </div>
+        );
+      }
       return (
         <ConversationTurn
           human
@@ -348,14 +439,7 @@ export function SessionTurnView({
           data-testid="session-timeline-thinking"
           data-seq={block.seq}
         >
-          {block.isGroupRoom && block.authorName && !block.hideAuthorHeader ? (
-            <div className="session-sender-tag">
-              <span>{block.authorName}</span>
-              {block.modelLabel ? (
-                <span className="session-sender-model">{block.modelLabel}</span>
-              ) : null}
-            </div>
-          ) : null}
+          {renderGroupAuthorHeader(block)}
           <ClaudeThinkingCard
             thinkingText={block.text}
             isStreaming={block.isStreaming}
@@ -402,14 +486,7 @@ export function SessionTurnView({
           data-testid="session-timeline-tool-batch"
           data-seq={block.seq}
         >
-          {block.isGroupRoom && block.authorName && !block.hideAuthorHeader ? (
-            <div className="session-sender-tag">
-              <span>{block.authorName}</span>
-              {block.modelLabel ? (
-                <span className="session-sender-model">{block.modelLabel}</span>
-              ) : null}
-            </div>
-          ) : null}
+          {renderGroupAuthorHeader(block)}
           <ClaudeToolActivityStack
             items={enrichedItems}
             language={language}
@@ -455,14 +532,7 @@ export function SessionTurnView({
               : null
           }
         >
-          {block.isGroupRoom && block.authorName && !block.hideAuthorHeader ? (
-            <div className="session-sender-tag">
-              <span>{block.authorName}</span>
-              {block.modelLabel ? (
-                <span className="session-sender-model">{block.modelLabel}</span>
-              ) : null}
-            </div>
-          ) : null}
+          {renderGroupAuthorHeader(block)}
           <div
             className="mp-chat-answer"
             data-testid="session-timeline-assistant"

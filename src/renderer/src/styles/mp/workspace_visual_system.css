@@ -932,12 +932,12 @@ body.studio textarea:not(.mp-composer-input):not(.mpw-input) {
   font-size: 12.5px;
 }
 
-body.studio
-  input:not([type='checkbox']):not([type='radio']):not(.mp-composer-input):not(
-    .mpw-input
-  ):not(.wb-search input):not(.mp-branch-menu-search input):not(.wf-filter input):not(
-    .mpw-settings-search input
-  ):not(.mp-directory-search input) {
+:where(
+    body.studio
+      input:not([type='checkbox']):not([type='radio']):not(.mp-composer-input):not(
+        .mpw-input
+      )
+  ) {
   min-height: 32px;
   border: 1px solid var(--ws-border-strong);
   border-radius: var(--ws-radius-sm);
@@ -964,19 +964,43 @@ body.studio .mp-branch-menu-search {
 body.studio .wb-search input,
 body.studio .mp-branch-menu-search input,
 body.studio .mpw-settings-search input,
-body.studio .mp-directory-search input {
+body.studio .mp-directory-search input,
+body.studio .mp-global-search-field input,
+body.studio .wov-drawer-search input,
+body.studio .mpw-model-search input,
+body.studio .wbr-address-input,
+body.studio .wf-filter input,
+body.studio .ws-msg-search-box input,
+body.studio .cd-filter-input {
   flex: 1 1 auto;
   min-width: 0;
   width: 100%;
   height: 100%;
-  padding: 0 !important;
-  border: 0 !important;
-  outline: 0 !important;
-  background: transparent !important;
-  min-height: 0 !important;
-  box-shadow: none !important;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+  background: transparent;
+  min-height: 0;
+  box-shadow: none;
   color: var(--ws-ink);
   font-size: 12.5px;
+}
+
+body.studio .wb-search input:focus,
+body.studio .mp-branch-menu-search input:focus,
+body.studio .mpw-settings-search input:focus,
+body.studio .mp-directory-search input:focus,
+body.studio .mp-global-search-field input:focus,
+body.studio .wov-drawer-search input:focus,
+body.studio .mpw-model-search input:focus,
+body.studio .wbr-address-input:focus,
+body.studio .wf-filter input:focus,
+body.studio .ws-msg-search-box input:focus,
+body.studio .cd-filter-input:focus {
+  border: 0;
+  outline: 0;
+  box-shadow: none;
 }
 
 body.studio .suite-input:focus,

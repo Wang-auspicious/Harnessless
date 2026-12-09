@@ -1,4 +1,4 @@
-import {Fragment, useEffect, useState, type ReactElement} from 'react';
+import {useEffect, useState, type ReactElement} from 'react';
 import type {SessionTurnSnapshot} from '../../../../shared/session-journal-types.ts';
 import {ClaudeLiveTurnFooter} from '../v4/ClaudeStreamCards.tsx';
 import {t, type StudioLang} from '../v4/studioLocale.ts';
@@ -156,13 +156,17 @@ export function SessionTimeline({
   return (
     <div className="session-timeline-stack" data-testid={testId}>
       {blocks.map(block => (
-        <Fragment key={block.key}>
+        <div
+          key={block.key}
+          className="session-timeline-anchor"
+          data-minimap-anchor={block.key}
+        >
           <SessionTurnView
             block={block}
             language={language}
             {...turnViewProps}
           />
-        </Fragment>
+        </div>
       ))}
       {shouldRenderFooter ? (
         <ClaudeLiveTurnFooter

@@ -50,6 +50,10 @@ import {
   type SetStateAction,
 } from 'react';
 import {resolveApiMediaUrl, v4Api, v4Fetch} from '../../api/v4-client.ts';
+import {
+  buildMinimapItemsFromTimeline,
+  ConversationDotMinimap,
+} from './ConversationDotMinimap.tsx';
 import type {ChannelSendIntent, ChatDrafts} from './chat-drafts.ts';
 import type {
   AgentPersonaRecord,
@@ -770,6 +774,15 @@ function MasterChatContent({
       channelTopPosts.length > 0 ||
       messages.length > 0 ||
       Boolean(historyMarker));
+
+  const minimapItems = useMemo(
+    () =>
+      buildMinimapItemsFromTimeline(timelineBlocks, {
+        mode: 'chat',
+        language,
+      }),
+    [timelineBlocks, language],
+  );
 
   const scrollScopeKey = `${session?.id ?? ''}:${currentChannel?.id ?? activeChannel}`;
   const prevScrollScopeRef = useRef(scrollScopeKey);
@@ -2766,6 +2779,14 @@ function MasterChatContent({
       </header>
 
       <div className="mpw-scrollbody">
+        {hasContent ? (
+          <ConversationDotMinimap
+            items={minimapItems}
+            viewportRef={streamViewportRef}
+            language={language}
+            testId="main-chat-dot-minimap"
+          />
+        ) : null}
         {errorText ? (
           <RunErrorAlert
             message={errorText}

@@ -332,6 +332,7 @@ export interface StreamToolCallItem extends Partial<ShellToolTrace> {
   readonly fileEvidence?: 'archived-base' | 'archived-diff';
   readonly fileRead?: import('../../../../shared/conversation-files.ts').ConversationFileRead;
   readonly precedingThinking?: readonly string[];
+  readonly followingThinking?: readonly string[];
   readonly batchLabel?: string;
   readonly addedLines?: number;
   readonly removedLines?: number;
@@ -871,11 +872,46 @@ export function ClaudeToolActivityStack({
 
   if (cleanedItems.length === 0) return null;
 
-  const hasPrecedingThinking = cleanedItems.some(
-    it => (it.precedingThinking?.length ?? 0) > 0,
-  );
+  const {precedingThinkingCount, followingThinkingCount} = useMemo(() => {
+    let pre = 0;
+    let post = 0;
+    for (const it of cleanedItems) {
+      pre += it.precedingThinking?.length ?? 0;
+      post += it.followingThinking?.length ?? 0;
+    }
+    return {precedingThinkingCount: pre, followingThinkingCount: post};
+  }, [cleanedItems]);
+  const totalEmbeddedThinkingCount =
+    precedingThinkingCount + followingThinkingCount + (thinkingText ? 1 : 0);
+  const combinedBatchTitle = useMemo(() => {
+    const base = batchLabel ?? summary.text;
+    if (totalEmbeddedThinkingCount <= 0) return base;
+    const thinkPart =
+      language === 'en'
+        ? totalEmbeddedThinkingCount === 1
+          ? 'thought once'
+          : `thought ${totalEmbeddedThinkingCount} times`
+        : `进行了 ${totalEmbeddedThinkingCount} 次思考`;
+    const sep = language === 'en' ? ', ' : '、';
+    if (
+      (thinkingText || precedingThinkingCount > 0) &&
+      followingThinkingCount === 0
+    ) {
+      return `${thinkPart}${sep}${base}`;
+    }
+    return `${base}${sep}${thinkPart}`;
+  }, [
+    batchLabel,
+    summary.text,
+    totalEmbeddedThinkingCount,
+    precedingThinkingCount,
+    followingThinkingCount,
+    thinkingText,
+    language,
+  ]);
+
   const isSingle =
-    cleanedItems.length === 1 && !thinkingText && !hasPrecedingThinking;
+    cleanedItems.length === 1 && totalEmbeddedThinkingCount === 0;
   const singleItem = isSingle ? cleanedItems[0] : null;
 
   const toggleItem = (id: string): void => {
@@ -2055,10 +2091,7 @@ export function ClaudeToolActivityStack({
           singleHeader(singleItem)
         ) : (
           <>
-            <ClaudeShimmerText
-              text={batchLabel ?? summary.text}
-              active={hasActive}
-            />
+            <ClaudeShimmerText text={combinedBatchTitle} active={hasActive} />
             {(totalAdded > 0 || totalRemoved > 0) && (
               <DiffStat
                 added={totalAdded || undefined}
@@ -2195,6 +2228,22 @@ export function ClaudeToolActivityStack({
                       </div>
                     )}
                   </div>
+                  {item.followingThinking && item.followingThinking.length > 0
+                    ? item.followingThinking.map((thought, tIdx) => (
+                        <div
+                          key={`${item.id}-post-think-${tIdx}`}
+                          className="code-tool-cell is-thinking-cell"
+                          data-testid="tool-following-thinking"
+                        >
+                          <ClaudeThinkingCard
+                            thinkingText={thought}
+                            isStreaming={false}
+                            language={language}
+                            embedded
+                          />
+                        </div>
+                      ))
+                    : null}
                 </Fragment>
               );
             })}

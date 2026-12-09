@@ -148,6 +148,7 @@ export function WorkspaceFileTabs({
               <button
                 type="button"
                 role="tab"
+                className="wf-tab-btn"
                 aria-selected={id === selected}
                 tabIndex={id === selected ? 0 : -1}
                 title={path}

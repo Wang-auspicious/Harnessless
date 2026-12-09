@@ -7,6 +7,7 @@ import {
   Globe,
   Search,
   ShieldCheck,
+  Users,
   Workflow,
   FileText,
   CheckCircle2,
@@ -19,6 +20,7 @@ import type {
   V4SessionDetail,
   WorkspaceTabId,
 } from '../../api/v4-types.ts';
+import type {BotSidebarGroupSummary} from '../../../../shared/bot-group.ts';
 import type {SessionPlanView} from '../../../../shared/session-plan-types.ts';
 import {localizeThreadTitle, t, type StudioLang} from './studioLocale.ts';
 import './workspace-overview.css';
@@ -29,6 +31,8 @@ export interface WorkspaceOverviewSurfaceProps {
   readonly detail: V4SessionDetail | null;
   readonly sessionPlan?: SessionPlanView | null;
   readonly liveThreads: readonly UnifiedThreadProjection[];
+  readonly discussionGroups?: readonly BotSidebarGroupSummary[];
+  readonly onOpenDiscussionGroup?: (groupId: string) => void;
   readonly onOpenTab: (
     tab: WorkspaceTabId,
     extra?: {readonly threadId?: string},
@@ -98,6 +102,8 @@ export function WorkspaceOverviewSurface({
   detail,
   sessionPlan = null,
   liveThreads,
+  discussionGroups = [],
+  onOpenDiscussionGroup,
   onOpenTab,
   onSelectLiveThread,
   onClosePopover,
@@ -345,6 +351,40 @@ export function WorkspaceOverviewSurface({
               {t(language, '查看全部', 'See all')}
             </button>
           ) : null}
+        </div>
+      ) : null}
+
+      {discussionGroups.length > 0 && onOpenDiscussionGroup ? (
+        <div className="wov-section">
+          <div className="wov-section-head">
+            <span className="wov-section-title">
+              {t(language, '讨论记录', 'Discussions')}
+            </span>
+            <span className="wov-pill">{discussionGroups.length}</span>
+          </div>
+          {discussionGroups
+            .filter(g => !needle || g.name.toLowerCase().includes(needle))
+            .slice(0, 8)
+            .map(group => (
+              <button
+                key={group.groupId}
+                type="button"
+                className="wov-row"
+                data-testid={`overview-group-${group.groupId}`}
+                onClick={() => {
+                  onOpenDiscussionGroup(group.groupId);
+                  onClosePopover?.();
+                }}
+              >
+                <span className="wov-row-icon">
+                  <Users size={14} aria-hidden="true" />
+                </span>
+                <span className="wov-row-label">{group.name}</span>
+                <span className="wov-muted-count">
+                  {group.memberBotIds.length}
+                </span>
+              </button>
+            ))}
         </div>
       ) : null}
 

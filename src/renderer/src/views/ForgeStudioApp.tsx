@@ -493,6 +493,7 @@ export function ForgeStudioApp(): ReactElement {
   );
   const [paneFill, setPaneFill] = useState(false);
   const [activeTab, setActiveTab] = useState<WorkspaceTabId>('overview');
+  const [rightBotGroupId, setRightBotGroupId] = useState<string | null>(null);
   const rightPaneMemoryRef = useRef<
     Map<string, {open: boolean; tab: WorkspaceTabId}>
   >(new Map());
@@ -2751,7 +2752,9 @@ export function ForgeStudioApp(): ReactElement {
     readonly threadId?: string;
   }) => {
     if (target.groupId) {
-      openBotGroupById(target.groupId);
+      setRightBotGroupId(target.groupId);
+      setActiveTab('bot_group');
+      setInspectorOpen(true);
       return;
     }
     if (target.botId) {
@@ -3617,6 +3620,31 @@ export function ForgeStudioApp(): ReactElement {
               onOpenSettings={() => openSettings('models')}
               detail={detail}
               agents={gateway?.agents ?? []}
+              bots={botSidebarSummary?.bots ?? []}
+              rightBotGroupId={rightBotGroupId}
+              rightBotGroupName={
+                rightBotGroupId
+                  ? (groupNameLookup[rightBotGroupId] ?? null)
+                  : null
+              }
+              discussionGroups={(botSidebarSummary?.groups ?? []).filter(g => {
+                const ws = (detail?.session.workspacePath ?? '')
+                  .trim()
+                  .replaceAll('\\', '/')
+                  .toLowerCase();
+                const gp = (g.projectPath ?? '')
+                  .trim()
+                  .replaceAll('\\', '/')
+                  .toLowerCase();
+                return !ws || !gp || gp === ws;
+              })}
+              onOpenDiscussionGroup={groupId => {
+                setRightBotGroupId(groupId);
+                setActiveTab('bot_group');
+                setInspectorOpen(true);
+              }}
+              onOpenMailTarget={handleOpenMailTarget}
+              groupNameLookup={groupNameLookup}
               chatDrafts={chatDrafts}
               activeThreadRootId={activeThreadRootId}
               liveThreads={liveThreads}

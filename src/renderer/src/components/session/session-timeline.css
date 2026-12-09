@@ -7,6 +7,45 @@
   min-width: 0;
 }
 
+.session-timeline-anchor {
+  min-width: 0;
+  scroll-margin-top: 16px;
+}
+
+.session-group-host-turn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  min-width: 0;
+}
+
+.session-group-host-turn > * {
+  max-width: 100%;
+}
+
+.session-group-host-head {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding-right: 2px;
+}
+
+.session-group-bot-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.session-group-author-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ws-ink, var(--cds-ink, #18181b));
+  line-height: 16px;
+}
+
 .session-dispatch-strip {
   display: flex;
   align-items: flex-start;

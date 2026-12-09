@@ -47,6 +47,11 @@ import {
 } from './ThreadDrawerTab.tsx';
 import {VerifyHtmlTab} from './VerifyHtmlTab.tsx';
 import {WorkspaceOverviewSurface} from './WorkspaceOverviewSurface.tsx';
+import type {
+  BotSidebarBotSummary,
+  BotSidebarGroupSummary,
+} from '../../../../shared/bot-group.ts';
+import type {MailTraceTarget} from './ClaudeStreamCards.tsx';
 import {
   localizeAgentName,
   localizeThreadTitle,
@@ -64,6 +69,13 @@ const ExecutionFlowCanvas = lazyWithRetry(
       default: m.ExecutionFlowCanvas,
     })),
   {reloadKey: 'ExecutionFlowCanvas'},
+);
+const BotGroupRoomView = lazyWithRetry(
+  () =>
+    import('./bots/BotGroupRoomView.tsx').then(m => ({
+      default: m.BotGroupRoomView,
+    })),
+  {reloadKey: 'BotGroupRoomView'},
 );
 export interface RightWorkspacePaneProps {
   readonly chatDrafts: ChatDrafts;
@@ -142,6 +154,13 @@ export interface RightWorkspacePaneProps {
     import('../../../../shared/session-plan-types.ts').SessionPlanView | null;
   readonly focusedFlowTask?: DrawerTaskItem | null;
   readonly onClearFocusedFlowTask?: () => void;
+  readonly rightBotGroupId?: string | null;
+  readonly rightBotGroupName?: string | null;
+  readonly bots?: readonly BotSidebarBotSummary[];
+  readonly discussionGroups?: readonly BotSidebarGroupSummary[];
+  readonly onOpenDiscussionGroup?: (groupId: string) => void;
+  readonly onOpenMailTarget?: (target: MailTraceTarget) => void;
+  readonly groupNameLookup?: Readonly<Record<string, string>>;
 }
 
 export function RightWorkspacePane({
@@ -195,9 +214,15 @@ export function RightWorkspacePane({
   sessionPlan = null,
   focusedFlowTask = null,
   onClearFocusedFlowTask,
+  rightBotGroupId = null,
+  rightBotGroupName = null,
+  bots = [],
+  discussionGroups = [],
+  onOpenDiscussionGroup,
+  onOpenMailTarget,
+  groupNameLookup,
 }: RightWorkspacePaneProps): ReactElement {
   const posts = detail?.posts ?? [];
-  const diffCount = detail?.diffs.length ?? 0;
 
   const activeWorkspaceSessionId =
     detail?.session.id && detail.session.id !== BOT_INBOX_SESSION_ID
@@ -259,15 +284,6 @@ export function RightWorkspacePane({
       id: 'doc',
       label: t(language, '文件', 'Files'),
     },
-    {
-      id: 'verify',
-      label: t(language, '验收', 'Verify'),
-    },
-    {
-      id: 'code',
-      label: t(language, '变更', 'Changes'),
-      badge: diffCount || undefined,
-    },
   ];
 
   const isContextualView = !tabs.some(tb => tb.id === activeTab);
@@ -276,21 +292,25 @@ export function RightWorkspacePane({
       ? t(language, '工作区概览', 'Overview')
       : activeTab === 'browser'
         ? t(language, '浏览器', 'Browser')
-        : activeTab === 'delivery'
-          ? t(language, '工程交付现场', 'Delivery history')
-          : activeTab === 'thread'
-            ? t(language, '线程讨论', 'Thread')
-            : activeTab === 'profile'
-              ? t(language, '成员资料', 'Member Profile')
-              : activeTab === 'preview'
-                ? t(language, '媒体预览', 'Preview')
-                : activeTab === 'tasks'
-                  ? t(language, '任务拆解', 'Tasks')
-                  : activeTab === 'dag'
-                    ? t(language, '执行流程', 'Execution Flow')
-                    : activeTab === 'verify'
-                      ? t(language, '验证与交付', 'Verify & Deliver')
-                      : t(language, '运行详情', 'Inspector');
+        : activeTab === 'bot_group'
+          ? rightBotGroupName || t(language, '讨论记录', 'Discussion Group')
+          : activeTab === 'code'
+            ? t(language, '代码变更', 'Changes')
+            : activeTab === 'delivery'
+              ? t(language, '工程交付现场', 'Delivery history')
+              : activeTab === 'thread'
+                ? t(language, '线程讨论', 'Thread')
+                : activeTab === 'profile'
+                  ? t(language, '成员资料', 'Member Profile')
+                  : activeTab === 'preview'
+                    ? t(language, '媒体预览', 'Preview')
+                    : activeTab === 'tasks'
+                      ? t(language, '任务拆解', 'Tasks')
+                      : activeTab === 'dag'
+                        ? t(language, '执行流程', 'Execution Flow')
+                        : activeTab === 'verify'
+                          ? t(language, '实机验收', 'Verification')
+                          : t(language, '运行详情', 'Inspector');
 
   const activeMember =
     activeTab === 'profile'
@@ -508,6 +528,8 @@ export function RightWorkspacePane({
                 detail={detail}
                 sessionPlan={sessionPlan}
                 liveThreads={scopedLiveThreads}
+                discussionGroups={discussionGroups}
+                onOpenDiscussionGroup={onOpenDiscussionGroup}
                 onOpenTab={(tab, extra) => onSelectTab(tab, extra)}
                 onSelectLiveThread={onSelectLiveThread}
                 onOpenSettings={onOpenSettings}
@@ -515,6 +537,24 @@ export function RightWorkspacePane({
             )}
             {activeTab === 'browser' && (
               <WorkspaceBrowserPane language={language} />
+            )}
+            {activeTab === 'bot_group' && rightBotGroupId && (
+              <BotGroupRoomView
+                key={`drawer-group-${rightBotGroupId}`}
+                groupId={rightBotGroupId}
+                projectPath={detail?.session.workspacePath}
+                detectedClis={detectedClis ?? []}
+                gateway={gateway}
+                theme={theme}
+                bots={bots}
+                language={language}
+                liveThreads={liveThreads}
+                onOpenLiveThread={onSelectLiveThread}
+                onOpenTab={onSelectTab}
+                onOpenMailTarget={onOpenMailTarget}
+                groupNameLookup={groupNameLookup}
+                readOnlyDrawer
+              />
             )}
             {activeTab === 'delivery' && <DeliveryHistoryPane theme={theme} />}
             {activeTab === 'doc' && (
@@ -607,6 +647,7 @@ export function RightWorkspacePane({
                     ? () => onSelectTab('verify')
                     : undefined
                 }
+                onOpenFileAtLine={openWorkspaceFileAtLine}
                 sessionId={detail?.session.id ?? null}
                 diffs={detail?.diffs ?? []}
                 pins={detail?.pins ?? []}

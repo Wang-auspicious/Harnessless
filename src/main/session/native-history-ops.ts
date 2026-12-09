@@ -370,11 +370,11 @@ export function sliceClaudeJsonlSession(input: {
         if (u && seen.has(u)) break;
         if (u) seen.add(u);
         chain.push(cur);
-        const p =
+        const parentUuid: string =
           typeof cur.parentUuid === 'string' && cur.parentUuid
             ? cur.parentUuid
             : '';
-        cur = p ? byUuid.get(p) : undefined;
+        cur = parentUuid ? byUuid.get(parentUuid) : undefined;
       }
       chain.reverse();
       kept = chain;
@@ -600,4 +600,169 @@ export async function executeNativeFork(input: {
   }
 
   return {ok: false, reason: 'No native transcript available for fork.'};
+}
+
+/**
+ * Forks an entire existing native CLI session up to its latest active tip into a
+ * fresh isolated session file/UUID so a discussion group member inherits all prior
+ * project-home exploration without ever mutating the original home transcript.
+ */
+export function cloneNativeSessionAtTail(input: {
+  readonly cliId?: string | null;
+  readonly sourceSessionFile?: string | null;
+  readonly outputFile?: string;
+  readonly outputDir?: string;
+}): NativeForkOutcome {
+  const cli = (input.cliId ?? '').trim().toLowerCase();
+  const sourceFile = (input.sourceSessionFile ?? '').trim();
+  if (!sourceFile || !existsSync(sourceFile)) {
+    return {ok: false, reason: 'Source native session file does not exist.'};
+  }
+
+  if (cli === 'pi') {
+    const raw = readFileSync(sourceFile, 'utf8');
+    const lines = raw
+      .split(/\r?\n/)
+      .map(l => l.trim())
+      .filter(Boolean);
+    let header: Record<string, unknown> | null = null;
+    const entries: Array<Record<string, unknown>> = [];
+    const byId = new Map<string, Record<string, unknown>>();
+    for (const line of lines) {
+      try {
+        const parsed = JSON.parse(line) as Record<string, unknown>;
+        if (!header && parsed.type === 'session') {
+          header = parsed;
+        } else {
+          entries.push(parsed);
+          if (typeof parsed.id === 'string' && parsed.id) {
+            byId.set(parsed.id, parsed);
+          }
+        }
+      } catch {
+        // Ignore trailing truncated frame.
+      }
+    }
+    if (entries.length === 0) {
+      return {ok: false, reason: 'Source Pi session has no entries.'};
+    }
+
+    const activeBranch: Array<Record<string, unknown>> = [];
+    const seenIds = new Set<string>();
+    let cursor: Record<string, unknown> | undefined =
+      entries[entries.length - 1];
+    while (cursor) {
+      const cid = typeof cursor.id === 'string' ? cursor.id : '';
+      if (cid && seenIds.has(cid)) break;
+      if (cid) seenIds.add(cid);
+      activeBranch.push(cursor);
+      const parentId =
+        typeof cursor.parentId === 'string' && cursor.parentId
+          ? cursor.parentId
+          : '';
+      cursor = parentId ? byId.get(parentId) : undefined;
+    }
+    activeBranch.reverse();
+    const kept = activeBranch.length > 0 ? activeBranch : entries;
+
+    const newSessionId = randomUUID();
+    const targetFile =
+      input.outputFile?.trim() ||
+      join(
+        input.outputDir?.trim() || dirname(sourceFile),
+        `pi-fork-${newSessionId.slice(0, 12)}.jsonl`,
+      );
+    const nextHeader: Record<string, unknown> = {
+      type: 'session',
+      version: typeof header?.version === 'number' ? header.version : 3,
+      id: newSessionId,
+      timestamp: new Date().toISOString(),
+      cwd: typeof header?.cwd === 'string' ? header.cwd : process.cwd(),
+      parentSession: sourceFile,
+    };
+    const outLines = [
+      JSON.stringify(nextHeader),
+      ...kept.map(e => JSON.stringify(e)),
+    ];
+    atomicWriteText(targetFile, outLines.join('\n') + '\n');
+    return {
+      ok: true,
+      newSessionFile: targetFile,
+      newProviderSessionId: newSessionId,
+    };
+  }
+
+  if (cli === 'claude' || cli === 'claude-code') {
+    const raw = readFileSync(sourceFile, 'utf8');
+    const lines = raw
+      .split(/\r?\n/)
+      .map(l => l.trim())
+      .filter(Boolean);
+    const entries: Array<Record<string, unknown>> = [];
+    const byUuid = new Map<string, Record<string, unknown>>();
+    for (const line of lines) {
+      try {
+        const parsed = JSON.parse(line) as Record<string, unknown>;
+        entries.push(parsed);
+        if (typeof parsed.uuid === 'string' && parsed.uuid) {
+          byUuid.set(parsed.uuid, parsed);
+        }
+      } catch {
+        // Ignore partial line.
+      }
+    }
+    if (entries.length === 0) {
+      return {ok: false, reason: 'Source Claude session has no entries.'};
+    }
+
+    let tip: Record<string, unknown> | undefined;
+    for (let i = entries.length - 1; i >= 0; i -= 1) {
+      const e = entries[i]!;
+      if (typeof e.uuid === 'string' && e.uuid) {
+        tip = e;
+        break;
+      }
+    }
+    let kept: Array<Record<string, unknown>>;
+    if (tip) {
+      const chain: Array<Record<string, unknown>> = [];
+      const seen = new Set<string>();
+      let cur: Record<string, unknown> | undefined = tip;
+      while (cur) {
+        const u = typeof cur.uuid === 'string' ? cur.uuid : '';
+        if (u && seen.has(u)) break;
+        if (u) seen.add(u);
+        chain.push(cur);
+        const parentUuid: string =
+          typeof cur.parentUuid === 'string' && cur.parentUuid
+            ? cur.parentUuid
+            : '';
+        cur = parentUuid ? byUuid.get(parentUuid) : undefined;
+      }
+      chain.reverse();
+      kept = chain;
+    } else {
+      kept = entries;
+    }
+
+    const newSessionId = randomUUID();
+    const targetDir = input.outputDir?.trim() || dirname(sourceFile);
+    const targetFile =
+      input.outputFile?.trim() || join(targetDir, `${newSessionId}.jsonl`);
+    const rewritten = kept.map(e => ({...e, sessionId: newSessionId}));
+    atomicWriteText(
+      targetFile,
+      rewritten.map(e => JSON.stringify(e)).join('\n') + '\n',
+    );
+    return {
+      ok: true,
+      newSessionFile: targetFile,
+      newProviderSessionId: newSessionId,
+    };
+  }
+
+  return {
+    ok: false,
+    reason: `CLI ${cli || 'unknown'} does not support offline tail-fork.`,
+  };
 }

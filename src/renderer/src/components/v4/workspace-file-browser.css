@@ -38,7 +38,8 @@
   z-index: 100;
   width: 100%;
 }
-.wf-browser button:hover,
+.wf-browser button:not(.wf-tab-btn):hover,
+.wf-tab:hover,
 .wf-tab[data-active='true'],
 .wf-icon[aria-pressed='true'],
 .wf-tree-row[aria-selected='true'] {
@@ -46,6 +47,14 @@
 }
 .wf-browser button:focus-visible,
 .wf-browser input:focus-visible {
+  outline: 2px solid var(--cds-focus-ring, #6695cc);
+  outline-offset: -2px;
+}
+.wf-tab button:focus-visible,
+.wf-filter input:focus-visible {
+  outline: 0;
+}
+.wf-tab:focus-within {
   outline: 2px solid var(--cds-focus-ring, #6695cc);
   outline-offset: -2px;
 }
@@ -112,6 +121,7 @@
   box-sizing: border-box;
   gap: 2px;
   padding-inline: 4px;
+  transition: background-color 110ms ease;
 }
 .wf-tab button {
   display: inline-flex;
@@ -120,11 +130,18 @@
   padding: 2px 4px;
   gap: 6px;
   white-space: nowrap;
-  cursor: default;
+  cursor: pointer;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
 }
 .wf-tab button[role='tab'] {
   flex: 1;
   height: 100%;
+  background: transparent;
+}
+.wf-tab button[role='tab']:hover {
+  background: transparent;
 }
 .wf-tab button[role='tab'] > span:last-child {
   white-space: nowrap;
@@ -133,7 +150,15 @@
 }
 .wf-tab button:last-child {
   flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  justify-content: center;
+  border-radius: 4px;
   opacity: 0;
+}
+.wf-tab button:last-child:hover {
+  background: color-mix(in srgb, var(--ws-ink, #000) 8%, transparent);
 }
 .wf-tab:hover button:last-child,
 .wf-tab:focus-within button:last-child,
