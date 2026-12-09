@@ -91,7 +91,7 @@ function resolveBotIdentity(
       };
     }
     return {
-      botName: botId === 'chief-supervisor' ? 'Harnessless Bot' : botId,
+      botName: botId === 'chief-supervisor' ? '管家' : botId,
       vendorBrand: 'master',
       modelLabel: fallbackModel || 'chief',
     };
@@ -262,7 +262,7 @@ function projectChiefRow(
   const repoLabel =
     repo?.name ||
     (sessionId === BOT_INBOX_SESSION_ID
-      ? 'Harnessless Bot'
+      ? '管家'
       : sess?.title ||
         (row.worktree_path ? basename(String(row.worktree_path)) : 'Bot 协同'));
 

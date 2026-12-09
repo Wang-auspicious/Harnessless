@@ -1,5 +1,8 @@
 import {useSyncExternalStore} from 'react';
-import {parseBotRoomSessionId} from '../../../shared/bot-group.ts';
+import {
+  parseBotHomeRoomId,
+  parseBotRoomSessionId,
+} from '../../../shared/bot-group.ts';
 import type {
   SessionJournalEntry,
   SessionTurnSnapshot,
@@ -184,8 +187,9 @@ export function applySessionStoreEvent(
 
     let nextLiveBotActivity = state.liveBotActivity;
     const roomGroupId = parseBotRoomSessionId(nextTurn.sessionId);
-    if (roomGroupId && roomGroupId.startsWith('home-')) {
-      const botId = roomGroupId.slice('home-'.length);
+    const homeBotId = parseBotHomeRoomId(roomGroupId)?.botId ?? null;
+    if (homeBotId) {
+      const botId = homeBotId;
       if (isActiveTurnState(nextTurn.state)) {
         const label = nextTurn.activeToolName
           ? sanitizeBotActivity(nextTurn.activeToolName)
@@ -381,8 +385,9 @@ export function applySessionStoreEvent(
         if (typeof id === 'string' && id) stoppedBotIds.push(id);
       }
     }
-    if (groupId.startsWith('home-')) {
-      stoppedBotIds.push(groupId.slice('home-'.length));
+    const stoppedHomeBotId = parseBotHomeRoomId(groupId)?.botId;
+    if (stoppedHomeBotId) {
+      stoppedBotIds.push(stoppedHomeBotId);
     }
     if (stoppedBotIds.length === 0) return state;
     let changed = false;

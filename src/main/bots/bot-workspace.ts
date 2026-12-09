@@ -80,7 +80,7 @@ interface Template {
 const templates: Template[] = [
   {
     id: 'chief-supervisor',
-    name: 'Harnessless Bot',
+    name: '管家',
     kind: 'chief',
     vendorBrand: 'deepseek',
     primaryCli: 'pi',
@@ -198,14 +198,14 @@ function initialDocument(m: BotManifest, file: BotDocument): string {
         '\n\n' +
         (m.kind === 'chief'
           ? '直接向人类工程负责人汇报。'
-          : '向Harnessless Bot汇报，遵守授权范围。'),
+          : '向管家汇报，遵守授权范围。'),
       'AGENTS.md': legacy.procedure,
       'MEMORY.md': '## 置顶工程事实\n\n## 已核验的决策',
       'HEARTBEAT.md':
         '检查活跃线程、执行超时与无输出、连续失败指纹、上下文水位、工作树租约和待决审批。\n正常时返回 HEARTBEAT_OK。只在需要人类决策时升级。',
       'TOOLS.md':
         legacy.tools +
-        '\n\n保留既有测试门禁。变更验证配置或放宽授权文件域须先由Harnessless Bot确认。',
+        '\n\n保留既有测试门禁。变更验证配置或放宽授权文件域须先由管家确认。',
     };
     return '# ' + file.slice(0, -3) + '\n\n' + content[file] + '\n';
   }
@@ -339,7 +339,7 @@ function validateManifest(m: BotManifest, saving = false) {
   )
     throw new ForgeError(
       'VALIDATION_ERROR',
-      'Harnessless Bot需要支持受限工具调用的主 CLI 和备用 CLI。',
+      '管家需要支持受限工具调用的主 CLI 和备用 CLI。',
       400,
     );
 
@@ -484,6 +484,32 @@ export class BotWorkspaceStore {
     for (const botId of Object.keys(BUILTIN_BOT_PERSONAS)) {
       const dir = this.path(botId);
       if (!existsSync(dir)) continue;
+      if (botId === 'chief-supervisor') {
+        const manifestPath = checkLink(join(dir, 'manifest.json'));
+        if (existsSync(manifestPath)) {
+          try {
+            const parsed = JSON.parse(
+              readFileSync(manifestPath, 'utf8'),
+            ) as BotManifest;
+            if (parsed.name === 'Harnessless Bot') {
+              atomic(
+                manifestPath,
+                JSON.stringify(
+                  {
+                    ...parsed,
+                    name: '管家',
+                    updatedAt: new Date().toISOString(),
+                  },
+                  null,
+                  2,
+                ) + '\n',
+              );
+            }
+          } catch {
+            // Keep existing manifest if malformed.
+          }
+        }
+      }
       for (const file of managedDocs) {
         const next = getBuiltInBotPersonaDocument(botId, file);
         if (!next) continue;

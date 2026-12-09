@@ -634,7 +634,7 @@ export async function handleRuntimeMediaAndThreadRoutes(
               channelId,
               null,
               'chief-supervisor',
-              'Harnessless Bot',
+              '管家',
               'agent',
               'chief-supervisor',
               '#141413',

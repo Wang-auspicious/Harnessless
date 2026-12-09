@@ -51,13 +51,6 @@ export interface InteractiveBreadcrumbBarProps {
   readonly onSteerAction?: (action: 'pause' | 'continue' | 'retry') => void;
 }
 
-function toLampTone(tone: BreadcrumbStatusTone): ConversationLampTone {
-  if (tone === 'running') return 'running';
-  if (tone === 'attention' || tone === 'paused') return 'attention';
-  if (tone === 'failed') return 'error';
-  return 'idle';
-}
-
 function lampTitle(tone: ConversationLampTone, language: StudioLang): string {
   switch (tone) {
     case 'running':
@@ -86,11 +79,11 @@ export function computeBreadcrumbUnitBudgets(
     availableWidthPx > 0 &&
     (availableWidthPx < 540 ||
       (segments.length >= 4 && availableWidthPx < 600));
-  const UNIT_PX = 7.8; // ~13px font: 1 ASCII unit ≈ 7.8px, 1 CJK char (2 units) ≈ 15.6px
-  let fixedChromePx = 74; // status dot + `...` menu button + outer spacing
+  const UNIT_PX = 7.6; // ~13px font: 1 ASCII unit ≈ 7.6px, 1 CJK char (2 units) ≈ 15.2px
+  let fixedChromePx = 20; // safety margin (no trailing `...` / status dot / right buttons)
   const naturalUnits = segments.map((seg, idx) => {
-    fixedChromePx += idx > 0 ? (compact ? 10 : 14) : 0; // `/` separator + gap
-    fixedChromePx += compact ? 16 : 20; // button padding + internal flex gaps
+    fixedChromePx += idx > 0 ? (compact ? 10 : 14) : 0; // `>` separator + gap
+    fixedChromePx += compact ? 12 : 16; // button padding + internal flex gaps
     if (seg.botAvatar) fixedChromePx += compact ? 18 : 20;
     else if (seg.groupAvatars?.length)
       fixedChromePx += 12 + seg.groupAvatars.slice(0, 2).length * 11;
@@ -100,7 +93,6 @@ export function computeBreadcrumbUnitBudgets(
     if (typeof seg.countBadge === 'number' && seg.countBadge > 0)
       fixedChromePx += 16;
     if (seg.lamp && (!compact || seg.isLeaf)) fixedChromePx += 11;
-    if (seg.items && seg.items.length > 0) fixedChromePx += compact ? 12 : 14;
     return measureVisualUnits(seg.label.trim());
   });
 
@@ -176,31 +168,19 @@ export function InteractiveBreadcrumbBar({
   projectName,
   parentTitle,
   currentTitle,
-  statusTone = 'idle',
-  statusLabel,
-  statusDetail,
-  inspectorOpen,
-  activeTab,
-  showFlowButton = true,
-  showDocButton = true,
   menuOpen = false,
   language,
   rightExtra,
   onClickProject,
   onClickParent,
   onToggleTitleMenu,
-  onToggleFlow,
   onToggleDocs,
-  onToggleVerify,
-  onSteerAction,
 }: InteractiveBreadcrumbBarProps): ReactElement {
-  const [statusPopoverOpen, setStatusPopoverOpen] = useState(false);
   const [openSegmentId, setOpenSegmentId] = useState<string | null>(null);
   const [menuPos, setMenuPos] = useState<{top: number; left: number} | null>(
     null,
   );
   const [focusedItemIdx, setFocusedItemIdx] = useState(0);
-  const statusWrapRef = useRef<HTMLDivElement | null>(null);
   const barRef = useRef<HTMLDivElement | null>(null);
   const clusterRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -230,20 +210,6 @@ export function InteractiveBreadcrumbBar({
     : [];
 
   const openSegment = segments?.find(seg => seg.id === openSegmentId) ?? null;
-
-  useEffect(() => {
-    if (!statusPopoverOpen) return;
-    const onDown = (e: MouseEvent): void => {
-      if (
-        statusWrapRef.current &&
-        !statusWrapRef.current.contains(e.target as Node)
-      ) {
-        setStatusPopoverOpen(false);
-      }
-    };
-    window.addEventListener('mousedown', onDown);
-    return () => window.removeEventListener('mousedown', onDown);
-  }, [statusPopoverOpen]);
 
   useEffect(() => {
     if (!openSegmentId) return;
@@ -347,12 +313,6 @@ export function InteractiveBreadcrumbBar({
       ? projectName.trim()
       : null;
 
-  const isFlowActive = inspectorOpen && activeTab === 'dag';
-  const isDocsActive =
-    inspectorOpen && (activeTab === 'doc' || activeTab === 'board');
-  const isVerifyActive = inspectorOpen && activeTab === 'verify';
-  const normalizedLamp = toLampTone(statusTone);
-
   const renderEntryIcon = (entry: BreadcrumbMenuEntry): ReactElement | null => {
     if (entry.botAvatar) {
       return (
@@ -431,7 +391,7 @@ export function InteractiveBreadcrumbBar({
                 <Fragment key={seg.id}>
                   {index > 0 ? (
                     <span className="cds-crumb-sep" aria-hidden="true">
-                      /
+                      &gt;
                     </span>
                   ) : null}
                   <button
@@ -520,31 +480,10 @@ export function InteractiveBreadcrumbBar({
                         aria-hidden="true"
                       />
                     ) : null}
-
-                    {hasMenu ? (
-                      <span className="cds-crumb-caret" aria-hidden="true">
-                        <CdsIcon name="CaretDown" size="xs" />
-                      </span>
-                    ) : null}
                   </button>
                 </Fragment>
               );
             })}
-
-            {onToggleTitleMenu ? (
-              <button
-                type="button"
-                className={`cds-crumb-more-btn${menuOpen ? ' is-open' : ''}`}
-                id="thread-more"
-                aria-label={t(language, '更多对话操作', 'Conversation actions')}
-                aria-haspopup="menu"
-                aria-expanded={menuOpen}
-                title={t(language, '更多对话操作', 'Conversation actions')}
-                onClick={onToggleTitleMenu}
-              >
-                <CdsIcon name="DotsHorizontal" size="xs" />
-              </button>
-            ) : null}
           </nav>
         ) : (
           <>
@@ -574,7 +513,7 @@ export function InteractiveBreadcrumbBar({
                   </span>
                 </button>
                 <span className="cds-crumb-sep" aria-hidden="true">
-                  /
+                  &gt;
                 </span>
               </>
             ) : null}
@@ -595,7 +534,7 @@ export function InteractiveBreadcrumbBar({
                   <span>{parentTitle}</span>
                 </button>
                 <span className="cds-crumb-sep" aria-hidden="true">
-                  /
+                  &gt;
                 </span>
               </>
             ) : null}
@@ -612,159 +551,14 @@ export function InteractiveBreadcrumbBar({
               <b className="mpw-title" id="chat-title">
                 {clampMiddleVisualName(currentTitle, 26, {preserveFork: true})}
               </b>
-              {onToggleTitleMenu ? (
-                <CdsIcon name="CaretDown" size="xs" />
-              ) : null}
             </button>
           </>
         )}
-
-        {onSteerAction || statusDetail ? (
-          <div className="cds-crumb-status-wrap" ref={statusWrapRef}>
-            <button
-              type="button"
-              className="cds-crumb-status-btn"
-              data-testid="breadcrumb-status-dot"
-              data-tone={normalizedLamp}
-              aria-label={
-                statusLabel || t(language, '线程状态', 'Thread status')
-              }
-              title={
-                statusLabel || t(language, '查看状态与操作', 'Inspect status')
-              }
-              onClick={() => setStatusPopoverOpen(prev => !prev)}
-            >
-              <span
-                className="cds-crumb-status-dot"
-                data-tone={normalizedLamp}
-              />
-            </button>
-
-            {statusPopoverOpen ? (
-              <div
-                className="cds-crumb-status-popover"
-                role="dialog"
-                aria-label={t(language, '运行状态', 'Run status')}
-              >
-                <div className="cds-crumb-status-pop-head">
-                  <span
-                    className="cds-crumb-status-dot"
-                    data-tone={normalizedLamp}
-                  />
-                  <strong>{statusLabel || t(language, '就绪', 'Ready')}</strong>
-                </div>
-                {statusDetail ? (
-                  <p className="cds-crumb-status-pop-detail">{statusDetail}</p>
-                ) : null}
-                {onSteerAction ? (
-                  <div className="cds-crumb-status-pop-actions">
-                    {statusTone === 'running' ? (
-                      <button
-                        type="button"
-                        className="cds-btn is-sm"
-                        onClick={() => {
-                          setStatusPopoverOpen(false);
-                          onSteerAction('pause');
-                        }}
-                      >
-                        {t(language, '暂停', 'Pause')}
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        className="cds-btn is-sm"
-                        onClick={() => {
-                          setStatusPopoverOpen(false);
-                          onSteerAction('continue');
-                        }}
-                      >
-                        {t(language, '继续', 'Resume')}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="cds-btn is-sm"
-                      onClick={() => {
-                        setStatusPopoverOpen(false);
-                        onSteerAction('retry');
-                      }}
-                    >
-                      {t(language, '重试', 'Retry')}
-                    </button>
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
       </div>
 
-      <div className="mpw-header-actions cds-topbar-right">
-        {rightExtra}
-        {(showFlowButton && onToggleFlow) ||
-        (showDocButton && onToggleDocs) ||
-        onToggleVerify ? (
-          <div
-            className="cds-split-switcher"
-            role="group"
-            aria-label={t(language, '工作区视角', 'Workspace view')}
-          >
-            {showFlowButton && onToggleFlow ? (
-              <button
-                type="button"
-                className={`cds-split-seg ${isFlowActive ? 'is-active' : ''}`}
-                data-testid="topbar-toggle-flow"
-                aria-pressed={isFlowActive}
-                title={t(
-                  language,
-                  '打开任务执行流程图与检查点',
-                  'Toggle Execution Flow & Checkpoints',
-                )}
-                onClick={onToggleFlow}
-              >
-                <CdsIcon name="Tasks" size="xs" />
-                <span>Flow</span>
-              </button>
-            ) : null}
-
-            {showDocButton && onToggleDocs ? (
-              <button
-                type="button"
-                className={`cds-split-seg ${isDocsActive ? 'is-active' : ''}`}
-                data-testid="v4-open-doc-btn"
-                aria-pressed={isDocsActive}
-                title={t(
-                  language,
-                  '浏览工作区文件与规格文档',
-                  'Browse workspace files & specs',
-                )}
-                onClick={onToggleDocs}
-              >
-                <CdsIcon name="File" size="xs" />
-                <span>{t(language, '文件', 'Files')}</span>
-              </button>
-            ) : null}
-
-            {onToggleVerify ? (
-              <button
-                type="button"
-                className={`cds-split-seg ${isVerifyActive ? 'is-active' : ''}`}
-                data-testid="topbar-toggle-verify"
-                aria-pressed={isVerifyActive}
-                title={t(
-                  language,
-                  '查看变更自然语言账单、实机验收环境与交付证据',
-                  'Open natural-language change digest & live acceptance verification',
-                )}
-                onClick={onToggleVerify}
-              >
-                <CdsIcon name="Check" size="xs" />
-                <span>{t(language, '验收', 'Verify')}</span>
-              </button>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
+      {rightExtra ? (
+        <div className="mpw-header-actions cds-topbar-right">{rightExtra}</div>
+      ) : null}
 
       {openSegment && openSegment.items && menuPos
         ? createPortal(

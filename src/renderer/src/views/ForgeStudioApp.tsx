@@ -92,6 +92,7 @@ import {
 import {
   botHomeRoomId,
   isBotHomeRoom,
+  parseBotHomeRoomId,
   type BotSidebarSummaryPayload,
 } from '../../../shared/bot-group.ts';
 import {buildConversationBreadcrumbSegments} from '../components/v4/conversation-breadcrumb-model.ts';
@@ -442,6 +443,9 @@ export function ForgeStudioApp(): ReactElement {
     useState<BotSidebarSummaryPayload | null>(null);
   const [activeBotId, setActiveBotId] = useState<string | null>(null);
   const [activeBotGroupId, setActiveBotGroupId] = useState<string | null>(null);
+  const [activeBotProjectPath, setActiveBotProjectPath] = useState<
+    string | null
+  >(null);
   const [newBotGroupOpen, setNewBotGroupOpen] = useState(false);
 
   const refreshBotSidebarSummary = useCallback(async () => {
@@ -488,7 +492,11 @@ export function ForgeStudioApp(): ReactElement {
     'right',
   );
   const [paneFill, setPaneFill] = useState(false);
-  const [activeTab, setActiveTab] = useState<WorkspaceTabId>('doc');
+  const [activeTab, setActiveTab] = useState<WorkspaceTabId>('overview');
+  const rightPaneMemoryRef = useRef<
+    Map<string, {open: boolean; tab: WorkspaceTabId}>
+  >(new Map());
+  const lastPaneScopeKeyRef = useRef<string | null>(null);
   const [focusedFlowTask, setFocusedFlowTask] = useState<DrawerTaskItem | null>(
     null,
   );
@@ -1146,14 +1154,16 @@ export function ForgeStudioApp(): ReactElement {
     [loadFocusedThreadEvents],
   );
 
-  const openBotHome = (botId: string) => {
+  const openBotHome = (botId: string, projectPath?: string) => {
     setActiveBotId(botId);
     if (botId === 'chief-supervisor') {
       setActiveBotGroupId(null);
+      setActiveBotProjectPath(null);
       handleSelectSession(BOT_INBOX_SESSION_ID);
     } else {
-      setActiveBotGroupId(botHomeRoomId(botId));
-      setInspectorOpen(false);
+      const scopedPath = projectPath?.trim() || null;
+      setActiveBotProjectPath(scopedPath);
+      setActiveBotGroupId(botHomeRoomId(botId, scopedPath));
       handleSelectNav('bot-group');
     }
   };
@@ -2694,8 +2704,48 @@ export function ForgeStudioApp(): ReactElement {
   ]);
   const fileRequest =
     fileNavigation?.scope === fileScopeKey ? fileNavigation.request : undefined;
+  const activePaneScopeKey =
+    activeNav === 'bot-group' && activeBotGroupId
+      ? `bot:${activeBotGroupId}`
+      : sidebarThread && focusedLiveThreadId
+        ? `thread:${focusedLiveThreadId}`
+        : `session:${activeSessionId ?? 'root'}`;
+
+  useEffect(() => {
+    if (lastPaneScopeKeyRef.current !== activePaneScopeKey) {
+      lastPaneScopeKeyRef.current = activePaneScopeKey;
+      const saved = rightPaneMemoryRef.current.get(activePaneScopeKey);
+      if (saved) {
+        setInspectorOpen(saved.open);
+        setActiveTab(saved.tab);
+      } else {
+        setInspectorOpen(false);
+        setActiveTab('overview');
+      }
+      return;
+    }
+    rightPaneMemoryRef.current.set(activePaneScopeKey, {
+      open: inspectorOpen,
+      tab: activeTab,
+    });
+  }, [activePaneScopeKey, inspectorOpen, activeTab]);
+
   const inspectorVisible =
     (activeNav === 'chat' || activeNav === 'bot-group') && inspectorOpen;
+  const overviewScopedThreads = useMemo(() => {
+    const sid =
+      detail?.session.id && detail.session.id !== BOT_INBOX_SESSION_ID
+        ? detail.session.id
+        : null;
+    const repoId = detail?.session.repoId || null;
+    if (!sid && !repoId) return liveThreads;
+    return liveThreads.filter(
+      th =>
+        th.sessionId === sid ||
+        th.sourceSessionId === sid ||
+        (repoId ? th.repoId === repoId : false),
+    );
+  }, [detail?.session.id, detail?.session.repoId, liveThreads]);
   const liveBotActivity = useSessionStoreSelector(s => s.liveBotActivity);
   const openBotGroupById = (groupId: string) => {
     setActiveBotGroupId(groupId);
@@ -2759,7 +2809,10 @@ export function ForgeStudioApp(): ReactElement {
         activeView: isBotHomeRoom(activeBotGroupId)
           ? {
               kind: 'bot_home',
-              botId: activeBotGroupId.slice('home-'.length),
+              botId:
+                parseBotHomeRoomId(activeBotGroupId)?.botId ??
+                activeBotGroupId.slice('home-'.length),
+              projectPath: activeBotProjectPath ?? undefined,
               group: null,
             }
           : {
@@ -2814,7 +2867,19 @@ export function ForgeStudioApp(): ReactElement {
         onOpenFolderPrompt={handleOpenFolderPrompt}
         inspectorOpen={inspectorVisible}
         onToggleInspector={() => {
-          if (activeNav === 'chat') setInspectorOpen(prev => !prev);
+          if (activeNav === 'chat' || activeNav === 'bot-group') {
+            setInspectorOpen(prev => {
+              const next = !prev;
+              if (next) {
+                const saved =
+                  rightPaneMemoryRef.current.get(activePaneScopeKey);
+                if (!saved || !saved.tab) {
+                  setActiveTab('overview');
+                }
+              }
+              return next;
+            });
+          }
         }}
         theme={theme}
         onToggleTheme={toggleTheme}
@@ -2826,19 +2891,26 @@ export function ForgeStudioApp(): ReactElement {
         detectedClis={detectedClis}
         onSelectCenterTab={handleSelectCenterTab}
         onCloseCenterTab={handleCloseCenterTab}
-        onOpenInspectorTab={tab => {
-          if (tab === 'thread') {
+        onOpenInspectorTab={(tab, extra) => {
+          if (tab === 'thread' && !extra?.threadId) {
             sessionStore.focusThread(null);
           }
-          openInspectorTab(tab);
+          openInspectorTab(tab, extra);
         }}
-        loopsActive={activeNav === 'workflows'}
-        onOpenLoops={() => {
-          setLoopsResetKey(k => k + 1);
-          handleSelectNav('workflows');
+        overviewProps={{
+          detail,
+          sessionPlan,
+          liveThreads: overviewScopedThreads,
+          onOpenTab: (tab, extra) => {
+            if (tab === 'thread' && !extra?.threadId) {
+              sessionStore.focusThread(null);
+            }
+            openInspectorTab(tab, extra);
+          },
+          onSelectLiveThread: handleOpenLiveThread,
+          onOpenSettings: () => openSettings('general'),
         }}
         activeInspectorTab={activeTab}
-        liveThreadsCount={liveThreads.length}
       />
 
       <StudioSidebar
@@ -2984,7 +3056,7 @@ export function ForgeStudioApp(): ReactElement {
                     </span>
                     <div>
                       <strong>交付对话</strong>
-                      <span>真实运行归档 · Harnessless Bot</span>
+                      <span>真实运行归档 · 管家</span>
                     </div>
                   </div>
                   <button type="button" onClick={() => setInspectorOpen(false)}>
@@ -3238,6 +3310,8 @@ export function ForgeStudioApp(): ReactElement {
               <BotGroupRoomView
                 key={activeBotGroupId}
                 groupId={activeBotGroupId}
+                projectPath={activeBotProjectPath ?? undefined}
+                gateway={gateway}
                 onRefreshModels={refreshComposerModels}
                 detectedClis={detectedClis}
                 theme={theme}

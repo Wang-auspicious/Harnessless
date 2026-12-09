@@ -1016,6 +1016,13 @@ export function projectSessionTimeline(input: {
     if (entry.kind === 'assistant_text') {
       const text = asString(payload.text).trim();
       if (!text) continue;
+      if (
+        /已就绪\s*[（(][^）)]+[）)][。.]?\s*(?:\r?\n)?你可以直接在这里发跨项目指令/.test(
+          text,
+        )
+      ) {
+        continue;
+      }
       const postId = asString(payload.postId) || undefined;
       if (postId) representedPostIds.add(postId);
       const isStreaming =

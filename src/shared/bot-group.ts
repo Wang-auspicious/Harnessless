@@ -130,12 +130,55 @@ export interface BotSidebarWorkerSummary {
   readonly active: boolean;
 }
 
-export function botHomeRoomId(botId: string): string {
-  return `home-${botId}`;
+const PROJECT_SCOPE_MARKER = '--proj-';
+
+function normalizeProjectScopePath(projectPath: string): string {
+  const cleaned = projectPath.trim().replaceAll('\\', '/').replace(/\/+$/, '');
+  return /^[a-z]:\//i.test(cleaned) ? cleaned.toLowerCase() : cleaned;
 }
 
-export function botHomeSessionId(botId: string): string {
-  return `bot-home-session-${botId}`;
+export function projectScopeHash(projectPath: string): string {
+  const normalized = normalizeProjectScopePath(projectPath);
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < normalized.length; i += 1) {
+    hash ^= normalized.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(36).padStart(7, '0');
+}
+
+export function botHomeRoomId(
+  botId: string,
+  projectPath?: string | null,
+): string {
+  const trimmed = (projectPath ?? '').trim();
+  if (!trimmed) return `home-${botId}`;
+  return `home-${botId}${PROJECT_SCOPE_MARKER}${projectScopeHash(trimmed)}`;
+}
+
+export function parseBotHomeRoomId(
+  roomId: string | null | undefined,
+): {readonly botId: string; readonly projectHash: string | null} | null {
+  if (!roomId || !roomId.startsWith('home-')) return null;
+  const rest = roomId.slice('home-'.length);
+  if (!rest) return null;
+  const idx = rest.indexOf(PROJECT_SCOPE_MARKER);
+  if (idx === -1) {
+    return {botId: rest, projectHash: null};
+  }
+  const botId = rest.slice(0, idx);
+  const projectHash = rest.slice(idx + PROJECT_SCOPE_MARKER.length) || null;
+  if (!botId) return null;
+  return {botId, projectHash};
+}
+
+export function botHomeSessionId(
+  botId: string,
+  projectPath?: string | null,
+): string {
+  const trimmed = (projectPath ?? '').trim();
+  if (!trimmed) return `bot-home-session-${botId}`;
+  return `bot-home-session-${botId}${PROJECT_SCOPE_MARKER}${projectScopeHash(trimmed)}`;
 }
 
 export function isBotHomeRoom(roomId: string): boolean {

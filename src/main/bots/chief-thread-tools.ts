@@ -983,7 +983,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         .slice(0, 140) || 'autonomous checkpoint';
     await git.git(thread.worktreePath, [
       '-c',
-      'user.name=Harnessless Bot',
+      'user.name=Chief',
       '-c',
       'user.email=bot@harnessless.local',
       'commit',
@@ -2111,13 +2111,13 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       }
       return {
         botId: 'chief-supervisor',
-        botName: 'Harnessless Bot',
+        botName: '管家',
         vendorBrand: 'master',
         primaryCli: 'pi' as const,
         model: '',
         gatewayAgentId: 'agent-coordinator',
         soul: '',
-        identity: 'Harnessless Bot',
+        identity: '管家',
         agentsDoc: '',
       };
     }

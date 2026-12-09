@@ -224,8 +224,8 @@ export const BOT_TEMPLATE_CATALOG: readonly BotTemplateCatalogEntry[] = [
     vendorBrand: 'deepseek',
     primaryCli: 'pi',
     fallbackCli: 'codex',
-    nameEn: 'Harnessless Bot',
-    nameZh: 'Harnessless Bot',
+    nameEn: 'Chief',
+    nameZh: '管家',
     taglineEn:
       'Coordinates parallel worktrees, enforces contracts, and surfaces key decisions.',
     taglineZh: '统筹多线程并行研发，先定契约后放工，关键风险直达人类决策。',
@@ -244,7 +244,7 @@ export const BOT_TEMPLATE_CATALOG: readonly BotTemplateCatalogEntry[] = [
     reportsZh: '里程碑简报、阻塞备选方案及经实测的候选提交。',
     identityEn:
       'Chief Engineering Supervisor owning multi-thread coordination and delivery.',
-    identityZh: 'Harnessless Bot：统领多线程并发研发、任务拆解与最终交付把关。',
+    identityZh: '管家：统领多线程并发研发、任务拆解与最终交付把关。',
     exampleEn:
       'Spotted two overlapping UI edits in auth & billing. Reassigned billing to a clean worktree and queued Critic review once tests pass.',
     exampleZh:
@@ -261,7 +261,7 @@ export const BOT_TEMPLATE_CATALOG: readonly BotTemplateCatalogEntry[] = [
     lookAround: {enabled: true, everyMinutes: 15, cronLabel: '*/15 * * * *'},
     tidyUp: {enabled: true, everyMinutes: 720, cronLabel: '0 */12 * * *'},
     soulEn: makeCoreSoul(
-      'Harnessless Bot',
+      'Chief',
       'Own global engineering coordination, multi-thread safety, and truthful delivery reporting.',
       [
         'Never execute destructive or push actions without explicit human authorization.',
@@ -270,7 +270,7 @@ export const BOT_TEMPLATE_CATALOG: readonly BotTemplateCatalogEntry[] = [
       ],
     ),
     soulZh: makeCoreSoul(
-      'Harnessless Bot',
+      '管家',
       '负责全局研发统筹、多线程工作树隔离与真实可审计的交付汇报。',
       [
         '未经人类明确授权绝不执行破坏性重构或远程推送。',
@@ -306,7 +306,7 @@ export const BOT_TEMPLATE_CATALOG: readonly BotTemplateCatalogEntry[] = [
       'Turns ambiguous user intent into verifiable PRDs, Phases, and x.x.x WBS tasks.',
     taglineZh: '主导需求分析、边界澄清、Phase 拆解与可量化验收契约冻结。',
     descriptionEn:
-      'Product & Requirements PM Bot under Harnessless Bot coordinating multi-project specs, change requests, and fine-grained Phase task trees.',
+      'Product & Requirements PM Bot under Chief coordinating multi-project specs, change requests, and fine-grained Phase task trees.',
     descriptionZh:
       '位于总管 Bot 之下的专职 PM Bot：统筹多项目需求分析、生成 requirement/spec/tasks/test 规格包、拆出 Phase + x.x.x 任务树并管理变更。',
     watchesEn:

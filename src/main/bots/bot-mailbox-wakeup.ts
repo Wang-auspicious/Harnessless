@@ -1,5 +1,6 @@
 import {
   botHomeRoomId,
+  isBotHomeRoom,
   type IncomingMailReceiptItem,
 } from '../../shared/bot-group.ts';
 import type {OrchMessageRecord} from '../orchestration/types.ts';
@@ -36,6 +37,7 @@ export interface BotMailboxWakeupOptions {
 interface PendingMailBucket {
   readonly targetHandle: string;
   readonly botId: string;
+  readonly targetGroupId: string;
   readonly runId: string;
   readonly firstEnqueuedAtMs: number;
   readonly mails: OrchMessageRecord[];
@@ -143,12 +145,17 @@ export class BotMailboxWakeup {
       return;
     }
 
-    const bucketKey = toHandle;
+    const targetGroupId =
+      run?.sessionId && isBotHomeRoom(run.sessionId)
+        ? run.sessionId
+        : botHomeRoomId(botId);
+    const bucketKey = `${toHandle}:${targetGroupId}`;
     let bucket = this.buckets.get(bucketKey);
     if (!bucket) {
       bucket = {
         targetHandle: toHandle,
         botId,
+        targetGroupId,
         runId: msg.runId,
         firstEnqueuedAtMs: Date.now(),
         mails: [],
@@ -161,8 +168,7 @@ export class BotMailboxWakeup {
       bucket.mails.push(msg);
     }
 
-    const homeGroupId = botHomeRoomId(botId);
-    if (this.botGroups.isGroupBusy(homeGroupId)) {
+    if (this.botGroups.isGroupBusy(targetGroupId)) {
       bucket.parkedOnBusy = true;
       if (bucket.timer) {
         clearTimeout(bucket.timer);
@@ -208,12 +214,14 @@ export class BotMailboxWakeup {
     }
 
     // 2. Immediately flush any mailbox arrivals parked while this Bot was busy (0ms idle edge).
-    const bucketKey = `bot:${ev.botId}`;
+    const exactKey = `bot:${ev.botId}:${ev.groupId}`;
+    const fallbackKey = `bot:${ev.botId}:${botHomeRoomId(ev.botId)}`;
+    const bucketKey = this.buckets.has(exactKey) ? exactKey : fallbackKey;
     const bucket = this.buckets.get(bucketKey);
     if (
       bucket &&
       bucket.parkedOnBusy &&
-      !this.botGroups.isGroupBusy(ev.groupId)
+      !this.botGroups.isGroupBusy(bucket.targetGroupId)
     ) {
       bucket.parkedOnBusy = false;
       void this.flushBucket(bucketKey);
@@ -263,7 +271,7 @@ export class BotMailboxWakeup {
     const bucket = this.buckets.get(bucketKey);
     if (!bucket || bucket.mails.length === 0) return;
 
-    const homeGroupId = botHomeRoomId(bucket.botId);
+    const homeGroupId = bucket.targetGroupId || botHomeRoomId(bucket.botId);
     if (this.botGroups.isGroupBusy(homeGroupId)) {
       bucket.parkedOnBusy = true;
       return;
@@ -272,7 +280,7 @@ export class BotMailboxWakeup {
     this.buckets.delete(bucketKey);
     const mails = bucket.mails.slice();
     const mailIds = mails.map(m => m.id);
-    const targetKey = `bot-home:${bucket.botId}`;
+    const targetKey = `bot-home:${homeGroupId}`;
     const claim = this.orchestration.claimMailWake({
       targetKey,
       runId: bucket.runId,
@@ -345,6 +353,7 @@ export class BotMailboxWakeup {
     try {
       await this.botGroups.deliverMailboxWake({
         botId: bucket.botId,
+        targetGroupId: homeGroupId,
         text: lines.join('\n'),
         batchCount: mails.length,
         latencyMs,

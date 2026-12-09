@@ -1,8 +1,14 @@
 import {useEffect, useRef, useState, type ReactElement} from 'react';
+import {createPortal} from 'react-dom';
+import {FileSpreadsheet} from 'lucide-react';
 import type {DiscoveredLocalCli} from '../../../../main/providers/local-cli-discovery.ts';
 import {clampMiddleVisualName} from '../../../../shared/naming-budget.ts';
 import {CdsIcon} from './CdsIcon.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
+import {
+  WorkspaceOverviewSurface,
+  type WorkspaceOverviewSurfaceProps,
+} from './WorkspaceOverviewSurface.tsx';
 
 export type CenterWorkspaceTab = {
   readonly kind: 'session';
@@ -35,12 +41,14 @@ export interface TitleBarProps {
   readonly onSelectCenterTab?: (tabId: string) => void;
   readonly onCloseCenterTab?: (tabId: string) => void;
   readonly onOpenInspectorTab?: (
-    tab: 'code' | 'thread' | 'doc' | 'verify',
+    tab: 'overview' | 'code' | 'thread' | 'doc' | 'verify' | 'dag',
+    extra?: {readonly threadId?: string},
   ) => void;
-  readonly onOpenLoops?: () => void;
-  readonly loopsActive?: boolean;
+  readonly overviewProps?: Omit<
+    WorkspaceOverviewSurfaceProps,
+    'mode' | 'language' | 'onClosePopover'
+  >;
   readonly activeInspectorTab?: string | null;
-  readonly liveThreadsCount?: number;
 }
 
 export function TitleBar({
@@ -65,13 +73,15 @@ export function TitleBar({
   onSelectCenterTab,
   onCloseCenterTab,
   onOpenInspectorTab,
-  onOpenLoops,
-  loopsActive = false,
-  activeInspectorTab = null,
-  liveThreadsCount = 0,
+  overviewProps,
 }: TitleBarProps): ReactElement {
   const [menuOpen, setMenuOpen] = useState(false);
   const [launcherOpen, setLauncherOpen] = useState(false);
+  const [overviewOpen, setOverviewOpen] = useState(false);
+  const [overviewPos, setOverviewPos] = useState<{top: number; right: number}>({
+    top: 40,
+    right: 16,
+  });
   const [launcherPos, setLauncherPos] = useState<{top: number; left: number}>({
     top: 38,
     left: 280,
@@ -79,9 +89,11 @@ export function TitleBar({
   const menuRef = useRef<HTMLDivElement | null>(null);
   const launcherBtnRef = useRef<HTMLButtonElement | null>(null);
   const launcherMenuRef = useRef<HTMLDivElement | null>(null);
+  const overviewBtnRef = useRef<HTMLButtonElement | null>(null);
+  const overviewMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!menuOpen && !launcherOpen) {
+    if (!menuOpen && !launcherOpen && !overviewOpen) {
       return;
     }
     const onDocDown = (e: MouseEvent): void => {
@@ -98,10 +110,41 @@ export function TitleBar({
       ) {
         setLauncherOpen(false);
       }
+      if (
+        overviewOpen &&
+        overviewMenuRef.current &&
+        !overviewMenuRef.current.contains(target) &&
+        overviewBtnRef.current &&
+        !overviewBtnRef.current.contains(target)
+      ) {
+        setOverviewOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        setMenuOpen(false);
+        setLauncherOpen(false);
+        setOverviewOpen(false);
+      }
     };
     window.addEventListener('mousedown', onDocDown);
-    return () => window.removeEventListener('mousedown', onDocDown);
-  }, [menuOpen, launcherOpen]);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDocDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [menuOpen, launcherOpen, overviewOpen]);
+
+  const toggleOverview = (): void => {
+    if (!overviewOpen && overviewBtnRef.current) {
+      const rect = overviewBtnRef.current.getBoundingClientRect();
+      setOverviewPos({
+        top: Math.round(rect.bottom + 6),
+        right: Math.max(12, Math.round(window.innerWidth - rect.right)),
+      });
+    }
+    setOverviewOpen(prev => !prev);
+  };
 
   const toggleLauncher = (): void => {
     if (!launcherOpen && launcherBtnRef.current) {
@@ -367,6 +410,30 @@ export function TitleBar({
 
       <div className="hrd-titlebar-trailing mp-claude-titlebar-icons">
         <button
+          ref={overviewBtnRef}
+          type="button"
+          className={`mp-toolbar-button ${overviewOpen ? 'is-on' : ''}`}
+          data-testid="titlebar-overview-btn"
+          aria-label={t(language, '概览', 'Overview')}
+          aria-haspopup="dialog"
+          aria-expanded={overviewOpen}
+          title={t(
+            language,
+            '工作区概览（变更、文件、Flow、验收与线程）',
+            'Workspace Overview (Review, Files, Flow, Verify & Threads)',
+          )}
+          onClick={() => {
+            if (overviewProps) {
+              toggleOverview();
+            } else {
+              onOpenInspectorTab?.('overview');
+            }
+          }}
+        >
+          <FileSpreadsheet size={15} aria-hidden="true" />
+        </button>
+
+        <button
           type="button"
           className={`mp-toolbar-button ${inspectorOpen ? 'is-on' : ''}`}
           data-testid="titlebar-pane-toggle"
@@ -384,67 +451,6 @@ export function TitleBar({
 
         <button
           type="button"
-          className={`mp-toolbar-button ${inspectorOpen && activeInspectorTab === 'code' ? 'is-on' : ''}`}
-          data-testid="titlebar-changes-btn"
-          aria-label={t(language, '代码变更', 'Changes')}
-          title={t(language, '代码变更与差异', 'Changes')}
-          onClick={() => onOpenInspectorTab?.('code')}
-        >
-          <CdsIcon name="ChangesPlusMinus" size="small" />
-        </button>
-
-        <button
-          type="button"
-          className={`mp-toolbar-button mp-toolbar-with-dot ${inspectorOpen && activeInspectorTab === 'thread' ? 'is-on' : ''}`}
-          data-testid="titlebar-tasks-btn"
-          aria-label={t(language, '后台线程与任务', 'Background tasks')}
-          title={t(
-            language,
-            `后台线程 (${liveThreadsCount})`,
-            `Background tasks (${liveThreadsCount})`,
-          )}
-          onClick={() => onOpenInspectorTab?.('thread')}
-        >
-          <CdsIcon name="AgentsSimple" size="small" />
-          {liveThreadsCount > 0 ? (
-            <span className="mp-toolbar-count-dot" aria-hidden="true" />
-          ) : null}
-        </button>
-
-        <button
-          type="button"
-          className={`mp-toolbar-button ${loopsActive ? 'is-on' : ''}`}
-          data-testid="titlebar-preview-btn"
-          aria-label={t(language, '自动化流程 (Loops)', 'Automation Loops')}
-          title={t(
-            language,
-            '打开自动化流程主页面 (Loops)',
-            'Open Loops main page',
-          )}
-          onClick={() => {
-            if (onOpenLoops) {
-              onOpenLoops();
-            } else {
-              onOpenInspectorTab?.('verify');
-            }
-          }}
-        >
-          <CdsIcon name="Play" size="small" />
-        </button>
-
-        <button
-          type="button"
-          className={`mp-toolbar-button ${inspectorOpen && activeInspectorTab === 'doc' ? 'is-on' : ''}`}
-          data-testid="titlebar-files-btn"
-          aria-label={t(language, '文件与文档', 'Files & Docs')}
-          title={t(language, '文件与文档', 'Files & Docs')}
-          onClick={() => onOpenInspectorTab?.('doc')}
-        >
-          <CdsIcon name="Folder" size="small" />
-        </button>
-
-        <button
-          type="button"
           className="mp-toolbar-button"
           data-testid="titlebar-more-btn"
           aria-label={t(language, '搜索与更多操作', 'Search & More')}
@@ -454,6 +460,26 @@ export function TitleBar({
           <CdsIcon name="DotsHorizontal" size="small" />
         </button>
       </div>
+
+      {overviewOpen && overviewProps
+        ? createPortal(
+            <div
+              ref={overviewMenuRef}
+              className="hrd-overview-popover-portal"
+              style={{top: overviewPos.top, right: overviewPos.right}}
+              role="dialog"
+              aria-label={t(language, '工作区概览', 'Workspace Overview')}
+            >
+              <WorkspaceOverviewSurface
+                {...overviewProps}
+                mode="popover"
+                language={language}
+                onClosePopover={() => setOverviewOpen(false)}
+              />
+            </div>,
+            document.body,
+          )
+        : null}
 
       {hasNativeOverlay ? (
         <div className="mp-window-caption-safe" aria-hidden="true" />

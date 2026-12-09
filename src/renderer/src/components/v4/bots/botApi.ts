@@ -709,10 +709,13 @@ export async function processUploadedAvatarImage(blob: Blob): Promise<{
   }
 }
 
-export function openBotHomeRoom(botId: string) {
+export function openBotHomeRoom(botId: string, projectPath?: string) {
   return v4Fetch<{room: BotGroup}>(
     `/api/v4/bots/${encodeURIComponent(botId)}/home`,
-    {method: 'POST'},
+    {
+      method: 'POST',
+      body: projectPath?.trim() ? {projectPath: projectPath.trim()} : {},
+    },
   );
 }
 

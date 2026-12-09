@@ -315,16 +315,16 @@ export function SessionTurnView({
               : null
           }
         >
-          {block.senderKind === 'bot' ? (
+          {block.senderKind === 'bot' &&
+          block.senderName &&
+          !/^(?:Harnessless Bot|管家|Chief|chief-supervisor)$/i.test(
+            block.senderName.trim(),
+          ) ? (
             <div
               className="session-sender-tag"
               data-testid="thread-bot-decision-badge"
             >
-              {t(
-                language,
-                `来自 ${block.senderName || 'Harnessless Bot'}`,
-                `From ${block.senderName || 'Harnessless Bot'}`,
-              )}
+              {block.senderName}
             </div>
           ) : null}
           <MpMarkdown

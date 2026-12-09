@@ -40,6 +40,7 @@ function verticalFromAnchor(anchor: DOMRect): {
 function fromHorizontalAnchor(
   anchor: DOMRect,
   width: number,
+  estHeight = 320,
 ): AnchoredPopupPlacement {
   const rightSpace = window.innerWidth - anchor.right - GAP - MARGIN;
   const leftSpace = anchor.left - GAP - MARGIN;
@@ -49,15 +50,30 @@ function fromHorizontalAnchor(
     side === 'right'
       ? Math.min(anchor.right + GAP, window.innerWidth - width - MARGIN)
       : Math.max(MARGIN, anchor.left - GAP - width);
-  const maxHeight = Math.max(
-    120,
-    Math.floor(window.innerHeight - anchor.top - MARGIN),
-  );
+  const spaceBelow = window.innerHeight - anchor.top - MARGIN;
+  const spaceAbove = anchor.bottom - MARGIN;
+  const openUpward =
+    spaceBelow < Math.min(estHeight, 260) && spaceAbove > spaceBelow;
+  if (openUpward) {
+    return {
+      pos: {
+        left: Math.round(
+          clamp(left, MARGIN, window.innerWidth - width - MARGIN),
+        ),
+        bottom: Math.max(
+          MARGIN,
+          Math.round(window.innerHeight - anchor.bottom),
+        ),
+        maxHeight: Math.max(160, Math.floor(spaceAbove)),
+      },
+      side,
+    };
+  }
   return {
     pos: {
       left: Math.round(clamp(left, MARGIN, window.innerWidth - width - MARGIN)),
       top: Math.round(Math.min(anchor.top, window.innerHeight - MARGIN)),
-      maxHeight,
+      maxHeight: Math.max(160, Math.floor(spaceBelow)),
     },
     side,
   };
@@ -96,6 +112,7 @@ export function anchorSiblingPopup(
   return fromHorizontalAnchor(
     triggerEl.getBoundingClientRect(),
     Math.min(width, window.innerWidth - MARGIN * 2),
+    _height,
   );
 }
 

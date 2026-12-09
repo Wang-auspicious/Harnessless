@@ -394,7 +394,7 @@ function brandSubtitle(brand: FlowNodeBrand, modelLabel?: string): string {
     case 'code':
       return 'Verification Gate';
     default:
-      return 'Harnessless Bot';
+      return '管家';
   }
 }
 
@@ -516,8 +516,7 @@ export function buildOverviewExecutionFlow(
     const orchestratorId = 'orch-root';
     nodes.push({
       id: orchestratorId,
-      title:
-        lang === 'en' ? 'Harnessless Bot Dispatch' : 'Harnessless Bot 分发',
+      title: lang === 'en' ? 'Chief Dispatch' : '管家分发',
       subtitle: 'Orchestrator · DAG',
       description:
         lang === 'en'
@@ -564,8 +563,7 @@ export function buildOverviewExecutionFlow(
       stageLabel: lang === 'en' ? 'Ingest' : '任务编排',
       stageTone: 'ingest',
       nodeId: orchestratorId,
-      title:
-        lang === 'en' ? 'Harnessless Bot Dispatch' : 'Harnessless Bot 分发',
+      title: lang === 'en' ? 'Chief Dispatch' : '管家分发',
       brand: 'master',
       durationLabel: '0.4s',
       status: 'done',

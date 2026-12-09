@@ -26,6 +26,7 @@ import {
   botHomeRoomId,
   botRoomSessionId,
   isBotHomeRoom,
+  parseBotHomeRoomId,
   pruneSidebarWorkers,
   resolveCanonicalBotId,
   type BotGroupReplyMode,
@@ -428,7 +429,12 @@ export async function handleBotWorkspaceRoute(
   };
   const body = async () => asRecord(await h.readJsonBody(req));
   if (id && action === 'home' && sub.length === 2 && req.method === 'POST') {
-    return send({room: master.botGroups.openHome(id)});
+    const b = await body();
+    const projectPath =
+      typeof b.projectPath === 'string' && b.projectPath.trim()
+        ? b.projectPath.trim()
+        : undefined;
+    return send({room: master.botGroups.openHome(id, projectPath)});
   }
   if (id && action === 'mailbox' && req.method === 'GET') {
     store.get(id);
@@ -1205,7 +1211,7 @@ export function buildBotSidebarSummary(
     const explicitOwner = owners.get(th.source + '_thread:' + th.threadId);
     let owner: string | undefined;
     if (sourceSessionId && isBotHomeRoom(sourceSessionId)) {
-      owner = sourceSessionId.slice('home-'.length);
+      owner = parseBotHomeRoomId(sourceSessionId)?.botId;
     } else if (explicitOwner) {
       owner = explicitOwner;
     } else if (workspaceSessions.has(th.sessionId)) {
@@ -1244,8 +1250,15 @@ export function buildBotSidebarSummary(
     const workerAttention = runningWorkers.filter(w => w.needsAttention).length;
     const attentionCount = counts.needsYou + workerAttention;
     const liveGroupActivity = master.botGroups.getActiveBotActivity(bot.id);
-    const homeActiveTurn = master.sessionRunner.journalStore.getActiveTurn(
-      botRoomSessionId(botHomeRoomId(bot.id)),
+    const botHomes = master.botGroups.store.listHomeRoomsForBot(bot.id);
+    const home =
+      botHomes.find(room => room.id === botHomeRoomId(bot.id)) ?? botHomes[0];
+    const homeActiveTurn = botHomes.some(room =>
+      Boolean(
+        master.sessionRunner.journalStore.getActiveTurn(
+          botRoomSessionId(room.id),
+        ),
+      ),
     );
     const workingCount =
       Math.max(runningWorkers.length, counts.activeWork) +
@@ -1263,10 +1276,13 @@ export function buildBotSidebarSummary(
         !last || worker.updatedAt > last.updatedAt ? worker : last,
       undefined,
     );
-    const home = master.botGroups.store.getGroup(botHomeRoomId(bot.id));
     const openedProjectPathSet = new Set<string>();
     const homeProjectPath = home?.projectPath?.trim() || undefined;
-    if (homeProjectPath) openedProjectPathSet.add(homeProjectPath);
+    for (const room of botHomes) {
+      if (room.projectPath?.trim()) {
+        openedProjectPathSet.add(room.projectPath.trim());
+      }
+    }
     for (const g of groups) {
       if (g.projectPath?.trim() && g.members.some(m => m.botId === bot.id)) {
         openedProjectPathSet.add(g.projectPath.trim());
@@ -1285,7 +1301,7 @@ export function buildBotSidebarSummary(
       ),
     );
     const latestRoom = [
-      home,
+      ...botHomes,
       ...groups.filter(g => g.members.some(m => m.botId === bot.id)),
     ]
       .filter(g => g?.latest)

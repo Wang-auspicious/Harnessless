@@ -84,6 +84,7 @@ export interface GrillingCardPayload {
 }
 
 export type WorkspaceTabId =
+  | 'overview'
   | 'delivery'
   | 'doc'
   | 'thread'

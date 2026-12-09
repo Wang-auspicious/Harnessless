@@ -986,7 +986,7 @@ export class NativeSessionRunner {
     }
     const manifest = this.bots.get(COORDINATOR_BOT_ID);
     if (manifest.status !== 'enabled') {
-      throw new Error('Harnessless Bot已暂停。');
+      throw new Error('管家已暂停。');
     }
 
     const locked = benchmarkModelLocked();

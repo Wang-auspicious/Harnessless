@@ -417,7 +417,7 @@ export function buildTaskActivityTimeline(
     kind: 'created',
     actor:
       task.linkedEntityType === 'thread'
-        ? 'Harnessless Bot'
+        ? '管家'
         : language === 'en'
           ? 'Workspace'
           : '工作台',
@@ -437,7 +437,7 @@ export function buildTaskActivityTimeline(
     events.push({
       id: `act-scope-${task.id}`,
       kind: 'scope',
-      actor: 'Harnessless Bot',
+      actor: '管家',
       actorVendor: 'master',
       actionText:
         language === 'en'
