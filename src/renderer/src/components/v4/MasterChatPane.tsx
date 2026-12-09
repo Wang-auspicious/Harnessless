@@ -118,6 +118,7 @@ import {
 } from './ClaudeUiPrimitives.tsx';
 import {ProjectAcceptanceCards} from './QualityAcceptanceCard.tsx';
 import {InteractiveBreadcrumbBar} from './InteractiveBreadcrumbBar.tsx';
+import type {BreadcrumbSegment} from './conversation-breadcrumb-model.ts';
 import {
   BotProjectReferences,
   type OpenProjectReference,
@@ -256,6 +257,7 @@ export interface MasterChatPaneProps {
   readonly liveThreads?: readonly UnifiedThreadProjection[];
   readonly onOpenLiveThread?: (thread: UnifiedThreadProjection) => void;
   readonly onOpenTerminal?: () => void;
+  readonly breadcrumbSegments?: readonly BreadcrumbSegment[];
 }
 
 function repoShortName(pathStr?: string): string {
@@ -379,6 +381,7 @@ function MasterChatContent({
   onOpenPlanDrawer,
   liveThreads = [],
   onOpenLiveThread,
+  breadcrumbSegments,
 }: MasterChatPaneProps): ReactElement {
   const composerDraft = useSyncExternalStore(
     draftBuffer.subscribe,
@@ -2355,6 +2358,7 @@ function MasterChatContent({
     >
       <header className="mpw-header" ref={headerRef}>
         <InteractiveBreadcrumbBar
+          segments={breadcrumbSegments}
           projectName={session?.projectName || activeFolderLabel}
           currentTitle={
             session
@@ -2864,20 +2868,30 @@ function MasterChatContent({
                     },
                   );
 
-                const renderActions = (post: CollabPostRecord) => (
-                  <MessageActions
-                    post={post}
-                    timeLabel={formatPostTime(post.createdAt)}
-                    language={language}
-                    busy={busy}
-                    lastPostId={channelTopPosts.at(-1)?.id}
-                    capabilities={inferCliHistoryCapabilitiesFromLabel(
-                      post.modelLabel,
-                    )}
-                    onHistory={onPostHistory}
-                    focusComposer={() => inputRef.current?.focus()}
-                  />
-                );
+                const renderActions = (post: CollabPostRecord) => {
+                  const normalizedPost =
+                    post.channelId && post.sessionId
+                      ? post
+                      : {
+                          ...post,
+                          sessionId: post.sessionId || session?.id || '',
+                          channelId: post.channelId || activeChannel,
+                        };
+                  return (
+                    <MessageActions
+                      post={normalizedPost}
+                      timeLabel={formatPostTime(normalizedPost.createdAt)}
+                      language={language}
+                      busy={busy}
+                      lastPostId={channelTopPosts.at(-1)?.id}
+                      capabilities={inferCliHistoryCapabilitiesFromLabel(
+                        normalizedPost.modelLabel,
+                      )}
+                      onHistory={onPostHistory}
+                      focusComposer={() => inputRef.current?.focus()}
+                    />
+                  );
+                };
 
                 const renderAssistantMedia = (post: CollabPostRecord) => {
                   const imageAtts = post.attachments.filter(

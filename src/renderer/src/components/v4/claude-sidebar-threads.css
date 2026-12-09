@@ -18,10 +18,10 @@
   --csb-tree-line: rgba(0, 0, 0, 0.2);
   --csb-menu-bg: var(--cds-surface-popover, #ffffff);
   --csb-menu-border: rgba(0, 0, 0, 0.1);
-  --csb-dot-running: #257de0;
+  --csb-dot-running: #22965a;
   --csb-dot-attention: #d28e05;
   --csb-dot-error: #c83839;
-  --csb-dot-idle: #878787;
+  --csb-dot-idle: #8e95a0;
 }
 
 :root[data-theme='dark'],
@@ -35,10 +35,10 @@ body[data-ds-dark-theme] {
   --csb-tree-line: rgba(255, 255, 255, 0.2);
   --csb-menu-bg: var(--cds-surface-popover, #1f1f1f);
   --csb-menu-border: rgba(255, 255, 255, 0.12);
-  --csb-dot-running: #6aabf1;
+  --csb-dot-running: #34d399;
   --csb-dot-attention: #fbb315;
   --csb-dot-error: #f17778;
-  --csb-dot-idle: #878787;
+  --csb-dot-idle: #878d96;
 }
 
 /* Primary vertical seat for Projects & Threads */
@@ -390,6 +390,17 @@ body[data-ds-dark-theme] {
 
 .csb-card-shell.is-active .csb-card-title {
   font-weight: 560;
+}
+
+.csb-master-pill {
+  flex: none;
+  font-size: 10px;
+  line-height: 14px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--csb-hover);
+  color: var(--csb-ink-secondary);
+  font-weight: 500;
 }
 
 /* Collision-free fade mask when right-side 3-dot button reveals on hover/open */

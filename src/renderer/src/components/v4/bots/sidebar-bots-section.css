@@ -294,32 +294,28 @@ body[data-ds-dark-theme] .sbs-row.is-active {
 }
 
 .sbs-live-dot[data-tone='running'] {
-  background: #257de0;
+  background: var(--csb-dot-running, #22965a);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--csb-dot-running, #22965a) 22%, transparent);
   animation: sbs-dot-breathe 1.2s ease-in-out infinite;
 }
 
 .sbs-live-dot[data-tone='attention'] {
-  background: #d28e05;
+  background: var(--csb-dot-attention, #d28e05);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--csb-dot-attention, #d28e05) 22%, transparent);
   animation: sbs-dot-breathe 1.5s ease-in-out infinite;
 }
 
+.sbs-live-dot[data-tone='error'] {
+  background: var(--csb-dot-error, #c83839);
+}
+
+.sbs-live-dot[data-tone='idle'] {
+  background: var(--csb-dot-idle, #8e95a0);
+  opacity: 0.72;
+}
+
 .sbs-live-dot[data-tone='unread'] {
-  background: #257de0;
-}
-
-:root[data-theme='dark'] .sbs-live-dot[data-tone='running'],
-:root[data-mode='dark'] .sbs-live-dot[data-tone='running'],
-body[data-ds-dark-theme] .sbs-live-dot[data-tone='running'],
-:root[data-theme='dark'] .sbs-live-dot[data-tone='unread'],
-:root[data-mode='dark'] .sbs-live-dot[data-tone='unread'],
-body[data-ds-dark-theme] .sbs-live-dot[data-tone='unread'] {
-  background: #6aabf1;
-}
-
-:root[data-theme='dark'] .sbs-live-dot[data-tone='attention'],
-:root[data-mode='dark'] .sbs-live-dot[data-tone='attention'],
-body[data-ds-dark-theme] .sbs-live-dot[data-tone='attention'] {
-  background: #fbb315;
+  background: var(--csb-dot-running, #22965a);
 }
 
 @keyframes sbs-dot-breathe {
@@ -459,19 +455,29 @@ body[data-ds-dark-theme] .sbs-spec-folder-toggle:hover {
   height: 6px;
   border-radius: 999px;
   flex: 0 0 auto;
-  background: var(--muted-foreground, #9ca3af);
+  background: var(--csb-dot-idle, #8e95a0);
+  opacity: 0.72;
 }
 
 .sbs-worker-dot[data-tone='running'] {
-  background: #2563eb;
+  background: var(--csb-dot-running, #22965a);
+  opacity: 1;
 }
 
 .sbs-worker-dot[data-tone='attention'] {
-  background: #d97706;
+  background: var(--csb-dot-attention, #d28e05);
+  opacity: 1;
 }
 
+.sbs-worker-dot[data-tone='error'] {
+  background: var(--csb-dot-error, #c83839);
+  opacity: 1;
+}
+
+.sbs-worker-dot[data-tone='idle'],
 .sbs-worker-dot[data-tone='done'] {
-  background: #16a34a;
+  background: var(--csb-dot-idle, #8e95a0);
+  opacity: 0.72;
 }
 
 .sbs-worker-title {

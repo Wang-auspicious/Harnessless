@@ -51,6 +51,7 @@ import {
   extractToolDescription,
 } from '../../shared/tool-description-fields.ts';
 import {buildBotIdentitySystemPrompt} from './bot-identity-prompt.ts';
+import {chiefToolOutput} from './chief-tool-display.ts';
 import {
   BotGroupStore,
   type AppendMessageInput,
@@ -589,6 +590,7 @@ export class BotGroupRuntime {
         workers: 1,
         threadId: input.threadId,
         title: input.title,
+        caption: input.goal.replace(/\s+/g, ' ').trim().slice(0, 160),
         modelLabel: input.modelLabel,
         text: `已启动原生 CLI 线程「${input.title}」${input.modelLabel ? `（${input.modelLabel}）` : ''}。`,
       },
@@ -1678,7 +1680,7 @@ export class BotGroupRuntime {
                 ? {description: started.description}
                 : {}),
               ...(started?.input ? {input: started.input} : {}),
-              output: ev.summary?.slice(0, 1200) || undefined,
+              output: ev.summary?.slice(0, 6000) || undefined,
               ...botMeta,
             },
           });
@@ -2174,6 +2176,7 @@ export class BotGroupRuntime {
                   t => t.name !== 'council_review_start',
                 )
             : [];
+        const hostOutputByTool = new Map<string, string[]>();
         const acquired = await this.persistentPool.acquire({
           spec: {
             key: poolKey,
@@ -2197,14 +2200,22 @@ export class BotGroupRuntime {
           hostTools: homeTools,
           onToolCall:
             isHomeRoom && this.executeHomeHostTool
-              ? async (toolName, args) =>
-                  this.executeHomeHostTool!({
+              ? async (toolName, args) => {
+                  const res = await this.executeHomeHostTool!({
                     botId: input.bot.id,
                     groupId: input.group.id,
                     messageId: input.messageId,
                     toolName,
                     args,
-                  })
+                  });
+                  const formatted = chiefToolOutput(res);
+                  if (formatted) {
+                    const queue = hostOutputByTool.get(toolName) ?? [];
+                    queue.push(formatted);
+                    hostOutputByTool.set(toolName, queue);
+                  }
+                  return res;
+                }
               : async () => null,
         });
         try {
@@ -2223,17 +2234,23 @@ export class BotGroupRuntime {
               }
             },
             onToolEvent: ev => {
+              let enrichedEv = ev;
               if (ev.phase === 'start') {
                 thinkingBuf = '';
                 textBuf = '';
               } else {
+                const queue = hostOutputByTool.get(ev.toolName);
+                const hostOut = queue?.shift();
+                if (hostOut) {
+                  enrichedEv = {...ev, summary: hostOut};
+                }
                 collectedTools.push({
-                  toolName: ev.toolName,
-                  summary: ev.summary || ev.toolName,
-                  ok: ev.ok !== false,
+                  toolName: enrichedEv.toolName,
+                  summary: enrichedEv.summary || enrichedEv.toolName,
+                  ok: enrichedEv.ok !== false,
                 });
               }
-              persistentHooks.onLiveToolEvent(ev);
+              persistentHooks.onLiveToolEvent(enrichedEv);
             },
             onNativePrompt: persistentHooks.onNativePrompt,
           });

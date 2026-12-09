@@ -78,19 +78,46 @@ const COMPACT_JOURNAL_INPUT_KEYS = [
   'query',
   'url',
   'title',
+  'name',
+  'subject',
   'question',
   'action',
   'changeId',
   'workflowId',
   'reviewStage',
   'repoId',
+  'projectPath',
   'threadId',
   'taskId',
   'botId',
+  'targetBotId',
+  'groupId',
+  'to',
+  'from',
+  'cliId',
+  'model',
+  'thinkingLevel',
+  'replyMode',
+  'waitForReply',
+  'waitForReplies',
+  'message',
+  'initialMessage',
+  'goal',
+  'instruction',
+  'body',
+  'memberBotIds',
   'mode',
   'view',
   'run_in_background',
 ] as const;
+
+const LONG_TEXT_INPUT_KEYS = new Set<string>([
+  'message',
+  'initialMessage',
+  'goal',
+  'instruction',
+  'body',
+]);
 
 export function compactToolInputForJournal(
   args: Readonly<Record<string, unknown>> | undefined,
@@ -102,12 +129,24 @@ export function compactToolInputForJournal(
     if (typeof val === 'string') {
       const trimmed = val.trim();
       if (!trimmed) continue;
-      out[key] =
-        key === 'command' || key === 'cmd' || key === 'CommandLine'
-          ? trimmed.slice(0, 1200)
-          : trimmed.slice(0, 240);
+      if (LONG_TEXT_INPUT_KEYS.has(key)) {
+        out[key] = trimmed.slice(0, 4000);
+      } else if (key === 'command' || key === 'cmd' || key === 'CommandLine') {
+        out[key] = trimmed.slice(0, 1200);
+      } else {
+        out[key] = trimmed.slice(0, 240);
+      }
     } else if (typeof val === 'boolean' || typeof val === 'number') {
       out[key] = val;
+    } else if (Array.isArray(val) && key === 'memberBotIds') {
+      const members = val
+        .filter(
+          (item): item is string =>
+            typeof item === 'string' && item.trim().length > 0,
+        )
+        .slice(0, 16)
+        .map(item => item.trim());
+      if (members.length > 0) out[key] = members;
     }
   }
   return Object.keys(out).length > 0 ? out : undefined;

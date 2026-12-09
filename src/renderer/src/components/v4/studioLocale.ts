@@ -1,3 +1,4 @@
+import {isProjectSessionId} from '../../../../shared/session-id-prefixes.ts';
 import type {
   MasterSession,
   PrdSectionKey,
@@ -263,14 +264,16 @@ export function workspaceConversationTitle(
     .pop();
   if (
     !name ||
-    /^(?:新对话|新会话|未命名会话|new (?:conversation|session)|untitled)$/i.test(
+    /^(?:新对话|新会话|未命名会话|主聊天|new (?:conversation|session)|master chat|untitled)$/i.test(
       name,
     ) ||
-    (!session.id.startsWith('v4project-') &&
+    (!isProjectSessionId(session.id) &&
       !session.forkParentSessionId &&
       (name === session.projectName || name === folder))
   ) {
-    return t(language, '新对话', 'New conversation');
+    return !isProjectSessionId(session.id) && !session.forkParentSessionId
+      ? t(language, '主聊天', 'Master chat')
+      : t(language, '新对话', 'New conversation');
   }
   return localizeSessionTitle(name, language);
 }

@@ -32,6 +32,7 @@ export interface MasterSession {
   readonly projectName?: string;
   readonly titleCustomized?: boolean;
   readonly forkParentSessionId?: string;
+  readonly forkSourceThreadId?: string;
   readonly sessionKind: 'workspace' | 'demo' | 'benchmark';
   readonly id: string;
   readonly title: string;
