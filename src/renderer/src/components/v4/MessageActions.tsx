@@ -9,12 +9,18 @@ export type ActionMessage = Pick<
   CollabPostRecord,
   'sessionId' | 'id' | 'authorKind' | 'createdAt' | 'content' | 'readBy'
 >;
+export interface MessageHistoryCapabilities {
+  readonly rewind: boolean;
+  readonly fork: boolean;
+}
+
 interface MessageActionsProps<T extends ActionMessage> {
   post: T;
   timeLabel: string;
   language: StudioLang;
   busy: boolean;
   lastPostId?: string;
+  capabilities?: MessageHistoryCapabilities;
   onHistory: (
     action: 'rewind' | 'fork' | 'edit',
     post: T,
@@ -54,9 +60,12 @@ export function MessageActions<T extends ActionMessage>({
   language,
   busy,
   lastPostId,
+  capabilities,
   onHistory: performHistory,
   focusComposer,
 }: MessageActionsProps<T>) {
+  const canRewind = capabilities?.rewind ?? true;
+  const canFork = capabilities?.fork ?? true;
   const [historyError, setHistoryError] = useState('');
   const onHistory: MessageActionsProps<T>['onHistory'] = async (...args) => {
     setHistoryError('');
@@ -357,7 +366,7 @@ export function MessageActions<T extends ActionMessage>({
             ? successLabel
             : ''}
       </span>
-      {human && (
+      {human && canRewind && (
         <ActionTip
           title={t(language, '编辑', 'Edit')}
           detail={t(
@@ -380,7 +389,7 @@ export function MessageActions<T extends ActionMessage>({
           </button>
         </ActionTip>
       )}
-      {human && (
+      {human && canRewind && (
         <ActionTip title={rewindLabel} detail={rewindDetail}>
           <button
             type="button"
@@ -396,17 +405,19 @@ export function MessageActions<T extends ActionMessage>({
           </button>
         </ActionTip>
       )}
-      <ActionTip title={forkLabel} detail={forkDetail}>
-        <button
-          type="button"
-          className="history-action"
-          disabled={busy}
-          aria-label={forkLabel}
-          onClick={() => void onHistory('fork', post)}
-        >
-          <CdsIcon name="ArrowSplitRight" size="small" />
-        </button>
-      </ActionTip>
+      {canFork && (
+        <ActionTip title={forkLabel} detail={forkDetail}>
+          <button
+            type="button"
+            className="history-action"
+            disabled={busy}
+            aria-label={forkLabel}
+            onClick={() => void onHistory('fork', post)}
+          >
+            <CdsIcon name="ArrowSplitRight" size="small" />
+          </button>
+        </ActionTip>
+      )}
       {!human && chapter.available && (
         <ActionTip
           title={

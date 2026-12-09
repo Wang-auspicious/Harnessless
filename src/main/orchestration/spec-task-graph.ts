@@ -522,7 +522,7 @@ export function buildOverviewExecutionFlow(
       description:
         lang === 'en'
           ? `Coordinating ${input.liveThreads.length} isolated worker threads`
-          : `并行调度 ${input.liveThreads.length} 条隔离工程子线程`,
+          : `并行调度 ${input.liveThreads.length} 条隔离工程线程`,
       stageLabel: lang === 'en' ? 'Ingest' : '任务编排',
       stageTone: 'ingest',
       status: 'done',

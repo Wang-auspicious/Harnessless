@@ -1,3 +1,4 @@
+import {inferCliHistoryCapabilitiesFromLabel} from '../../../../shared/cli-history-capabilities.ts';
 import {ProjectPermissionMenu} from './approval/ProjectPermissionMenu.tsx';
 import {sessionStore} from '../../store/session-store.ts';
 import {ApprovalReceipt} from './approval/ApprovalReceipt.tsx';
@@ -2870,6 +2871,9 @@ function MasterChatContent({
                     language={language}
                     busy={busy}
                     lastPostId={channelTopPosts.at(-1)?.id}
+                    capabilities={inferCliHistoryCapabilitiesFromLabel(
+                      post.modelLabel,
+                    )}
                     onHistory={onPostHistory}
                     focusComposer={() => inputRef.current?.focus()}
                   />

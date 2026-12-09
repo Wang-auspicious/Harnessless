@@ -7,6 +7,7 @@ import {
   type KeyboardEvent,
   type ReactElement,
 } from 'react';
+import {getNativeCliHistoryCapabilities} from '../../../../../shared/cli-history-capabilities.ts';
 import type {
   BotGroup,
   BotGroupReplyMode,
@@ -605,6 +606,9 @@ export function BotGroupRoomView({
                   language={language}
                   busy={isRunning}
                   lastPostId={lastUserPostId}
+                  capabilities={
+                    cliId ? getNativeCliHistoryCapabilities(cliId) : undefined
+                  }
                   onHistory={handleHistoryAction}
                   focusComposer={() => inputRef.current?.focus()}
                 />

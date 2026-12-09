@@ -488,6 +488,13 @@ function unwrapNativeUserPrompt(rawText: string): {
       // Keep original text if not JSON.
     }
   }
+  const legacyGoalMatch =
+    /^##\s*任务上下文[\s\S]*?\n##\s*具体目标\s*\n([\s\S]*?)(?:\n##\s*执行与交付标准[\s\S]*)?$/.exec(
+      text,
+    );
+  if (legacyGoalMatch?.[1]?.trim()) {
+    text = legacyGoalMatch[1].trim();
+  }
   const botMatch = /^\[主管 Bot 决策 · ([^\]]+)\]\s*\n?([\s\S]*)$/.exec(text);
   if (botMatch) {
     return {
@@ -584,11 +591,27 @@ function projectNativeTranscriptEvents(
     });
   };
   let seq = 0;
-  for (const msg of messages) {
+  for (let msgIdx = 0; msgIdx < messages.length; msgIdx += 1) {
+    const msg = messages[msgIdx]!;
     const createdAt =
       msg.timestamp !== null
         ? new Date(msg.timestamp).toISOString()
         : thread.createdAt;
+    const msgHasToolCall = msg.blocks.some(b => b.type === 'tool-call');
+    let hasFollowupInSameTurn = false;
+    if (msg.role === 'assistant') {
+      for (let j = msgIdx + 1; j < messages.length; j += 1) {
+        const nextMsg = messages[j]!;
+        if (nextMsg.role === 'user') break;
+        if (
+          nextMsg.role === 'assistant' &&
+          nextMsg.blocks.some(b => b.type === 'text' || b.type === 'tool-call')
+        ) {
+          hasFollowupInSameTurn = true;
+          break;
+        }
+      }
+    }
     if (msg.errorMessage?.trim() || msg.stopReason === 'error') {
       seq += 1;
       const errText =
@@ -741,12 +764,16 @@ function projectNativeTranscriptEvents(
           )
           .trim();
         if (!cleanedAssistantText) continue;
+        const isCommentary = msgHasToolCall || hasFollowupInSameTurn;
         events.push({
           id: eventId,
           threadId: thread.threadId,
           kind: 'assistant-message',
           summary: cleanedAssistantText.slice(0, 240),
-          data: {text: cleanedAssistantText},
+          data: {
+            text: cleanedAssistantText,
+            ...(isCommentary ? {phase: 'commentary'} : {}),
+          },
           createdAt,
         });
       }

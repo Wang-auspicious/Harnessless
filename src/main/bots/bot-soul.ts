@@ -114,13 +114,7 @@ export function assembleBotRuntimeContext(
   const toolsDoc = docs.get('TOOLS.md')!;
   const heartbeatDoc = docs.get('HEARTBEAT.md')!;
 
-  const permissionMode: BotPermissionMode =
-    bot.permissionMode ??
-    (bot.kind === 'critic'
-      ? 'readonly'
-      : bot.kind === 'builder'
-        ? 'autonomous'
-        : 'supervised');
+  const permissionMode: BotPermissionMode = bot.permissionMode ?? 'autonomous';
 
   const skills = store.listSkills(bot.id);
   const skillExcerpts: string[] = [];

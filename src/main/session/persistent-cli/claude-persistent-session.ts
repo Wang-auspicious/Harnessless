@@ -1,5 +1,6 @@
 import {spawn, type ChildProcessWithoutNullStreams} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
+import {getNativeCliHistoryCapabilities} from '../../../shared/cli-history-capabilities.ts';
 import {DEFAULT_CLI_PERMISSION_MODE} from '../../../shared/cli-permission-mode.ts';
 import {
   cliMcpIsolationArgs,
@@ -128,6 +129,7 @@ export class ClaudePersistentSession implements PersistentCliHandle {
   readonly cliId = 'claude' as const;
   readonly key: string;
   readonly identity: string;
+  readonly capabilities = getNativeCliHistoryCapabilities('claude');
 
   private readonly spec: PersistentCliLaunchSpec;
   private child: ChildProcessWithoutNullStreams;

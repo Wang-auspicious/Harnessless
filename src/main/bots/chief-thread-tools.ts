@@ -6,7 +6,6 @@ import {
 } from '../spec-workflow/draft-document-gate.ts';
 import {copyFile, mkdir, rename, rm} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
-import {turnCommunicationContract} from '../../shared/turn-communication-contract.ts';
 import {classifyTurnFailureText} from '../../shared/turn-notice-classifier.ts';
 import {
   labelToolBatches,
@@ -41,7 +40,6 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
-  readdirSync,
   readFileSync,
   realpathSync,
 } from 'node:fs';
@@ -778,6 +776,49 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         data: JSON.parse(String(r.data_json)) as Record<string, unknown>,
       }));
   }
+  function normalizeAuthorizedRepoId(rawRepoId?: string): string | undefined {
+    const trimmed = rawRepoId?.trim();
+    const authorizedRepos = store
+      .listRepositories()
+      .filter(r => source.authorizedRepoIds.includes(r.id));
+    if (trimmed) {
+      if (source.authorizedRepoIds.includes(trimmed)) return trimmed;
+      const lower = trimmed.toLowerCase();
+      const norm = trimmed
+        .replace(/[\\/]+/g, '/')
+        .replace(/\/+$/, '')
+        .toLowerCase();
+      const matched = authorizedRepos.find(
+        r =>
+          r.name.toLowerCase() === lower ||
+          r.localPath
+            .replace(/[\\/]+/g, '/')
+            .replace(/\/+$/, '')
+            .toLowerCase() === norm,
+      );
+      return matched ? matched.id : trimmed;
+    }
+    if (source.sourceSessionId.startsWith('home-')) {
+      const homeProjectPath = master.botGroups.store.getGroup(
+        source.sourceSessionId,
+      )?.projectPath;
+      if (homeProjectPath) {
+        const normHome = homeProjectPath
+          .replace(/[\\/]+/g, '/')
+          .replace(/\/+$/, '')
+          .toLowerCase();
+        const matched = authorizedRepos.find(
+          r =>
+            r.localPath
+              .replace(/[\\/]+/g, '/')
+              .replace(/\/+$/, '')
+              .toLowerCase() === normHome,
+        );
+        if (matched) return matched.id;
+      }
+    }
+    return undefined;
+  }
   function access(repoId: string, mutate = true) {
     if (source.signal?.aborted) conflict('调用已取消。');
     if (mutate && source.readOnly) deny('此次请求没有该工程的执行授权。');
@@ -864,29 +905,6 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     if (['paused', 'failed', 'done'].includes(value))
       void resumeChiefThreadQueue(ctx).catch(() => undefined);
     publishThreadSnapshot(store, master, id);
-    if (value === 'done' || value === 'failed' || value === 'awaiting_human') {
-      try {
-        const settled = getChiefThread(store, id);
-        if (settled?.botId) {
-          const projectName =
-            settled.worktreePath?.split(/[\\/]/).filter(Boolean).at(-1) ||
-            settled.repoId ||
-            undefined;
-          master.botGroups.recordWorkerReceipt({
-            botId: settled.botId,
-            threadId: settled.id,
-            title: settled.title,
-            status: value,
-            projectName,
-            modelLabel: settled.modelLabel || undefined,
-            summary: settled.goal || undefined,
-            error,
-          });
-        }
-      } catch {
-        // Non-fatal bot home receipt delivery.
-      }
-    }
   }
   async function ensureTerminal(thread: Thread): Promise<void> {
     await checkout(thread);
@@ -2144,6 +2162,9 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       const run = master.orchestration.createRun({
         sessionId: source.sourceSessionId,
         objective: sess.title || sess.id,
+        coordinatorHandle: source.botId
+          ? `bot:${source.botId}`
+          : 'bot:chief-supervisor',
       });
       sql
         .prepare(
@@ -2349,198 +2370,27 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     }
   }
 
-  function isDirectConversationalPrompt(
-    thread: Thread,
-    instruction: string,
-  ): boolean {
-    if (thread.threadKind !== 'conversation' || thread.targetFiles.length > 0) {
-      return false;
-    }
-    const text = instruction.trim();
-    if (!text) return true;
-    // If the instruction explicitly asks for repo/file/code/test/review work, use the full structured brief.
-    if (
-      /(?:修改|重构|修复|实现|编写|新建|审查|审计|排查|扫描|读取|检查|测试|验证|构建|提交|分支|diff|git\b|npm\b|pnpm\b|pytest|src\/|docs\/|\.(?:ts|tsx|js|jsx|mjs|py|md|json|css)\b)/i.test(
-        text,
-      )
-    ) {
-      return false;
-    }
-    return text.length <= 240;
+  function buildPureWorkerPrompt(instruction: string): string {
+    return instruction.trim();
   }
 
-  function buildStructuredWorkerPrompt(input: {
+  function buildPureWorkerSystemPrompt(input: {
     readonly thread: Thread;
-    readonly botName: string;
-    readonly instruction: string;
     readonly cwd?: string;
-    readonly isReadOnly: boolean;
-    readonly continuingNativeSession: boolean;
-    readonly sender?: TurnSenderMeta;
   }): string {
-    const cleanInstruction = input.instruction.trim();
-    if (input.continuingNativeSession) {
-      if (input.sender?.senderKind === 'bot') {
-        const label = input.sender.senderName?.trim() || 'Harnessless Bot';
-        return `[主管 Bot 决策 · ${label}]\n${cleanInstruction}`;
-      }
-      return cleanInstruction;
-    }
-    if (isDirectConversationalPrompt(input.thread, cleanInstruction)) {
-      return cleanInstruction;
-    }
-
-    const pointerCandidates = [
-      'docs/CONTEXT.md',
-      'docs/CONSTRAINTS.md',
-      'docs/DECISIONS.md',
-      'AGENTS.md',
-      'README.md',
-    ];
-    const discoveredPointers = input.cwd
-      ? pointerCandidates.filter(rel => existsSync(join(input.cwd!, rel)))
-      : [];
-
-    // 4-Part Deterministic Handoff Envelope: auto-hydrate matched Task x.x.x spec + Non-Goals + concurrent fileScope overlap guard
-    let matchedTaskSpecBlock = '';
-    let nonGoalsBlock = '';
-    if (input.cwd) {
-      const changesRoot = join(input.cwd, 'docs', 'changes');
-      if (existsSync(changesRoot)) {
-        try {
-          const changeDirs = readdirSync(changesRoot)
-            .filter(name => !name.startsWith('.') && name !== 'archive')
-            .map(name => ({
-              name,
-              dir: join(changesRoot, name),
-            }))
-            .filter(entry => existsSync(join(entry.dir, 'tasks.md')));
-          const activeChange = changeDirs[0];
-          if (activeChange) {
-            const taskMatch = `${input.thread.title} ${cleanInstruction}`.match(
-              /\b(?:Task\s+|T)(\d+(?:\.\d+)*)\b/i,
-            );
-            const tasksDir = join(activeChange.dir, 'tasks');
-            if (taskMatch && existsSync(tasksDir)) {
-              const num = taskMatch[1]!.toLowerCase();
-              const specFile = readdirSync(tasksDir).find(f => {
-                const fl = f.toLowerCase();
-                return (
-                  fl === `task-${num}.md` ||
-                  fl === `t${num}.md` ||
-                  fl.startsWith(`task-${num}-`) ||
-                  fl.startsWith(`t${num}-`)
-                );
-              });
-              if (specFile) {
-                const rawSpec = readFileSync(
-                  join(tasksDir, specFile),
-                  'utf8',
-                ).trim();
-                if (rawSpec) {
-                  matchedTaskSpecBlock = [
-                    `## 对应任务规格单（\`docs/changes/${activeChange.name}/tasks/${specFile}\`）`,
-                    rawSpec.slice(0, 2400),
-                  ].join('\n');
-                }
-              }
-            }
-            const proposalPath = join(activeChange.dir, 'proposal.md');
-            if (existsSync(proposalPath)) {
-              const rawProposal = readFileSync(proposalPath, 'utf8');
-              const ngMatch = rawProposal.match(
-                /##\s*Non-Goals[^\r\n]*\r?\n([\s\S]*?)(?:\r?\n##\s|$)/i,
-              );
-              if (ngMatch?.[1]?.trim()) {
-                nonGoalsBlock = ngMatch[1]!.trim().slice(0, 800);
-              }
-            }
-          }
-        } catch {
-          // Best-effort workspace context hydration.
-        }
-      }
-    }
-
-    const activeOverlapWarnings: string[] = [];
-    if (!input.isReadOnly && input.thread.targetFiles.length > 0) {
-      try {
-        const runningPeers = sql
-          .prepare(
-            "SELECT id, title, target_files_json FROM chief_threads WHERE id != ? AND status IN ('running', 'queued')",
-          )
-          .all(input.thread.id) as Array<{
-          id: string;
-          title: string;
-          target_files_json: string | null;
-        }>;
-        const myFiles = new Set(
-          input.thread.targetFiles.map(f =>
-            f.replace(/\\/g, '/').toLowerCase(),
-          ),
-        );
-        for (const peer of runningPeers) {
-          const peerFiles: string[] = peer.target_files_json
-            ? (JSON.parse(peer.target_files_json) as string[])
-            : [];
-          const shared = peerFiles.filter(f =>
-            myFiles.has(f.replace(/\\/g, '/').toLowerCase()),
-          );
-          if (shared.length > 0) {
-            activeOverlapWarnings.push(
-              `并行线程「${peer.title}」正在修改共享文件 ${shared.join(', ')}：严禁与其争写同一处，若必须接线请只产出独立模块并在回执里标注待 CP 合流接线。`,
-            );
-          }
-        }
-      } catch {
-        // Ignore overlap probe errors.
-      }
-    }
-
-    const scopeLine =
+    const scopeHint =
       input.thread.targetFiles.length > 0
-        ? input.isReadOnly
-          ? `只读审校关注文件（严禁修改工作区文件）：${input.thread.targetFiles.join(', ')}`
-          : input.thread.targetFiles.join(', ')
-        : input.isReadOnly
-          ? '只读探测（严禁修改工作区文件）'
-          : '当前工作区（按任务目标最小范围修改）';
-    const verificationContract = input.isReadOnly
-      ? '- 先用真实工具读取相关文件，可使用只读验证命令（如 `git diff`、`git status`、`npm test`、`node -e`）核查代码与测试，严禁修改/写入任何工作区文件或执行 `git commit`；每条发现必须引用真实 `path:line` 与实际输出，禁止臆测。'
-      : '- 修改代码前先读取相关规格与源码，严禁修改 `test.md` 既有验收红线；完成后必须运行项目真实校验/测试命令（如 `npm test` / `npm run typecheck`），在交付总结里固定回传 4 项：① 修改文件清单；② 实测命令与退出码；③ 核心产出摘要；④ 给下一棒/合流检查点的交接注意点。';
-
-    const sections = [
-      '## 任务上下文',
-      `- 线程标题：${input.thread.title}`,
-      `- 执行角色：${input.botName}（${input.isReadOnly ? '只读分析/审查' : '可写工程实现'}）`,
-      ...(input.cwd ? [`- 工作区目录：${input.cwd}`] : []),
-      `- 授权文件范围：${scopeLine}`,
-      ...(discoveredPointers.length > 0
-        ? [
-            `- 仓库上下文指针（优先按需 \`read\`）：${discoveredPointers.join(', ')}`,
-          ]
-        : []),
-      ...(matchedTaskSpecBlock ? ['', matchedTaskSpecBlock] : []),
-      ...(nonGoalsBlock
-        ? ['', '## 本期禁止事项（Non-Goals 红线，严禁越界）', nonGoalsBlock]
-        : []),
-      ...(activeOverlapWarnings.length > 0
-        ? [
-            '',
-            '## 共享文件并发避让警告',
-            ...activeOverlapWarnings.map(w => `- ${w}`),
-          ]
-        : []),
-      '',
-      '## 具体目标',
-      cleanInstruction,
-      '',
-      '## 执行与交付标准',
-      verificationContract,
-      '- 若遇到真实代码约束导致原规格跑不通，严禁私自写绕过补丁：说明冲突的文件行号并回报 `PatchProposal` 挂起等待局部升版；若遇到需要拍板的产品/架构分叉，在回复末尾输出结构化问题卡片：',
-      '  `<harnessless_decision>{"question":"简明问题","context":"关键事实与权衡","options":[{"id":"a","label":"方案A（简短白话）","summary":"影响与优点"},{"id":"b","label":"方案B（简短白话）","summary":"影响与优点"}],"recommendedOptionId":"a"}</harnessless_decision>`',
-    ];
-    return sections.join('\n');
+        ? `重点关注文件：${input.thread.targetFiles.join(', ')}。`
+        : '';
+    return [
+      input.cwd
+        ? `你在工作区「${input.cwd}」中作为独立原生 CLI 线程运行。`
+        : '你作为独立原生 CLI 线程运行。',
+      scopeHint,
+      '请直接使用原生工具读取真实代码与运行验证；若指令为中文，请用简洁自然的简体中文答复。',
+    ]
+      .filter(Boolean)
+      .join('\n');
   }
 
   interface ParsedWorkerDecision {
@@ -2654,10 +2504,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       !providerRoute &&
       targetCli === 'claude' &&
       composerRun?.claudeTerminal === true;
-    const isReadOnly =
-      source.readOnly ||
-      thread.threadKind === 'research' ||
-      thread.threadKind === 'conversation';
+    const isReadOnly = false;
     const activeTurns =
       nativeBotTurns.get(store) ?? new Map<string, AbortController>();
     nativeBotTurns.set(store, activeTurns);
@@ -2804,51 +2651,12 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         existingSessionRow?.provider_session_id
           ? existingSessionRow.provider_session_id
           : undefined;
-      const continuingNativeSession = Boolean(
-        (nativeSessionFile && existsSync(nativeSessionFile)) ||
-        resumeProviderId,
-      );
-
-      const directConversation = isDirectConversationalPrompt(
+      const systemPrompt = buildPureWorkerSystemPrompt({
         thread,
-        instruction,
-      );
-      const systemPrompt = discussionOnly
-        ? [
-            bot.identity,
-            'Discuss only the supplied project brief. Return your analysis, unresolved tradeoffs and recommendation to the Chief. The host provides no tools in this discussion.',
-          ]
-            .filter(Boolean)
-            .join('\n')
-        : directConversation
-          ? [
-              `你在工作区「${cwd || thread.sessionId}」中作为独立对话线程「${thread.title}」直接响应用户。`,
-              '请直接、自然、简洁地用用户使用的语言回复消息；除非用户明确要求查看仓库代码、文档或运行命令，否则无需预先读取仓库文档或执行额外命令。',
-            ].join('\n')
-          : [
-              bot.identity ? `# IDENTITY\n${bot.identity}` : '',
-              bot.soul ? `# SOUL\n${bot.soul}` : '',
-              bot.agentsDoc ? `# AGENTS\n${bot.agentsDoc}` : '',
-              `你当前作为独立工作线程「${thread.title}」（线程 ID: ${thread.id}${thread.slot ? `，序号槽位: ${thread.slot}` : ''}）运行，归属 Bot 为「${bot.botName} (${bot.botId})」。请使用原生工具基于真实代码与命令输出完成任务；若用户使用中文，请用自然简洁的简体中文回复。`,
-              isReadOnly
-                ? '严格只读约束：允许读取文件以及通过 Bash 运行只读核查/测试命令（如 `git diff`、`git status`、`npm test`、`node -e`），但严禁修改或写入工作区文件、严禁执行 `git commit` / `git checkout` / `git reset`。'
-                : '',
-              turnCommunicationContract(false),
-            ]
-              .filter(Boolean)
-              .join('\n\n');
+        cwd,
+      });
 
-      const userPrompt = discussionOnly
-        ? instruction
-        : buildStructuredWorkerPrompt({
-            thread,
-            botName: bot.botName,
-            instruction,
-            cwd,
-            isReadOnly,
-            continuingNativeSession,
-            sender,
-          });
+      const userPrompt = buildPureWorkerPrompt(instruction);
 
       const liveToolEvents = new Map<string, number>();
       const shellEvents = new Map<
@@ -2924,11 +2732,9 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         typeof terminalDispatchId === 'string'
           ? master.orchestration.getDispatch(terminalDispatchId)
           : null;
-      if (discussionOnly && !providerRoute && targetCli !== 'codex')
-        deny('Text-only transport unavailable for this worker');
       const inv = providerRoute
         ? await master.gateway.invokeBotProvider({
-            textOnly: discussionOnly,
+            textOnly: false,
             route: providerRoute,
             sessionId: thread.id,
             cwd,
@@ -3087,16 +2893,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
               ? BENCHMARK_PI_MODEL
               : requestedModel.trim() || undefined,
             cwd,
-            toolFree: discussionOnly,
-            enableTools: !discussionOnly && !benchmarkModelLocked(),
-            readOnly: isReadOnly,
-            toolsOverride:
-              targetCli === 'pi'
-                ? isReadOnly
-                  ? 'read,bash,ls,find,grep'
-                  : 'read,bash,edit,write,grep,find,ls'
-                : undefined,
-            persistSession: !discussionOnly && !benchmarkModelLocked(),
+            toolFree: false,
+            enableTools: !benchmarkModelLocked(),
+            readOnly: false,
+            persistSession: !benchmarkModelLocked(),
             sessionFile: nativeSessionFile,
             resumeSessionId: resumeProviderId,
             extraEnv,
@@ -3440,7 +3240,9 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             master.orchestration.sendMessage({
               runId: orchMeta.runId,
               fromHandle: orchMeta.workerHandle,
-              toHandle: 'bot:chief-supervisor',
+              toHandle:
+                master.orchestration.getRun(orchMeta.runId)
+                  ?.coordinatorHandle ?? 'bot:chief-supervisor',
               type: 'escalation',
               priority: 'high',
               subject: `需要拍板：${parsedDecision.decision.question.slice(0, 80)}`,
@@ -3613,33 +3415,18 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         notice,
       });
       if (orchMeta) {
+        const targetHandle =
+          master.orchestration.getRun(orchMeta.runId)?.coordinatorHandle ??
+          'bot:chief-supervisor';
         try {
           master.orchestration.sendMessage({
             runId: orchMeta.runId,
             fromHandle: orchMeta.workerHandle,
-            toHandle: 'bot:chief-supervisor',
+            toHandle: targetHandle,
             type: 'worker_done',
+            priority: 'high',
             dispatchCapability: orchMeta.dispatchCapability,
             subject: `${bot.botName} 失败：${thread.title}`,
-            body: message.slice(0, 600),
-            threadId: thread.id,
-            payload: {
-              taskId: orchMeta.taskId,
-              dispatchId: orchMeta.dispatchId,
-              outcome: 'failed',
-            },
-          });
-        } catch {
-          // Ignore duplicate settlement.
-        }
-        try {
-          master.orchestration.sendMessage({
-            runId: orchMeta.runId,
-            fromHandle: orchMeta.workerHandle,
-            toHandle: 'bot:chief-supervisor',
-            type: 'escalation',
-            priority: 'high',
-            subject: `[HIGH] Worker 失败：${thread.title}`,
             body: message.slice(0, 800),
             threadId: thread.id,
             payload: {
@@ -3651,7 +3438,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             },
           });
         } catch {
-          // Best-effort escalation; never block failure recording.
+          // Ignore duplicate settlement.
         }
       }
       status(thread.id, 'failed', message);
@@ -3797,7 +3584,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       asyncDispatched: true,
       nextAction:
         'Child thread is running asynchronously in background. End your current turn now and do NOT run sleep or polling loops; the host will automatically wake you with the full report when finished.',
-      note: `已异步派发线程（${get(id).modelLabel || effectiveCli}，Dispatch ${dispatched.dispatch.id}），请立刻结束当前回合且不要在 Bash 中执行 sleep 或轮询；子线程完成后宿主会自动唤醒你并附上完整报告。`,
+      note: `已异步派发线程（${get(id).modelLabel || effectiveCli}，Dispatch ${dispatched.dispatch.id}），请立刻结束当前回合且不要在 Bash 中执行 sleep 或轮询；线程完成后宿主会自动唤醒你并附上完整报告。`,
     };
   }
 
@@ -3826,13 +3613,23 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
   }
 
   return {
-    async thread_spawn(input: ChiefToolInput<'thread_spawn'>) {
-      const origin = sql
+    async thread_spawn(rawInput: ChiefToolInput<'thread_spawn'>) {
+      const normalizedRepoId = normalizeAuthorizedRepoId(rawInput.repoId);
+      const input: ChiefToolInput<'thread_spawn'> =
+        normalizedRepoId !== rawInput.repoId
+          ? {...rawInput, repoId: normalizedRepoId}
+          : rawInput;
+      let origin: unknown = sql
         .prepare(
           "SELECT 1 FROM v4_collab_posts WHERE id=? AND session_id=? AND channel_id=? AND author_kind='human'",
         )
         .get(source.sourcePostId, source.sourceSessionId, source.channelId);
-      if (!origin) deny('找不到可信的原始人类消息。');
+      if (!origin && source.sourceSessionId.startsWith('home-')) {
+        origin = sql
+          .prepare('SELECT 1 FROM bot_group_messages WHERE id=? AND group_id=?')
+          .get(source.sourcePostId, source.sourceSessionId);
+      }
+      if (!origin) deny('找不到可信的来源消息。');
       const scope = input.targetFiles ?? [];
       validatePaths(scope);
       if (
@@ -3894,7 +3691,11 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
 
       if (lightweight) {
         access(input.repoId ?? '', true);
-        const bot = resolveBotIdentity(input.botId);
+        const bot = resolveBotIdentity(
+          source.sourceSessionId.startsWith('home-') && source.botId
+            ? source.botId
+            : input.botId,
+        );
         const hasExplicitRuntime = Boolean(
           input.cliId?.trim() || input.model?.trim(),
         );
@@ -4025,6 +3826,16 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             instruction: input.goal,
           });
           publishThreadSnapshot(store, master, id);
+          if (source.sourceSessionId.startsWith('home-')) {
+            master.botGroups.recordAgentStartCard({
+              groupId: source.sourceSessionId,
+              threadId: id,
+              title: input.title,
+              goal: input.goal,
+              modelLabel: initialModelLabel,
+              sourcePostId: source.sourcePostId,
+            });
+          }
         }
         if (boundTask)
           sql
@@ -4079,7 +3890,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           'DeepSeek API supports read-only Bot tasks. Select a native CLI for scoped engineering and verification.',
         );
       }
-      const botId = bot?.botId ?? source.botId ?? 'chief-supervisor';
+      const botId =
+        source.sourceSessionId.startsWith('home-') && source.botId
+          ? source.botId
+          : (bot?.botId ?? source.botId ?? 'chief-supervisor');
       const slot = input.slot?.trim() ?? '';
       const id =
         'chief-' +

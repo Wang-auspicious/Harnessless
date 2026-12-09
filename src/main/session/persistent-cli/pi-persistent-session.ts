@@ -31,11 +31,14 @@ import {
 } from './pi-extension-dialogs.ts';
 import {
   buildPersistentIdentity,
+  type NativeForkOutcome,
+  type NativeRewindOutcome,
   type PersistentCliHandle,
   type PersistentCliLaunchSpec,
   type PersistentCliTurnRequest,
   type PersistentTurnContextUsage,
 } from './persistent-cli-types.ts';
+import {getNativeCliHistoryCapabilities} from '../../../shared/cli-history-capabilities.ts';
 
 interface PendingRpcReply {
   readonly command: string;
@@ -148,6 +151,7 @@ export class PiPersistentSession implements PersistentCliHandle {
   readonly cliId = 'pi' as const;
   readonly key: string;
   readonly identity: string;
+  readonly capabilities = getNativeCliHistoryCapabilities('pi');
 
   private readonly spec: PersistentCliLaunchSpec;
   private readonly child: ChildProcessWithoutNullStreams;
@@ -160,6 +164,7 @@ export class PiPersistentSession implements PersistentCliHandle {
   private currentModel: string;
   private currentThinking: string | undefined;
   private _providerSessionId: string | undefined;
+  private _currentSessionFile: string | undefined;
   private _lastUsedAt = Date.now();
   private closed = false;
   private stderrTail = '';
@@ -169,6 +174,7 @@ export class PiPersistentSession implements PersistentCliHandle {
     this.spec = spec;
     this.key = spec.key;
     this.identity = buildPersistentIdentity(spec);
+    this._currentSessionFile = spec.sessionFile;
 
     const cli = getDiscoveredCli('pi');
     if (!cli?.available || (!cli.directNodeEntry && !cli.resolvedPath)) {
@@ -455,8 +461,11 @@ export class PiPersistentSession implements PersistentCliHandle {
           exitCode: opts.ok ? 0 : null,
           timedOut: Boolean(opts.timedOut),
           ...(opts.aborted ? {aborted: true} : {}),
-          ...(this.spec.sessionFile
-            ? {transcriptPath: this.spec.sessionFile}
+          ...(this._currentSessionFile || this.spec.sessionFile
+            ? {
+                transcriptPath:
+                  this._currentSessionFile || this.spec.sessionFile,
+              }
             : {}),
           ...(this._providerSessionId
             ? {providerSessionId: this._providerSessionId}
@@ -520,6 +529,131 @@ export class PiPersistentSession implements PersistentCliHandle {
         finishTurn({ok: false, error: message});
       });
     });
+  }
+
+  get currentSessionFile(): string | undefined {
+    return this._currentSessionFile;
+  }
+
+  private static unwrapRpcData(res: unknown): Record<string, unknown> {
+    if (!res || typeof res !== 'object') return {};
+    const rec = res as Record<string, unknown>;
+    if (rec.data && typeof rec.data === 'object') {
+      return rec.data as Record<string, unknown>;
+    }
+    return rec;
+  }
+
+  async rewindBeforeMessage(input: {
+    readonly targetText?: string;
+    readonly entryId?: string;
+    readonly turnIndex?: number;
+  }): Promise<NativeRewindOutcome> {
+    if (!this.isAlive || this.isRunning) {
+      return {ok: false, reason: 'Pi session is busy or closed.'};
+    }
+    try {
+      let targetEntryId = input.entryId?.trim() || '';
+      if (!targetEntryId) {
+        const listRes = await this.sendCommand('get_fork_messages', {});
+        const data = PiPersistentSession.unwrapRpcData(listRes);
+        const rawMessages = Array.isArray(data.messages)
+          ? (data.messages as Array<{entryId?: string; text?: string}>)
+          : [];
+        const wanted = input.targetText?.replace(/\r\n/g, '\n').trim() ?? '';
+        if (wanted) {
+          for (let i = rawMessages.length - 1; i >= 0; i -= 1) {
+            const m = rawMessages[i];
+            const txt = (m?.text ?? '').replace(/\r\n/g, '\n').trim();
+            if (
+              m?.entryId &&
+              (txt === wanted || txt.endsWith(wanted) || wanted.endsWith(txt))
+            ) {
+              targetEntryId = m.entryId;
+              break;
+            }
+          }
+        }
+        if (
+          !targetEntryId &&
+          typeof input.turnIndex === 'number' &&
+          rawMessages[input.turnIndex]?.entryId
+        ) {
+          targetEntryId = rawMessages[input.turnIndex]!.entryId!;
+        }
+      }
+      if (!targetEntryId) {
+        return {
+          ok: false,
+          reason: 'Could not find matching Pi entry to rewind.',
+        };
+      }
+      const forkRes = await this.sendCommand('fork', {entryId: targetEntryId});
+      const forkData = PiPersistentSession.unwrapRpcData(forkRes);
+      if (forkData.cancelled === true) {
+        return {ok: false, reason: 'Pi fork was cancelled.'};
+      }
+      const stateRes = await this.sendCommand('get_state', {});
+      const stateData = PiPersistentSession.unwrapRpcData(stateRes);
+      const nextFile =
+        typeof stateData.sessionFile === 'string' && stateData.sessionFile
+          ? stateData.sessionFile
+          : this._currentSessionFile;
+      const nextId =
+        typeof stateData.sessionId === 'string' && stateData.sessionId
+          ? stateData.sessionId
+          : this._providerSessionId;
+      this._currentSessionFile = nextFile;
+      this._providerSessionId = nextId;
+      this._lastUsedAt = Date.now();
+      return {
+        ok: true,
+        newSessionFile: nextFile,
+        newProviderSessionId: nextId,
+        removedText:
+          typeof forkData.text === 'string' ? forkData.text : input.targetText,
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        reason: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  async forkAtMessage(): Promise<NativeForkOutcome> {
+    if (!this.isAlive || this.isRunning) {
+      return {ok: false, reason: 'Pi session is busy or closed.'};
+    }
+    try {
+      const cloneRes = await this.sendCommand('clone', {});
+      const cloneData = PiPersistentSession.unwrapRpcData(cloneRes);
+      if (cloneData.cancelled === true) {
+        return {ok: false, reason: 'Pi clone was cancelled.'};
+      }
+      const stateRes = await this.sendCommand('get_state', {});
+      const stateData = PiPersistentSession.unwrapRpcData(stateRes);
+      const nextFile =
+        typeof stateData.sessionFile === 'string' && stateData.sessionFile
+          ? stateData.sessionFile
+          : this._currentSessionFile;
+      const nextId =
+        typeof stateData.sessionId === 'string' && stateData.sessionId
+          ? stateData.sessionId
+          : this._providerSessionId;
+      this._currentSessionFile = nextFile;
+      this._providerSessionId = nextId;
+      return {
+        ok: true,
+        newSessionFile: nextFile,
+        newProviderSessionId: nextId,
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        reason: error instanceof Error ? error.message : String(error),
+      };
+    }
   }
 
   async steer(text: string): Promise<boolean> {

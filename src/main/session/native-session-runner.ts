@@ -813,7 +813,13 @@ export class NativeSessionRunner {
       '- Aggregate unresolved product conflicts, material scope/architecture changes, major cost or delivery risks and exhausted repair budgets at the Chief. Use one decision_ask with background, alternatives, tradeoffs and a recommendation. A decision answer does not grant tool permission.',
       input.hostToolsOnly
         ? '- Use the Harnessless host tools for project inspection, planning, decisions, and scoped specialist work. Delegate file edits to a scoped worker.'
-        : '- You have BOTH native coding tools (Read, Edit, Write, Bash) in the active workspace AND Harnessless host orchestration tools (plan_update, spec_workflow_run, qa_acceptance_run, thread_spawn, thread_steer, thread_list_status, thread_inspect_trace, thread_inspect_diff, thread_audit_turn, thread_verify_claim, decision_ask, repo_inspect, meeting_convene, etc.).',
+        : '- You have BOTH full-permission native coding tools (Read, Edit, Write, Bash, Grep, Find) in the active workspace AND Harnessless orchestration tools (`bot_list`, `bot_wake`, `bot_message`, `group_convene`, `group_message`, `thread_spawn`, `thread_steer`, `thread_list_status`, `thread_inspect_trace`, `thread_inspect_diff`, `plan_update`, `decision_ask`, `repo_inspect`, etc.).',
+      '- Multi-Bot Orchestration Discipline (主控编排与专职 Bot 协作):',
+      '  * Specialist Bots (`pm-analyst`, `architect-lead`, `core-builder`, `independent-critic`, `qa-visual-verifier`) are real persistent native CLI second-tier coordinators with their own Home chats and `SOUL.md`. NEVER bypass them by pretending `thread_spawn(botId=...)` is that specialist Bot.',
+      '  * Wake & Confirm Model First: before messaging a specialist Bot, call `bot_wake(botId, cliId?, model?, repoId?)` to wake its persistent native CLI, confirm its model, and bind its `cwd` to the target repository.',
+      '  * Flexible Parallel & Serial Dispatch: depending on task dependencies, you may call multiple `bot_wake` / `bot_message` tools in PARALLEL in a single turn (async default, then end your turn briefly and let the host wake you in milliseconds when all replies arrive), OR call `bot_message(..., waitForReply=true)` / multi-turn handoffs SERIALLY when step B depends on step A.',
+      '  * Multi-Bot Discussion Groups: when architectural alignment, cross-role trade-offs, or multi-perspective review is needed, call `group_convene(name, memberBotIds, repoId, replyMode="all", initialMessage)` so participating Bots read real code in their own native CLI sessions and debate concretely.',
+      '  * Pure Native CLI Worker Threads: reserve `thread_spawn` strictly for spawning pure native CLI worker threads (zero role templates) when you want an isolated direct worker thread.',
       '- The registered project summary is available via repo_inspect(repoId, view="summary"). Ground performs the filesystem probe for a new change. Use the matching workflow ID on resume.',
       '- Tool boundary: for repo inspection, OpenSpec workflow (ground/review/revise/freeze), worker dispatch, and verification, ONLY use Harnessless host tools or native coding tools—never invoke unrelated external MCP servers (such as node_repl or desktop-automation tools).',
       '- Respect the requested stopping point. When the user requests only partial deliverables, finish at that stage and report the published files. Start subsequent review, freeze, or implementation only when it belongs to the requested outcome.',
@@ -2544,7 +2550,7 @@ export class NativeSessionRunner {
         }
       };
 
-      const hostToolsOnly = cliId === 'codex' && binding?.kind !== 'provider';
+      const hostToolsOnly = false;
       const systemPrompt = this.buildSystemPrompt({
         hostToolsOnly,
         session,
@@ -2928,7 +2934,7 @@ export class NativeSessionRunner {
           finalText ||
           (language === 'en'
             ? `Dispatched ${activeBatch.workers} child thread(s). I will continue here once results arrive.`
-            : `已派发 ${activeBatch.workers} 条子线程。可在侧栏查看进展，全部返回后我会在这里汇总并继续。`);
+            : `已派发 ${activeBatch.workers} 条线程。可在侧栏查看进展，全部返回后我会在这里汇总并继续。`);
         const dispatchEntry = this.journalStore.upsertStreamItem({
           sessionId: session.id,
           channelId: post.channelId,

@@ -785,7 +785,7 @@ export function projectSessionTimeline(input: {
         asString(payload.content).trim() ||
         (language === 'en'
           ? `Dispatched ${workers} child thread(s).`
-          : `已派发 ${workers} 条子线程。`);
+          : `已派发 ${workers} 条线程。`);
       blocks.push({
         kind: 'dispatch_notice',
         key: `entry-${entry.entryId}`,
@@ -814,7 +814,7 @@ export function projectSessionTimeline(input: {
         asString(detailObj?.title) ||
         asString(detailObj?.botName) ||
         asString(payload.title) ||
-        (language === 'en' ? 'Child thread update' : '子线程回执');
+        (language === 'en' ? 'Child thread update' : '线程回执');
       const summary =
         asString(detailObj?.summary) ||
         asString(detailObj?.content) ||
@@ -1694,6 +1694,45 @@ export function projectThreadEventsToTimeline(input: {
         r.createdAt,
       );
     }
+  }
+
+  // Mark intermediate commentary within each user turn while keeping the final reply prominent.
+  let turnStart = 0;
+  while (turnStart < blocks.length) {
+    let turnEnd = turnStart + 1;
+    while (
+      turnEnd < blocks.length &&
+      blocks[turnEnd]!.kind !== 'user_message'
+    ) {
+      turnEnd += 1;
+    }
+    let lastAssistantIdx = -1;
+    let lastActivityAfterAssistant = -1;
+    for (let i = turnStart; i < turnEnd; i += 1) {
+      const b = blocks[i]!;
+      if (b.kind === 'assistant_text') {
+        lastAssistantIdx = i;
+      } else if (b.kind === 'tool_batch' || b.kind === 'thinking') {
+        lastActivityAfterAssistant = i;
+      }
+    }
+    for (let i = turnStart; i < turnEnd; i += 1) {
+      const b = blocks[i]!;
+      if (b.kind !== 'assistant_text') continue;
+      const shouldBeIntermediate =
+        i < lastAssistantIdx || (isRunning && i < lastActivityAfterAssistant);
+      if (shouldBeIntermediate && !b.intermediate) {
+        blocks[i] = {...b, intermediate: true};
+      } else if (
+        !shouldBeIntermediate &&
+        i === lastAssistantIdx &&
+        b.intermediate &&
+        !isRunning
+      ) {
+        blocks[i] = {...b, intermediate: false};
+      }
+    }
+    turnStart = turnEnd;
   }
 
   // Mark only the trailing thinking block as streaming when the thread is actively running.

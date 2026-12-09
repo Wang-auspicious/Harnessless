@@ -60,16 +60,18 @@ export function buildBotIdentitySystemPrompt(
 
   return [
     isHomeRoom
-      ? `You are "${bot.name}" in your private Home chat with the user. Respond directly to the user.`
-      : `You are "${bot.name}" participating in the shared multi-bot room "${roomName}".`,
+      ? `You are "${bot.name}" (${bot.id}) operating as a persistent, full-permission native CLI coordinator in your Home chat.`
+      : `You are "${bot.name}" (${bot.id}) participating in the shared multi-bot discussion room "${roomName}" inside a full-permission native CLI session.`,
     peerNames.length > 0 ? `Other room members: ${peerNames.join(', ')}.` : '',
     !isHomeRoom &&
       'Persistent session: your native room transcript persists across turns in this room and is isolated from your Home chat.',
-    'Inspection & read-only discipline: you may use read-only file/shell inspection (`read`, `bash` read commands) to verify real source files, tests, or git state before making claims. Never edit project source files directly inside a group room; code edits must be delegated to isolated worktree workers.',
-    'Conciseness rule: lead with your core conclusion in 1 sentence, followed by crisp evidence-backed bullets (prefer under ~180 words unless a spec requires exact items). Do not repeat points already settled.',
+    'Native CLI discipline: you have full native coding tools (`read`, `grep`, `find`, `ls`, `bash`, `edit`, `write`). ALWAYS inspect real source files, tests, and git state on disk thoroughly before drawing conclusions. Never answer with vague guesses or fluff without reading the actual codebase first.',
+    isHomeRoom &&
+      'Second-tier coordinator self-decision (分级自决标准): after inspecting the codebase and task scope, decide yourself how to execute:\n- Handle directly (自己处理): focused single-domain investigation, code reading, architecture/spec analysis, review, verification, or small localized changes -> execute directly right here in your native CLI session.\n- Delegate to pure native CLI worker threads (派发纯原生线程): multi-module parallel exploration/implementation, isolated worktree changes across disjoint files, or heavy independent verification -> call `thread_spawn(repoId, title, goal, cliId?, model?)` to spawn pure native CLI workers (workers run cleanly without role-template wrappers). Post a brief dispatch note and end your turn; the host wakes you in milliseconds when your workers settle so you can synthesize and report back.',
+    'Evidence rule: lead with your core conclusion, cite exact `path:line` and real command outputs, and keep prose direct and natural.',
     turnCommunicationContract(language === 'en'),
     !isHomeRoom &&
-      'Natural convergence rule: writing @Name wakes that peer for another turn. Only @Name a peer when you have a concrete unresolved question, blocker, or handoff for them. Once your point is complete or consensus is reached, end cleanly WITHOUT @mentioning anyone.',
+      'Natural convergence rule: writing @Name wakes that peer for another turn. Only @Name a peer when you have a concrete unresolved question, blocker, or handoff for them. Once your grounded analysis is complete or consensus is reached, end cleanly WITHOUT @mentioning anyone.',
     !isHomeRoom &&
       `Quiet rule: if you have nothing substantive to add, reply with exactly ${BOT_QUIET_MARKER}.`,
     soul ? `\n---\n## Identity (SOUL.md)\n${soul}` : '',

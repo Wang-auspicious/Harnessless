@@ -1,6 +1,7 @@
 import {spawn, type ChildProcessWithoutNullStreams} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {tmpdir} from 'node:os';
+import {getNativeCliHistoryCapabilities} from '../../shared/cli-history-capabilities.ts';
 import {DEFAULT_CLI_PERMISSION_MODE} from '../../shared/cli-permission-mode.ts';
 import {readProviderPlan} from '../orchestration/conversation-plan.ts';
 import {resolveNormalizedModelLaunch} from '../providers/agent-model-probe.ts';
@@ -28,6 +29,7 @@ import {ShellToolCalls} from '../providers/shell-tool-trace.ts';
 import {createStreamIdleWatchdog} from '../providers/stream-idle-watchdog.ts';
 import {
   buildPersistentIdentity,
+  type NativeRewindOutcome,
   type PersistentCliHandle,
   type PersistentCliLaunchSpec,
   type PersistentCliTurnRequest,
@@ -178,6 +180,7 @@ export class CodexAppServerSession implements PersistentCliHandle {
   readonly cliId = 'codex' as const;
   readonly key: string;
   readonly identity: string;
+  readonly capabilities = getNativeCliHistoryCapabilities('codex');
 
   private readonly spec: PersistentCliLaunchSpec;
   private readonly child: ChildProcessWithoutNullStreams;
@@ -680,6 +683,86 @@ export class CodexAppServerSession implements PersistentCliHandle {
           });
         });
     });
+  }
+
+  async rewindBeforeMessage(input: {
+    readonly targetText?: string;
+    readonly entryId?: string;
+    readonly turnIndex?: number;
+  }): Promise<NativeRewindOutcome> {
+    if (!this.isAlive || this.isRunning || !this.threadId) {
+      return {ok: false, reason: 'Codex thread is busy or uninitialized.'};
+    }
+    try {
+      const readRes = await this.request('thread/read', {
+        threadId: this.threadId,
+      });
+      const threadObj = asObj(readRes.thread);
+      const status =
+        typeof threadObj.status === 'string' ? threadObj.status : '';
+      if (status && status !== 'idle' && status !== 'ready') {
+        return {ok: false, reason: `Codex thread status is ${status}.`};
+      }
+      const turnsRes = await this.request('thread/turns/list', {
+        threadId: this.threadId,
+      });
+      const turns = Array.isArray(turnsRes.turns)
+        ? (turnsRes.turns as Array<Record<string, unknown>>)
+        : [];
+      if (turns.length === 0) {
+        return {ok: false, reason: 'Codex thread has no recorded turns.'};
+      }
+      const wanted = input.targetText?.replace(/\r\n/g, '\n').trim() ?? '';
+      let targetIdx = -1;
+      if (input.entryId) {
+        targetIdx = turns.findIndex(t => t.id === input.entryId);
+      }
+      if (targetIdx < 0 && wanted) {
+        for (let i = turns.length - 1; i >= 0; i -= 1) {
+          const serialized = JSON.stringify(turns[i] ?? '');
+          if (serialized.includes(wanted.slice(0, 120))) {
+            targetIdx = i;
+            break;
+          }
+        }
+      }
+      if (
+        targetIdx < 0 &&
+        typeof input.turnIndex === 'number' &&
+        input.turnIndex >= 0 &&
+        input.turnIndex < turns.length
+      ) {
+        targetIdx = input.turnIndex;
+      }
+      if (targetIdx <= 0) {
+        // Reverting before the first turn resets the Codex thread cleanly.
+        return {ok: true, resetSession: true, removedText: input.targetText};
+      }
+      const keptTurnId =
+        typeof turns[targetIdx - 1]?.id === 'string'
+          ? (turns[targetIdx - 1]!.id as string)
+          : '';
+      if (!keptTurnId) {
+        return {ok: false, reason: 'Unable to determine kept Codex turn ID.'};
+      }
+      await this.request('thread/revert', {
+        threadId: this.threadId,
+        turnId: keptTurnId,
+      });
+      this.lastTurnId = keptTurnId;
+      this.completedTurns = targetIdx;
+      this._lastUsedAt = Date.now();
+      return {
+        ok: true,
+        newProviderSessionId: this.threadId,
+        removedText: input.targetText,
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        reason: error instanceof Error ? error.message : String(error),
+      };
+    }
   }
 
   async steer(text: string): Promise<boolean> {

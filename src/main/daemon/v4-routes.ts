@@ -105,6 +105,11 @@ import {
   readNativeTranscriptIncremental,
 } from '../providers/native-transcript-decoder.ts';
 import {changeThreadMessageHistory} from '../bots/thread-message-history.ts';
+import {join} from 'node:path';
+import {
+  executeNativeFork,
+  executeNativeRewind,
+} from '../session/native-history-ops.ts';
 import {changeChannelHistory} from '../bots/channel-history.ts';
 import type {MasterAgentEngine} from '../bots/master-agent.ts';
 import {getChiefThread} from '../bots/chief-thread-tools.ts';
@@ -1834,6 +1839,50 @@ export async function handleV4Route(
         409,
       );
     }
+    const db = master.getStore().db;
+    const binding = db
+      .prepare(
+        'SELECT cli_id, model, session_file, provider_session_id, workspace_key FROM session_native_bindings WHERE session_id=? AND channel_id=?',
+      )
+      .get(sessionId, channelId) as
+      | {
+          cli_id?: string;
+          model?: string;
+          session_file?: string | null;
+          provider_session_id?: string | null;
+          workspace_key?: string | null;
+        }
+      | undefined;
+    const anchorRow = db
+      .prepare(
+        'SELECT content, author_kind, created_at, rowid FROM v4_collab_posts WHERE id=? AND session_id=? AND channel_id=?',
+      )
+      .get(postId, sessionId, channelId) as
+      | {
+          content?: string;
+          author_kind?: string;
+          created_at?: string;
+          rowid?: number;
+        }
+      | undefined;
+    const userTurnIndex =
+      anchorRow?.created_at && typeof anchorRow.rowid === 'number'
+        ? Number(
+            (
+              db
+                .prepare(
+                  "SELECT COUNT(*) AS cnt FROM v4_visible_channel_posts WHERE session_id=? AND channel_id=? AND parent_post_id IS NULL AND author_kind='human' AND (created_at, rowid) < (?, ?)",
+                )
+                .get(
+                  sessionId,
+                  channelId,
+                  anchorRow.created_at,
+                  anchorRow.rowid,
+                ) as {cnt?: number} | undefined
+            )?.cnt ?? 0,
+          )
+        : undefined;
+
     const result = changeChannelHistory(master.getStore(), {
       sessionId,
       channelId,
@@ -1853,6 +1902,73 @@ export async function handleV4Route(
           ? undefined
           : reqString(body, 'requestId', 80),
     });
+    const nativeDir = join(master.dataDir, 'native-sessions');
+    if (action === 'rewind') {
+      const nativeOutcome = binding?.cli_id
+        ? await executeNativeRewind({
+            pool: master.sessionRunner.persistentPool,
+            sessionPrefix: sessionId,
+            cliId: binding.cli_id,
+            sessionFile: binding.session_file,
+            providerSessionId: binding.provider_session_id,
+            targetText: anchorRow?.content,
+            userTurnIndex,
+            outputDir: nativeDir,
+          })
+        : null;
+      await master.sessionRunner.persistentPool
+        .invalidateBySessionPrefix(sessionId)
+        .catch(() => {});
+      if (nativeOutcome?.ok && binding?.cli_id) {
+        if (nativeOutcome.resetSession) {
+          db.prepare(
+            'DELETE FROM session_native_bindings WHERE session_id=? AND channel_id=?',
+          ).run(sessionId, channelId);
+        } else {
+          db.prepare(
+            'UPDATE session_native_bindings SET session_file=COALESCE(?, session_file), provider_session_id=COALESCE(?, provider_session_id), updated_at=? WHERE session_id=? AND channel_id=?',
+          ).run(
+            nativeOutcome.newSessionFile ?? null,
+            nativeOutcome.newProviderSessionId ?? null,
+            new Date().toISOString(),
+            sessionId,
+            channelId,
+          );
+        }
+      }
+      // Purge rewound session journal entries so live timeline matches native CLI history.
+      if (anchorRow?.created_at) {
+        db.prepare(
+          'DELETE FROM session_journal_entries WHERE session_id=? AND channel_id=? AND created_at >= ?',
+        ).run(sessionId, channelId, anchorRow.created_at);
+      }
+    } else if (action === 'fork' && binding?.cli_id) {
+      const forkedNative = await executeNativeFork({
+        pool: master.sessionRunner.persistentPool,
+        sessionPrefix: sessionId,
+        cliId: binding.cli_id,
+        sessionFile: binding.session_file,
+        providerSessionId: binding.provider_session_id,
+        targetText: anchorRow?.content,
+        userTurnIndex,
+        outputDir: nativeDir,
+      });
+      if (forkedNative.ok) {
+        db.prepare(
+          `INSERT OR REPLACE INTO session_native_bindings
+            (session_id, channel_id, cli_id, model, session_file, provider_session_id, workspace_key, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, NULL, ?)`,
+        ).run(
+          result.sessionId,
+          result.channelId,
+          binding.cli_id,
+          binding.model ?? '',
+          forkedNative.newSessionFile ?? null,
+          forkedNative.newProviderSessionId ?? null,
+          new Date().toISOString(),
+        );
+      }
+    }
     if (action === 'undo') {
       const batch = master
         .getStore()
@@ -3146,7 +3262,7 @@ export async function handleV4Route(
   if (method === 'POST' && threadHistory) {
     const body = asRecord(await helpers.readJsonBody(req));
     const [, sid, tid, mid, action] = threadHistory;
-    const result = changeThreadMessageHistory(master, {
+    const result = await changeThreadMessageHistory(master, {
       sessionId: decodeURIComponent(sid!),
       threadId: decodeURIComponent(tid!),
       anchor: decodeURIComponent(mid!),

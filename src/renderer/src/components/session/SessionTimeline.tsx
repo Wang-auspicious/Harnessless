@@ -101,7 +101,7 @@ function buildActiveTurnLabel(
     const count = Math.max(1, activeTurn.waitingChildrenCount);
     return t(
       language,
-      `等待 ${count} 条子线程返回…`,
+      `等待 ${count} 条线程返回…`,
       `Waiting for ${count} child thread(s)…`,
     );
   }

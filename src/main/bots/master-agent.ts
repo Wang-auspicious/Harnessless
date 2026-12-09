@@ -380,7 +380,7 @@ export class MasterAgentEngine {
   private readonly taskGit: TaskGitCandidate;
   private readonly invokeTaskCli: typeof invokeLocalCli;
   private readonly worktreesRoot: string;
-  private readonly dataDir: string;
+  readonly dataDir: string;
   readonly publish: (event: V4SseEvent) => void;
   private readonly collabBridge?: NativeRuntimeBridge;
   readonly gateway: ModelGatewayEngine;
@@ -555,8 +555,13 @@ export class MasterAgentEngine {
             [
               'workspace_list_projects',
               'workspace_probe_repo',
+              'bot_list',
+              'bot_wake',
+              'bot_message',
+              'group_convene',
+              'group_message',
               'thread_spawn',
-              'thread_send',
+              'thread_steer',
               'thread_list_status',
               'thread_read_report',
               'thread_inspect_trace',
@@ -728,7 +733,8 @@ export class MasterAgentEngine {
           sourcePostId: messageId,
           language: 'zh-CN',
           callId: `bot-home-${Date.now()}`,
-          readOnly: botId !== 'chief-supervisor',
+          botId,
+          readOnly: false,
           authorizedRepoIds: this.store.v4
             .listWorkspaceSessions()
             .map(s => s.repoId)

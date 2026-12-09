@@ -1,10 +1,16 @@
 import {randomUUID} from 'node:crypto';
+import {join} from 'node:path';
 import {ForgeError} from '../../shared/errors.ts';
+import {inferCliIdFromModelLabel} from '../../shared/cli-history-capabilities.ts';
 import {threadMessage} from '../../shared/thread-conversation.ts';
 import type {
   PostAttachment,
   UnifiedThreadEventItem,
 } from '../../shared/v4-types.ts';
+import {
+  executeNativeFork,
+  executeNativeRewind,
+} from '../session/native-history-ops.ts';
 import {forkConversation} from './channel-history.ts';
 import {
   planAttachment,
@@ -13,7 +19,7 @@ import {
 import type {MasterAgentEngine} from './master-agent.ts';
 import {getUnifiedThreadEvents} from './thread-projection.ts';
 
-export function changeThreadMessageHistory(
+export async function changeThreadMessageHistory(
   master: MasterAgentEngine,
   input: {
     threadId: string;
@@ -27,6 +33,73 @@ export function changeThreadMessageHistory(
   const store = master.getStore(),
     db = store.db;
   const {sessionId, threadId, anchor, action} = input;
+
+  // Locate thread native session metadata before transaction so async CLI RPC/file slicing runs cleanly.
+  const preStream = getUnifiedThreadEvents(store, master, threadId);
+  const preEvents = preStream?.events ?? [];
+  const preIndex = preEvents.findIndex(e => String(e.id) === anchor);
+  const preMessage = preIndex >= 0 ? threadMessage(preEvents[preIndex]!) : null;
+  const nativeRow =
+    preStream?.thread.source === 'chief'
+      ? (db
+          .prepare(
+            'SELECT transcript_path, archived_transcript_path, provider_session_id, model_label FROM chief_threads WHERE id=?',
+          )
+          .get(threadId) as
+          | {
+              transcript_path?: string | null;
+              archived_transcript_path?: string | null;
+              provider_session_id?: string | null;
+              model_label?: string | null;
+            }
+          | undefined)
+      : undefined;
+  const nativeCliId = inferCliIdFromModelLabel(
+    nativeRow?.model_label ?? preStream?.thread.modelLabel,
+  );
+  const nativeSessionFile =
+    nativeRow?.transcript_path || nativeRow?.archived_transcript_path || null;
+  const userTurnIndex =
+    preIndex >= 0
+      ? preEvents
+          .slice(0, preIndex)
+          .filter(e => threadMessage(e)?.authorKind === 'human').length
+      : undefined;
+
+  let nativeRewindResult: Awaited<
+    ReturnType<typeof executeNativeRewind>
+  > | null = null;
+  let nativeForkResult: Awaited<ReturnType<typeof executeNativeFork>> | null =
+    null;
+  const nativeDir = join(master.dataDir, 'native-sessions');
+  if (
+    action === 'rewind' &&
+    preMessage?.authorKind === 'human' &&
+    nativeCliId
+  ) {
+    nativeRewindResult = await executeNativeRewind({
+      pool: master.sessionRunner.persistentPool,
+      sessionPrefix: threadId,
+      cliId: nativeCliId,
+      sessionFile: nativeSessionFile,
+      providerSessionId: nativeRow?.provider_session_id,
+      targetText: preMessage.content,
+      userTurnIndex,
+      outputDir: nativeDir,
+    });
+  } else if (action === 'fork' && preMessage && nativeCliId) {
+    nativeForkResult = await executeNativeFork({
+      pool: master.sessionRunner.persistentPool,
+      sessionPrefix: threadId,
+      cliId: nativeCliId,
+      sessionFile: nativeSessionFile,
+      providerSessionId: nativeRow?.provider_session_id,
+      targetText: preMessage.content,
+      userTurnIndex,
+      outputDir: nativeDir,
+    });
+  }
+
   return store.atomic(() => {
     const stream = getUnifiedThreadEvents(store, master, threadId);
     if (stream && stream.thread.sessionId !== sessionId)
@@ -85,7 +158,7 @@ export function changeThreadMessageHistory(
           };
         }
       }
-      return forkConversation(
+      const forked = forkConversation(
         store,
         {sessionId, channelId, postId: sourceKey, requestId: input.requestId},
         (dest, ch) => {
@@ -192,6 +265,22 @@ export function changeThreadMessageHistory(
         },
         stream?.thread.title ?? root?.content.slice(0, 64),
       );
+      if (nativeForkResult?.ok && nativeCliId) {
+        db.prepare(
+          `INSERT OR REPLACE INTO session_native_bindings
+            (session_id, channel_id, cli_id, model, session_file, provider_session_id, workspace_key, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, NULL, ?)`,
+        ).run(
+          forked.sessionId,
+          forked.channelId,
+          nativeCliId,
+          nativeRow?.model_label ?? '',
+          nativeForkResult.newSessionFile ?? null,
+          nativeForkResult.newProviderSessionId ?? null,
+          new Date().toISOString(),
+        );
+      }
+      return forked;
     }
     if (message.authorKind !== 'human')
       throw new ForgeError(
@@ -220,11 +309,53 @@ export function changeThreadMessageHistory(
         409,
       );
     }
-    const hide = db.prepare(
-      'INSERT OR IGNORE INTO v4_thread_hidden_events(thread_id,event_id) VALUES(?,?)',
-    );
-    for (const ev of events.slice(index)) hide.run(threadId, String(ev.id));
+    if (nativeRewindResult?.ok && stream?.thread.source === 'chief') {
+      if (nativeRewindResult.resetSession) {
+        db.prepare(
+          'UPDATE chief_threads SET transcript_path=NULL, archived_transcript_path=NULL, provider_session_id=NULL WHERE id=?',
+        ).run(threadId);
+      } else {
+        db.prepare(
+          'UPDATE chief_threads SET transcript_path=COALESCE(?, transcript_path), archived_transcript_path=NULL, provider_session_id=COALESCE(?, provider_session_id) WHERE id=?',
+        ).run(
+          nativeRewindResult.newSessionFile ?? null,
+          nativeRewindResult.newProviderSessionId ?? null,
+          threadId,
+        );
+      }
+      // Remove rewound event rows instead of keeping UI-only hide masks.
+      const anchorEvent = events[index];
+      const numericId = Number(anchorEvent?.id);
+      if (Number.isFinite(numericId) && numericId > 0) {
+        db.prepare(
+          'DELETE FROM chief_thread_events WHERE thread_id=? AND id >= ?',
+        ).run(threadId, numericId);
+      } else if (anchorEvent?.createdAt) {
+        db.prepare(
+          'DELETE FROM chief_thread_events WHERE thread_id=? AND created_at >= ?',
+        ).run(threadId, anchorEvent.createdAt);
+      }
+      db.prepare('DELETE FROM v4_thread_hidden_events WHERE thread_id=?').run(
+        threadId,
+      );
+    } else {
+      const anchorEvent = events[index];
+      const numericId = Number(anchorEvent?.id);
+      if (Number.isFinite(numericId) && numericId > 0) {
+        db.prepare(
+          'DELETE FROM chief_thread_events WHERE thread_id=? AND id >= ?',
+        ).run(threadId, numericId);
+      } else if (anchorEvent?.createdAt) {
+        db.prepare(
+          'DELETE FROM chief_thread_events WHERE thread_id=? AND created_at >= ?',
+        ).run(threadId, anchorEvent.createdAt);
+      }
+    }
     store.v4.updateSession(sessionId, {});
-    return {sessionId, channelId, draft: message.content};
+    return {
+      sessionId,
+      channelId,
+      draft: nativeRewindResult?.removedText || message.content,
+    };
   });
 }

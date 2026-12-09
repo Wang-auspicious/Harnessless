@@ -401,7 +401,7 @@ export function SessionTurnView({
                   block.workers > 0
                     ? t(
                         language,
-                        `${block.workers} 条并行子线程`,
+                        `${block.workers} 条并行线程`,
                         `${block.workers} parallel thread(s)`,
                       )
                     : '',

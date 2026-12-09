@@ -50,6 +50,58 @@ const option = dslObject({id: dslIdentifier, label: title, tradeoff: goal});
 
 export const chiefToolSchemas = {
   workspace_list_projects: dslObject({}),
+  bot_list: dslObject({}),
+  bot_wake: dslObject(
+    {
+      botId: dslIdentifier,
+      cliId: dslOptional(dslString(32, 1)),
+      model: dslOptional(dslString(160, 1)),
+      thinkingLevel: dslOptional(dslChoice('low', 'medium', 'high', 'xhigh')),
+      repoId: dslOptional(dslIdentifier),
+      projectPath: dslOptional(dslString(512, 1)),
+    },
+    ['cliId', 'model', 'thinkingLevel', 'repoId', 'projectPath'],
+  ),
+  bot_message: dslObject(
+    {
+      botId: dslIdentifier,
+      message: goal,
+      repoId: dslOptional(dslIdentifier),
+      projectPath: dslOptional(dslString(512, 1)),
+      cliId: dslOptional(dslString(32, 1)),
+      model: dslOptional(dslString(160, 1)),
+      thinkingLevel: dslOptional(dslChoice('low', 'medium', 'high', 'xhigh')),
+      waitForReply: dslOptional(dslBoolean),
+    },
+    [
+      'repoId',
+      'projectPath',
+      'cliId',
+      'model',
+      'thinkingLevel',
+      'waitForReply',
+    ],
+  ),
+  group_convene: dslObject(
+    {
+      name: title,
+      memberBotIds: dslArray(dslIdentifier, 2, 8),
+      repoId: dslOptional(dslIdentifier),
+      projectPath: dslOptional(dslString(512, 1)),
+      replyMode: dslOptional(dslChoice('all', 'mentions_only')),
+      initialMessage: dslOptional(goal),
+      waitForReplies: dslOptional(dslBoolean),
+    },
+    ['repoId', 'projectPath', 'replyMode', 'initialMessage', 'waitForReplies'],
+  ),
+  group_message: dslObject(
+    {
+      groupId: dslIdentifier,
+      message: goal,
+      waitForReplies: dslOptional(dslBoolean),
+    },
+    ['waitForReplies'],
+  ),
   workspace_probe_repo: dslObject(
     {
       repoId: dslIdentifier,

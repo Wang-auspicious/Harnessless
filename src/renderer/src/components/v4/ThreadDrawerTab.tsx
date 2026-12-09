@@ -30,6 +30,7 @@ import {
   ConversationTail,
   ConversationTranscript,
 } from './ConversationTurn.tsx';
+import {inferCliHistoryCapabilitiesFromLabel} from '../../../../shared/cli-history-capabilities.ts';
 import {MessageActions, type ActionMessage} from './MessageActions.tsx';
 import {ThreadComposer} from './ThreadComposer.tsx';
 import {NativeClaudeTerminal} from './NativeClaudeTerminal.tsx';
@@ -678,6 +679,75 @@ function ThreadConversation({
               testId="v4-thread-replay-list"
               onRetryTurn={
                 onSteerLiveThread ? () => void sendSteer('retry') : undefined
+              }
+              renderMessageActions={
+                onThreadHistory
+                  ? post => {
+                      const lastMsgId = [...threadBlocks]
+                        .reverse()
+                        .find(
+                          b =>
+                            b.kind === 'user_message' ||
+                            (b.kind === 'assistant_text' && !b.intermediate),
+                        );
+                      const tailId =
+                        lastMsgId?.kind === 'user_message'
+                          ? lastMsgId.postId
+                          : lastMsgId?.kind === 'assistant_text'
+                            ? lastMsgId.postId
+                            : post.id;
+                      const caps = inferCliHistoryCapabilitiesFromLabel(
+                        th.modelLabel,
+                      );
+                      return (
+                        <MessageActions
+                          post={{
+                            id: post.id,
+                            sessionId: th.sessionId,
+                            authorKind:
+                              post.authorKind === 'human' ? 'human' : 'agent',
+                            createdAt: post.createdAt,
+                            content: post.content,
+                          }}
+                          lastPostId={tailId}
+                          busy={busy || steering || isRunning}
+                          language={language}
+                          capabilities={caps}
+                          timeLabel={new Date(
+                            post.createdAt,
+                          ).toLocaleTimeString(language, {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                          focusComposer={focusComposer}
+                          onHistory={async (
+                            action,
+                            target,
+                            expectedTail,
+                            editText,
+                          ) => {
+                            if (
+                              !(await onThreadHistory(
+                                th.sessionId,
+                                th.threadId,
+                                target.id,
+                                action === 'edit' ? 'rewind' : action,
+                                expectedTail,
+                              ))
+                            )
+                              return false;
+                            if (action === 'fork') return true;
+                            const nextText = editText ?? target.content;
+                            setText(nextText);
+                            if (action === 'edit' && onSteerLiveThread) {
+                              await sendSteer('continue', nextText);
+                            }
+                            return true;
+                          }}
+                        />
+                      );
+                    }
+                  : undefined
               }
               renderDecisionPrompt={prompt => (
                 <ThreadDecisionCard
