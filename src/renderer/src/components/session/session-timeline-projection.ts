@@ -1417,12 +1417,162 @@ export function projectSessionTimeline(input: {
             after.push({...block, seq: 1000000 + idx});
           }
         });
-        return [...before, ...blocks, ...after];
+        return finalizeTimelineBlocks(
+          [...before, ...blocks, ...after],
+          activeTurn,
+        );
       }
     }
   }
 
-  return clusterParallelGroupRoomBlocks(blocks);
+  return finalizeTimelineBlocks(blocks, activeTurn);
+}
+
+function normalizeTurnIntermediateAndThinking(
+  blocks: readonly SessionTimelineBlock[],
+  activeTurn: SessionTurnSnapshot | null,
+): SessionTimelineBlock[] {
+  const out = [...blocks];
+  const isTurnRunning = isActiveTurnState(activeTurn?.state);
+
+  const turnKeyOf = (
+    b: Extract<
+      SessionTimelineBlock,
+      {
+        kind: 'assistant_text' | 'tool_batch' | 'thinking' | 'dispatch_notice';
+      }
+    >,
+  ): string => {
+    const bot =
+      'botId' in b && typeof b.botId === 'string' && b.botId ? b.botId : '';
+    const attempt = 'attemptId' in b ? b.attemptId : 0;
+    return `${b.turnId}:${attempt}:${bot}`;
+  };
+
+  const lastAssistantIdxByTurn = new Map<string, number>();
+  const lastActivityIdxByTurn = new Map<string, number>();
+  for (let i = 0; i < out.length; i += 1) {
+    const b = out[i]!;
+    if (b.kind === 'assistant_text') {
+      const tk = turnKeyOf(b);
+      lastAssistantIdxByTurn.set(tk, i);
+      lastActivityIdxByTurn.set(tk, i);
+    } else if (
+      b.kind === 'tool_batch' ||
+      b.kind === 'thinking' ||
+      b.kind === 'dispatch_notice'
+    ) {
+      const tk = turnKeyOf(b);
+      lastActivityIdxByTurn.set(tk, i);
+    }
+  }
+
+  for (let i = 0; i < out.length; i += 1) {
+    const b = out[i]!;
+    if (b.kind === 'assistant_text') {
+      const tk = turnKeyOf(b);
+      const lastAsst = lastAssistantIdxByTurn.get(tk) ?? i;
+      const lastAct = lastActivityIdxByTurn.get(tk) ?? i;
+      if (i < lastAsst || i < lastAct) {
+        if (!b.intermediate || b.post) {
+          out[i] = {...b, intermediate: true, post: undefined};
+        }
+      }
+    } else if (b.kind === 'thinking') {
+      const tk = turnKeyOf(b);
+      const lastAct = lastActivityIdxByTurn.get(tk) ?? i;
+      const isTrailingActive =
+        isTurnRunning &&
+        activeTurn !== null &&
+        b.turnId === activeTurn.turnId &&
+        b.attemptId === activeTurn.attemptId &&
+        i === lastAct;
+      if (b.isStreaming && !isTrailingActive) {
+        out[i] = {...b, isStreaming: false};
+      }
+    }
+  }
+
+  return out;
+}
+
+function isStandaloneRichToolBatch(
+  batch: Extract<SessionTimelineBlock, {kind: 'tool_batch'}>,
+): boolean {
+  if (batch.items.length !== 1) return false;
+  const only = batch.items[0]!;
+  return isThreadLaunchToolName(only.name) || isMessageTraceToolName(only.name);
+}
+
+function fuseThinkingIntoAdjacentToolBatches(
+  blocks: readonly SessionTimelineBlock[],
+): SessionTimelineBlock[] {
+  const out: SessionTimelineBlock[] = [];
+  for (let i = 0; i < blocks.length; i += 1) {
+    const cur = blocks[i]!;
+    if (cur.kind === 'thinking') {
+      const next = blocks[i + 1];
+      if (
+        next &&
+        next.kind === 'tool_batch' &&
+        next.turnId === cur.turnId &&
+        next.attemptId === cur.attemptId &&
+        (next.botId ?? '') === (cur.botId ?? '') &&
+        !isStandaloneRichToolBatch(next) &&
+        next.items.length > 0
+      ) {
+        const prevOut = out.at(-1);
+        const firstNextItem = next.items[0]!;
+        const annotatedFirst: TimelineToolItem = {
+          ...firstNextItem,
+          precedingThinking: [
+            cur.text,
+            ...(firstNextItem.precedingThinking ?? []),
+          ],
+        };
+        const annotatedItems: TimelineToolItem[] = [
+          annotatedFirst,
+          ...next.items.slice(1),
+        ];
+        if (
+          prevOut &&
+          prevOut.kind === 'tool_batch' &&
+          prevOut.turnId === cur.turnId &&
+          prevOut.attemptId === cur.attemptId &&
+          (prevOut.botId ?? '') === (cur.botId ?? '') &&
+          !isStandaloneRichToolBatch(prevOut)
+        ) {
+          out[out.length - 1] = {
+            ...prevOut,
+            items: [...prevOut.items, ...annotatedItems],
+          };
+        } else {
+          out.push({
+            ...next,
+            seq: Math.min(cur.seq, next.seq),
+            hideAuthorHeader: cur.hideAuthorHeader ?? next.hideAuthorHeader,
+            items: annotatedItems,
+          });
+        }
+        i += 1;
+        continue;
+      }
+    }
+    out.push(cur);
+  }
+  return out;
+}
+
+function finalizeTimelineBlocks(
+  blocks: readonly SessionTimelineBlock[],
+  activeTurn: SessionTurnSnapshot | null,
+): SessionTimelineBlock[] {
+  const clustered = clusterParallelGroupRoomBlocks(blocks);
+  const normalized = normalizeTurnIntermediateAndThinking(
+    clustered,
+    activeTurn,
+  );
+  return fuseThinkingIntoAdjacentToolBatches(normalized);
 }
 
 function clusterParallelGroupRoomBlocks(
@@ -2107,5 +2257,8 @@ export function projectThreadEventsToTimeline(input: {
   }
 
   const pendingNativePrompt = pendingNativePromptsById.values().next().value;
-  return {blocks, pendingNativePrompt};
+  return {
+    blocks: fuseThinkingIntoAdjacentToolBatches(blocks),
+    pendingNativePrompt,
+  };
 }

@@ -672,3 +672,24 @@ test('middle-ellipsis preserves opening/closing chars and (fork) suffix; legacy 
   });
   assert.equal(filteredBlocks.length, 0);
 });
+
+test('markdown renders task checklists cleanly and unwraps angle-bracket and directory links', async () => {
+  const {renderMarkdownToHtml} =
+    await import('../../src/renderer/src/lib/mp-markdown/chatMarkdown.ts');
+  const md = [
+    '已在工作区写好 [checklist.md](<D:/Desktop/复杂测试案例/checklist.md>)，配套见 [配套素材](数字黄宾虹/materials/)。',
+    '',
+    '- [ ] **1. 提取文本。** 保留原件。',
+    '- [x] **2. 已核对。**',
+  ].join('\n');
+  const html = renderMarkdownToHtml(md);
+  assert.ok(
+    html.includes('data-mp-file-ref="D:/Desktop/复杂测试案例/checklist.md"'),
+  );
+  assert.ok(!html.includes('&lt;D:/Desktop'));
+  assert.ok(html.includes('data-mp-file-ref="数字黄宾虹/materials/"'));
+  assert.ok(!html.includes('(数字黄宾虹/materials/)'));
+  assert.ok(html.includes('class="contains-task-list"'));
+  assert.ok(html.includes('class="mp-md-task-item"'));
+  assert.ok(html.includes('class="mp-md-task-checkbox"'));
+});

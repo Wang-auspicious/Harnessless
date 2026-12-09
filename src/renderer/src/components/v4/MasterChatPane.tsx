@@ -119,6 +119,7 @@ import {
 import {ProjectAcceptanceCards} from './QualityAcceptanceCard.tsx';
 import {InteractiveBreadcrumbBar} from './InteractiveBreadcrumbBar.tsx';
 import type {BreadcrumbSegment} from './conversation-breadcrumb-model.ts';
+import type {MailTraceTarget} from './ClaudeStreamCards.tsx';
 import {
   BotProjectReferences,
   type OpenProjectReference,
@@ -257,6 +258,8 @@ export interface MasterChatPaneProps {
   readonly onOpenLiveThread?: (thread: UnifiedThreadProjection) => void;
   readonly onOpenTerminal?: () => void;
   readonly breadcrumbSegments?: readonly BreadcrumbSegment[];
+  readonly onOpenMailTarget?: (target: MailTraceTarget) => void;
+  readonly groupNameLookup?: Readonly<Record<string, string>>;
 }
 
 function repoShortName(pathStr?: string): string {
@@ -383,6 +386,8 @@ function MasterChatContent({
   liveThreads = [],
   onOpenLiveThread,
   breadcrumbSegments,
+  onOpenMailTarget,
+  groupNameLookup,
 }: MasterChatPaneProps): ReactElement {
   const composerDraft = useSyncExternalStore(
     draftBuffer.subscribe,
@@ -3033,6 +3038,8 @@ function MasterChatContent({
                     liveThreads={liveThreads}
                     onOpenLiveThread={onOpenLiveThread}
                     onOpenTab={onOpenTab}
+                    onOpenMailTarget={onOpenMailTarget}
+                    groupNameLookup={groupNameLookup}
                     onOpenPlanDrawer={onOpenPlanDrawer}
                     onRetryTurn={input => handleRetryTimelineTurn(input)}
                     onResolveDecision={async input => {

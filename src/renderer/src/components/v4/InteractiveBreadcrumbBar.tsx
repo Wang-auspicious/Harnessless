@@ -177,6 +177,7 @@ export function InteractiveBreadcrumbBar({
   onToggleDocs,
 }: InteractiveBreadcrumbBarProps): ReactElement {
   const [openSegmentId, setOpenSegmentId] = useState<string | null>(null);
+  const [closingSegmentId, setClosingSegmentId] = useState<string | null>(null);
   const [menuPos, setMenuPos] = useState<{top: number; left: number} | null>(
     null,
   );
@@ -184,7 +185,46 @@ export function InteractiveBreadcrumbBar({
   const barRef = useRef<HTMLDivElement | null>(null);
   const clusterRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const activeAnchorRef = useRef<HTMLElement | null>(null);
+  const hoverTimerRef = useRef<number | null>(null);
+  const hoverPointRef = useRef<{x: number; y: number} | null>(null);
+  const closeAnimTimerRef = useRef<number | null>(null);
   const [clusterWidth, setClusterWidth] = useState<number>(720);
+
+  const clearHoverTimer = (): void => {
+    if (hoverTimerRef.current !== null) {
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+    hoverPointRef.current = null;
+  };
+
+  const closeMenuAnimated = (): void => {
+    clearHoverTimer();
+    if (!openSegmentId) return;
+    const closingId = openSegmentId;
+    setClosingSegmentId(closingId);
+    setOpenSegmentId(null);
+    activeAnchorRef.current = null;
+    if (closeAnimTimerRef.current !== null) {
+      window.clearTimeout(closeAnimTimerRef.current);
+    }
+    closeAnimTimerRef.current = window.setTimeout(() => {
+      setClosingSegmentId(prev => (prev === closingId ? null : prev));
+      closeAnimTimerRef.current = null;
+    }, 175);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (hoverTimerRef.current !== null) {
+        window.clearTimeout(hoverTimerRef.current);
+      }
+      if (closeAnimTimerRef.current !== null) {
+        window.clearTimeout(closeAnimTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const el = clusterRef.current;
@@ -209,7 +249,10 @@ export function InteractiveBreadcrumbBar({
     ? computeBreadcrumbUnitBudgets(segments, clusterWidth)
     : [];
 
-  const openSegment = segments?.find(seg => seg.id === openSegmentId) ?? null;
+  const renderedSegmentId = openSegmentId ?? closingSegmentId;
+  const openSegment =
+    segments?.find(seg => seg.id === renderedSegmentId) ?? null;
+  const isMenuClosing = !openSegmentId && Boolean(closingSegmentId);
 
   useEffect(() => {
     if (!openSegmentId) return;
@@ -217,12 +260,12 @@ export function InteractiveBreadcrumbBar({
       const target = e.target as Node;
       if (menuRef.current?.contains(target)) return;
       if (barRef.current?.contains(target)) return;
-      setOpenSegmentId(null);
+      closeMenuAnimated();
     };
     const onKey = (e: globalThis.KeyboardEvent): void => {
-      if (e.key === 'Escape') setOpenSegmentId(null);
+      if (e.key === 'Escape') closeMenuAnimated();
     };
-    const onResize = (): void => setOpenSegmentId(null);
+    const onResize = (): void => closeMenuAnimated();
     window.addEventListener('mousedown', onDown);
     window.addEventListener('keydown', onKey);
     window.addEventListener('resize', onResize);
@@ -233,26 +276,42 @@ export function InteractiveBreadcrumbBar({
     };
   }, [openSegmentId]);
 
+  useEffect(() => {
+    if (!openSegmentId || !menuRef.current || !menuPos) return;
+    const width = menuRef.current.offsetWidth;
+    if (width <= 0) return;
+    const maxLeft = Math.max(8, window.innerWidth - width - 12);
+    if (menuPos.left > maxLeft) {
+      setMenuPos(prev => (prev ? {...prev, left: maxLeft} : prev));
+    }
+  }, [openSegmentId, menuPos]);
+
   const openSegmentMenu = (
     seg: BreadcrumbSegment,
     anchor: HTMLElement,
+    opts?: {readonly fromHover?: boolean},
   ): void => {
+    clearHoverTimer();
     if (!seg.items || seg.items.length === 0) {
-      setOpenSegmentId(null);
-      seg.onClick?.();
+      closeMenuAnimated();
+      if (!opts?.fromHover) seg.onClick?.();
       return;
     }
     if (openSegmentId === seg.id) {
-      setOpenSegmentId(null);
+      if (!opts?.fromHover) {
+        closeMenuAnimated();
+      }
       return;
     }
+    if (closeAnimTimerRef.current !== null) {
+      window.clearTimeout(closeAnimTimerRef.current);
+      closeAnimTimerRef.current = null;
+    }
+    setClosingSegmentId(null);
+    activeAnchorRef.current = anchor;
     const rect = anchor.getBoundingClientRect();
-    const menuWidth = 288;
-    const left = Math.max(
-      8,
-      Math.min(rect.left, window.innerWidth - menuWidth - 12),
-    );
-    const top = Math.min(rect.bottom + 5, window.innerHeight - 120);
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - 180));
+    const top = Math.min(rect.bottom + 4, window.innerHeight - 120);
     setMenuPos({top, left});
     const activeIdx = Math.max(
       0,
@@ -260,6 +319,44 @@ export function InteractiveBreadcrumbBar({
     );
     setFocusedItemIdx(activeIdx);
     setOpenSegmentId(seg.id);
+  };
+
+  const scheduleHoverOpen = (
+    seg: BreadcrumbSegment,
+    anchor: HTMLElement,
+    clientX: number,
+    clientY: number,
+  ): void => {
+    if (!seg.items || seg.items.length === 0) return;
+    if (openSegmentId === seg.id) return;
+    const prevPt = hoverPointRef.current;
+    if (
+      prevPt &&
+      hoverTimerRef.current !== null &&
+      Math.hypot(clientX - prevPt.x, clientY - prevPt.y) <= 4
+    ) {
+      return;
+    }
+    clearHoverTimer();
+    hoverPointRef.current = {x: clientX, y: clientY};
+    hoverTimerRef.current = window.setTimeout(() => {
+      hoverTimerRef.current = null;
+      openSegmentMenu(seg, anchor, {fromHover: true});
+    }, 2000);
+  };
+
+  const handleZoneMouseLeave = (nextTarget: EventTarget | null): void => {
+    clearHoverTimer();
+    if (!openSegmentId) return;
+    const node = nextTarget instanceof Node ? nextTarget : null;
+    if (
+      node &&
+      (menuRef.current?.contains(node) ||
+        activeAnchorRef.current?.contains(node))
+    ) {
+      return;
+    }
+    closeMenuAnimated();
   };
 
   const handleSegmentKeyDown = (
@@ -299,12 +396,12 @@ export function InteractiveBreadcrumbBar({
       event.preventDefault();
       const chosen = items[focusedItemIdx];
       if (chosen) {
-        setOpenSegmentId(null);
+        closeMenuAnimated();
         chosen.onSelect();
       }
     } else if (event.key === 'Escape') {
       event.preventDefault();
-      setOpenSegmentId(null);
+      closeMenuAnimated();
     }
   };
 
@@ -404,6 +501,29 @@ export function InteractiveBreadcrumbBar({
                     aria-haspopup={hasMenu ? 'menu' : undefined}
                     aria-expanded={hasMenu ? isOpen : undefined}
                     onKeyDown={e => handleSegmentKeyDown(e, seg)}
+                    onMouseEnter={e =>
+                      scheduleHoverOpen(
+                        seg,
+                        e.currentTarget,
+                        e.clientX,
+                        e.clientY,
+                      )
+                    }
+                    onMouseMove={e =>
+                      scheduleHoverOpen(
+                        seg,
+                        e.currentTarget,
+                        e.clientX,
+                        e.clientY,
+                      )
+                    }
+                    onMouseLeave={e => {
+                      if (openSegmentId === seg.id) {
+                        handleZoneMouseLeave(e.relatedTarget);
+                      } else {
+                        clearHoverTimer();
+                      }
+                    }}
                     onClick={e => openSegmentMenu(seg, e.currentTarget)}
                   >
                     {seg.botAvatar ? (
@@ -564,12 +684,13 @@ export function InteractiveBreadcrumbBar({
         ? createPortal(
             <div
               ref={menuRef}
-              className="cds-crumb-dropdown"
+              className={`cds-crumb-dropdown${isMenuClosing ? ' is-closing' : ''}`}
               role="menu"
               tabIndex={-1}
               data-testid={`breadcrumb-dropdown-${openSegment.kind}`}
               style={{top: menuPos.top, left: menuPos.left}}
               onKeyDown={handleMenuKeyDown}
+              onMouseLeave={e => handleZoneMouseLeave(e.relatedTarget)}
             >
               {openSegment.items.map((entry, idx) => (
                 <button
@@ -581,7 +702,7 @@ export function InteractiveBreadcrumbBar({
                   data-testid={`breadcrumb-item-${entry.id}`}
                   onMouseEnter={() => setFocusedItemIdx(idx)}
                   onClick={() => {
-                    setOpenSegmentId(null);
+                    closeMenuAnimated();
                     entry.onSelect();
                   }}
                 >
@@ -598,18 +719,22 @@ export function InteractiveBreadcrumbBar({
                       </span>
                     ) : null}
                   </span>
-                  {entry.badge ? (
-                    <span className="cds-crumb-dropdown-badge">
-                      {entry.badge}
+                  {entry.badge || entry.lamp ? (
+                    <span className="cds-crumb-dropdown-tail">
+                      {entry.badge ? (
+                        <span className="cds-crumb-dropdown-badge">
+                          {entry.badge}
+                        </span>
+                      ) : null}
+                      {entry.lamp ? (
+                        <span
+                          className="cds-nav-lamp"
+                          data-tone={entry.lamp}
+                          title={lampTitle(entry.lamp, language)}
+                          aria-hidden="true"
+                        />
+                      ) : null}
                     </span>
-                  ) : null}
-                  {entry.lamp ? (
-                    <span
-                      className="cds-nav-lamp"
-                      data-tone={entry.lamp}
-                      title={lampTitle(entry.lamp, language)}
-                      aria-hidden="true"
-                    />
                   ) : null}
                 </button>
               ))}

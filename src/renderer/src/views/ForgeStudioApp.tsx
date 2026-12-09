@@ -2732,25 +2732,44 @@ export function ForgeStudioApp(): ReactElement {
 
   const inspectorVisible =
     (activeNav === 'chat' || activeNav === 'bot-group') && inspectorOpen;
-  const overviewScopedThreads = useMemo(() => {
-    const sid =
-      detail?.session.id && detail.session.id !== BOT_INBOX_SESSION_ID
-        ? detail.session.id
-        : null;
-    const repoId = detail?.session.repoId || null;
-    if (!sid && !repoId) return liveThreads;
-    return liveThreads.filter(
-      th =>
-        th.sessionId === sid ||
-        th.sourceSessionId === sid ||
-        (repoId ? th.repoId === repoId : false),
-    );
-  }, [detail?.session.id, detail?.session.repoId, liveThreads]);
   const liveBotActivity = useSessionStoreSelector(s => s.liveBotActivity);
   const openBotGroupById = (groupId: string) => {
     setActiveBotGroupId(groupId);
     setInspectorOpen(false);
     handleSelectNav('bot-group');
+  };
+  const groupNameLookup = useMemo<Readonly<Record<string, string>>>(() => {
+    const out: Record<string, string> = {};
+    for (const g of botSidebarSummary?.groups ?? []) {
+      if (g.groupId && g.name) out[g.groupId] = g.name;
+    }
+    return out;
+  }, [botSidebarSummary?.groups]);
+  const handleOpenMailTarget = (target: {
+    readonly botId?: string;
+    readonly groupId?: string;
+    readonly threadId?: string;
+  }) => {
+    if (target.groupId) {
+      openBotGroupById(target.groupId);
+      return;
+    }
+    if (target.botId) {
+      const scopedProject =
+        detail?.session.id && detail.session.id !== BOT_INBOX_SESSION_ID
+          ? detail.session.workspacePath?.trim() || undefined
+          : undefined;
+      openBotHome(target.botId, scopedProject);
+      return;
+    }
+    if (target.threadId) {
+      const matched = liveThreads.find(th => th.threadId === target.threadId);
+      if (matched) {
+        handleOpenLiveThread(matched);
+      } else {
+        openInspectorTab('thread', {threadId: target.threadId});
+      }
+    }
   };
   const sharedBreadcrumbHandlers = {
     sessions,
@@ -2897,19 +2916,7 @@ export function ForgeStudioApp(): ReactElement {
           }
           openInspectorTab(tab, extra);
         }}
-        overviewProps={{
-          detail,
-          sessionPlan,
-          liveThreads: overviewScopedThreads,
-          onOpenTab: (tab, extra) => {
-            if (tab === 'thread' && !extra?.threadId) {
-              sessionStore.focusThread(null);
-            }
-            openInspectorTab(tab, extra);
-          },
-          onSelectLiveThread: handleOpenLiveThread,
-          onOpenSettings: () => openSettings('general'),
-        }}
+        onToggleOverviewPane={() => toggleInspectorTab('overview')}
         activeInspectorTab={activeTab}
       />
 
@@ -3165,6 +3172,8 @@ export function ForgeStudioApp(): ReactElement {
                     onOpenPlanDrawer={() => openInspectorTab('tasks')}
                     liveThreads={liveThreads}
                     onOpenLiveThread={handleOpenLiveThread}
+                    onOpenMailTarget={handleOpenMailTarget}
+                    groupNameLookup={groupNameLookup}
                     breadcrumbSegments={masterBreadcrumbSegments}
                     sessionCount={sessions.length}
                     pendingApprovalsCount={pendingApprovalsCount}
@@ -3319,6 +3328,8 @@ export function ForgeStudioApp(): ReactElement {
                 language={language}
                 liveThreads={liveThreads}
                 onOpenLiveThread={handleOpenLiveThread}
+                onOpenMailTarget={handleOpenMailTarget}
+                groupNameLookup={groupNameLookup}
                 onOpenTab={openInspectorTab}
                 breadcrumbSegments={botGroupBreadcrumbSegments}
                 inspectorOpen={inspectorVisible}

@@ -156,7 +156,6 @@ test('strict monotonic seq order: tools after dispatch_notice never insert above
     blocks.map(b => b.kind),
     [
       'user_message',
-      'thinking',
       'tool_batch',
       'dispatch_notice',
       'child_result',
@@ -164,7 +163,13 @@ test('strict monotonic seq order: tools after dispatch_notice never insert above
       'assistant_text',
     ],
   );
-  // First tool batch (seq 3,4) precedes dispatch_notice (seq 5); second tool batch (seq 7) stays strictly below it.
+  // Thinking (seq 2) fuses cleanly into the adjacent tool batch (seq 3,4) in monotonic seq order.
+  const firstBatch = blocks[1];
+  assert.equal(firstBatch?.kind, 'tool_batch');
+  assert.deepEqual(firstBatch.items[0]?.precedingThinking, [
+    'Analyzing architecture and planning worker split.',
+  ]);
+  // First tool batch (seq 2..4) precedes dispatch_notice (seq 5); second tool batch (seq 7) stays strictly below it.
   const dispatchIdx = blocks.findIndex(b => b.kind === 'dispatch_notice');
   const childIdx = blocks.findIndex(b => b.kind === 'child_result');
   const lastToolIdx = blocks.map(b => b.kind).lastIndexOf('tool_batch');
@@ -174,6 +179,68 @@ test('strict monotonic seq order: tools after dispatch_notice never insert above
   for (let i = 1; i < seqs.length; i++) {
     assert.ok(seqs[i]! > seqs[i - 1]!, `non-monotonic seq at index ${i}`);
   }
+});
+
+test('pre-tool assistant_text in same turn is marked intermediate and standalone trailing thinking stays separate', () => {
+  const entries: SessionJournalEntry[] = [
+    makeEntry({
+      seq: 1,
+      kind: 'user_message',
+      payload: {postId: 'turn-1', content: 'Inspect checklist'},
+    }),
+    makeEntry({
+      seq: 2,
+      kind: 'thinking',
+      payload: {text: 'Read the files first.'},
+    }),
+    makeEntry({
+      seq: 3,
+      kind: 'assistant_text',
+      payload: {postId: 'gop-1', text: '先读 checklist.md 和 README.md。'},
+    }),
+    makeEntry({
+      seq: 4,
+      kind: 'tool_call',
+      payload: {callId: 'r1', tool: 'Read', target: 'checklist.md', ok: true},
+    }),
+    makeEntry({
+      seq: 5,
+      kind: 'thinking',
+      payload: {text: 'Done verifying. Summarize findings.'},
+    }),
+    makeEntry({
+      seq: 6,
+      kind: 'assistant_text',
+      payload: {postId: 'gop-1', text: '独立审查完成，共 4 条发现。'},
+    }),
+  ];
+  const blocks = projectSessionTimeline({
+    entries,
+    activeTurn: null,
+    latestTurn: makeTurn({attemptId: 1, state: 'completed'}),
+    language: 'zh-CN',
+  });
+  // seq 2 thinking has assistant_text (seq 3) before tool (seq 4), so seq 2 stays standalone collapsed thinking;
+  // seq 3 pre-tool text is marked intermediate; seq 5 trailing thinking stays standalone; seq 6 is final answer.
+  assert.deepEqual(
+    blocks.map(b => b.kind),
+    [
+      'user_message',
+      'thinking',
+      'assistant_text',
+      'tool_batch',
+      'thinking',
+      'assistant_text',
+    ],
+  );
+  assert.equal(
+    blocks[2]?.kind === 'assistant_text' && blocks[2].intermediate,
+    true,
+  );
+  assert.equal(
+    blocks[5]?.kind === 'assistant_text' && Boolean(blocks[5].intermediate),
+    false,
+  );
 });
 
 test('superseded attempts and optimistic retry hide old error card and activate stop state', () => {

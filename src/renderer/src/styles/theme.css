@@ -598,7 +598,7 @@ button {
   font-size: 11.5px;
 }
 
-input,
+input:not([type='checkbox']):not([type='radio']),
 select,
 textarea {
   width: 100%;

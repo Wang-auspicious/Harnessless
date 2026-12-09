@@ -56,6 +56,7 @@ import {
 import {MessageActions, type ActionMessage} from '../MessageActions.tsx';
 import {InteractiveBreadcrumbBar} from '../InteractiveBreadcrumbBar.tsx';
 import type {BreadcrumbSegment} from '../conversation-breadcrumb-model.ts';
+import type {MailTraceTarget} from '../ClaudeStreamCards.tsx';
 import {t, type StudioLang} from '../studioLocale.ts';
 import {BotAvatar} from './BotAvatar.tsx';
 import {
@@ -93,6 +94,8 @@ export interface BotGroupRoomViewProps {
   readonly onToggleDocs?: () => void;
   readonly onGroupChanged?: () => void;
   readonly onGroupDeleted?: (groupId: string) => void;
+  readonly onOpenMailTarget?: (target: MailTraceTarget) => void;
+  readonly groupNameLookup?: Readonly<Record<string, string>>;
 }
 
 function formatClock(iso: string, language: StudioLang): string {
@@ -124,6 +127,8 @@ export function BotGroupRoomView({
   onToggleDocs,
   onGroupChanged,
   onGroupDeleted,
+  onOpenMailTarget,
+  groupNameLookup,
 }: BotGroupRoomViewProps): ReactElement {
   const roomSessionId = useMemo(() => botRoomSessionId(groupId), [groupId]);
   const homeBotId = parseBotHomeRoomId(groupId)?.botId ?? null;
@@ -682,6 +687,8 @@ export function BotGroupRoomView({
               liveThreads={liveThreads}
               onOpenLiveThread={onOpenLiveThread}
               onOpenTab={onOpenTab}
+              onOpenMailTarget={onOpenMailTarget}
+              groupNameLookup={groupNameLookup}
               testId="bot-room-session-timeline"
               onRetryTurn={handleRetryTurn}
               onResolveDecision={async input => {

@@ -27,6 +27,33 @@ const localized: Record<string, string> = {
 };
 const ENCODED_PS_RE = /(?:^|\s)-(?:EncodedCommand|enc)\s+[A-Za-z0-9+/=]{24,}/i;
 
+function unwrapShellCommandForDisplay(raw: string): string {
+  let cmd = raw.trim();
+  if (!cmd) return '';
+  const psMatch =
+    /^(?:"[^"]*?(?:powershell|pwsh)(?:\.exe)?"|(?:powershell|pwsh)(?:\.exe)?)\s+(?:(?:-\w+(?:\s+(?!-Command\b|-c\b)\S+)?\s+)*)?(?:-[Cc]ommand|-c)\s+([\s\S]+)$/i.exec(
+      cmd,
+    );
+  if (psMatch?.[1]) {
+    cmd = psMatch[1].trim();
+  } else {
+    const shMatch =
+      /^(?:"[^"]*?(?:cmd\.exe|bash|zsh|sh)"|cmd(?:\.exe)?|\/(?:usr\/)?bin\/(?:bash|zsh|sh)|bash|zsh|sh)\s+(?:\/[cC]|-[a-zA-Z]*c)\s+([\s\S]+)$/.exec(
+        cmd,
+      );
+    if (shMatch?.[1]) {
+      cmd = shMatch[1].trim();
+    }
+  }
+  if (
+    (cmd.startsWith('"') && cmd.endsWith('"')) ||
+    (cmd.startsWith("'") && cmd.endsWith("'"))
+  ) {
+    cmd = cmd.slice(1, -1).trim();
+  }
+  return cmd;
+}
+
 function sanitizeEncodedPowerShell(raw: string): string {
   if (!ENCODED_PS_RE.test(raw)) return raw;
   return 'PowerShell 环境初始化脚本（已自动折叠内部编码参数）';
@@ -36,7 +63,10 @@ export function shellTitle(
   item: Partial<ShellToolTrace> & {name: string; state: string},
   language: StudioLang,
 ) {
-  if (item.command && ENCODED_PS_RE.test(item.command)) {
+  const effectiveCommand = item.command
+    ? unwrapShellCommandForDisplay(item.command) || item.command
+    : item.command;
+  if (effectiveCommand && ENCODED_PS_RE.test(effectiveCommand)) {
     const pending = item.state === 'busy' || item.state === 'pending';
     return {
       verb: pending
@@ -57,7 +87,7 @@ export function shellTitle(
     !item.runInBackground &&
     !item.toolUseResult?.gitOperation
   ) {
-    const command = item.command?.trim() ?? '';
+    const command = effectiveCommand?.trim() ?? '';
     const test = /^pnpm\s+--filter\s+([@\w./-]+)\s+exec\s+vitest\s+run$/.exec(
       command,
     );
@@ -88,6 +118,66 @@ export function shellTitle(
       if (pending || item.state === 'done' || item.state === 'failed')
         return {verb, summary: subject};
     }
+    if (command) {
+      const firstLine =
+        command
+          .split(/\r?\n/)
+          .find(l => l.trim())
+          ?.trim() ?? '';
+      const pending = item.state === 'busy' || item.state === 'pending';
+      const verb =
+        language === 'en'
+          ? pending
+            ? 'Running'
+            : item.state === 'failed'
+              ? 'Failed to run'
+              : 'Ran'
+          : pending
+            ? '正在执行'
+            : item.state === 'failed'
+              ? '执行失败'
+              : '执行了';
+      if (/\bpython3?\b/i.test(command) && command.includes('\n')) {
+        return {
+          verb,
+          summary: language === 'en' ? 'Python script' : 'Python 脚本',
+        };
+      }
+      if (/^Get-Content\b/i.test(firstLine)) {
+        const m = /-(?:LiteralPath|Path)\s+['"]?([^'"\s;]+)/i.exec(firstLine);
+        if (m?.[1]) {
+          const leaf = m[1].replaceAll('\\', '/').split('/').at(-1) || m[1];
+          return {
+            verb:
+              language === 'en'
+                ? pending
+                  ? 'Reading'
+                  : item.state === 'failed'
+                    ? 'Failed to read'
+                    : 'Read'
+                : pending
+                  ? '正在读取'
+                  : item.state === 'failed'
+                    ? '读取失败'
+                    : '读取了',
+            summary: leaf,
+          };
+        }
+      }
+      if (/^Get-Command\b/i.test(firstLine)) {
+        return {
+          verb:
+            language === 'en'
+              ? pending
+                ? 'Checking'
+                : 'Checked'
+              : pending
+                ? '正在检查'
+                : '检查了',
+          summary: language === 'en' ? 'available commands' : '本机命令环境',
+        };
+      }
+    }
   }
   const model = shippedShellLabel(
     {
@@ -109,7 +199,7 @@ export function shellTitle(
     {
       name: shell,
       input: {
-        command: item.command,
+        command: effectiveCommand,
         description: item.description,
         run_in_background: item.runInBackground,
       },

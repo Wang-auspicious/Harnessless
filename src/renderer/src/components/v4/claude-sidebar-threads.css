@@ -24,7 +24,7 @@
   --csb-tree-line: rgba(0, 0, 0, 0.149);
   --csb-menu-bg: var(--cds-surface-popover, #ffffff);
   --csb-menu-border: rgba(0, 0, 0, 0.09);
-  --csb-dot-running: #22965a;
+  --csb-dot-running: #2563eb;
   --csb-dot-attention: #d28e05;
   --csb-dot-error: #c93c2c;
   --csb-dot-idle: #a8a8aa;
@@ -47,7 +47,7 @@ body[data-ds-dark-theme] {
   --csb-tree-line: rgba(255, 255, 255, 0.141);
   --csb-menu-bg: var(--cds-surface-popover, #25272b);
   --csb-menu-border: rgba(255, 255, 255, 0.1);
-  --csb-dot-running: #34d399;
+  --csb-dot-running: #4f8eff;
   --csb-dot-attention: #fbb315;
   --csb-dot-error: #f0705f;
   --csb-dot-idle: #696a6d;

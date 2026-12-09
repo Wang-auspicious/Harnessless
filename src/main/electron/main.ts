@@ -686,6 +686,7 @@ async function bootstrapDesktop(): Promise<void> {
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
+      webviewTag: true,
       spellcheck: false,
     },
   });
@@ -816,6 +817,24 @@ async function bootstrapDesktop(): Promise<void> {
     }
     return {action: 'deny'};
   });
+
+  // Harden embedded <webview> tags used by the right-hand Workspace Browser pane.
+  mainWindow.webContents.on(
+    'will-attach-webview',
+    (ev, webPreferences, params) => {
+      delete webPreferences.preload;
+      webPreferences.nodeIntegration = false;
+      webPreferences.contextIsolation = true;
+      webPreferences.sandbox = true;
+      if (
+        params.src &&
+        params.src !== 'about:blank' &&
+        !/^https?:\/\//i.test(params.src)
+      ) {
+        ev.preventDefault();
+      }
+    },
+  );
 
   mainWindow.webContents.on('will-navigate', (ev, targetUrl) => {
     if (allowedDevOrigin) {
@@ -986,6 +1005,16 @@ if (!isSmoke && !app.requestSingleInstanceLock()) {
     powerMonitor.on('suspend', onPowerBoundary);
     powerMonitor.on('resume', onPowerBoundary);
   }
+
+  app.on('web-contents-created', (_event, contents) => {
+    if (contents.getType() !== 'webview') return;
+    contents.setWindowOpenHandler(({url}) => {
+      if (isAllowedExternalUrl(url)) {
+        void shell.openExternal(url);
+      }
+      return {action: 'deny'};
+    });
+  });
 
   void app.whenReady().then(() => {
     void bootstrapDesktop().catch(async err => {

@@ -2289,8 +2289,13 @@ svg[data-cds="Spark"] {
 .sd-inspector-context-bar {
   display: flex;
   align-items: center;
+  flex: 1 1 auto;
   gap: 10px;
   min-width: 0;
+}
+
+.sd-inspector-context-bar .mp-pane-back-btn svg {
+  flex: none;
 }
 
 .sd-profile-hero {

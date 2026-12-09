@@ -360,7 +360,78 @@
   flex: 1;
   min-width: 0;
   overflow: auto;
-  padding: 16px 20px;
+  padding: 20px 26px 32px;
+}
+.wf-markdown .mp-chat-markdown {
+  max-width: 74ch;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--cds-text-primary, var(--ws-ink, inherit));
+}
+.wf-markdown .mp-chat-markdown h1 {
+  font-size: 20px;
+  font-weight: 650;
+  line-height: 1.32;
+  letter-spacing: -0.015em;
+  margin: 0 0 4px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--wf-rule);
+}
+.wf-markdown .mp-chat-markdown h2 {
+  font-size: 16px;
+  font-weight: 620;
+  line-height: 1.38;
+  margin: 14px 0 2px;
+}
+.wf-markdown .mp-chat-markdown h3 {
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.42;
+  margin: 10px 0 0;
+}
+.wf-markdown .mp-chat-markdown p {
+  margin: 0;
+}
+.wf-markdown .mp-chat-markdown [data-mp-file-ref] {
+  color: var(--cds-text-accent, var(--ws-accent, #2563eb));
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+  text-underline-offset: 2px;
+}
+.wf-markdown .mp-chat-markdown [data-mp-file-ref]:hover {
+  text-decoration-color: currentColor;
+}
+.wf-markdown .mp-chat-markdown ul.contains-task-list {
+  gap: 12px;
+  margin: 4px 0;
+}
+.wf-markdown .mp-chat-markdown li.mp-md-task-item {
+  padding: 2px 0;
+}
+.wf-markdown .mp-chat-markdown blockquote {
+  margin: 2px 0;
+  padding: 2px 0 2px 12px;
+  border-left: 2px solid var(--wf-rule);
+  color: var(--cds-text-secondary, currentColor);
+}
+.wf-markdown .mp-chat-markdown table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 13px;
+}
+.wf-markdown .mp-chat-markdown :is(th, td) {
+  border: 1px solid var(--wf-rule);
+  padding: 6px 10px;
+  text-align: left;
+  vertical-align: top;
+}
+.wf-markdown .mp-chat-markdown th {
+  font-weight: 600;
+  background: var(--wf-tint);
 }
 .wf-image img {
   max-width: 100%;
