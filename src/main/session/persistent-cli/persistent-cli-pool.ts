@@ -230,6 +230,24 @@ export class PersistentCliPool {
     }
   }
 
+  getAliveHandle(key: string): PersistentCliHandle | null {
+    const entry = this.entries.get(key);
+    return entry && entry.handle.isAlive ? entry.handle : null;
+  }
+
+  findAliveHandleByPrefix(sessionId: string): PersistentCliHandle | null {
+    const prefix = `${sessionId}::`;
+    for (const [key, entry] of this.entries.entries()) {
+      if (
+        (key === sessionId || key.startsWith(prefix)) &&
+        entry.handle.isAlive
+      ) {
+        return entry.handle;
+      }
+    }
+    return null;
+  }
+
   async steer(key: string, text: string): Promise<boolean> {
     const entry = this.entries.get(key);
     if (!entry || !entry.handle.isAlive || !entry.handle.isRunning) {

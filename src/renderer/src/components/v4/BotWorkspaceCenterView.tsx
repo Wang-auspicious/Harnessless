@@ -274,7 +274,7 @@ const PERMISSION_LABELS: Record<
     titleEn: 'Supervised',
     titleZh: '受控监督',
     descEn: 'Coordinate workers and escalate irreversible gates to you.',
-    descZh: '协调子线程并发推进，关键门禁升级人类确认。',
+    descZh: '协调线程并发推进，关键门禁升级人类确认。',
   },
   autonomous: {
     titleEn: 'Autonomous',

@@ -235,8 +235,15 @@ async function stopRuntimeQuietly(): Promise<void> {
   await toStop.stop().catch(() => undefined);
 }
 
+function cliArgValue(prefix: string): string | undefined {
+  const found = process.argv.find(arg => arg.startsWith(prefix));
+  const val = found?.slice(prefix.length).trim();
+  return val || undefined;
+}
+
 async function bootstrapDesktop(): Promise<void> {
   const dataDir =
+    cliArgValue('--harnessless-data-dir=') ??
     process.env['HARNESSLESS_DATA_DIR'] ??
     desktopDataDirectory(app.getPath('userData'));
   mkdirSync(dataDir, {recursive: true});
@@ -950,6 +957,13 @@ async function bootstrapDesktop(): Promise<void> {
       })();
     }, smokeDelayMs);
   }
+}
+
+const overrideUserDataDir =
+  cliArgValue('--harnessless-user-data-dir=') ??
+  process.env['HARNESSLESS_USER_DATA_DIR']?.trim();
+if (overrideUserDataDir) {
+  app.setPath('userData', resolve(overrideUserDataDir));
 }
 
 if (!isSmoke && !app.requestSingleInstanceLock()) {

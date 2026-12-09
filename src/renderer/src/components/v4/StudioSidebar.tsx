@@ -1209,7 +1209,7 @@ export function StudioSidebar({
                         sessionMetaParts.push(
                           t(
                             language,
-                            `${totalChildCount} 条子线程`,
+                            `${totalChildCount} 条线程`,
                             `${totalChildCount} threads`,
                           ),
                         );
@@ -1312,8 +1312,8 @@ export function StudioSidebar({
                               aria-label={t(
                                 language,
                                 isExpanded
-                                  ? `收起 ${totalChildCount} 条子线程`
-                                  : `展开 ${totalChildCount} 条子线程`,
+                                  ? `收起 ${totalChildCount} 条线程`
+                                  : `展开 ${totalChildCount} 条线程`,
                                 isExpanded
                                   ? `Collapse ${totalChildCount} child threads`
                                   : `Expand ${totalChildCount} child threads`,
@@ -1335,7 +1335,7 @@ export function StudioSidebar({
                               <span>
                                 {t(
                                   language,
-                                  `${totalChildCount} 条子线程`,
+                                  `${totalChildCount} 条线程`,
                                   `${totalChildCount} threads`,
                                 )}
                               </span>

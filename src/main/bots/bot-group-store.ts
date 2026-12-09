@@ -308,7 +308,12 @@ export class BotGroupStore {
       readonly sidebarOrder?: number;
     },
   ): BotGroup {
-    if (isBotHomeRoom(groupId))
+    if (
+      isBotHomeRoom(groupId) &&
+      (patch.memberBotIds !== undefined ||
+        patch.name !== undefined ||
+        patch.replyMode !== undefined)
+    )
       throw new ForgeError(
         'VALIDATION_ERROR',
         'A bot home has a fixed owner.',

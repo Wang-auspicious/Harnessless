@@ -191,6 +191,7 @@ describe('Persistent CLI runtime invariants & fallbacks', () => {
       readonly cliId;
       readonly key;
       readonly identity;
+      readonly capabilities = {rewind: true, fork: true, steer: true};
       isAlive = true;
       isRunning = false;
       lastUsedAt = Date.now();

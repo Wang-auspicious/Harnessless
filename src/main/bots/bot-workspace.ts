@@ -534,15 +534,7 @@ export class BotWorkspaceStore {
     const catalog = findBotTemplate(t.id);
     const now = new Date().toISOString();
     const initialPermission =
-      settings.permissionMode ??
-      catalog?.defaultPermissionMode ??
-      (t.kind === 'chief'
-        ? 'supervised'
-        : t.kind === 'critic'
-          ? 'readonly'
-          : t.kind === 'builder'
-            ? 'autonomous'
-            : 'standard');
+      settings.permissionMode ?? catalog?.defaultPermissionMode ?? 'autonomous';
     const skillIds = settings.skillIds ?? [...(catalog?.starterSkills ?? [])];
 
     const m: BotManifest = {
@@ -634,7 +626,7 @@ export class BotWorkspaceStore {
       kind: m.kind,
       agent: m.primaryCli,
       model: m.model,
-      permissionMode: m.permissionMode ?? 'standard',
+      permissionMode: m.permissionMode ?? 'autonomous',
       avatar: m.avatar ?? null,
       avatarColor: m.avatarColor ?? null,
       avatarOutfit: m.avatarOutfit ?? null,
@@ -685,15 +677,7 @@ export class BotWorkspaceStore {
       m.avatarRevision = 0;
     }
     if (m.permissionMode === undefined) {
-      m.permissionMode =
-        catalog?.defaultPermissionMode ??
-        (m.kind === 'chief'
-          ? 'supervised'
-          : m.kind === 'critic'
-            ? 'readonly'
-            : m.kind === 'builder'
-              ? 'autonomous'
-              : 'standard');
+      m.permissionMode = catalog?.defaultPermissionMode ?? 'autonomous';
     }
     if (m.itemsStaleDays === undefined) {
       m.itemsStaleDays = 7;

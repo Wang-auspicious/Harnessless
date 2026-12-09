@@ -4,7 +4,9 @@ import type {DatabaseSync} from 'node:sqlite';
 import type {ForgeSseEvent} from '../../shared/api.ts';
 import {waitForCleanup} from '../../shared/cleanup-deadline.ts';
 import type {NativeRuntimeBridge, V4SseEvent} from '../../shared/v4-types.ts';
+import {BotMailboxWakeup} from '../bots/bot-mailbox-wakeup.ts';
 import {
+  listChiefThreads,
   resumeChiefThreadQueue,
   stopChiefThreadQueue,
 } from '../bots/chief-thread-tools.ts';
@@ -62,6 +64,7 @@ export class ForgeRuntime {
   readonly orchestration: OrchestrationStore;
   readonly outboxWorker: OutboxWorker;
   readonly master: MasterAgentEngine;
+  readonly botMailboxWakeup: BotMailboxWakeup;
   readonly httpServer: ForgeHttpServer;
 
   private readonly daemonTimers: NodeJS.Timeout[] = [];
@@ -122,6 +125,19 @@ export class ForgeRuntime {
       dataDir: this.dataDir,
       publish: publishV4,
       collabBridge: options.collabBridge,
+    });
+    this.botMailboxWakeup = new BotMailboxWakeup({
+      orchestration: this.orchestration,
+      botGroups: this.master.botGroups,
+      hasActiveWorkersForBot: botId => {
+        const homeId = `home-${botId}`;
+        return listChiefThreads(this.store).some(
+          t =>
+            t.sourceSessionId === homeId &&
+            ['starting', 'running', 'queued'].includes(t.status),
+        );
+      },
+      onWakeProjectRun: runId => this.wakeChief(runId),
     });
     this.unregisterWorktreeHold = this.worktrees.registerRemovalHoldChecker(
       wtPath => {
@@ -194,6 +210,7 @@ export class ForgeRuntime {
       .reapOrphansFromDisk()
       .catch(() => undefined);
     this.master.collab.onChiefBatchReady = runId => this.wakeChief(runId);
+    this.botMailboxWakeup.start();
     this.store.suite.recoverInterruptedTaskDispatches();
     this.master.sessionRunner.turnMachine.reconcileInterruptedOnStartup(
       'Process restarted before turn completed',
@@ -277,6 +294,7 @@ export class ForgeRuntime {
     executionBudget(this.store).close();
     await this.master.sessionRunner.close();
     await closeClaudeTerminals();
+    this.botMailboxWakeup.stop();
     await this.master.chiefHeartbeat.stop();
     await stopChiefThreadQueue(this.store);
     for (const timer of this.daemonTimers) {

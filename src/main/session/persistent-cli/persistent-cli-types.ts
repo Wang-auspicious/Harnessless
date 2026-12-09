@@ -1,3 +1,4 @@
+import type {NativeHistoryCapabilities} from '../../../shared/cli-history-capabilities.ts';
 import type {CliPermissionMode} from '../../../shared/cli-permission-mode.ts';
 import {DEFAULT_CLI_PERMISSION_MODE} from '../../../shared/cli-permission-mode.ts';
 import type {NativeProviderImage} from '../../providers/native-provider-images.ts';
@@ -73,16 +74,43 @@ export interface PersistentCliTurnRequest {
   readonly onContextUsage?: (usage: PersistentTurnContextUsage) => void;
 }
 
+export interface NativeRewindOutcome {
+  readonly ok: boolean;
+  readonly newSessionFile?: string;
+  readonly newProviderSessionId?: string;
+  readonly removedText?: string;
+  readonly resetSession?: boolean;
+  readonly reason?: string;
+}
+
+export interface NativeForkOutcome {
+  readonly ok: boolean;
+  readonly newSessionFile?: string;
+  readonly newProviderSessionId?: string;
+  readonly reason?: string;
+}
+
 export interface PersistentCliHandle {
   readonly cliId: PersistentCliId;
   readonly key: string;
   readonly identity: string;
+  readonly capabilities: NativeHistoryCapabilities;
   readonly isAlive: boolean;
   readonly isRunning: boolean;
   readonly providerSessionId?: string;
+  readonly currentSessionFile?: string;
   readonly lastUsedAt: number;
   runTurn(req: PersistentCliTurnRequest): Promise<LocalCliInvokeResult>;
   steer(text: string): Promise<boolean>;
+  rewindBeforeMessage?(input: {
+    readonly targetText?: string;
+    readonly entryId?: string;
+    readonly turnIndex?: number;
+  }): Promise<NativeRewindOutcome>;
+  forkAtMessage?(input: {
+    readonly targetText?: string;
+    readonly entryId?: string;
+  }): Promise<NativeForkOutcome>;
   interrupt(graceMs?: number): Promise<'graceful' | 'reaped' | 'idle'>;
   close(): Promise<void>;
 }

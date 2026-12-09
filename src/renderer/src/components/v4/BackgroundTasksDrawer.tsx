@@ -137,7 +137,7 @@ export function BackgroundTasksDrawer({
                           className="sd-btn"
                           onClick={() => onOpenThread(task.threadId!)}
                         >
-                          {t(language, '打开子线程', 'Open thread')}
+                          {t(language, '打开线程', 'Open thread')}
                         </button>
                       ) : null}
                     </div>

@@ -101,7 +101,7 @@ export function BotConversationList({
                     className="bset-child-toggle"
                     aria-label={t(
                       language,
-                      `子线程（${children.length}）`,
+                      `线程（${children.length}）`,
                       `Workers (${children.length})`,
                     )}
                     aria-expanded={expanded.has(id)}

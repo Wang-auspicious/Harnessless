@@ -44,6 +44,7 @@ const READ_ONLY_HOST_TOOLS = new Set<string>([
   'plan_update',
   'repo_inspect',
   'workspace_list_projects',
+  'bot_list',
   'workspace_probe_repo',
   'thread_list_status',
   'thread_read_report',

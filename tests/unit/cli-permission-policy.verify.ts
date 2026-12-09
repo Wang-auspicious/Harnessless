@@ -188,6 +188,7 @@ describe('shared CLI permission mode & policy', () => {
           cliId: spec.cliId,
           key: spec.key,
           identity: buildPersistentIdentity(spec),
+          capabilities: {rewind: true, fork: true, steer: true},
           isAlive: true,
           isRunning: false,
           lastUsedAt: Date.now(),

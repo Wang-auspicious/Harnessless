@@ -24,6 +24,7 @@ import {
 import {
   botHomeRoomId,
   botRoomSessionId,
+  isBotHomeRoom,
   pruneSidebarWorkers,
   resolveCanonicalBotId,
   type BotGroupReplyMode,
@@ -1177,9 +1178,33 @@ export function buildBotSidebarSummary(
       owners.set(binding.source + ':' + binding.externalId, bot.id);
     }
   }
+  const chiefSourceById = new Map<string, string>();
+  try {
+    const rows = hostStore.db
+      .prepare('SELECT id, source_session_id FROM chief_threads')
+      .all() as Array<{id?: string; source_session_id?: string}>;
+    for (const r of rows) {
+      if (typeof r.id === 'string' && typeof r.source_session_id === 'string') {
+        chiefSourceById.set(r.id, r.source_session_id);
+      }
+    }
+  } catch {
+    // Table may not exist yet on fresh DBs.
+  }
+
   for (const th of threads) {
-    if (th.archived || !workspaceSessions.has(th.sessionId)) continue;
-    const owner = owners.get(th.source + '_thread:' + th.threadId) || th.botId;
+    if (th.archived) continue;
+    const sourceSessionId = chiefSourceById.get(th.threadId) ?? '';
+    const explicitOwner = owners.get(th.source + '_thread:' + th.threadId);
+    let owner: string | undefined;
+    if (sourceSessionId && isBotHomeRoom(sourceSessionId)) {
+      owner = sourceSessionId.slice('home-'.length);
+    } else if (explicitOwner) {
+      owner = explicitOwner;
+    } else if (workspaceSessions.has(th.sessionId)) {
+      owner = 'chief-supervisor';
+    }
+    if (!owner) continue;
     addWorker(owner, {
       threadId: th.threadId,
       sessionId: th.sessionId,

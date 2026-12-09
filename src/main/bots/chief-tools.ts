@@ -33,6 +33,7 @@ import {createWorkspaceTask} from '../orchestration/task-context.ts';
 import {listOpenFormalDecisions} from '../orchestration/formal-decisions.ts';
 import {isBotInboxConversation} from '../../shared/bot-chat.ts';
 import {isBotHomeRoom} from '../../shared/bot-group.ts';
+import type {BotTurnRequester} from './bot-group-runtime.ts';
 import {isDemoWorkspacePath} from '../persistence/workspace-path.ts';
 import {
   EMPTY_REPO_SCAFFOLD_MAX_FILES,
@@ -43,9 +44,19 @@ import {stripInjectedDescriptionArg} from '../../shared/tool-description-fields.
 
 const description: Record<ChiefToolName, string> = {
   workspace_list_projects: '读取真实工程、当前分支、未决事项和已验证候选。',
+  bot_list:
+    '列出全部专职 Bot 的身份、当前配置的原生 CLI 与模型、实时唤醒状态（awake）与在途线程数。',
+  bot_wake:
+    '先唤醒指定专职 Bot 的持久原生 CLI 主聊并确认/设定其 CLI、模型、思考档位与工作区目录，就绪后再向它发消息。',
+  bot_message:
+    '向专职 Bot 主聊发送任务消息。默认异步投递，可在同一轮并行调用多次给多位专职 Bot 发消息；若需串行依赖可传 waitForReply=true 或等毫秒级回执唤醒后再发下一棒。',
+  group_convene:
+    '创建或复用绑定真实项目目录的多 Bot 讨论组，让多位专职 Bot 以全权限原生 CLI 真实读码并展开多视角讨论。',
+  group_message:
+    '向已有 Bot 讨论组发送消息（支持 @成员名 或全员讨论），可选等待本轮各成员回复完成。',
   workspace_probe_repo: '只读探测一个已登记工程的文件、模块和验收命令。',
   thread_spawn:
-    '派发研发线程。纯需求、架构或 QA 讨论可用 discussionOnly=true、无 targetFiles，宿主以无工具模型运行并向主管返回意见。写入规格文档时传 repoId、threadKind="engineering"、autoStart=true、botId 及逐个列出的 targetFiles 项目相对文件名。仅在显式排队时使用 autoStart=false。',
+    '派发纯原生全权限 CLI Worker 线程（不外挂角色模板，专供自己无法单线完成的多模块并行任务或隔离工作树任务）。',
   thread_list_status: '查询实际线程、工作树、执行状态和终端。',
   thread_read_report:
     '读取本次编排已结算回执的后续正文。offset 使用返回的 nextOffset。',
@@ -56,15 +67,15 @@ const description: Record<ChiefToolName, string> = {
   thread_mailbox_check:
     '检查当前运行或会话的未读邮箱消息与自包含待拍板决策包，可选原子认领投递批次并标记 taken_by。',
   thread_reply:
-    '回复子线程的挂起问题（answerQuestion），立即向提问方投递答复并唤醒其继续执行。',
+    '回复线程的挂起问题（answerQuestion），立即向提问方投递答复并唤醒其继续执行。',
   thread_inspect_trace:
-    '零阻碍按需下钻查看子线程的中间工具调用、命令输出、报错记录与原生会话 JSONL 尾部，不污染常规对话上下文。',
+    '零阻碍按需下钻查看线程的中间工具调用、命令输出、报错记录与原生会话 JSONL 尾部，不污染常规对话上下文。',
   thread_inspect_diff:
-    '直接检查子线程隔离工作树的真实 git status、diff --stat、变更片段及越界/冻结文件告警，核实汇报与真实改动的差异。',
+    '直接检查线程隔离工作树的真实 git status、diff --stat、变更片段及越界/冻结文件告警，核实汇报与真实改动的差异。',
   thread_audit_turn:
-    '对子线程最近一轮交付运行确定性防偷懒/半成品/未验证/越界审计，返回具体缺陷证据与可直接下发的追问指令。',
+    '对线程最近一轮交付运行确定性防偷懒/半成品/未验证/越界审计，返回具体缺陷证据与可直接下发的追问指令。',
   thread_verify_claim:
-    '在子线程隔离工作树内直接运行非破坏性核查命令（如测试、类型检查、git log）独立验证其声称的结果。',
+    '在线程隔离工作树内直接运行非破坏性核查命令（如测试、类型检查、git log）独立验证其声称的结果。',
   thread_reassign:
     '保留工作树与分支血缘，将卡死、打转或多次失败的线程交接给另一位 Bot 或更强模型继续推进。',
   project_supervision_pulse:
@@ -149,7 +160,9 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
     if (!Object.hasOwn(chiefToolSchemas, name))
       throw new ForgeError('VALIDATION_ERROR', '总管调用了未登记的工具', 400);
     ctx.signal?.throwIfAborted();
-    const isHomeOrigin = isBotHomeRoom(ctx.sourceSessionId);
+    const isHomeOrigin =
+      isBotHomeRoom(ctx.sourceSessionId) ||
+      ctx.sourceSessionId.startsWith('bgrp-');
     let source: unknown = db
       .prepare(
         "SELECT 1 FROM v4_collab_posts WHERE id=? AND session_id=? AND channel_id=? AND author_kind='human'",
@@ -220,6 +233,7 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
     const args = chiefToolSchemas[tool].parse(sanitizedRaw);
     const readonlyTools = new Set<ChiefToolName>([
       'workspace_list_projects',
+      'bot_list',
       'workspace_probe_repo',
       'thread_list_status',
       'thread_read_report',
@@ -255,10 +269,312 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
       ...base,
       invocationSource: ctx,
     });
+    const resolveProjectPathForOrchestration = (
+      repoId?: string,
+      explicitPath?: string,
+    ): string | undefined => {
+      if (explicitPath?.trim()) return explicitPath.trim();
+      if (repoId) {
+        const repo = store.getRepository(repoId);
+        if (repo?.localPath) return repo.localPath;
+      }
+      if (sourceSession?.repoId) {
+        const repo = store.getRepository(sourceSession.repoId);
+        if (repo?.localPath) return repo.localPath;
+      }
+      if (isBotHomeRoom(ctx.sourceSessionId)) {
+        const homeGroup = master.botGroups.store.getGroup(ctx.sourceSessionId);
+        if (homeGroup?.projectPath) return homeGroup.projectPath;
+      }
+      return undefined;
+    };
+
+    const ensureDelegationBatchRun = (): {
+      readonly runId: string;
+      readonly coordinatorHandle: string;
+    } => {
+      const coordinatorHandle = ctx.botId
+        ? `bot:${ctx.botId}`
+        : 'bot:chief-supervisor';
+      const existing = db
+        .prepare('SELECT run_id FROM orch_chief_batches WHERE post_id=?')
+        .get(ctx.sourcePostId) as {run_id?: string} | undefined;
+      if (existing?.run_id) {
+        db.prepare(
+          "UPDATE orch_chief_batches SET phase='collecting' WHERE post_id=?",
+        ).run(ctx.sourcePostId);
+        db.prepare(
+          "UPDATE orch_runs SET status='active', updated_at=? WHERE id=?",
+        ).run(new Date().toISOString(), existing.run_id);
+        return {runId: existing.run_id, coordinatorHandle};
+      }
+      const run = master.orchestration.createRun({
+        sessionId: ctx.sourceSessionId,
+        objective: sourceSession?.title || ctx.sourceSessionId,
+        coordinatorHandle,
+      });
+      db.prepare(
+        "INSERT OR REPLACE INTO orch_chief_batches VALUES (?, ?, 'collecting', ?)",
+      ).run(ctx.sourcePostId, run.id, ctx.language);
+      return {runId: run.id, coordinatorHandle};
+    };
+
     const handlers: {
       [K in ChiefToolName]: (input: ChiefToolInput<K>) => unknown;
     } = {
       ...th,
+      bot_list: () => {
+        const allThreads = listChiefThreads(store);
+        return {
+          bots: master.botWorkspaces
+            .list()
+            .filter(b => b.status === 'enabled')
+            .map(b => {
+              const homeId = `home-${b.id}`;
+              const activeThreads = allThreads.filter(
+                t =>
+                  t.sourceSessionId === homeId &&
+                  ['starting', 'running', 'queued'].includes(t.status),
+              ).length;
+              return {
+                botId: b.id,
+                name: b.name,
+                kind: b.kind,
+                primaryCli: b.primaryCli,
+                model: b.model || '',
+                homeGroupId: homeId,
+                awake: master.botGroups.isBotHomeAwake(b.id),
+                activeThreads,
+              };
+            }),
+        };
+      },
+      bot_wake: async a => {
+        const projectPath = resolveProjectPathForOrchestration(
+          a.repoId,
+          a.projectPath,
+        );
+        return await master.botGroups.wakeBotHome({
+          botId: a.botId,
+          cliId: a.cliId,
+          model: a.model,
+          thinkingLevel: a.thinkingLevel,
+          projectPath,
+        });
+      },
+      bot_message: async a => {
+        const targetBot = master.botWorkspaces.get(a.botId);
+        const projectPath = resolveProjectPathForOrchestration(
+          a.repoId,
+          a.projectPath,
+        );
+        const home = master.botGroups.openHome(targetBot.id);
+        const senderBot = ctx.botId
+          ? master.botWorkspaces.list().find(b => b.id === ctx.botId)
+          : master.botWorkspaces.list().find(b => b.id === 'chief-supervisor');
+        const senderName = senderBot?.name ?? 'Harnessless Bot';
+        const effectiveCli = a.cliId?.trim() || targetBot.primaryCli;
+        const effectiveModel = a.model?.trim() || targetBot.model || undefined;
+        const composerRun =
+          a.cliId || a.model || a.thinkingLevel
+            ? {
+                cliId: effectiveCli as 'pi' | 'codex' | 'claude',
+                ...(effectiveModel ? {model: effectiveModel} : {}),
+                ...(a.thinkingLevel ? {thinkingLevel: a.thinkingLevel} : {}),
+              }
+            : undefined;
+
+        let requester: BotTurnRequester | undefined;
+        if (!a.waitForReply) {
+          const batch = ensureDelegationBatchRun();
+          const orchProvider: import('../orchestration/types.ts').ProviderKey =
+            effectiveCli === 'claude'
+              ? 'claude-code'
+              : effectiveCli === 'codex'
+                ? 'codex'
+                : 'deepseek';
+          const orchTask = master.orchestration.createTask({
+            runId: batch.runId,
+            title: `${targetBot.name}: ${a.message.slice(0, 60)}`,
+            spec: a.message,
+            assignedProvider: orchProvider,
+          });
+          const dispatched = master.orchestration.dispatchTask({
+            runId: batch.runId,
+            taskId: orchTask.id,
+            providerKey: orchProvider,
+            assigneeHandle: `bot:${targetBot.id}`,
+            appThreadId: home.id,
+            immediateStart: true,
+            enqueueOutbox: false,
+          });
+          requester = {
+            handle: batch.coordinatorHandle,
+            runId: batch.runId,
+            taskId: orchTask.id,
+            dispatchId: dispatched.dispatch.id,
+            dispatchCapability: dispatched.dispatchCapability,
+            sessionId: ctx.sourceSessionId,
+            channelId: ctx.channelId,
+            postId: ctx.sourcePostId,
+          };
+        }
+
+        const sent = await master.botGroups.sendMessage({
+          groupId: home.id,
+          text: a.message,
+          authorName: senderName,
+          senderKind: 'bot',
+          projectPath,
+          composerRun,
+          requester,
+        });
+
+        if (a.waitForReply) {
+          const settled = await master.botGroups.waitForMessageTurns(
+            sent.message.id,
+          );
+          const turn = settled[0];
+          return {
+            ok: turn ? turn.status === 'completed' : true,
+            mode: 'sync',
+            botId: targetBot.id,
+            botName: targetBot.name,
+            homeGroupId: home.id,
+            messageId: sent.message.id,
+            cliId: effectiveCli,
+            model: effectiveModel ?? '',
+            cwd: projectPath ?? home.projectPath ?? '',
+            reply: turn?.reply ?? '',
+            error: turn?.error,
+            toolCallsCount: turn?.toolCallsCount ?? 0,
+            durationMs: turn?.durationMs ?? 0,
+          };
+        }
+
+        return {
+          ok: true,
+          mode: 'async',
+          botId: targetBot.id,
+          botName: targetBot.name,
+          homeGroupId: home.id,
+          messageId: sent.message.id,
+          cliId: effectiveCli,
+          model: effectiveModel ?? '',
+          cwd: projectPath ?? home.projectPath ?? '',
+          note: `已异步投递至 ${targetBot.name} 主聊；可同轮继续并行给其他 Bot 发消息，或结束本轮等待毫秒级回执唤醒。`,
+        };
+      },
+      group_convene: async a => {
+        const projectPath = resolveProjectPathForOrchestration(
+          a.repoId,
+          a.projectPath,
+        );
+        const existing = master.botGroups
+          .listGroups()
+          .find(
+            g =>
+              !isBotHomeRoom(g.id) &&
+              g.name.trim() === a.name.trim() &&
+              (!projectPath || g.projectPath === projectPath),
+          );
+        const group = existing
+          ? master.botGroups.updateGroup(existing.id, {
+              memberBotIds: [...a.memberBotIds],
+              ...(projectPath ? {projectPath} : {}),
+              replyMode: a.replyMode ?? 'all',
+            })
+          : master.botGroups.createGroup({
+              name: a.name.trim(),
+              memberBotIds: [...a.memberBotIds],
+              replyMode: a.replyMode ?? 'all',
+              projectPath,
+            });
+        let messageId: string | undefined;
+        let wokenBotIds: readonly string[] = [];
+        let replies:
+          | readonly {
+              readonly botId: string;
+              readonly botName: string;
+              readonly reply: string;
+              readonly toolCallsCount: number;
+              readonly durationMs: number;
+            }[]
+          | undefined;
+        if (a.initialMessage?.trim()) {
+          const senderBot = ctx.botId
+            ? master.botWorkspaces.list().find(b => b.id === ctx.botId)
+            : master.botWorkspaces
+                .list()
+                .find(b => b.id === 'chief-supervisor');
+          const sent = await master.botGroups.sendMessage({
+            groupId: group.id,
+            text: a.initialMessage.trim(),
+            authorName: senderBot?.name ?? 'Harnessless Bot',
+            senderKind: 'bot',
+            projectPath,
+          });
+          messageId = sent.message.id;
+          wokenBotIds = sent.wokenBotIds;
+          if (a.waitForReplies) {
+            const settled = await master.botGroups.waitForMessageTurns(
+              sent.message.id,
+            );
+            replies = settled.map(s => ({
+              botId: s.botId,
+              botName: s.botName,
+              reply: s.reply,
+              toolCallsCount: s.toolCallsCount,
+              durationMs: s.durationMs,
+            }));
+          }
+        }
+        return {
+          ok: true,
+          groupId: group.id,
+          name: group.name,
+          memberBotIds: group.members.map(m => m.botId),
+          projectPath: group.projectPath ?? '',
+          messageId,
+          wokenBotIds,
+          ...(replies ? {replies} : {}),
+        };
+      },
+      group_message: async a => {
+        const senderBot = ctx.botId
+          ? master.botWorkspaces.list().find(b => b.id === ctx.botId)
+          : master.botWorkspaces.list().find(b => b.id === 'chief-supervisor');
+        const sent = await master.botGroups.sendMessage({
+          groupId: a.groupId,
+          text: a.message,
+          authorName: senderBot?.name ?? 'Harnessless Bot',
+          senderKind: 'bot',
+        });
+        if (a.waitForReplies) {
+          const settled = await master.botGroups.waitForMessageTurns(
+            sent.message.id,
+          );
+          return {
+            ok: true,
+            groupId: a.groupId,
+            messageId: sent.message.id,
+            replies: settled.map(s => ({
+              botId: s.botId,
+              botName: s.botName,
+              status: s.status,
+              reply: s.reply,
+              toolCallsCount: s.toolCallsCount,
+              durationMs: s.durationMs,
+            })),
+          };
+        }
+        return {
+          ok: true,
+          groupId: a.groupId,
+          messageId: sent.message.id,
+          wokenBotIds: sent.wokenBotIds,
+        };
+      },
       thread_read_report: a =>
         readChiefWorkerReport(db, ctx.sourcePostId, a.dispatchId, a.offset),
       workspace_list_projects: async () => {

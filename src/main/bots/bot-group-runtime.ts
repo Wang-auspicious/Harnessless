@@ -1,3 +1,4 @@
+import {executeNativeRewind} from '../session/native-history-ops.ts';
 import {DEFAULT_CLI_PERMISSION_MODE} from '../../shared/cli-permission-mode.ts';
 import {randomUUID} from 'node:crypto';
 import {join} from 'node:path';
@@ -117,6 +118,32 @@ export interface BotGroupRuntimeOptions {
   ) => Promise<GroupMemberInvokeResult>;
 }
 
+export interface BotTurnRequester {
+  readonly handle: string;
+  readonly runId?: string;
+  readonly taskId?: string;
+  readonly dispatchId?: string;
+  readonly dispatchCapability?: string;
+  readonly sessionId?: string;
+  readonly channelId?: string;
+  readonly postId?: string;
+}
+
+export interface BotTurnSettledEvent {
+  readonly groupId: string;
+  readonly messageId: string;
+  readonly operationId: string;
+  readonly botId: string;
+  readonly botName: string;
+  readonly status: 'completed' | 'failed';
+  readonly reply: string;
+  readonly error?: string;
+  readonly durationMs: number;
+  readonly toolCallsCount: number;
+  readonly settledAtMs: number;
+  readonly requester?: BotTurnRequester;
+}
+
 export class BotGroupRuntime {
   readonly store: BotGroupStore;
   private readonly dataDir: string;
@@ -146,9 +173,12 @@ export class BotGroupRuntime {
     }
   >();
   private readonly inflightTasks = new Set<Promise<void>>();
+  private readonly turnRequesters = new Map<string, BotTurnRequester>();
+  private readonly turnSettledListeners = new Set<
+    (ev: BotTurnSettledEvent) => void
+  >();
   private runningTurnSlots = 0;
   private readonly turnSlotWaiters: Array<() => void> = [];
-  private readonly recordedReceiptKeys = new Set<string>();
 
   constructor(options: BotGroupRuntimeOptions) {
     this.store = new BotGroupStore(options.db);
@@ -381,147 +411,273 @@ export class BotGroupRuntime {
     return this.store.listGroups();
   }
 
+  onTurnSettled(listener: (ev: BotTurnSettledEvent) => void): () => void {
+    this.turnSettledListeners.add(listener);
+    return () => {
+      this.turnSettledListeners.delete(listener);
+    };
+  }
+
+  private emitTurnSettled(ev: BotTurnSettledEvent): void {
+    for (const listener of this.turnSettledListeners) {
+      try {
+        listener(ev);
+      } catch {
+        // Isolate listener failures so turn settlement never throws.
+      }
+    }
+  }
+
+  isGroupBusy(groupId: string): boolean {
+    for (const active of this.activeTurns.values()) {
+      if (active.groupId === groupId) return true;
+    }
+    return false;
+  }
+
+  isBotHomeAwake(botId: string): boolean {
+    if (!this.persistentPool) return false;
+    const roomSessionId = botRoomSessionId(`home-${botId}`);
+    return Boolean(this.persistentPool.findAliveHandleByPrefix(roomSessionId));
+  }
+
+  async wakeBotHome(input: {
+    readonly botId: string;
+    readonly cliId?: string;
+    readonly model?: string;
+    readonly thinkingLevel?: NonNullable<
+      BotGroupTurn['composerRun']
+    >['thinkingLevel'];
+    readonly projectPath?: string;
+  }): Promise<{
+    readonly ok: true;
+    readonly botId: string;
+    readonly botName: string;
+    readonly homeGroupId: string;
+    readonly cliId: string;
+    readonly model: string;
+    readonly thinkingLevel?: string;
+    readonly cwd: string;
+    readonly awake: boolean;
+  }> {
+    let bot = this.botWorkspaces.get(input.botId);
+    const patch: Record<string, unknown> = {};
+    if (input.cliId?.trim() && input.cliId.trim() !== bot.primaryCli) {
+      patch.primaryCli = input.cliId.trim();
+    }
+    if (input.model !== undefined && input.model.trim() !== (bot.model ?? '')) {
+      patch.model = input.model.trim();
+    }
+    if (Object.keys(patch).length > 0) {
+      bot = this.botWorkspaces.update(
+        bot.id,
+        patch as Parameters<BotWorkspaceStore['update']>[1],
+      );
+    }
+    let home = this.openHome(bot.id);
+    const targetProjectPath = input.projectPath?.trim() || home.projectPath;
+    if (targetProjectPath && targetProjectPath !== home.projectPath) {
+      home = this.updateGroup(home.id, {projectPath: targetProjectPath});
+    }
+    const cwd = home.projectPath || this.botWorkspaces.botDirectory(bot.id);
+    const cliId = bot.primaryCli;
+    let awake = false;
+
+    if (
+      this.persistentPool &&
+      isPersistentCliId(cliId) &&
+      !this.persistentPool.isProtocolUnsupported(cliId) &&
+      process.env['HARNESSLESS_OFFLINE_DETERMINISTIC'] !== '1' &&
+      process.env['HARNESSLESS_DISABLE_PERSISTENT_CLI'] !== '1' &&
+      !process.env['NODE_TEST_CONTEXT']
+    ) {
+      const member = home.members.find(m => m.botId === bot.id);
+      const channelId = this.journalChannelId('');
+      const poolKey = BotGroupRuntime.persistentKey(home.id, channelId, bot.id);
+      const sessionFile =
+        cliId === 'pi'
+          ? member?.sessionFile ||
+            this.memberSessionFile(
+              bot.id,
+              member?.sessionId || `${bot.id}-home`,
+            )
+          : undefined;
+      const baseSystemPrompt = buildBotIdentitySystemPrompt({
+        botWorkspaces: this.botWorkspaces,
+        bot,
+        roomName: home.name,
+        isHomeRoom: true,
+        peerNames: [],
+      });
+      const homeTools = this.executeHomeHostTool
+        ? bot.id === 'chief-supervisor'
+          ? this.homeHostTools
+          : this.homeHostTools.filter(t => t.name !== 'council_review_start')
+        : [];
+      const acquired = await this.persistentPool.acquire({
+        spec: {
+          key: poolKey,
+          cliId,
+          cwd,
+          model: bot.model || undefined,
+          thinkingLevel: input.thinkingLevel,
+          systemPrompt: baseSystemPrompt,
+          readOnly: false,
+          permissionMode: DEFAULT_CLI_PERMISSION_MODE,
+          inheritExternalMcp: this.getInheritExternalMcp?.() ?? false,
+          sessionFile,
+          resumeSessionId:
+            cliId === 'codex' || cliId === 'claude'
+              ? member?.providerSessionId
+              : undefined,
+          persistSession: true,
+        },
+        dataDir: this.dataDir,
+        sessionId: botRoomSessionId(home.id),
+        hostTools: homeTools,
+        onToolCall: this.executeHomeHostTool
+          ? async (toolName, args) =>
+              this.executeHomeHostTool!({
+                botId: bot.id,
+                groupId: home.id,
+                messageId: `wake-${Date.now()}`,
+                toolName,
+                args,
+              })
+          : async () => null,
+      });
+      awake = acquired.handle.isAlive;
+    }
+
+    return {
+      ok: true,
+      botId: bot.id,
+      botName: bot.name,
+      homeGroupId: home.id,
+      cliId,
+      model: bot.model || '',
+      thinkingLevel: input.thinkingLevel,
+      cwd,
+      awake,
+    };
+  }
+
+  recordAgentStartCard(input: {
+    readonly groupId: string;
+    readonly threadId: string;
+    readonly title: string;
+    readonly goal: string;
+    readonly modelLabel?: string;
+    readonly sourcePostId?: string;
+  }): void {
+    if (!this.journalStore) return;
+    const roomSessionId = botRoomSessionId(input.groupId);
+    const channelId = this.journalChannelId('');
+    const turnId = input.sourcePostId || `spawn-${input.threadId}`;
+    const entry = this.journalStore.upsertStreamItem({
+      sessionId: roomSessionId,
+      channelId,
+      turnId,
+      attemptId: 1,
+      kind: 'dispatch_notice',
+      itemKey: buildJournalItemKey(
+        'dispatch_notice',
+        `agent-start-${input.threadId}`,
+      ),
+      status: 'completed',
+      payload: {
+        workers: 1,
+        threadId: input.threadId,
+        title: input.title,
+        modelLabel: input.modelLabel,
+        text: `已启动原生 CLI 线程「${input.title}」${input.modelLabel ? `（${input.modelLabel}）` : ''}。`,
+      },
+    });
+    this.emitJournalEntry(entry);
+  }
+
+  async deliverMailboxWake(input: {
+    readonly botId: string;
+    readonly text: string;
+    readonly batchCount: number;
+    readonly latencyMs: number;
+    readonly mailIds: readonly string[];
+  }): Promise<{
+    readonly message: BotGroupMessage;
+    readonly wokenBotIds: readonly string[];
+  }> {
+    const home = this.openHome(input.botId);
+    const sent = await this.sendMessage({
+      groupId: home.id,
+      text: input.text,
+      authorName: `Mailbox (${input.batchCount} 回执 · ${input.latencyMs}ms)`,
+      senderKind: 'bot',
+      skipSteerIfBusy: true,
+    });
+    return {message: sent.message, wokenBotIds: sent.wokenBotIds};
+  }
+
+  waitForMessageTurns(
+    messageId: string,
+    timeoutMs = 300_000,
+  ): Promise<readonly BotTurnSettledEvent[]> {
+    const existingMsg = this.store.getMessage(messageId);
+    if (!existingMsg || existingMsg.turns.length === 0) {
+      return Promise.resolve([]);
+    }
+    const expectedOps = new Set(existingMsg.turns.map(t => t.operationId));
+    const settled = new Map<string, BotTurnSettledEvent>();
+    for (const turn of existingMsg.turns) {
+      if (turn.status === 'completed' || turn.status === 'failed') {
+        settled.set(turn.operationId, {
+          groupId: existingMsg.groupId,
+          messageId: existingMsg.id,
+          operationId: turn.operationId,
+          botId: turn.botId,
+          botName: turn.botName,
+          status: turn.status,
+          reply: turn.reply ?? '',
+          error: turn.error ?? undefined,
+          durationMs: turn.durationMs ?? 0,
+          toolCallsCount: turn.toolTraces?.length ?? 0,
+          settledAtMs: Date.now(),
+        });
+      }
+    }
+    if (settled.size >= expectedOps.size) {
+      return Promise.resolve([...settled.values()]);
+    }
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        unsub();
+        reject(
+          new Error(
+            `Timed out after ${timeoutMs}ms waiting for bot turns on ${messageId}`,
+          ),
+        );
+      }, timeoutMs);
+      timer.unref?.();
+      const unsub = this.onTurnSettled(ev => {
+        if (ev.messageId !== messageId || !expectedOps.has(ev.operationId)) {
+          return;
+        }
+        settled.set(ev.operationId, ev);
+        if (settled.size >= expectedOps.size) {
+          clearTimeout(timer);
+          unsub();
+          resolve([...settled.values()]);
+        }
+      });
+    });
+  }
+
   openHome(botId: string): BotGroup {
     const bot = this.botWorkspaces.get(botId);
-    const group = this.store.openHome(
+    return this.store.openHome(
       bot.id,
       bot.name,
       this.botWorkspaces.botDirectory(bot.id),
     );
-    try {
-      const runtimeLabel = bot.model
-        ? `${bot.primaryCli} · ${bot.model}`
-        : bot.primaryCli;
-      const activeSummary = this.getBotActiveWorkSummary?.(bot.id)?.trim();
-      const introText = [
-        `**${bot.name}** 已就绪（\`${runtimeLabel}\`）。`,
-        '你可以直接在这里发跨项目指令，我会查看项目上下文并协调隔离工程线程，完工后将回执汇总回本主聊。',
-        ...(activeSummary ? ['', activeSummary] : []),
-      ].join('\n');
-      const existing = this.store.listMessages(group.id, '', {limit: 1});
-      if (existing.length === 0) {
-        const welcome = this.store.appendMessageWithPending({
-          id: `home-welcome-${bot.id}`,
-          groupId: group.id,
-          author: {kind: 'bot', id: bot.id, name: bot.name},
-          text: introText,
-          turns: [],
-          pendingContexts: new Map(),
-        });
-        this.emit('v4.bot_group.message', {
-          groupId: group.id,
-          message: welcome.message,
-        });
-      }
-      if (this.journalStore) {
-        const roomSessionId = botRoomSessionId(group.id);
-        const channelId = this.journalChannelId('');
-        const turnId = `home-welcome-${bot.id}`;
-        const entry = this.journalStore.upsertStreamItem({
-          sessionId: roomSessionId,
-          channelId,
-          turnId,
-          attemptId: 1,
-          kind: 'assistant_text',
-          itemKey: buildJournalItemKey('assistant_text', turnId),
-          status: 'completed',
-          payload: {
-            postId: turnId,
-            text: introText,
-            modelLabel: runtimeLabel,
-            authorName: bot.name,
-            botId: bot.id,
-            avatar: bot.avatar ?? null,
-            avatarColor: bot.avatarColor ?? null,
-            avatarOutfit: bot.avatarOutfit ?? null,
-            isGroupRoom: false,
-          },
-        });
-        this.emitJournalEntry(entry);
-      }
-    } catch {
-      // Non-fatal welcome seed failure.
-    }
-    return group;
-  }
-
-  recordWorkerReceipt(input: {
-    readonly botId: string;
-    readonly threadId: string;
-    readonly title: string;
-    readonly status: 'done' | 'failed' | 'awaiting_human';
-    readonly projectName?: string;
-    readonly modelLabel?: string;
-    readonly summary?: string;
-    readonly error?: string | null;
-  }): void {
-    const receiptKey = `${input.botId}:${input.threadId}:${input.status}`;
-    if (this.recordedReceiptKeys.has(receiptKey)) return;
-    this.recordedReceiptKeys.add(receiptKey);
-    if (this.recordedReceiptKeys.size > 500) {
-      this.recordedReceiptKeys.clear();
-    }
-    try {
-      const bot = this.botWorkspaces.get(input.botId);
-      const group = this.store.openHome(
-        bot.id,
-        bot.name,
-        this.botWorkspaces.botDirectory(bot.id),
-      );
-      const statusBadge =
-        input.status === 'done'
-          ? '已完成'
-          : input.status === 'awaiting_human'
-            ? '等待人工拍板'
-            : '执行失败';
-      const meta = [input.projectName, input.modelLabel]
-        .filter(Boolean)
-        .join(' · ');
-      const detail = input.error?.trim() || input.summary?.trim() || '';
-      const receiptText = [
-        `**[工作线程回执 · ${statusBadge}]** ${input.title}${meta ? `（\`${meta}\`）` : ''}`,
-        ...(detail ? [detail.slice(0, 420)] : []),
-      ].join('\n');
-      const appended = this.store.appendMessageWithPending({
-        groupId: group.id,
-        author: {kind: 'system', name: 'Worktree Mailbox'},
-        text: receiptText,
-        turns: [],
-        pendingContexts: new Map(),
-      });
-      this.emit('v4.bot_group.message', {
-        groupId: group.id,
-        message: appended.message,
-      });
-      if (this.journalStore) {
-        const roomSessionId = botRoomSessionId(group.id);
-        const channelId = this.journalChannelId('');
-        const turnId = `worker-receipt-${input.threadId}-${input.status}`;
-        const entry = this.journalStore.upsertStreamItem({
-          sessionId: roomSessionId,
-          channelId,
-          turnId,
-          attemptId: 1,
-          kind: 'assistant_text',
-          itemKey: buildJournalItemKey('assistant_text', turnId),
-          status: 'completed',
-          payload: {
-            postId: turnId,
-            text: receiptText,
-            modelLabel: input.modelLabel || bot.model || bot.primaryCli,
-            authorName: bot.name,
-            botId: bot.id,
-            avatar: bot.avatar ?? null,
-            avatarColor: bot.avatarColor ?? null,
-            avatarOutfit: bot.avatarOutfit ?? null,
-            isGroupRoom: false,
-          },
-        });
-        this.emitJournalEntry(entry);
-      }
-    } catch {
-      // Ignore receipt failures for unknown bots.
-    }
   }
 
   getGroup(groupId: string): BotGroup {
@@ -679,6 +835,10 @@ export class BotGroupRuntime {
     readonly composerRun?: BotGroupTurn['composerRun'];
     readonly protocolPrompt?: string;
     readonly authorName?: string;
+    readonly senderKind?: 'human' | 'bot';
+    readonly projectPath?: string;
+    readonly requester?: BotTurnRequester;
+    readonly skipSteerIfBusy?: boolean;
     readonly clientMessageId?: string;
   }): Promise<{
     readonly message: BotGroupMessage;
@@ -698,8 +858,24 @@ export class BotGroupRuntime {
     if (!text) {
       throw new ForgeError('VALIDATION_ERROR', 'Message text is required', 400);
     }
+    if (input.projectPath?.trim()) {
+      const currentGroup = this.store.getGroup(input.groupId);
+      if (
+        currentGroup &&
+        currentGroup.projectPath !== input.projectPath.trim()
+      ) {
+        this.updateGroup(input.groupId, {
+          projectPath: input.projectPath.trim(),
+        });
+      }
+    }
     const threadId = input.threadId ?? '';
-    if (isBotHomeRoom(input.groupId) && !threadId && this.persistentPool) {
+    if (
+      !input.skipSteerIfBusy &&
+      isBotHomeRoom(input.groupId) &&
+      !threadId &&
+      this.persistentPool
+    ) {
       const channelId = this.journalChannelId(threadId);
       const runningHomeTurn = [...this.activeTurns.values()].find(
         entry => entry.groupId === input.groupId,
@@ -836,10 +1012,15 @@ export class BotGroupRuntime {
             postId: result.message.id,
             content: result.message.text,
             senderName: result.message.author.name,
-            senderKind: 'human',
+            senderKind: input.senderKind ?? 'human',
           },
         });
         this.emitJournalEntry(entry);
+      }
+      if (input.requester) {
+        for (const delivery of result.pending) {
+          this.turnRequesters.set(delivery.operationId, input.requester);
+        }
       }
       this.emit('v4.bot_group.message', {
         groupId: input.groupId,
@@ -1001,6 +1182,89 @@ export class BotGroupRuntime {
     readonly stoppedOperationIds: readonly string[];
   }> {
     return this.enqueue(groupId, async () => {
+      const groupBefore = this.store.getGroup(groupId);
+      const messagesBefore = this.store.listMessages(groupId, '', {limit: 500});
+      const anchorIdx = messagesBefore.findIndex(m => m.id === messageId);
+      const anchorMessage = anchorIdx >= 0 ? messagesBefore[anchorIdx] : null;
+      const userTurnIndex =
+        anchorIdx >= 0
+          ? messagesBefore
+              .slice(0, anchorIdx)
+              .filter(m => m.author.kind === 'owner').length
+          : undefined;
+      const roomSessionId = botRoomSessionId(groupId);
+
+      // Rewind underlying persistent CLI sessions for every group member before truncating DB rows.
+      if (groupBefore && anchorMessage) {
+        const nativeDir = join(this.dataDir, 'native-sessions');
+        for (const member of groupBefore.members) {
+          const bot = this.botWorkspaces
+            .list()
+            .find(b => b.id === member.botId);
+          const cliId = member.nativeCli || bot?.primaryCli;
+          if (!cliId) continue;
+          const sessionFile =
+            cliId === 'pi'
+              ? member.sessionFile ||
+                this.memberSessionFile(member.botId, member.sessionId)
+              : undefined;
+          const poolKey = BotGroupRuntime.persistentKey(
+            groupId,
+            this.journalChannelId(anchorMessage.threadId || ''),
+            member.botId,
+          );
+          const outcome = await executeNativeRewind({
+            pool: this.persistentPool,
+            poolKey,
+            sessionPrefix: roomSessionId,
+            cliId,
+            sessionFile,
+            providerSessionId: member.providerSessionId,
+            targetText: anchorMessage.text,
+            userTurnIndex,
+            outputDir: nativeDir,
+          }).catch(() => ({ok: false as const}));
+          if (outcome.ok) {
+            if (outcome.resetSession) {
+              this.store.updateMemberSession(
+                groupId,
+                member.botId,
+                member.sessionId,
+                {
+                  cli: cliId,
+                  providerSessionId: '',
+                  sessionFile:
+                    cliId === 'pi'
+                      ? this.memberSessionFile(
+                          member.botId,
+                          `${member.sessionId}-${randomUUID().slice(0, 6)}`,
+                        )
+                      : undefined,
+                },
+              );
+            } else if (outcome.newSessionFile || outcome.newProviderSessionId) {
+              this.store.updateMemberSession(
+                groupId,
+                member.botId,
+                member.sessionId,
+                {
+                  cli: cliId,
+                  ...(outcome.newProviderSessionId
+                    ? {providerSessionId: outcome.newProviderSessionId}
+                    : {}),
+                  ...(outcome.newSessionFile
+                    ? {sessionFile: outcome.newSessionFile}
+                    : {}),
+                },
+              );
+            }
+          }
+        }
+      }
+      await this.persistentPool
+        ?.invalidateBySessionPrefix(roomSessionId)
+        .catch(() => {});
+
       const outcome = this.store.rewindFromMessage(groupId, messageId);
       for (const opId of outcome.stoppedOperationIds) {
         const active = this.activeTurns.get(opId);
@@ -1009,7 +1273,7 @@ export class BotGroupRuntime {
           this.activeTurns.delete(opId);
         }
       }
-      this.journalStore?.deleteEntriesForTurns(botRoomSessionId(groupId), [
+      this.journalStore?.deleteEntriesForTurns(roomSessionId, [
         ...outcome.removedMessageIds,
         ...outcome.stoppedOperationIds,
       ]);
@@ -1088,6 +1352,9 @@ export class BotGroupRuntime {
     const channelId = this.journalChannelId(delivery.threadId);
     let activeSessionId = '';
     let attemptId = options?.prestartedAttemptId ?? 1;
+    const isCurrentAttempt = () =>
+      !this.turnMachine ||
+      this.turnMachine.isCurrentAttempt(delivery.operationId, attemptId);
 
     try {
       const group = this.store.getGroup(delivery.groupId);
@@ -1171,10 +1438,6 @@ export class BotGroupRuntime {
           );
         }
       }
-
-      const isCurrentAttempt = () =>
-        !this.turnMachine ||
-        this.turnMachine.isCurrentAttempt(delivery.operationId, attemptId);
 
       const activeEntry = {
         groupId: delivery.groupId,
@@ -1576,6 +1839,7 @@ export class BotGroupRuntime {
         controller.signal.aborted ||
         !this.isDeliveryAuthorized(delivery, activeSessionId)
       ) {
+        if (!isCurrentAttempt()) return;
         const stoppedMsg = this.store.updateTurn(
           delivery.messageId,
           delivery.operationId,
@@ -1584,14 +1848,12 @@ export class BotGroupRuntime {
             completedAt: new Date().toISOString(),
           },
         );
-        if (isCurrentAttempt()) {
-          this.turnMachine?.failTurn(delivery.operationId, attemptId, {
-            reason: '已停止响应',
-            kind: 'user_stopped',
-            retryable: true,
-            postId: delivery.operationId,
-          });
-        }
+        this.turnMachine?.failTurn(delivery.operationId, attemptId, {
+          reason: '已停止响应',
+          kind: 'user_stopped',
+          retryable: true,
+          postId: delivery.operationId,
+        });
         if (stoppedMsg) {
           this.emit('v4.bot_group.message', {
             groupId: delivery.groupId,
@@ -1602,6 +1864,7 @@ export class BotGroupRuntime {
       }
 
       const completedAt = new Date().toISOString();
+      if (!isCurrentAttempt()) return;
       if (outcome.error && !outcome.text.trim()) {
         const failedMsg = this.store.updateTurn(
           delivery.messageId,
@@ -1613,24 +1876,38 @@ export class BotGroupRuntime {
             completedAt,
           },
         );
-        if (isCurrentAttempt()) {
-          this.turnMachine?.failTurn(delivery.operationId, attemptId, {
-            reason: outcome.error,
-            kind: /timeout|timed out|stalled/i.test(outcome.error)
-              ? 'idle_timeout'
-              : /unauthorized|401|auth/i.test(outcome.error)
-                ? 'auth_error'
-                : 'transient_error',
-            retryable: true,
-            postId: delivery.operationId,
-          });
-        }
+        this.turnMachine?.failTurn(delivery.operationId, attemptId, {
+          reason: outcome.error,
+          kind: /timeout|timed out|stalled/i.test(outcome.error)
+            ? 'idle_timeout'
+            : /unauthorized|401|auth/i.test(outcome.error)
+              ? 'auth_error'
+              : 'transient_error',
+          retryable: true,
+          postId: delivery.operationId,
+        });
         if (failedMsg) {
           this.emit('v4.bot_group.message', {
             groupId: delivery.groupId,
             message: failedMsg,
           });
         }
+        const requester = this.turnRequesters.get(delivery.operationId);
+        this.turnRequesters.delete(delivery.operationId);
+        this.emitTurnSettled({
+          groupId: delivery.groupId,
+          messageId: delivery.messageId,
+          operationId: delivery.operationId,
+          botId: bot.id,
+          botName: bot.name,
+          status: 'failed',
+          reply: '',
+          error: outcome.error,
+          durationMs,
+          toolCallsCount: outcome.toolTraces?.length ?? 0,
+          settledAtMs: Date.now(),
+          requester,
+        });
         return;
       }
 
@@ -1702,6 +1979,21 @@ export class BotGroupRuntime {
             message: quietMsg,
           });
         }
+        const requester = this.turnRequesters.get(delivery.operationId);
+        this.turnRequesters.delete(delivery.operationId);
+        this.emitTurnSettled({
+          groupId: delivery.groupId,
+          messageId: delivery.messageId,
+          operationId: delivery.operationId,
+          botId: bot.id,
+          botName: bot.name,
+          status: 'completed',
+          reply: '',
+          durationMs,
+          toolCallsCount: outcome.toolTraces?.length ?? 0,
+          settledAtMs: Date.now(),
+          requester,
+        });
         return;
       }
 
@@ -1743,6 +2035,21 @@ export class BotGroupRuntime {
           groupId: delivery.groupId,
           message: settledMsg,
         });
+        const requester = this.turnRequesters.get(delivery.operationId);
+        this.turnRequesters.delete(delivery.operationId);
+        this.emitTurnSettled({
+          groupId: delivery.groupId,
+          messageId: delivery.messageId,
+          operationId: delivery.operationId,
+          botId: bot.id,
+          botName: bot.name,
+          status: 'completed',
+          reply: cleanedReply,
+          durationMs,
+          toolCallsCount: outcome.toolTraces?.length ?? 0,
+          settledAtMs: Date.now(),
+          requester,
+        });
         if (!coldReview && !isBotHomeRoom(delivery.groupId))
           await this.handOffMentions(
             delivery.groupId,
@@ -1752,7 +2059,7 @@ export class BotGroupRuntime {
           );
       }
     } catch (error) {
-      if (!controller.signal.aborted) {
+      if (!controller.signal.aborted && isCurrentAttempt()) {
         const message = error instanceof Error ? error.message : String(error);
         const msg = this.store.updateTurn(
           delivery.messageId,
@@ -1782,6 +2089,24 @@ export class BotGroupRuntime {
             message: msg,
           });
         }
+        const requester = this.turnRequesters.get(delivery.operationId);
+        this.turnRequesters.delete(delivery.operationId);
+        this.emitTurnSettled({
+          groupId: delivery.groupId,
+          messageId: delivery.messageId,
+          operationId: delivery.operationId,
+          botId: delivery.botId,
+          botName:
+            this.botWorkspaces.list().find(b => b.id === delivery.botId)
+              ?.name ?? delivery.botId,
+          status: 'failed',
+          reply: '',
+          error: message,
+          durationMs: 0,
+          toolCallsCount: 0,
+          settledAtMs: Date.now(),
+          requester,
+        });
       }
     } finally {
       this.activeTurns.delete(delivery.operationId);
@@ -1845,15 +2170,8 @@ export class BotGroupRuntime {
           isHomeRoom && this.executeHomeHostTool
             ? input.bot.id === 'chief-supervisor'
               ? this.homeHostTools
-              : this.homeHostTools.filter(t =>
-                  [
-                    'workspace_list_projects',
-                    'workspace_probe_repo',
-                    'thread_list_status',
-                    'thread_inspect_trace',
-                    'thread_inspect_diff',
-                    'doc_annotation_gate_check',
-                  ].includes(t.name),
+              : this.homeHostTools.filter(
+                  t => t.name !== 'council_review_start',
                 )
             : [];
         const acquired = await this.persistentPool.acquire({
@@ -1929,7 +2247,7 @@ export class BotGroupRuntime {
               : reply.stderr || 'Persistent CLI error',
             thinking: reply.thinking?.trim() || thinkingBuf.trim() || undefined,
             toolTraces: collectedTools.length ? collectedTools : undefined,
-            durationMs: Math.max(0, Date.now() - startedMs),
+            durationMs: 0,
             transcriptPath: reply.transcriptPath || input.sessionFile,
             providerSessionId: reply.providerSessionId,
           };
