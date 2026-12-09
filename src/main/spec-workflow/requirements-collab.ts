@@ -2084,7 +2084,7 @@ export class RequirementsCollabEngine {
         channelId,
         postId: humanPost.id,
         targetAgentId: 'chief-supervisor',
-        targetAgentName: isEn ? 'Harnessless Bot' : 'Harnessless Bot',
+        targetAgentName: isEn ? 'Chief' : '管家',
         fromAuthor: humanPost.authorName,
         summary: trimmed.slice(0, 140),
       });
@@ -2468,7 +2468,7 @@ export class RequirementsCollabEngine {
     const origin = {
       channelId: post.channelId,
       parentPostId: post.parentPostId,
-      authorName: 'Harnessless Bot',
+      authorName: '管家',
     };
     const storedRun = this.db
       .prepare('SELECT options_json FROM v4_post_run_options WHERE post_id=?')

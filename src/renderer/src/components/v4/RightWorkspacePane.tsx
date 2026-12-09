@@ -45,6 +45,7 @@ import {
   type ThreadDrawerTabProps,
 } from './ThreadDrawerTab.tsx';
 import {VerifyHtmlTab} from './VerifyHtmlTab.tsx';
+import {WorkspaceOverviewSurface} from './WorkspaceOverviewSurface.tsx';
 import {
   localizeAgentName,
   localizeThreadTitle,
@@ -270,19 +271,23 @@ export function RightWorkspacePane({
 
   const isContextualView = !tabs.some(tb => tb.id === activeTab);
   const contextualTitle =
-    activeTab === 'delivery'
-      ? t(language, '工程交付现场', 'Delivery history')
-      : activeTab === 'thread'
-        ? t(language, '线程讨论', 'Thread')
-        : activeTab === 'profile'
-          ? t(language, '成员资料', 'Member Profile')
-          : activeTab === 'preview'
-            ? t(language, '媒体预览', 'Preview')
-            : activeTab === 'tasks'
-              ? t(language, '任务拆解', 'Tasks')
-              : activeTab === 'verify'
-                ? t(language, '验证与交付', 'Verify & Deliver')
-                : t(language, '运行详情', 'Inspector');
+    activeTab === 'overview'
+      ? t(language, '工作区概览', 'Overview')
+      : activeTab === 'delivery'
+        ? t(language, '工程交付现场', 'Delivery history')
+        : activeTab === 'thread'
+          ? t(language, '线程讨论', 'Thread')
+          : activeTab === 'profile'
+            ? t(language, '成员资料', 'Member Profile')
+            : activeTab === 'preview'
+              ? t(language, '媒体预览', 'Preview')
+              : activeTab === 'tasks'
+                ? t(language, '任务拆解', 'Tasks')
+                : activeTab === 'dag'
+                  ? t(language, '执行流程', 'Execution Flow')
+                  : activeTab === 'verify'
+                    ? t(language, '验证与交付', 'Verify & Deliver')
+                    : t(language, '运行详情', 'Inspector');
 
   const activeMember =
     activeTab === 'profile'
@@ -382,14 +387,16 @@ export function RightWorkspacePane({
                 </span>
               )}
             </div>
+          ) : activeTab === 'overview' ? (
+            <div className="mp-pane-title-bar">
+              <span className="mp-pane-heading">{contextualTitle}</span>
+            </div>
           ) : isContextualView ? (
             <div className="sd-inspector-context-bar">
               <button
                 type="button"
                 className="mp-pane-back-btn"
-                onClick={() =>
-                  onSelectTab(activeTab === 'verify' ? 'code' : 'doc')
-                }
+                onClick={() => onSelectTab('overview')}
               >
                 <CdsIcon name="CaretLeft" size="xs" />
                 <span className="mp-pane-back-title">{contextualTitle}</span>
@@ -491,6 +498,18 @@ export function RightWorkspacePane({
           resetKey={`${activeTab}:${fileSessionId ?? detail?.session.id ?? ''}:${focusedLiveThread?.threadId ?? activeThreadRootId ?? ''}`}
         >
           <Suspense fallback={<PaneLoadingFallback language={language} />}>
+            {activeTab === 'overview' && (
+              <WorkspaceOverviewSurface
+                mode="drawer"
+                language={language}
+                detail={detail}
+                sessionPlan={sessionPlan}
+                liveThreads={scopedLiveThreads}
+                onOpenTab={(tab, extra) => onSelectTab(tab, extra)}
+                onSelectLiveThread={onSelectLiveThread}
+                onOpenSettings={onOpenSettings}
+              />
+            )}
             {activeTab === 'delivery' && <DeliveryHistoryPane theme={theme} />}
             {activeTab === 'doc' && (
               <WorkspaceFileBrowser

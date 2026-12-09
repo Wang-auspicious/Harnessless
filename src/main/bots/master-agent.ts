@@ -700,7 +700,7 @@ export class MasterAgentEngine {
           if (botId !== 'chief-supervisor') {
             throw new ForgeError(
               'POLICY_DENIED',
-              '仅 Harnessless Bot 主控官可发起全组正交评审。',
+              '仅管家主控官可发起全组正交评审。',
               403,
             );
           }

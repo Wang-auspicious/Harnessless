@@ -190,8 +190,8 @@ function ThreadDecisionCard({
     (card.senderKind === 'bot'
       ? t(
           language,
-          `Bot 代决策 · ${card.senderName || card.decidedBy || 'Harnessless Bot'}`,
-          `Bot decision · ${card.senderName || card.decidedBy || 'Harnessless Bot'}`,
+          `Bot 代决策 · ${card.senderName || card.decidedBy || '管家'}`,
+          `Bot decision · ${card.senderName || card.decidedBy || 'Chief'}`,
         )
       : card.decidedBy || t(language, '人工已拍板', 'Decided by you'));
 

@@ -19,7 +19,11 @@ import type {
   MasterSession,
   UnifiedThreadProjection,
 } from '../../src/renderer/src/api/v4-types.ts';
-import type {BotSidebarSummaryPayload} from '../../src/shared/bot-group.ts';
+import {
+  botHomeRoomId,
+  parseBotHomeRoomId,
+  type BotSidebarSummaryPayload,
+} from '../../src/shared/bot-group.ts';
 
 function makeSession(overrides: Partial<MasterSession> = {}): MasterSession {
   return {
@@ -119,7 +123,7 @@ test('multi-level breadcrumb lists only project-opened bots, groups, direct thre
     threadId: 'chief-direct-1',
     title: '主控直属核查',
     botId: 'chief-supervisor',
-    botName: 'Harnessless Bot',
+    botName: '管家',
     status: 'running',
     completed: false,
     updatedAt: '2026-12-09T02:06:00.000Z',
@@ -128,7 +132,7 @@ test('multi-level breadcrumb lists only project-opened bots, groups, direct thre
     bots: [
       {
         botId: 'chief-supervisor',
-        name: 'Harnessless Bot',
+        name: '管家',
         kind: 'chief',
         avatar: '🐧',
         avatarColor: '#111',
@@ -226,7 +230,7 @@ test('multi-level breadcrumb lists only project-opened bots, groups, direct thre
     totals: {totalBots: 3, totalGroups: 2, attention: 0, unread: 0, working: 0},
   };
 
-  // 1) At Master Chat (Level 2): shows Harnessless Bot / repo-software-factory / 主聊天 / [Level 3 explorer]
+  // 1) Scheme A Project perspective at Master Chat: Project is root (no dead Chief root)
   const atMaster = buildConversationBreadcrumbSegments({
     ...noopHandlers,
     activeView: {kind: 'master_chat', session: masterSession},
@@ -237,22 +241,43 @@ test('multi-level breadcrumb lists only project-opened bots, groups, direct thre
   });
   assert.deepEqual(
     atMaster.map(s => s.kind),
-    ['chief', 'project', 'master_chat', 'explorer'],
+    ['project', 'master_chat', 'explorer'],
   );
-  assert.equal(atMaster[2]!.label, '主聊天');
-  const level3Items = atMaster[3]!.items ?? [];
-  // Must exclude unopened-qa and grp-other; must sort active (running) -> attention -> idle
+  assert.equal(atMaster[1]!.label, '主聊天');
+  const level3Items = atMaster[2]!.items ?? [];
+  // Excludes unopened bots and persistent groups; sorts running -> idle
   assert.deepEqual(
     level3Items.map(i => i.id),
-    ['thread:chief-direct-1', 'group:grp-1', 'bot:architect-lead'],
+    ['thread:chief-direct-1', 'bot:architect-lead'],
   );
   assert.deepEqual(
     level3Items.map(i => i.lamp),
-    ['running', 'attention', 'idle'],
+    ['running', 'idle'],
   );
 
-  // 2) At Specialist Bot Home (Level 3): shows trailing Level 4 explorer with its threads + forks
-  const atBotHome = buildConversationBreadcrumbSegments({
+  // 2a) Project-scoped Specialist Bot Home stays inside Project perspective
+  const atProjectBotHome = buildConversationBreadcrumbSegments({
+    ...noopHandlers,
+    activeView: {
+      kind: 'bot_home',
+      botId: 'architect-lead',
+      projectPath: 'C:\\tmp\\repo-software-factory',
+      group: null,
+    },
+    sessions: [masterSession, forkedWorkerSession],
+    liveThreads: [workerArch, workerMasterDirect],
+    botSidebarSummary: summary,
+    language: 'zh-CN',
+  });
+  assert.deepEqual(
+    atProjectBotHome.map(s => s.kind),
+    ['project', 'master_chat', 'collaborator', 'explorer'],
+  );
+  assert.equal(atProjectBotHome[2]!.label, '架构与规格 Bot');
+  assert.equal(atProjectBotHome[3]!.items?.length, 2);
+
+  // 2b) Global Specialist Bot Home (opened from Sidebar Bots without projectPath) roots at clickable Chief (`管家` / `Chief`)
+  const atGlobalBotHomeZh = buildConversationBreadcrumbSegments({
     ...noopHandlers,
     activeView: {kind: 'bot_home', botId: 'architect-lead', group: null},
     sessions: [masterSession, forkedWorkerSession],
@@ -261,13 +286,22 @@ test('multi-level breadcrumb lists only project-opened bots, groups, direct thre
     language: 'zh-CN',
   });
   assert.deepEqual(
-    atBotHome.map(s => s.kind),
-    ['chief', 'project', 'master_chat', 'collaborator', 'explorer'],
+    atGlobalBotHomeZh.map(s => s.kind),
+    ['chief', 'collaborator'],
   );
-  assert.equal(atBotHome[3]!.label, '架构与规格 Bot');
-  assert.equal(atBotHome[4]!.items?.length, 2);
+  assert.equal(atGlobalBotHomeZh[0]!.label, '管家');
+  assert.equal(typeof atGlobalBotHomeZh[0]!.onClick, 'function');
+  const atGlobalBotHomeEn = buildConversationBreadcrumbSegments({
+    ...noopHandlers,
+    activeView: {kind: 'bot_home', botId: 'architect-lead', group: null},
+    sessions: [masterSession, forkedWorkerSession],
+    liveThreads: [workerArch, workerMasterDirect],
+    botSidebarSummary: summary,
+    language: 'en',
+  });
+  assert.equal(atGlobalBotHomeEn[0]!.label, 'Chief');
 
-  // 3) At Forked Worker Thread: preserves FULL 5-level lineage (never drops 主聊天 or owning Bot!)
+  // 3) At Forked Worker Thread: preserves full project lineage (project > master_chat > bot > fork)
   const atForkedWorker = buildConversationBreadcrumbSegments({
     ...noopHandlers,
     activeView: {kind: 'master_chat', session: forkedWorkerSession},
@@ -278,14 +312,28 @@ test('multi-level breadcrumb lists only project-opened bots, groups, direct thre
   });
   assert.deepEqual(
     atForkedWorker.map(s => s.kind),
-    ['chief', 'project', 'master_chat', 'collaborator', 'worker'],
+    ['project', 'master_chat', 'collaborator', 'worker'],
   );
-  assert.equal(atForkedWorker[2]!.label, '主聊天');
-  assert.equal(atForkedWorker[3]!.label, '架构与规格 Bot');
+  assert.equal(atForkedWorker[1]!.label, '主聊天');
+  assert.equal(atForkedWorker[2]!.label, '架构与规格 Bot');
   assert.equal(
-    atForkedWorker[4]!.label,
+    atForkedWorker[3]!.label,
     '核查 persistent-cli 三家适配器 (fork)',
   );
+
+  // 4) Scheme A project-scoped Bot room IDs isolate independent projects cleanly
+  const globalRoom = botHomeRoomId('independent-critic');
+  const projARoom = botHomeRoomId('independent-critic', 'D:\\work\\proj-a');
+  const projBRoom = botHomeRoomId('independent-critic', 'D:\\work\\proj-b');
+  assert.equal(globalRoom, 'home-independent-critic');
+  assert.notEqual(projARoom, globalRoom);
+  assert.notEqual(projARoom, projBRoom);
+  assert.deepEqual(parseBotHomeRoomId(globalRoom), {
+    botId: 'independent-critic',
+    projectHash: null,
+  });
+  assert.equal(parseBotHomeRoomId(projARoom)?.botId, 'independent-critic');
+  assert.ok(parseBotHomeRoomId(projARoom)?.projectHash);
 });
 
 test('message tools preserve verbatim payload and thread_spawn projects as standalone launch card', () => {
@@ -453,7 +501,7 @@ test('turn_completed back-binds persisted CollabPostRecord onto streamed assista
     channelId: 'ch-main-1',
     parentPostId: null,
     authorId: 'chief-supervisor',
-    authorName: 'Harnessless Bot',
+    authorName: '管家',
     authorKind: 'agent' as const,
     authorAvatar: '',
     authorColor: '#111',
@@ -595,4 +643,32 @@ test('middle-ellipsis preserves opening/closing chars and (fork) suffix; legacy 
   assert.equal(parsed?.[0]?.subject, '核查 persistent-cli 三家适配器历史操作');
   assert.equal(parsed?.[0]?.body, '核查完成，未改任何文件。');
   assert.ok(!JSON.stringify(parsed).includes('60ms'));
+
+  // Legacy dead Bot intro stub should be filtered from timeline projection
+  const filteredBlocks = projectSessionTimeline({
+    entries: [
+      {
+        entryId: 'legacy-intro-1',
+        sessionId: 'bot-room:home-qa-visual-verifier',
+        channelId: 'main',
+        turnId: 't-intro',
+        attemptId: 1,
+        seq: 1,
+        kind: 'assistant_text',
+        itemKey: 'assistant_text:intro',
+        status: 'completed',
+        supersededByAttemptId: null,
+        createdAt: '2026-12-09T02:00:00.000Z',
+        updatedAt: '2026-12-09T02:00:00.000Z',
+        payload: {
+          text: 'QA 验收 Bot 已就绪（pi · opencode-go/glm-5.3-flash）。\n你可以直接在这里发跨项目指令，我会查看项目上下文并协调隔离工程线程，完工后将回执汇总回本主聊。',
+        },
+      },
+    ],
+    posts: [],
+    activeTurn: null,
+    latestTurn: null,
+    language: 'zh-CN',
+  });
+  assert.equal(filteredBlocks.length, 0);
 });

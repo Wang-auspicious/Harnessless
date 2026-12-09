@@ -16,9 +16,10 @@ import type {
 } from '../../../../../shared/bot-group.ts';
 import {
   botRoomSessionId,
-  isBotHomeRoom,
+  parseBotHomeRoomId,
 } from '../../../../../shared/bot-group.ts';
 import type {
+  GatewaySnapshot,
   UnifiedThreadProjection,
   WorkspaceTabId,
 } from '../../../api/v4-types.ts';
@@ -58,6 +59,7 @@ import type {BreadcrumbSegment} from '../conversation-breadcrumb-model.ts';
 import {t, type StudioLang} from '../studioLocale.ts';
 import {BotAvatar} from './BotAvatar.tsx';
 import {
+  botApi,
   deleteBotGroup,
   getBotGroup,
   openBotHomeRoom,
@@ -72,8 +74,10 @@ import './bot-group-room.css';
 export interface BotGroupRoomViewProps {
   readonly onRefreshModels?: () => void;
   readonly detectedClis: readonly DiscoveredLocalCli[];
+  readonly gateway?: GatewaySnapshot | null;
   readonly theme: 'light' | 'dark';
   readonly groupId: string;
+  readonly projectPath?: string;
   readonly bots: readonly BotSidebarBotSummary[];
   readonly language: StudioLang;
   readonly liveThreads?: readonly UnifiedThreadProjection[];
@@ -103,8 +107,10 @@ function formatClock(iso: string, language: StudioLang): string {
 
 export function BotGroupRoomView({
   groupId,
+  projectPath,
   onRefreshModels,
   detectedClis,
+  gateway = null,
   theme,
   bots,
   language,
@@ -120,21 +126,55 @@ export function BotGroupRoomView({
   onGroupDeleted,
 }: BotGroupRoomViewProps): ReactElement {
   const roomSessionId = useMemo(() => botRoomSessionId(groupId), [groupId]);
-  const homeBotId = isBotHomeRoom(groupId)
-    ? groupId.slice('home-'.length)
-    : null;
+  const homeBotId = parseBotHomeRoomId(groupId)?.botId ?? null;
   const homeBot = bots.find(bot => bot.botId === homeBotId);
   const homeName = homeBot?.name;
   const [run, setRun] = useComposerRun('bot:' + groupId);
   const modelCatalog = useMemo(
-    () => buildComposerModels(detectedClis),
-    [detectedClis],
+    () => buildComposerModels(detectedClis, gateway),
+    [detectedClis, gateway],
+  );
+  const handleRunChange = useCallback(
+    (patch: Parameters<typeof setRun>[0]) => {
+      setRun(patch);
+      if (
+        homeBotId &&
+        (patch.cliId !== undefined || patch.model !== undefined)
+      ) {
+        const nextCli = patch.cliId ?? run.cliId ?? homeBot?.primaryCli;
+        const nextModel = patch.model ?? run.model ?? homeBot?.model ?? '';
+        if (nextCli) {
+          void botApi
+            .updateBot(homeBotId, {
+              primaryCli: nextCli,
+              model: nextModel,
+            })
+            .then(() => onGroupChanged?.())
+            .catch(() => {
+              // Keep local composer selection even if backend manifest write fails transiently.
+            });
+        }
+      }
+    },
+    [
+      homeBot?.model,
+      homeBot?.primaryCli,
+      homeBotId,
+      onGroupChanged,
+      run.cliId,
+      run.model,
+      setRun,
+    ],
   );
   const cliId = run.cliId ?? homeBot?.primaryCli;
   const model = run.model ?? homeBot?.model;
   const unavailableModel = isUnavailableCliModel(detectedClis, cliId, model);
   const activeModel = modelCatalog.find(
-    entry => entry.cliId === cliId && entry.modelId === model,
+    entry =>
+      (entry.cliId && entry.cliId === cliId && entry.modelId === model) ||
+      (run.providerId &&
+        entry.providerId === run.providerId &&
+        entry.modelId === model),
   );
   const initialized = useRef<string | null>(null);
   const [group, setGroup] = useState<BotGroup | null>(null);
@@ -161,7 +201,7 @@ export function BotGroupRoomView({
   const loadRoom = useCallback(async () => {
     try {
       if (homeBotId && initialized.current !== groupId) {
-        await openBotHomeRoom(homeBotId);
+        await openBotHomeRoom(homeBotId, projectPath);
         initialized.current = groupId;
       }
       const [groupRes, journalRes] = await Promise.all([
@@ -180,7 +220,7 @@ export function BotGroupRoomView({
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
-  }, [groupId, homeBotId, roomSessionId]);
+  }, [groupId, homeBotId, projectPath, roomSessionId]);
 
   useEffect(() => {
     void loadRoom();
@@ -806,7 +846,7 @@ export function BotGroupRoomView({
               theme={theme}
               modelLabel={[cliId, model].filter(Boolean).join(' · ')}
               runOptions={run}
-              setRunOptions={setRun}
+              setRunOptions={handleRunChange}
               canSetEffort={hasCliEffort(cliId)}
               permissionMode={run.permissionMode ?? DEFAULT_CLI_PERMISSION_MODE}
               onChangePermissionMode={mode => {

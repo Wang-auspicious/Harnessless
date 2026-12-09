@@ -869,7 +869,7 @@ export function buildSidebarProjectTree(
       botPresenceMap.set('chief-supervisor', {
         brand: 'master',
         botId: 'chief-supervisor',
-        label: 'Harnessless Bot',
+        label: '管家',
         isWorking: activeWorkerCount > 0,
       });
     }

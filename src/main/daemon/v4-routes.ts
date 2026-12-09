@@ -3310,7 +3310,7 @@ export async function handleV4Route(
       senderKindRaw === 'bot' ? 'bot' : 'human';
     const senderName =
       optString(body, 'senderName', '', 120).trim() ||
-      (senderKind === 'bot' ? 'Harnessless Bot' : '你');
+      (senderKind === 'bot' ? '管家' : '你');
     const composerRun = parseComposerRun(body.composerRun);
     const lang = resolveRequestLanguage(req, body) ?? 'zh-CN';
     const store = master.getStore();

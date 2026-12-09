@@ -96,6 +96,7 @@ export type ActiveConversationView =
   | {
       readonly kind: 'bot_home';
       readonly botId: string;
+      readonly projectPath?: string;
       readonly group: BotGroup | null;
       readonly isRunning?: boolean;
       readonly hasFailed?: boolean;
@@ -121,7 +122,7 @@ export interface BuildConversationBreadcrumbInput {
   readonly onOpenBotManager: () => void;
   readonly onSelectSession: (sessionId: string) => void;
   readonly onNewProjectConversation?: (repoId: string) => void;
-  readonly onOpenBotHome: (botId: string) => void;
+  readonly onOpenBotHome: (botId: string, projectPath?: string) => void;
   readonly onOpenBotGroup: (groupId: string) => void;
   readonly onOpenThread: (thread: UnifiedThreadProjection) => void;
 }
@@ -373,18 +374,21 @@ export function buildConversationBreadcrumbSegments(
   const botsById = new Map(bots.map(b => [b.botId, b]));
   const sessionsById = new Map(sessions.map(s => [s.id, s]));
   const chiefBot = botsById.get('chief-supervisor');
+  const chiefLabel = t(language, '管家', 'Chief');
   const chiefAvatar: BreadcrumbAvatarSpec = chiefBot
-    ? toAvatarSpec(chiefBot)
+    ? {...toAvatarSpec(chiefBot), name: chiefLabel}
     : {
         avatar: '🐧',
         avatarColor: '#1f2937',
         avatarOutfit: null,
-        name: 'Harnessless Bot',
+        name: chiefLabel,
       };
 
   const buckets = buildProjectBuckets(sessions);
 
   // Determine the active project bucket from the current view
+  // Scheme A: Global Bot Home (opened from Sidebar Bots with no projectPath) stays in Global perspective
+  // rooted at clickable Chief (`管家`). Project-scoped Bot Home (with projectPath) stays in Project perspective.
   let targetPathKey = '';
   let targetSession: MasterSession | null = null;
   if (activeView.kind === 'master_chat') {
@@ -399,13 +403,13 @@ export function buildConversationBreadcrumbSegments(
       null;
     targetPathKey = normalizePathKey(targetSession?.workspacePath);
   } else if (activeView.kind === 'bot_home') {
-    const summaryBot = botsById.get(activeView.botId);
-    targetPathKey = normalizePathKey(
-      activeView.group?.projectPath ||
-        summaryBot?.homeProjectPath ||
-        summaryBot?.openedProjectPaths?.[0] ||
-        fallbackSession?.workspacePath,
-    );
+    const explicitProject =
+      activeView.projectPath?.trim() ||
+      (activeView.group?.id.includes('--proj-')
+        ? activeView.group.projectPath
+        : '') ||
+      '';
+    targetPathKey = normalizePathKey(explicitProject);
   } else if (activeView.kind === 'bot_group') {
     const summaryGroup = groups.find(g => g.groupId === activeView.groupId);
     targetPathKey = normalizePathKey(
@@ -492,45 +496,43 @@ export function buildConversationBreadcrumbSegments(
     ...projectEntries.map(p => p.lamp ?? 'idle'),
   ]);
 
-  const segments: BreadcrumbSegment[] = [
-    {
-      id: 'root:chief',
-      kind: 'chief',
-      label: chiefAvatar.name || 'Harnessless Bot',
-      title: t(language, 'Harnessless Bot 主控', 'Harnessless Bot Coordinator'),
-      botAvatar: chiefAvatar,
-      lamp: chiefLamp,
-      isLeaf: !currentBucket,
-      items: [
-        {
-          id: 'chief:inbox',
-          kind: 'chief',
-          label: t(
-            language,
-            'Harnessless Bot · 全局中枢',
-            'Harnessless Bot · Hub',
-          ),
-          botAvatar: chiefAvatar,
-          lamp: chiefLamp,
-          active:
-            activeView.kind === 'master_chat' &&
-            activeView.session?.id === BOT_INBOX_SESSION_ID,
-          onSelect: input.onOpenChiefInbox,
-        },
-        {
-          id: 'chief:manage-bots',
-          kind: 'action',
-          label: t(language, '管理全部 Bots 与人设…', 'Manage all Bots…'),
-          onSelect: input.onOpenBotManager,
-        },
-      ],
-    },
-  ];
-
-  // If no project context (e.g., global Chief Inbox or project-less bot room)
+  // Global perspective: clickable Chief (`管家`) root -> global Bots or Projects explorer
   if (!currentBucket) {
-    if (projectEntries.length > 0 && activeView.kind === 'master_chat') {
-      segments.push({
+    const globalSegments: BreadcrumbSegment[] = [
+      {
+        id: 'root:chief',
+        kind: 'chief',
+        label: chiefLabel,
+        title: t(language, '管家 · 跨项目主控', 'Chief · Cross-project hub'),
+        botAvatar: chiefAvatar,
+        lamp: chiefLamp,
+        isLeaf: activeView.kind === 'master_chat',
+        onClick: input.onOpenChiefInbox,
+        items: [
+          {
+            id: 'chief:inbox',
+            kind: 'chief',
+            label: t(language, '管家 · 跨项目主聊', 'Chief · Global chat'),
+            botAvatar: chiefAvatar,
+            lamp: chiefLamp,
+            active:
+              activeView.kind === 'master_chat' &&
+              activeView.session?.id === BOT_INBOX_SESSION_ID,
+            onSelect: input.onOpenChiefInbox,
+          },
+          ...projectEntries,
+          {
+            id: 'chief:manage-bots',
+            kind: 'action',
+            label: t(language, '管理全部 Bots…', 'Manage all Bots…'),
+            onSelect: input.onOpenBotManager,
+          },
+        ],
+      },
+    ];
+
+    if (activeView.kind === 'master_chat' && projectEntries.length > 0) {
+      globalSegments.push({
         id: 'explorer:projects',
         kind: 'explorer',
         label: t(language, '选择项目', 'Projects'),
@@ -539,7 +541,27 @@ export function buildConversationBreadcrumbSegments(
       });
     } else if (activeView.kind === 'bot_home') {
       const bot = botsById.get(activeView.botId);
-      segments.push({
+      const globalBotEntries: BreadcrumbMenuEntry[] = bots
+        .filter(b => b.botId !== 'chief-supervisor')
+        .map(b => ({
+          id: `bot:${b.botId}`,
+          kind: 'bot_home' as const,
+          label: b.name,
+          subtitle: t(language, '跨项目主聊', 'Global chat'),
+          botAvatar: toAvatarSpec(b),
+          lamp: resolveBotLampTone(
+            b,
+            liveBotActivity?.[b.botId],
+            activeView.botId === b.botId ? activeView.isRunning : undefined,
+            activeView.botId === b.botId ? activeView.hasFailed : undefined,
+          ),
+          active: b.botId === activeView.botId,
+          updatedAt: b.homeUpdatedAt || b.updatedAt,
+          onSelect: () => input.onOpenBotHome(b.botId),
+        }))
+        .sort(compareBreadcrumbEntries);
+
+      globalSegments.push({
         id: `bot:${activeView.botId}`,
         kind: 'collaborator',
         label: bot?.name || activeView.group?.name || activeView.botId,
@@ -551,10 +573,11 @@ export function buildConversationBreadcrumbSegments(
           activeView.hasFailed,
         ),
         isLeaf: true,
+        items: globalBotEntries.length > 0 ? globalBotEntries : undefined,
       });
     } else if (activeView.kind === 'bot_group') {
       const groupSummary = groups.find(g => g.groupId === activeView.groupId);
-      segments.push({
+      globalSegments.push({
         id: `group:${activeView.groupId}`,
         kind: 'collaborator',
         label:
@@ -567,22 +590,35 @@ export function buildConversationBreadcrumbSegments(
         isLeaf: true,
       });
     }
-    return segments;
+    return globalSegments;
   }
 
-  // Level 1: Project
+  // Scheme A Project perspective: Project is Level 0 root (no dead Chief placeholder).
   const currentProjectEntry = projectEntries.find(
     e => e.id === `proj:${currentBucket!.key}`,
   );
-  segments.push({
-    id: `proj:${currentBucket.key}`,
-    kind: 'project',
-    label: currentBucket.folderName,
-    title: currentBucket.workspacePath || currentBucket.folderName,
-    projectColor: resolveProjectDotColor(currentBucket.folderName),
-    lamp: currentProjectEntry?.lamp ?? 'idle',
-    items: projectEntries,
-  });
+  const projectMenuEntries: BreadcrumbMenuEntry[] = [
+    ...projectEntries,
+    {
+      id: 'chief:inbox',
+      kind: 'chief',
+      label: t(language, '管家 · 跨项目主聊', 'Chief · Global chat'),
+      botAvatar: chiefAvatar,
+      lamp: chiefLamp,
+      onSelect: input.onOpenChiefInbox,
+    },
+  ];
+  const segments: BreadcrumbSegment[] = [
+    {
+      id: `proj:${currentBucket.key}`,
+      kind: 'project',
+      label: currentBucket.folderName,
+      title: currentBucket.workspacePath || currentBucket.folderName,
+      projectColor: resolveProjectDotColor(currentBucket.folderName),
+      lamp: currentProjectEntry?.lamp ?? 'idle',
+      items: projectMenuEntries,
+    },
+  ];
 
   // Level 2: Master Chats under this Project
   const masterSessions = currentBucket.sessions.filter(
@@ -800,46 +836,12 @@ export function buildConversationBreadcrumbSegments(
       active: activeLevel3BotId === bot.botId,
       section: t(language, '已打开的 Bot 主聊天', 'Opened Bots'),
       updatedAt: bot.homeUpdatedAt || bot.updatedAt,
-      onSelect: () => input.onOpenBotHome(bot.botId),
+      onSelect: () =>
+        input.onOpenBotHome(bot.botId, currentBucket!.workspacePath),
     });
   }
 
-  // 2) Project-scoped Discussion Groups
-  for (const g of groups) {
-    const belongsHere =
-      activeLevel3GroupId === g.groupId ||
-      normalizePathKey(g.projectPath) === currentBucket.key;
-    if (!belongsHere) continue;
-    const faceBots = g.memberBotIds
-      .map(id => botsById.get(id))
-      .filter((b): b is BotSidebarBotSummary => Boolean(b))
-      .slice(0, 2)
-      .map(toAvatarSpec);
-    const groupLamp = resolveGroupLampTone(
-      g,
-      activeView.kind === 'bot_group' && activeView.groupId === g.groupId
-        ? activeView.isRunning
-        : undefined,
-      activeView.kind === 'bot_group' && activeView.groupId === g.groupId
-        ? activeView.hasFailed
-        : undefined,
-    );
-    level3Entries.push({
-      id: `group:${g.groupId}`,
-      kind: 'bot_group',
-      label: g.name,
-      subtitle: t(language, '讨论群组', 'Group'),
-      badge: `${g.memberBotIds.length}`,
-      groupAvatars: faceBots,
-      lamp: groupLamp,
-      active: activeLevel3GroupId === g.groupId,
-      section: t(language, '讨论群组', 'Groups'),
-      updatedAt: g.updatedAt,
-      onSelect: () => input.onOpenBotGroup(g.groupId),
-    });
-  }
-
-  // 3) Master-direct threads & master-direct forks
+  // 2) Master-direct threads & master-direct forks (persistent discussion groups omitted from nav)
   for (const th of masterDirectThreads) {
     const lamp = resolveSidebarDotTone(th.status, th.isStalled);
     const displayTitle = cleanSidebarDisplayTitle(

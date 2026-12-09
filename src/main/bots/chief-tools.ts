@@ -32,7 +32,7 @@ import type {
 import {createWorkspaceTask} from '../orchestration/task-context.ts';
 import {listOpenFormalDecisions} from '../orchestration/formal-decisions.ts';
 import {isBotInboxConversation} from '../../shared/bot-chat.ts';
-import {isBotHomeRoom} from '../../shared/bot-group.ts';
+import {isBotHomeRoom, parseBotHomeRoomId} from '../../shared/bot-group.ts';
 import type {BotTurnRequester} from './bot-group-runtime.ts';
 import {isDemoWorkspacePath} from '../persistence/workspace-path.ts';
 import {
@@ -333,7 +333,7 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
               const homeId = `home-${b.id}`;
               const activeThreads = allThreads.filter(
                 t =>
-                  t.sourceSessionId === homeId &&
+                  parseBotHomeRoomId(t.sourceSessionId)?.botId === b.id &&
                   ['starting', 'running', 'queued'].includes(t.status),
               ).length;
               return {
@@ -368,11 +368,11 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
           a.repoId,
           a.projectPath,
         );
-        const home = master.botGroups.openHome(targetBot.id);
+        const home = master.botGroups.openHome(targetBot.id, projectPath);
         const senderBot = ctx.botId
           ? master.botWorkspaces.list().find(b => b.id === ctx.botId)
           : master.botWorkspaces.list().find(b => b.id === 'chief-supervisor');
-        const senderName = senderBot?.name ?? 'Harnessless Bot';
+        const senderName = senderBot?.name ?? '管家';
         const effectiveCli = a.cliId?.trim() || targetBot.primaryCli;
         const effectiveModel = a.model?.trim() || targetBot.model || undefined;
         const composerRun =
@@ -510,7 +510,7 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
           const sent = await master.botGroups.sendMessage({
             groupId: group.id,
             text: a.initialMessage.trim(),
-            authorName: senderBot?.name ?? 'Harnessless Bot',
+            authorName: senderBot?.name ?? '管家',
             senderKind: 'bot',
             projectPath,
           });
@@ -547,7 +547,7 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
         const sent = await master.botGroups.sendMessage({
           groupId: a.groupId,
           text: a.message,
-          authorName: senderBot?.name ?? 'Harnessless Bot',
+          authorName: senderBot?.name ?? '管家',
           senderKind: 'bot',
         });
         if (a.waitForReplies) {
@@ -1036,7 +1036,7 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
           master.collab.postAgentNotice(ctx.sourceSessionId, {
             channelId: ctx.channelId,
             parentPostId: ctx.sourcePostId,
-            authorName: 'Harnessless Bot',
+            authorName: '管家',
             modelLabel: '待决事项',
             content:
               a.question +

@@ -605,7 +605,7 @@ export function EngineeringTasksView({
     const rows: EnoActivityRow[] = [];
     const createdDate = formatTaskTime(selectedTask.createdAt);
     const updatedDate = formatTaskTime(selectedTask.updatedAt);
-    const reporter = 'Harnessless Bot';
+    const reporter = '管家';
     const assignee = liveExec.agentName;
 
     rows.push({
@@ -1255,7 +1255,7 @@ export function EngineeringTasksView({
                         size={14}
                       />
                     </span>
-                    <span>Harnessless Bot</span>
+                    <span>管家</span>
                   </dd>
                 </div>
 

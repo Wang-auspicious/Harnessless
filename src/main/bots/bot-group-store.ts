@@ -3,7 +3,6 @@ import type {DatabaseSync} from 'node:sqlite';
 import {
   botGroupMemberSessionId,
   botHomeRoomId,
-  botHomeSessionId,
   isBotHomeRoom,
   type BotGroup,
   type BotGroupLatest,
@@ -247,13 +246,29 @@ export class BotGroupStore {
     );
   }
 
-  openHome(botId: string, name: string, homePath: string): BotGroup {
-    const id = botHomeRoomId(botId);
+  openHome(
+    botId: string,
+    name: string,
+    homePath: string,
+    projectPath?: string,
+  ): BotGroup {
+    const scopedProject = (projectPath ?? '').trim();
+    const id = botHomeRoomId(botId, scopedProject || undefined);
     return this.transaction(
       () =>
         this.getGroup(id) ??
-        this.insertRoom(id, name, [botId], 'all', homePath),
+        this.insertRoom(id, name, [botId], 'all', scopedProject || homePath),
     );
+  }
+
+  listHomeRoomsForBot(botId: string): readonly BotGroup[] {
+    const globalId = botHomeRoomId(botId);
+    const rows = this.db
+      .prepare(
+        'SELECT * FROM bot_groups WHERE id = ? OR id LIKE ? ORDER BY updated_at DESC',
+      )
+      .all(globalId, `${globalId}--proj-%`) as Record<string, unknown>[];
+    return rows.map(row => this.hydrateGroup(row));
   }
 
   private insertRoom(
@@ -267,7 +282,7 @@ export class BotGroupStore {
     const members: BotGroupMember[] = botIds.map(botId => ({
       botId,
       sessionId: isBotHomeRoom(id)
-        ? botHomeSessionId(botId)
+        ? `bot-home-session-${id.slice('home-'.length)}`
         : botGroupMemberSessionId(id, botId),
       joinedAt: now,
       stoppedThroughSequence: 0,

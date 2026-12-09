@@ -482,7 +482,7 @@ export class BotGroupRuntime {
         patch as Parameters<BotWorkspaceStore['update']>[1],
       );
     }
-    let home = this.openHome(bot.id);
+    let home = this.openHome(bot.id, input.projectPath);
     const targetProjectPath = input.projectPath?.trim() || home.projectPath;
     if (targetProjectPath && targetProjectPath !== home.projectPath) {
       home = this.updateGroup(home.id, {projectPath: targetProjectPath});
@@ -635,6 +635,7 @@ export class BotGroupRuntime {
 
   async deliverMailboxWake(input: {
     readonly botId: string;
+    readonly targetGroupId?: string;
     readonly text: string;
     readonly batchCount: number;
     readonly latencyMs: number;
@@ -644,7 +645,10 @@ export class BotGroupRuntime {
     readonly message: BotGroupMessage;
     readonly wokenBotIds: readonly string[];
   }> {
-    const home = this.openHome(input.botId);
+    const home =
+      (input.targetGroupId
+        ? this.store.getGroup(input.targetGroupId)
+        : undefined) ?? this.openHome(input.botId);
     const firstReceipt = input.mailReceipts?.[0];
     const cleanSender =
       input.batchCount === 1
@@ -715,12 +719,13 @@ export class BotGroupRuntime {
     });
   }
 
-  openHome(botId: string): BotGroup {
+  openHome(botId: string, projectPath?: string): BotGroup {
     const bot = this.botWorkspaces.get(botId);
     return this.store.openHome(
       bot.id,
       bot.name,
       this.botWorkspaces.botDirectory(bot.id),
+      projectPath,
     );
   }
 

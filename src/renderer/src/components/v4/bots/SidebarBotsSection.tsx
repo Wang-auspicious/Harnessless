@@ -1,6 +1,6 @@
 import {useMemo, useState, type ReactElement} from 'react';
 import {
-  botHomeRoomId,
+  parseBotHomeRoomId,
   rankBotsBySignal,
   type BotSidebarBotSummary,
   type BotSidebarGroupSummary,
@@ -81,7 +81,8 @@ export function clearStoppedGroupBotActivity(
   const groupId = eventData['groupId'];
   if (typeof groupId === 'string' && groupId) {
     if (groupId.startsWith('home-')) {
-      botIdsToClear.add(groupId.slice('home-'.length));
+      const parsed = parseBotHomeRoomId(groupId);
+      if (parsed) botIdsToClear.add(parsed.botId);
     } else {
       const group = groups.find(g => g.groupId === groupId);
       if (group) {
@@ -124,13 +125,9 @@ export function SidebarBotsSection({
   onToggleCollapsed,
   onToggleHideSleeping,
   onOpenBot,
-  onOpenBotGroup,
   onOpenWorker,
-  onOpenCreateGroup,
   onOpenBotManager,
 }: SidebarBotsSectionProps): ReactElement {
-  const [specGroupsExpanded, setSpecGroupsExpanded] = useState(false);
-  const [projectGroupsExpanded, setProjectGroupsExpanded] = useState(false);
   const [expandedWorkerBots, setExpandedWorkerBots] = useState<Set<string>>(
     () => new Set(),
   );
@@ -140,7 +137,6 @@ export function SidebarBotsSection({
   const [query, setQuery] = useState('');
   const needle = showSearch ? query.trim().toLowerCase() : '';
   const bots = summary?.bots ?? [];
-  const groups = summary?.groups ?? [];
   const totals = summary?.totals ?? {
     totalBots: 0,
     totalGroups: 0,
@@ -149,14 +145,13 @@ export function SidebarBotsSection({
     working: 0,
   };
 
-  const botsById = useMemo(() => new Map(bots.map(b => [b.botId, b])), [bots]);
-
   const rankedCollapsedBots = useMemo(
     () => selectCollapsedSidebarBots(bots),
     [bots],
   );
 
-  // Harnessless Bot (chief-supervisor / kind === 'chief') is permanently pinned and never hidden.
+  // Chief (chief-supervisor / kind === 'chief') is permanently pinned and never hidden.
+  const activeHomeBotId = parseBotHomeRoomId(activeBotGroupId)?.botId ?? null;
   const visibleBots = useMemo(() => {
     if (!hideSleeping) return bots;
     return bots.filter(
@@ -164,47 +159,14 @@ export function SidebarBotsSection({
         isChiefBot(b) ||
         b.signal !== null ||
         b.botId === activeBotId ||
-        activeBotGroupId === botHomeRoomId(b.botId) ||
+        activeHomeBotId === b.botId ||
         (chiefHomeActive && b.botId === 'chief-supervisor') ||
         b.workingCount > 0 ||
         b.attentionCount > 0,
     );
-  }, [bots, hideSleeping, activeBotId, activeBotGroupId, chiefHomeActive]);
+  }, [bots, hideSleeping, activeBotId, activeHomeBotId, chiefHomeActive]);
 
   const hiddenSleepingCount = Math.max(0, bots.length - visibleBots.length);
-
-  const visibleGroups = useMemo(() => {
-    if (!hideSleeping) return groups;
-    return groups.filter(
-      g => g.signal !== null || g.groupId === activeBotGroupId,
-    );
-  }, [groups, hideSleeping, activeBotGroupId]);
-
-  const {regularGroups, projectArchiveGroups, specReviewGroups} =
-    useMemo(() => {
-      const regular: BotSidebarGroupSummary[] = [];
-      const projectArchive: BotSidebarGroupSummary[] = [];
-      const spec: BotSidebarGroupSummary[] = [];
-      for (const g of visibleGroups) {
-        if (/^Spec\s*评审/i.test(g.name) && !needle) {
-          spec.push(g);
-        } else if (
-          Boolean(g.projectPath) &&
-          !needle &&
-          g.signal === null &&
-          g.groupId !== activeBotGroupId
-        ) {
-          projectArchive.push(g);
-        } else {
-          regular.push(g);
-        }
-      }
-      return {
-        regularGroups: regular,
-        projectArchiveGroups: projectArchive,
-        specReviewGroups: spec,
-      };
-    }, [visibleGroups, needle, activeBotGroupId]);
 
   const urgencyLabel =
     totals.attention > 0
@@ -219,15 +181,16 @@ export function SidebarBotsSection({
 
   const renderBotRow = (bot: BotSidebarBotSummary): ReactElement => {
     const isChief = isChiefBot(bot);
+    const displayName = isChief ? t(language, '管家', 'Chief') : bot.name;
     const isHome =
-      activeBotGroupId === botHomeRoomId(bot.botId) ||
+      activeHomeBotId === bot.botId ||
       (chiefHomeActive && bot.botId === 'chief-supervisor');
     const isActive = isHome || activeBotId === bot.botId;
     const liveActivity = liveBotActivity[bot.botId] || bot.activeActivity || '';
     const tone = resolveBotSignalTone(bot, Boolean(liveBotActivity[bot.botId]));
     const tooltip = [
-      bot.name,
-      isChief ? t(language, '主调度 Bot', 'Chief coordinator') : '',
+      displayName,
+      isChief ? t(language, '跨项目主控', 'Chief coordinator') : '',
       liveActivity || bot.latestPreview,
     ]
       .filter(Boolean)
@@ -269,12 +232,12 @@ export function SidebarBotsSection({
                 avatar={bot.avatar}
                 avatarColor={bot.avatarColor}
                 avatarOutfit={bot.avatarOutfit}
-                name={bot.name}
+                name={displayName}
                 size={20}
                 rounded="square"
               />
             </span>
-            <span className="sbs-row-name">{bot.name}</span>
+            <span className="sbs-row-name">{displayName}</span>
             <SidebarStatusMark tone={tone} language={language} />
           </button>
           {workers.length > 0 ? (
@@ -352,57 +315,6 @@ export function SidebarBotsSection({
     );
   };
 
-  const renderGroupRow = (group: BotSidebarGroupSummary): ReactElement => {
-    const isActive = activeBotGroupId === group.groupId;
-    const faceBots = group.memberBotIds
-      .map(id => botsById.get(id))
-      .filter((b): b is BotSidebarBotSummary => Boolean(b))
-      .slice(0, 2);
-    const groupTone =
-      group.signal === 'working' || group.activeTurnCount > 0
-        ? 'running'
-        : group.signal === 'attention'
-          ? 'attention'
-          : group.hasFailed
-            ? 'error'
-            : 'idle';
-
-    return (
-      <div
-        key={group.groupId}
-        className="sbs-entry"
-        data-testid={`sidebar-bot-group-row-${group.groupId}`}
-      >
-        <div className={`sbs-row${isActive ? ' is-active' : ''}`}>
-          <button
-            type="button"
-            className="sbs-row-main"
-            onClick={() => onOpenBotGroup(group.groupId)}
-            title={`${group.name} (${group.memberBotIds.length})`}
-          >
-            <span className="sbs-group-faces" aria-hidden="true">
-              {faceBots.map(member => (
-                <span key={member.botId} className="sbs-group-face">
-                  <BotAvatar
-                    avatar={member.avatar}
-                    avatarColor={member.avatarColor}
-                    avatarOutfit={member.avatarOutfit}
-                    name={member.name}
-                    size={14}
-                    rounded="circle"
-                  />
-                </span>
-              ))}
-            </span>
-            <span className="sbs-row-name">{group.name}</span>
-            <span className="sbs-group-count">{group.memberBotIds.length}</span>
-            <SidebarStatusMark tone={groupTone} language={language} />
-          </button>
-        </div>
-      </div>
-    );
-  };
-
   return (
     <section
       className="sbs-section"
@@ -424,9 +336,7 @@ export function SidebarBotsSection({
             <CdsIcon name="CaretDown" size="xs" />
           </span>
           <span>Bots</span>
-          <span className="sbs-count">
-            {totals.totalBots + totals.totalGroups}
-          </span>
+          <span className="sbs-count">{totals.totalBots}</span>
           {collapsed && rankedCollapsedBots.length > 0 ? (
             <span
               className="sbs-collapsed-strip"
@@ -469,12 +379,8 @@ export function SidebarBotsSection({
               type="button"
               className="sbs-icon-btn"
               aria-expanded={showSearch}
-              aria-label={t(
-                language,
-                '搜索 Bot 和群聊',
-                'Search bots and groups',
-              )}
-              title={t(language, '搜索 Bot 和群聊', 'Search bots and groups')}
+              aria-label={t(language, '搜索 Bot', 'Search bots')}
+              title={t(language, '搜索 Bot', 'Search bots')}
               onClick={() => setShowSearch(value => !value)}
             >
               <CdsIcon name="Search" size="xs" />
@@ -500,15 +406,6 @@ export function SidebarBotsSection({
             <button
               type="button"
               className="sbs-icon-btn"
-              data-testid="sidebar-bots-new-group"
-              title={t(language, '新建多 Bot 群聊', 'New Bot Group')}
-              onClick={onOpenCreateGroup}
-            >
-              <CdsIcon name="Add" size="xs" />
-            </button>
-            <button
-              type="button"
-              className="sbs-icon-btn"
               data-testid="sidebar-bots-manage"
               title={t(language, '管理全部 Bot', 'Manage Bots')}
               onClick={onOpenBotManager}
@@ -527,16 +424,8 @@ export function SidebarBotsSection({
               <input
                 type="search"
                 autoFocus
-                aria-label={t(
-                  language,
-                  '筛选 Bot 和群聊',
-                  'Filter bots and groups',
-                )}
-                placeholder={t(
-                  language,
-                  '搜索 Bot 或群聊',
-                  'Search bots or groups',
-                )}
+                aria-label={t(language, '筛选 Bot', 'Filter bots')}
+                placeholder={t(language, '搜索 Bot', 'Search bots')}
                 value={query}
                 onChange={event => setQuery(event.target.value)}
                 onKeyDown={event => {
@@ -545,107 +434,32 @@ export function SidebarBotsSection({
               />
             </label>
           )}
-          {[...visibleBots, ...regularGroups]
-            .filter(
-              entry => !needle || entry.name.toLowerCase().includes(needle),
-            )
+          {visibleBots
+            .filter(entry => {
+              if (!needle) return true;
+              const name = isChiefBot(entry)
+                ? `${entry.name} 管家 chief`
+                : entry.name;
+              return name.toLowerCase().includes(needle);
+            })
             .sort((a, b) => {
-              const aChief = 'botId' in a && isChiefBot(a) ? 0 : 1;
-              const bChief = 'botId' in b && isChiefBot(b) ? 0 : 1;
+              const aChief = isChiefBot(a) ? 0 : 1;
+              const bChief = isChiefBot(b) ? 0 : 1;
               if (aChief !== bChief) return aChief - bChief;
-              const aBot = 'botId' in a ? 0 : 1;
-              const bBot = 'botId' in b ? 0 : 1;
-              if (aBot !== bBot) return aBot - bBot;
-              const aTone =
-                'botId' in a
-                  ? resolveBotSignalTone(a, Boolean(liveBotActivity[a.botId]))
-                  : a.signal === 'working' || a.activeTurnCount > 0
-                    ? 'running'
-                    : a.signal === 'attention'
-                      ? 'attention'
-                      : a.hasFailed
-                        ? 'error'
-                        : 'idle';
-              const bTone =
-                'botId' in b
-                  ? resolveBotSignalTone(b, Boolean(liveBotActivity[b.botId]))
-                  : b.signal === 'working' || b.activeTurnCount > 0
-                    ? 'running'
-                    : b.signal === 'attention'
-                      ? 'attention'
-                      : b.hasFailed
-                        ? 'error'
-                        : 'idle';
+              const aTone = resolveBotSignalTone(
+                a,
+                Boolean(liveBotActivity[a.botId]),
+              );
+              const bTone = resolveBotSignalTone(
+                b,
+                Boolean(liveBotActivity[b.botId]),
+              );
               if (LAMP_SORT_ORDER[aTone] !== LAMP_SORT_ORDER[bTone]) {
                 return LAMP_SORT_ORDER[aTone] - LAMP_SORT_ORDER[bTone];
               }
               return b.updatedAt.localeCompare(a.updatedAt);
             })
-            .map(entry =>
-              'botId' in entry ? renderBotRow(entry) : renderGroupRow(entry),
-            )}
-          {projectArchiveGroups.length > 0 ? (
-            <div
-              className="sbs-spec-folder"
-              data-testid="sidebar-project-groups-folder"
-            >
-              <button
-                type="button"
-                className="sbs-spec-folder-toggle"
-                aria-expanded={projectGroupsExpanded}
-                onClick={() => setProjectGroupsExpanded(prev => !prev)}
-              >
-                <span
-                  className="sbs-spec-folder-chevron"
-                  data-open={projectGroupsExpanded || undefined}
-                >
-                  <CdsIcon name="CaretDown" size="xs" />
-                </span>
-                <span>{t(language, '项目讨论组', 'Project discussions')}</span>
-                <span className="sbs-count">{projectArchiveGroups.length}</span>
-              </button>
-              {projectGroupsExpanded ? (
-                <div className="sbs-spec-folder-list">
-                  {projectArchiveGroups.map(renderGroupRow)}
-                </div>
-              ) : null}
-            </div>
-          ) : null}
-          {specReviewGroups.length === 1 ? (
-            renderGroupRow(specReviewGroups[0]!)
-          ) : specReviewGroups.length > 1 ? (
-            <div
-              className="sbs-spec-folder"
-              data-testid="sidebar-spec-review-folder"
-            >
-              <button
-                type="button"
-                className="sbs-spec-folder-toggle"
-                aria-expanded={
-                  specGroupsExpanded ||
-                  specReviewGroups.some(
-                    g =>
-                      g.groupId === activeBotGroupId || g.signal === 'working',
-                  )
-                }
-                onClick={() => setSpecGroupsExpanded(prev => !prev)}
-              >
-                <span
-                  className="sbs-spec-folder-chevron"
-                  data-open={specGroupsExpanded || undefined}
-                >
-                  <CdsIcon name="CaretDown" size="xs" />
-                </span>
-                <span>{t(language, 'Spec 评审记录', 'Spec reviews')}</span>
-                <span className="sbs-count">{specReviewGroups.length}</span>
-              </button>
-              {specGroupsExpanded ? (
-                <div className="sbs-spec-folder-list">
-                  {specReviewGroups.map(renderGroupRow)}
-                </div>
-              ) : null}
-            </div>
-          ) : null}
+            .map(renderBotRow)}
         </div>
       ) : null}
     </section>

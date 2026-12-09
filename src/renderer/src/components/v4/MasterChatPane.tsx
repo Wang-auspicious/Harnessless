@@ -130,7 +130,6 @@ import {
   localizeChannelTitle,
   localizeResolvedModelLabel,
   localizeSectionTitle,
-  localizeSessionTitle,
   workspaceConversationTitle,
   t,
   type StudioLang,
@@ -301,6 +300,8 @@ function isBotOrchestratorPost(post: CollabPostRecord): boolean {
     post.authorId === 'agent-coordinator' ||
     post.authorName === '工程总管' ||
     post.authorName === 'Forge Bot' ||
+    post.authorName === '管家' ||
+    post.authorName === 'Chief' ||
     post.authorName === 'Harnessless Bot' ||
     post.authorName === 'Master Chief'
   );
@@ -2824,39 +2825,6 @@ function MasterChatContent({
               }
               data-testid="v4-chat-stream"
             >
-              {timelineBlocks.length === 0 && !historyMarker ? (
-                <div
-                  className="sd-empty-workspace-hint"
-                  data-testid="sd-workspace-empty-hint"
-                  style={{
-                    padding: '28px 20px 12px',
-                    color: 'var(--mp-text-muted, #6b7280)',
-                    fontSize: '13px',
-                    lineHeight: 1.6,
-                  }}
-                >
-                  {session?.id === BOT_INBOX_SESSION_ID
-                    ? t(
-                        language,
-                        '主控 Bot 会话已就绪。直接描述目标需求或任务，主控会拆解工作并调度专职 Bot 与独立执行线程。',
-                        'Master Bot is ready. Describe your goal or task and it will coordinate specialist bots and isolated threads.',
-                      )
-                    : t(
-                        language,
-                        `工作区「${
-                          session
-                            ? localizeSessionTitle(session.title, language)
-                            : '当前项目'
-                        }」直连线程已打开。你可以直接在此对话，或点击左上角 Harnessless Bot 统一调度全流程与专职 Bot。`,
-                        `Direct thread for "${
-                          session
-                            ? localizeSessionTitle(session.title, language)
-                            : 'workspace'
-                        }". Chat here directly, or use Harnessless Bot in the sidebar to orchestrate all specialist bots.`,
-                      )}
-                </div>
-              ) : null}
-
               {(() => {
                 const formatPostTime = (iso: string) =>
                   new Date(iso).toLocaleTimeString(

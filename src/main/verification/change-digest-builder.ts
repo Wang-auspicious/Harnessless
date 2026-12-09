@@ -26,7 +26,7 @@ const CHANGELOG_TEMPLATE_MD = `## 变更摘要账单（验收呈现模板）
 > 面向人类 30 秒审阅：每文件一句话说清改动目的与影响，附精确行号索引，替代原始红绿 Diff。
 
 ### 1. 控制面与核心逻辑
-- \`src/main/bots/master-agent.ts#L710-L765\`：开放 Harnessless Bot 跨项目派发与多 Bot 评审工具。（\`REQ-01\` · \`Task 2.1.1\`）
+- \`src/main/bots/master-agent.ts#L710-L765\`：开放管家跨项目派发与多 Bot 评审工具。（\`REQ-01\` · \`Task 2.1.1\`）
 
 ### 2. 规格评审与门禁
 - \`src/main/spec-workflow/doc-review-annotations.ts#L1-L160\`：落盘文档行级批注并在存在未决议 BLOCKING 项时拦截冻结与审批。（\`REQ-02\` · \`Task 1.2.1\`）
