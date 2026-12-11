@@ -86,6 +86,7 @@ export interface GrillingCardPayload {
 export type WorkspaceTabId =
   | 'overview'
   | 'browser'
+  | 'bot_group'
   | 'delivery'
   | 'doc'
   | 'thread'
@@ -410,6 +411,14 @@ export type TaskMutation =
 
 export interface TurnDiffFileEntry {
   readonly path: string;
+  readonly added: number;
+  readonly removed: number;
+  readonly patch: string;
+}
+
+export interface LiveGitDiffFile {
+  readonly path: string;
+  readonly status: 'M' | 'A' | 'D' | 'R' | 'U';
   readonly added: number;
   readonly removed: number;
   readonly patch: string;

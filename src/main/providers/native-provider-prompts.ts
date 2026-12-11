@@ -123,6 +123,37 @@ export function askHostPermission(
   });
 }
 
+export function askBotModelChange(
+  sessionId: string,
+  title: string,
+  detail: string,
+  publish: (prompt: NativeProviderPrompt) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  return waitForHostAnswer(
+    {
+      id: randomUUID(),
+      sessionId,
+      source: 'host',
+      personOnly: true,
+      title,
+      detail,
+      toolName: 'bot_model_change',
+      status: 'pending',
+      mcpElicitation: true,
+      questions: [],
+      expiresAt: new Date(Date.now() + 90_000).toISOString(),
+    },
+    publish,
+    signal,
+    answer => {
+      if (answer.action === 'answer')
+        throw new Error('Expected a model change decision');
+      return answer.action;
+    },
+  );
+}
+
 export function askSpecSignoff(
   sessionId: string,
   changeId: string,

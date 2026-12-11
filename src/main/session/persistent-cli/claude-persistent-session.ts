@@ -57,6 +57,7 @@ interface ActiveClaudeTurn {
   streamedText: string;
   streamedThinking: string;
   resultText: string;
+  attestedModel?: string;
   hasNativeImage: boolean;
   settled: boolean;
 }
@@ -720,6 +721,12 @@ export class ClaudePersistentSession implements PersistentCliHandle {
 
     if (type === 'assistant') {
       const msg = asObj(record.message);
+      if (
+        typeof msg.model === 'string' &&
+        msg.model &&
+        msg.model !== '<synthetic>'
+      )
+        turn.attestedModel = msg.model;
       const usage = readClaudeUsage(msg.usage);
       if (usage) turn.req.onContextUsage?.(usage);
 
@@ -807,6 +814,9 @@ export class ClaudePersistentSession implements PersistentCliHandle {
         ok: !isError && (Boolean(finalOutput) || done.hasNativeImage),
         cliId: 'claude',
         model: this.currentModel || done.req.model || '',
+        ...(!isError && done.attestedModel
+          ? {attestedModel: done.attestedModel}
+          : {}),
         text: finalOutput,
         stderr: isError
           ? typeof record.result === 'string'

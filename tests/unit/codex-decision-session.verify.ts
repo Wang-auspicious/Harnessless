@@ -23,7 +23,7 @@ test('decision steps reuse one process and native thread; abort and model change
       if(method==='config/read') send({id,result:{config:{}}});
       if(method==='thread/start') {
         if(params.model==='') send({id,error:{message:'Omit the native default model'}});
-        else send({id,result:{model:params.model ?? 'server-default',thread:{id:'thread-'+process.pid}}});
+        else send({id,result:{model:params.model==='unavailable-model' ? 'server-default' : params.model ?? 'server-default',thread:{id:'thread-'+process.pid}}});
       }
       if(method==='turn/start') {
         const threadId=params.threadId, turnId=String(++turns), prompt=params.input[0].text;
@@ -82,6 +82,10 @@ test('decision steps reuse one process and native thread; abort and model change
     const nativeDefault = await ask('native default', '', '');
     assert.equal(nativeDefault.ok, true);
     assert.equal(nativeDefault.attestedModel, 'server-default');
+    await assert.rejects(
+      ask('must never start a turn', '', 'unavailable-model'),
+      /Codex did not open unavailable-model; it reported server-default/,
+    );
   } finally {
     session.close();
     rmSync(root, {recursive: true, force: true});

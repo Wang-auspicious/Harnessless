@@ -60,7 +60,10 @@ export function NativeProviderPromptCard({
               ? []
               : [
                   {
-                    label: t(language, '允许一次', 'Allow once'),
+                    label:
+                      prompt.toolName === 'bot_model_change'
+                        ? t(language, '同意切换', 'Approve change')
+                        : t(language, '允许一次', 'Allow once'),
                     choose: () => reply({action: 'allow'}),
                   },
                 ]),
@@ -78,7 +81,7 @@ export function NativeProviderPromptCard({
               : []),
           ]}
         />
-        {prompt.personOnly && (
+        {prompt.personOnly && prompt.source === 'terminal' && (
           <div className="text-xs text-muted-foreground">
             {t(
               language,
@@ -253,19 +256,23 @@ export function NativeProviderPromptReceipt({
           : 'Claude';
   const status =
     prompt.status === 'answered'
-      ? prompt.decision === 'deny'
-        ? t(language, `已向 ${provider} 拒绝`, `Denial sent to ${provider}`)
-        : prompt.decision === 'allow'
-          ? t(
-              language,
-              `已向 ${provider} 发送一次许可`,
-              `One-time permission sent to ${provider}`,
-            )
-          : t(
-              language,
-              `已向 ${provider} 提交答案`,
-              `Answers sent to ${provider}`,
-            )
+      ? prompt.toolName === 'bot_model_change'
+        ? prompt.decision === 'allow'
+          ? t(language, '已同意切换', 'Model change approved')
+          : t(language, '已拒绝切换', 'Model change declined')
+        : prompt.decision === 'deny'
+          ? t(language, `已向 ${provider} 拒绝`, `Denial sent to ${provider}`)
+          : prompt.decision === 'allow'
+            ? t(
+                language,
+                `已向 ${provider} 发送一次许可`,
+                `One-time permission sent to ${provider}`,
+              )
+            : t(
+                language,
+                `已向 ${provider} 提交答案`,
+                `Answers sent to ${provider}`,
+              )
       : prompt.status === 'expired'
         ? t(language, `${provider} 请求已超时`, `${provider} request expired`)
         : prompt.status === 'cancelled'

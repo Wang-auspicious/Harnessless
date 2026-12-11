@@ -598,9 +598,7 @@ button {
   font-size: 11.5px;
 }
 
-input:not([type='checkbox']):not([type='radio']),
-select,
-textarea {
+:where(input:not([type='checkbox']):not([type='radio']), select, textarea) {
   width: 100%;
   background: #ffffff;
   color: #1e293b;
@@ -612,9 +610,7 @@ textarea {
   transition: border-color 0.12s ease, box-shadow 0.12s ease;
 }
 
-input:focus,
-select:focus,
-textarea:focus {
+:where(input:focus, select:focus, textarea:focus) {
   outline: none;
   border-color: var(--accent-mid);
   box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.12);

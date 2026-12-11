@@ -563,17 +563,53 @@ export class SessionStore {
     readonly latestTurn?: SessionTurnSnapshot | null;
     readonly plan?: SessionPlanView | null;
     readonly preservePlan?: boolean;
+    readonly liveSince?: SessionChannelState;
   }): void {
     const resolved = this.resolveChannelId(input.sessionId, input.channelId);
     const key = sessionChannelKey(input.sessionId, resolved);
     const prev = this.state.channels[key];
+    const liveSince = input.liveSince;
+    const supersededByTurn =
+      liveSince && prev && prev.supersededByTurn !== liveSince.supersededByTurn
+        ? prev.supersededByTurn
+        : EMPTY_SUPERSEDED_MAP;
+    let entries = supersededByTurn.size
+      ? input.entries.filter(entry =>
+          shouldAcceptJournalEntry(null, entry, supersededByTurn),
+        )
+      : input.entries;
+    if (liveSince && prev && prev.entries !== liveSince.entries) {
+      const beforeById = new Map(
+        liveSince.entries.map(entry => [entry.entryId, entry]),
+      );
+      const snapshotById = new Map(
+        entries.map(entry => [entry.entryId, entry]),
+      );
+      for (const entry of prev.entries) {
+        const persisted = snapshotById.get(entry.entryId);
+        if (
+          entry !== beforeById.get(entry.entryId) &&
+          (!persisted || persisted.updatedAt < entry.updatedAt) &&
+          shouldAcceptJournalEntry(null, entry, supersededByTurn)
+        ) {
+          entries = upsertSessionJournalEntry(entries, entry);
+        }
+      }
+    }
+    const latest = input.latestTurn ?? input.activeTurn ?? null;
+    const keepLiveTurn = Boolean(
+      liveSince &&
+      prev?.latestTurn &&
+      prev.latestTurn !== liveSince.latestTurn &&
+      (!latest || prev.latestTurn.updatedAt >= latest.updatedAt),
+    );
     const nextSlice: SessionChannelState = {
       sessionId: input.sessionId,
       channelId: resolved,
-      entries: input.entries,
-      activeTurn: input.activeTurn,
-      latestTurn: input.latestTurn ?? input.activeTurn ?? null,
-      supersededByTurn: EMPTY_SUPERSEDED_MAP,
+      entries,
+      activeTurn: keepLiveTurn ? (prev?.activeTurn ?? null) : input.activeTurn,
+      latestTurn: keepLiveTurn ? (prev?.latestTurn ?? null) : latest,
+      supersededByTurn,
       plan: input.preservePlan ? (prev?.plan ?? null) : (input.plan ?? null),
     };
     const nextChannels = {

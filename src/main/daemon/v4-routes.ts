@@ -1208,7 +1208,12 @@ export async function handleV4Route(
   const diffsMatch = /^\/api\/v4\/sessions\/([^/]+)\/diffs$/.exec(path);
   if (method === 'GET' && diffsMatch) {
     const sessionId = decodeURIComponent(diffsMatch[1]!);
-    helpers.sendJson(res, 200, {diffs: master.getSessionDiffs(sessionId)});
+    const live = master.getLiveWorkspaceDiff(sessionId);
+    helpers.sendJson(res, 200, {
+      diffs: master.getSessionDiffs(sessionId),
+      liveFiles: live.files,
+      isGitRepo: live.isGitRepo,
+    });
     return true;
   }
 

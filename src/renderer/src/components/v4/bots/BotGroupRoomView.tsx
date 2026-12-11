@@ -57,6 +57,10 @@ import {MessageActions, type ActionMessage} from '../MessageActions.tsx';
 import {InteractiveBreadcrumbBar} from '../InteractiveBreadcrumbBar.tsx';
 import type {BreadcrumbSegment} from '../conversation-breadcrumb-model.ts';
 import type {MailTraceTarget} from '../ClaudeStreamCards.tsx';
+import {
+  buildMinimapItemsFromTimeline,
+  ConversationDotMinimap,
+} from '../ConversationDotMinimap.tsx';
 import {t, type StudioLang} from '../studioLocale.ts';
 import {BotAvatar} from './BotAvatar.tsx';
 import {
@@ -96,6 +100,7 @@ export interface BotGroupRoomViewProps {
   readonly onGroupDeleted?: (groupId: string) => void;
   readonly onOpenMailTarget?: (target: MailTraceTarget) => void;
   readonly groupNameLookup?: Readonly<Record<string, string>>;
+  readonly readOnlyDrawer?: boolean;
 }
 
 function formatClock(iso: string, language: StudioLang): string {
@@ -129,6 +134,7 @@ export function BotGroupRoomView({
   onGroupDeleted,
   onOpenMailTarget,
   groupNameLookup,
+  readOnlyDrawer = false,
 }: BotGroupRoomViewProps): ReactElement {
   const roomSessionId = useMemo(() => botRoomSessionId(groupId), [groupId]);
   const homeBotId = parseBotHomeRoomId(groupId)?.botId ?? null;
@@ -209,6 +215,7 @@ export function BotGroupRoomView({
         await openBotHomeRoom(homeBotId, projectPath);
         initialized.current = groupId;
       }
+      const liveSince = sessionStore.getChannelState(roomSessionId, 'main');
       const [groupRes, journalRes] = await Promise.all([
         getBotGroup(groupId),
         v4Api.getSessionJournal(roomSessionId, 'main'),
@@ -220,6 +227,7 @@ export function BotGroupRoomView({
         entries: journalRes.entries,
         activeTurn: journalRes.activeTurn ?? null,
         latestTurn: journalRes.latestTurn ?? journalRes.activeTurn ?? null,
+        liveSince,
       });
       setError('');
     } catch (err) {
@@ -550,190 +558,257 @@ export function BotGroupRoomView({
   const canSend =
     Boolean(draft.trim()) && !sending && !(homeBotId && unavailableModel);
 
+  const minimapItems = useMemo(
+    () =>
+      buildMinimapItemsFromTimeline(timelineBlocks, {
+        mode: homeBotId ? 'chat' : 'group',
+        language,
+      }),
+    [timelineBlocks, homeBotId, language],
+  );
+
   return (
-    <div className="bgr-page" data-testid="bot-group-room-view">
-      <header className="mpw-header bgr-header-bar">
-        <InteractiveBreadcrumbBar
-          segments={breadcrumbSegments}
-          currentTitle={
-            homeBotId
-              ? `${homeName || group?.name || ''} · ${t(language, '主聊天', 'Home chat')}`
-              : group?.name || t(language, 'Bot 群聊', 'Bot Group')
-          }
-          statusTone={
-            isRunning
-              ? 'running'
-              : latestTurn?.state === 'failed'
-                ? 'failed'
-                : 'idle'
-          }
-          statusLabel={
-            isRunning
-              ? t(language, '运行中', 'Running')
-              : t(language, '就绪', 'Ready')
-          }
-          inspectorOpen={inspectorOpen}
-          activeTab={activeTab}
-          showFlowButton={Boolean(onToggleFlow)}
-          showDocButton={Boolean(onToggleDocs)}
-          language={language}
-          onToggleFlow={onToggleFlow}
-          onToggleDocs={onToggleDocs}
-          rightExtra={
-            <div className="bgr-header-actions">
-              {isRunning ? (
-                <button
-                  type="button"
-                  className="bgr-btn is-danger"
-                  data-testid="bot-group-stop-btn"
-                  disabled={stopping}
-                  onClick={() => void handleStop()}
-                >
-                  {t(language, '停止回复', 'Stop')}
-                </button>
-              ) : null}
-              {!homeBotId && (
-                <>
+    <div
+      className={`bgr-page${readOnlyDrawer ? ' is-readonly-drawer' : ''}`}
+      data-testid={
+        readOnlyDrawer ? 'bot-group-readonly-drawer' : 'bot-group-room-view'
+      }
+    >
+      {!readOnlyDrawer ? (
+        <header className="mpw-header bgr-header-bar">
+          <InteractiveBreadcrumbBar
+            segments={breadcrumbSegments}
+            currentTitle={
+              homeBotId
+                ? `${homeName || group?.name || ''} · ${t(language, '主聊天', 'Home chat')}`
+                : group?.name || t(language, 'Bot 群聊', 'Bot Group')
+            }
+            statusTone={
+              isRunning
+                ? 'running'
+                : latestTurn?.state === 'failed'
+                  ? 'failed'
+                  : 'idle'
+            }
+            statusLabel={
+              isRunning
+                ? t(language, '运行中', 'Running')
+                : t(language, '就绪', 'Ready')
+            }
+            inspectorOpen={inspectorOpen}
+            activeTab={activeTab}
+            showFlowButton={Boolean(onToggleFlow)}
+            showDocButton={Boolean(onToggleDocs)}
+            language={language}
+            onToggleFlow={onToggleFlow}
+            onToggleDocs={onToggleDocs}
+            rightExtra={
+              <div className="bgr-header-actions">
+                {isRunning ? (
                   <button
                     type="button"
-                    className="bgr-btn"
-                    data-testid="bot-group-reply-mode-btn"
-                    onClick={() => void handleToggleReplyMode()}
+                    className="bgr-btn is-danger"
+                    data-testid="bot-group-stop-btn"
+                    disabled={stopping}
+                    onClick={() => void handleStop()}
                   >
-                    {group?.replyMode === 'all'
-                      ? t(language, '全员回复', 'All reply')
-                      : t(language, '仅 @ 回复', '@mentions only')}
+                    {t(language, '停止回复', 'Stop')}
                   </button>
-                  <button
-                    type="button"
-                    className="bgr-btn"
-                    onClick={() => {
-                      setMemberDraft((group?.members ?? []).map(m => m.botId));
-                      setEditingMembers(true);
-                    }}
-                  >
-                    {t(language, '成员', 'Members')}
-                  </button>
-                  <button
-                    type="button"
-                    className="bgr-btn"
-                    onClick={() => void handleDelete()}
-                  >
-                    {t(language, '删除', 'Delete')}
-                  </button>
-                </>
-              )}
-            </div>
-          }
-        />
-      </header>
+                ) : null}
+                {!homeBotId && (
+                  <>
+                    <button
+                      type="button"
+                      className="bgr-btn"
+                      data-testid="bot-group-reply-mode-btn"
+                      onClick={() => void handleToggleReplyMode()}
+                    >
+                      {group?.replyMode === 'all'
+                        ? t(language, '全员回复', 'All reply')
+                        : t(language, '仅 @ 回复', '@mentions only')}
+                    </button>
+                    <button
+                      type="button"
+                      className="bgr-btn"
+                      onClick={() => {
+                        setMemberDraft(
+                          (group?.members ?? []).map(m => m.botId),
+                        );
+                        setEditingMembers(true);
+                      }}
+                    >
+                      {t(language, '成员', 'Members')}
+                    </button>
+                    <button
+                      type="button"
+                      className="bgr-btn"
+                      onClick={() => void handleDelete()}
+                    >
+                      {t(language, '删除', 'Delete')}
+                    </button>
+                  </>
+                )}
+              </div>
+            }
+          />
+        </header>
+      ) : null}
       {!homeBotId && memberBots.length > 0 ? (
         <div className="bgr-member-bar">
           <div className="bgr-member-strip">
-            {memberBots.map(bot => (
-              <button
-                key={bot.botId}
-                type="button"
-                className={`bgr-member-chip${speakingBotIds.has(bot.botId) ? ' is-speaking' : ''}`}
-                title={t(language, `点名 @${bot.name}`, `Mention @${bot.name}`)}
-                onClick={() => insertMention(bot.name)}
-              >
-                <BotAvatar
-                  avatar={bot.avatar}
-                  avatarColor={bot.avatarColor}
-                  avatarOutfit={bot.avatarOutfit}
-                  name={bot.name}
-                  size={16}
-                  rounded="circle"
-                />
-                <span>{bot.name}</span>
-              </button>
-            ))}
+            {memberBots.map(bot =>
+              readOnlyDrawer ? (
+                <span
+                  key={bot.botId}
+                  className={`bgr-member-chip${speakingBotIds.has(bot.botId) ? ' is-speaking' : ''}`}
+                >
+                  <BotAvatar
+                    avatar={bot.avatar}
+                    avatarColor={bot.avatarColor}
+                    avatarOutfit={bot.avatarOutfit}
+                    name={bot.name}
+                    size={16}
+                    rounded="circle"
+                  />
+                  <span>{bot.name}</span>
+                </span>
+              ) : (
+                <button
+                  key={bot.botId}
+                  type="button"
+                  className={`bgr-member-chip${speakingBotIds.has(bot.botId) ? ' is-speaking' : ''}`}
+                  title={t(
+                    language,
+                    `点名 @${bot.name}`,
+                    `Mention @${bot.name}`,
+                  )}
+                  onClick={() => insertMention(bot.name)}
+                >
+                  <BotAvatar
+                    avatar={bot.avatar}
+                    avatarColor={bot.avatarColor}
+                    avatarOutfit={bot.avatarOutfit}
+                    name={bot.name}
+                    size={16}
+                    rounded="circle"
+                  />
+                  <span>{bot.name}</span>
+                </button>
+              ),
+            )}
           </div>
         </div>
       ) : null}
 
-      <div
-        ref={viewportRef}
-        className="mp-subagent-stream bgr-viewport"
-        data-testid="bot-group-messages"
-      >
-        <ConversationTranscript scope={roomSessionId}>
-          {error ? (
-            <div className="bgr-peer-line is-error" role="alert">
-              {error}
-            </div>
-          ) : null}
+      <div className="bgr-stream-host">
+        <ConversationDotMinimap
+          items={minimapItems}
+          viewportRef={viewportRef}
+          language={language}
+          testId={
+            readOnlyDrawer ? 'group-drawer-dot-minimap' : 'bot-room-dot-minimap'
+          }
+        />
+        <div
+          ref={viewportRef}
+          className="mp-subagent-stream bgr-viewport"
+          data-testid="bot-group-messages"
+        >
+          <ConversationTranscript scope={roomSessionId}>
+            {error ? (
+              <div className="bgr-peer-line is-error" role="alert">
+                {error}
+              </div>
+            ) : null}
 
-          {timelineBlocks.length === 0 && !isRunning ? (
-            <div className="bgr-empty">
-              {homeBotId
-                ? t(language, '开始主聊天', 'Start a conversation')
-                : t(
-                    language,
-                    '输入 @成员名 或 @everyone 发起同室讨论。各 Bot 在独立会话中读取上下文并按需 @接力。',
-                    'Type @Name or @everyone to start a room discussion. Members reply in isolated sessions and hand off via @Name.',
-                  )}
-            </div>
-          ) : (
-            <SessionTimeline
-              blocks={timelineBlocks}
-              activeTurn={activeTurn}
-              language={language}
-              busy={isRunning}
-              activeModelLabel={
-                [cliId, model].filter(Boolean).join(' · ') || undefined
-              }
-              liveThreads={liveThreads}
-              onOpenLiveThread={onOpenLiveThread}
-              onOpenTab={onOpenTab}
-              onOpenMailTarget={onOpenMailTarget}
-              groupNameLookup={groupNameLookup}
-              testId="bot-room-session-timeline"
-              onRetryTurn={handleRetryTurn}
-              onResolveDecision={async input => {
-                setError('');
-                try {
-                  await sessionStore.resolveDecision({
-                    sessionId: roomSessionId,
-                    entryId: input.entryId,
-                    optionId: input.optionId,
-                    label: input.label,
-                    composerRun: buildHomeComposerRun(),
-                    thinkingLevel: homeBotId
-                      ? resolveHomeThinkingLevel()
-                      : undefined,
-                  });
-                } catch (err) {
-                  setError(err instanceof Error ? err.message : String(err));
-                  throw err;
+            {timelineBlocks.length === 0 && !isRunning ? (
+              <div className="bgr-empty">
+                {homeBotId
+                  ? t(language, '开始主聊天', 'Start a conversation')
+                  : t(
+                      language,
+                      '输入 @成员名 或 @everyone 发起同室讨论。各 Bot 在独立会话中读取上下文并按需 @接力。',
+                      'Type @Name or @everyone to start a room discussion. Members reply in isolated sessions and hand off via @Name.',
+                    )}
+              </div>
+            ) : (
+              <SessionTimeline
+                blocks={timelineBlocks}
+                activeTurn={activeTurn}
+                language={language}
+                busy={isRunning}
+                groupRoomMode={!homeBotId}
+                activeModelLabel={
+                  [cliId, model].filter(Boolean).join(' · ') || undefined
                 }
-              }}
-              onMentionClick={handle => insertMention(handle.replace(/^@/, ''))}
-              renderMessageActions={post => (
-                <MessageActions
-                  post={{
-                    id: post.id,
-                    sessionId: roomSessionId,
-                    authorKind: post.authorKind === 'human' ? 'human' : 'agent',
-                    createdAt: post.createdAt,
-                    content: post.content,
-                  }}
-                  timeLabel={formatClock(post.createdAt, language)}
-                  language={language}
-                  busy={isRunning}
-                  lastPostId={lastUserPostId}
-                  capabilities={
-                    cliId ? getNativeCliHistoryCapabilities(cliId) : undefined
-                  }
-                  onHistory={handleHistoryAction}
-                  focusComposer={() => inputRef.current?.focus()}
-                />
-              )}
-            />
-          )}
-          <div ref={endRef} className="chat-end-sentinel" />
-        </ConversationTranscript>
+                liveThreads={liveThreads}
+                onOpenLiveThread={onOpenLiveThread}
+                onOpenTab={onOpenTab}
+                onOpenMailTarget={onOpenMailTarget}
+                groupNameLookup={groupNameLookup}
+                testId="bot-room-session-timeline"
+                onRetryTurn={readOnlyDrawer ? undefined : handleRetryTurn}
+                onResolveDecision={
+                  readOnlyDrawer
+                    ? undefined
+                    : async input => {
+                        setError('');
+                        try {
+                          await sessionStore.resolveDecision({
+                            sessionId: roomSessionId,
+                            entryId: input.entryId,
+                            optionId: input.optionId,
+                            label: input.label,
+                            composerRun: buildHomeComposerRun(),
+                            thinkingLevel: homeBotId
+                              ? resolveHomeThinkingLevel()
+                              : undefined,
+                          });
+                        } catch (err) {
+                          setError(
+                            err instanceof Error ? err.message : String(err),
+                          );
+                          throw err;
+                        }
+                      }
+                }
+                onMentionClick={
+                  readOnlyDrawer
+                    ? undefined
+                    : handle => insertMention(handle.replace(/^@/, ''))
+                }
+                renderMessageActions={
+                  readOnlyDrawer
+                    ? undefined
+                    : post => (
+                        <MessageActions
+                          post={{
+                            id: post.id,
+                            sessionId: roomSessionId,
+                            authorKind:
+                              post.authorKind === 'human' ? 'human' : 'agent',
+                            createdAt: post.createdAt,
+                            content: post.content,
+                          }}
+                          timeLabel={formatClock(post.createdAt, language)}
+                          language={language}
+                          busy={isRunning}
+                          lastPostId={lastUserPostId}
+                          capabilities={
+                            cliId
+                              ? getNativeCliHistoryCapabilities(cliId)
+                              : undefined
+                          }
+                          onHistory={handleHistoryAction}
+                          focusComposer={() => inputRef.current?.focus()}
+                        />
+                      )
+                }
+              />
+            )}
+            <div ref={endRef} className="chat-end-sentinel" />
+          </ConversationTranscript>
+        </div>
       </div>
 
       <ConversationTail
@@ -744,136 +819,142 @@ export function BotGroupRoomView({
         scope={roomSessionId}
       />
 
-      <ComposerSeat>
-        <div className="bgr-composer-anchor">
-          {mentionOptions.length > 0 ? (
-            <div className="bgr-mention-menu" role="listbox">
-              {mentionOptions.map((opt, idx) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  role="option"
-                  aria-selected={idx === mentionIndex}
-                  className={`bgr-mention-option${idx === mentionIndex ? ' is-active' : ''}`}
-                  onClick={() => insertMention(opt.name)}
-                >
-                  {opt.bot ? (
-                    <BotAvatar
-                      avatar={opt.bot.avatar}
-                      avatarColor={opt.bot.avatarColor}
-                      avatarOutfit={opt.bot.avatarOutfit}
-                      name={opt.bot.name}
-                      size={18}
-                      rounded="circle"
-                    />
-                  ) : null}
-                  <span>@{opt.name}</span>
-                </button>
-              ))}
-            </div>
-          ) : null}
+      {!readOnlyDrawer ? (
+        <ComposerSeat>
+          <div className="bgr-composer-anchor">
+            {mentionOptions.length > 0 ? (
+              <div className="bgr-mention-menu" role="listbox">
+                {mentionOptions.map((opt, idx) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="option"
+                    aria-selected={idx === mentionIndex}
+                    className={`bgr-mention-option${idx === mentionIndex ? ' is-active' : ''}`}
+                    onClick={() => insertMention(opt.name)}
+                  >
+                    {opt.bot ? (
+                      <BotAvatar
+                        avatar={opt.bot.avatar}
+                        avatarColor={opt.bot.avatarColor}
+                        avatarOutfit={opt.bot.avatarOutfit}
+                        name={opt.bot.name}
+                        size={18}
+                        rounded="circle"
+                      />
+                    ) : null}
+                    <span>@{opt.name}</span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
 
-          <div className="mpw-input-form mp-compact-composer mp-claude-composer">
-            <div className="mpw-input-root">
-              <div className="mpw-card is-claude-pill">
-                <ComposerInput
-                  add={
-                    !homeBotId && (
-                      <button
-                        type="button"
-                        className="mpw-add is-claude-plus"
-                        aria-label={t(language, '点名成员', 'Mention member')}
-                        title={t(
-                          language,
-                          '点名成员 (@)',
-                          'Mention member (@)',
-                        )}
-                        onClick={() => {
-                          setMentionQuery(prev => (prev === null ? '' : null));
-                          setMentionIndex(0);
-                          inputRef.current?.focus();
-                        }}
-                      >
-                        <CdsIcon name="Add" size="small" />
-                      </button>
-                    )
-                  }
-                  field={{
-                    ref: inputRef,
-                    value: draft,
-                    'data-testid': 'bot-group-composer',
-                    placeholder: homeBotId
-                      ? t(
-                          language,
-                          `给 ${homeName || group?.name || 'Bot'} 发消息…`,
-                          `Message ${homeName || group?.name || 'bot'}…`,
-                        )
-                      : t(
-                          language,
-                          '输入 @点名成员 或直接发消息，支持 Markdown…',
-                          'Mention @Bot or send a message (Markdown supported)…',
-                        ),
-                    onChange: e => handleDraftChange(e.currentTarget.value),
-                    onKeyDown: onComposerKeyDown,
-                  }}
-                  submit={
-                    <SessionActionButton
-                      activeTurn={activeTurn}
-                      isRunning={isRunning}
-                      allowSteer={Boolean(homeBotId)}
-                      canSend={canSend}
-                      language={language}
-                      testId="bot-group-send-btn"
-                      onStop={() => void handleStop()}
-                      onSend={() => void handleSend()}
-                    />
-                  }
-                />
+            <div className="mpw-input-form mp-compact-composer mp-claude-composer">
+              <div className="mpw-input-root">
+                <div className="mpw-card is-claude-pill">
+                  <ComposerInput
+                    add={
+                      !homeBotId && (
+                        <button
+                          type="button"
+                          className="mpw-add is-claude-plus"
+                          aria-label={t(language, '点名成员', 'Mention member')}
+                          title={t(
+                            language,
+                            '点名成员 (@)',
+                            'Mention member (@)',
+                          )}
+                          onClick={() => {
+                            setMentionQuery(prev =>
+                              prev === null ? '' : null,
+                            );
+                            setMentionIndex(0);
+                            inputRef.current?.focus();
+                          }}
+                        >
+                          <CdsIcon name="Add" size="small" />
+                        </button>
+                      )
+                    }
+                    field={{
+                      ref: inputRef,
+                      value: draft,
+                      'data-testid': 'bot-group-composer',
+                      placeholder: homeBotId
+                        ? t(
+                            language,
+                            `给 ${homeName || group?.name || 'Bot'} 发消息…`,
+                            `Message ${homeName || group?.name || 'bot'}…`,
+                          )
+                        : t(
+                            language,
+                            '输入 @点名成员 或直接发消息，支持 Markdown…',
+                            'Mention @Bot or send a message (Markdown supported)…',
+                          ),
+                      onChange: e => handleDraftChange(e.currentTarget.value),
+                      onKeyDown: onComposerKeyDown,
+                    }}
+                    submit={
+                      <SessionActionButton
+                        activeTurn={activeTurn}
+                        isRunning={isRunning}
+                        allowSteer={Boolean(homeBotId)}
+                        canSend={canSend}
+                        language={language}
+                        testId="bot-group-send-btn"
+                        onStop={() => void handleStop()}
+                        onSend={() => void handleSend()}
+                      />
+                    }
+                  />
+                </div>
               </div>
             </div>
           </div>
-        </div>
-        {homeBotId && unavailableModel && (
-          <small role="status">
-            {t(
-              language,
-              '这个模型已不可用，请在下方选择其他模型。',
-              'This model is unavailable. Choose another below.',
-            )}
-          </small>
-        )}
-        {homeBotId && (
-          <div className="mpw-claude-footer">
-            <ComposerRunControls
-              onRefreshModels={onRefreshModels}
-              modelCatalog={modelCatalog}
-              activeEntry={activeModel}
-              defaultCliId={cliId}
-              language={language}
-              theme={theme}
-              modelLabel={[cliId, model].filter(Boolean).join(' · ')}
-              runOptions={run}
-              setRunOptions={handleRunChange}
-              canSetEffort={hasCliEffort(cliId)}
-              permissionMode={run.permissionMode ?? DEFAULT_CLI_PERMISSION_MODE}
-              onChangePermissionMode={mode => {
-                setRun({permissionMode: mode});
-                void setBotGroupPermissionMode(groupId, mode);
-              }}
-              context={
-                <ComposerContext
-                  usage={roomContextUsage}
-                  language={language}
-                  limit={activeModel?.contextWindow}
-                  estimate={{messages: Math.round(roomMessageChars / 3.2)}}
-                />
-              }
-            />
-          </div>
-        )}
-      </ComposerSeat>
+          {homeBotId && unavailableModel && (
+            <small role="status">
+              {t(
+                language,
+                '这个模型已不可用，请在下方选择其他模型。',
+                'This model is unavailable. Choose another below.',
+              )}
+            </small>
+          )}
+          {homeBotId && (
+            <div className="mpw-claude-footer">
+              <ComposerRunControls
+                onRefreshModels={onRefreshModels}
+                modelCatalog={modelCatalog}
+                activeEntry={activeModel}
+                defaultCliId={cliId}
+                language={language}
+                theme={theme}
+                modelLabel={[cliId, model].filter(Boolean).join(' · ')}
+                runOptions={run}
+                setRunOptions={handleRunChange}
+                canSetEffort={hasCliEffort(cliId)}
+                permissionMode={
+                  run.permissionMode ?? DEFAULT_CLI_PERMISSION_MODE
+                }
+                onChangePermissionMode={mode => {
+                  setRun({permissionMode: mode});
+                  void setBotGroupPermissionMode(groupId, mode);
+                }}
+                context={
+                  <ComposerContext
+                    usage={roomContextUsage}
+                    language={language}
+                    limit={activeModel?.contextWindow}
+                    estimate={{messages: Math.round(roomMessageChars / 3.2)}}
+                  />
+                }
+              />
+            </div>
+          )}
+        </ComposerSeat>
+      ) : null}
 
-      {editingMembers ? (
+      {!readOnlyDrawer && editingMembers ? (
         <div
           className="bgr-modal-backdrop"
           onClick={() => setEditingMembers(false)}

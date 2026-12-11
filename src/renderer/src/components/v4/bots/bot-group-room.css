@@ -124,9 +124,30 @@
   cursor: default;
 }
 
+.bgr-stream-host {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .bgr-viewport {
   flex: 1 1 auto;
   min-height: 0;
+}
+
+.bgr-page.is-readonly-drawer .bgr-member-bar {
+  padding: 6px 12px;
+}
+
+.bgr-page.is-readonly-drawer .bgr-member-chip {
+  cursor: default;
+}
+
+.bgr-page.is-readonly-drawer .bgr-viewport {
+  padding-left: 24px;
 }
 
 .bgr-empty {

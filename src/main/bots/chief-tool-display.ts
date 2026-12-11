@@ -32,6 +32,7 @@ const PRIMITIVE_OUTPUT_KEYS = [
   'cliId',
   'model',
   'modelLabel',
+  'actualModelLabel',
   'cwd',
   'awake',
   'durationMs',

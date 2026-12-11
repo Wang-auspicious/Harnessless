@@ -41,22 +41,28 @@ import {
 } from './scoped-bot-edit.ts';
 import {canonicalJsonStringify as canonicalJson} from '../core/canonical-json.ts';
 import {stripInjectedDescriptionArg} from '../../shared/tool-description-fields.ts';
+import {benchmarkModelLocked} from '../providers/benchmark-model-lock.ts';
+import {
+  botExecutionModelLabel,
+  botRouteFingerprint,
+  confirmBotModelChange,
+} from './bot-model-approval.ts';
 
 const description: Record<ChiefToolName, string> = {
   workspace_list_projects: '读取真实工程、当前分支、未决事项和已验证候选。',
   bot_list:
     '列出全部专职 Bot 的身份、当前配置的原生 CLI 与模型、实时唤醒状态（awake）与在途线程数。',
   bot_wake:
-    '先唤醒指定专职 Bot 的持久原生 CLI 主聊并确认/设定其 CLI、模型、思考档位与工作区目录，就绪后再向它发消息。',
+    '唤醒指定专职 Bot 的主聊并读取其模型配置。省略 cliId 和 model 即使用已保存配置。指定不同模型须给出 modelChangeReason 并经用户批准，批准后会修改默认配置。',
   bot_message:
-    '向专职 Bot 主聊发送任务消息。默认异步投递，可在同一轮并行调用多次给多位专职 Bot 发消息；若需串行依赖可传 waitForReply=true 或等毫秒级回执唤醒后再发下一棒。',
+    '向专职 Bot 主聊发送任务消息。默认异步投递并使用目标 Bot 的模型。按任务难度提出不同模型时填写 modelChangeReason，只有用户批准后才会投递。',
   group_convene:
     '创建或复用绑定真实项目目录的多 Bot 讨论组，让多位专职 Bot 以全权限原生 CLI 真实读码并展开多视角讨论。',
   group_message:
     '向已有 Bot 讨论组发送消息（支持 @成员名 或全员讨论），可选等待本轮各成员回复完成。',
   workspace_probe_repo: '只读探测一个已登记工程的文件、模块和验收命令。',
   thread_spawn:
-    '派发纯原生全权限 CLI Worker 线程（不外挂角色模板，专供自己无法单线完成的多模块并行任务或隔离工作树任务）。',
+    '派发原生 CLI Worker 线程。指定不同模型时填写 modelChangeReason，宿主先请求人工确认。',
   thread_list_status: '查询实际线程、工作树、执行状态和终端。',
   thread_read_report:
     '读取本次编排已结算回执的后续正文。offset 使用返回的 nextOffset。',
@@ -80,7 +86,8 @@ const description: Record<ChiefToolName, string> = {
     '保留工作树与分支血缘，将卡死、打转或多次失败的线程交接给另一位 Bot 或更强模型继续推进。',
   project_supervision_pulse:
     '一键巡检当前项目全局健康度：WIP 并发负载、沉默卡死线程、偷懒/未验证标记、未读邮箱与超时待拍板决策包。',
-  thread_steer: '向已有线程提交继续、暂停、回退或切换模式的指令。',
+  thread_steer:
+    '向已有线程提交继续、暂停、回退或切换模式的指令。继续执行时指定不同模型须填写 modelChangeReason 并经过人工确认。',
   thread_fanout_subagents: '向不重叠的文件域或多个只读方向派发子任务。',
   task_upsert: '在任务所属的真实工程创建或更新任务。',
   twin_update_checkpoint: '在运行线程中更新有依据的检查点。',
@@ -264,6 +271,35 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
       return t;
     };
     const bot = (id: string) => master.botWorkspaces.get(id);
+    async function confirmedBotRuntime(
+      target: ReturnType<typeof bot>,
+      input: {cliId?: string; model?: string; modelChangeReason?: string},
+      reason: string,
+      saveDefault: boolean,
+    ) {
+      if ((!input.cliId && !input.model) || benchmarkModelLocked()) return;
+      const cliId = (input.cliId?.trim() ||
+        target.primaryCli) as typeof target.primaryCli;
+      const model =
+        input.model?.trim() ??
+        (cliId === target.primaryCli ? target.model : '');
+      const baseline = botRouteFingerprint(target);
+      await confirmBotModelChange(ctx, {
+        target: target.name,
+        current: botExecutionModelLabel(target),
+        proposed: botExecutionModelLabel({primaryCli: cliId, model}),
+        reason: input.modelChangeReason || reason,
+        saveDefault,
+        stillCurrent: () => botRouteFingerprint(bot(target.id)) === baseline,
+      });
+      if (botRouteFingerprint(bot(target.id)) !== baseline)
+        throw new ForgeError(
+          'CONFLICT',
+          'Bot model settings changed before dispatch.',
+          409,
+        );
+      return {cliId, model, baseline};
+    }
     const effectiveBrand = (id: string) => bot(id).vendorBrand as VendorBrandId;
     const th = createChiefThreadHandlers({
       ...base,
@@ -354,16 +390,23 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
           a.repoId,
           a.projectPath,
         );
+        const runtime = await confirmedBotRuntime(bot(a.botId), a, '', true);
         return await master.botGroups.wakeBotHome({
           botId: a.botId,
-          cliId: a.cliId,
-          model: a.model,
+          cliId: runtime?.cliId,
+          model: runtime?.model,
           thinkingLevel: a.thinkingLevel,
           projectPath,
         });
       },
       bot_message: async a => {
         const targetBot = master.botWorkspaces.get(a.botId);
+        const runtime = await confirmedBotRuntime(
+          targetBot,
+          a,
+          a.message.slice(0, 500),
+          false,
+        );
         const projectPath = resolveProjectPathForOrchestration(
           a.repoId,
           a.projectPath,
@@ -373,13 +416,13 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
           ? master.botWorkspaces.list().find(b => b.id === ctx.botId)
           : master.botWorkspaces.list().find(b => b.id === 'chief-supervisor');
         const senderName = senderBot?.name ?? '管家';
-        const effectiveCli = a.cliId?.trim() || targetBot.primaryCli;
-        const effectiveModel = a.model?.trim() || targetBot.model || undefined;
+        const effectiveCli = runtime?.cliId ?? targetBot.primaryCli;
         const composerRun =
-          a.cliId || a.model || a.thinkingLevel
+          runtime || a.thinkingLevel
             ? {
-                cliId: effectiveCli as 'pi' | 'codex' | 'claude',
-                ...(effectiveModel ? {model: effectiveModel} : {}),
+                ...(runtime
+                  ? {cliId: runtime.cliId, model: runtime.model}
+                  : {}),
                 ...(a.thinkingLevel ? {thinkingLevel: a.thinkingLevel} : {}),
               }
             : undefined;
@@ -427,6 +470,8 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
           senderKind: 'bot',
           projectPath,
           composerRun,
+          modelApprovalBaseline: runtime?.baseline,
+          skipSteerIfBusy: Boolean(runtime),
           requester,
         });
 
@@ -442,8 +487,7 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
             botName: targetBot.name,
             homeGroupId: home.id,
             messageId: sent.message.id,
-            cliId: effectiveCli,
-            model: effectiveModel ?? '',
+            actualModelLabel: turn?.actualModelLabel,
             cwd: projectPath ?? home.projectPath ?? '',
             reply: turn?.reply ?? '',
             error: turn?.error,
@@ -459,8 +503,6 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
           botName: targetBot.name,
           homeGroupId: home.id,
           messageId: sent.message.id,
-          cliId: effectiveCli,
-          model: effectiveModel ?? '',
           cwd: projectPath ?? home.projectPath ?? '',
           note: `已异步投递至 ${targetBot.name} 主聊；可同轮继续并行给其他 Bot 发消息，或结束本轮等待毫秒级回执唤醒。`,
         };

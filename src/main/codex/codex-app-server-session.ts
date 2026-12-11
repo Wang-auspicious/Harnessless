@@ -352,7 +352,7 @@ export class CodexAppServerSession implements PersistentCliHandle {
     this.spec = spec;
     this.key = spec.key;
     this.identity = buildPersistentIdentity(spec);
-    this.currentModel = spec.model?.trim() ?? '';
+    this.currentModel = '';
     this.currentPermissionMode =
       spec.permissionMode ?? DEFAULT_CLI_PERMISSION_MODE;
 
@@ -543,7 +543,8 @@ export class CodexAppServerSession implements PersistentCliHandle {
             CODEX_RPC_TIMEOUT_MS,
           );
 
-          const requestedModel = modelOverride?.trim() || this.currentModel;
+          const requestedModel =
+            modelOverride?.trim() || this.spec.model?.trim();
           const restrictedMode = Boolean(
             this.spec.hostToolsOnly ||
             this.spec.strictToolFree ||
@@ -608,13 +609,9 @@ export class CodexAppServerSession implements PersistentCliHandle {
           if (!openedId) {
             throw new Error('Codex app-server did not return a thread ID.');
           }
-          if (
-            restrictedMode &&
-            requestedModel &&
-            openResult.model !== requestedModel
-          ) {
+          if (requestedModel && openResult.model !== requestedModel) {
             throw new Error(
-              `Codex did not open the selected model ${requestedModel}.`,
+              `Codex did not open ${requestedModel}; it reported ${openResult.model || 'no model'}.`,
             );
           }
           this.threadId = openedId;
@@ -682,6 +679,10 @@ export class CodexAppServerSession implements PersistentCliHandle {
 
     const warm = Boolean(this.threadId) && this.completedTurns > 0;
     await this.ensureInitialized(req.model);
+    if (req.model?.trim() && req.model.trim() !== this.currentModel)
+      throw new Error(
+        `This Codex thread uses ${this.currentModel || 'an unconfirmed model'}. Reopen it with ${req.model.trim()}.`,
+      );
 
     const normalized = resolveNormalizedModelLaunch(
       'codex',
@@ -1276,8 +1277,16 @@ export class CodexAppServerSession implements PersistentCliHandle {
     if (method === 'model/rerouted') {
       const done = this.activeTurn;
       if (!done || done.settled) return;
-      const errMsg = `Codex failed to use selected model ${this.currentModel || done.req.model || ''}.`;
+      const substitute =
+        typeof params.toModel === 'string' ? params.toModel : '';
+      const errMsg = `Codex rerouted the request for ${done.req.model || this.currentModel || 'the default model'}${substitute ? ` to ${substitute}` : ''}.`;
       done.settled = true;
+      if (this.threadId && done.turnId)
+        void this.request(
+          'turn/interrupt',
+          {threadId: this.threadId, turnId: done.turnId},
+          2_000,
+        ).catch(() => undefined);
       done.watchdog.dispose();
       done.questions?.close();
       done.approvals.close();

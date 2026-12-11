@@ -16,6 +16,11 @@ import {
   resolveFlexibleCliModel,
 } from '../providers/flexible-model-resolver.ts';
 import {
+  botExecutionModelLabel,
+  botRouteFingerprint,
+  confirmBotModelChange,
+} from './bot-model-approval.ts';
+import {
   toolBatchGroups,
   withBatchLabels,
 } from '../../shared/tool-batch-label.ts';
@@ -1500,6 +1505,26 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           let usage: PiTokenUsage | null = null;
           const capsule = master.chiefHeartbeat.capsule(thread.id);
           const bot = resolveBotIdentity(spec.botId);
+          const approvedRuntime =
+            bot.botId === thread.botId
+              ? threadRuntime(thread.id, bot)
+              : undefined;
+          const workerRun = approvedRuntime?.cliId
+            ? {
+                mode: 'live' as const,
+                cliId: approvedRuntime.cliId,
+                model: approvedRuntime.model,
+              }
+            : bot.botId === (source.botId ?? 'chief-supervisor') &&
+                source.composerRun
+              ? source.composerRun
+              : spec.botId && Object.hasOwn(bot, 'providerRoute')
+                ? {
+                    mode: 'live' as const,
+                    cliId: bot.primaryCli,
+                    model: bot.model.trim() || undefined,
+                  }
+                : source.composerRun;
           const workerGateway = benchmarkModelLocked()
             ? workerPi(measured => {
                 usage = measured;
@@ -1514,7 +1539,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                   contextRatio,
                 });
               }, persistentAsk)
-            : source.composerRun || (draft && spec.botId)
+            : workerRun
               ? {
                   invokeAgentModel: (
                     input: Parameters<
@@ -1523,17 +1548,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                   ) =>
                     master.gateway.invokeAgentModel({
                       ...input,
-                      composerRun:
-                        (source.composerRun?.mode === 'live' ||
-                          (!source.composerRun && draft)) &&
-                        spec.botId &&
-                        bot.botId !== (source.botId ?? 'chief-supervisor')
-                          ? {
-                              mode: 'live',
-                              cliId: bot.primaryCli,
-                              model: bot.model.trim() || undefined,
-                            }
-                          : source.composerRun,
+                      composerRun: workerRun,
                     }),
                 }
               : master.gateway;
@@ -2123,6 +2138,70 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     }
   }
 
+  function threadRuntime(
+    threadId: string,
+    bot: ReturnType<typeof resolveBotIdentity>,
+  ) {
+    const saved = history(threadId, 'runtime-override').at(-1)?.data;
+    if (
+      saved?.botId !== bot.botId ||
+      saved.baseline !== botRouteFingerprint(bot) ||
+      typeof saved.modelLabel !== 'string'
+    )
+      return undefined;
+    return parseThreadModelLabel(saved.modelLabel) ?? undefined;
+  }
+
+  async function confirmedThreadRuntime(
+    bot: ReturnType<typeof resolveBotIdentity>,
+    input: {cliId?: string; model?: string; modelChangeReason?: string},
+    goal: string,
+    threadId?: string,
+  ) {
+    if (
+      (!input.cliId?.trim() && !input.model?.trim()) ||
+      benchmarkModelLocked()
+    )
+      return null;
+    const baseline = botRouteFingerprint(bot);
+    const previous = threadId ? threadRuntime(threadId, bot) : undefined;
+    const resolved = resolveFlexibleCliModel({
+      cliId: input.cliId,
+      model: input.model,
+      fallbackCliId: previous?.cliId ?? bot.primaryCli,
+      fallbackModel: previous ? previous.model : bot.model,
+    });
+    const target = threadId ? get(threadId).title : bot.botName;
+    const stillCurrent = () => {
+      const thread = threadId ? get(threadId) : undefined;
+      const current = resolveBotIdentity(thread ? thread.botId : bot.botId);
+      return (
+        current.botId === bot.botId &&
+        botRouteFingerprint(current) === baseline &&
+        (!threadId ||
+          JSON.stringify(threadRuntime(threadId, current)) ===
+            JSON.stringify(previous))
+      );
+    };
+    await confirmBotModelChange(source, {
+      target,
+      current: previous?.cliId
+        ? botExecutionModelLabel({
+            primaryCli: previous.cliId,
+            model: previous.model ?? '',
+          })
+        : botExecutionModelLabel(bot),
+      proposed: botExecutionModelLabel({
+        primaryCli: resolved.cliId,
+        model: resolved.model ?? '',
+      }),
+      reason: input.modelChangeReason || goal.slice(0, 500),
+      stillCurrent,
+    });
+    if (!stillCurrent()) conflict('模型或线程设置已改变，请基于最新配置重试。');
+    return {...resolved, baseline, botId: bot.botId};
+  }
+
   function cliToProviderKey(
     cliId: string,
   ): 'pi' | 'codex' | 'claude-code' | 'opencode' | 'gemini-cli' {
@@ -2482,7 +2561,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     discussionOnly = isDiscussionThread(thread.id),
   ) {
     const bot = resolveBotIdentity(thread.botId);
-    const parsedThreadRoute = parseThreadModelLabel(thread.modelLabel);
+    const parsedThreadRoute = threadRuntime(thread.id, bot);
     const composerRun =
       thread.botId === (source.botId ?? 'chief-supervisor')
         ? source.composerRun
@@ -2522,19 +2601,18 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       ? BENCHMARK_PI_MODEL
       : (providerRoute?.model ??
         composerRun?.model ??
-        parsedThreadRoute?.model ??
-        (targetCli === bot.primaryCli ? bot.model : ''));
+        (parsedThreadRoute?.cliId
+          ? (parsedThreadRoute.model ?? '')
+          : targetCli === bot.primaryCli
+            ? bot.model
+            : ''));
     const providerLabel = providerRoute ? 'DeepSeek' : targetCli;
     const ts = now();
     sql
       .prepare(
         "UPDATE chief_threads SET status='running',operation='bot-turn',active_tool='model_invoke',error=NULL,model_label=?,updated_at=? WHERE id=?",
       )
-      .run(
-        `${providerLabel} · ${requestedModel || 'CLI default'}`,
-        ts,
-        thread.id,
-      );
+      .run(providerLabel, ts, thread.id);
     publishThreadSnapshot(store, master, thread.id);
 
     const info = {
@@ -2645,9 +2723,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           .run(nativeSessionFile, thread.id);
       const resumeProviderId =
         !orchMeta &&
-        ((targetCli === 'codex' && /^codex\s*[:·]/i.test(thread.modelLabel)) ||
+        ((targetCli === 'codex' &&
+          /^codex(?:\s*[:·]|$)/i.test(thread.modelLabel)) ||
           (targetCli === 'claude' &&
-            /^claude(?:-code)?\s*[:·]/i.test(thread.modelLabel))) &&
+            /^claude(?:-code)?(?:\s*[:·]|$)/i.test(thread.modelLabel))) &&
         existingSessionRow?.provider_session_id
           ? existingSessionRow.provider_session_id
           : undefined;
@@ -3472,7 +3551,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     const {id} = thread;
     unarchiveThread(id);
     const bot = resolveBotIdentity(thread.botId);
-    const parsedRoute = parseThreadModelLabel(thread.modelLabel);
+    const parsedRoute = threadRuntime(thread.id, bot);
     const taskId = sql
       .prepare('SELECT orca_task_id FROM chief_threads WHERE id=?')
       .get(id)?.orca_task_id;
@@ -3696,18 +3775,6 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             ? source.botId
             : input.botId,
         );
-        const hasExplicitRuntime = Boolean(
-          input.cliId?.trim() || input.model?.trim(),
-        );
-        const resolvedRuntime =
-          hasExplicitRuntime && !benchmarkModelLocked()
-            ? resolveFlexibleCliModel({
-                cliId: input.cliId,
-                model: input.model,
-                fallbackCliId: bot.primaryCli,
-                fallbackModel: bot.model,
-              })
-            : null;
         let sess = input.sessionId
           ? store.v4.getSession(input.sessionId)
           : store.v4.getSession(source.sourceSessionId);
@@ -3731,6 +3798,11 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           const binding = master.orchestration.getTaskQuality(boundTask.id);
           if (binding) master.runAcceptance.admit(boundTask, binding);
         }
+        const resolvedRuntime = await confirmedThreadRuntime(
+          bot,
+          input,
+          input.goal,
+        );
         const threadKind: UnifiedThreadKind = requestedKind ?? 'bot_task';
         const slot = input.slot?.trim() ?? '';
         const id =
@@ -3758,17 +3830,6 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         if (existing) {
           unarchiveThread(id);
           if (
-            resolvedRuntime &&
-            existing.modelLabel !== resolvedRuntime.modelLabel
-          ) {
-            sql
-              .prepare(
-                'UPDATE chief_threads SET model_label=?, updated_at=? WHERE id=?',
-              )
-              .run(resolvedRuntime.modelLabel, now(), id);
-            publishThreadSnapshot(store, master, id);
-          }
-          if (
             !boundTask &&
             (existing.status === 'done' || existing.status === 'ready')
           ) {
@@ -3781,13 +3842,11 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           }
         } else {
           const createdAt = now();
-          const initialModelLabel = resolvedRuntime
-            ? resolvedRuntime.modelLabel
-            : bot.providerRoute && !benchmarkModelLocked()
-              ? `DeepSeek / ${bot.providerRoute.model}`
-              : bot.model
-                ? `${bot.primaryCli} · ${bot.model}`
-                : bot.primaryCli;
+          const initialModelLabel =
+            resolvedRuntime?.cliId ??
+            (bot.providerRoute && !benchmarkModelLocked()
+              ? 'DeepSeek'
+              : bot.primaryCli);
           sql
             .prepare(
               `INSERT INTO chief_threads(
@@ -3825,6 +3884,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             threadKind,
             instruction: input.goal,
           });
+          if (resolvedRuntime) event(id, 'runtime-override', resolvedRuntime);
           publishThreadSnapshot(store, master, id);
           if (source.sourceSessionId.startsWith('home-')) {
             master.botGroups.recordAgentStartCard({
@@ -3832,7 +3892,6 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
               threadId: id,
               title: input.title,
               goal: input.goal,
-              modelLabel: initialModelLabel,
               sourcePostId: source.sourcePostId,
             });
           }
@@ -3916,7 +3975,18 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       if (master.guestBackend?.accepts(repoId))
         master.guestBackend.bindThread(id);
       const existing = getChiefThread(store, id);
+      const explicitRuntime = await confirmedThreadRuntime(
+        resolveBotIdentity(botId),
+        input,
+        input.goal,
+        existing?.id,
+      );
       if (existing && existing.status !== 'queued') {
+        if (explicitRuntime) {
+          if (existing.operation || nativeBotTurns.get(store)?.has(id))
+            conflict('当前执行结束后才能切换模型。');
+          event(id, 'runtime-override', explicitRuntime);
+        }
         if (existing.operation || !existing.worktreePath)
           conflict('上次创建尚未完成，请检查记录。');
         await ensureTerminal(existing);
@@ -3997,6 +4067,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             .run(codingTask.id, id);
         return available;
       });
+      if (explicitRuntime) event(id, 'runtime-override', explicitRuntime);
       publishThreadSnapshot(store, master, id);
       if (!admitted) {
         if (!existing)
@@ -4124,34 +4195,23 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     },
     async thread_steer(input: ChiefToolInput<'thread_steer'>) {
       let thread = get(input.threadId);
-      event(thread.id, 'instruction', input);
       const explicitSteerRuntime =
-        (input.cliId?.trim() || input.model?.trim()) && !benchmarkModelLocked()
-          ? resolveFlexibleCliModel({
-              cliId: input.cliId,
-              model: input.model,
-              fallbackCliId: parseThreadModelLabel(thread.modelLabel)?.cliId,
-              fallbackModel: parseThreadModelLabel(thread.modelLabel)?.model,
-            })
+        input.action === 'continue'
+          ? await confirmedThreadRuntime(
+              resolveBotIdentity(thread.botId),
+              input,
+              input.instruction,
+              thread.id,
+            )
           : null;
-      const nextModelLabel = explicitSteerRuntime
-        ? explicitSteerRuntime.modelLabel
-        : source.composerRun?.cliId || source.composerRun?.model
-          ? [source.composerRun.cliId, source.composerRun.model]
-              .filter(Boolean)
-              .join(' · ')
-          : undefined;
-      if (nextModelLabel && input.action !== 'pause') {
-        const ts = now();
-        unarchiveThread(thread.id);
-        sql
-          .prepare(
-            'UPDATE chief_threads SET model_label=?, error=NULL, updated_at=? WHERE id=?',
-          )
-          .run(nextModelLabel, ts, thread.id);
-        publishThreadSnapshot(store, master, thread.id);
+      if (explicitSteerRuntime) {
         thread = get(thread.id);
-      } else if (input.action !== 'pause') {
+        if (thread.operation || nativeBotTurns.get(store)?.has(thread.id))
+          conflict('当前执行结束后才能切换模型。');
+        event(thread.id, 'runtime-override', explicitSteerRuntime);
+      }
+      event(thread.id, 'instruction', input);
+      if (input.action !== 'pause') {
         unarchiveThread(thread.id);
         publishThreadSnapshot(store, master, thread.id);
       }
@@ -4834,6 +4894,37 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       const thread = get(input.threadId, true);
       const nextBot = master.botWorkspaces.get(input.targetBotId);
       const previousBotId = thread.botId;
+      if (previousBotId !== nextBot.id && !benchmarkModelLocked()) {
+        const previousBot = resolveBotIdentity(previousBotId);
+        const previousRoute = threadRuntime(thread.id, previousBot);
+        const baseline = botRouteFingerprint(nextBot);
+        const previousBaseline = botRouteFingerprint(previousBot);
+        const stillCurrent = () => {
+          const current = resolveBotIdentity(get(thread.id).botId);
+          return (
+            current.botId === previousBotId &&
+            botRouteFingerprint(current) === previousBaseline &&
+            botRouteFingerprint(master.botWorkspaces.get(nextBot.id)) ===
+              baseline &&
+            JSON.stringify(threadRuntime(thread.id, current)) ===
+              JSON.stringify(previousRoute)
+          );
+        };
+        await confirmBotModelChange(source, {
+          target: thread.title,
+          current: previousRoute?.cliId
+            ? botExecutionModelLabel({
+                primaryCli: previousRoute.cliId,
+                model: previousRoute.model ?? '',
+              })
+            : botExecutionModelLabel(previousBot),
+          proposed: botExecutionModelLabel(nextBot),
+          reason: input.reason,
+          stillCurrent,
+        });
+        if (!stillCurrent())
+          conflict('模型或线程设置已改变，请基于最新配置重试。');
+      }
       void master.sessionRunner.persistentPool.invalidateBySessionPrefix(
         thread.id,
       );

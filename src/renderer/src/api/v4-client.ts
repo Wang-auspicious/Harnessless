@@ -491,8 +491,11 @@ export const v4Api = {
 
   listDiffs: (
     sessionId: string,
-  ): Promise<{readonly diffs: readonly TurnDiffSnapshot[]}> =>
-    v4Fetch(`/api/v4/sessions/${encodeURIComponent(sessionId)}/diffs`),
+  ): Promise<{
+    readonly diffs: readonly TurnDiffSnapshot[];
+    readonly liveFiles?: readonly import('./v4-types.ts').LiveGitDiffFile[];
+    readonly isGitRepo?: boolean;
+  }> => v4Fetch(`/api/v4/sessions/${encodeURIComponent(sessionId)}/diffs`),
 
   getProjectVerification: (
     sessionId: string,

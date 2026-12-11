@@ -332,6 +332,7 @@ export interface StreamToolCallItem extends Partial<ShellToolTrace> {
   readonly fileEvidence?: 'archived-base' | 'archived-diff';
   readonly fileRead?: import('../../../../shared/conversation-files.ts').ConversationFileRead;
   readonly precedingThinking?: readonly string[];
+  readonly followingThinking?: readonly string[];
   readonly batchLabel?: string;
   readonly addedLines?: number;
   readonly removedLines?: number;
@@ -382,8 +383,6 @@ export interface ParsedMessageTrace {
   readonly targetBotId?: string;
   readonly targetGroupId?: string;
   readonly targetThreadId?: string;
-  readonly cliId?: string;
-  readonly model?: string;
   readonly mode?: string;
   readonly modelLabel?: string;
   readonly durationLabel?: string;
@@ -401,37 +400,14 @@ export interface MailTraceTarget {
   readonly threadId?: string;
 }
 
-function formatReadOnlyComposerModel(
-  cliId?: string,
-  model?: string,
-  modelLabel?: string,
-): {
+function formatReadOnlyComposerModel(modelLabel?: string): {
   readonly brand: ReturnType<typeof resolveBrandFromModelOrCli> | null;
   readonly label: string;
 } | null {
-  const rawCli = (cliId ?? '').trim();
-  const rawModel = (model ?? '').trim();
-  const rawCombined = (modelLabel ?? '').trim();
-  let parsedCli = rawCli;
-  let parsedModel = rawModel;
-  if (!parsedModel && rawCombined) {
-    const parts = rawCombined.split(/\s*·\s*/);
-    if (parts.length >= 2) {
-      parsedCli = parsedCli || parts[0]!.trim();
-      parsedModel = parts.slice(1).join(' · ').trim();
-    } else {
-      parsedModel = rawCombined;
-    }
-  }
-  const shortModel = parsedModel.includes('/')
-    ? parsedModel.slice(parsedModel.lastIndexOf('/') + 1).trim()
-    : parsedModel;
-  if (!shortModel && !parsedCli) return null;
-  const brand =
-    parsedCli || parsedModel || rawCombined
-      ? resolveBrandFromModelOrCli(parsedModel || rawCombined, parsedCli)
-      : null;
-  return {brand, label: shortModel || parsedCli};
+  if (!modelLabel) return null;
+  const [provider, ...modelParts] = modelLabel.split(/\s+[·/]\s+/);
+  const model = modelParts.join(' · ') || provider!;
+  return {brand: resolveBrandFromModelOrCli(model, provider), label: model};
 }
 
 function readTraceString(
@@ -510,12 +486,7 @@ export function parseMessageToolTrace(
       : inp?.waitForReply === false || inp?.waitForReplies === false
         ? 'async'
         : '');
-  const cli = readTraceString(out, 'cliId') || readTraceString(inp, 'cliId');
-  const model = readTraceString(out, 'model') || readTraceString(inp, 'model');
-  const modelLabel =
-    readTraceString(out, 'modelLabel') ||
-    [cli, model].filter(Boolean).join(' · ') ||
-    undefined;
+  const modelLabel = readTraceString(out, 'actualModelLabel') || undefined;
   const durationMs =
     typeof out?.durationMs === 'number'
       ? out.durationMs
@@ -644,8 +615,6 @@ export function parseMessageToolTrace(
     targetBotId,
     targetGroupId,
     targetThreadId,
-    cliId: cli || undefined,
-    model: model || undefined,
     mode: mode || undefined,
     modelLabel,
     durationLabel,
@@ -871,11 +840,46 @@ export function ClaudeToolActivityStack({
 
   if (cleanedItems.length === 0) return null;
 
-  const hasPrecedingThinking = cleanedItems.some(
-    it => (it.precedingThinking?.length ?? 0) > 0,
-  );
+  const {precedingThinkingCount, followingThinkingCount} = useMemo(() => {
+    let pre = 0;
+    let post = 0;
+    for (const it of cleanedItems) {
+      pre += it.precedingThinking?.length ?? 0;
+      post += it.followingThinking?.length ?? 0;
+    }
+    return {precedingThinkingCount: pre, followingThinkingCount: post};
+  }, [cleanedItems]);
+  const totalEmbeddedThinkingCount =
+    precedingThinkingCount + followingThinkingCount + (thinkingText ? 1 : 0);
+  const combinedBatchTitle = useMemo(() => {
+    const base = batchLabel ?? summary.text;
+    if (totalEmbeddedThinkingCount <= 0) return base;
+    const thinkPart =
+      language === 'en'
+        ? totalEmbeddedThinkingCount === 1
+          ? 'thought once'
+          : `thought ${totalEmbeddedThinkingCount} times`
+        : `进行了 ${totalEmbeddedThinkingCount} 次思考`;
+    const sep = language === 'en' ? ', ' : '、';
+    if (
+      (thinkingText || precedingThinkingCount > 0) &&
+      followingThinkingCount === 0
+    ) {
+      return `${thinkPart}${sep}${base}`;
+    }
+    return `${base}${sep}${thinkPart}`;
+  }, [
+    batchLabel,
+    summary.text,
+    totalEmbeddedThinkingCount,
+    precedingThinkingCount,
+    followingThinkingCount,
+    thinkingText,
+    language,
+  ]);
+
   const isSingle =
-    cleanedItems.length === 1 && !thinkingText && !hasPrecedingThinking;
+    cleanedItems.length === 1 && totalEmbeddedThinkingCount === 0;
   const singleItem = isSingle ? cleanedItems[0] : null;
 
   const toggleItem = (id: string): void => {
@@ -1001,11 +1005,7 @@ export function ClaudeToolActivityStack({
             ? {threadId: mailTrace.targetThreadId}
             : null;
       const canJump = Boolean(jumpTarget && onOpenMailTarget);
-      const readonlyModel = formatReadOnlyComposerModel(
-        mailTrace.cliId,
-        mailTrace.model,
-        mailTrace.modelLabel,
-      );
+      const readonlyModel = formatReadOnlyComposerModel(mailTrace.modelLabel);
 
       return (
         <div
@@ -2055,10 +2055,7 @@ export function ClaudeToolActivityStack({
           singleHeader(singleItem)
         ) : (
           <>
-            <ClaudeShimmerText
-              text={batchLabel ?? summary.text}
-              active={hasActive}
-            />
+            <ClaudeShimmerText text={combinedBatchTitle} active={hasActive} />
             {(totalAdded > 0 || totalRemoved > 0) && (
               <DiffStat
                 added={totalAdded || undefined}
@@ -2195,6 +2192,22 @@ export function ClaudeToolActivityStack({
                       </div>
                     )}
                   </div>
+                  {item.followingThinking && item.followingThinking.length > 0
+                    ? item.followingThinking.map((thought, tIdx) => (
+                        <div
+                          key={`${item.id}-post-think-${tIdx}`}
+                          className="code-tool-cell is-thinking-cell"
+                          data-testid="tool-following-thinking"
+                        >
+                          <ClaudeThinkingCard
+                            thinkingText={thought}
+                            isStreaming={false}
+                            language={language}
+                            embedded
+                          />
+                        </div>
+                      ))
+                    : null}
                 </Fragment>
               );
             })}

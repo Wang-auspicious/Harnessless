@@ -85,6 +85,7 @@ export interface AgentInvocationRequest {
 export interface AgentInvocationResult {
   readonly outcome: 'completed' | 'rate_limited' | 'env_fault' | 'task_failure';
   readonly finalText: string;
+  readonly attestedModel?: string;
   readonly mcpSubmission: McpSubmissionPayload | null;
   readonly inputTokens: number;
   readonly cachedTokens: number;
@@ -505,6 +506,7 @@ export async function runNativeApiSession(
   const requestedModel = req.model || req.adapter.defaultModel;
   const deepSeek = provider && isDeepSeekOfficial(provider.baseUrl);
   const modelId = deepSeek ? deepSeekModelId(requestedModel) : requestedModel;
+  let attestedModel: string | undefined;
   const invalidKey = provider?.apiKey && /[^\x21-\x7E]/.test(provider.apiKey);
 
   if (!provider?.apiKey || invalidKey) {
@@ -683,6 +685,13 @@ export async function runNativeApiSession(
               req.onChunk?.('assistant', delta, null),
             )
           : ((await res.json()) as Record<string, unknown>);
+        if (deepSeek && typeof data.model === 'string' && data.model) {
+          if (deepSeekModelId(data.model) !== modelId)
+            throw new Error(
+              `DeepSeek reported ${data.model} instead of the selected model ${modelId}.`,
+            );
+          attestedModel = data.model;
+        }
         if (data['usage'] && typeof data['usage'] === 'object') {
           const u = data['usage'] as Record<string, unknown>;
           const promptTok =
@@ -1067,6 +1076,7 @@ export async function runNativeApiSession(
   return {
     outcome: 'completed',
     finalText,
+    ...(attestedModel ? {attestedModel} : {}),
     mcpSubmission,
     inputTokens,
     cachedTokens,

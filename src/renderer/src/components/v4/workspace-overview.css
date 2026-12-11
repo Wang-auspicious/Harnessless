@@ -55,12 +55,23 @@
 .wov-drawer-search input {
   flex: 1 1 auto;
   min-width: 0;
+  min-height: 0;
+  height: 100%;
+  padding: 0;
   border: 0;
+  border-radius: 0;
   outline: none;
+  box-shadow: none;
   background: transparent;
   color: var(--ws-ink);
   font: inherit;
   font-size: 13px;
+}
+
+.wov-drawer-search input:focus {
+  border: 0;
+  outline: none;
+  box-shadow: none;
 }
 
 .wov-drawer-search input::placeholder {

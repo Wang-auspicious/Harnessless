@@ -60,6 +60,36 @@ function makeEntry(
   };
 }
 
+test('a journal snapshot preserves a model approval received over SSE during loading', () => {
+  const store = new SessionStore();
+  const channel = {sessionId: 'sess-a', channelId: 'ch-a-req'};
+  const before = store.getChannelState(channel.sessionId, channel.channelId);
+  const running = makeTurn();
+  const prompt = makeEntry({
+    entryId: 'model-approval',
+    kind: 'native_prompt',
+    status: 'running',
+    payload: {
+      prompt: {
+        id: 'model-approval',
+        toolName: 'bot_model_change',
+        status: 'pending',
+      },
+    },
+  });
+  store.dispatchEvent({type: 'session.turn.state', turn: running});
+  store.dispatchEvent({type: 'session.journal.entry', entry: prompt});
+  store.hydrateChannel({
+    ...channel,
+    entries: [],
+    activeTurn: null,
+    liveSince: before,
+  });
+  const hydrated = store.getChannelState(channel.sessionId, channel.channelId);
+  assert.deepEqual(hydrated.entries, [prompt]);
+  assert.equal(hydrated.activeTurn?.turnId, 'turn-1');
+});
+
 test('SessionStore isolates channels and sessions, resolves slug aliases, and blocks superseded attempt leaks', () => {
   const store = new SessionStore();
   store.setSessionChannels('sess-a', [

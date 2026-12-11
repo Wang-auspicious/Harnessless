@@ -1,12 +1,17 @@
-import {executeNativeRewind} from '../session/native-history-ops.ts';
+import {
+  cloneNativeSessionAtTail,
+  executeNativeRewind,
+} from '../session/native-history-ops.ts';
 import {
   DEFAULT_CLI_PERMISSION_MODE,
   type CliPermissionMode,
 } from '../../shared/cli-permission-mode.ts';
 import {randomUUID} from 'node:crypto';
+import {existsSync} from 'node:fs';
 import {join} from 'node:path';
 import type {DatabaseSync} from 'node:sqlite';
 import {
+  botHomeRoomId,
   botRoomSessionId,
   isBotHomeRoom,
   MAX_GROUP_CONCURRENT_TURNS,
@@ -42,6 +47,7 @@ import type {ModelGatewayEngine} from '../providers/model-gateway.ts';
 import type {CliLiveToolEvent} from '../providers/local-cli-discovery.ts';
 import {projectNativePromptToInbox} from '../providers/native-provider-prompts.ts';
 import type {NativeProviderPrompt} from '../../shared/native-provider-prompt.ts';
+import {botRouteFingerprint} from './bot-model-approval.ts';
 import type {SessionJournalStore} from '../session/session-journal-store.ts';
 import type {TurnStateMachine} from '../session/turn-state-machine.ts';
 import {
@@ -91,6 +97,7 @@ export interface GroupMemberInvokeInput {
 export interface GroupMemberInvokeResult {
   readonly text: string;
   readonly modelLabel: string;
+  readonly actualModelLabel?: string;
   readonly error?: string;
   readonly thinking?: string;
   readonly toolTraces?: readonly BotGroupToolTrace[];
@@ -119,6 +126,9 @@ export interface BotGroupRuntimeOptions {
     readonly messageId: string;
     readonly toolName: string;
     readonly args: Record<string, unknown>;
+    readonly callId?: string;
+    readonly signal?: AbortSignal;
+    readonly publishModelApproval?: (prompt: NativeProviderPrompt) => void;
   }) => Promise<unknown>;
   readonly invokeMember?: (
     input: GroupMemberInvokeInput,
@@ -144,6 +154,7 @@ export interface BotTurnSettledEvent {
   readonly botName: string;
   readonly status: 'completed' | 'failed';
   readonly reply: string;
+  readonly actualModelLabel?: string;
   readonly error?: string;
   readonly durationMs: number;
   readonly toolCallsCount: number;
@@ -175,6 +186,7 @@ export class BotGroupRuntime {
       readonly sessionId: string;
       readonly attemptId: number;
       readonly controller: AbortController;
+      readonly routeFingerprint: string;
       activity: string;
       readonly startedAt: number;
     }
@@ -476,6 +488,7 @@ export class BotGroupRuntime {
     if (input.model !== undefined && input.model.trim() !== (bot.model ?? '')) {
       patch.model = input.model.trim();
     }
+    if (input.cliId && bot.providerRoute) patch.providerRoute = null;
     if (Object.keys(patch).length > 0) {
       bot = this.botWorkspaces.update(
         bot.id,
@@ -493,6 +506,7 @@ export class BotGroupRuntime {
 
     if (
       this.persistentPool &&
+      ![...this.activeTurns.values()].some(turn => turn.groupId === home.id) &&
       isPersistentCliId(cliId) &&
       !this.persistentPool.isProtocolUnsupported(cliId) &&
       process.env['HARNESSLESS_OFFLINE_DETERMINISTIC'] !== '1' &&
@@ -577,7 +591,6 @@ export class BotGroupRuntime {
     readonly threadId: string;
     readonly title: string;
     readonly goal: string;
-    readonly modelLabel?: string;
     readonly sourcePostId?: string;
   }): void {
     if (!this.journalStore) return;
@@ -600,8 +613,7 @@ export class BotGroupRuntime {
         threadId: input.threadId,
         title: input.title,
         caption: input.goal.replace(/\s+/g, ' ').trim().slice(0, 160),
-        modelLabel: input.modelLabel,
-        text: `已启动原生 CLI 线程「${input.title}」${input.modelLabel ? `（${input.modelLabel}）` : ''}。`,
+        text: `已启动原生 CLI 线程「${input.title}」。`,
       },
     });
     this.emitJournalEntry(entry);
@@ -685,6 +697,7 @@ export class BotGroupRuntime {
           botName: turn.botName,
           status: turn.status,
           reply: turn.reply ?? '',
+          actualModelLabel: turn.actualModelLabel,
           error: turn.error ?? undefined,
           durationMs: turn.durationMs ?? 0,
           toolCallsCount: turn.toolTraces?.length ?? 0,
@@ -745,9 +758,125 @@ export class BotGroupRuntime {
         throw new ForgeError('NOT_FOUND', `Unknown member bot: ${botId}`, 404);
       }
     }
-    const group = this.store.createGroup(input);
+    const created = this.store.createGroup(input);
+    const group = this.seedGroupMembersFromHome(created);
     this.emit('v4.bot_group.updated', {group});
     return group;
+  }
+
+  private seedGroupMembersFromHome(group: BotGroup): BotGroup {
+    if (isBotHomeRoom(group.id)) return group;
+    let current = group;
+    for (const member of current.members) {
+      const seeded = this.seedGroupMemberFromHome(current, member);
+      current = seeded.group;
+    }
+    return current;
+  }
+
+  private seedGroupMemberFromHome(
+    group: BotGroup,
+    member: BotGroupMember,
+    cliOverride?: BotGroupMember['nativeCli'],
+  ): {
+    readonly group: BotGroup;
+    readonly member: BotGroupMember;
+    readonly forked: boolean;
+    readonly fallbackHomeDigest?: string;
+  } {
+    if (isBotHomeRoom(group.id)) {
+      return {group, member, forked: false};
+    }
+    const bot = this.botWorkspaces.list().find(b => b.id === member.botId);
+    if (!bot) {
+      return {group, member, forked: false};
+    }
+    const cli = cliOverride ?? member.nativeCli ?? bot.primaryCli;
+    const previousCli = member.nativeCli ?? bot.primaryCli;
+    const existingNative =
+      cli === previousCli ? member : member.nativeSessions?.[cli];
+    const targetPiFile = this.memberSessionFile(
+      bot.id,
+      cli === previousCli ? member.sessionId : `${member.sessionId}-${cli}`,
+    );
+    if (
+      existingNative?.providerSessionId ||
+      (existingNative?.sessionFile && existsSync(existingNative.sessionFile)) ||
+      (cli === 'pi' && existsSync(targetPiFile))
+    ) {
+      return {group, member, forked: false};
+    }
+
+    const scopedHome = group.projectPath
+      ? this.store.getGroup(botHomeRoomId(bot.id, group.projectPath))
+      : null;
+    const homeRoom = scopedHome ?? this.store.getGroup(botHomeRoomId(bot.id));
+    if (!homeRoom) {
+      return {group, member, forked: false};
+    }
+    const homeMember = homeRoom.members.find(m => m.botId === bot.id);
+    const homeDefaultCli = homeMember?.nativeCli ?? bot.primaryCli;
+    const candidateSourceFile =
+      homeMember?.nativeSessions?.[cli]?.sessionFile ||
+      (homeDefaultCli === cli ? homeMember?.sessionFile : undefined) ||
+      (homeMember && cli === 'pi'
+        ? this.memberSessionFile(bot.id, homeMember.sessionId)
+        : undefined);
+
+    if (candidateSourceFile && existsSync(candidateSourceFile)) {
+      const cloned = cloneNativeSessionAtTail({
+        cliId: cli,
+        sourceSessionFile: candidateSourceFile,
+        outputFile: cli === 'pi' ? targetPiFile : undefined,
+      });
+      if (cloned.ok && cloned.newSessionFile) {
+        const updatedGroup =
+          this.store.updateMemberSession(group.id, bot.id, member.sessionId, {
+            cli,
+            previousCli: member.nativeCli,
+            providerSessionId: cloned.newProviderSessionId,
+            sessionFile: cloned.newSessionFile,
+          }) ?? group;
+        const updatedMember =
+          updatedGroup.members.find(m => m.botId === bot.id) ?? member;
+        return {
+          group: updatedGroup,
+          member: updatedMember,
+          forked: true,
+        };
+      }
+    }
+
+    // Fallback for CLIs without offline JSONL fork: carry forward a compact digest
+    // of this Bot's prior project-home exploration on its first group turn only.
+    const priorMsgs = this.store.listMessages(homeRoom.id, '', {limit: 4});
+    const snippets: string[] = [];
+    for (const msg of priorMsgs) {
+      const myTurn = msg.turns.find(
+        t => t.botId === bot.id && t.status === 'completed' && t.reply?.trim(),
+      );
+      if (!myTurn?.reply?.trim()) continue;
+      const prompt = (msg.text || '').trim().slice(0, 260);
+      const reply = myTurn.reply.trim().slice(0, 760);
+      snippets.push(
+        prompt
+          ? `- Prior prompt: ${prompt}\n  My prior conclusion: ${reply}`
+          : `- My prior conclusion: ${reply}`,
+      );
+    }
+    if (snippets.length === 0) {
+      return {group, member, forked: false};
+    }
+    return {
+      group,
+      member,
+      forked: false,
+      fallbackHomeDigest:
+        '<prior_project_home_context>\n' +
+        'Below is your own prior investigation from your 1-on-1 project chat before joining this discussion group:\n' +
+        `${snippets.slice(-3).join('\n')}\n` +
+        '</prior_project_home_context>',
+    };
   }
 
   updateGroup(
@@ -767,7 +896,10 @@ export class BotGroupRuntime {
         }
       }
     }
-    const group = this.store.updateGroup(groupId, patch);
+    const updated = this.store.updateGroup(groupId, patch);
+    const group = patch.memberBotIds
+      ? this.seedGroupMembersFromHome(updated)
+      : updated;
     if (patch.memberBotIds) {
       const nextMemberSet = new Set(group.members.map(m => m.botId));
       const removedBotIds = previous.members
@@ -882,6 +1014,7 @@ export class BotGroupRuntime {
     readonly threadId?: string;
     readonly text: string;
     readonly composerRun?: BotGroupTurn['composerRun'];
+    readonly modelApprovalBaseline?: string;
     readonly protocolPrompt?: string;
     readonly authorName?: string;
     readonly senderKind?: 'human' | 'bot' | 'mail_wake';
@@ -922,6 +1055,8 @@ export class BotGroupRuntime {
     const threadId = input.threadId ?? '';
     if (
       !input.skipSteerIfBusy &&
+      !input.composerRun?.cliId &&
+      input.composerRun?.model === undefined &&
       isBotHomeRoom(input.groupId) &&
       !threadId &&
       this.persistentPool
@@ -930,7 +1065,11 @@ export class BotGroupRuntime {
       const runningHomeTurn = [...this.activeTurns.values()].find(
         entry => entry.groupId === input.groupId,
       );
-      if (runningHomeTurn) {
+      if (
+        runningHomeTurn &&
+        botRouteFingerprint(this.botWorkspaces.get(runningHomeTurn.botId)) ===
+          runningHomeTurn.routeFingerprint
+      ) {
         const poolKey = BotGroupRuntime.persistentKey(
           input.groupId,
           channelId,
@@ -1019,6 +1158,7 @@ export class BotGroupRuntime {
             ? {
                 ...turn,
                 composerRun: input.composerRun,
+                modelApprovalBaseline: input.modelApprovalBaseline,
                 modelLabel: input.composerRun.model || turn.modelLabel,
               }
             : turn,
@@ -1435,20 +1575,38 @@ export class BotGroupRuntime {
       const requestedTurn = this.store
         .getMessage(delivery.messageId)
         ?.turns.find(t => t.operationId === delivery.operationId);
-      const run = requestedTurn?.composerRun;
+      const run =
+        requestedTurn?.modelApprovalBaseline &&
+        requestedTurn.modelApprovalBaseline !== botRouteFingerprint(bot)
+          ? undefined
+          : requestedTurn?.composerRun;
       const coldReview = requestedTurn?.coldReview === true;
       const cli = run?.cliId ?? bot.primaryCli;
-      const previousCli = member.nativeCli ?? bot.primaryCli;
+      const executionBot = {
+        ...bot,
+        primaryCli: cli,
+        model: run?.model ?? (cli === bot.primaryCli ? bot.model : ''),
+        providerRoute: run?.cliId ? null : bot.providerRoute,
+      };
+      const seeded =
+        !home && !coldReview
+          ? this.seedGroupMemberFromHome(group, member, cli)
+          : {group, member, forked: false, fallbackHomeDigest: undefined};
+      const effectiveMember = seeded.member;
+      const previousCli = effectiveMember.nativeCli ?? bot.primaryCli;
       const native =
-        cli === previousCli ? member : member.nativeSessions?.[cli];
+        cli === previousCli
+          ? effectiveMember
+          : effectiveMember.nativeSessions?.[cli];
       const sessionFile =
         native?.sessionFile ||
         this.memberSessionFile(
           bot.id,
-          cli === previousCli ? member.sessionId : member.sessionId + '-' + cli,
+          cli === previousCli
+            ? effectiveMember.sessionId
+            : effectiveMember.sessionId + '-' + cli,
         );
-      const activeModelLabel =
-        run?.model || bot.model || cli || bot.primaryCli || 'bot';
+      const activeModelLabel = executionBot.providerRoute ? 'DeepSeek' : cli;
 
       if (this.turnMachine) {
         const existingTurn = this.turnMachine.getTurn(delivery.operationId);
@@ -1499,6 +1657,7 @@ export class BotGroupRuntime {
         sessionId: activeSessionId,
         attemptId,
         controller,
+        routeFingerprint: botRouteFingerprint(executionBot),
         activity: `在 ${group.name} 思考中…`,
         startedAt: startedMs,
       };
@@ -1528,9 +1687,13 @@ export class BotGroupRuntime {
       const liveWorkSection = home
         ? this.getBotActiveWorkSummary?.(bot.id)?.trim()
         : '';
-      const systemPrompt = liveWorkSection
-        ? `${baseSystemPrompt}\n\n${liveWorkSection}`
-        : baseSystemPrompt;
+      const systemPrompt = [
+        baseSystemPrompt,
+        liveWorkSection,
+        seeded.fallbackHomeDigest ?? '',
+      ]
+        .filter(Boolean)
+        .join('\n\n');
 
       const recordedToolKeys = new Set<string>();
       const activeBotToolCalls = new Map<
@@ -1741,18 +1904,13 @@ export class BotGroupRuntime {
 
       const invokeInput: GroupMemberInvokeInput = {
         coldReview,
-        group,
+        group: seeded.group,
         member: {
-          ...member,
+          ...effectiveMember,
           providerSessionId: native?.providerSessionId,
           sessionFile,
         },
-        bot: {
-          ...bot,
-          primaryCli: cli,
-          model: run?.model ?? (cli === bot.primaryCli ? bot.model : ''),
-          providerRoute: run?.cliId ? null : bot.providerRoute,
-        },
+        bot: executionBot,
         thinkingLevel: run?.thinkingLevel,
         permissionMode:
           run?.permissionMode ??
@@ -1930,6 +2088,7 @@ export class BotGroupRuntime {
             status: 'failed',
             error: outcome.error,
             modelLabel: outcome.modelLabel,
+            actualModelLabel: outcome.actualModelLabel,
             completedAt,
           },
         );
@@ -1960,6 +2119,7 @@ export class BotGroupRuntime {
           status: 'failed',
           reply: '',
           error: outcome.error,
+          actualModelLabel: outcome.actualModelLabel,
           durationMs,
           toolCallsCount: outcome.toolTraces?.length ?? 0,
           settledAtMs: Date.now(),
@@ -2020,6 +2180,7 @@ export class BotGroupRuntime {
             transcriptPath: outcome.transcriptPath,
             providerSessionId: outcome.providerSessionId,
             modelLabel: outcome.modelLabel,
+            actualModelLabel: outcome.actualModelLabel,
             completedAt,
           },
         );
@@ -2046,6 +2207,7 @@ export class BotGroupRuntime {
           botName: bot.name,
           status: 'completed',
           reply: '',
+          actualModelLabel: outcome.actualModelLabel,
           durationMs,
           toolCallsCount: outcome.toolTraces?.length ?? 0,
           settledAtMs: Date.now(),
@@ -2068,6 +2230,7 @@ export class BotGroupRuntime {
           transcriptPath: outcome.transcriptPath,
           providerSessionId: outcome.providerSessionId,
           modelLabel: outcome.modelLabel,
+          actualModelLabel: outcome.actualModelLabel,
           completedAt,
         },
       );
@@ -2106,6 +2269,7 @@ export class BotGroupRuntime {
           botName: bot.name,
           status: 'completed',
           reply: cleanedReply,
+          actualModelLabel: outcome.actualModelLabel,
           durationMs,
           toolCallsCount: outcome.toolTraces?.length ?? 0,
           settledAtMs: Date.now(),
@@ -2262,13 +2426,16 @@ export class BotGroupRuntime {
           hostTools: homeTools,
           onToolCall:
             isHomeRoom && this.executeHomeHostTool
-              ? async (toolName, args) => {
+              ? async (toolName, args, callId) => {
                   const res = await this.executeHomeHostTool!({
                     botId: input.bot.id,
                     groupId: input.group.id,
                     messageId: input.messageId,
                     toolName,
                     args,
+                    callId,
+                    signal: input.signal,
+                    publishModelApproval: persistentHooks.onNativePrompt,
                   });
                   const formatted = chiefToolOutput(res);
                   if (formatted) {
@@ -2328,9 +2495,12 @@ export class BotGroupRuntime {
           });
           return {
             text: reply.text || textBuf,
-            modelLabel: [reply.cliId, reply.attestedModel || reply.model]
+            modelLabel: [reply.cliId, reply.attestedModel]
               .filter(Boolean)
               .join(' · '),
+            actualModelLabel: reply.attestedModel
+              ? `${reply.cliId} · ${reply.attestedModel}`
+              : undefined,
             error: reply.ok
               ? undefined
               : reply.stderr || 'Persistent CLI error',
@@ -2422,6 +2592,7 @@ export class BotGroupRuntime {
     return {
       text: res.text ?? '',
       modelLabel: res.modelLabel,
+      actualModelLabel: res.attestedModel ? res.modelLabel : undefined,
       error: res.error ?? undefined,
       thinking: res.thinking?.trim() || undefined,
       toolTraces,

@@ -181,7 +181,7 @@ test('strict monotonic seq order: tools after dispatch_notice never insert above
   }
 });
 
-test('pre-tool assistant_text in same turn is marked intermediate and standalone trailing thinking stays separate', () => {
+test('pre-tool assistant_text in same turn is marked intermediate, post-tool thinking fuses into tool_batch, and isolated top thinking stays standalone', () => {
   const entries: SessionJournalEntry[] = [
     makeEntry({
       seq: 1,
@@ -221,7 +221,7 @@ test('pre-tool assistant_text in same turn is marked intermediate and standalone
     language: 'zh-CN',
   });
   // seq 2 thinking has assistant_text (seq 3) before tool (seq 4), so seq 2 stays standalone collapsed thinking;
-  // seq 3 pre-tool text is marked intermediate; seq 5 trailing thinking stays standalone; seq 6 is final answer.
+  // seq 3 pre-tool text is marked intermediate; seq 5 post-tool thinking fuses onto seq 4 tool_batch via followingThinking; seq 6 is final answer.
   assert.deepEqual(
     blocks.map(b => b.kind),
     [
@@ -229,7 +229,6 @@ test('pre-tool assistant_text in same turn is marked intermediate and standalone
       'thinking',
       'assistant_text',
       'tool_batch',
-      'thinking',
       'assistant_text',
     ],
   );
@@ -237,8 +236,12 @@ test('pre-tool assistant_text in same turn is marked intermediate and standalone
     blocks[2]?.kind === 'assistant_text' && blocks[2].intermediate,
     true,
   );
+  assert.equal(blocks[3]?.kind, 'tool_batch');
+  assert.deepEqual(blocks[3]?.items[0]?.followingThinking, [
+    'Done verifying. Summarize findings.',
+  ]);
   assert.equal(
-    blocks[5]?.kind === 'assistant_text' && Boolean(blocks[5].intermediate),
+    blocks[4]?.kind === 'assistant_text' && Boolean(blocks[4].intermediate),
     false,
   );
 });
