@@ -47,6 +47,7 @@ import type {ModelGatewayEngine} from '../providers/model-gateway.ts';
 import type {CliLiveToolEvent} from '../providers/local-cli-discovery.ts';
 import {projectNativePromptToInbox} from '../providers/native-provider-prompts.ts';
 import type {NativeProviderPrompt} from '../../shared/native-provider-prompt.ts';
+import {botRouteFingerprint} from './bot-model-approval.ts';
 import type {SessionJournalStore} from '../session/session-journal-store.ts';
 import type {TurnStateMachine} from '../session/turn-state-machine.ts';
 import {
@@ -96,6 +97,7 @@ export interface GroupMemberInvokeInput {
 export interface GroupMemberInvokeResult {
   readonly text: string;
   readonly modelLabel: string;
+  readonly actualModelLabel?: string;
   readonly error?: string;
   readonly thinking?: string;
   readonly toolTraces?: readonly BotGroupToolTrace[];
@@ -124,6 +126,9 @@ export interface BotGroupRuntimeOptions {
     readonly messageId: string;
     readonly toolName: string;
     readonly args: Record<string, unknown>;
+    readonly callId?: string;
+    readonly signal?: AbortSignal;
+    readonly publishModelApproval?: (prompt: NativeProviderPrompt) => void;
   }) => Promise<unknown>;
   readonly invokeMember?: (
     input: GroupMemberInvokeInput,
@@ -149,6 +154,7 @@ export interface BotTurnSettledEvent {
   readonly botName: string;
   readonly status: 'completed' | 'failed';
   readonly reply: string;
+  readonly actualModelLabel?: string;
   readonly error?: string;
   readonly durationMs: number;
   readonly toolCallsCount: number;
@@ -180,6 +186,7 @@ export class BotGroupRuntime {
       readonly sessionId: string;
       readonly attemptId: number;
       readonly controller: AbortController;
+      readonly routeFingerprint: string;
       activity: string;
       readonly startedAt: number;
     }
@@ -481,6 +488,7 @@ export class BotGroupRuntime {
     if (input.model !== undefined && input.model.trim() !== (bot.model ?? '')) {
       patch.model = input.model.trim();
     }
+    if (input.cliId && bot.providerRoute) patch.providerRoute = null;
     if (Object.keys(patch).length > 0) {
       bot = this.botWorkspaces.update(
         bot.id,
@@ -498,6 +506,7 @@ export class BotGroupRuntime {
 
     if (
       this.persistentPool &&
+      ![...this.activeTurns.values()].some(turn => turn.groupId === home.id) &&
       isPersistentCliId(cliId) &&
       !this.persistentPool.isProtocolUnsupported(cliId) &&
       process.env['HARNESSLESS_OFFLINE_DETERMINISTIC'] !== '1' &&
@@ -582,7 +591,6 @@ export class BotGroupRuntime {
     readonly threadId: string;
     readonly title: string;
     readonly goal: string;
-    readonly modelLabel?: string;
     readonly sourcePostId?: string;
   }): void {
     if (!this.journalStore) return;
@@ -605,8 +613,7 @@ export class BotGroupRuntime {
         threadId: input.threadId,
         title: input.title,
         caption: input.goal.replace(/\s+/g, ' ').trim().slice(0, 160),
-        modelLabel: input.modelLabel,
-        text: `已启动原生 CLI 线程「${input.title}」${input.modelLabel ? `（${input.modelLabel}）` : ''}。`,
+        text: `已启动原生 CLI 线程「${input.title}」。`,
       },
     });
     this.emitJournalEntry(entry);
@@ -690,6 +697,7 @@ export class BotGroupRuntime {
           botName: turn.botName,
           status: turn.status,
           reply: turn.reply ?? '',
+          actualModelLabel: turn.actualModelLabel,
           error: turn.error ?? undefined,
           durationMs: turn.durationMs ?? 0,
           toolCallsCount: turn.toolTraces?.length ?? 0,
@@ -1006,6 +1014,7 @@ export class BotGroupRuntime {
     readonly threadId?: string;
     readonly text: string;
     readonly composerRun?: BotGroupTurn['composerRun'];
+    readonly modelApprovalBaseline?: string;
     readonly protocolPrompt?: string;
     readonly authorName?: string;
     readonly senderKind?: 'human' | 'bot' | 'mail_wake';
@@ -1046,6 +1055,8 @@ export class BotGroupRuntime {
     const threadId = input.threadId ?? '';
     if (
       !input.skipSteerIfBusy &&
+      !input.composerRun?.cliId &&
+      input.composerRun?.model === undefined &&
       isBotHomeRoom(input.groupId) &&
       !threadId &&
       this.persistentPool
@@ -1054,7 +1065,11 @@ export class BotGroupRuntime {
       const runningHomeTurn = [...this.activeTurns.values()].find(
         entry => entry.groupId === input.groupId,
       );
-      if (runningHomeTurn) {
+      if (
+        runningHomeTurn &&
+        botRouteFingerprint(this.botWorkspaces.get(runningHomeTurn.botId)) ===
+          runningHomeTurn.routeFingerprint
+      ) {
         const poolKey = BotGroupRuntime.persistentKey(
           input.groupId,
           channelId,
@@ -1143,6 +1158,7 @@ export class BotGroupRuntime {
             ? {
                 ...turn,
                 composerRun: input.composerRun,
+                modelApprovalBaseline: input.modelApprovalBaseline,
                 modelLabel: input.composerRun.model || turn.modelLabel,
               }
             : turn,
@@ -1559,9 +1575,19 @@ export class BotGroupRuntime {
       const requestedTurn = this.store
         .getMessage(delivery.messageId)
         ?.turns.find(t => t.operationId === delivery.operationId);
-      const run = requestedTurn?.composerRun;
+      const run =
+        requestedTurn?.modelApprovalBaseline &&
+        requestedTurn.modelApprovalBaseline !== botRouteFingerprint(bot)
+          ? undefined
+          : requestedTurn?.composerRun;
       const coldReview = requestedTurn?.coldReview === true;
       const cli = run?.cliId ?? bot.primaryCli;
+      const executionBot = {
+        ...bot,
+        primaryCli: cli,
+        model: run?.model ?? (cli === bot.primaryCli ? bot.model : ''),
+        providerRoute: run?.cliId ? null : bot.providerRoute,
+      };
       const seeded =
         !home && !coldReview
           ? this.seedGroupMemberFromHome(group, member, cli)
@@ -1580,8 +1606,7 @@ export class BotGroupRuntime {
             ? effectiveMember.sessionId
             : effectiveMember.sessionId + '-' + cli,
         );
-      const activeModelLabel =
-        run?.model || bot.model || cli || bot.primaryCli || 'bot';
+      const activeModelLabel = executionBot.providerRoute ? 'DeepSeek' : cli;
 
       if (this.turnMachine) {
         const existingTurn = this.turnMachine.getTurn(delivery.operationId);
@@ -1632,6 +1657,7 @@ export class BotGroupRuntime {
         sessionId: activeSessionId,
         attemptId,
         controller,
+        routeFingerprint: botRouteFingerprint(executionBot),
         activity: `在 ${group.name} 思考中…`,
         startedAt: startedMs,
       };
@@ -1884,12 +1910,7 @@ export class BotGroupRuntime {
           providerSessionId: native?.providerSessionId,
           sessionFile,
         },
-        bot: {
-          ...bot,
-          primaryCli: cli,
-          model: run?.model ?? (cli === bot.primaryCli ? bot.model : ''),
-          providerRoute: run?.cliId ? null : bot.providerRoute,
-        },
+        bot: executionBot,
         thinkingLevel: run?.thinkingLevel,
         permissionMode:
           run?.permissionMode ??
@@ -2067,6 +2088,7 @@ export class BotGroupRuntime {
             status: 'failed',
             error: outcome.error,
             modelLabel: outcome.modelLabel,
+            actualModelLabel: outcome.actualModelLabel,
             completedAt,
           },
         );
@@ -2097,6 +2119,7 @@ export class BotGroupRuntime {
           status: 'failed',
           reply: '',
           error: outcome.error,
+          actualModelLabel: outcome.actualModelLabel,
           durationMs,
           toolCallsCount: outcome.toolTraces?.length ?? 0,
           settledAtMs: Date.now(),
@@ -2157,6 +2180,7 @@ export class BotGroupRuntime {
             transcriptPath: outcome.transcriptPath,
             providerSessionId: outcome.providerSessionId,
             modelLabel: outcome.modelLabel,
+            actualModelLabel: outcome.actualModelLabel,
             completedAt,
           },
         );
@@ -2183,6 +2207,7 @@ export class BotGroupRuntime {
           botName: bot.name,
           status: 'completed',
           reply: '',
+          actualModelLabel: outcome.actualModelLabel,
           durationMs,
           toolCallsCount: outcome.toolTraces?.length ?? 0,
           settledAtMs: Date.now(),
@@ -2205,6 +2230,7 @@ export class BotGroupRuntime {
           transcriptPath: outcome.transcriptPath,
           providerSessionId: outcome.providerSessionId,
           modelLabel: outcome.modelLabel,
+          actualModelLabel: outcome.actualModelLabel,
           completedAt,
         },
       );
@@ -2243,6 +2269,7 @@ export class BotGroupRuntime {
           botName: bot.name,
           status: 'completed',
           reply: cleanedReply,
+          actualModelLabel: outcome.actualModelLabel,
           durationMs,
           toolCallsCount: outcome.toolTraces?.length ?? 0,
           settledAtMs: Date.now(),
@@ -2399,13 +2426,16 @@ export class BotGroupRuntime {
           hostTools: homeTools,
           onToolCall:
             isHomeRoom && this.executeHomeHostTool
-              ? async (toolName, args) => {
+              ? async (toolName, args, callId) => {
                   const res = await this.executeHomeHostTool!({
                     botId: input.bot.id,
                     groupId: input.group.id,
                     messageId: input.messageId,
                     toolName,
                     args,
+                    callId,
+                    signal: input.signal,
+                    publishModelApproval: persistentHooks.onNativePrompt,
                   });
                   const formatted = chiefToolOutput(res);
                   if (formatted) {
@@ -2465,9 +2495,12 @@ export class BotGroupRuntime {
           });
           return {
             text: reply.text || textBuf,
-            modelLabel: [reply.cliId, reply.attestedModel || reply.model]
+            modelLabel: [reply.cliId, reply.attestedModel]
               .filter(Boolean)
               .join(' · '),
+            actualModelLabel: reply.attestedModel
+              ? `${reply.cliId} · ${reply.attestedModel}`
+              : undefined,
             error: reply.ok
               ? undefined
               : reply.stderr || 'Persistent CLI error',
@@ -2559,6 +2592,7 @@ export class BotGroupRuntime {
     return {
       text: res.text ?? '',
       modelLabel: res.modelLabel,
+      actualModelLabel: res.attestedModel ? res.modelLabel : undefined,
       error: res.error ?? undefined,
       thinking: res.thinking?.trim() || undefined,
       toolTraces,

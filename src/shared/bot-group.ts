@@ -59,6 +59,7 @@ export interface BotGroup {
 export interface BotGroupTurn {
   readonly coldReview?: boolean;
   readonly composerRun?: ConversationRunOptions;
+  readonly modelApprovalBaseline?: string;
   readonly operationId: string;
   readonly botId: string;
   readonly botName: string;
@@ -66,6 +67,7 @@ export interface BotGroupTurn {
   readonly avatarColor: string | null;
   readonly avatarOutfit: string | null;
   readonly modelLabel: string;
+  readonly actualModelLabel?: string;
   readonly sessionId: string;
   readonly status: BotGroupOperationStatus;
   readonly reply: string | null;

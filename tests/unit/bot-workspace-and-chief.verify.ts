@@ -12,6 +12,113 @@ import {test} from 'node:test';
 import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
 import {chiefToolSchemas} from '../../src/main/bots/chief-tool-contract.ts';
 import {listChiefThreads} from '../../src/main/bots/chief-thread-tools.ts';
+import {
+  answerNativeProviderPrompt,
+  isNativeProviderPromptLive,
+} from '../../src/main/providers/native-provider-prompts.ts';
+import type {NativeProviderPrompt} from '../../src/shared/native-provider-prompt.ts';
+
+test(
+  'Bot model overrides only take effect after the person approves the unchanged route',
+  {timeout: 10_000},
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), 'hl-model-'));
+    const runtime = new ForgeRuntime({dataDir: root, seedDemoOnEmpty: false});
+    try {
+      const {master} = runtime;
+      const home = master.botGroups.openHome('chief-supervisor');
+      const {message} = master.botGroups.store.appendMessageWithPending({
+        groupId: home.id,
+        threadId: '',
+        author: {kind: 'owner', name: 'Person'},
+        text: 'Review performance options',
+        handoffDepth: 0,
+        turns: [],
+        pendingContexts: new Map(),
+      });
+      const target = 'architect-lead';
+      const settings = () => master.botWorkspaces.get(target);
+      master.botWorkspaces.update(target, {
+        primaryCli: 'codex',
+        model: 'gpt-6.1-sol',
+      });
+      const ctx = {
+        sourceSessionId: home.id,
+        sourcePostId: message.id,
+        channelId: home.id,
+        botId: 'chief-supervisor',
+        language: 'zh-CN' as const,
+        readOnly: false,
+        authorizedRepoIds: [],
+      };
+      const input = {
+        botId: target,
+        cliId: 'codex',
+        model: 'gpt-6-astra',
+        modelChangeReason: '需要多角度审校',
+      };
+      function propose(callId: string) {
+        let publish!: (prompt: NativeProviderPrompt) => void;
+        const pending = new Promise<NativeProviderPrompt>(resolve => {
+          publish = resolve;
+        });
+        const call = master.chiefTools.execute('bot_wake', input, {
+          ...ctx,
+          callId,
+          publishModelApproval: prompt => {
+            if (prompt.status === 'pending') publish(prompt);
+          },
+        });
+        return {
+          call,
+          pending: Promise.race([
+            pending,
+            call.then(() => {
+              throw new Error('Model change completed without approval');
+            }),
+          ]),
+        };
+      }
+
+      await assert.rejects(
+        master.chiefTools.execute('bot_wake', input, ctx),
+        /requires confirmation/,
+      );
+      const rejected = propose('deny-change');
+      const pending = await rejected.pending;
+      assert.equal(pending.personOnly, true);
+      assert.match(pending.detail ?? '', /gpt-6\.1-sol → codex · gpt-6-astra/);
+      assert.equal(settings().model, 'gpt-6.1-sol');
+      await answerNativeProviderPrompt(pending.id, {action: 'deny'});
+      await assert.rejects(rejected.call, /deny/);
+      assert.equal(settings().model, 'gpt-6.1-sol');
+      assert.equal(isNativeProviderPromptLive(pending.id), false);
+
+      const stale = propose('stale-change');
+      const stalePrompt = await stale.pending;
+      master.botWorkspaces.update(target, {model: 'gpt-6-luna'});
+      await answerNativeProviderPrompt(stalePrompt.id, {action: 'allow'});
+      await assert.rejects(stale.call, /模型配置已改变/);
+      assert.equal(settings().model, 'gpt-6-luna');
+
+      const approved = propose('allow-change');
+      await answerNativeProviderPrompt((await approved.pending).id, {
+        action: 'allow',
+      });
+      await approved.call;
+      assert.equal(settings().model, 'gpt-6-astra');
+      master.botWorkspaces.update(target, {model: 'gpt-6-luna'});
+      await master.chiefTools.execute('bot_wake', input, {
+        ...ctx,
+        callId: 'allow-change',
+      });
+      assert.equal(settings().model, 'gpt-6-luna');
+    } finally {
+      await runtime.stop();
+      rmSync(root, {recursive: true, force: true});
+    }
+  },
+);
 
 test('总管只在需要人处理时发通知，工具归属与重投绑定到真实消息', async () => {
   const root = mkdtempSync(join(tmpdir(), 'chief-health-'));

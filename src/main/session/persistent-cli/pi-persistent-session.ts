@@ -58,6 +58,7 @@ interface ActivePiTurn {
   text: string;
   thinking: string;
   lastError: string;
+  attestedModel?: string;
   usage?: PersistentTurnContextUsage;
   started: boolean;
   settled: boolean;
@@ -362,15 +363,11 @@ export class PiPersistentSession implements PersistentCliHandle {
     const requestedModel = req.model?.trim();
     if (requestedModel && requestedModel !== this.currentModel) {
       const {provider, modelId} = splitProviderAndModel(requestedModel);
-      try {
-        await this.sendCommand('set_model', {
-          ...(provider ? {provider} : {}),
-          modelId,
-        });
-        this.currentModel = requestedModel;
-      } catch {
-        // Non-fatal: keep running with current model if live switch is refused.
-      }
+      await this.sendCommand('set_model', {
+        ...(provider ? {provider} : {}),
+        modelId,
+      });
+      this.currentModel = requestedModel;
     }
     const normalized = resolveNormalizedModelLaunch(
       'pi',
@@ -809,6 +806,21 @@ export class PiPersistentSession implements PersistentCliHandle {
           ? (record.message as Record<string, unknown>)
           : undefined;
       if (message?.role === 'assistant') {
+        if (typeof message.model === 'string' && message.model) {
+          const actual =
+            typeof message.provider === 'string' && message.provider
+              ? `${message.provider}/${message.model}`
+              : message.model;
+          turn.attestedModel = actual;
+          const requested = splitProviderAndModel(this.currentModel);
+          if (
+            requested.modelId &&
+            (requested.provider
+              ? actual !== this.currentModel
+              : message.model !== requested.modelId)
+          )
+            turn.lastError = `Pi reported ${actual} instead of the selected model ${this.currentModel}.`;
+        }
         const usage = readPiUsage(message.usage ?? record.usage);
         if (usage) {
           turn.usage = usage;
@@ -933,7 +945,8 @@ export class PiPersistentSession implements PersistentCliHandle {
       ok,
       cliId: 'pi',
       model: this.currentModel,
-      text: turn.text.trim(),
+      ...(turn.attestedModel ? {attestedModel: turn.attestedModel} : {}),
+      text: ok ? turn.text.trim() : '',
       stderr:
         turn.lastError || (hasText ? '' : 'Pi turn ended without response.'),
       durationMs: Date.now() - turn.startedAt,

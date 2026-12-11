@@ -1029,6 +1029,8 @@ export class BotGroupStore {
           error: undefined,
           completedAt: undefined,
           reply: null,
+          actualModelLabel: undefined,
+          ...(options?.composerRun ? {modelApprovalBaseline: undefined} : {}),
           ...(nextComposerRun ? {composerRun: nextComposerRun} : {}),
           ...(nextModelLabel ? {modelLabel: nextModelLabel} : {}),
         }) ?? message;

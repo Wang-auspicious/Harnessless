@@ -56,11 +56,19 @@ export const chiefToolSchemas = {
       botId: dslIdentifier,
       cliId: dslOptional(dslString(32, 1)),
       model: dslOptional(dslString(160, 1)),
+      modelChangeReason: dslOptional(dslString(500, 1)),
       thinkingLevel: dslOptional(dslChoice('low', 'medium', 'high', 'xhigh')),
       repoId: dslOptional(dslIdentifier),
       projectPath: dslOptional(dslString(512, 1)),
     },
-    ['cliId', 'model', 'thinkingLevel', 'repoId', 'projectPath'],
+    [
+      'cliId',
+      'model',
+      'modelChangeReason',
+      'thinkingLevel',
+      'repoId',
+      'projectPath',
+    ],
   ),
   bot_message: dslObject(
     {
@@ -70,6 +78,7 @@ export const chiefToolSchemas = {
       projectPath: dslOptional(dslString(512, 1)),
       cliId: dslOptional(dslString(32, 1)),
       model: dslOptional(dslString(160, 1)),
+      modelChangeReason: dslOptional(dslString(500, 1)),
       thinkingLevel: dslOptional(dslChoice('low', 'medium', 'high', 'xhigh')),
       waitForReply: dslOptional(dslBoolean),
     },
@@ -78,6 +87,7 @@ export const chiefToolSchemas = {
       'projectPath',
       'cliId',
       'model',
+      'modelChangeReason',
       'thinkingLevel',
       'waitForReply',
     ],
@@ -116,6 +126,7 @@ export const chiefToolSchemas = {
       botId: dslOptional(dslIdentifier),
       cliId: dslOptional(dslString(32, 1)),
       model: dslOptional(dslString(160, 1)),
+      modelChangeReason: dslOptional(dslString(500, 1)),
       orchTaskId: dslOptional(dslIdentifier),
       threadKind: dslOptional(
         dslChoice('engineering', 'bot_task', 'research', 'conversation'),
@@ -135,6 +146,7 @@ export const chiefToolSchemas = {
       'botId',
       'cliId',
       'model',
+      'modelChangeReason',
       'orchTaskId',
       'threadKind',
       'slot',
@@ -241,6 +253,7 @@ export const chiefToolSchemas = {
       mode: dslOptional(mode),
       cliId: dslOptional(dslString(32, 1)),
       model: dslOptional(dslString(160, 1)),
+      modelChangeReason: dslOptional(dslString(500, 1)),
       senderKind: dslOptional(dslChoice('human', 'bot')),
       senderName: dslOptional(dslString(120, 1)),
     },
@@ -250,6 +263,7 @@ export const chiefToolSchemas = {
       'routing',
       'cliId',
       'model',
+      'modelChangeReason',
       'senderKind',
       'senderName',
     ],
@@ -395,4 +409,7 @@ export interface ChiefToolContext {
   readonly callId?: string;
   readonly botId?: string;
   readonly signal?: AbortSignal;
+  readonly publishModelApproval?: (
+    prompt: import('../../shared/native-provider-prompt.ts').NativeProviderPrompt,
+  ) => void;
 }

@@ -98,6 +98,7 @@ export async function readDeepSeekCompletion(
   let content = '';
   let reasoning = '';
   let usage: unknown;
+  let model: string | undefined;
   let finishReason: string | undefined;
   let done = false;
   try {
@@ -116,6 +117,7 @@ export async function readDeepSeekCompletion(
         const part = JSON.parse(payload) as {
           error?: unknown;
           usage?: unknown;
+          model?: unknown;
           choices?: {
             finish_reason?: string;
             delta?: {
@@ -127,6 +129,13 @@ export async function readDeepSeekCompletion(
         };
         if (part.error)
           throw new Error('DeepSeek returned an error during streaming');
+        if (typeof part.model === 'string' && part.model) {
+          if (model && model !== part.model)
+            throw new Error(
+              `DeepSeek changed the reported model from ${model} to ${part.model}.`,
+            );
+          model = part.model;
+        }
         usage = part.usage ?? usage;
         const choice = part.choices?.[0];
         finishReason = choice?.finish_reason ?? finishReason;
@@ -169,6 +178,7 @@ export async function readDeepSeekCompletion(
     throw new Error('DeepSeek returned incomplete tool calls');
   }
   return {
+    ...(model ? {model} : {}),
     choices: [
       {
         message: {

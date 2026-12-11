@@ -215,6 +215,7 @@ export function BotGroupRoomView({
         await openBotHomeRoom(homeBotId, projectPath);
         initialized.current = groupId;
       }
+      const liveSince = sessionStore.getChannelState(roomSessionId, 'main');
       const [groupRes, journalRes] = await Promise.all([
         getBotGroup(groupId),
         v4Api.getSessionJournal(roomSessionId, 'main'),
@@ -226,6 +227,7 @@ export function BotGroupRoomView({
         entries: journalRes.entries,
         activeTurn: journalRes.activeTurn ?? null,
         latestTurn: journalRes.latestTurn ?? journalRes.activeTurn ?? null,
+        liveSince,
       });
       setError('');
     } catch (err) {

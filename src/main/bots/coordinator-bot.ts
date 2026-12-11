@@ -20,6 +20,7 @@ import type {
 } from '../../shared/workspace-suite-types.ts';
 import type {ForgeStore} from '../persistence/database.ts';
 import type {ModelGatewayEngine} from '../providers/model-gateway.ts';
+import type {BotWorkspaceStore} from './bot-workspace.ts';
 import {
   CoordinatorWorkQueue,
   type CoordinatorWriteScope,
@@ -115,6 +116,7 @@ interface CoordinatorBotOptions {
   readonly dataDir: string;
   readonly store: ForgeStore;
   readonly gateway: ModelGatewayEngine;
+  readonly botWorkspaces: BotWorkspaceStore;
   readonly collab: RequirementsCollabEngine;
   readonly worktrees: IGitWorktreeManager;
   readonly runner: ISandboxProcessRunner;
@@ -298,7 +300,8 @@ export class CoordinatorBot {
       const worker = gateway
         .listAgents()
         .find(agent => agent.handle === 'engineer' && agent.enabled);
-      if (!worker) {
+      const bot = this.options.botWorkspaces.get('core-builder');
+      if (!worker || bot.status !== 'enabled') {
         return {
           status: 'failed',
           modelLabel: 'Bot Dispatch',
@@ -307,9 +310,26 @@ export class CoordinatorBot {
             : '请启用开发工程师角色后派发任务。',
         };
       }
+      if (bot.providerRoute) {
+        return {
+          status: 'failed',
+          modelLabel: 'Bot Dispatch',
+          content: isEn
+            ? 'Select a native CLI for the implementation Bot before dispatching this task.'
+            : '请先为实现工程师 Bot 选择原生 CLI，再派发此任务。',
+        };
+      }
       const spec = store.v4.getSpecIR(run.sessionId);
       return executeScopedBotEdit({
-        gateway,
+        gateway: {
+          invokeAgentModel: request =>
+            gateway.invokeAgentModel({
+              ...request,
+              allowCli: true,
+              cliOverride: bot.primaryCli,
+              modelOverride: bot.model || undefined,
+            }),
+        },
         runner,
         worktrees,
         worktreesRoot,

@@ -688,6 +688,10 @@ export function ForgeStudioApp(): ReactElement {
     async (sessionId: string) => {
       if (selectedSession.current !== sessionId) return;
       const request = ++detailRequest.current;
+      const liveSince = sessionStore.getChannelState(
+        sessionId,
+        activeChannelRef.current,
+      );
       try {
         const isInbox = sessionId === BOT_INBOX_SESSION_ID;
         const [next, appr, journalRes, twinRes, planRes] = await Promise.all([
@@ -722,6 +726,7 @@ export function ForgeStudioApp(): ReactElement {
             activeTurn: journalRes.activeTurn ?? null,
             latestTurn: journalRes.latestTurn ?? journalRes.activeTurn ?? null,
             plan: planRes?.plan ?? null,
+            liveSince,
           });
         } else {
           sessionStore.hydratePlan(
@@ -1511,6 +1516,7 @@ export function ForgeStudioApp(): ReactElement {
     const sid = selectedSession.current ?? activeSessionId;
     if (!sid || sid === BOT_INBOX_SESSION_ID) return;
     const nextChannelId = sessionStore.resolveChannelId(sid, ch);
+    const liveSince = sessionStore.getChannelState(sid, nextChannelId);
     const reqId = ++planRequestRef.current;
     void Promise.all([
       v4Api.getSessionJournal(sid, nextChannelId).catch(() => null),
@@ -1531,6 +1537,7 @@ export function ForgeStudioApp(): ReactElement {
           activeTurn: journalRes.activeTurn ?? null,
           latestTurn: journalRes.latestTurn ?? journalRes.activeTurn ?? null,
           plan: planRes?.plan ?? null,
+          liveSince,
         });
       } else if (planRes) {
         sessionStore.hydratePlan(sid, nextChannelId, planRes.plan ?? null);

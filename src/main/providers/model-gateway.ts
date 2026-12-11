@@ -771,7 +771,10 @@ export class ModelGatewayEngine {
     );
     return {
       mode: 'live-api',
-      modelLabel,
+      modelLabel: result.attestedModel
+        ? `${provider.name} / ${result.attestedModel}`
+        : provider.name,
+      attestedModel: result.attestedModel,
       providerName: provider.name,
       text:
         result.outcome === 'completed'
@@ -2295,7 +2298,9 @@ export class ModelGatewayEngine {
       }
       return {
         mode: 'live-cli',
-        modelLabel: `${result.cliId} · ${result.attestedModel || result.model || 'CLI default'}`,
+        modelLabel: [result.cliId, result.attestedModel]
+          .filter(Boolean)
+          .join(' · '),
         attestedModel: result.attestedModel,
         providerName: result.cliId,
         terminalExit: result.terminalExit,

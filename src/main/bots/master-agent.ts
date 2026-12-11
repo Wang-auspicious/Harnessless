@@ -660,6 +660,9 @@ export class MasterAgentEngine {
         messageId,
         toolName,
         args,
+        callId,
+        signal,
+        publishModelApproval,
       }) => {
         if (toolName === 'signal_intake_list') {
           return {
@@ -737,9 +740,11 @@ export class MasterAgentEngine {
           channelId: groupId,
           sourcePostId: messageId,
           language: 'zh-CN',
-          callId: `bot-home-${Date.now()}`,
+          callId: callId ?? `bot-home-${randomUUID()}`,
           botId,
           readOnly: false,
+          signal,
+          publishModelApproval,
           authorizedRepoIds: this.store.v4
             .listWorkspaceSessions()
             .map(s => s.repoId)
@@ -780,6 +785,7 @@ export class MasterAgentEngine {
       dataDir: this.dataDir,
       store: this.store,
       gateway: this.gateway,
+      botWorkspaces: this.botWorkspaces,
       collab: this.collab,
       runner: this.runner,
       worktrees: this.worktrees,

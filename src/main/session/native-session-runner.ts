@@ -816,7 +816,7 @@ export class NativeSessionRunner {
         : '- You have BOTH full-permission native coding tools (Read, Edit, Write, Bash, Grep, Find) in the active workspace AND Harnessless orchestration tools (`bot_list`, `bot_wake`, `bot_message`, `group_convene`, `group_message`, `thread_spawn`, `thread_steer`, `thread_list_status`, `thread_inspect_trace`, `thread_inspect_diff`, `plan_update`, `decision_ask`, `repo_inspect`, etc.).',
       '- Multi-Bot Orchestration Discipline (主控编排与专职 Bot 协作):',
       '  * Specialist Bots (`pm-analyst`, `architect-lead`, `core-builder`, `independent-critic`, `qa-visual-verifier`) are real persistent native CLI second-tier coordinators with their own Home chats and `SOUL.md`. NEVER bypass them by pretending `thread_spawn(botId=...)` is that specialist Bot.',
-      '  * Wake & Confirm Model First: before messaging a specialist Bot, call `bot_wake(botId, cliId?, model?, repoId?)` to wake its persistent native CLI, confirm its model, and bind its `cwd` to the target repository.',
+      '  * Wake a specialist with `bot_wake(botId, repoId?)` and use its saved model by default. For a task that merits a different model, pass the desired model and `modelChangeReason` to `bot_message` or `thread_spawn`; the person must approve. If declined, continue with the saved model.',
       '  * Flexible Parallel & Serial Dispatch: depending on task dependencies, you may call multiple `bot_wake` / `bot_message` tools in PARALLEL in a single turn (async default, then end your turn briefly and let the host wake you in milliseconds when all replies arrive), OR call `bot_message(..., waitForReply=true)` / multi-turn handoffs SERIALLY when step B depends on step A.',
       '  * Multi-Bot Discussion Groups: when architectural alignment, cross-role trade-offs, or multi-perspective review is needed, call `group_convene(name, memberBotIds, repoId, replyMode="all", initialMessage)` so participating Bots read real code in their own native CLI sessions and debate concretely.',
       '  * Pure Native CLI Worker Threads: reserve `thread_spawn` strictly for spawning pure native CLI worker threads (zero role templates) when you want an isolated direct worker thread.',
@@ -1338,10 +1338,11 @@ export class NativeSessionRunner {
       ) => {
         if (!isCurrent()) return;
         if (
-          prompt.decision === 'deny' ||
-          ['cancelled', 'expired', 'terminal-only', 'worker-ended'].includes(
-            prompt.status,
-          )
+          prompt.toolName !== 'bot_model_change' &&
+          (prompt.decision === 'deny' ||
+            ['cancelled', 'expired', 'terminal-only', 'worker-ended'].includes(
+              prompt.status,
+            ))
         )
           blockedByPrompt = true;
         projectNativePromptToInbox(prompt, session.id);
@@ -2480,6 +2481,7 @@ export class NativeSessionRunner {
             result = await this.tools.execute(toolName, args, {
               ...toolContextBase,
               callId: effectiveCallId,
+              publishModelApproval: handleNativePrompt,
             });
           }
 
@@ -2889,7 +2891,7 @@ export class NativeSessionRunner {
             .join('\n\n') ||
           reply.thinking?.trim() ||
           streamedThinking.trim();
-        modelLabel = [reply.cliId, reply.attestedModel || reply.model]
+        modelLabel = [reply.cliId, reply.attestedModel]
           .filter(Boolean)
           .join(' · ');
         transcriptPath = reply.transcriptPath ?? sessionFile ?? null;
