@@ -1033,13 +1033,14 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         ? await checkpointChanges(thread.worktreePath, before, sha)
         : undefined;
     store.atomic(() => {
-      if (snapshot?.files.length)
+      if (snapshot?.files.length) {
         store.v4.recordTurnDiffSnapshot({
           sessionId: thread.sessionId,
           taskId: thread.id,
           kernelId: 'master',
           ...snapshot,
         });
+      }
       event(thread.id, 'checkpoint', checkpoint);
     });
     return checkpoint;

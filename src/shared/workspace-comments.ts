@@ -22,8 +22,9 @@ export function workspaceLineQuote(
   endLine: number,
 ): string | undefined {
   const lines = content.split(/\r\n?|\n/);
-  if (startLine < 1 || endLine < startLine || endLine > lines.length)
+  if (startLine < 1 || endLine < startLine || endLine > lines.length) {
     return undefined;
+  }
   return lines.slice(startLine - 1, endLine).join('\n');
 }
 

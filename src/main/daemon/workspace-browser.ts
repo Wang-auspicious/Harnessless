@@ -338,7 +338,9 @@ async function indexedPaths(scope: Scope) {
         '.',
       ];
   const result = await git(scope.root, args).catch(() => undefined);
-  if (!result) return;
+  if (!result) {
+    return;
+  }
   return [...new Set(result.toString('utf8').split('\0').filter(Boolean))];
 }
 
@@ -347,23 +349,31 @@ export async function searchWorkspaceFiles(
   raw: string,
 ): Promise<WorkspaceTreeEntry[]> {
   const query = raw.trim().toLowerCase();
-  if (!query || query.length > 256) return [];
-  if (query.startsWith('?'))
+  if (!query || query.length > 256) {
+    return [];
+  }
+  if (query.startsWith('?')) {
     return searchFileContents(scope, query.slice(1).trim());
+  }
   const paths = await indexedPaths(scope);
   if (paths) {
     const found: WorkspaceTreeEntry[] = [];
     for (const path of paths) {
-      if (!path.toLowerCase().includes(query)) continue;
+      if (!path.toLowerCase().includes(query)) {
+        continue;
+      }
       if (
         !scope.commit &&
         !(await diskPath(scope, path)
           .then(async file => (await stat(file)).isFile())
           .catch(() => false))
-      )
+      ) {
         continue;
+      }
       found.push({path, name: path.split('/').at(-1)!, kind: 'file'});
-      if (found.length === 100) break;
+      if (found.length === 100) {
+        break;
+      }
     }
     return found;
   }
@@ -451,7 +461,9 @@ async function searchFileContents(
     clearTimeout(timeout);
   }
   const status = await closed;
-  if (hits.length >= 100) return hits;
+  if (hits.length >= 100) {
+    return hits;
+  }
   if (status === 0 || status === 1 || hits.length || scope.commit) {
     // Git grep -I skips UTF-16. Look for UTF-16 signatures before decoding bounded candidates.
     const candidates = (pattern: string, flag: string) =>
@@ -474,7 +486,9 @@ async function searchFileContents(
           ? undefined
           : candidates('[^[:print:][:space:]]', '-E').catch(() => undefined),
     );
-    if (!raw) return hits;
+    if (!raw) {
+      return hits;
+    }
     const seen = new Set(hits.map(item => item.path));
     let bytes = 0;
     for (const item of raw.toString('utf8').split('\0').slice(0, 2000)) {
@@ -482,25 +496,32 @@ async function searchFileContents(
         scope.commit && item.startsWith(scope.commit + ':')
           ? item.slice(scope.commit.length + 1)
           : item;
-      if (!path || seen.has(path)) continue;
+      if (!path || seen.has(path)) {
+        continue;
+      }
       seen.add(path);
-      if (hits.length >= 100 || bytes >= 16 * 1024 * 1024) break;
+      if (hits.length >= 100 || bytes >= 16 * 1024 * 1024) {
+        break;
+      }
       try {
         const file = await located(scope, path);
         const size = await sizeOf(scope, file);
-        if (size > 512 * 1024) continue;
+        if (size > 512 * 1024) {
+          continue;
+        }
         bytes += size;
         const body = decodeWorkspaceText(await readRange(scope, file, size));
         const line = body
           ?.split(/\r\n?|\n/)
           .findIndex(line => line.toLowerCase().includes(query));
-        if (line !== undefined && line >= 0)
+        if (line !== undefined && line >= 0) {
           hits.push({
             path,
             kind: 'file',
             name: path.split('/').at(-1)!,
             line: line + 1,
           });
+        }
       } catch {
         // Files may have changed between the index and the preview.
       }

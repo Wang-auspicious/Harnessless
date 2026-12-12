@@ -92,8 +92,9 @@ function parseUnifiedPatch(patch: string): readonly ParsedDiffRow[] {
     }
     if (raw.startsWith('\\')) {
       const previous = rows.at(-1);
-      if (previous && previous.kind !== 'hunk')
+      if (previous && previous.kind !== 'hunk') {
         rows[rows.length - 1] = {...previous, noNewline: true};
+      }
       continue;
     }
     rows.push({
@@ -158,16 +159,21 @@ export function CodeDiffTab({
     void v4Api
       .listDiffs(sessionId)
       .then(res => {
-        if (request !== latestRequest.current) return;
+        if (request !== latestRequest.current) {
+          return;
+        }
         setLiveFiles(res.liveFiles ?? []);
         setIsGitRepo(res.isGitRepo ?? null);
       })
       .catch(error => {
-        if (request === latestRequest.current)
+        if (request === latestRequest.current) {
           setLoadError(String(error.message ?? error));
+        }
       })
       .finally(() => {
-        if (request === latestRequest.current) setLoadingLive(false);
+        if (request === latestRequest.current) {
+          setLoadingLive(false);
+        }
       });
   }, [sessionId]);
 
@@ -214,21 +220,26 @@ export function CodeDiffTab({
     error?: string;
   }>();
   useEffect(() => {
-    if (!sessionId || !path || effectiveSource !== 'working') return;
+    if (!sessionId || !path || effectiveSource !== 'working') {
+      return;
+    }
     let active = true;
     setLivePatch(undefined);
     void v4Api.workspaceDiffPatch(sessionId, path).then(
       ({patch}) => {
-        if (active) setLivePatch({sessionId, path, text: patch});
+        if (active) {
+          setLivePatch({sessionId, path, text: patch});
+        }
       },
       failure => {
-        if (active)
+        if (active) {
           setLivePatch({
             sessionId,
             path,
             text: '',
             error: String(failure.message ?? failure),
           });
+        }
       },
     );
     return () => {
