@@ -68,6 +68,8 @@ test('project authority survives reopening and each dispatch observes revocation
       !auto.consume('spec_workflow_run', {...review, changeId: 'other'}),
     );
     assert.ok(auto.consume('thread_mailbox_check', {limit: 10}));
+    assert.ok(auto.consume('project_supervision_pulse', {repoId: repo.id}));
+    assert.ok(!auto.consume('project_supervision_pulse', {sessionId: 'other'}));
     assert.ok(auto.consume('thread_mailbox_check', {runId: session.id}));
     assert.ok(!auto.consume('thread_mailbox_check', {runId: 'other-session'}));
     assert.ok(!auto.consume('thread_mailbox_check', {limit: 10, claim: true}));

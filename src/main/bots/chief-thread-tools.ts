@@ -671,7 +671,10 @@ export function resumeChiefThreadQueue(
         });
         const row = store.db
           .prepare(
-            `SELECT orca_task_id, (SELECT json_extract(data_json,'$.autoStart') FROM chief_thread_events WHERE thread_id=t.id AND kind='capacity-queued' ORDER BY id DESC LIMIT 1) auto_start FROM v4_visible_chief_threads t WHERE id=? AND status='queued'`,
+            `SELECT orca_task_id,
+              (SELECT json_extract(data_json,'$.autoStart') FROM chief_thread_events
+               WHERE thread_id=t.id AND kind='capacity-queued' ORDER BY id DESC LIMIT 1) auto_start
+             FROM v4_visible_chief_threads t WHERE id=? AND status='queued'`,
           )
           .get(queued.id);
         if (!row) continue;
@@ -5108,6 +5111,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         source.sourceSessionId;
       return buildProjectSupervisionPulse({
         projectId,
+        sessionId: source.sourceSessionId,
         db: sql,
         orchestration: master.orchestration,
         threads: threads.map(t => ({

@@ -160,6 +160,18 @@ function routineOperation(
     Object.keys(args).every(k => keys.includes(k));
   const bot = args.botId;
   if (tool === 'bot_list') return only();
+  if (tool === 'project_supervision_pulse') {
+    try {
+      const query = chiefToolSchemas.project_supervision_pulse.parse(args);
+      return (
+        only('sessionId', 'repoId', 'stallThresholdSec') &&
+        (query.repoId === undefined || query.repoId === session.repoId) &&
+        (query.sessionId === undefined || query.sessionId === session.id)
+      );
+    } catch {
+      return false;
+    }
+  }
   if (tool === 'thread_mailbox_check') {
     const {runId, ...query} = args;
     return (
