@@ -783,12 +783,18 @@ export class CodexAppServerSession implements PersistentCliHandle {
         },
       });
 
+      let waitingHost = false;
       let waitingQuestions = false;
       let waitingApprovals = false;
       const syncIdle = () => {
-        if (waitingQuestions || waitingApprovals) watchdog.pause();
+        if (waitingHost || waitingQuestions || waitingApprovals)
+          watchdog.pause();
         else watchdog.resume();
       };
+      req.hostPermission?.observeWait?.(waiting => {
+        waitingHost = waiting;
+        syncIdle();
+      });
       const approvals = new CodexApprovals(req.onNativePrompt, waiting => {
         waitingApprovals = waiting;
         syncIdle();
@@ -1091,7 +1097,6 @@ export class CodexAppServerSession implements PersistentCliHandle {
             mountedHost: Boolean(this.spec.hostBridge?.bridgeScriptPath),
             permissionMode: this.currentPermissionMode,
             hostPermission: turn.req.hostPermission,
-            promptTimeoutMs: turn.req.promptTimeoutMs,
           },
           result => this.writeFrame({id: rpcId, result}),
         );
@@ -1591,7 +1596,6 @@ export class CodexDecisionSession {
       onToolEvent: req.onToolEvent,
       onPlan: req.onPlan,
       hostPermission: req.hostPermission,
-      promptTimeoutMs: req.promptTimeoutMs,
       onNativePrompt: req.onNativePrompt,
       onNativeImage: req.onNativeImage,
       onCommentary: req.onCommentary,

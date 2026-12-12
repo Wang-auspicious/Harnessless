@@ -107,6 +107,12 @@ export interface SpecReviewRound {
   readonly completedAt: string;
   readonly participants: readonly SpecReviewParticipant[];
   readonly crossVendor: boolean;
+  readonly reassessment?: {
+    readonly previousOutcome: 'partial';
+    readonly messageId: string;
+    readonly assessedAt: string;
+    readonly reason: 'vendor-policy';
+  };
   readonly outcome: 'approved' | 'changes_requested' | 'partial';
   readonly blockingCount: number;
   readonly advisoryCount: number;

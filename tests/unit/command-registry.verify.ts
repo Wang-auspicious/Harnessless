@@ -6,6 +6,7 @@ import {fileURLToPath} from 'node:url';
  * Unified Typed Command Registry with 3-tier Progressive Disclosure.
  */
 
+import {pendingHumanCount} from '../../src/main/session/pending-human-count.ts';
 import assert from 'node:assert/strict';
 import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -109,6 +110,7 @@ it('keeps a session approval through restart and fences worker answers by versio
     const retry = await registry.dispatch(projectRequest);
     assert.equal(retry.status, 'pending_approval');
     assert.equal(retry.approval.approvalId, item.approvalId);
+    assert.equal(pendingHumanCount(runtime.store.db), 1);
     await runtime.stop();
     runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
     await runtime.start();
@@ -120,6 +122,7 @@ it('keeps a session approval through restart and fences worker answers by versio
       registry.getApproval(session.id, item.approvalId)?.status,
       'pending',
     );
+    assert.equal(pendingHumanCount(runtime.store.db), 1);
     await registry.resolveApproval({
       sessionId: session.id,
       approvalId: item.approvalId,
@@ -127,6 +130,7 @@ it('keeps a session approval through restart and fences worker answers by versio
       action: 'reject',
       actor: person,
     });
+    assert.equal(pendingHumanCount(runtime.store.db), 0);
     runtime.store.db
       .prepare("UPDATE chief_threads SET status='running' WHERE id=?")
       .run(request.threadId);
@@ -262,12 +266,21 @@ it('keeps a session approval through restart and fences worker answers by versio
     );
     const timed = (JSON.parse(stdout) as {approval: PendingApprovalRecord})
       .approval;
-    assert.equal(timed.status, 'expired');
-    assert.equal(timed.answeredBy, 'auto');
-    assert.equal(timed.revision, 2);
+    assert.equal(timed.status, 'pending');
+    assert.equal(timed.expiresAt, undefined);
+    assert.equal(timed.revision, 1);
+    registry.settleWorkerApprovals(
+      new Date(Date.now() + 86_400_000).toISOString(),
+    );
     assert.equal(
       registry.getApproval(session.id, timed.approvalId)?.status,
-      'expired',
+      'pending',
+    );
+    runtime.orchestration.failDispatch(dispatch.id, 'worker cancelled');
+    registry.settleWorkerApprovals();
+    assert.equal(
+      registry.getApproval(session.id, timed.approvalId)?.status,
+      'stale',
     );
     await assert.rejects(
       registry.resolveApproval({

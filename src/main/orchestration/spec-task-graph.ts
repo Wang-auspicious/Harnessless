@@ -710,8 +710,8 @@ export function buildOverviewExecutionFlow(
           th.lastSummary ||
           th.goal ||
           (lang === 'en'
-            ? 'Cross-vendor verification & sign-off'
-            : '跨厂商独立复核与门禁签收'),
+            ? 'Independent verification & sign-off'
+            : '独立复核与门禁签收'),
         stageLabel: lang === 'en' ? 'Review' : '独立复核',
         stageTone: 'review',
         status,

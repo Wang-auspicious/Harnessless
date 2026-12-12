@@ -506,10 +506,18 @@ export class PiPersistentSession implements PersistentCliHandle {
         settled: false,
       };
 
+      let hostWaiting = false;
+      let dialogWaiting = false;
+      req.hostPermission?.observeWait?.(waiting => {
+        hostWaiting = waiting;
+        if (waiting || dialogWaiting) watchdog.pause();
+        else watchdog.resume();
+      });
       this.dialogs.attachTurn({
         publish: req.onNativePrompt,
         onWaiting: waiting => {
-          if (waiting) watchdog.pause();
+          dialogWaiting = waiting;
+          if (waiting || hostWaiting) watchdog.pause();
           else if (this.activeTurn && !this.activeTurn.settled) {
             watchdog.resume();
           }

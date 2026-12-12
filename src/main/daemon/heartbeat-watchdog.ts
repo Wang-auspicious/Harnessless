@@ -247,6 +247,11 @@ export class HeartbeatWatchdog {
         (t.terminalId ||
           db
             .prepare(
+              "SELECT 1 FROM v4_command_approvals WHERE thread_id=? AND worker_scope=1 AND status='pending'",
+            )
+            .get(t.id) ||
+          db
+            .prepare(
               "SELECT json_extract(data_json,'$.prompt.id') AS id FROM chief_thread_events WHERE thread_id=? AND kind='native-prompt' AND json_extract(data_json,'$.prompt.status')='pending'",
             )
             .all(t.id)

@@ -826,11 +826,9 @@ test('Partial review round with any failed reviewer cannot mark approved, claim 
     const sameVendor = await service.runBotGroupReview(wf.id, {
       botIds: ['independent-critic', 'architect-lead'],
     });
-    assert.equal(sameVendor.reviewRounds.at(-1)?.outcome, 'partial');
-    assert.throws(
-      () => service.freezeWorkflow(wf.id),
-      /no complete BotGroup review/,
-    );
+    assert.equal(sameVendor.reviewRounds.at(-1)?.outcome, 'approved');
+    assert.equal(sameVendor.reviewRounds.at(-1)?.crossVendor, false);
+    assert.equal(sameVendor.status, 'ready_to_freeze');
     botWorkspaces.update('architect-lead', {
       model: 'opencode-go/glm-5.3-flash',
     });

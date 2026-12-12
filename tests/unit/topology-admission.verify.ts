@@ -88,6 +88,9 @@ test('the production thread entry audits Wave 0 rejection, projects its Twin dec
     const urgent = await tools.thread_spawn({
       ...spec,
       title: 'urgent',
+      botId: 'architect-lead',
+      slot: 'priority-test',
+      autoStart: false,
       priority: 'urgent',
     });
     assert.equal(urgent.status, 'queued');

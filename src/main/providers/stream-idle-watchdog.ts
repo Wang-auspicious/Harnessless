@@ -32,6 +32,17 @@ export function createStreamIdleWatchdog(
   let stopReason: WatchdogStopReason | null = null;
   let disposed = false;
   let paused = false;
+  let remaining = hardCeilingMs;
+  let resumedAt = performance.now();
+  const armCeiling = () => {
+    if (remaining === undefined) return;
+    resumedAt = performance.now();
+    hardTimer = setTimeout(
+      () => triggerTimeout('hard_timeout'),
+      Math.max(1, remaining),
+    );
+    hardTimer.unref?.();
+  };
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
   let hardTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -105,13 +116,7 @@ export function createStreamIdleWatchdog(
   } else {
     options.signal?.addEventListener('abort', onExternalAbort, {once: true});
     armIdleTimer();
-    if (hardCeilingMs !== undefined) {
-      hardTimer = setTimeout(
-        () => triggerTimeout('hard_timeout'),
-        hardCeilingMs,
-      );
-      hardTimer.unref?.();
-    }
+    armCeiling();
   }
 
   return {
@@ -134,14 +139,13 @@ export function createStreamIdleWatchdog(
     pause() {
       if (disposed || stopReason !== null || paused) return;
       paused = true;
-      if (idleTimer !== undefined) {
-        clearTimeout(idleTimer);
-        idleTimer = undefined;
-      }
+      if (remaining !== undefined) remaining -= performance.now() - resumedAt;
+      clearTimers();
     },
     resume() {
       if (disposed || stopReason !== null || !paused) return;
       paused = false;
+      armCeiling();
       armIdleTimer();
     },
     dispose() {

@@ -698,7 +698,6 @@ export class CommandRegistry {
   async dispatch(
     req: CommandDispatchRequest,
     options?: {
-      readonly workerDeadline?: Date;
       readonly workerDispatchId?: string;
       readonly requireApproval?: boolean;
       readonly untrustedTransport?: boolean;
@@ -927,7 +926,7 @@ export class CommandRegistry {
         revision: 1,
         sourcePostId: req.sourcePostId,
         coordinatorMayAllow: Boolean(worker && cmd.coordinatorMayAllow),
-        expiresAt: worker ? options?.workerDeadline?.toISOString() : undefined,
+        expiresAt: undefined,
         sessionId: req.sessionId,
         commandId: entry.id,
         actorId: req.actor.id,

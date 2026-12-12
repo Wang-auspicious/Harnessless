@@ -80,8 +80,8 @@ export class PiExtensionDialogBridge {
       typeof frame.timeout === 'number' &&
       Number.isFinite(frame.timeout) &&
       frame.timeout > 0
-        ? Math.min(frame.timeout, 120_000)
-        : 60_000;
+        ? frame.timeout
+        : undefined;
 
     if (!this.publish) {
       this.sendFrame({
@@ -204,10 +204,11 @@ export class PiExtensionDialogBridge {
       return true;
     }
 
-    const timer = setTimeout(() => {
-      this.cancelOne(key, 'expired');
-    }, timeoutMs);
-    timer.unref?.();
+    const timer =
+      timeoutMs && timeoutMs <= 2_147_483_647
+        ? setTimeout(() => this.cancelOne(key, 'expired'), timeoutMs)
+        : undefined;
+    timer?.unref?.();
 
     this.pending.set(key, {rpcId, prompt, timer});
     this.onWaiting?.(true);

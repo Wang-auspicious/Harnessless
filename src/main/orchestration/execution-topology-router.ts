@@ -80,10 +80,7 @@ export {scopesOverlap as topologyScopesOverlap} from '../core/glob-scope.ts';
 
 export function decideTopology(f: TopologyFacts): TopologyDecision {
   const frozen = f.wave0ContractFrozen && f.compileReceiptFresh;
-  const {builders, reviewers, eligible} = independentVendors(
-    f.builders,
-    f.reviewers,
-  );
+  const {builders, eligible} = independentVendors(f.builders, f.reviewers);
   const conflictScopes = new Set(f.conflictingModules ?? []);
   for (let i = 0; i < f.moduleScopes.length; i++)
     for (const other of f.moduleScopes.slice(i + 1)) {
@@ -118,14 +115,11 @@ export function decideTopology(f: TopologyFacts): TopologyDecision {
     topology = 'multi_vendor_meeting';
     workers = Math.max(3, Math.min(4, f.requestedWorkers));
     reasons.push(f.oneWayDoor ? 'one_way_door' : 'consecutive_gate_failures');
-    if (new Set([...builders, ...reviewers]).size < 2)
-      effect = 'await_independent_vendor';
   } else if (f.pendingMergeCandidate || f.stage === 'certification') {
     topology = 'independent_council';
     workers = Math.max(2, Math.min(3, f.requestedWorkers));
     reasons.push('merge_candidate');
-    if (!builders.length || eligible.length < 2)
-      effect = 'await_independent_vendor';
+    if (!builders.length) effect = 'await_independent_vendor';
   } else if (f.stage === 'contract' || f.wave === 0) {
     topology = 'single_architect';
     reasons.push('shared_contract');
@@ -166,8 +160,7 @@ export function decideTopology(f: TopologyFacts): TopologyDecision {
   const blocked =
     effect === 'await_independent_vendor' ||
     effect === 'block_until_freeze' ||
-    (effect === 'freeze_and_consult_critic' &&
-      (!builders.length || !eligible.length));
+    (effect === 'freeze_and_consult_critic' && !builders.length);
   const hasThreadRoom =
     f.operation !== 'spawn_thread' || f.activeThreads < f.limits.activeThreads;
   const admitted =

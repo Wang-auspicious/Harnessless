@@ -126,7 +126,7 @@ const templates: Template[] = [
     fallbackCli: 'pi',
     mission: '在独立工作树内实现授权文件域，运行实际测试并留下细粒度检查点。',
     procedure:
-      '核对工作树、基线与任务范围。自主把控多步提交节奏：小步修改、运行验证，并在每个检查点必做一次真实 Git commit（记录实际 SHA、stdout 与退出码），经异构审查后交付。',
+      '核对工作树、基线与任务范围。自主把控多步提交节奏：小步修改、运行验证，并在每个检查点必做一次真实 Git commit（记录实际 SHA、stdout 与退出码），经独立审查后交付。',
     tools: '在授权文件域编辑、工作树操作、测试、检查点。',
   },
   {
@@ -138,7 +138,7 @@ const templates: Template[] = [
     fallbackCli: 'codex',
     mission: '独立核查变更的正确性与回归风险，以可复验事实报告问题。',
     procedure:
-      '先确认审校模型与实现模型异构。检查边界条件、变更范围和测试质量；存在冲突或证据缺失时退回总管。',
+      '先确认审校使用零历史的独立只读会话。检查边界条件、变更范围和测试质量；存在冲突或证据缺失时退回总管。',
     tools: '只读变更、审查记录、验收收据。',
   },
   {
@@ -474,6 +474,16 @@ export class BotWorkspaceStore {
     this.upgradeLegacyBuiltInPersonas();
   }
   private upgradeLegacyBuiltInPersonas(): void {
+    const priorDefaults: Record<string, string> = {
+      'chief-supervisor/AGENTS.md':
+        'd72b6e1b7ec30aa18892fc952682b92ed511b88808f533a8090e0a865b8fbda2',
+      'independent-critic/SOUL.md':
+        '42edb059c523c7babcea87d3eb384d1d6d43ec03b8a0b206882ee99f60b321af',
+      'independent-critic/IDENTITY.md':
+        '222a5b440f3ee02b1c0fe8c1c001c8cda4fe0fdcec97e7da9235d0a3f9303844',
+      'independent-critic/HEARTBEAT.md':
+        'd13ccde777aa0801cbdddb7ae895fe0b2bed8c26ad7280d5932fa692561fcd60',
+    };
     const managedDocs: readonly BotDocument[] = [
       'SOUL.md',
       'IDENTITY.md',
@@ -524,7 +534,14 @@ export class BotWorkspaceStore {
           !current.includes('## 按需读取索引') &&
           !current.includes('## 独特视角') &&
           !current.includes('## 角色定位');
-        if (isLegacyStub) {
+        const previous = priorDefaults[botId + '/' + file];
+        if (
+          previous
+            ? createHash('sha256')
+                .update(current.replaceAll('\r\n', '\n'))
+                .digest('hex') === previous
+            : isLegacyStub
+        ) {
           atomic(target, next);
         }
       }

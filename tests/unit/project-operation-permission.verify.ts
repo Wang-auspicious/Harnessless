@@ -33,6 +33,12 @@ test('project authority survives reopening and each dispatch observes revocation
     });
     const {session} = runtime.master.createProjectConversation(repo.id, 'en');
     assert.equal(projectPermission(runtime.store, session), null);
+    const draft = await runtime.master.specWorkflows.startWorkflow({
+      workspacePath: dir,
+      changeId: 'demo',
+      rawRequest: 'Prepare a project draft',
+      staged: true,
+    });
     const autoScope = () =>
       turnHostPermission(
         runtime.store,
@@ -42,11 +48,30 @@ test('project authority survives reopening and each dispatch observes revocation
         undefined,
         undefined,
         {
-          workflows: () => [],
+          workflows: () => [draft],
           enabled: id => id === 'pm-analyst',
         },
       );
     const auto = autoScope();
+    const review = {
+      action: 'review',
+      workflowId: draft.id,
+      reviewStage: 'spec',
+      extraGuidance: 'Verify the prior revision',
+      description: 'Follow-up review',
+    };
+    assert.ok(auto.consume('spec_workflow_run', review));
+    assert.ok(
+      !auto.consume('spec_workflow_run', {...review, confirmSpec: true}),
+    );
+    assert.ok(
+      !auto.consume('spec_workflow_run', {...review, changeId: 'other'}),
+    );
+    assert.ok(auto.consume('thread_mailbox_check', {limit: 10}));
+    assert.ok(!auto.consume('thread_mailbox_check', {limit: 10, claim: true}));
+    assert.ok(
+      !auto.consume('thread_mailbox_check', {limit: 10, repoId: 'other'}),
+    );
     const wake = {repoId: repo.id, botId: 'pm-analyst', description: 'wake'};
     assert.ok(auto.consume('bot_wake', wake));
     assert.ok(auto.consume('bot_message', {...wake, message: 'draft'}));

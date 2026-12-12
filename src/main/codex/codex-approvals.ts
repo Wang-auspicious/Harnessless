@@ -12,7 +12,6 @@ import {
 import type {ProjectHostPermission} from '../session/project-operation-permission.ts';
 
 export const MCP_ELICITATION = 'mcpServer/elicitation/request';
-const DEFAULT_INTERACTION_TIMEOUT_MS = 300_000;
 
 export function isCodexApproval(method: string): boolean {
   return (
@@ -29,12 +28,11 @@ export interface CodexApprovalScope {
   readonly mountedHost: boolean;
   readonly permissionMode?: CliPermissionMode;
   readonly hostPermission?: ProjectHostPermission;
-  readonly promptTimeoutMs?: number;
 }
 
 /**
  * Handles Codex app-server interactive approval and MCP form elicitation
- * requests with single-reply guarantees, 300s default timeout, and host-tool
+ * requests with single-reply guarantees, explicit withdrawal, and host-tool
  * pass-through under `full-access` mode.
  */
 export class CodexApprovals {
@@ -132,6 +130,7 @@ export class CodexApprovals {
       return;
     }
 
+    const context = scope.hostPermission?.approvalContext?.();
     const reason = String(params.message ?? params.reason ?? '');
     const detail = [
       reason,
@@ -152,10 +151,6 @@ export class CodexApprovals {
       .filter(Boolean)
       .join('\n');
 
-    const effectiveTimeoutMs = Math.max(
-      1_000,
-      scope.promptTimeoutMs ?? DEFAULT_INTERACTION_TIMEOUT_MS,
-    );
     const prompt: NativeProviderPrompt = {
       id: randomUUID(),
       provider: 'codex',
@@ -168,7 +163,7 @@ export class CodexApprovals {
           : '允许 Codex 修改工作区文件',
       detail,
       status: 'pending',
-      expiresAt: new Date(Date.now() + effectiveTimeoutMs).toISOString(),
+
       mcpElicitation: mcp || undefined,
       unsupportedReason,
       questions: form?.questions ?? [],
@@ -178,18 +173,11 @@ export class CodexApprovals {
       status: NativeProviderPrompt['status'],
       decision?: NativeProviderPrompt['decision'],
     ) => {
-      clearTimeout(timer);
       this.pending.delete(id);
       forgetNativeProviderPrompt(prompt.id);
       if (!this.pending.size) this.waiting(false);
       this.publish?.({...prompt, status, decision});
     };
-
-    const timer = setTimeout(() => {
-      respond(result('cancel'));
-      finish('expired');
-    }, effectiveTimeoutMs);
-    timer.unref?.();
 
     this.pending.set(id, status => {
       if (status === 'worker-ended') respond(result('cancel'));
@@ -223,6 +211,11 @@ export class CodexApprovals {
       } else {
         if (answer.action !== 'allow') {
           throw new Error('Expected an approval decision.');
+        }
+        if (context !== scope.hostPermission?.approvalContext?.()) {
+          reply('cancel');
+          finish('cancelled');
+          throw Error('Project authorization changed while waiting.');
         }
         reply('accept', form ? {} : undefined);
         if (

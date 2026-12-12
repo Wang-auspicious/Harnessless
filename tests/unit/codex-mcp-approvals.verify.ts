@@ -6,7 +6,10 @@ import {
 } from '../../src/main/codex/codex-approvals.ts';
 import {initializeCodexAppServerConnection} from '../../src/main/codex/codex-app-server-handshake.ts';
 import {buildCodexThreadOpenConfig} from '../../src/main/codex/codex-thread-config.ts';
-import {answerNativeProviderPrompt} from '../../src/main/providers/native-provider-prompts.ts';
+import {
+  answerNativeProviderPrompt,
+  isNativeProviderPromptLive,
+} from '../../src/main/providers/native-provider-prompts.ts';
 import type {NativeProviderPrompt} from '../../src/shared/native-provider-prompt.ts';
 
 const scope = {
@@ -48,7 +51,12 @@ test('Codex returns exactly one result on the original request and resumes idle 
   assert.deepEqual(replies, [{id: 0, action: 'accept', content: {}}]);
   assert.equal(waiting.includes(false), false);
   t.mock.timers.tick(300_000);
-  assert.equal(prompts.at(-1)?.status, 'expired');
+  assert.ok(isNativeProviderPromptLive(prompts[1]!.id));
+  assert.equal(replies.length, 1);
+  await answerNativeProviderPrompt(prompts[1]!.id, {action: 'cancel'});
+  assert.throws(() =>
+    answerNativeProviderPrompt(prompts[1]!.id, {action: 'allow'}),
+  );
   assert.deepEqual(replies[1], {id: 1, action: 'cancel'});
   assert.equal(waiting.at(-1), false);
   receive(2);

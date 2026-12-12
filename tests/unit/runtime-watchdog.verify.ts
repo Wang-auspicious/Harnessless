@@ -1,3 +1,4 @@
+import {execFileSync} from 'node:child_process';
 import assert from 'node:assert/strict';
 import {mkdtempSync, mkdirSync, writeFileSync, readFileSync} from 'node:fs';
 import {rm} from 'node:fs/promises';
@@ -30,7 +31,7 @@ test('worker recovery shares fingerprint and checkpoint watermarks', () => {
 });
 
 test(
-  'product rejects a removed assertion, suppression, config weakening, unauthorized path and renamed same-provider independent review',
+  'product rejects a removed assertion, suppression, config weakening, unauthorized path and missing independent review receipts',
   {timeout: 180000},
   async t => {
     const root = mkdtempSync(join(tmpdir(), 'runtime-watchdog-'));
@@ -54,6 +55,20 @@ test(
       join(folder, 'package.json'),
       '{"scripts":{"test":"node verify.mjs"}}',
     );
+    for (const args of [
+      ['init', '-b', 'main'],
+      ['add', '.'],
+      [
+        '-c',
+        'user.name=Fixture',
+        '-c',
+        'user.email=fixture@example.invalid',
+        'commit',
+        '-m',
+        'baseline',
+      ],
+    ])
+      execFileSync('git', args, {cwd: folder, windowsHide: true});
     const runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
     const saved = process.env.HARNESSLESS_BENCHMARK_MODEL_LOCK;
     const api = async (path: string, body: unknown = undefined) => {
@@ -80,6 +95,13 @@ test(
       });
       assert.equal(onboarded.status, 201);
       const {session} = onboarded.body as V4SessionDetail;
+      await runtime.master.saveProjectVerification(session.id, {
+        repositoryId: session.repoId,
+        expectedRevision:
+          runtime.store.getRepository(session.repoId)?.verifyCommandRevision ??
+          0,
+        command: 'npm test',
+      });
       runtime.master.registerChiefBenchmarkSession(session.id);
       const uri = 'sessions/' + session.id;
       let proposal: {path: string; content: string}[] = [];
@@ -189,7 +211,7 @@ test(
       assert.equal(receipt.payload.certified, false);
       assert.deepEqual(receipt.payload.builders, ['deepseek']);
       assert.deepEqual(receipt.payload.reviewerVendors, []);
-      assert.ok(receipt.payload.blockers.some(b => b.includes('异构')));
+      assert.ok(receipt.payload.blockers.some(b => b.includes('独立审校')));
       assert.equal(receipt.payload.candidate.commitSha, artifact.commitSha);
       assert.equal(
         receipt.payload.candidate.command,

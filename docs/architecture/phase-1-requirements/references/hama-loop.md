@@ -49,9 +49,11 @@ HAMA-Loop 负责把原始 Signal 收敛为经过事实核验、早期原型验�
 | --- | --- | --- |
 | **PM Bot** | 主笔与单写者 | Working Backwards、显式 Non-Goals、EARS 句式、证据标注 |
 | **Architect Bot** | 架构补充与边界校验 | 接口与迁移契约、ATAM 质量权衡、现有代码约束、被否决备选方案 |
-| **Adversarial Critic** | 零历史异构冷审 | Pre-Mortem 事前验尸、FMEA 边缘边界、EARS 歧义猎杀、STRIDE 安全检查 |
+| **Adversarial Critic** | 零历史独立冷审 | Pre-Mortem 事前验尸、FMEA 边缘边界、EARS 歧义猎杀、STRIDE 安全检查 |
 
-`Adversarial Critic` 与起草者分属不同模型厂商，只读 `GroundingReport` 和当前草案，看不到起草聊天记录。
+`Adversarial Critic` 必须在新的原生会话零历史冷审，只读当前规格快照、`GroundingReport` 和必要源码证据。可与起草者共用供应商、模型与 CLI。已获授权的跨供应商组合可增强审校，`crossVendor` 仅记录覆盖情况。
+
+旧轮仅因供应商规则被判为 `partial` 时，正式复审可复用同阶段、同版本的完整原始冷审回执，记录原判和消息来源。每个阻断仍须匹配原作者、文档、逐项批准和角色投票。缺席、失败、版本不符或 VETO 不得据此关闭。
 
 ## Convergence loop
 

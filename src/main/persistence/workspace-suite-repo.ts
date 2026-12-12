@@ -360,6 +360,7 @@ export function deriveTaskGroupTitle(
 }
 
 export class WorkspaceSuiteRepository {
+  onDecisionChanged?: () => void;
   private readonly ctx: StoreContext;
   private seeded = false;
 
@@ -673,7 +674,7 @@ export class WorkspaceSuiteRepository {
           y: 74,
           width: 132,
           height: 112,
-          text: 'Anti-self-approval:\nCross-vendor review\nrequired on merge',
+          text: 'Anti-self-approval:\nIndependent review\nrequired on merge',
           tone: 'green',
         },
         {
@@ -2467,6 +2468,7 @@ export class WorkspaceSuiteRepository {
         input.entityId ?? null,
         now,
       );
+    if (input.entityType === 'decision') this.onDecisionChanged?.();
     return this.getInboxItem(id)!;
   }
 
@@ -2498,6 +2500,8 @@ export class WorkspaceSuiteRepository {
           : existing.resolutionNote,
         id,
       );
+    if (existing.entityType === 'decision' && patch.resolved !== undefined)
+      this.onDecisionChanged?.();
     return this.getInboxItem(id);
   }
 

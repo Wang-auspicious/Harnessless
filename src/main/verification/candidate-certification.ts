@@ -21,7 +21,6 @@ import {
 import {invokeLocalCli} from '../providers/local-cli-discovery.ts';
 import {
   guardCandidatePatch,
-  independentVendors,
   measurement,
   sealCandidateVerdict,
   vendorFromAttestedModel,
@@ -398,32 +397,31 @@ export async function certifyScopedCandidate(input: {
     if (m.status !== 'passed') blocks.push(m.kind + ' 门禁缺少通过证据。');
   if (!builder) blocks.push('缺少实现者的原生模型回执。');
   if (!blocks.length) {
+    const gates = [...measures];
+    const roles = new Set<string>();
+    const participants = new Set<string>();
     // Vendor names or approvals in HTTP bodies, role names and model-authored text are never inputs.
     for (const bot of input.roles.filter(
       b => b.status === 'enabled' && (b.kind === 'critic' || b.kind === 'qa'),
     )) {
+      if (roles.has(bot.kind) || participants.has(bot.id)) continue;
       const cli = bot.primaryCli;
       const locked = benchmarkModelLocked();
       if (bot.providerRoute && !locked) continue;
       const model = locked ? BENCHMARK_PI_MODEL : bot.model;
       if (locked && cli !== 'pi') continue;
       if (
+        cli !== 'codex' &&
         cli !== 'claude' &&
         cli !== 'gemini' &&
         !(cli === 'pi' && model === BENCHMARK_PI_MODEL)
-      )
-        continue;
-      const expected = vendorFromAttestedModel(model);
-      if (
-        expected &&
-        (builders.includes(expected) || reviewers.includes(expected))
       )
         continue;
       const packet = {
         commitSha: identity.commitSha,
         treeSha: identity.treeSha,
         command: identity.command,
-        measurements: measures,
+        measurements: gates,
         patch,
       };
       if (Buffer.byteLength(JSON.stringify(packet)) > 96000) {
@@ -448,17 +446,25 @@ export async function certifyScopedCandidate(input: {
         const ok =
           response.ok &&
           !!vendor &&
-          !builders.includes(vendor) &&
-          !reviewers.includes(vendor) &&
           answer.commitSha === identity.commitSha &&
           answer.approved === true &&
           Array.isArray(answer.findings) &&
           answer.findings.length === 0;
-        if (ok) reviewers.push(vendor);
+        if (ok) {
+          reviewers.push(vendor);
+          roles.add(bot.kind);
+          participants.add(bot.id);
+        }
         measures.push(
           measurement(
             'independent-review',
-            cli + ' ' + (response.attestedModel || '未验证'),
+            bot.kind +
+              ' ' +
+              bot.id +
+              ' ' +
+              cli +
+              ' ' +
+              (response.attestedModel || '未验证'),
             ok ? 'passed' : 'failed',
             response.text,
           ),
@@ -470,8 +476,7 @@ export async function certifyScopedCandidate(input: {
       if (reviewers.length >= 2) break;
     }
   }
-  if (independentVendors(builders, reviewers).eligible.length < 2)
-    blocks.push('缺少两个与实现者异构的审校厂商回执。');
+  if (reviewers.length < 2) blocks.push('缺少独立审校与 QA 的两份有效回执。');
   const current = store.getRepository(repo.id);
   if (
     !current ||

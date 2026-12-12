@@ -540,6 +540,52 @@ type RuntimeServices = Omit<ChiefThreadToolContext, 'invocationSource'>;
 const queueRuns = new WeakMap<ForgeStore, Promise<void>>();
 const stoppedQueues = new WeakSet<ForgeStore>();
 const nativeBotTurns = new WeakMap<ForgeStore, Map<string, AbortController>>();
+function occupiedEngineeringSlots(store: ForgeStore, exceptId = '') {
+  return Number(
+    store.db
+      .prepare(
+        `SELECT count(*) n FROM chief_threads t
+ WHERE id<>? AND thread_kind='engineering' AND repo_id<>'' AND
+ (status IN ('starting','running') OR (status='ready' AND
+ (operation IS NOT NULL OR terminal_id IS NOT NULL OR NOT EXISTS(
+ SELECT 1 FROM chief_thread_events e WHERE e.thread_id=t.id AND e.kind='draft-documents-written'))))`,
+      )
+      .get(exceptId)?.n,
+  );
+}
+
+function engineeringId(
+  post: string,
+  repo: string,
+  bot: string | undefined,
+  title: string,
+  goal: string,
+  mode: string,
+  scope: readonly string[],
+  slot: string,
+  task?: string,
+) {
+  return (
+    'chief-' +
+    createHash('sha256')
+      .update(
+        JSON.stringify([
+          post,
+          repo,
+          ...(bot ? [bot] : []),
+          title,
+          goal,
+          mode,
+          scope,
+          ...(slot ? [slot] : []),
+          ...(task ? [task] : []),
+        ]),
+      )
+      .digest('hex')
+      .slice(0, 20)
+  );
+}
+
 export function resumeChiefThreadQueue(
   services: RuntimeServices,
 ): Promise<void> {
@@ -551,14 +597,7 @@ export function resumeChiefThreadQueue(
     schema(store);
     while (!stoppedQueues.has(store)) {
       const rows = listChiefThreads(store);
-      if (
-        rows.filter(
-          t =>
-            t.threadKind === 'engineering' &&
-            Boolean(t.repoId) &&
-            ['starting', 'running', 'ready'].includes(t.status),
-        ).length >= topologyLimits().activeThreads
-      )
+      if (occupiedEngineeringSlots(store) >= topologyLimits().activeThreads)
         return;
       const queued = rows
         .filter(
@@ -590,8 +629,38 @@ export function resumeChiefThreadQueue(
             botId: queued.botId,
           },
         });
+        const row = store.db
+          .prepare(
+            `SELECT orca_task_id, (SELECT json_extract(data_json,'$.autoStart') FROM chief_thread_events WHERE thread_id=t.id AND kind='capacity-queued' ORDER BY id DESC LIMIT 1) auto_start FROM chief_threads t WHERE id=? AND status='queued'`,
+          )
+          .get(queued.id);
+        if (!row) continue;
+        const task = row.orca_task_id ? String(row.orca_task_id) : undefined;
+        const matches = (bot?: string) =>
+          engineeringId(
+            queued.sourcePostId,
+            queued.repoId,
+            bot,
+            queued.title,
+            queued.goal,
+            queued.mode,
+            queued.targetFiles,
+            queued.slot,
+            task,
+          ) === queued.id;
+        const botId = matches(queued.botId) ? queued.botId : undefined;
+        if (
+          !matches(botId) ||
+          services.master.isConversationRemoved(queued.sourceSessionId)
+        )
+          throw Error('Queued request context changed.');
         const t = await handlers.thread_spawn({
           repoId: queued.repoId,
+          threadKind: 'engineering',
+          botId,
+          slot: queued.slot || undefined,
+          orchTaskId: task,
+          autoStart: row.auto_start === null ? undefined : !!row.auto_start,
           title: queued.title,
           goal: queued.goal,
           mode: queued.mode as 'auto' | 'single_worker' | 'multi_agent',
@@ -886,16 +955,9 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     return repo;
   }
   function hasCapacity(exceptId: string) {
-    const raw = Number(process.env.MAX_ACTIVE_THREADS ?? 4);
-    const limit = Number.isSafeInteger(raw) && raw > 0 ? raw : 4;
-    const n = Number(
-      sql
-        .prepare(
-          "SELECT count(*) AS n FROM chief_threads WHERE id<>? AND status IN ('starting','running','ready') AND thread_kind='engineering' AND repo_id<>''",
-        )
-        .get(exceptId)?.n,
+    return (
+      occupiedEngineeringSlots(store, exceptId) < topologyLimits().activeThreads
     );
-    return n < limit;
   }
   function status(id: string, value: string, error: string | null = null) {
     const clearTool = [
@@ -928,6 +990,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     const allowed = resume ? ['ready', 'paused', 'failed', 'done'] : ['ready'];
     const current = get(thread.id);
     if (
+      current.status === 'ready' ||
       current.status === 'paused' ||
       current.status === 'failed' ||
       current.status === 'done'
@@ -964,6 +1027,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       sql
         .prepare('UPDATE chief_threads SET operation=NULL WHERE id=?')
         .run(thread.id);
+      if (lastDraftPublication(thread.id))
+        void resumeChiefThreadQueue(ctx).catch(() => undefined);
     }
   }
   async function autoCommitCheckpointChanges(
@@ -1291,9 +1356,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         native.commitSha === head,
       requestedWorkers: specs.length,
       limits: budget.limits,
-      activeThreads: listChiefThreads(store).filter(t =>
-        ['ready', 'running', 'starting'].includes(t.status),
-      ).length,
+      activeThreads: occupiedEngineeringSlots(store),
       ...budget.snapshot(thread.id),
       conflictingModules: Array.isArray(recent?.conflictFiles)
         ? recent.conflictFiles.map(String)
@@ -3983,24 +4046,17 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           ? source.botId
           : (bot?.botId ?? source.botId ?? 'chief-supervisor');
       const slot = input.slot?.trim() ?? '';
-      const id =
-        'chief-' +
-        createHash('sha256')
-          .update(
-            JSON.stringify([
-              source.sourcePostId,
-              repoId,
-              ...(input.botId ? [botId] : []),
-              input.title,
-              input.goal,
-              effectiveMode,
-              scope,
-              ...(slot ? [slot] : []),
-              ...(codingTask ? [codingTask.id] : []),
-            ]),
-          )
-          .digest('hex')
-          .slice(0, 20);
+      const id = engineeringId(
+        source.sourcePostId,
+        repoId,
+        input.botId ? botId : undefined,
+        input.title,
+        input.goal,
+        effectiveMode,
+        scope,
+        slot,
+        codingTask?.id,
+      );
       if (master.guestBackend?.accepts(repoId))
         master.guestBackend.bindThread(id);
       const existing = getChiefThread(store, id);
@@ -4056,12 +4112,15 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       const admitted = store.atomic(() => {
         const available = hasCapacity(id);
         if (existing) {
-          if (available)
-            sql
+          if (
+            available &&
+            !sql
               .prepare(
                 "UPDATE chief_threads SET status='starting',operation='spawn' WHERE id=? AND status='queued'",
               )
-              .run(id);
+              .run(id).changes
+          )
+            conflict('Queued thread already claimed.');
           return available;
         }
         const createdAt = now();
@@ -4102,6 +4161,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         if (!existing)
           event(id, 'capacity-queued', {
             maxActiveThreads: topologyLimits().activeThreads,
+            autoStart: input.autoStart,
             sourcePostId: source.sourcePostId,
           });
         return get(id);
@@ -4663,6 +4723,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     },
     async thread_resume(input: ChiefToolInput<'thread_resume'>) {
       const thread = get(input.threadId, true);
+      if (thread.status === 'queued')
+        conflict('Waiting for an execution slot. The queue owns this thread.');
       if (thread.threadKind === 'engineering' && thread.repoId) {
         const repo = store.getRepository(thread.repoId);
         if (!repo) deny('找不到历史线程对应的工程仓库。');
