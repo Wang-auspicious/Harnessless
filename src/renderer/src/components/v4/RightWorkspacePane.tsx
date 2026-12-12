@@ -536,7 +536,16 @@ export function RightWorkspacePane({
               />
             )}
             {activeTab === 'browser' && (
-              <WorkspaceBrowserPane language={language} />
+              <WorkspaceBrowserPane
+                language={language}
+                projectKey={
+                  detail?.session.repoId ||
+                  detail?.session.workspacePath ||
+                  detail?.session.id ||
+                  fileSessionId ||
+                  'home'
+                }
+              />
             )}
             {activeTab === 'bot_group' && rightBotGroupId && (
               <BotGroupRoomView

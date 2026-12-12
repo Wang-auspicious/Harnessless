@@ -5,7 +5,8 @@ export interface ChangeDigestItem {
   readonly filePath: string;
   readonly lineStart: number;
   readonly lineEnd: number;
-  readonly status: 'added' | 'modified' | 'deleted';
+  readonly status: 'added' | 'modified' | 'deleted' | 'renamed' | 'existing';
+  readonly previousPath?: string;
   readonly addedLines: number;
   readonly deletedLines: number;
   readonly summary: string;

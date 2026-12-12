@@ -198,32 +198,30 @@ export function AcceptanceDigestSection({
     void load();
   }, [load]);
 
-  // Load workspace visual artifact images on demand when user opens 视觉证据
   useEffect(() => {
     if (activeTab !== 'visual' || !digest?.visualArtifacts.length) return;
-    let cancelled = false;
+    let current = true;
     void Promise.all(
       digest.visualArtifacts.map(async art => {
-        if (visualImages[art.relPath]) return;
         try {
           const res = await v4Fetch<{base64: string; mediaType: string}>(
-            `${apiBase}/image?path=${encodeURIComponent(art.relPath)}`,
+            apiBase + '/image?path=' + encodeURIComponent(art.relPath),
           );
-          if (!cancelled) {
-            setVisualImages(prev => ({
-              ...prev,
-              [art.relPath]: `data:${res.mediaType};base64,${res.base64}`,
-            }));
-          }
+          return [
+            art.relPath,
+            'data:' + res.mediaType + ';base64,' + res.base64,
+          ] as const;
         } catch {
-          // ignore single broken artifact
+          return [art.relPath, ''] as const;
         }
       }),
-    );
+    ).then(entries => {
+      if (current) setVisualImages(Object.fromEntries(entries));
+    });
     return () => {
-      cancelled = true;
+      current = false;
     };
-  }, [activeTab, apiBase, digest?.visualArtifacts, visualImages]);
+  }, [activeTab, apiBase, digest?.visualArtifacts]);
 
   async function runProbe(probeId: string): Promise<void> {
     setRunningProbeId(probeId);
@@ -328,14 +326,10 @@ export function AcceptanceDigestSection({
   const autoTotal = liveTestCounts?.total ?? digest.autoTestSummary.total;
 
   const objectiveRows = effectiveChecks.filter(c => c.id !== 'human_visual');
-  const objectivePassedCount = Math.max(
-    digest.objectiveSummary.passed,
-    objectiveRows.filter(c => c.status === 'passed').length,
-  );
-  const objectiveTotalCount = Math.max(
-    digest.objectiveSummary.total,
-    objectiveRows.length,
-  );
+  const objectivePassedCount = objectiveRows.filter(
+    c => c.status === 'passed',
+  ).length;
+  const objectiveTotalCount = objectiveRows.length;
 
   const statusTone =
     totalBlockers > 0 ? 'is-blocked' : humanConfirmed ? 'is-ok' : 'is-pending';
@@ -347,7 +341,7 @@ export function AcceptanceDigestSection({
         : t(language, '待人工确认', 'Awaiting Confirmation');
 
   const needsChange = !digest.changeId && digest.changeIds.length > 1;
-  const unavailable = busy || saving || loading;
+  const unavailable = busy || saving || loading || !!runningProbeId;
   const canConfirm =
     deliveryReady &&
     !humanConfirmed &&
@@ -401,17 +395,18 @@ export function AcceptanceDigestSection({
     });
   }
 
-  function openLightboxAt(idx: number): void {
-    const imgs: LightboxImageItem[] = digest!.visualArtifacts
-      .map(art => ({
-        src: visualImages[art.relPath] ?? '',
-        alt: art.caption,
-        fileName: art.fileName,
-      }))
-      .filter(i => Boolean(i.src));
-    if (imgs.length > 0) {
-      setLightbox({images: imgs, index: Math.min(idx, imgs.length - 1)});
-    }
+  function openLightboxAt(path: string): void {
+    const loaded = digest!.visualArtifacts.filter(a => visualImages[a.relPath]);
+    const index = loaded.findIndex(a => a.relPath === path);
+    if (index >= 0)
+      setLightbox({
+        images: loaded.map(a => ({
+          src: visualImages[a.relPath]!,
+          alt: a.caption,
+          fileName: a.fileName,
+        })),
+        index,
+      });
   }
 
   return (
@@ -467,7 +462,7 @@ export function AcceptanceDigestSection({
           className="qa-btn"
           aria-label={t(language, '验收变更包', 'Change package')}
           value={digest.changeId ?? ''}
-          disabled={unavailable || !!runningProbeId || !!returnNote}
+          disabled={unavailable || !!returnNote}
           onChange={e => {
             setSelection(e.target.value);
             setDigest(null);
@@ -571,7 +566,7 @@ export function AcceptanceDigestSection({
                       <button
                         type="button"
                         className="qa-btn-subtle"
-                        disabled={Boolean(runningProbeId)}
+                        disabled={unavailable}
                         onClick={() => void runProbe(row.probeId!)}
                       >
                         {isRunning ? '运行中…' : '▶ 实跑'}
@@ -691,7 +686,7 @@ export function AcceptanceDigestSection({
                 <button
                   type="button"
                   className="qa-btn-subtle"
-                  disabled={Boolean(runningProbeId)}
+                  disabled={unavailable}
                   onClick={() => void runAllProbes()}
                 >
                   {runningProbeId
@@ -771,7 +766,7 @@ export function AcceptanceDigestSection({
                         type="button"
                         className="qa-btn-subtle"
                         data-testid={`run-live-probe-${probe.id}`}
-                        disabled={Boolean(runningProbeId)}
+                        disabled={unavailable}
                         onClick={() => void runProbe(probe.id)}
                       >
                         {isRunning ? '运行中…' : res ? '重跑' : '▶ 运行'}
@@ -866,14 +861,14 @@ export function AcceptanceDigestSection({
           {digest.visualArtifacts.length > 0 ? (
             <>
               <div className="qa-visual-grid">
-                {digest.visualArtifacts.map((art, idx) => {
+                {digest.visualArtifacts.map(art => {
                   const dataUrl = visualImages[art.relPath];
                   return (
                     <button
                       key={art.id}
                       type="button"
                       className="qa-visual-tile"
-                      onClick={() => openLightboxAt(idx)}
+                      onClick={() => openLightboxAt(art.relPath)}
                       title={art.relPath}
                     >
                       <div className="qa-visual-frame">
@@ -886,7 +881,13 @@ export function AcceptanceDigestSection({
                               color: 'var(--cds-ink-muted)',
                             }}
                           >
-                            加载实机截图中…
+                            {art.relPath in visualImages
+                              ? t(language, '截图加载失败', 'Image unavailable')
+                              : t(
+                                  language,
+                                  '加载实机截图中…',
+                                  'Loading image…',
+                                )}
                           </span>
                         )}
                       </div>
