@@ -492,6 +492,8 @@ export class MasterAgentEngine {
         getTaskAdapter: () => ({
           listTasks: () => this.store.suite.listTasks(),
           createTask: input => this.suiteEngine.createTask(input),
+          refreshTask: (id, input) =>
+            this.suiteEngine.refreshSpecTask(id, input),
         }),
       },
     );
@@ -800,8 +802,12 @@ export class MasterAgentEngine {
       this.bot,
       this.superagent,
       {
-        checkReadiness: (workspacePath, changeId) =>
-          this.specWorkflows.checkDispatchReadiness(workspacePath, changeId),
+        checkReadiness: (workspacePath, changeId, taskId) =>
+          this.specWorkflows.checkDispatchReadiness(
+            workspacePath,
+            changeId,
+            taskId,
+          ),
         recordExecutionReceipt: receipt =>
           this.specWorkflows.recordExecutionReceipt(receipt),
       },

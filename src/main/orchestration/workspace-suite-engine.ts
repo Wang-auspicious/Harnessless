@@ -12,7 +12,11 @@ import {
   benchmarkTimeoutMs,
 } from '../providers/benchmark-model-lock.ts';
 import {basename} from 'node:path';
-import {createWorkspaceTask, registeredTaskProject} from './task-context.ts';
+import {
+  createWorkspaceTask,
+  registeredTaskProject,
+  type TaskInput,
+} from './task-context.ts';
 import process from 'node:process';
 import {ForgeError} from '../../shared/errors.ts';
 import type {
@@ -66,11 +70,13 @@ export interface SpecExecutionGateHooks {
   readonly checkReadiness: (
     workspacePath: string,
     changeId: string,
+    taskId: string,
   ) => {readonly ready: boolean; readonly reason: string};
   readonly recordExecutionReceipt: (input: {
     readonly workspacePath: string;
     readonly changeId: string;
     readonly taskTitle: string;
+    readonly taskId: string;
     readonly runId: string;
     readonly status: 'verified' | 'failed';
     readonly modelLabel: string;
@@ -582,7 +588,11 @@ export class WorkspaceSuiteEngine {
   }
   /* ---------------------------- Task Dispatch ---------------------------- */
 
-  createTask(input: Parameters<ForgeStore['suite']['createTask']>[0]) {
+  refreshSpecTask(id: string, input: TaskInput) {
+    return createWorkspaceTask(this.store, input, [], undefined, id);
+  }
+
+  createTask(input: TaskInput) {
     return createWorkspaceTask(this.store, input);
   }
 
@@ -695,6 +705,7 @@ export class WorkspaceSuiteEngine {
       const readiness = this.specGate.checkReadiness(
         project.repo.localPath,
         task.linkedEntityId,
+        task.id,
       );
       if (!readiness.ready) {
         throw new ForgeError(
@@ -792,6 +803,7 @@ export class WorkspaceSuiteEngine {
           workspacePath: project.repo.localPath,
           changeId: task.linkedEntityId,
           taskTitle: task.title,
+          taskId: task.id,
           runId: run.id,
           status: dispatchStatus,
           modelLabel: result.modelLabel,
@@ -800,8 +812,12 @@ export class WorkspaceSuiteEngine {
           outputExcerpt: result.content.slice(0, 240),
           completedAt: finishedAt,
         });
-      } catch {
-        // Receipt write-back is durable evidence enrichment; never mask verified task state.
+      } catch (error) {
+        throw new ForgeError(
+          'CONFLICT',
+          `Task ${dispatchStatus}, but recording its verification receipt failed: ${error instanceof Error ? error.message : String(error)}`,
+          409,
+        );
       }
     }
     return this.store.suite.getTask(taskId) ?? task;

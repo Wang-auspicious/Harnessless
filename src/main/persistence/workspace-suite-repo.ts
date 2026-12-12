@@ -1,3 +1,4 @@
+import {ForgeError} from '../../shared/errors.ts';
 /**
  * SQLite Repository for the Harnessless Software-Engineering Workspace Suite.
  * Provides full CRUD + instant default SE seed data (zero external network calls).
@@ -2007,6 +2008,38 @@ export class WorkspaceSuiteRepository {
         now,
         now,
         input.context ? JSON.stringify(input.context) : null,
+      );
+    return this.getTask(id)!;
+  }
+
+  refreshSpecTask(
+    id: string,
+    input: Parameters<WorkspaceSuiteRepository['createTask']>[0],
+  ) {
+    const changed = this.ctx.db
+      .prepare(
+        `UPDATE v4_engineering_tasks
+      SET title=?, description=?, session_id=?, status=?, assignee_name=?, assignee_vendor=?, context_json=?,repo_label=?,updated_at=?
+      WHERE id=? AND linked_entity_type='change_spec' AND linked_entity_id=? AND status<>'done' AND dispatch_run_id IS NULL AND dispatch_status='idle'`,
+      )
+      .run(
+        input.title,
+        input.description ?? '',
+        input.sessionId ?? null,
+        input.status ?? 'open',
+        input.assigneeName ?? 'Unassigned',
+        input.assigneeVendor ?? 'unassigned',
+        JSON.stringify(input.context),
+        input.repoLabel ?? '',
+        this.nowIso(),
+        id,
+        input.linkedEntityId ?? null,
+      );
+    if (!changed.changes)
+      throw new ForgeError(
+        'CONFLICT',
+        'Specification task changed during handoff.',
+        409,
       );
     return this.getTask(id)!;
   }

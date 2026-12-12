@@ -29,6 +29,7 @@ export interface StructureProbeResult {
 }
 
 export interface StackProbeResult {
+  readonly packageTooLarge?: boolean;
   readonly ecosystem: string;
   readonly packageName: string | null;
   readonly scripts: Readonly<Record<string, string>>;
@@ -47,6 +48,8 @@ export interface DocsBaselineProbeResult {
 }
 
 export interface TestsVcsProbeResult {
+  readonly statusUnavailable?: boolean;
+  readonly otherFileCount?: number;
   readonly testDirs: readonly string[];
   readonly testFileCount: number;
   readonly isGitRepo: boolean;
@@ -165,6 +168,16 @@ export interface RequirementSpecWorkflow {
   readonly consistencyReport: ConsistencyGateReport | null;
   readonly freezeManifest: SpecFreezeManifest | null;
   readonly integrity: SpecFreezeIntegrity | null;
+  readonly lastReviewError?: string;
+  readonly pendingReceipt?: {
+    readonly runId: string;
+    readonly updates: readonly {relPath: string; content: string}[];
+  };
+  readonly taskBindings?: readonly {
+    code: string;
+    taskId: string;
+    frozenAt: string;
+  }[];
   readonly handedOffTaskIds: readonly string[];
   readonly handedOffAt: string | null;
   readonly createdAt: string;
