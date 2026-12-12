@@ -531,14 +531,18 @@ export const v4Api = {
 
   mergeDelivery: (
     sessionId: string,
+    changeId: string | null,
   ): Promise<{
     readonly mergedCommitSha: string;
     readonly detail: V4SessionDetail;
   }> =>
-    v4Fetch(`/api/v4/sessions/${encodeURIComponent(sessionId)}/deliver/merge`, {
-      method: 'POST',
-      body: {},
-    }),
+    v4Fetch(
+      `/api/v4/sessions/${encodeURIComponent(sessionId)}/deliver/merge${changeId ? '?changeId=' + encodeURIComponent(changeId) : ''}`,
+      {
+        method: 'POST',
+        body: {},
+      },
+    ),
 
   listKernels: (): Promise<{
     readonly kernels: readonly NativeKernelCard[];

@@ -1834,12 +1834,18 @@ export function ForgeStudioApp(): ReactElement {
     });
   };
 
-  const handleMergeDelivery = async (): Promise<void> => {
-    if (!detail) return;
-    await withBusy(async () => {
-      const merged = await v4Api.mergeDelivery(detail.session.id);
+  const handleMergeDelivery = async (
+    changeId: string | null,
+  ): Promise<void> => {
+    if (!detail) throw new Error('No active session');
+    setBusy(true);
+    try {
+      const merged = await v4Api.mergeDelivery(detail.session.id, changeId);
+      if (!merged.mergedCommitSha) throw new Error('Missing merge receipt');
       applySessionDetail(merged.detail);
-    });
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleProbeKernels = async (): Promise<void> => {

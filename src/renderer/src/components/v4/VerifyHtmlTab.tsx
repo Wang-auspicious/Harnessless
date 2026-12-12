@@ -20,7 +20,7 @@ export interface VerifyHtmlTabProps {
   readonly language?: StudioLang;
   readonly busy: boolean;
   readonly deliveryReady: boolean;
-  readonly onMergeDelivery: () => Promise<void>;
+  readonly onMergeDelivery: (changeId: string | null) => Promise<void>;
 }
 
 export function VerifyHtmlTab({
@@ -42,19 +42,18 @@ export function VerifyHtmlTab({
     <div className="sd-pane" data-testid="v4-verify-tab">
       {activeSessionId ? (
         <AcceptanceDigestSection
-          key={activeSessionId}
+          key={JSON.stringify([
+            activeSessionId,
+            verifiedCandidate?.commit,
+            deliveryReady,
+          ])}
           sessionId={activeSessionId}
           language={language}
           deliveryReady={deliveryReady}
           busy={busy}
           showFullReport={showFullReport}
           onToggleFullReport={() => setShowFullReport(v => !v)}
-          onConfirmDelivery={async () => {
-            if (deliveryReady) {
-              await onMergeDelivery();
-            }
-          }}
-          onReturnForRevision={async () => {}}
+          onConfirmDelivery={onMergeDelivery}
           onOpenFile={onOpenFileAtLine}
           onOpenDiff={onOpenDiff}
           onOpenThread={onOpenThread}

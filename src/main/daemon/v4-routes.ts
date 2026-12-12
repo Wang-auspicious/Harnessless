@@ -1275,7 +1275,14 @@ export async function handleV4Route(
     /^\/api\/v4\/sessions\/([^/]+)\/deliver\/merge$/.exec(path);
   if (method === 'POST' && mergeDeliveryMatch) {
     const sessionId = decodeURIComponent(mergeDeliveryMatch[1]!);
-    helpers.sendJson(res, 200, await master.mergeDeliveredSession(sessionId));
+    helpers.sendJson(
+      res,
+      200,
+      await master.mergeDeliveredSession(
+        sessionId,
+        url.searchParams.get('changeId'),
+      ),
+    );
     return true;
   }
 
@@ -3127,7 +3134,11 @@ export async function handleV4Route(
       return true;
     }
     if (method === 'GET' && !subAction) {
-      const digest = await buildAcceptanceDigest(ws);
+      const digest = await buildAcceptanceDigest(
+        ws,
+        url.searchParams.get('changeId'),
+        detail.pins,
+      );
       helpers.sendJson(res, 200, digest);
       return true;
     }

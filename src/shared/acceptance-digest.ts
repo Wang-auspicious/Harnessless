@@ -56,6 +56,7 @@ export interface AcceptanceCheckRow {
 export interface AcceptanceBlockerItem {
   readonly id: string;
   readonly severity: 'veto' | 'blocking';
+  readonly revisionPinId?: string;
   readonly title: string;
   readonly author: string;
   readonly filePath?: string;
@@ -66,6 +67,7 @@ export interface AcceptanceBlockerItem {
 export interface AcceptanceDigestPayload {
   readonly projectName: string;
   readonly changeId: string | null;
+  readonly changeIds: readonly string[];
   readonly workspacePath: string;
   readonly isGitRepo: boolean;
   readonly branch: string;
@@ -96,4 +98,13 @@ export interface AcceptanceDigestPayload {
   };
   readonly ciSummary?: ChangeExecutionLedger['ciSummary'] | null;
   readonly markdownTemplate: string;
+}
+
+export function validTestCounts(passed: number, total: number) {
+  return (
+    Number.isSafeInteger(passed) &&
+    Number.isSafeInteger(total) &&
+    passed >= 0 &&
+    total >= passed
+  );
 }
