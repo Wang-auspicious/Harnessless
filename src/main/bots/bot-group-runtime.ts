@@ -953,7 +953,11 @@ export class BotGroupRuntime {
     const member = group.members.find(m => m.botId === delivery.botId);
     if (!member || member.sessionId !== expectedSessionId) return false;
     if (group.formerSessionIds.includes(expectedSessionId)) return false;
-    if (member.stoppedThroughSequence >= delivery.rootSequence) return false;
+    if (
+      !delivery.retryCount &&
+      member.stoppedThroughSequence >= delivery.rootSequence
+    )
+      return false;
     const bot = this.botWorkspaces.list().find(b => b.id === delivery.botId);
     if (!bot || bot.status === 'paused') return false;
     return true;
@@ -1041,83 +1045,27 @@ export class BotGroupRuntime {
     if (!text) {
       throw new ForgeError('VALIDATION_ERROR', 'Message text is required', 400);
     }
-    if (input.projectPath?.trim()) {
-      const currentGroup = this.store.getGroup(input.groupId);
-      if (
-        currentGroup &&
-        currentGroup.projectPath !== input.projectPath.trim()
-      ) {
-        this.updateGroup(input.groupId, {
-          projectPath: input.projectPath.trim(),
-        });
-      }
-    }
     const threadId = input.threadId ?? '';
-    if (
-      !input.skipSteerIfBusy &&
-      !input.composerRun?.cliId &&
-      input.composerRun?.model === undefined &&
-      isBotHomeRoom(input.groupId) &&
-      !threadId &&
-      this.persistentPool
-    ) {
-      const channelId = this.journalChannelId(threadId);
-      const runningHomeTurn = [...this.activeTurns.values()].find(
-        entry => entry.groupId === input.groupId,
+    const result = await this.enqueue(input.groupId, async () => {
+      const duplicate = this.store.findDuplicateMessage(
+        input.clientMessageId,
+        input.groupId,
+        threadId,
+        text,
       );
-      if (
-        runningHomeTurn &&
-        botRouteFingerprint(this.botWorkspaces.get(runningHomeTurn.botId)) ===
-          runningHomeTurn.routeFingerprint
-      ) {
-        const poolKey = BotGroupRuntime.persistentKey(
-          input.groupId,
-          channelId,
-          runningHomeTurn.botId,
-        );
-        const steered = await this.persistentPool.steer(poolKey, text);
-        if (steered) {
-          const steerMsgId = input.clientMessageId || `gmsg-${randomUUID()}`;
-          const appended = await this.enqueue(input.groupId, async () =>
-            this.store.appendMessageWithPending({
-              id: steerMsgId,
-              groupId: input.groupId,
-              threadId,
-              author: {kind: 'owner', name: input.authorName?.trim() || 'You'},
-              text,
-              handoffDepth: 0,
-              turns: [],
-              pendingContexts: new Map(),
-            }),
-          );
-          if (this.journalStore) {
-            const entry = this.journalStore.upsertStreamItem({
-              sessionId: botRoomSessionId(input.groupId),
-              channelId,
-              turnId: appended.message.id,
-              attemptId: 1,
-              kind: 'user_message',
-              itemKey: buildJournalItemKey('user_message', appended.message.id),
-              status: 'completed',
-              payload: {
-                postId: appended.message.id,
-                content: appended.message.text,
-                senderName: appended.message.author.name,
-                senderKind: 'human',
-                steered: true,
-              },
-            });
-            this.emitJournalEntry(entry);
-          }
-          return {
-            message: appended.message,
-            deduplicated: false,
-            wokenBotIds: [runningHomeTurn.botId],
-          };
+      if (duplicate)
+        return {message: duplicate, deduplicated: true, pending: []};
+      if (input.projectPath?.trim()) {
+        const currentGroup = this.store.getGroup(input.groupId);
+        if (
+          currentGroup &&
+          currentGroup.projectPath !== input.projectPath.trim()
+        ) {
+          this.updateGroup(input.groupId, {
+            projectPath: input.projectPath.trim(),
+          });
         }
       }
-    }
-    const result = await this.enqueue(input.groupId, async () => {
       const group = this.store.requireGroup(input.groupId);
       const bots = this.botWorkspaces.list();
       const botsById = new Map(bots.map(b => [b.id, b]));
@@ -1176,13 +1124,56 @@ export class BotGroupRuntime {
         pendingContexts.set(turn.operationId, ctx);
       }
 
-      return this.store.appendMessageWithPending({
+      const message = {
         id: input.clientMessageId,
         groupId: input.groupId,
         threadId,
-        author: {kind: 'owner', name: input.authorName?.trim() || 'You'},
+        author: {
+          kind: 'owner' as const,
+          name: input.authorName?.trim() || 'You',
+        },
         text,
-        handoffDepth: 0,
+      };
+      if (
+        !input.skipSteerIfBusy &&
+        !input.composerRun?.cliId &&
+        input.composerRun?.model === undefined &&
+        isBotHomeRoom(input.groupId) &&
+        !threadId &&
+        this.persistentPool
+      ) {
+        const channelId = this.journalChannelId(threadId);
+        const runningHomeTurn = [...this.activeTurns.values()].find(
+          entry => entry.groupId === input.groupId,
+        );
+        if (
+          runningHomeTurn &&
+          botRouteFingerprint(this.botWorkspaces.get(runningHomeTurn.botId)) ===
+            runningHomeTurn.routeFingerprint
+        ) {
+          const poolKey = BotGroupRuntime.persistentKey(
+            input.groupId,
+            channelId,
+            runningHomeTurn.botId,
+          );
+          const claimed = this.store.appendMessageWithPending({
+            ...message,
+            turns: [],
+            pendingContexts: new Map(),
+          });
+          if (claimed.deduplicated) return claimed;
+          if (await this.persistentPool.steer(poolKey, text)) {
+            return {...claimed, steeredBotId: runningHomeTurn.botId};
+          }
+          return this.store.queueUnsteeredMessage(
+            claimed.message,
+            turns,
+            pendingContexts,
+          );
+        }
+      }
+      return this.store.appendMessageWithPending({
+        ...message,
         turns,
         pendingContexts,
       });
@@ -1203,6 +1194,7 @@ export class BotGroupRuntime {
             content: result.message.text,
             senderName: result.message.author.name,
             senderKind: input.senderKind ?? 'human',
+            ...('steeredBotId' in result ? {steered: true} : {}),
             ...(input.mailReceipts?.length
               ? {mailReceipts: input.mailReceipts}
               : {}),
@@ -1227,7 +1219,10 @@ export class BotGroupRuntime {
     return {
       message: result.message,
       deduplicated: result.deduplicated,
-      wokenBotIds: result.message.turns.map(t => t.botId),
+      wokenBotIds:
+        'steeredBotId' in result && typeof result.steeredBotId === 'string'
+          ? [result.steeredBotId]
+          : result.message.turns.map(t => t.botId),
     };
   }
 
@@ -1309,18 +1304,28 @@ export class BotGroupRuntime {
     }
 
     const queued = await this.enqueue(groupId, async () => {
-      const requeued = this.store.requeueOperationForRetry(
-        groupId,
-        turnIdOrOperationId,
-        {composerRun: mergedComposerRun},
-      );
-      if (!requeued) {
+      const delivery = this.store.retryTarget(groupId, turnIdOrOperationId);
+      if (!delivery) {
         throw new ForgeError(
           'NOT_FOUND',
           `Bot turn not found for retry: ${turnIdOrOperationId}`,
           404,
         );
       }
+      const requeue = () => {
+        const queued = this.store.requeueOperationForRetry(
+          groupId,
+          delivery.operationId,
+          {composerRun: mergedComposerRun},
+        );
+        if (!queued || queued.delivery.retryCount !== delivery.retryCount) {
+          throw new ForgeError(
+            'CONFLICT',
+            'Bot turn changed during retry.',
+            409,
+          );
+        }
+      };
       const nextModelLabel =
         mergedComposerRun?.model || mergedComposerRun?.cliId || null;
       const nextProvider = mergedComposerRun?.cliId || null;
@@ -1329,38 +1334,37 @@ export class BotGroupRuntime {
       let deduplicated = false;
       if (this.turnMachine) {
         const prepared = this.turnMachine.retryTurn({
+          onPrepare: requeue,
           sessionId: botRoomSessionId(groupId),
-          channelId: this.journalChannelId(requeued.delivery.threadId),
-          turnId: requeued.delivery.operationId,
-          sourcePostId: requeued.delivery.messageId,
+          channelId: this.journalChannelId(delivery.threadId),
+          turnId: delivery.operationId,
+          sourcePostId: delivery.messageId,
           modelLabel: nextModelLabel,
           provider: nextProvider,
         });
         turn = prepared.turn;
         attemptId = prepared.nextAttemptId;
         deduplicated = prepared.deduplicated;
-      }
+      } else requeue();
       if (!deduplicated) {
-        const existingActive = this.activeTurns.get(
-          requeued.delivery.operationId,
-        );
+        const existingActive = this.activeTurns.get(delivery.operationId);
         if (existingActive) {
           existingActive.controller.abort();
-          this.activeTurns.delete(requeued.delivery.operationId);
+          this.activeTurns.delete(delivery.operationId);
         }
       }
-      return {requeued, turn, attemptId, deduplicated};
+      return {delivery, turn, attemptId, deduplicated};
     });
 
     if (!queued.deduplicated) {
-      this.scheduleDelivery(queued.requeued.delivery, {
+      this.scheduleDelivery(queued.delivery, {
         prestartedAttemptId: queued.attemptId,
       });
     }
     return {
       ok: true,
       turn: queued.turn,
-      operationId: queued.requeued.delivery.operationId,
+      operationId: queued.delivery.operationId,
       attemptId: queued.attemptId,
       ...(queued.deduplicated ? {deduplicated: true} : {}),
     };
@@ -1375,90 +1379,84 @@ export class BotGroupRuntime {
     readonly stoppedOperationIds: readonly string[];
   }> {
     return this.enqueue(groupId, async () => {
-      const groupBefore = this.store.getGroup(groupId);
-      const messagesBefore = this.store.listMessages(groupId, '', {limit: 500});
-      const anchorIdx = messagesBefore.findIndex(m => m.id === messageId);
-      const anchorMessage = anchorIdx >= 0 ? messagesBefore[anchorIdx] : null;
-      const userTurnIndex =
-        anchorIdx >= 0
-          ? messagesBefore
-              .slice(0, anchorIdx)
-              .filter(m => m.author.kind === 'owner').length
-          : undefined;
+      const groupBefore = this.store.requireGroup(groupId);
+      const anchorMessage = this.store.getMessage(messageId);
+      if (!anchorMessage || anchorMessage.groupId !== groupId)
+        throw new ForgeError('NOT_FOUND', 'Group message not found', 404);
+      const userTurnIndex = this.store.ownerTurnIndex(anchorMessage);
       const roomSessionId = botRoomSessionId(groupId);
 
       // Rewind underlying persistent CLI sessions for every group member before truncating DB rows.
-      if (groupBefore && anchorMessage) {
-        const nativeDir = join(this.dataDir, 'native-sessions');
-        for (const member of groupBefore.members) {
-          const bot = this.botWorkspaces
-            .list()
-            .find(b => b.id === member.botId);
-          const cliId = member.nativeCli || bot?.primaryCli;
-          if (!cliId) continue;
-          const sessionFile =
-            cliId === 'pi'
-              ? member.sessionFile ||
-                this.memberSessionFile(member.botId, member.sessionId)
-              : undefined;
-          const poolKey = BotGroupRuntime.persistentKey(
-            groupId,
-            this.journalChannelId(anchorMessage.threadId || ''),
-            member.botId,
+      const updates: Array<() => void> = [];
+      const nativeDir = join(this.dataDir, 'native-sessions');
+      for (const member of groupBefore.members) {
+        const bot = this.botWorkspaces.list().find(b => b.id === member.botId);
+        const cliId = member.nativeCli || bot?.primaryCli;
+        if (!cliId)
+          throw new ForgeError(
+            'CONFLICT',
+            'Cannot rewind without the member CLI.',
+            409,
           );
-          const outcome = await executeNativeRewind({
-            pool: this.persistentPool,
-            poolKey,
-            sessionPrefix: roomSessionId,
-            cliId,
-            sessionFile,
-            providerSessionId: member.providerSessionId,
-            targetText: anchorMessage.text,
-            userTurnIndex,
-            outputDir: nativeDir,
-          }).catch(() => ({ok: false as const}));
-          if (outcome.ok) {
-            if (outcome.resetSession) {
-              this.store.updateMemberSession(
-                groupId,
-                member.botId,
-                member.sessionId,
-                {
-                  cli: cliId,
-                  providerSessionId: '',
-                  sessionFile:
-                    cliId === 'pi'
-                      ? this.memberSessionFile(
-                          member.botId,
-                          `${member.sessionId}-${randomUUID().slice(0, 6)}`,
-                        )
-                      : undefined,
-                },
-              );
-            } else if (outcome.newSessionFile || outcome.newProviderSessionId) {
-              this.store.updateMemberSession(
-                groupId,
-                member.botId,
-                member.sessionId,
-                {
-                  cli: cliId,
-                  ...(outcome.newProviderSessionId
-                    ? {providerSessionId: outcome.newProviderSessionId}
-                    : {}),
-                  ...(outcome.newSessionFile
-                    ? {sessionFile: outcome.newSessionFile}
-                    : {}),
-                },
-              );
-            }
-          }
+        const sessionFile =
+          cliId === 'pi'
+            ? member.sessionFile ||
+              this.memberSessionFile(member.botId, member.sessionId)
+            : member.sessionFile;
+        const poolKey = BotGroupRuntime.persistentKey(
+          groupId,
+          this.journalChannelId(anchorMessage.threadId || ''),
+          member.botId,
+        );
+        const outcome = await executeNativeRewind({
+          pool: this.persistentPool,
+          poolKey,
+          cliId,
+          sessionFile,
+          providerSessionId: member.providerSessionId,
+          targetText: anchorMessage.text,
+          userTurnIndex,
+          outputDir: nativeDir,
+        });
+        if (!outcome.ok) {
+          throw new ForgeError(
+            'CONFLICT',
+            outcome.reason ?? 'Native session rewind failed.',
+            409,
+          );
+        }
+        if (
+          outcome.resetSession ||
+          outcome.newSessionFile ||
+          outcome.newProviderSessionId
+        ) {
+          updates.push(() => {
+            this.store.updateMemberSession(
+              groupId,
+              member.botId,
+              member.sessionId,
+              {
+                cli: cliId,
+                providerSessionId: outcome.resetSession
+                  ? ''
+                  : outcome.newProviderSessionId,
+                sessionFile: outcome.resetSession
+                  ? cliId === 'pi'
+                    ? this.memberSessionFile(
+                        member.botId,
+                        member.sessionId + '-' + randomUUID().slice(0, 6),
+                      )
+                    : ''
+                  : outcome.newSessionFile,
+              },
+            );
+          });
         }
       }
-      await this.persistentPool
-        ?.invalidateBySessionPrefix(roomSessionId)
-        .catch(() => {});
-
-      const outcome = this.store.rewindFromMessage(groupId, messageId);
+      const outcome = this.store.transaction(() => {
+        for (const update of updates) update();
+        return this.store.rewindFromMessage(groupId, messageId);
+      });
       for (const opId of outcome.stoppedOperationIds) {
         const active = this.activeTurns.get(opId);
         if (active) {
@@ -1537,7 +1535,10 @@ export class BotGroupRuntime {
     delivery: PendingGroupDelivery,
     options?: {readonly prestartedAttemptId?: number},
   ): Promise<void> {
-    const claimed = this.store.markOperationRunning(delivery.operationId);
+    const claimed = this.store.markOperationRunning(
+      delivery.operationId,
+      delivery.retryCount ?? 0,
+    );
     if (!claimed) return;
 
     const controller = new AbortController();
@@ -1546,8 +1547,9 @@ export class BotGroupRuntime {
     let activeSessionId = '';
     let attemptId = options?.prestartedAttemptId ?? 1;
     const isCurrentAttempt = () =>
-      !this.turnMachine ||
-      this.turnMachine.isCurrentAttempt(delivery.operationId, attemptId);
+      !controller.signal.aborted &&
+      (!this.turnMachine ||
+        this.turnMachine.isCurrentAttempt(delivery.operationId, attemptId));
 
     try {
       const group = this.store.getGroup(delivery.groupId);
@@ -1561,7 +1563,10 @@ export class BotGroupRuntime {
         });
         return;
       }
-      if (member.stoppedThroughSequence >= delivery.rootSequence) {
+      if (
+        !delivery.retryCount &&
+        member.stoppedThroughSequence >= delivery.rootSequence
+      ) {
         this.store.updateTurn(delivery.messageId, delivery.operationId, {
           status: 'stopped',
           completedAt: new Date().toISOString(),
@@ -1937,6 +1942,7 @@ export class BotGroupRuntime {
             : delivery.contextText,
         signal: controller.signal,
         onActivity: activity => {
+          if (!isCurrentAttempt()) return;
           const clean = activity.replace(/\s+/g, ' ').trim().slice(0, 120);
           if (!clean) return;
           activeEntry.activity = clean;
@@ -1952,7 +1958,8 @@ export class BotGroupRuntime {
           });
         },
         onStream: patch => {
-          if (this.journalStore && isCurrentAttempt()) {
+          if (!isCurrentAttempt()) return;
+          if (this.journalStore) {
             if (patch.liveThinking?.trim()) {
               activeThinkingText = patch.liveThinking;
               upsertBotThinking(activeThinkingText, 'streaming');
@@ -2034,27 +2041,8 @@ export class BotGroupRuntime {
       const durationMs =
         outcome.durationMs ?? Math.max(0, Date.now() - startedMs);
 
-      if (
-        !coldReview &&
-        (outcome.providerSessionId || outcome.transcriptPath)
-      ) {
-        this.store.updateMemberSession(
-          delivery.groupId,
-          bot.id,
-          activeSessionId,
-          {
-            ...(home ? {cli, previousCli} : {}),
-            providerSessionId: outcome.providerSessionId,
-            sessionFile: outcome.transcriptPath || sessionFile,
-          },
-        );
-      }
-
-      if (
-        controller.signal.aborted ||
-        !this.isDeliveryAuthorized(delivery, activeSessionId)
-      ) {
-        if (!isCurrentAttempt()) return;
+      if (!isCurrentAttempt()) return;
+      if (!this.isDeliveryAuthorized(delivery, activeSessionId)) {
         const stoppedMsg = this.store.updateTurn(
           delivery.messageId,
           delivery.operationId,
@@ -2079,14 +2067,37 @@ export class BotGroupRuntime {
       }
 
       const completedAt = new Date().toISOString();
-      if (!isCurrentAttempt()) return;
-      if (outcome.error && !outcome.text.trim()) {
+      if (
+        !coldReview &&
+        (outcome.providerSessionId || outcome.transcriptPath)
+      ) {
+        this.store.updateMemberSession(
+          delivery.groupId,
+          bot.id,
+          activeSessionId,
+          {
+            ...(home ? {cli, previousCli} : {}),
+            providerSessionId: outcome.providerSessionId,
+            sessionFile: outcome.transcriptPath || sessionFile,
+          },
+        );
+      }
+
+      if (outcome.error) {
+        const partial = quietBotResultText(outcome.text).trim();
+        if (partial)
+          upsertBotAssistantText(partial, 'completed', outcome.modelLabel, {
+            durationMs,
+          });
         const failedMsg = this.store.updateTurn(
           delivery.messageId,
           delivery.operationId,
           {
             status: 'failed',
             error: outcome.error,
+            reply: partial || null,
+            durationMs,
+            toolTraces: outcome.toolTraces,
             modelLabel: outcome.modelLabel,
             actualModelLabel: outcome.actualModelLabel,
             completedAt,
@@ -2117,7 +2128,7 @@ export class BotGroupRuntime {
           botId: bot.id,
           botName: bot.name,
           status: 'failed',
-          reply: '',
+          reply: partial,
           error: outcome.error,
           actualModelLabel: outcome.actualModelLabel,
           durationMs,
@@ -2334,7 +2345,8 @@ export class BotGroupRuntime {
         });
       }
     } finally {
-      this.activeTurns.delete(delivery.operationId);
+      if (this.activeTurns.get(delivery.operationId)?.controller === controller)
+        this.activeTurns.delete(delivery.operationId);
     }
   }
 
