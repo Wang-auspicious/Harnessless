@@ -62,7 +62,9 @@ function isBoundaryAfterName(
   if (ASCII_TAIL.test(name)) {
     if (ASCII_WORD_CONT.test(after)) return false;
   }
-  if (CJK_START.test(after)) return true;
+  if (CJK_START.test(after)) {
+    return true;
+  }
   return mode === 'reply'
     ? REPLY_GENERAL_BOUNDARY.test(after) || GENERAL_BOUNDARY.test(after)
     : GENERAL_BOUNDARY.test(after);
@@ -164,8 +166,9 @@ export function botGroupOwnerTargets(
     }
   }
   if (targets.length > 0) return targets;
-  if (replyMode === 'all' && mentions.length === 0)
+  if (replyMode === 'all' && mentions.length === 0) {
     return members.map(m => m.id);
+  }
   return [];
 }
 

@@ -134,7 +134,9 @@ function BrowserTabWebview({
   const wvRef = useRef<ElectronWebViewElement | null>(null);
 
   useEffect(() => {
-    if (!useElectronWebview) return;
+    if (!useElectronWebview) {
+      return;
+    }
     const view = wvRef.current;
     if (!view) return;
     const syncNav = () => {
@@ -155,8 +157,12 @@ function BrowserTabWebview({
     };
     const onNavigate = (e: Event) => {
       const ev = e as Event & {url?: string; isMainFrame?: boolean};
-      if (ev.isMainFrame === false) return;
-      if (ev.url) onPatch(tab.id, {url: ev.url});
+      if (ev.isMainFrame === false) {
+        return;
+      }
+      if (ev.url) {
+        onPatch(tab.id, {url: ev.url});
+      }
       syncNav();
     };
     const onTitle = (e: Event) => {
@@ -285,7 +291,9 @@ function ProjectBrowser({
   const [activeTabId, setActiveTabId] = useState<string>(() => {
     try {
       const stored = window.sessionStorage.getItem(activeKey);
-      if (stored && tabs.some(tab => tab.id === stored)) return stored;
+      if (stored && tabs.some(tab => tab.id === stored)) {
+        return stored;
+      }
     } catch {
       // Storage is optional.
     }
@@ -362,8 +370,11 @@ function ProjectBrowser({
       if (!next) return;
       if (nodeMapRef.current.get(tabId)?.src === next) {
         const node = nodeMapRef.current.get(tabId);
-        if (node && 'reload' in node) node.reload();
-        else if (node) node.src = next;
+        if (node && 'reload' in node) {
+          node.reload();
+        } else if (node) {
+          node.src = next;
+        }
       }
       patchTab(tabId, {
         url: next,
@@ -378,7 +389,9 @@ function ProjectBrowser({
   );
 
   const handleAddTab = () => {
-    if (tabs.length >= MAX_TABS) return;
+    if (tabs.length >= MAX_TABS) {
+      return;
+    }
     const id = crypto.randomUUID();
     setTabs(current => [...current, createEmptyTab(id)]);
     setActiveTabId(id);
@@ -388,18 +401,25 @@ function ProjectBrowser({
   const handleCloseTab = (tabId: string) => {
     const index = tabs.findIndex(tab => tab.id === tabId);
     const closing = tabs[index];
-    if (!closing) return;
+    if (!closing) {
+      return;
+    }
     setLastClosed(closing);
     const next = tabs.filter(tab => tab.id !== tabId);
-    if (!next.length) next.push(createEmptyTab(crypto.randomUUID()));
+    if (!next.length) {
+      next.push(createEmptyTab(crypto.randomUUID()));
+    }
     setTabs(next);
-    if (activeTab.id === tabId)
+    if (activeTab.id === tabId) {
       setActiveTabId((next[index] ?? next[index - 1] ?? next[0])!.id);
+    }
   };
 
   const chooseTab = (id: string) => {
     setActiveTabId(id);
-    if (menu.current) menu.current.open = false;
+    if (menu.current) {
+      menu.current.open = false;
+    }
   };
 
   const handleSubmit = (e: FormEvent) => {
@@ -458,16 +478,22 @@ function ProjectBrowser({
                   moveFrom.current = null;
                 }}
                 onDragOver={event => {
-                  if (moveFrom.current) event.preventDefault();
+                  if (moveFrom.current) {
+                    event.preventDefault();
+                  }
                 }}
                 onDrop={event => {
                   event.preventDefault();
                   const from = moveFrom.current;
                   moveFrom.current = null;
-                  if (!from || from === tab.id) return;
+                  if (!from || from === tab.id) {
+                    return;
+                  }
                   setTabs(current => {
                     const moved = current.find(item => item.id === from);
-                    if (!moved) return current;
+                    if (!moved) {
+                      return current;
+                    }
                     const next = current.filter(item => item.id !== from);
                     next.splice(
                       current.findIndex(item => item.id === tab.id),
@@ -497,7 +523,9 @@ function ProjectBrowser({
                       event.preventDefault();
                       const next = (index + step + tabs.length) % tabs.length;
                       const target = tabs[next];
-                      if (target) chooseTab(target.id);
+                      if (target) {
+                        chooseTab(target.id);
+                      }
                       strip.current
                         ?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
                         [next]?.focus();
@@ -642,11 +670,12 @@ function ProjectBrowser({
               patchTab(activeTab.id, {draftUrl: e.target.value, editing: true})
             }
             onKeyDown={e => {
-              if (e.key === 'Escape')
+              if (e.key === 'Escape') {
                 patchTab(activeTab.id, {
                   draftUrl: activeTab.url,
                   editing: false,
                 });
+              }
             }}
             placeholder={t(
               language,

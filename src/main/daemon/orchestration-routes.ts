@@ -843,6 +843,7 @@ export async function handleOrchestrationRoute(
           {
             listTasks: () => suiteStore.suite.listTasks(),
             createTask: input => suiteEngine.createTask(input),
+            refreshTask: (id, input) => suiteEngine.refreshSpecTask(id, input),
           },
           {sessionId},
         ),

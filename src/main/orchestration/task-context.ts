@@ -1,11 +1,15 @@
 import {readdirSync} from 'node:fs';
 import {basename, extname, isAbsolute, join, relative} from 'node:path';
+import {ForgeError} from '../../shared/errors.ts';
 import {extractIntentKeywords} from '../core/codebase-probe.ts';
 import type {ForgeStore} from '../persistence/database.ts';
 import {isBotInboxConversation} from '../../shared/bot-chat.ts';
 import {validFileScope} from '../bots/scoped-bot-edit.ts';
 
-type TaskInput = Parameters<ForgeStore['suite']['createTask']>[0];
+export type TaskInput = Parameters<ForgeStore['suite']['createTask']>[0] & {
+  readonly workspacePath?: string;
+  readonly proposedPaths?: readonly string[];
+};
 const skipped = new Set([
   'node_modules',
   'dist',
@@ -84,11 +88,12 @@ export function createWorkspaceTask(
   input: TaskInput,
   suggestedPaths: readonly string[] = [],
   benchmarkRepoIds?: ReadonlySet<string>,
+  refreshSpecTaskId?: string,
 ) {
   let linkedId = input.linkedEntityId;
   let linkedType: string | null | undefined = input.linkedEntityType;
   let linkedSession: string | null | undefined;
-  let scope = suggestedPaths;
+  let scope = input.proposedPaths ?? suggestedPaths;
   if (linkedId && linkedType === 'inbox') {
     const item = store.suite.getInboxItem(linkedId);
     linkedSession = item?.sessionId;
@@ -137,7 +142,13 @@ export function createWorkspaceTask(
   const goal = [input.title, input.description].filter(Boolean).join(' ');
   let sessionId = linkedSession || input.sessionId;
   if (!sessionId || isBotInboxConversation(sessionId)) {
-    const projects = store.v4.listWorkspaceSessions();
+    const projects = store.v4
+      .listWorkspaceSessions()
+      .filter(
+        s =>
+          !input.workspacePath ||
+          !relative(input.workspacePath, s.workspacePath),
+      );
     sessionId = projects.length === 1 ? projects[0]!.id : null;
     if (projects.length > 1) {
       const matches = projects.flatMap(session => {
@@ -156,20 +167,34 @@ export function createWorkspaceTask(
     ? registeredTaskProject(store, sessionId, benchmarkRepoIds)
     : null;
   const repo = project?.repo;
+  if (
+    input.workspacePath &&
+    repo &&
+    relative(input.workspacePath, repo.localPath)
+  ) {
+    throw new ForgeError(
+      'CONFLICT',
+      'Task project differs from the frozen specification workspace.',
+      409,
+    );
+  }
   const proposedPaths = repo
     ? scope.length
       ? [...new Set(scope.filter(path => validFileScope([path])))].slice(0, 4)
       : inferTaskPaths(repo.localPath, goal)
     : [];
-  return store.suite.createTask({
+  const record = {
     ...input,
     sessionId: project?.session.id ?? null,
     repoLabel: repo ? basename(repo.localPath) : '',
     context: {
-      repoPath: repo?.localPath ?? null,
+      repoPath: repo?.localPath ?? input.workspacePath ?? null,
       verifyCommand: repo?.verifyCommand || null,
       proposedPaths,
       authorizedPaths: [],
     },
-  });
+  };
+  return refreshSpecTaskId
+    ? store.suite.refreshSpecTask(refreshSpecTaskId, record)
+    : store.suite.createTask(record);
 }

@@ -492,6 +492,8 @@ export class MasterAgentEngine {
         getTaskAdapter: () => ({
           listTasks: () => this.store.suite.listTasks(),
           createTask: input => this.suiteEngine.createTask(input),
+          refreshTask: (id, input) =>
+            this.suiteEngine.refreshSpecTask(id, input),
         }),
       },
     );
@@ -800,8 +802,12 @@ export class MasterAgentEngine {
       this.bot,
       this.superagent,
       {
-        checkReadiness: (workspacePath, changeId) =>
-          this.specWorkflows.checkDispatchReadiness(workspacePath, changeId),
+        checkReadiness: (workspacePath, changeId, taskId) =>
+          this.specWorkflows.checkDispatchReadiness(
+            workspacePath,
+            changeId,
+            taskId,
+          ),
         recordExecutionReceipt: receipt =>
           this.specWorkflows.recordExecutionReceipt(receipt),
       },
@@ -2499,10 +2505,12 @@ export class MasterAgentEngine {
         changeId,
         this.store.v4.listPins(sessionId),
       );
-      if (!evidence.changeId && evidence.changeIds.length > 1)
+      if (!evidence.changeId && evidence.changeIds.length > 1) {
         throw new ForgeError('CONFLICT', '请先选择要验收的变更包。', 409);
-      if (evidence.openBlockers.length || !evidence.annotationGate.ok)
+      }
+      if (evidence.openBlockers.length || !evidence.annotationGate.ok) {
         throw new ForgeError('CONFLICT', '仍有未解决的验收阻断项。', 409);
+      }
       if (await this.taskGit.merge(candidate)) {
         const message = this.recordJournalMessage({
           sessionId,

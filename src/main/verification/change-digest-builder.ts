@@ -140,7 +140,9 @@ function parseUnifiedZeroDiff(rawDiff: string): Map<string, ParsedDiffInfo> {
   const map = new Map<string, ParsedDiffInfo>();
   let currentFile = '';
   for (const line of rawDiff.split(/\r?\n/)) {
-    if (line.startsWith('diff --git ')) currentFile = '';
+    if (line.startsWith('diff --git ')) {
+      currentFile = '';
+    }
     if (!currentFile && line.startsWith('+++ b/')) {
       currentFile = line.slice(6).replace(/\t$/, '');
       continue;
@@ -312,7 +314,9 @@ function humanizeVisualCaption(fileName: string): string {
 
 function availableChanges(workspacePath: string): string[] {
   const dir = join(workspacePath, 'docs', 'changes');
-  if (!existsSync(dir)) return [];
+  if (!existsSync(dir)) {
+    return [];
+  }
   return readdirSync(dir, {withFileTypes: true})
     .filter(item => item.isDirectory())
     .map(item => item.name)
@@ -676,8 +680,9 @@ export function acceptanceEvidence(
   pins: readonly ArtifactPin[] = [],
 ) {
   const changeIds = availableChanges(workspacePath);
-  if (selection && !changeIds.includes(selection))
+  if (selection && !changeIds.includes(selection)) {
     throw new ForgeError('CONFLICT', '所选变更包已不存在，请重新选择。', 409);
+  }
   const changeId = selection || (changeIds.length === 1 ? changeIds[0]! : null);
   const annotationGate = checkDocAnnotationGate(workspacePath);
   const allAnnotations = listDocAnnotations(workspacePath).annotations;
@@ -725,13 +730,14 @@ export function acceptanceEvidence(
     }
   }
   const failures = docProbes.filter(probe => probe.status === 'failed');
-  for (const probe of failures)
+  for (const probe of failures) {
     openBlockers.push({
       id: 'probe-' + probe.id,
       severity: 'blocking',
       title: probe.title,
       author: probe.id,
     });
+  }
   for (const row of overview.checks) {
     if (
       row.status !== 'failed' ||
@@ -740,8 +746,9 @@ export function acceptanceEvidence(
         openBlockers.length) ||
       (row.id === 'browser' && failures.some(p => p.kind === 'ui_browser')) ||
       (row.id === 'unit' && failures.some(p => p.kind === 'unit_gate'))
-    )
+    ) {
       continue;
+    }
     openBlockers.push({
       id: 'check-' + row.id,
       severity: 'blocking',
@@ -848,15 +855,21 @@ export async function buildAcceptanceDigest(
       const byPath = new Map<string, string>();
       for (let i = 0; i < types.length - 1;) {
         const type = types[i++]!;
-        if (/^[RC]/.test(type)) i++;
+        if (/^[RC]/.test(type)) {
+          i++;
+        }
         byPath.set(types[i++]!, type);
       }
       for (let i = 0; i < fields.length - 1;) {
         const entry = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(fields[i++]!);
-        if (!entry) continue;
+        if (!entry) {
+          continue;
+        }
         const previousPath = entry[3] ? undefined : fields[i++];
         const path = entry[3] || fields[i++];
-        if (!path) continue;
+        if (!path) {
+          continue;
+        }
         const type = byPath.get(path);
         files.push({
           path,

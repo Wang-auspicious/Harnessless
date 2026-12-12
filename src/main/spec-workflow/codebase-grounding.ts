@@ -1,6 +1,6 @@
 import {execFile} from 'node:child_process';
 import {existsSync} from 'node:fs';
-import {readdir, readFile, stat} from 'node:fs/promises';
+import {open, readdir} from 'node:fs/promises';
 import {basename, join, resolve} from 'node:path';
 import {promisify} from 'node:util';
 import type {
@@ -63,16 +63,36 @@ const KNOWN_TEST_DIRS = ['tests', 'test', '__tests__', 'spec', 'e2e'];
 const MAX_READ_BYTES = 32 * 1024;
 const MAX_TEST_SCAN_FILES = 400;
 
-async function readHeadUtf8(filePath: string): Promise<string | null> {
+async function readPackage(root: string) {
+  const file = await open(join(root, 'package.json'), 'r').catch(() => null);
+  if (!file) {
+    return null;
+  }
   try {
-    const info = await stat(filePath);
+    const info = await file.stat();
     if (!info.isFile()) return null;
-    const content = await readFile(filePath, 'utf8');
-    return content.length > MAX_READ_BYTES
-      ? content.slice(0, MAX_READ_BYTES)
-      : content;
+    if (info.size > MAX_READ_BYTES) {
+      return {truncated: true} as const;
+    }
+    const bytes = Buffer.alloc(info.size);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const {bytesRead} = await file.read(
+        bytes,
+        offset,
+        bytes.length - offset,
+        offset,
+      );
+      if (!bytesRead) {
+        break;
+      }
+      offset += bytesRead;
+    }
+    return {truncated: false, text: bytes.toString('utf8', 0, offset)} as const;
   } catch {
     return null;
+  } finally {
+    await file.close();
   }
 }
 
@@ -106,10 +126,19 @@ async function probeStructure(root: string): Promise<StructureProbeResult> {
 }
 
 async function probeStackAndScripts(root: string): Promise<StackProbeResult> {
-  const pkgRaw = await readHeadUtf8(join(root, 'package.json'));
+  const pkgRaw = await readPackage(root);
+  if (pkgRaw?.truncated) {
+    return {
+      ecosystem: 'Node.js',
+      packageName: null,
+      scripts: {},
+      keyDependencies: [],
+      packageTooLarge: true,
+    };
+  }
   if (pkgRaw) {
     try {
-      const parsed = JSON.parse(pkgRaw) as {
+      const parsed = JSON.parse(pkgRaw.text) as {
         name?: unknown;
         scripts?: Record<string, unknown>;
         dependencies?: Record<string, unknown>;
@@ -124,9 +153,7 @@ async function probeStackAndScripts(root: string): Promise<StackProbeResult> {
       const deps = [
         ...Object.keys(parsed.dependencies ?? {}),
         ...Object.keys(parsed.devDependencies ?? {}),
-      ]
-        .sort()
-        .slice(0, 16);
+      ].sort();
       const hasTs =
         deps.includes('typescript') || existsSync(join(root, 'tsconfig.json'));
       const hasElectron = deps.includes('electron');
@@ -138,7 +165,7 @@ async function probeStackAndScripts(root: string): Promise<StackProbeResult> {
         ecosystem: ecosystemParts.join(' + '),
         packageName: typeof parsed.name === 'string' ? parsed.name : null,
         scripts,
-        keyDependencies: deps,
+        keyDependencies: deps.slice(0, 16),
       };
     } catch {
       return {
@@ -232,7 +259,7 @@ async function probeDocsAndBaseline(
   };
 }
 
-async function countFilesBounded(
+async function countTestFiles(
   dir: string,
   budget: {remaining: number},
   depth = 0,
@@ -247,14 +274,17 @@ async function countFilesBounded(
         if (IGNORED_DIRS.has(entry.name) || entry.name.startsWith('.')) {
           continue;
         }
-        total += await countFilesBounded(
-          join(dir, entry.name),
-          budget,
-          depth + 1,
-        );
+        total += await countTestFiles(join(dir, entry.name), budget, depth + 1);
       } else if (entry.isFile()) {
         budget.remaining -= 1;
-        total += 1;
+        if (
+          /(?:^test[_-].+|[._-](?:test|spec|verify|e2e)|^test|^spec)\.(?:[mc]?[jt]sx?|py|go|rs|rb|java|kt|cs|php|swift|cpp|c|sh)$/i.test(
+            entry.name,
+          ) ||
+          /(?:Tests?|Spec)\.(?:java|kt|cs|php|swift)$/.test(entry.name)
+        ) {
+          total += 1;
+        }
       }
     }
   } catch {
@@ -268,62 +298,46 @@ async function probeTestsAndVcs(root: string): Promise<TestsVcsProbeResult> {
   const budget = {remaining: MAX_TEST_SCAN_FILES};
   let testFileCount = 0;
   for (const dir of testDirs) {
-    testFileCount += await countFilesBounded(join(root, dir), budget);
+    testFileCount += await countTestFiles(join(root, dir), budget);
   }
 
-  // Non-Git directories are first-class citizens: do not spawn git if .git is absent.
-  const hasGitMarker = existsSync(join(root, '.git'));
-  if (!hasGitMarker) {
-    return {
-      testDirs,
-      testFileCount,
-      isGitRepo: false,
-      branch: null,
-      headSha: null,
-      dirtyCount: 0,
-    };
+  const result = {
+    testDirs,
+    testFileCount,
+    otherFileCount: MAX_TEST_SCAN_FILES - budget.remaining - testFileCount,
+    isGitRepo: false,
+    branch: null,
+    headSha: null,
+    dirtyCount: 0,
+  };
+  if (!existsSync(join(root, '.git'))) {
+    return result;
   }
-
-  try {
-    const [branchOut, shaOut, statusOut] = await Promise.all([
-      execFileAsync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
-        cwd: root,
-        timeout: 3000,
-        windowsHide: true,
-      }),
-      execFileAsync('git', ['rev-parse', '--short', 'HEAD'], {
-        cwd: root,
-        timeout: 3000,
-        windowsHide: true,
-      }),
-      execFileAsync('git', ['status', '--porcelain'], {
-        cwd: root,
-        timeout: 3000,
-        windowsHide: true,
-      }),
-    ]);
-    const dirtyLines = statusOut.stdout
-      .split(/\r?\n/)
-      .map(l => l.trim())
-      .filter(Boolean);
-    return {
-      testDirs,
-      testFileCount,
-      isGitRepo: true,
-      branch: branchOut.stdout.trim() || null,
-      headSha: shaOut.stdout.trim() || null,
-      dirtyCount: dirtyLines.length,
-    };
-  } catch {
-    return {
-      testDirs,
-      testFileCount,
-      isGitRepo: false,
-      branch: null,
-      headSha: null,
-      dirtyCount: 0,
-    };
+  const git = async (...args: string[]) =>
+    execFileAsync('git', ['--no-optional-locks', '-C', root, ...args], {
+      timeout: 3000,
+      windowsHide: true,
+      encoding: 'utf8',
+    }).then(
+      ({stdout}) => stdout,
+      () => null,
+    );
+  if ((await git('rev-parse', '--is-inside-work-tree'))?.trim() !== 'true') {
+    return result;
   }
+  const [branch, head, status] = await Promise.all([
+    git('symbolic-ref', '--quiet', '--short', 'HEAD'),
+    git('rev-parse', '--verify', '--short', 'HEAD'),
+    git('status', '--porcelain=v1', '--untracked-files=all'),
+  ]);
+  return {
+    ...result,
+    isGitRepo: true,
+    branch: branch?.trim() || null,
+    headSha: head?.trim() || null,
+    dirtyCount: status?.split(/\r?\n/).filter(Boolean).length ?? 0,
+    statusUnavailable: status === null,
+  };
 }
 
 export async function runParallelCodebaseGrounding(
@@ -380,14 +394,14 @@ export async function runParallelCodebaseGrounding(
   pushEv(
     'tests',
     testsAndVcs.testDirs[0] ? `${testsAndVcs.testDirs[0]}/` : './',
-    `Test dirs: [${testsAndVcs.testDirs.join(', ') || 'none'}] (${testsAndVcs.testFileCount} files)`,
+    `Test dirs: [${testsAndVcs.testDirs.join(', ') || 'none'}] (${testsAndVcs.testFileCount} test files, ${testsAndVcs.otherFileCount} other files)`,
   );
 
   pushEv(
     'vcs',
     testsAndVcs.isGitRepo ? '.git' : './',
     testsAndVcs.isGitRepo
-      ? `Git branch=${testsAndVcs.branch ?? 'detached'} (${testsAndVcs.headSha ?? 'unknown'}), dirty=${testsAndVcs.dirtyCount}`
+      ? `Git branch=${testsAndVcs.branch ?? 'detached'} (${testsAndVcs.headSha ?? 'unknown'}), dirty=${testsAndVcs.statusUnavailable ? 'unknown' : testsAndVcs.dirtyCount}`
       : 'Non-Git folder workspace (supported read-only/local mode)',
   );
 
@@ -397,9 +411,19 @@ export async function runParallelCodebaseGrounding(
       'Missing baseline docs (CONSTRAINTS.md / CONTEXT.md); initialize docs baseline before implementation.',
     );
   }
+  if (stackAndScripts.packageTooLarge) {
+    risks.push(
+      'package.json exceeds the 32 KiB inspection limit. Scripts and dependencies were not inspected.',
+    );
+  }
+  if (testsAndVcs.statusUnavailable) {
+    risks.push(
+      'Git status unavailable. Check uncommitted changes before coding.',
+    );
+  }
   if (testsAndVcs.testFileCount === 0) {
     risks.push(
-      'No existing automated test directory detected; test.md must define explicit executable verification.',
+      'No automated test files detected. Define executable verification in test.md.',
     );
   }
   if (testsAndVcs.isGitRepo && testsAndVcs.dirtyCount > 0) {
