@@ -610,6 +610,7 @@ export interface SessionJournalResponse {
 }
 
 export interface V4SseEnvelope {
+  readonly threadId?: string;
   readonly type: string;
   readonly sessionId?: string;
   readonly channelId?: string;

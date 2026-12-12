@@ -170,7 +170,9 @@ type Thread = ReturnType<typeof loadRow>;
 export function listChiefThreads(store: ForgeStore): Thread[] {
   schema(store);
   return store.db
-    .prepare('SELECT * FROM chief_threads ORDER BY updated_at DESC,id')
+    .prepare(
+      'SELECT * FROM v4_visible_chief_threads ORDER BY updated_at DESC,id',
+    )
     .all()
     .map(loadRow);
 }
@@ -180,7 +182,7 @@ export function getChiefThread(
 ): Thread | null {
   schema(store);
   const row = store.db
-    .prepare('SELECT * FROM chief_threads WHERE id=?')
+    .prepare('SELECT * FROM v4_visible_chief_threads WHERE id=?')
     .get(threadId);
   return row ? loadRow(row) : null;
 }
@@ -539,6 +541,44 @@ type RuntimeServices = Omit<ChiefThreadToolContext, 'invocationSource'>;
 const queueRuns = new WeakMap<ForgeStore, Promise<void>>();
 const stoppedQueues = new WeakSet<ForgeStore>();
 const nativeBotTurns = new WeakMap<ForgeStore, Map<string, AbortController>>();
+export function removeChiefThread(store: ForgeStore, id: string): string {
+  const row = store.db
+    .prepare('SELECT session_id,status,operation FROM chief_threads WHERE id=?')
+    .get(id);
+  if (!row) throw new ForgeError('NOT_FOUND', '子线程不存在。', 404);
+  if (
+    row.operation ||
+    nativeBotTurns.get(store)?.has(id) ||
+    !['ready', 'done', 'failed', 'paused', 'interrupted'].includes(
+      String(row.status),
+    )
+  ) {
+    throw new ForgeError(
+      'CONFLICT',
+      '子线程仍在执行或等待处理，请先停止该线程再删除。',
+      409,
+    );
+  }
+  store.db
+    .prepare('INSERT OR IGNORE INTO v4_removed_threads(thread_id) VALUES (?)')
+    .run(id);
+  return String(row.session_id);
+}
+
+function existingSpawnThread(store: ForgeStore, id: string) {
+  if (
+    store.db
+      .prepare('SELECT 1 FROM v4_removed_threads WHERE thread_id=?')
+      .get(id)
+  )
+    throw new ForgeError(
+      'CONFLICT',
+      '该子线程已删除，请从新消息发起任务。',
+      409,
+    );
+  return getChiefThread(store, id);
+}
+
 export function resumeChiefThreadQueue(
   services: RuntimeServices,
 ): Promise<void> {
@@ -886,7 +926,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     const n = Number(
       sql
         .prepare(
-          "SELECT count(*) AS n FROM chief_threads WHERE id<>? AND status IN ('starting','running','ready') AND thread_kind='engineering' AND repo_id<>''",
+          "SELECT count(*) AS n FROM v4_visible_chief_threads WHERE id<>? AND status IN ('starting','running','ready') AND thread_kind='engineering' AND repo_id<>''",
         )
         .get(exceptId)?.n,
     );
@@ -3826,7 +3866,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             )
             .digest('hex')
             .slice(0, 20);
-        const existing = getChiefThread(store, id);
+        const existing = existingSpawnThread(store, id);
         if (existing) {
           unarchiveThread(id);
           if (
@@ -3974,7 +4014,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           .slice(0, 20);
       if (master.guestBackend?.accepts(repoId))
         master.guestBackend.bindThread(id);
-      const existing = getChiefThread(store, id);
+      const existing = existingSpawnThread(store, id);
       const explicitRuntime = await confirmedThreadRuntime(
         resolveBotIdentity(botId),
         input,

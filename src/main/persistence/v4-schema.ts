@@ -622,6 +622,8 @@ export function initV4Schema(db: DatabaseSync): void {
     SELECT id AS thread_id FROM chief_threads JOIN v4_rewound_posts ON post_id=source_post_id;
     CREATE VIEW v4_visible_inbox_items AS
     SELECT i.* FROM v4_inbox_items i WHERE NOT EXISTS (
+      SELECT 1 FROM v4_removed_threads r WHERE i.entity_type='thread' AND i.entity_id=r.thread_id
+    ) AND NOT EXISTS (
       SELECT 1 FROM v4_rewound_threads r WHERE r.thread_id=CASE i.entity_type
         WHEN 'thread' THEN i.entity_id
         WHEN 'task' THEN coalesce((SELECT linked_entity_id FROM v4_engineering_tasks

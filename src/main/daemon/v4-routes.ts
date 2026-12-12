@@ -325,7 +325,7 @@ export async function handleV4Route(
     const store = master.getStore();
     const row = store.db
       .prepare(
-        'SELECT transcript_path,archived_transcript_path FROM chief_threads WHERE id=?',
+        'SELECT transcript_path,archived_transcript_path FROM v4_visible_chief_threads WHERE id=?',
       )
       .get(id);
     const native = [row?.archived_transcript_path, row?.transcript_path].find(
@@ -366,7 +366,7 @@ export async function handleV4Route(
     const row = master
       .getStore()
       .db.prepare(
-        'SELECT id, model_label, provider_session_id, transcript_path, synced_turn_cursor, context_window_tokens FROM chief_threads WHERE id = ?',
+        'SELECT id, model_label, provider_session_id, transcript_path, synced_turn_cursor, context_window_tokens FROM v4_visible_chief_threads WHERE id = ?',
       )
       .get(threadId) as
       | {
