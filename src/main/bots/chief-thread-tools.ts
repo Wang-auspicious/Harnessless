@@ -69,6 +69,7 @@ import {
   scopesOverlap,
 } from '../core/glob-scope.ts';
 import {isConfiguredVerifyCommand} from '../../shared/repository-verification.ts';
+import {checkpointChanges} from '../git/live-workspace-diff.ts';
 import {TaskGitCandidate} from '../git/task-git-candidate.ts';
 import {
   buildProjectSupervisionPulse,
@@ -1004,9 +1005,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     sha: string,
   ) {
     if (!/^[a-f0-9]{40,64}$/i.test(sha)) conflict('无有效 Git 提交。');
-    const previous = history(thread.id, 'checkpoint').find(
-      r => r.data.nodeId === nodeId,
-    );
+    const checkpoints = history(thread.id, 'checkpoint');
+    const previous = checkpoints.find(r => r.data.nodeId === nodeId);
     if (previous) {
       if (previous.data.commitSha !== sha) conflict('检查点已有其他提交。');
       return previous.data;
@@ -1021,7 +1021,28 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         createHash('sha256').update(nodeId).digest('hex'),
       sha,
     ]);
-    event(thread.id, 'checkpoint', checkpoint);
+    const last = checkpoints.at(-1);
+    const rollback = history(thread.id, 'rollback').at(-1);
+    const from =
+      rollback && last && rollback.id > last.id
+        ? checkpoints.find(row => row.data.nodeId === rollback.data.nodeId)
+        : last;
+    const before = from?.data.commitSha;
+    const snapshot =
+      typeof before === 'string' && before !== sha
+        ? await checkpointChanges(thread.worktreePath, before, sha)
+        : undefined;
+    store.atomic(() => {
+      if (snapshot?.files.length) {
+        store.v4.recordTurnDiffSnapshot({
+          sessionId: thread.sessionId,
+          taskId: thread.id,
+          kernelId: 'master',
+          ...snapshot,
+        });
+      }
+      event(thread.id, 'checkpoint', checkpoint);
+    });
     return checkpoint;
   }
   async function rewind(thread: Thread, nodeId: string, reason: string) {

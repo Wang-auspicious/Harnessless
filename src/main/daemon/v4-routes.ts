@@ -1,3 +1,4 @@
+import {applyWorkspaceCommentRequest} from './workspace-comment-route.ts';
 import {
   CLI_PERMISSION_MODES,
   isCliPermissionMode,
@@ -1116,8 +1117,16 @@ export async function handleV4Route(
   }
 
   const chatFilesMatch =
-    /^\/api\/v4\/sessions\/([^/]+)\/conversation-files$/.exec(path);
-  if (chatFilesMatch && (method === 'POST' || method === 'GET')) {
+    /^\/api\/v4\/sessions\/([^/]+)\/conversation-files(\/comments)?$/.exec(
+      path,
+    );
+  const isWorkspaceComment = Boolean(chatFilesMatch?.[2]);
+  if (
+    chatFilesMatch &&
+    (method === 'POST' ||
+      method === 'GET' ||
+      (isWorkspaceComment && method === 'DELETE'))
+  ) {
     const sessionId = decodeURIComponent(chatFilesMatch[1]!);
     const session = master.getStore().v4.getSession(sessionId);
     if (!session) throw new ForgeError('NOT_FOUND', '找不到会话。', 404);
@@ -1143,6 +1152,19 @@ export async function handleV4Route(
       sessionWorkspace,
       thread ?? undefined,
     );
+    if (isWorkspaceComment) {
+      const result = await applyWorkspaceCommentRequest({
+        db: master.getStore().db,
+        scope,
+        sessionId,
+        target: url.searchParams.get('path') ?? '',
+        method,
+        url,
+        readBody: () => helpers.readJsonBody(req),
+      });
+      helpers.sendJson(res, method === 'POST' ? 201 : 200, result);
+      return true;
+    }
     if (method === 'GET') {
       const target = url.searchParams.get('path') ?? '',
         view = url.searchParams.get('view');
@@ -1208,7 +1230,14 @@ export async function handleV4Route(
   const diffsMatch = /^\/api\/v4\/sessions\/([^/]+)\/diffs$/.exec(path);
   if (method === 'GET' && diffsMatch) {
     const sessionId = decodeURIComponent(diffsMatch[1]!);
-    const live = master.getLiveWorkspaceDiff(sessionId);
+    const file = url.searchParams.get('file');
+    if (file !== null) {
+      helpers.sendJson(res, 200, {
+        patch: await master.getLiveWorkspacePatch(sessionId, file),
+      });
+      return true;
+    }
+    const live = await master.getLiveWorkspaceDiff(sessionId);
     helpers.sendJson(res, 200, {
       diffs: master.getSessionDiffs(sessionId),
       liveFiles: live.files,
