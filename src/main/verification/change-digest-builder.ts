@@ -1,3 +1,6 @@
+import {validTestCounts} from '../../shared/acceptance-digest.ts';
+import type {ArtifactPin} from '../../shared/v4-types.ts';
+import {ForgeError} from '../../shared/errors.ts';
 import {execFile} from 'node:child_process';
 import {existsSync, readdirSync, readFileSync, realpathSync} from 'node:fs';
 import {basename, extname, join, relative, resolve, sep} from 'node:path';
@@ -237,7 +240,7 @@ function discoverEvidenceProbesFromDocs(
 ): LiveAcceptanceProbeEntry[] {
   const changesDir = join(workspacePath, 'docs', 'changes');
   if (!existsSync(changesDir)) return [];
-  const entries: LiveAcceptanceProbeEntry[] = [];
+  const entries = new Map<string, LiveAcceptanceProbeEntry>();
   try {
     if (!changeId) return [];
     const evidencePath = join(changesDir, changeId, 'evidence.md');
@@ -257,7 +260,7 @@ function discoverEvidenceProbesFromDocs(
       if (!m) continue;
       const id = m[1]!.trim();
       const title = m[2]!.trim();
-      const rest = line.toLowerCase();
+      const rest = title.toLowerCase();
       const result = m[3]!.trim();
       const status: LiveAcceptanceProbeEntry['status'] = !hasReceipt
         ? 'pending'
@@ -266,21 +269,23 @@ function discoverEvidenceProbesFromDocs(
           : /^(?:fail(?:ed)?|失败|❌)$/i.test(result)
             ? 'failed'
             : 'pending';
-      entries.push({
+      entries.set(id, {
         id,
         title,
-        kind: /browser|playwright|chromium|ui|截图/.test(rest)
-          ? 'ui_browser'
-          : /agent|bot|mcp|回复/.test(rest)
-            ? 'agent_runtime'
-            : 'cli_api',
+        kind: /\b(?:unit|jest|vitest|pytest)\b|单元测试|单测/.test(rest)
+          ? 'unit_gate'
+          : /\b(?:browser|playwright|chromium|ui)\b|浏览器|截图/.test(rest)
+            ? 'ui_browser'
+            : /\b(?:agent|bot|mcp)\b|回复/.test(rest)
+              ? 'agent_runtime'
+              : 'cli_api',
         status,
       });
     }
   } catch {
     // ignore fs scan errors
   }
-  return entries.slice(0, 12);
+  return [...entries.values()];
 }
 
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
@@ -303,17 +308,13 @@ function humanizeVisualCaption(fileName: string): string {
   return `${stem} · 视觉证据`;
 }
 
-function discoverActiveChangeId(workspacePath: string): string | null {
-  const changesDir = join(workspacePath, 'docs', 'changes');
-  if (!existsSync(changesDir)) return null;
-  try {
-    const dirs = readdirSync(changesDir, {withFileTypes: true}).filter(d =>
-      d.isDirectory(),
-    );
-    return dirs[0]?.name ?? null;
-  } catch {
-    return null;
-  }
+function availableChanges(workspacePath: string): string[] {
+  const dir = join(workspacePath, 'docs', 'changes');
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir, {withFileTypes: true})
+    .filter(item => item.isDirectory())
+    .map(item => item.name)
+    .sort();
 }
 
 function discoverEvidenceDocs(
@@ -465,14 +466,24 @@ function buildOverviewSummary(
     evidencePath && existsSync(evidencePath)
       ? readFileSync(evidencePath, 'utf8')
       : '';
-  const reviewApproved = /approved\s*\(0 blocking/i.test(evidenceText);
-  const hasTestScript = runnableProbes.some(p => p.id === 'script-test');
-  const hasBuildScript = runnableProbes.some(
-    p => p.id === 'script-build' || p.id === 'script-typecheck',
-  );
-  const hasAcceptanceScript = runnableProbes.some(
-    p => p.id === 'script-acceptance' || p.id === 'script-verify',
-  );
+  const review = evidenceText
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(line =>
+      /^(?:[-*]\s*)?(?:(?:independent review|review|独立审查|审查)\s*[:：]\s*)?(?:(?:not\s+)?approved|rejected|pending|changes requested)\b/i.test(
+        line,
+      ),
+    )
+    .at(-1);
+  const reviewApproved =
+    !!review &&
+    /^(?:[-*]\s*)?(?:(?:independent review|review|独立审查|审查)\s*[:：]\s*)?approved\s*\(0 blocking\)\s*$/i.test(
+      review,
+    );
+  const hasProbe = (name: string) =>
+    runnableProbes.some(p => p.id === 'script-' + name);
+  const hasTestScript = hasProbe('test');
+  const hasBuildScript = hasProbe('build');
   const hasVisualEvidence = visualArtifacts.length > 0;
   const browserProbes = docProbes.filter(p => p.kind === 'ui_browser');
   const browserStatus = browserProbes.some(p => p.status === 'failed')
@@ -481,29 +492,28 @@ function buildOverviewSummary(
       ? 'passed'
       : 'pending';
 
-  const passedDocProbes = docProbes.filter(p => p.status === 'passed').length;
-  const totalDocProbes = docProbes.length;
-
-  let testPassed = passedDocProbes;
-  let testTotal = totalDocProbes;
-  const countMatch = /(\d+)\s*\/\s*(\d+)\s*(?:tests?|用例|通过)/i.exec(
-    evidenceText,
-  );
-  if (countMatch) {
-    testPassed = Number(countMatch[1]);
-    testTotal = Number(countMatch[2]);
+  const units = docProbes.filter(p => p.kind === 'unit_gate');
+  let testPassed = units.filter(p => p.status === 'passed').length;
+  let testTotal = units.length;
+  const countMatch = [
+    ...evidenceText.matchAll(/(\d+)\s*\/\s*(\d+)\s*(?:tests?\b|用例|通过)/gi),
+  ].at(-1);
+  const counts =
+    ledger?.testTotals ??
+    (countMatch
+      ? {passed: Number(countMatch[1]), total: Number(countMatch[2])}
+      : null);
+  const invalidCounts =
+    !!counts && !validTestCounts(counts.passed, counts.total);
+  if (counts && !invalidCounts) {
+    testPassed = counts.passed;
+    testTotal = counts.total;
   }
-  if (
-    ledger?.testTotals &&
-    Number.isSafeInteger(ledger.testTotals.total) &&
-    Number.isSafeInteger(ledger.testTotals.passed) &&
-    ledger.testTotals.total >= ledger.testTotals.passed &&
-    ledger.testTotals.passed >= 0
-  ) {
-    testPassed = ledger.testTotals.passed;
-    testTotal = ledger.testTotals.total;
-  }
-
+  const unitFailed =
+    invalidCounts ||
+    units.some(p => p.status === 'failed') ||
+    (!!counts && testPassed < testTotal);
+  const unitPassed = !unitFailed && testTotal > 0 && testPassed === testTotal;
   const ciJobs = ledger?.ciSummary?.jobs ?? [];
   const ciPassedJobs = ciJobs.filter(
     j => j.status === 'passed' && j.exitCode === 0,
@@ -546,9 +556,6 @@ function buildOverviewSummary(
         : ciFailed
           ? 'CI 失败（阻断交付）'
           : '待运行 CI',
-      probeId: runnableProbes.find(
-        p => p.id === 'script-build' || p.id === 'script-test',
-      )?.id,
     },
     {
       id: 'build',
@@ -562,32 +569,28 @@ function buildOverviewSummary(
             : hasBuildScript
               ? '可运行'
               : '待执行',
-      probeId: runnableProbes.find(
-        p => p.id === 'script-build' || p.id === 'script-typecheck',
-      )?.id,
+      probeId: hasBuildScript ? 'script-build' : undefined,
     },
     {
       id: 'unit',
       label: '单元测试',
-      status:
-        testTotal > 0 && testPassed === testTotal
-          ? 'passed'
-          : hasTestScript
-            ? 'pending'
-            : 'pending',
-      statusText:
-        testTotal > 0 && testPassed === testTotal
-          ? `通过 (${testPassed}/${testTotal})`
-          : hasTestScript
-            ? '可运行'
-            : '待执行',
+      status: unitFailed ? 'failed' : unitPassed ? 'passed' : 'pending',
+      statusText: invalidCounts
+        ? '计数无效'
+        : unitFailed
+          ? '失败'
+          : unitPassed
+            ? '通过 (' + testPassed + '/' + testTotal + ')'
+            : hasTestScript
+              ? '可运行'
+              : '待执行',
       probeId: runnableProbes.find(p => p.id === 'script-test')?.id,
     },
     {
       id: 'integration',
       label: 'Bottom-Up 集成测试',
       status: 'pending',
-      statusText: hasAcceptanceScript ? '可运行' : '待执行',
+      statusText: hasProbe('verify') ? '可运行' : '待执行',
       probeId: runnableProbes.find(p => p.id === 'script-verify')?.id,
     },
     {
@@ -600,7 +603,6 @@ function buildOverviewSummary(
           : regression === 'failed'
             ? '失败'
             : '待执行',
-      probeId: runnableProbes.find(p => p.id === 'script-test')?.id,
     },
     {
       id: 'browser',
@@ -611,7 +613,7 @@ function buildOverviewSummary(
           ? '通过'
           : browserStatus === 'failed'
             ? '失败'
-            : hasAcceptanceScript
+            : hasProbe('acceptance')
               ? '可运行'
               : '待执行',
       probeId: runnableProbes.find(p => p.id === 'script-acceptance')?.id,
@@ -642,13 +644,7 @@ function buildOverviewSummary(
   const objectivePassed = objectiveChecks.filter(
     c => c.status === 'passed',
   ).length;
-  const objectiveTotal =
-    totalDocProbes > objectiveChecks.length
-      ? totalDocProbes
-      : objectiveChecks.length;
-  const finalObjectivePassed =
-    totalDocProbes > objectiveChecks.length ? passedDocProbes : objectivePassed;
-
+  const objectiveTotal = objectiveChecks.length;
   const humanConfirmItems = [
     '当前界面的配色、字体大小及整体风格是否符合预期。',
     ...(!hasVisualEvidence
@@ -665,18 +661,22 @@ function buildOverviewSummary(
       total: testTotal,
     },
     objectiveSummary: {
-      passed: finalObjectivePassed,
+      passed: objectivePassed,
       total: objectiveTotal,
     },
     humanConfirmItems,
   };
 }
 
-export async function buildAcceptanceDigest(
+export function acceptanceEvidence(
   workspacePath: string,
-): Promise<AcceptanceDigestPayload> {
-  const projectName = basename(workspacePath) || workspacePath;
-  const changeId = discoverActiveChangeId(workspacePath);
+  selection?: string | null,
+  pins: readonly ArtifactPin[] = [],
+) {
+  const changeIds = availableChanges(workspacePath);
+  if (selection && !changeIds.includes(selection))
+    throw new ForgeError('CONFLICT', '所选变更包已不存在，请重新选择。', 409);
+  const changeId = selection || (changeIds.length === 1 ? changeIds[0]! : null);
   const annotationGate = checkDocAnnotationGate(workspacePath);
   const allAnnotations = listDocAnnotations(workspacePath).annotations;
   const openBlockers: AcceptanceBlockerItem[] = allAnnotations
@@ -698,7 +698,9 @@ export async function buildAcceptanceDigest(
   const docProbes = discoverEvidenceProbesFromDocs(workspacePath, changeId);
   const evidenceDocs = discoverEvidenceDocs(workspacePath, changeId);
   const visualArtifacts = discoverVisualArtifacts(workspacePath, changeId);
-  const loadedLedger = loadWorkspaceExecutionLedger(workspacePath, changeId);
+  const loadedLedger = changeId
+    ? loadWorkspaceExecutionLedger(workspacePath, changeId)
+    : null;
   const overview = buildOverviewSummary(
     workspacePath,
     changeId,
@@ -709,6 +711,74 @@ export async function buildAcceptanceDigest(
     loadedLedger?.ledger ?? null,
   );
 
+  for (const pin of pins) {
+    if (pin.surfaceType === 'html_verify' && pin.status !== 'resolved') {
+      openBlockers.push({
+        id: pin.id,
+        revisionPinId: pin.id,
+        severity: 'blocking',
+        title: pin.promptText,
+        author: '退回修改',
+      });
+    }
+  }
+  const failures = docProbes.filter(probe => probe.status === 'failed');
+  for (const probe of failures)
+    openBlockers.push({
+      id: 'probe-' + probe.id,
+      severity: 'blocking',
+      title: probe.title,
+      author: probe.id,
+    });
+  for (const row of overview.checks) {
+    if (
+      row.status !== 'failed' ||
+      (row.id === 'independent_review' &&
+        !annotationGate.ok &&
+        openBlockers.length) ||
+      (row.id === 'browser' && failures.some(p => p.kind === 'ui_browser')) ||
+      (row.id === 'unit' && failures.some(p => p.kind === 'unit_gate'))
+    )
+      continue;
+    openBlockers.push({
+      id: 'check-' + row.id,
+      severity: 'blocking',
+      title: row.label,
+      author: row.statusText,
+    });
+  }
+  return {
+    changeIds,
+    changeId,
+    annotationGate,
+    openBlockers,
+    runnableProbes,
+    docProbes,
+    evidenceDocs,
+    visualArtifacts,
+    overview,
+    loadedLedger,
+  };
+}
+
+export async function buildAcceptanceDigest(
+  workspacePath: string,
+  selection?: string | null,
+  pins: readonly ArtifactPin[] = [],
+): Promise<AcceptanceDigestPayload> {
+  const projectName = basename(workspacePath) || workspacePath;
+  const {
+    changeIds,
+    changeId,
+    annotationGate,
+    openBlockers,
+    runnableProbes,
+    docProbes,
+    evidenceDocs,
+    visualArtifacts,
+    overview,
+    loadedLedger,
+  } = acceptanceEvidence(workspacePath, selection, pins);
   const gitRoot = await runGit(workspacePath, ['rev-parse', '--show-toplevel']);
   const isGitRepo =
     !!gitRoot && !relative(gitRoot, realpathSync(workspacePath));
@@ -838,6 +908,7 @@ export async function buildAcceptanceDigest(
 
   return {
     projectName,
+    changeIds,
     changeId,
     workspacePath,
     isGitRepo,

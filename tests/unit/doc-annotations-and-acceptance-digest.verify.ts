@@ -147,3 +147,53 @@ test('acceptance digest generates natural-language file index and gate status on
     rmSync(parent, {recursive: true, force: true});
   }
 });
+
+test('acceptance evidence is scoped, complete and cannot promote a build to review or CI', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'acceptance-'));
+  try {
+    const dir = join(root, 'docs', 'changes', 'current');
+    mkdirSync(dir, {recursive: true});
+    mkdirSync(join(root, 'docs', 'changes', 'old'));
+    writeFileSync(
+      join(root, 'package.json'),
+      JSON.stringify({
+        scripts: {
+          build: 'tsc',
+          typecheck: 'tsc --noEmit',
+          verify: 'node verify.js',
+          test: 'node --test',
+        },
+      }),
+    );
+    writeFileSync(
+      join(dir, 'evidence.md'),
+      [
+        'not approved (0 blocking)',
+        '12/4 tests',
+        ...Array.from(
+          {length: 12},
+          (_, i) => '| TC-' + i + ' | build | PASS |',
+        ),
+        '| TC-12 | Browser | FAIL |',
+        '| TC-1 | build | FAIL |',
+      ].join('\n'),
+    );
+    assert.equal((await buildAcceptanceDigest(root)).changeId, null);
+    const digest = await buildAcceptanceDigest(root, 'current');
+    const row = (id: string) => digest.overviewChecks.find(r => r.id === id)!;
+    assert.equal(digest.liveProbes.length, 13);
+    assert.equal(digest.liveProbes[0]?.kind, 'cli_api');
+    assert.equal(row('browser').status, 'failed');
+    assert.equal(row('browser').probeId, undefined);
+    assert.equal(row('unit').status, 'failed');
+    assert.equal(row('independent_review').status, 'pending');
+    assert.equal(row('build').probeId, 'script-build');
+    assert.equal(row('ci_pipeline').probeId, undefined);
+    assert.deepEqual(digest.autoTestSummary, {passed: 0, total: 0});
+    assert.deepEqual(digest.objectiveSummary, {passed: 0, total: 7});
+    assert.ok(digest.openBlockers.some(b => b.author === 'TC-12'));
+    assert.ok(digest.openBlockers.some(b => b.author === 'TC-1'));
+  } finally {
+    rmSync(root, {recursive: true, force: true});
+  }
+});

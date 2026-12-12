@@ -148,7 +148,7 @@ export interface RightWorkspacePaneProps {
     readonly specNodeId?: string;
     readonly promptText: string;
   }) => Promise<void>;
-  readonly onMergeDelivery: () => Promise<void>;
+  readonly onMergeDelivery: (changeId: string | null) => Promise<void>;
   readonly twinGraph?: TwinWorkflowGraph | null;
   readonly sessionPlan?:
     import('../../../../shared/session-plan-types.ts').SessionPlanView | null;

@@ -1,3 +1,4 @@
+import {acceptanceEvidence} from '../verification/change-digest-builder.ts';
 import type {CliPermissionMode} from '../../shared/cli-permission-mode.ts';
 import {
   formatProjectSessionId,
@@ -2441,7 +2442,7 @@ export class MasterAgentEngine {
   private readonly mergingRepositories = new Set<string>();
   private readonly mergingRepositoryRegistrations = new Set<string>();
 
-  async mergeDeliveredSession(sessionId: string) {
+  async mergeDeliveredSession(sessionId: string, changeId?: string | null) {
     const detail = this.getSessionDetail(sessionId);
     const {candidate, ship} = this.requireCurrentShip(detail);
     const registered = await this.registeredTaskRepository(detail.session);
@@ -2493,6 +2494,15 @@ export class MasterAgentEngine {
           409,
         );
       }
+      const evidence = acceptanceEvidence(
+        root,
+        changeId,
+        this.store.v4.listPins(sessionId),
+      );
+      if (!evidence.changeId && evidence.changeIds.length > 1)
+        throw new ForgeError('CONFLICT', '请先选择要验收的变更包。', 409);
+      if (evidence.openBlockers.length || !evidence.annotationGate.ok)
+        throw new ForgeError('CONFLICT', '仍有未解决的验收阻断项。', 409);
       if (await this.taskGit.merge(candidate)) {
         const message = this.recordJournalMessage({
           sessionId,
