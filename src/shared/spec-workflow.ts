@@ -179,6 +179,11 @@ export interface RequirementSpecWorkflow {
   readonly freezeManifest: SpecFreezeManifest | null;
   readonly integrity: SpecFreezeIntegrity | null;
   readonly lastReviewError?: string;
+  readonly pendingReview?: {
+    readonly messageId: string;
+    readonly requestDigest: string;
+    readonly startedAt: string;
+  };
   readonly pendingReceipt?: {
     readonly runId: string;
     readonly updates: readonly {relPath: string; content: string}[];

@@ -229,6 +229,7 @@ export interface PiTokenUsage {
 }
 
 export interface LocalCliInvokeResult {
+  readonly providerInterruption?: 'server_overloaded' | 'stream_retry';
   readonly terminalExit?: true;
   readonly hasNativeImage?: boolean;
   readonly attestedModel?: string;

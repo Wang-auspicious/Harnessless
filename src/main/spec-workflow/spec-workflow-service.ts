@@ -817,6 +817,75 @@ export class SpecWorkflowService {
     }
 
     const nextRound = reuse?.round.round ?? existing.reviewRounds.length + 1;
+    const {visibleText, protocolPrompt} = this.buildReviewPrompt(
+      existing,
+      participants,
+      nextRound,
+      documents,
+      pending,
+      options.extraGuidance,
+      options.reviewStage ?? 'full',
+    );
+    const interrupted = existing.pendingReview;
+    const legacyId =
+      /^Timed out after \d+ms waiting for bot turns on (\S+)$/.exec(
+        existing.lastReviewError ?? '',
+      )?.[1];
+    const priorId = interrupted?.messageId ?? legacyId;
+    const previous = priorId?.startsWith(
+      `spec-review-${workflowId}-r${nextRound}-`,
+    )
+      ? this.botGroups.store.getMessage(priorId)
+      : null;
+    const requestDigest = sha256Canonical({
+      workflowId,
+      groupId,
+      nextRound,
+      participants,
+      documentDigest,
+      pending,
+      visibleText,
+      protocolPrompt,
+      acceptance: existing.acceptancePlan
+        ? acceptanceReviewDigest(existing)
+        : null,
+    });
+    // Older timed-out rounds have no saved digest. Match every original cold-review input instead.
+    const resume =
+      previous &&
+      previous.groupId === groupId &&
+      !previous.threadId &&
+      previous.turns.length === participants.length &&
+      participants.every(p =>
+        previous.turns.some(
+          t =>
+            t.botId === p.botId &&
+            t.coldReview &&
+            t.reviewWorkspace === existing.workspacePath &&
+            t.modelLabel.split(' · ').at(-1) ===
+              p.modelLabel.split(' · ').at(-1),
+        ),
+      ) &&
+      (interrupted
+        ? interrupted.requestDigest === requestDigest
+        : this.botGroups.store.matchesReviewContext(
+            previous,
+            [visibleText.trim(), protocolPrompt].join('\n\n'),
+          ))
+        ? {
+            messageId: previous.id,
+            startedAt: interrupted?.startedAt ?? previous.createdAt,
+          }
+        : undefined;
+    if (
+      !resume &&
+      previous?.turns.some(t => t.status === 'running' || t.status === 'queued')
+    )
+      throw new ForgeError(
+        'CONFLICT',
+        'The preceding review still has active reviewers. Wait for their receipts before changing the review request.',
+        409,
+      );
     // Post review rounds into the project review council's primary room timeline so
     // clicking "需求评审组 · <project>" in the sidebar immediately shows live reviews.
     const reviewThreadId = '';
@@ -824,10 +893,21 @@ export class SpecWorkflowService {
       Math.max(Date.now(), Date.parse(existing.updatedAt) + 1),
     ).toISOString();
 
+    const messageId =
+      reuse?.message.id ??
+      resume?.messageId ??
+      `spec-review-${existing.id}-r${nextRound}-${Date.now()}`;
     const reviewingWf: RequirementSpecWorkflow = {
       ...existing,
       status: 'reviewing',
       lastReviewError: undefined,
+      pendingReview: reuse
+        ? undefined
+        : {
+            messageId,
+            requestDigest,
+            startedAt: resume?.startedAt ?? startedAt,
+          },
       humanConfirmed:
         existing.triage?.requiresHumanSignOff &&
         existing.reviewRounds.at(-1)?.outcome === 'approved' &&
@@ -842,19 +922,8 @@ export class SpecWorkflowService {
     try {
       this.emit('v4.spec_workflow.updated', {workflow: reviewingWf});
 
-      let messageId = reuse?.message.id;
-      if (!messageId) {
-        const {visibleText, protocolPrompt} = this.buildReviewPrompt(
-          reviewingWf,
-          participants,
-          nextRound,
-          documents,
-          pending,
-          options.extraGuidance,
-          options.reviewStage ?? 'full',
-        );
-
-        const sent = await this.botGroups.sendMessage({
+      if (!reuse && !resume) {
+        await this.botGroups.sendMessage({
           review: {
             workspacePath: existing.workspacePath,
             reviewerIds: memberIds,
@@ -864,10 +933,10 @@ export class SpecWorkflowService {
           text: visibleText,
           protocolPrompt,
           authorName: 'Spec Workflow Gate',
-          clientMessageId: `spec-review-${existing.id}-r${nextRound}-${Date.now()}`,
+          clientMessageId: messageId,
         });
-
-        messageId = sent.message.id;
+      }
+      if (!reuse) {
         await this.botGroups.waitForMessageTurns(messageId);
       }
       const reviewMsg = this.botGroups.store.getMessage(messageId);
@@ -1103,7 +1172,7 @@ export class SpecWorkflowService {
         specDigest,
         groupId,
         threadId: reviewThreadId,
-        startedAt: reuse?.round.startedAt ?? startedAt,
+        startedAt: reuse?.round.startedAt ?? resume?.startedAt ?? startedAt,
         completedAt: reuse?.round.completedAt ?? completedAt,
         ...(reuse
           ? {
@@ -1197,6 +1266,7 @@ export class SpecWorkflowService {
       );
       let updated: RequirementSpecWorkflow = {
         ...reviewingWf,
+        pendingReview: undefined,
         reviewGroupId: groupId,
         reviewRounds: [
           ...(reuse

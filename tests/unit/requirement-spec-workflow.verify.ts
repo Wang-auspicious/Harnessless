@@ -844,7 +844,7 @@ test('parseBotCritiqueReply extracts backtick, bold, numbered, heading, and Chin
   assert.equal(findings[4]!.targetDoc, 'spec.md');
 });
 
-test('Partial review round with any failed reviewer cannot mark approved, claim crossVendor, or freeze', async () => {
+test('Partial review round with any failed reviewer cannot mark approved, claim crossVendor, or freeze', async t => {
   const scratch = mkdtempSync(join(tmpdir(), 'harnessless-partial-review-'));
   const targetWs = join(scratch, 'target-app');
   const dataDir = join(scratch, 'data');
@@ -906,9 +906,29 @@ test('Partial review round with any failed reviewer cannot mark approved, claim 
     });
     service.submitDecision(wf.id, {confirmSpec: true});
 
-    const partialReviewed = await service.runBotGroupReview(wf.id, {
+    const interruptedWait = t.mock.method(
+      botGroups,
+      'waitForMessageTurns',
+      async () => {
+        throw new Error('Review receipt wait interrupted');
+      },
+    );
+    await assert.rejects(
+      service.runBotGroupReview(wf.id, {
+        botIds: ['independent-critic', 'architect-lead'],
+      }),
+      /Review receipt wait interrupted/,
+    );
+    interruptedWait.mock.restore();
+    const restored = new SpecWorkflowService({db, botWorkspaces, botGroups});
+    const partialReviewed = await restored.runBotGroupReview(wf.id, {
       botIds: ['independent-critic', 'architect-lead'],
     });
+    const requests = botGroups.store
+      .listMessages(partialReviewed.reviewGroupId!, '')
+      .filter(m => m.id.startsWith('spec-review-' + wf.id + '-r1-'));
+    assert.equal(requests.length, 1);
+    assert.equal(partialReviewed.pendingReview, undefined);
     const r1 = partialReviewed.reviewRounds[0]!;
     assert.equal(r1.outcome, 'partial');
     assert.equal(r1.crossVendor, false);

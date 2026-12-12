@@ -4,9 +4,63 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 import {
+  CodexAppServerSession,
   CodexDecisionSession,
   invokeCodexAppServer,
 } from '../../src/main/codex/codex-app-server-session.ts';
+
+test('a retrying Codex writer remains leased until native interruption is confirmed', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'codex-retry-'));
+  const file = join(cwd, 'rpc.mjs');
+  writeFileSync(
+    file,
+    `
+    import {createInterface} from 'node:readline';
+    const send=frame=>console.log(JSON.stringify(frame));
+    const threadId='chief', turnId='first';
+    for await (const line of createInterface({input:process.stdin})) {
+      const {id,method}=JSON.parse(line);
+      if(method==='initialize'||method==='config/read') send({id,result:{config:{}}});
+      if(method==='thread/start') send({id,result:{model:'chosen',thread:{id:threadId}}});
+      if(method==='turn/start'){
+        send({id,result:{turn:{id:turnId}}});
+        for(const target of ['foreign','chief'])
+          send({method:'error',params:{threadId:target,turnId,willRetry:true,error:{codexErrorInfo:'serverOverloaded'}}});
+      }
+      if(method==='turn/interrupt'){
+        send({id,result:{}});
+        send({method:'turn/completed',params:{threadId,turn:{id:turnId,status:'interrupted'}}});
+      }
+    }`,
+  );
+  const session = new CodexAppServerSession({
+    key: 'chief',
+    cliId: 'codex',
+    cwd,
+    model: 'chosen',
+    commandOverride: {executable: process.execPath, prefix: [file]},
+  });
+  try {
+    const retries: string[] = [];
+    const result = await session.runTurn({
+      prompt: 'continue',
+      model: 'chosen',
+      idleTimeoutMs: 500,
+      signal: AbortSignal.timeout(8000),
+      onProviderRetry: reason => retries.push(reason),
+    });
+    assert.deepEqual(retries, ['server_overloaded']);
+    assert.equal(result.providerInterruption, 'server_overloaded');
+    assert.equal(result.providerSessionId, 'chief');
+    assert.equal(result.timedOut, true);
+    assert.equal(result.aborted, undefined);
+    assert.equal(session.isAlive, true);
+    assert.equal(session.isRunning, false);
+  } finally {
+    await session.close();
+    rmSync(cwd, {recursive: true, force: true, maxRetries: 4});
+  }
+});
 
 test('a read-only Codex review recovers a busy writer on a fresh thread in the same repository', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'spec-review-writer-'));

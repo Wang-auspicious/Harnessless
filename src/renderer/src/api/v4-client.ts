@@ -649,6 +649,11 @@ export const v4Api = {
     const cfg = getBridgeConfig();
     const url = `${cfg.apiBaseUrl}/api/events?token=${encodeURIComponent(cfg.sessionToken)}`;
     const es = new EventSource(url);
+    let opened = false;
+    es.onopen = () => {
+      if (opened) onEvent({type: 'v4.events.reconnected'});
+      opened = true;
+    };
     es.onmessage = msg => {
       try {
         const parsed = JSON.parse(msg.data) as V4SseEnvelope;
