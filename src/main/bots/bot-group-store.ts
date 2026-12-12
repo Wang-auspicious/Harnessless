@@ -566,6 +566,25 @@ export class BotGroupStore {
     return row ? this.hydrateMessage(row) : null;
   }
 
+  matchesReviewContext(message: BotGroupMessage, context: string): boolean {
+    const rows = this.db
+      .prepare(
+        'SELECT operation_id, bot_id, context_text FROM bot_group_operations WHERE group_id=? AND message_id=?',
+      )
+      .all(message.groupId, message.id);
+    return (
+      rows.length === message.turns.length &&
+      message.turns.every(turn =>
+        rows.some(
+          row =>
+            row.operation_id === turn.operationId &&
+            row.bot_id === turn.botId &&
+            row.context_text === context,
+        ),
+      )
+    );
+  }
+
   maxSequence(groupId: string): number {
     const row = this.db
       .prepare(
