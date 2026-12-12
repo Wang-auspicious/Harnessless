@@ -1686,6 +1686,32 @@ export class NativeSessionRunner {
         args: Record<string, unknown>,
       ) => {
         if (
+          toolName === 'group_message' &&
+          typeof args.groupId === 'string' &&
+          typeof args.message === 'string'
+        ) {
+          const service = this.getSpecWorkflows?.();
+          const wf = service?.store
+            .list(cwd)
+            .find(w => w.reviewGroupId === args.groupId && !w.freezeManifest);
+          const ids = new Set(args.message.match(/\bANN-[a-f0-9]{8}\b/g));
+          if (
+            service &&
+            wf &&
+            ids.size &&
+            service.annotationBlockers(wf).some(a => ids.has(a.id))
+          ) {
+            const last = wf.reviewRounds.at(-1);
+            const action =
+              last?.outcome === 'approved' && last.reviewStage !== 'spec'
+                ? 'freeze'
+                : 'review';
+            throw Error(
+              `Group chat cannot record annotation votes. Use spec_workflow_run(action="${action}", workflowId="${wf.id}") for formal cold review of pending annotations. Wait for the project decision card on disputes or vetoes.`,
+            );
+          }
+        }
+        if (
           (toolName === 'thread_resume' ||
             (toolName === 'thread_steer' && args.action === 'continue')) &&
           typeof args.threadId === 'string' &&
