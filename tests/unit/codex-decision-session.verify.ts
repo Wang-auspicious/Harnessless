@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
@@ -7,6 +7,92 @@ import {
   CodexDecisionSession,
   invokeCodexAppServer,
 } from '../../src/main/codex/codex-app-server-session.ts';
+
+test('a read-only Codex review recovers a busy writer on a fresh thread in the same repository', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'spec-review-writer-'));
+  const rpc = join(cwd, 'server.mjs');
+  const trace = join(cwd, 'opens.jsonl');
+  writeFileSync(join(cwd, 'contract.txt'), 'deadline=30');
+  writeFileSync(
+    rpc,
+    `
+    import {appendFileSync, existsSync} from 'node:fs';
+    import {createInterface} from 'node:readline';
+    const send = frame => console.log(JSON.stringify(frame));
+    let sandbox;
+    const inspect=(id,path)=>send({id,method:'item/tool/call',params:{threadId:'fresh',turnId:'review',callId:id,tool:'review_read_file',arguments:{path}}});
+    for await (const line of createInterface({input:process.stdin})) {
+      const {id,method,params,result} = JSON.parse(line);
+      if (method === 'initialize') send({id,result:{}});
+      if (method === 'config/read') send({id,result:{config:{mcp_servers:{external:{}}}}});
+      if (method === 'thread/start' || method === 'thread/resume') {
+        const busy = !existsSync('opens.jsonl') || existsSync('keep-busy');
+        appendFileSync('opens.jsonl', JSON.stringify({pid:process.pid, method, params}) + '\\n');
+        if (busy) send({id,error:{message:'thread abc already has an active writer'}});
+        else send({id,result:{model:params.model,thread:{id:'fresh'}}});
+      }
+      if (method === 'turn/start') {
+        send({id,result:{turn:{id:'review'}}});
+        sandbox=params.sandboxPolicy;
+        inspect('within','contract.txt');
+      }
+      if (id === 'within' && result.success && result.contentItems[0].text.includes('1: deadline=30')) inspect('outside','../contract.txt');
+      if (id === 'outside' && result.success === false) {
+        send({method:'item/completed',params:{threadId:'fresh',turnId:'review',item:{type:'agentMessage',text:JSON.stringify(sandbox)}}});
+        send({method:'turn/completed',params:{threadId:'fresh',turn:{id:'review',status:'completed'}}});
+      }
+    }`,
+  );
+  const review = () =>
+    invokeCodexAppServer(
+      process.execPath,
+      [rpc],
+      {
+        cwd,
+        cliId: 'codex',
+        userPrompt: 'Inspect the specification',
+        enableTools: true,
+        readOnly: true,
+        scopedWorktree: true,
+        persistSession: false,
+        permissionMode: 'full-access',
+        signal: AbortSignal.timeout(8000),
+      },
+      'gpt-6.1-sol',
+    );
+  try {
+    const result = await review();
+    assert.equal(result.ok, true, result.stderr);
+    assert.deepEqual(JSON.parse(result.text), {type: 'readOnly'});
+    assert.deepEqual(
+      result.toolTraces?.map(t => [t.toolName, t.ok]),
+      [
+        ['review_read_file', true],
+        ['review_read_file', false],
+      ],
+    );
+    const opened = readFileSync(trace, 'utf8')
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line));
+    assert.equal(opened.length, 2);
+    assert.notEqual(opened[0].pid, opened[1].pid);
+    for (const {method, params} of opened) {
+      assert.equal(method, 'thread/start');
+      assert.equal(params.ephemeral, true);
+      assert.equal(params.cwd, cwd);
+      assert.equal(params.model, 'gpt-6.1-sol');
+      assert.equal(params.sandbox, 'read-only');
+      assert.equal(params.approvalPolicy, 'never');
+      assert.equal(params.config['mcp_servers.external.enabled'], false);
+    }
+    writeFileSync(join(cwd, 'keep-busy'), '');
+    await assert.rejects(review(), /already has an active writer/);
+    assert.equal(readFileSync(trace, 'utf8').trim().split('\n').length, 4);
+  } finally {
+    rmSync(cwd, {recursive: true, force: true, maxRetries: 4});
+  }
+});
 
 test('decision steps reuse one process and native thread; abort and model changes invalidate the lease', async () => {
   const root = mkdtempSync(join(tmpdir(), 'decision-session-'));
@@ -87,7 +173,7 @@ test('decision steps reuse one process and native thread; abort and model change
       /Codex did not open unavailable-model; it reported server-default/,
     );
   } finally {
-    session.close();
+    await session.close();
     rmSync(root, {recursive: true, force: true});
   }
 });

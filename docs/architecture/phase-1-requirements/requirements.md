@@ -18,7 +18,7 @@ description: >-
    - 关键范围或业务假设不清晰时，用极简二选一决策卡让人 30 秒拍板，不甩长问卷。
    - 涉及前端页面或复杂交互时，先用 Mock 数据做一版可点可看的本地原型确认方向。
    - 涉及引入新依赖或重架构选型时，在草稿 worktree 跑限时 PoC 并按 6 项 Agent 友好度指标打分。
-4. **Converge (`HAMA-Loop`).** 在全局唯一的固定「需求评审组」内开一条独立话题，由 PM 主笔、Architect 补齐接口与权衡、独立原生会话中的零历史 Critic（允许同模型） 针对证据冷审；纯技术漏项最多 2 轮自动收口，不可逆取舍交人类拍板并追加写入 `DECISIONS.md`（ADR）。
+4. **Converge (`HAMA-Loop`).** 在全局唯一的固定「需求评审组」内开一条独立话题，由 PM 主笔、Architect 补齐接口与权衡、独立 Bot 身份的零历史 Critic 针对证据冷审；纯技术漏项最多 2 轮自动收口，不可逆取舍交人类拍板并追加写入 `DECISIONS.md`（ADR）。
 5. **Freeze.** 落盘完整的模块化变更包（`proposal.md`、`prd.md`、`design.md`、`specs/<capability>/spec.md`、`tasks.md`、`test.md`、`evidence.md`），过跨文档一致性检查并记录 SHA-256 指纹，移交 Phase 2。
 
 ## Output contract

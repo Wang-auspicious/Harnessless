@@ -7,9 +7,7 @@ import {
   type CodexApprovalsReviewer,
 } from '../../shared/codex-permission-policy.ts';
 
-export const RESTRICTED_CODEX_LAUNCH_ARGS: readonly string[] = [
-  'shell_tool',
-  'unified_exec',
+const RESTRICTED_CODEX_FEATURES = [
   'apps',
   'plugins',
   'hooks',
@@ -22,7 +20,21 @@ export const RESTRICTED_CODEX_LAUNCH_ARGS: readonly string[] = [
   'view_image',
   'memories',
   'skill_mcp_dependency_install',
-].flatMap(feature => ['--disable', feature]);
+];
+
+export function restrictedCodexLaunchArgs(readOnlyShell: boolean): string[] {
+  return [
+    ...['shell_tool', 'unified_exec'].flatMap(feature => [
+      readOnlyShell ? '--enable' : '--disable',
+      feature,
+    ]),
+    ...RESTRICTED_CODEX_FEATURES.flatMap(feature => ['--disable', feature]),
+  ];
+}
+
+export function codexThreadHasActiveWriter(message: string): boolean {
+  return /\balready has an active writer\b/i.test(message);
+}
 
 export interface BuildCodexThreadConfigInput {
   readonly permissionMode?: CliPermissionMode;
@@ -63,7 +75,7 @@ export function buildCodexThreadOpenConfig(
   let approvalsReviewer: CodexApprovalsReviewer | undefined =
     'approvalsReviewer' in policy ? policy.approvalsReviewer : undefined;
 
-  if (input.strictToolFree) {
+  if (input.strictToolFree || (input.scopedWorktree && input.readOnly)) {
     sandbox = 'read-only';
     approvalPolicy = 'never';
     approvalsReviewer = undefined;

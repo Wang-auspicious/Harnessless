@@ -11,6 +11,9 @@ export interface DocAnnotationVote {
   readonly role: DocAnnotationRole;
   readonly stance: DocAnnotationStance;
   readonly note: string;
+  readonly reviewMessageId?: string;
+  readonly documentDigest?: string;
+  readonly quote?: string;
   readonly votedAt: string;
 }
 
@@ -48,4 +51,16 @@ export interface DocAnnotationGateStatus {
 export interface DocAnnotationsResponse {
   readonly annotations: readonly DocReviewAnnotation[];
   readonly gate: DocAnnotationGateStatus;
+}
+
+export interface ReviewDecisionCard {
+  readonly workflowId: string;
+  readonly changeId: string;
+  readonly revision: string;
+  readonly reviewing: boolean;
+  readonly signoff: boolean;
+  readonly annotations: readonly (DocReviewAnnotation & {
+    readonly needsDecision: boolean;
+    readonly missingReviewers: readonly DocAnnotationRole[];
+  })[];
 }

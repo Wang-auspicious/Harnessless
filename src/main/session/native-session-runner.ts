@@ -1062,7 +1062,7 @@ export class NativeSessionRunner {
       '  * Read real code first: ground Why and Design in exact file paths, line numbers, and real schemas—zero invented requirements.',
       '  1. Ground: call spec_workflow_run(action="ground", changeId, rawRequest) to run 0-token repo grounding and prepare docs/changes/<change-id>/specs/ & tasks/.',
       '  2. Specialist Spec Authoring (BEFORE task decomposition): spawn specialist threads via thread_spawn — pm-analyst authors concise proposal.md (Why with code evidence, What Changes, Capabilities, Non-Goals) + tabular prd.md (4 crisp Markdown tables: metrics, EARS REQ-IDs, GIVEN/WHEN/THEN scenarios, non-functional bounds); architect-lead authors concise design.md (module boundaries, dataflow, rejected alternatives, rollback) + modular Delta Specs docs/changes/<change-id>/specs/<capability>/spec.md (only ADDED/MODIFIED/REMOVED deltas relative to docs/specs/<capability>/spec.md).',
-      '  3. Evidence-Based Spec Convergence: call spec_workflow_run(action="review", workflowId, reviewStage="spec") so PM/Architect/Critic/QA inspect actual files on disk in the fixed review council. Reviewers MUST respect locked Non-Goals and only raise evidence-backed hard defects. Use this tool directly for the formal cold review; a separate meeting does not record its verdict. If BLOCKING findings are raised, steer the specialist author to fix the files on disk, call spec_workflow_run(action="revise", workflowId, resolveFindings={...}), and re-run review within the two-round repair budget. Escalate an exhausted budget with the unresolved evidence. If VETO or product tradeoff arises, ask the user via decision_ask.',
+      '  3. Evidence-Based Spec Convergence: call spec_workflow_run(action="review", workflowId, reviewStage="spec") so PM/Architect/Critic/QA inspect actual files on disk in the fixed review council. Reviewers MUST respect locked Non-Goals and only raise evidence-backed hard defects. Run both review and re-review with this tool in fresh read-only reviewer sessions, including when a Bot Home thread reports an active writer. The independent critic can use the same model as the author. If BLOCKING findings are raised, steer the specialist author to fix the files on disk, call spec_workflow_run(action="revise", workflowId, resolveFindings={...}), and re-run review within the two-round repair budget. Escalate an exhausted budget with the unresolved evidence. Historical annotations are rechecked automatically during formal review and freeze. Never ask the user to register Bot votes. For a VETO or disagreement use the existing project chat decision card. Use decision_ask for other product tradeoffs.',
       '  4. Post-Spec Task, Checkpoint & Test Decomposition (ONLY AFTER spec converges): delegate to pm-analyst/architect-lead + qa-visual-verifier via thread_spawn to author:',
       '     (a) docs/changes/<change-id>/tasks.md with Stage directives (<!-- stage: P1 | name: ... | gate: inner-loop -->), explicit checkpoints (cp:cp-1.1.1), and immutable concise task lines: `- [ ] **Task 1.1.1** 极简动宾标题 <!-- id:1.1.1 parent:- deps:- owner:core-builder scope:src/... req:REQ-01 cp:cp-1.1.1 -->` plus a Mermaid DAG mapping Task x.x.x nodes to CP-1/CP-2/CP-3 stage checkpoints. Keep shared-entry wiring in a single serial merge task at CP-2 so parallel workers never collide on the same entry file.',
       '     (b) Per-task executable specs docs/changes/<change-id>/tasks/Task-1.1.1.md (natural concise Markdown: 对应需求, 目标文件, 具体任务内容编号清单, 禁止事项红线, 完成校验命令 — NEVER dummy Phase/Status placeholders).',
@@ -1691,7 +1691,7 @@ export class NativeSessionRunner {
           typeof args.threadId === 'string' &&
           this.store.db
             .prepare(
-              "SELECT 1 FROM chief_threads WHERE id=? AND repo_id=? AND source_session_id=? AND status='queued'",
+              "SELECT 1 FROM v4_visible_chief_threads WHERE id=? AND repo_id=? AND source_session_id=? AND status='queued'",
             )
             .get(args.threadId, session.repoId, session.id)
         )
@@ -2184,6 +2184,15 @@ export class NativeSessionRunner {
                   status: wf.status,
                   reviewGroupId: wf.reviewGroupId,
                   latestReview: reviewReceipt(wf),
+                  pendingAnnotations: specWorkflows
+                    .annotationBlockers(wf)
+                    .map(({id, needsDecision, claim}) => ({
+                      id,
+                      needsDecision,
+                      claim,
+                    })),
+                  annotationPolicy:
+                    'Formal review and freeze recheck historical annotations automatically. Never ask the user to collect votes. Only human disputes or vetoes require a decision in the chat card.',
                   revisionDigest: wf.revisionDigest,
                   openQuestions: wf.openQuestions.filter(
                     q => q.status === 'open',
@@ -2377,9 +2386,13 @@ export class NativeSessionRunner {
                 f => f.severity === 'blocking' && f.status === 'open',
               );
               const receipt = reviewReceipt(reviewed);
+              const annotations = specWorkflows.annotationBlockers(reviewed);
               result = {
                 ok:
-                  receipt?.outcome === 'approved' && openBlocking.length === 0,
+                  receipt?.outcome === 'approved' &&
+                  openBlocking.length === 0 &&
+                  !annotations.length,
+                pendingAnnotations: annotations,
                 workflowId: reviewed.id,
                 changeId: reviewed.changeId,
                 reviewStage,
@@ -2396,16 +2409,22 @@ export class NativeSessionRunner {
                   doc: f.targetDoc,
                   summary: f.summary,
                 })),
-                nextStep: openBlocking.some(f => f.summary.startsWith('[VETO]'))
-                  ? 'Bring the VETO to the user through the Chief with its evidence and alternatives.'
-                  : receipt?.outcome === 'partial' ||
-                      receipt?.missingReviewers.length
-                    ? 'Inspect missing or failed reviewer receipts. Require an independent critic in a fresh read-only session. The same model is allowed.'
-                    : openBlocking.length > 0
-                      ? `There are ${openBlocking.length} open BLOCKING finding(s). Steer the specialist author to fix the affected files on disk, record concrete resolutions with spec_workflow_run(action="revise", workflowId="${reviewed.id}", resolveFindings={...}), and re-run review.`
-                      : reviewStage === 'spec'
-                        ? `Spec review converged with 0 blocking defects. Assign tasks.md and per-task docs/changes/${reviewed.changeId}/tasks/T*.md to pm-analyst or architect-lead, and test.md separately to qa-visual-verifier, then run reviewStage="tasks_and_test" and freeze.`
-                        : `Review converged cleanly. Call spec_workflow_run(action="freeze", workflowId="${reviewed.id}") to freeze frontmatter & SHA-256 evidence and hand off tasks.`,
+                nextStep: reviewed.freezeManifest
+                  ? 'The pending freeze completed. Report the frozen specification.'
+                  : annotations.some(a => a.needsDecision)
+                    ? 'Use the project chat decision card to resolve disputes or vetoes. Do not request manual reviewer votes.'
+                    : annotations.length && !openBlocking.length
+                      ? 'Inspect revise votes and missing evidence. Fix real issues and repeat formal review, never request manual reviewer votes.'
+                      : openBlocking.some(f => f.summary.startsWith('[VETO]'))
+                        ? 'Bring the VETO to the user through the Chief with its evidence and alternatives.'
+                        : receipt?.outcome === 'partial' ||
+                            receipt?.missingReviewers.length
+                          ? 'Inspect missing or failed reviewer receipts. Repeat the formal review for this workflow and stage in fresh read-only sessions. Include the independent critic and an author Bot; they may use the same model.'
+                          : openBlocking.length > 0
+                            ? `There are ${openBlocking.length} open BLOCKING finding(s). Steer the specialist author to fix the affected files on disk, record concrete resolutions with spec_workflow_run(action="revise", workflowId="${reviewed.id}", resolveFindings={...}), and re-run review.`
+                            : reviewStage === 'spec'
+                              ? `Spec review converged with 0 blocking defects. Assign tasks.md and per-task docs/changes/${reviewed.changeId}/tasks/T*.md to pm-analyst or architect-lead, and test.md separately to qa-visual-verifier, then run reviewStage="tasks_and_test" and freeze.`
+                              : `Review converged cleanly. Call spec_workflow_run(action="freeze", workflowId="${reviewed.id}") to freeze frontmatter & SHA-256 evidence and hand off tasks.`,
               };
             } else if (action === 'revise') {
               const wfId =
@@ -2480,11 +2499,26 @@ export class NativeSessionRunner {
               if (!wfId) {
                 throw new Error('No OpenSpec workflow found to freeze.');
               }
-              const currentWf = specWorkflows.getWorkflow(wfId);
+              const currentWf = await specWorkflows.prepareFreeze(wfId);
+              signal?.throwIfAborted();
+              if (!isCurrent())
+                throw new Error('The project or turn changed during review.');
+              const annotations = specWorkflows.annotationBlockers(currentWf);
               const openBlocking = currentWf.critiqueFindings.filter(
                 f => f.severity === 'blocking' && f.status === 'open',
               );
-              if (openBlocking.length > 0) {
+              if (annotations.length) {
+                result = {
+                  ok: false,
+                  workflowId: wfId,
+                  status: currentWf.status,
+                  pendingAnnotations: annotations,
+                  latestReview: reviewReceipt(currentWf),
+                  nextStep: annotations.some(a => a.needsDecision)
+                    ? 'Wait for the dispute or veto decision in project chat. No manual Bot votes are needed.'
+                    : 'Fix actual defects or retry missing evidence via formal review. Do not ask the user to register votes.',
+                };
+              } else if (openBlocking.length > 0) {
                 result = {
                   ok: false,
                   workflowId: currentWf.id,

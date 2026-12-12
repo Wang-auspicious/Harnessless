@@ -171,7 +171,7 @@ function routineOperation(
       const {threadId} = chiefToolSchemas[tool].parse(args);
       return !!store.db
         .prepare(
-          'SELECT 1 FROM chief_threads WHERE id=? AND repo_id=? AND (source_session_id=? OR (source_session_id IS NULL AND session_id=?))',
+          'SELECT 1 FROM v4_visible_chief_threads WHERE id=? AND repo_id=? AND (source_session_id=? OR (source_session_id IS NULL AND session_id=?))',
         )
         .get(threadId, session.repoId, session.id, session.id);
     } catch {
@@ -194,7 +194,7 @@ function routineOperation(
       const {threadId} = chiefToolSchemas[tool].parse(args);
       const row = store.db
         .prepare(
-          `SELECT bot_id,scope_json FROM chief_threads WHERE id=? AND repo_id=? AND source_session_id=?
+          `SELECT bot_id,scope_json FROM v4_visible_chief_threads WHERE id=? AND repo_id=? AND source_session_id=?
       AND status IN ('ready','failed') AND operation IS NULL AND thread_kind='engineering' AND orca_task_id IS NULL
       AND worktree_path<>'' AND NOT EXISTS(SELECT 1 FROM chief_thread_events WHERE thread_id=? AND kind='runtime-override')`,
         )

@@ -9,6 +9,7 @@ import type {
   ThreadUserMeta,
   TurnWrapUpPayload,
 } from '../../shared/v4-types.ts';
+import {removeChiefThread} from '../bots/chief-thread-tools.ts';
 import type {MasterAgentEngine} from '../bots/master-agent.ts';
 import {
   getUnifiedThread,
@@ -351,6 +352,8 @@ export async function handleRuntimeMediaAndThreadRoutes(
     const threadId = decodeURIComponent(threadMetaMatch[1]!);
     const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
     const store = master.getStore();
+    if (!getUnifiedThread(store, master, threadId))
+      throw new ForgeError('NOT_FOUND', '子线程不存在。', 404);
     const patch: Partial<ThreadUserMeta> = {
       ...(typeof body.pinned === 'boolean' ? {pinned: body.pinned} : {}),
       ...(typeof body.unread === 'boolean' ? {unread: body.unread} : {}),
@@ -447,9 +450,8 @@ export async function handleRuntimeMediaAndThreadRoutes(
   const threadDeleteMatch = /^\/api\/v4\/threads\/([^/]+)$/.exec(path);
   if (method === 'DELETE' && threadDeleteMatch) {
     const threadId = decodeURIComponent(threadDeleteMatch[1]!);
-    const store = master.getStore();
-    upsertThreadUserMeta(store.db, threadId, {archived: true});
-    publishThreadSnapshot(store, master, threadId);
+    const sessionId = removeChiefThread(master.getStore(), threadId);
+    master.publish({type: 'v4.thread.removed', sessionId, threadId});
     helpers.sendJson(res, 200, {ok: true, threadId});
     return true;
   }

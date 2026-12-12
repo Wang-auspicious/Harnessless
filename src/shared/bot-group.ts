@@ -58,6 +58,7 @@ export interface BotGroup {
 
 export interface BotGroupTurn {
   readonly coldReview?: boolean;
+  readonly reviewWorkspace?: string;
   readonly composerRun?: ConversationRunOptions;
   readonly modelApprovalBaseline?: string;
   readonly operationId: string;

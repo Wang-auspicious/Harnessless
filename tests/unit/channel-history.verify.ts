@@ -259,3 +259,66 @@ test('channel fork and rewind persist the chosen prefix and use it on the next m
     rmSync(dir, {recursive: true, force: true});
   }
 });
+
+test('removing a history thread survives restart without touching its parent, sibling or CLI evidence', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'thread-removal-'));
+  const config = {dataDir: join(dir, 'data'), seedDemoOnEmpty: false};
+  const project = join(dir, 'project');
+  mkdirSync(project);
+  let runtime = new ForgeRuntime(config);
+  const call = (path: string, method = 'GET') =>
+    fetch(runtime.httpServer.apiBaseUrl + '/api/v4/' + path, {
+      method,
+      headers: {Authorization: 'Bearer ' + runtime.httpServer.sessionToken},
+    });
+  try {
+    await runtime.start();
+    const {
+      session: {id: sessionId, title},
+    } = (await (
+      await fetch(runtime.httpServer.apiBaseUrl + '/api/v4/onboard-folder', {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + runtime.httpServer.sessionToken,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({folderPath: project, language: 'en'}),
+      })
+    ).json()) as V4SessionDetail;
+    const insert = runtime.store.db.prepare(`INSERT INTO chief_threads
+      (id,session_id,repo_id,bot_id,title,goal,mode,status,scope_json,updated_at,transcript_path)
+      VALUES(?,?,'','independent-critic','Repeated review','Review','single_worker',?,'[]',datetime('now'),?)`);
+    const transcript = join(dir, 'thread.jsonl');
+    writeFileSync(transcript, '{}\n');
+    insert.run('old', sessionId, 'failed', transcript);
+    insert.run('other', sessionId, 'done', null);
+    const url = 'threads?sessionId=' + sessionId;
+    const ids = async (path: string) =>
+      (
+        (await (await call(path)).json()) as {threads: {threadId: string}[]}
+      ).threads
+        .map(t => t.threadId)
+        .sort();
+    assert.deepEqual(await ids(url), ['old', 'other']);
+    runtime.store.db
+      .prepare("UPDATE chief_threads SET status='running' WHERE id='old'")
+      .run();
+    assert.equal((await call('threads/old', 'DELETE')).status, 409);
+    runtime.store.db
+      .prepare("UPDATE chief_threads SET status='failed' WHERE id='old'")
+      .run();
+    assert.equal((await call('threads/old', 'DELETE')).status, 200);
+    assert.deepEqual(await ids('threads'), ['other']);
+    await runtime.stop();
+    runtime = new ForgeRuntime(config);
+    await runtime.start();
+    assert.deepEqual(await ids(url), ['other']);
+    assert.equal((await call('threads/old/events')).status, 404);
+    assert.equal((await call('threads/old/transcript')).status, 404);
+    assert.equal(runtime.store.v4.getSessionOrThrow(sessionId).title, title);
+    assert.equal(readFileSync(transcript, 'utf8'), '{}\n');
+  } finally {
+    await runtime.stop();
+    rmSync(dir, {recursive: true, force: true, maxRetries: 5});
+  }
+});

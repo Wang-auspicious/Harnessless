@@ -306,6 +306,14 @@ export function applySessionStoreEvent(
     };
   }
 
+  if (ev.type === 'v4.thread.removed' && ev.threadId) {
+    const focused = state.focusedThreadId === ev.threadId;
+    return {
+      ...state,
+      liveThreads: state.liveThreads.filter(t => t.threadId !== ev.threadId),
+      ...(focused ? {focusedThreadId: null, focusedThreadEvents: []} : {}),
+    };
+  }
   if (ev.type === 'v4.thread.updated' && ev.thread) {
     const updated = ev.thread;
     const next = state.liveThreads.slice();
@@ -461,6 +469,7 @@ export class SessionStore {
     focusedThreadEvents: [],
     liveBotActivity: {},
   };
+  private readonly removedThreadIds = new Set<string>();
   private readonly aliasesBySession = new Map<
     string,
     readonly SessionChannelAlias[]
@@ -520,6 +529,11 @@ export class SessionStore {
   }
 
   dispatchEvent(ev: V4SseEnvelope): void {
+    if (ev.type === 'v4.thread.removed' && ev.threadId) {
+      if (this.removedThreadIds.has(ev.threadId)) return;
+      this.removedThreadIds.add(ev.threadId);
+    }
+    if (ev.thread && this.removedThreadIds.has(ev.thread.threadId)) return;
     const next = applySessionStoreEvent(this.state, ev, this.aliasesBySession);
     this.setState(next);
     for (const listener of this.eventListeners) {
@@ -654,14 +668,22 @@ export class SessionStore {
     });
   }
 
+  visibleThreads(threads: readonly UnifiedThreadProjection[]) {
+    // A list or detail request issued before deletion can finish after the SSE event.
+    return this.removedThreadIds.size
+      ? threads.filter(t => !this.removedThreadIds.has(t.threadId))
+      : threads;
+  }
+
   setLiveThreads(threads: readonly UnifiedThreadProjection[]): void {
     this.setState({
       ...this.state,
-      liveThreads: threads,
+      liveThreads: this.visibleThreads(threads),
     });
   }
 
   upsertLiveThread(thread: UnifiedThreadProjection): void {
+    if (this.removedThreadIds.has(thread.threadId)) return;
     this.setState({
       ...this.state,
       liveThreads: [
@@ -672,7 +694,11 @@ export class SessionStore {
   }
 
   focusThread(threadId: string | null): void {
-    if (this.state.focusedThreadId === threadId) return;
+    if (
+      this.state.focusedThreadId === threadId ||
+      (threadId && this.removedThreadIds.has(threadId))
+    )
+      return;
     this.setState({
       ...this.state,
       focusedThreadId: threadId,
@@ -816,6 +842,7 @@ export class SessionStore {
   }
 
   resetForTest(): void {
+    this.removedThreadIds.clear();
     this.aliasesBySession.clear();
     this.setState({
       channels: {},
