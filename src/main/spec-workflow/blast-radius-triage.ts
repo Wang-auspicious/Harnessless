@@ -115,7 +115,7 @@ export function classifyBlastRadius(
     };
   }
 
-  rationale.push('单模块向后兼容增量特性，产出精简变更包并经 1 轮异构冷审');
+  rationale.push('单模块向后兼容增量特性，产出精简变更包并经 1 轮独立冷审');
   return {
     tier: 'T1',
     actors: ['chief-supervisor', 'pm-analyst', 'independent-critic'],

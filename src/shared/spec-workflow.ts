@@ -74,6 +74,7 @@ export interface CodebaseGroundingReport {
 }
 
 export interface SpecCritiqueFinding {
+  readonly annotationId?: string;
   readonly id: string;
   readonly round: number;
   readonly severity: 'blocking' | 'advisory';
@@ -97,6 +98,7 @@ export interface SpecReviewParticipant {
 }
 
 export interface SpecReviewRound {
+  readonly annotationMessageId?: string;
   readonly round: number;
   readonly reviewStage?: 'spec' | 'tasks_and_test' | 'full';
   readonly documentDigest?: string;
@@ -160,6 +162,7 @@ export interface RequirementSpecWorkflow {
   readonly runtimeEnvSetup: string;
   readonly nonGoals: readonly string[];
   readonly openQuestions: readonly ReqOpenQuestion[];
+  readonly pendingAnnotationFreeze?: string;
   readonly humanConfirmed: boolean;
   readonly reviewGroupId: string | null;
   readonly revisionDigest?: string;

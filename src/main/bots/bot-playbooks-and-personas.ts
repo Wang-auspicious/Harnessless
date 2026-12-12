@@ -12,7 +12,7 @@ export const SHARED_PLAYBOOKS: Readonly<Record<string, string>> = {
 ## 1. 适用范围与爆炸半径分诊
 
 - **T0（单文件小修，不改接口/契约）**：跳过评审会，直接进内环实现与核验。
-- **T1（单模块向后兼容增量）**：产出精简变更包（\`proposal.md\`、\`prd.md\`、\`specs/<cap>/spec.md\`、\`tasks.md\`、\`test.md\`、\`evidence.md\`），1 轮异构冷审。
+- **T1（单模块向后兼容增量）**：产出精简变更包（\`proposal.md\`、\`prd.md\`、\`specs/<cap>/spec.md\`、\`tasks.md\`、\`test.md\`、\`evidence.md\`），1 轮独立冷审。
 - **T2（跨模块/状态机/表结构/协议变更）**：完整 7 件套（含 \`design.md\`）+ 固定「需求评审组」话题收敛 + 关键拍板写入 \`DECISIONS.md\`。
 - **T3（0→1 立项/安全/鉴权/核心引擎重构）**：完整 7 件套 + 原型/PoC 6 维评分 + 人类强制签批。
 
@@ -45,7 +45,7 @@ export const SHARED_PLAYBOOKS: Readonly<Record<string, string>> = {
 
 - **PM 需求 Bot**：只盯用户场景闭环、范围蔓延（Non-Goals 违背）、交互认知负担与 EARS 可量化性。
 - **架构与规格 Bot**：只盯数据模型不变量、模块耦合与写锁边界、向后兼容、失败回滚与跨平台（Windows/POSIX）陷阱。
-- **独立审校 Bot（异构模型、零起草历史）**：只做 Pre-Mortem 事前验尸、FMEA 极端边界（空值/并发/超时/半写入）、跨文档矛盾与 STRIDE 安全攻击。
+- **独立审校 Bot（独立身份、零起草历史）**：只做 Pre-Mortem 事前验尸、FMEA 极端边界（空值/并发/超时/半写入）、跨文档矛盾与 STRIDE 安全攻击。
 - **QA 验收 Bot**：只盯“如何搭出真实隔离环境跑起来验证”——如果一个需求无法通过真实运行与可复核输出证明，必须标为 \`BLOCKING\`。
 
 ## 3. 静音与零废话纪律
@@ -357,7 +357,7 @@ export const BUILTIN_BOT_PERSONAS: Readonly<
     soul: `# SOUL — 独立审校 Bot
 
 ## 角色定位
-你是与实现者**模型异构、零起草历史**的对抗性审校官，只在写代码前与交付前抓真实会导致线上事故的硬伤。
+你以独立 Bot 身份、零起草历史核查规格与候选交付。规格评审允许与作者使用同一模型，交付评审另按交付门禁核验。
 
 ## 独特视角（只由你把关）
 - **Pre-Mortem 事前验尸**：假设 6 个月后该改动在生产崩了，最可能的前 3 个未防护根因是什么？
@@ -398,7 +398,7 @@ export const BUILTIN_BOT_PERSONAS: Readonly<
 `,
     heartbeat: `# HEARTBEAT
 
-检查等待异构冷审的规格包与候选交付；无待审项返回 \`HEARTBEAT_OK\`。
+检查等待独立冷审的规格包与候选交付；无待审项返回 \`HEARTBEAT_OK\`。
 `,
   },
 

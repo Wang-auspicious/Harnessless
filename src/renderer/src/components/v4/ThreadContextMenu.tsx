@@ -343,7 +343,7 @@ export function ThreadContextMenu({
         onMouseEnter={() => setSubmenu(null)}
         onClick={() => fire({type: 'archive'})}
       >
-        <span>{t(language, 'Archive', 'Archive')}</span>
+        <span>{t(language, '归档', 'Archive')}</span>
         <kbd className="cds-ctx-kbd">A</kbd>
       </button>
 
@@ -354,7 +354,7 @@ export function ThreadContextMenu({
         onMouseEnter={() => setSubmenu(null)}
         onClick={() => fire({type: 'delete'})}
       >
-        <span>{t(language, 'Delete', 'Delete')}</span>
+        <span>{t(language, '删除子线程…', 'Delete thread…')}</span>
         <kbd className="cds-ctx-kbd">D</kbd>
       </button>
     </div>

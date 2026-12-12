@@ -740,6 +740,11 @@ export type V4SseEvent =
     } & SessionJournalSupersededEvent)
   | SessionPlanUpdatedEvent
   | {
+      readonly type: 'v4.thread.removed';
+      readonly sessionId: string;
+      readonly threadId: string;
+    }
+  | {
       readonly type: 'v4.thread.updated';
       readonly sessionId: string;
       readonly thread: UnifiedThreadProjection;

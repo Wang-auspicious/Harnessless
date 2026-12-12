@@ -19,7 +19,7 @@ import {ForgeStore} from '../../src/main/persistence/database.ts';
 import {runParallelCodebaseGrounding} from '../../src/main/spec-workflow/codebase-grounding.ts';
 import {
   listDocAnnotations,
-  resolveDocAnnotation,
+  createDocAnnotation,
   voteOnDocAnnotation,
 } from '../../src/main/spec-workflow/doc-review-annotations.ts';
 import {parseDocFrontmatter} from '../../src/main/spec-workflow/doc-consistency-gate.ts';
@@ -133,49 +133,98 @@ test('Requirement-to-Spec closed loop enforces BotGroup blocking review, freeze 
   const db = new DatabaseSync(join(dataDir, 'specwf.sqlite'));
   try {
     const botWorkspaces = new BotWorkspaceStore(dataDir);
-    botWorkspaces.update('pm-analyst', {model: 'opencode-go/glm-5.3-flash'});
-    let changeDuringReview = false;
-    const reviewFile = join(targetWs, 'docs/changes/chg-scan-timeout/spec.md');
-    let invokeRound = 1;
-    const seenSessionIds = new Set<string>();
+    for (const bot of botWorkspaces.list()) {
+      botWorkspaces.update(bot.id, {primaryCli: 'codex', model: 'gpt-6.1-sol'});
+    }
+    writeFileSync(
+      join(targetWs, 'src/scanner.ts'),
+      'export const deadlineMs = 30000;',
+    );
+    const specPath = join(targetWs, 'docs/changes/chg-scan-timeout/spec.md');
 
-    const botGroups = new BotGroupRuntime({
+    let changeDuringReview = false;
+    let incomplete = true;
+    const botGroups: BotGroupRuntime = new BotGroupRuntime({
       db,
       botWorkspaces,
       gateway: {
-        invokeAgentModel: async () => {
-          throw new Error('stub gateway should not be called');
-        },
-      },
-      invokeMember: async input => {
-        if (changeDuringReview) {
-          changeDuringReview = false;
-          writeFileSync(
-            reviewFile,
-            readFileSync(reviewFile, 'utf8') + '\nChanged during review\n',
+        invokeAgentModel: async input => {
+          if (input.agentId === 'chief-supervisor') {
+            const reviewed = await service.runBotGroupReview(started.id);
+            return {
+              mode: 'live-cli',
+              providerName: 'codex',
+              modelLabel: 'codex · gpt-6.1-sol',
+              text: reviewed.reviewRounds.at(-1)!.outcome,
+            };
+          }
+          if (changeDuringReview) {
+            changeDuringReview = false;
+            writeFileSync(
+              specPath,
+              readFileSync(specPath, 'utf8') + '\nChanged during review\n',
+            );
+          }
+          assert.equal(input.cwd, targetWs);
+          assert.equal(input.readOnly, true);
+          assert.equal(input.enableTools, true);
+          assert.equal(input.scopedWorktree, true);
+          assert.equal(input.persistSession, false);
+          assert.equal(input.resumeSessionId, undefined);
+          assert.equal(input.modelOverride, 'gpt-6.1-sol');
+          const modelLabel = 'codex · gpt-6.1-sol';
+          const receipt = {
+            mode: 'live-cli' as const,
+            providerName: 'codex',
+            modelLabel,
+          };
+          const spec = readFileSync(
+            join(input.cwd, 'docs/changes/chg-scan-timeout/spec.md'),
+            'utf8',
           );
-        }
-        seenSessionIds.add(input.sessionId);
-        const modelLabel = input.bot.model || input.bot.primaryCli || 'test';
-        if (invokeRound === 1) {
-          if (input.bot.id === 'independent-critic') {
-            return {
-              text: '- [BLOCKING] [spec.md] Missing timeout boundary for `src/scanner.ts`; specify 30s cancellation limit.',
-              modelLabel,
-            };
+          if (spec.includes('Deadline: 0 ms')) {
+            assert.match(
+              readFileSync(join(input.cwd, 'src/scanner.ts'), 'utf8'),
+              /deadlineMs = 30000/,
+            );
+            if (input.agentId === 'independent-critic') {
+              return {
+                text: '- [BLOCKING] [spec.md] src/scanner.ts:1 defines a 30000 ms deadline; spec.md requires 0 ms.',
+                ...receipt,
+              };
+            }
+            if (input.agentId === 'architect-lead') {
+              return {
+                text: '- [ADVISORY] [tasks.md] Keep file-index write transactional.',
+                ...receipt,
+              };
+            }
+            return {text: 'APPROVE', ...receipt};
           }
-          if (input.bot.id === 'architect-lead') {
-            return {
-              text: '- [ADVISORY] [tasks.md] Keep file-index write transactional.',
-              modelLabel,
-            };
-          }
-          return {text: 'APPROVE', modelLabel};
-        }
-        return {
-          text: input.bot.id === 'qa-visual-verifier' ? 'NO_REPLY' : 'APPROVE',
-          modelLabel,
-        };
+          const items = listDocAnnotations(targetWs).annotations.filter(
+            a =>
+              a.status === 'open' &&
+              a.severity === 'blocking' &&
+              a.filePath.endsWith('chg-scan-timeout/spec.md'),
+          );
+          const lines = items.map(a => {
+            assert.ok(input.userPrompt.includes(a.id));
+            const critic = input.agentId === 'independent-critic';
+            return (
+              'REVIEW_VOTE ' +
+              JSON.stringify({
+                id: a.id,
+                stance: critic && a.id === 'ANN-6' ? 'disagree' : 'agree',
+                note: 'spec.md now matches scanner.ts:1',
+                quote:
+                  incomplete && critic && a.id === 'ANN-5'
+                    ? 'invalid evidence'
+                    : 'Deadline: 30000 ms',
+              })
+            );
+          });
+          return {text: [...lines, 'APPROVE'].join('\n'), ...receipt};
+        },
       },
     });
 
@@ -239,26 +288,36 @@ test('Requirement-to-Spec closed loop enforces BotGroup blocking review, freeze 
     // Cannot freeze before human decision & BotGroup review
     assert.throws(() => service.freezeWorkflow(started.id), /unresolved human/);
 
-    const originalDraft = readFileSync(reviewFile, 'utf8');
+    const originalDraft = readFileSync(specPath, 'utf8');
     changeDuringReview = true;
     await assert.rejects(
       service.runBotGroupReview(started.id),
       /updated during review/,
     );
     assert.equal(service.getWorkflow(started.id).status, 'awaiting_human');
-    writeFileSync(reviewFile, originalDraft);
+    writeFileSync(specPath, originalDraft);
 
     // 2. Round 1 zero-history BotGroup review raises a blocking finding
-    const afterRound1 = await service.runBotGroupReview(started.id);
+    writeFileSync(
+      specPath,
+      readFileSync(specPath, 'utf8') + '\nDeadline: 0 ms\n',
+    );
+    const request = await botGroups.sendMessage({
+      groupId: botGroups.openHome('chief-supervisor', targetWs).id,
+      text: 'Run the formal review.',
+    });
+    const [receipt] = await botGroups.waitForMessageTurns(
+      request.message.id,
+      10000,
+    );
+    assert.equal(receipt?.reply, 'changes_requested');
+    const afterRound1 = service.getWorkflow(started.id);
     assert.ok(afterRound1.reviewGroupId);
     assert.equal(afterRound1.reviewRounds.length, 1);
     assert.equal(afterRound1.reviewRounds[0]!.outcome, 'changes_requested');
     assert.equal(afterRound1.reviewRounds[0]!.blockingCount, 1);
     assert.equal(afterRound1.reviewRounds[0]!.advisoryCount, 1);
-    assert.ok(
-      [...seenSessionIds].every(sid => sid.startsWith('bot-group-member-')),
-      'All reviewer turns must run in isolated bot-group-member-* sessions',
-    );
+    assert.equal(afterRound1.reviewRounds[0]!.crossVendor, false);
 
     const blocking = afterRound1.critiqueFindings.find(
       f => f.severity === 'blocking',
@@ -274,39 +333,82 @@ test('Requirement-to-Spec closed loop enforces BotGroup blocking review, freeze 
     const annotation = listDocAnnotations(targetWs).annotations.find(
       item => item.severity === 'blocking',
     )!;
-    for (const role of annotation.requiredRoles) {
-      voteOnDocAnnotation(targetWs, annotation.id, {
-        actorId: role,
-        actorName: role,
-        role,
-        stance: 'agree',
-        note: 'Timeout boundary recorded.',
+    const correctedSpec =
+      readFileSync(specPath, 'utf8').replace('Deadline: 0 ms', '').trimEnd() +
+      '\nDeadline: 30000 ms\n';
+    writeFileSync(specPath, correctedSpec);
+    for (let index = 1; index <= 6; index++) {
+      const item = createDocAnnotation(targetWs, {
+        id: 'ANN-' + index,
+        filePath: annotation.filePath,
+        severity: 'blocking',
+        raisedById: 'pm-analyst',
+        raisedByName: 'PM',
+        claim: 'Check scanner deadline ' + index,
       });
+      if (index <= 2)
+        voteOnDocAnnotation(targetWs, item.id, {
+          role: 'human',
+          actorId: 'human',
+          actorName: 'Human',
+          stance: 'agree',
+          note: 'keep this vote',
+        });
     }
-    resolveDocAnnotation(targetWs, annotation.id, {
-      status: 'resolved',
-      resolvedBy: 'chief-supervisor',
-      actorRole: 'chief',
-      resolutionNote: 'Review votes recorded.',
+    createDocAnnotation(targetWs, {
+      filePath: 'docs/changes/chg-scan-timeout-other/spec.md',
+      severity: 'blocking',
+      raisedById: 'pm-analyst',
+      raisedByName: 'PM',
+      claim: 'Separate package',
     });
-    assert.throws(
-      () => service.freezeWorkflow(started.id),
-      /unresolved blocking critique/,
+    const checked = await service.prepareFreeze(started.id);
+    assert.equal(
+      checked.critiqueFindings.find(f => f.id === blocking.id)?.status,
+      'resolved',
     );
-
-    // 3. Resolve blocking critique & run Round 2 review -> ready_to_freeze
-    service.submitDecision(started.id, {
-      resolveFindings: {
-        [blocking.id]:
-          'Documented 30s cancellation limit in spec.md and test.md.',
-      },
-      confirmSpec: true,
+    const results = listDocAnnotations(targetWs).annotations;
+    assert.equal(results.filter(a => a.status === 'resolved').length, 5);
+    assert.equal(
+      results.filter(a => a.votes.some(v => v.note === 'keep this vote'))
+        .length,
+      2,
+    );
+    assert.deepEqual(
+      results
+        .find(a => a.id === annotation.id)
+        ?.votes.map(v => v.role)
+        .sort(),
+      ['architect', 'critic', 'pm', 'qa'],
+    );
+    assert.throws(() => service.freezeWorkflow(started.id), /阻塞级文档批注/);
+    const first = service.reviewCards(targetWs)[0]!;
+    assert.deepEqual(
+      first.annotations.filter(a => a.needsDecision).map(a => a.id),
+      ['ANN-6'],
+    );
+    incomplete = false;
+    await service.decideReview(targetWs, {...first, action: 'review'});
+    await assert.rejects(
+      service.decideReview(targetWs, {
+        ...first,
+        annotationId: 'ANN-6',
+        action: 'resolved',
+        note: 'Stale',
+      }),
+      /状态已变更/,
+    );
+    const card = service.reviewCards(targetWs)[0]!;
+    assert.equal(card.annotations.length, 1);
+    assert.equal(readFileSync(specPath, 'utf8'), correctedSpec);
+    const decision = await service.decideReview(targetWs, {
+      ...card,
+      annotationId: 'ANN-6',
+      action: 'resolved',
+      note: 'Verified the timeout against scanner.ts.',
     });
-    invokeRound = 2;
-    const afterRound2 = await service.runBotGroupReview(started.id);
-    assert.equal(afterRound2.status, 'ready_to_freeze');
-    assert.equal(afterRound2.reviewRounds.length, 2);
-    assert.equal(afterRound2.reviewRounds[1]!.outcome, 'approved');
+    assert.equal(decision.status, 'frozen');
+    assert.equal(listDocAnnotations(targetWs).gate.openBlockingCount, 1);
 
     // 4. Freeze -> all 7 docs (including design.md) become status=frozen with SHA-256 manifest
     const frozen = service.freezeWorkflow(started.id);
@@ -826,7 +928,12 @@ test('Partial review round with any failed reviewer cannot mark approved, claim 
     const sameVendor = await service.runBotGroupReview(wf.id, {
       botIds: ['independent-critic', 'architect-lead'],
     });
-    assert.equal(sameVendor.reviewRounds.at(-1)?.outcome, 'partial');
+    assert.equal(sameVendor.reviewRounds.at(-1)?.outcome, 'approved');
+    assert.equal(sameVendor.reviewRounds.at(-1)?.crossVendor, false);
+    const authorAlone = await service.runBotGroupReview(wf.id, {
+      botIds: ['architect-lead'],
+    });
+    assert.equal(authorAlone.reviewRounds.at(-1)?.outcome, 'partial');
     assert.throws(
       () => service.freezeWorkflow(wf.id),
       /no complete BotGroup review/,

@@ -1,4 +1,5 @@
 import {readChiefWorkerReport} from './chief-worker-reports.ts';
+import {codexThreadHasActiveWriter} from '../codex/codex-thread-config.ts';
 import {terminalApprovalFor} from '../providers/claude-terminal.ts';
 import {
   checkpointMemorySource,
@@ -506,6 +507,11 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
             cwd: projectPath ?? home.projectPath ?? '',
             reply: turn?.reply ?? '',
             error: turn?.error,
+            ...(turn?.error && codexThreadHasActiveWriter(turn.error)
+              ? {
+                  note: 'For a specification re-review, run the formal council review on the current workflow and stage. It opens fresh read-only sessions in the target repository.',
+                }
+              : {}),
             toolCallsCount: turn?.toolCallsCount ?? 0,
             durationMs: turn?.durationMs ?? 0,
           };

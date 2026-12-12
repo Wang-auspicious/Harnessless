@@ -425,7 +425,7 @@ export function getUnifiedThread(
 ): UnifiedThreadProjection | null {
   if (ensureChiefTablesReadable(store)) {
     const row = store.db
-      .prepare('SELECT * FROM chief_threads WHERE id=?')
+      .prepare('SELECT * FROM v4_visible_chief_threads WHERE id=?')
       .get(threadId) as Record<string, unknown> | undefined;
     if (row) return projectChiefRow(store, master, row);
   }
@@ -445,20 +445,21 @@ export function listUnifiedThreads(
       sessionId
         ? store.db
             .prepare(
-              'SELECT * FROM chief_threads WHERE session_id=? OR source_session_id=? ORDER BY updated_at DESC, id',
+              'SELECT * FROM v4_visible_chief_threads WHERE session_id=? OR source_session_id=? ORDER BY updated_at DESC, id',
             )
             .all(sessionId, sessionId)
         : store.db
             .prepare(
-              `SELECT * FROM chief_threads t WHERE NOT EXISTS (
+              `SELECT * FROM v4_visible_chief_threads t WHERE NOT EXISTS (
                 SELECT 1 FROM v4_removed_conversations WHERE session_id IN (t.session_id,t.source_session_id)
               ) ORDER BY updated_at DESC, id`,
             )
             .all()
     ) as Record<string, unknown>[];
 
+    const meta = readThreadUserMetaMap(store.db);
     for (const row of rows) {
-      results.push(projectChiefRow(store, master, row, nowMs));
+      results.push(projectChiefRow(store, master, row, nowMs, meta));
     }
   }
 

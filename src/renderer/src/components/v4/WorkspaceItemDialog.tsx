@@ -3,7 +3,7 @@ import {t, type StudioLang} from './studioLocale.ts';
 import './message-actions.css';
 
 export interface WorkspaceItem {
-  kind: 'project' | 'conversation';
+  kind: 'project' | 'conversation' | 'thread';
   id: string;
   name: string;
 }
@@ -24,14 +24,17 @@ export function WorkspaceItemDialog({
   const dialog = useRef<HTMLDialogElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   const [name, setName] = useState(item.name);
-  const [removing, setRemoving] = useState(false);
+  const thread = item.kind === 'thread';
+  const [removing, setRemoving] = useState(thread);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const disabled = busy || saving;
   const project = item.kind === 'project';
-  const remove = project
-    ? t(language, '删除项目', 'Delete project')
-    : t(language, '删除对话', 'Delete conversation');
+  const remove = thread
+    ? t(language, '删除子线程', 'Delete thread')
+    : project
+      ? t(language, '删除项目', 'Delete project')
+      : t(language, '删除对话', 'Delete conversation');
   useEffect(() => {
     dialog.current?.showModal();
   }, []);
@@ -76,17 +79,27 @@ export function WorkspaceItemDialog({
         </h2>
         {removing ? (
           <p>
-            {project
+            {thread
               ? t(
                   language,
-                  `删除工作区中的「${item.name}」及其对话？本地文件会保留。`,
-                  `Delete “${item.name}” and its conversations from the workspace? Local files will be kept.`,
+                  '从当前列表和历史记录中删除子线程「' +
+                    item.name +
+                    '」？主聊天、其他线程、项目文件和原生 CLI 记录都会保留。',
+                  'Remove “' +
+                    item.name +
+                    '” from the thread list and history? The main chat, other threads, project files and native CLI records will be kept.',
                 )
-              : t(
-                  language,
-                  `删除工作区中的对话「${item.name}」？`,
-                  `Delete the conversation “${item.name}” from the workspace?`,
-                )}
+              : project
+                ? t(
+                    language,
+                    `删除工作区中的「${item.name}」及其对话？本地文件会保留。`,
+                    `Delete “${item.name}” and its conversations from the workspace? Local files will be kept.`,
+                  )
+                : t(
+                    language,
+                    `删除工作区中的对话「${item.name}」？`,
+                    `Delete the conversation “${item.name}” from the workspace?`,
+                  )}
           </p>
         ) : (
           <input

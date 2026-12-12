@@ -9,6 +9,13 @@ export function initChiefThreadSchema(db: DatabaseSync) {
       branch TEXT NOT NULL DEFAULT '',worktree_path TEXT NOT NULL DEFAULT '',terminal_id TEXT,
       scope_json TEXT NOT NULL,base_commit TEXT,operation TEXT,error TEXT,updated_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS v4_removed_threads (
+      thread_id TEXT PRIMARY KEY REFERENCES chief_threads(id) ON DELETE CASCADE
+    );
+    CREATE VIEW IF NOT EXISTS v4_visible_chief_threads AS
+      SELECT t.* FROM chief_threads t WHERE NOT EXISTS (
+        SELECT 1 FROM v4_removed_threads r WHERE r.thread_id=t.id
+      );
     CREATE TABLE IF NOT EXISTS chief_thread_events (
       id INTEGER PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES chief_threads(id),
       kind TEXT NOT NULL, data_json TEXT NOT NULL, created_at TEXT NOT NULL

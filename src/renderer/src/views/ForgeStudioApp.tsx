@@ -765,7 +765,11 @@ export function ForgeStudioApp(): ReactElement {
       setHostedApps(boot.hostedApps);
       setPendingApprovalsCount(boot.pendingApprovalsCount);
       setInheritExternalMcp(Boolean(boot.inheritExternalMcp));
-      if (ov) setSuperagentOverview(ov);
+      if (ov)
+        setSuperagentOverview({
+          ...ov,
+          threads: sessionStore.visibleThreads(ov.threads ?? []),
+        });
       if (threadList) sessionStore.setLiveThreads(threadList.threads);
       if (!selectionVersion.current && window.location.hash !== '#smoke-home') {
         const requested = /^#chat\/([a-z0-9_-]+)$/i.exec(
@@ -822,7 +826,11 @@ export function ForgeStudioApp(): ReactElement {
           v4Api.getSuperAgentOverview().catch(() => null),
           fetchInbox().catch(() => null),
         ]);
-        if (ov) setSuperagentOverview(ov);
+        if (ov)
+          setSuperagentOverview({
+            ...ov,
+            threads: sessionStore.visibleThreads(ov.threads ?? []),
+          });
         if (inboxRes) {
           const matchingIds = inboxRes.items
             .filter(
@@ -1232,6 +1240,28 @@ export function ForgeStudioApp(): ReactElement {
     readonly BackgroundTaskRecord[]
   >([]);
 
+  useEffect(
+    () =>
+      sessionStore.subscribeRawEvents(ev => {
+        if (ev.type !== 'v4.thread.removed' || !ev.threadId) return;
+        setSuperagentOverview(prev =>
+          prev?.threads
+            ? {...prev, threads: sessionStore.visibleThreads(prev.threads)}
+            : prev,
+        );
+        if (ev.threadId === focusedLiveThreadId) {
+          setSidebarThread(false);
+          setActiveThreadRootId(null);
+          if (activeTab === 'thread') setInspectorOpen(false);
+        }
+        if (ev.threadId === splitThreadId) {
+          setSplitThreadId(null);
+          setFocusedSplitPane('primary');
+        }
+      }),
+    [activeTab, focusedLiveThreadId, splitThreadId],
+  );
+
   const splitLiveThread = useMemo(
     () =>
       splitThreadId
@@ -1405,14 +1435,11 @@ export function ForgeStudioApp(): ReactElement {
         return;
       }
       if (action.type === 'delete') {
-        await v4Fetch(
-          `/api/v4/threads/${encodeURIComponent(thread.threadId)}`,
-          {
-            method: 'DELETE',
-          },
-        );
-        if (splitThreadId === thread.threadId) setSplitThreadId(null);
-        await refreshAllThreads();
+        setManagedItem({
+          kind: 'thread',
+          id: thread.threadId,
+          name: thread.title,
+        });
         return;
       }
       let patch: Record<string, unknown> | null = null;
@@ -1447,7 +1474,7 @@ export function ForgeStudioApp(): ReactElement {
         await refreshAllThreads();
       }
     },
-    [detail?.session.workspacePath, preferences.language, splitThreadId],
+    [detail?.session.workspacePath, preferences.language],
   );
 
   const focusedLiveThread = useMemo(
@@ -1558,6 +1585,14 @@ export function ForgeStudioApp(): ReactElement {
   const handleManageWorkspaceItem = async (name?: string): Promise<void> => {
     if (!managedItem) return;
     const {kind, id} = managedItem;
+    if (kind === 'thread') {
+      await v4Fetch('/api/v4/threads/' + encodeURIComponent(id), {
+        method: 'DELETE',
+      });
+      sessionStore.dispatchEvent({type: 'v4.thread.removed', threadId: id});
+      setManagedItem(null);
+      return;
+    }
     let removedIds: readonly string[] = [];
     if (kind === 'project') {
       ({removedSessionIds: removedIds} = await v4Api.manageProject(id, name));

@@ -312,7 +312,7 @@ function workspaceChanges(scope: Scope): Promise<Map<string, Change>> {
   return value;
 }
 
-async function directoryEntries(
+export async function directoryEntries(
   scope: Scope,
   raw: string,
 ): Promise<WorkspaceTreeEntry[]> {
@@ -703,6 +703,7 @@ async function fileMediaType(scope: Scope, file: LocatedFile, size: number) {
 export async function browserFilePreview(
   scope: Scope,
   raw: string,
+  maxTextBytes = textLimit,
 ): Promise<WorkspacePreview> {
   const file = await located(scope, raw),
     size = await sizeOf(scope, file);
@@ -711,7 +712,7 @@ export async function browserFilePreview(
     return size > mediaLimit
       ? {kind: 'large', path: file.path}
       : {kind: 'media', path: file.path, mime, size};
-  if (size > textLimit) return {kind: 'large', path: file.path};
+  if (size > maxTextBytes) return {kind: 'large', path: file.path};
   const bytes = await readRange(scope, file, size);
   const content = decodeWorkspaceText(bytes);
   return content === undefined
