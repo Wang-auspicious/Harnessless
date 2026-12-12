@@ -1,3 +1,5 @@
+import {listWorkspaceChanges} from '../git/live-workspace-diff.ts';
+import {workspaceGit} from '../git/workspace-git.ts';
 import {validTestCounts} from '../../shared/acceptance-digest.ts';
 import type {ArtifactPin} from '../../shared/v4-types.ts';
 import {ForgeError} from '../../shared/errors.ts';
@@ -59,10 +61,9 @@ function classifyCategory(filePath: string): string {
   const lower = filePath.toLowerCase();
   if (lower.startsWith('docs/') || lower.endsWith('.md')) return '规格与文档';
   if (
-    lower.includes('test') ||
-    lower.includes('verify') ||
-    lower.includes('acceptance') ||
-    lower.includes('spec.')
+    /(^|[./_-])(?:__tests__|tests?|verify|acceptance|specs?)(?=$|[./_-])/.test(
+      lower,
+    )
   )
     return '验收与测试';
   if (
@@ -139,8 +140,9 @@ function parseUnifiedZeroDiff(rawDiff: string): Map<string, ParsedDiffInfo> {
   const map = new Map<string, ParsedDiffInfo>();
   let currentFile = '';
   for (const line of rawDiff.split(/\r?\n/)) {
-    if (line.startsWith('+++ b/')) {
-      currentFile = line.slice(6).trim();
+    if (line.startsWith('diff --git ')) currentFile = '';
+    if (!currentFile && line.startsWith('+++ b/')) {
+      currentFile = line.slice(6).replace(/\t$/, '');
       continue;
     }
     if (!currentFile) continue;
@@ -782,93 +784,136 @@ export async function buildAcceptanceDigest(
   const gitRoot = await runGit(workspacePath, ['rev-parse', '--show-toplevel']);
   const isGitRepo =
     !!gitRoot && !relative(gitRoot, realpathSync(workspacePath));
-  const branch =
-    (isGitRepo &&
-      (await runGit(workspacePath, ['branch', '--show-current']))) ||
-    'non-git';
-  const headSha =
-    (isGitRepo &&
-      (await runGit(workspacePath, ['rev-parse', '--short', 'HEAD']))) ||
-    'workspace';
-
+  const head = isGitRepo
+    ? await runGit(workspacePath, ['rev-parse', '--short', 'HEAD'])
+    : null;
+  const headSha = head ?? 'workspace';
+  const branch = !isGitRepo
+    ? 'non-git'
+    : (await runGit(workspacePath, [
+        'symbolic-ref',
+        '--short',
+        '-q',
+        'HEAD',
+      ])) || 'detached @ ' + headSha;
   const items: ChangeDigestItem[] = [];
   let sourceLabel = '工作区文件扫描';
-
   if (isGitRepo) {
-    let numstat = await runGit(workspacePath, ['diff', '--numstat', 'HEAD']);
-    let nameStatus = await runGit(workspacePath, [
-      'diff',
-      '--name-status',
-      'HEAD',
-    ]);
-    let rawDiff = await runGit(workspacePath, ['diff', '--unified=0', 'HEAD']);
-    sourceLabel = '当前工作区未提交改动';
-
-    if (!numstat) {
-      numstat = await runGit(workspacePath, [
-        'show',
-        '--numstat',
-        '--format=',
-        'HEAD',
-      ]);
-      nameStatus = await runGit(workspacePath, [
-        'show',
-        '--name-status',
-        '--format=',
-        'HEAD',
-      ]);
-      rawDiff = await runGit(workspacePath, [
-        'show',
-        '--unified=0',
-        '--format=',
-        'HEAD',
-      ]);
-      sourceLabel = `最近一次提交 (${headSha})`;
+    const {files} = await listWorkspaceChanges(workspacePath);
+    const history = !!head && files.length === 0;
+    const operation = history
+      ? ['show', '--format=', '--first-parent']
+      : ['diff'];
+    sourceLabel = history
+      ? '最近一次提交 (' + headSha + ')'
+      : '当前工作区未提交改动';
+    const rawDiff = head
+      ? await runGit(workspacePath, [
+          '-c',
+          'core.quotePath=false',
+          ...operation,
+          '--no-ext-diff',
+          '--no-textconv',
+          '--no-color',
+          '--src-prefix=a/',
+          '--dst-prefix=b/',
+          '--unified=0',
+          'HEAD',
+          '--',
+        ])
+      : null;
+    if (history) {
+      const fields = (
+        await workspaceGit(workspacePath, [
+          ...operation,
+          '--numstat',
+          '-z',
+          'HEAD',
+          '--',
+        ])
+      )
+        .toString('utf8')
+        .split('\0');
+      const types = (
+        await workspaceGit(workspacePath, [
+          ...operation,
+          '--name-status',
+          '-z',
+          'HEAD',
+          '--',
+        ])
+      )
+        .toString('utf8')
+        .split('\0');
+      const byPath = new Map<string, string>();
+      for (let i = 0; i < types.length - 1;) {
+        const type = types[i++]!;
+        if (/^[RC]/.test(type)) i++;
+        byPath.set(types[i++]!, type);
+      }
+      for (let i = 0; i < fields.length - 1;) {
+        const entry = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(fields[i++]!);
+        if (!entry) continue;
+        const previousPath = entry[3] ? undefined : fields[i++];
+        const path = entry[3] || fields[i++];
+        if (!path) continue;
+        const type = byPath.get(path);
+        files.push({
+          path,
+          previousPath,
+          status: previousPath
+            ? 'R'
+            : type === 'A'
+              ? 'A'
+              : type === 'D'
+                ? 'D'
+                : 'M',
+          added: Number(entry[1]) || 0,
+          removed: Number(entry[2]) || 0,
+        });
+      }
     }
-
-    const statusMap = new Map<string, ChangeDigestItem['status']>();
-    for (const line of (nameStatus ?? '').split(/\r?\n/)) {
-      const m = /^([AMD])\d*\s+(.+)$/.exec(line.trim());
-      if (!m) continue;
-      const code = m[1];
-      const filePath = m[2]!.trim().replace(/\\/g, '/');
-      statusMap.set(
-        filePath,
-        code === 'A' ? 'added' : code === 'D' ? 'deleted' : 'modified',
-      );
-    }
-
     const diffMeta = parseUnifiedZeroDiff(rawDiff ?? '');
-    for (const line of (numstat ?? '').split(/\r?\n/)) {
-      const parts = line.split('\t');
-      if (parts.length < 3) continue;
-      const added = parts[0] === '-' ? 0 : Number(parts[0]) || 0;
-      const deleted = parts[1] === '-' ? 0 : Number(parts[1]) || 0;
-      const filePath = parts[2]!.trim().replace(/\\/g, '/');
-      if (!filePath) continue;
-      const st = statusMap.get(filePath) ?? 'modified';
+    for (const {
+      path: filePath,
+      previousPath,
+      status,
+      added,
+      removed,
+    } of files) {
+      const st =
+        status === 'R'
+          ? 'renamed'
+          : status === 'D'
+            ? 'deleted'
+            : status === 'A' || status === 'U'
+              ? 'added'
+              : 'modified';
       const meta = diffMeta.get(filePath);
       items.push({
         filePath,
+        previousPath,
         lineStart: meta?.lineStart ?? 1,
-        lineEnd: meta?.lineEnd ?? Math.max(1, added),
+        lineEnd: meta?.lineEnd ?? Math.max(1, added ?? 0),
         status: st,
-        addedLines: added,
-        deletedLines: deleted,
-        summary: inferNaturalSummary(
-          filePath,
-          st,
-          added,
-          deleted,
-          meta?.firstSymbolLine ?? '',
-        ),
+        addedLines: added ?? 0,
+        deletedLines: removed ?? 0,
+        summary: previousPath
+          ? '重命名 ' + previousPath + ' → ' + filePath
+          : added === null
+            ? '变更 ' + filePath + '（无行统计）'
+            : inferNaturalSummary(
+                filePath,
+                st,
+                added,
+                removed ?? 0,
+                meta?.firstSymbolLine ?? '',
+              ),
       });
     }
   }
-
-  // Fallback for non-Git showcase workspaces: list docs/changes/* files cleanly
-  if (items.length === 0) {
-    const changesDir = join(workspacePath, 'docs', 'changes');
+  if (!isGitRepo && changeId) {
+    const changesDir = join(workspacePath, 'docs', 'changes', changeId);
     if (existsSync(changesDir)) {
       sourceLabel = '项目 OpenSpec 文档包';
       const walk = (dir: string, relBase: string) => {
@@ -883,15 +928,15 @@ export async function buildAcceptanceDigest(
               filePath: rel,
               lineStart: 1,
               lineEnd: lines,
-              status: 'added',
-              addedLines: lines,
+              status: 'existing',
+              addedLines: 0,
               deletedLines: 0,
-              summary: inferNaturalSummary(rel, 'added', lines, 0, ''),
+              summary: '文档 ' + rel,
             });
           }
         }
       };
-      walk(changesDir, 'docs/changes');
+      walk(changesDir, 'docs/changes/' + changeId);
     }
   }
 

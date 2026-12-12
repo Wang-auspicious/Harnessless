@@ -200,8 +200,8 @@ export function parseGitLogWithFiles(
     files: string[];
   } | null = null;
 
-  for (const rawLine of stdout.split(/\r?\n/)) {
-    const line = rawLine.trim();
+  for (const rawLine of stdout.split('\0')) {
+    const line = rawLine.replace(/^\r?\n/, '');
     if (!line) continue;
     if (line.startsWith('COMMIT\x1f')) {
       if (current) {
@@ -216,7 +216,7 @@ export function parseGitLogWithFiles(
         files: [],
       };
     } else if (current) {
-      current.files.push(line.replace(/\\/g, '/'));
+      current.files.push(line);
     }
   }
   if (current) {
@@ -247,6 +247,7 @@ export async function readRecentGitCommits(
         ...rangeArgs,
         '--pretty=format:COMMIT%x1f%H%x1f%s%x1f%an%x1f%aI',
         '--name-only',
+        '-z',
       ],
       cwd: repoPath,
       extraEnv: {LC_ALL: 'C'},
@@ -261,6 +262,7 @@ export async function readRecentGitCommits(
           String(limit),
           '--pretty=format:COMMIT%x1f%H%x1f%s%x1f%an%x1f%aI',
           '--name-only',
+          '-z',
         ],
         cwd: repoPath,
         extraEnv: {LC_ALL: 'C'},
