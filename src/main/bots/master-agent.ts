@@ -1986,6 +1986,33 @@ export class MasterAgentEngine {
     };
   }
 
+  private projectPlanTasks(plan: TaskDecompositionPlan): void {
+    const {sessionId} = plan;
+    const find = this.store.db.prepare(
+      'SELECT record_id FROM v4_suite_projection_state WHERE source_key=?',
+    );
+    const save = this.store.db.prepare(
+      'INSERT INTO v4_suite_projection_state (source_key,session_id,revision,record_id) VALUES (?,?,?,?)',
+    );
+    for (const task of plan.tasks) {
+      const key = `wbs/${sessionId}/${plan.id}/${task.id}`;
+      if (find.get(key)) {
+        continue;
+      }
+      const created = this.suiteEngine.createTask({
+        sessionId,
+        title: task.title,
+        description: task.description,
+        assigneeName: task.assignedKernel,
+        linkedEntityType: 'plan',
+        linkedEntityId: task.id,
+        linkedEntityLabel: task.role,
+        proposedPaths: task.fileScope,
+      });
+      save.run(key, sessionId, String(plan.specRevision), created.id);
+    }
+  }
+
   async decomposeSessionTasks(
     sessionId: string,
     options?: {readonly force?: boolean},
@@ -1995,7 +2022,9 @@ export class MasterAgentEngine {
   }> {
     const detail = this.getSessionDetail(sessionId);
     if (detail.activePlan && !options?.force) {
-      return {plan: detail.activePlan, detail};
+      const plan = detail.activePlan;
+      this.store.atomic(() => this.projectPlanTasks(plan));
+      return {plan, detail};
     }
 
     const kernels = this.cachedKernels ?? (await this.probeKernels());
@@ -2028,6 +2057,7 @@ export class MasterAgentEngine {
         tasks,
       });
 
+      this.projectPlanTasks(plan);
       const updatedSession = this.store.v4.updateSession(sessionId, {
         stage: 'tasks',
         activePlanId: plan.id,

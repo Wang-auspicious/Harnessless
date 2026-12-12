@@ -11,11 +11,9 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
+import type {BotCandidateReviewPage} from '../../src/shared/swarm-types.ts';
 import type {
-  BotCandidateReviewPage,
-  SwarmSnapshot,
-} from '../../src/shared/swarm-types.ts';
-import type {
+  UnifiedThreadListing,
   CollabPostRecord,
   V4SessionDetail,
 } from '../../src/shared/v4-types.ts';
@@ -113,11 +111,13 @@ test('Bot candidate pages expose pinned verified Git changes in exactly their so
           language: 'en',
         },
       );
-      const {threads} = await request<SwarmSnapshot>(`${target.prefix}/swarm`);
+      const {threads} = await request<UnifiedThreadListing>(
+        `/api/v4/threads?sessionId=${encodeURIComponent(target.session.id)}`,
+      );
       const thread = threads.find(
         candidate => candidate.sourcePostId === post.id,
       );
-      assert.equal(thread?.status, 'done', thread?.summary ?? '');
+      assert.equal(thread?.status, 'done', thread?.lastSummary ?? '');
       assert.equal(thread.scopedCandidateAvailable, true);
       return {
         thread,
@@ -215,7 +215,7 @@ test('Bot candidate pages expose pinned verified Git changes in exactly their so
       )
       .run(w.thread.threadId);
     runtime.store.db
-      .prepare('UPDATE v4_swarm_threads SET summary = ? WHERE thread_id = ?')
+      .prepare('UPDATE chief_threads SET last_summary = ? WHERE id = ?')
       .run(
         `Verified commit ${u.commitSha} falsely quoted in the timeline`,
         w.thread.threadId,

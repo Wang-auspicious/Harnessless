@@ -115,7 +115,11 @@ test('ReqLeadOrchestrator runs AutoGen-style Selector meeting with Human pause, 
       parsedTasksMd: parsedTasks,
       language: 'en',
     });
-    assert.equal(overviewFlow.nodes.length, 2);
+    assert.deepEqual(overviewFlow.nodes.map(n => n.id).sort(), [
+      'cp:stage-1',
+      'md:T1',
+      'md:T2',
+    ]);
     const drillFlow = buildTaskDrilldownFlow(overviewFlow, 'md:T1', {
       sessionTitle: 'Notification Agent',
       liveThreads: [],

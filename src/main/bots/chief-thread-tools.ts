@@ -125,7 +125,7 @@ function schema(store: ForgeStore) {
   store.db.exec(`
     UPDATE chief_threads SET status='paused', operation=NULL, terminal_id=NULL,
       error='运行时中断，需重新核对工作树'
-      WHERE operation IS NOT NULL OR status IN ('starting','running');
+      WHERE mode<>'delegated' AND (operation IS NOT NULL OR status IN ('starting','running'));
   `);
   initialized.add(store);
 }
@@ -2604,7 +2604,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       !providerRoute &&
       targetCli === 'claude' &&
       composerRun?.claudeTerminal === true;
-    const isReadOnly = false;
+    const isReadOnly =
+      discussionOnly || thread.threadKind === 'research' || source.readOnly;
     const activeTurns =
       nativeBotTurns.get(store) ?? new Map<string, AbortController>();
     nativeBotTurns.set(store, activeTurns);
@@ -2751,10 +2752,9 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         existingSessionRow?.provider_session_id
           ? existingSessionRow.provider_session_id
           : undefined;
-      const systemPrompt = buildPureWorkerSystemPrompt({
-        thread,
-        cwd,
-      });
+      const systemPrompt =
+        buildPureWorkerSystemPrompt({thread, cwd}) +
+        (isReadOnly ? '\n只读研究，严禁修改文件或工作区状态。' : '');
 
       const userPrompt = buildPureWorkerPrompt(instruction);
 
@@ -2993,9 +2993,13 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
               ? BENCHMARK_PI_MODEL
               : requestedModel.trim() || undefined,
             cwd,
-            toolFree: false,
-            enableTools: !benchmarkModelLocked(),
-            readOnly: false,
+            toolFree: discussionOnly,
+            enableTools: !discussionOnly && !benchmarkModelLocked(),
+            readOnly: isReadOnly,
+            toolsOverride:
+              isReadOnly && !discussionOnly
+                ? 'read,bash,ls,find,grep'
+                : undefined,
             persistSession: !benchmarkModelLocked(),
             sessionFile: nativeSessionFile,
             resumeSessionId: resumeProviderId,

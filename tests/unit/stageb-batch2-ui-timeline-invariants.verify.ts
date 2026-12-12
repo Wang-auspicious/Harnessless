@@ -325,7 +325,7 @@ test('#021 #022 #026 #037 #039 UI component and pure-helper invariants', async (
       format: 'cjs',
       bundle: true,
       jsx: 'automatic',
-      loader: {'.css': 'empty'},
+      loader: {'.css': 'empty', '.svg': 'dataurl'},
       banner: {
         js: 'const __viteGlob = () => ({}); if (typeof globalThis.sessionStorage === "undefined") { globalThis.sessionStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} }; }',
       },

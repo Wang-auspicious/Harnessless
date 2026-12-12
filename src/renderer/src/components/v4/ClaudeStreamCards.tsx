@@ -1,3 +1,4 @@
+import {isPublicTool} from '../../../../shared/tool-identifier.ts';
 import {
   ClaudeStandaloneCard,
   ClaudeToolGroupFrame,
@@ -750,7 +751,7 @@ export function ClaudeToolActivityStack({
   readonly groupNameLookup?: Readonly<Record<string, string>>;
 }): ReactElement | null {
   const cleanedItems = useMemo(() => {
-    const filtered = items.filter(it => toolIdentifier(it.name) !== 'protocol');
+    const filtered = items.filter(it => isPublicTool(it.name));
     const deduped: StreamToolCallItem[] = [];
     for (const item of filtered) {
       const prev = deduped[deduped.length - 1];

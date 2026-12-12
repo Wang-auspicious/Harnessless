@@ -159,7 +159,7 @@ async function run() {
     (values.mode !== 'edit' ||
       !values.resume ||
       values['base-commit'] ||
-      !/^sw-[a-f0-9]{8}$/i.test(values['resume-failed']))
+      !/^(?:sw|wk)-[a-f0-9]{8}$/i.test(values['resume-failed']))
   ) {
     throw new RunError(
       '--resume-failed 需要 --resume、--mode edit 和失败线程 ID，不能切换基线。',
@@ -230,7 +230,7 @@ async function run() {
     session = JSON.parse(await readFile(sessionFile, 'utf8'));
     if (
       session.modelLock !== BENCHMARK_MODEL_LOCK_VALUE ||
-      !/^v4s-[a-z0-9-]+$/i.test(session.sessionId ?? '') ||
+      !/^(?:session|v4s)-[a-z0-9-]+$/i.test(session.sessionId ?? '') ||
       typeof session.channelId !== 'string' ||
       (await realpath(repo)) !== repo ||
       (await realpath(dataDir)) !== dataDir
@@ -302,9 +302,10 @@ async function run() {
       };
     }
     await runtime.start();
-    const request = (path, body) =>
+    const request = (path, body, method) =>
       requestBenchmarkJson(`${runtime.httpServer.apiBaseUrl}${path}`, {
         token: runtime.httpServer.sessionToken,
+        method,
         body,
         signal: AbortSignal.timeout(
           (revalidate
@@ -316,21 +317,6 @@ async function run() {
       });
 
     if (!session) {
-      if (values['verify-command']) {
-        const hub = await request('/api/hubs', {
-          name: '隔离基准',
-          rootPath: repo,
-          permissionTier: 'supervised',
-        });
-        await request('/api/repositories', {
-          hubId: hub.id,
-          name: '隔离工作区',
-          tier: 'service',
-          localPath: repo,
-          boundedContext: 'benchmark',
-          verifyCommand: values['verify-command'],
-        });
-      }
       session = readSession(
         await request('/api/v4/onboard-folder', {
           folderPath: repo,
@@ -339,6 +325,19 @@ async function run() {
           language: 'zh-CN',
         }),
       );
+      if (values['verify-command']) {
+        const path = `/api/v4/sessions/${encodeURIComponent(session.sessionId)}/verification`;
+        const current = await request(path);
+        await request(
+          path,
+          {
+            repositoryId: current.repositoryId,
+            expectedRevision: current.revision,
+            command: values['verify-command'],
+          },
+          'PATCH',
+        );
+      }
       await writeJson(sessionFile, {
         ...session,
         modelLock: BENCHMARK_MODEL_LOCK_VALUE,
@@ -401,7 +400,7 @@ async function run() {
       values.mode === 'chat'
         ? runtime.store.db
             .prepare(
-              'SELECT COALESCE(MAX(rowid),0) AS seq FROM v4_chief_model_receipts',
+              'SELECT COALESCE(MAX(rowid),0) AS seq FROM session_model_receipts',
             )
             .get().seq
         : 0;
@@ -420,8 +419,10 @@ async function run() {
         post.modelLabel === `pi · ${BENCHMARK_PI_MODEL}`,
     );
     if (values.mode === 'edit') {
-      const swarm = await request(`${sessionPath}/swarm`);
-      const thread = swarm.threads.find(
+      const listing = await request(
+        `/api/v4/threads?sessionId=${encodeURIComponent(session.sessionId)}`,
+      );
+      const thread = listing.threads.find(
         item => item.sourcePostId === posted.post.id,
       );
       report.threadId = thread?.threadId ?? null;
@@ -543,19 +544,21 @@ async function run() {
       expectedCalls = verified.expectedCalls;
     }
     if (values.mode === 'analysis') {
-      const swarm = await request(`${sessionPath}/swarm`);
-      const workers = swarm.threads.filter(
+      const listing = await request(
+        `/api/v4/threads?sessionId=${encodeURIComponent(session.sessionId)}`,
+      );
+      const workers = listing.threads.filter(
         worker => worker.sourcePostId === posted.post.id,
       );
       report.workers = workers.map(worker => ({
         threadId: worker.threadId,
-        role: worker.activeAgentId,
+        role: worker.botId,
         status: worker.status,
         replyId:
           posted.detail.posts?.find(
             post =>
               post.parentPostId === worker.rootPostId &&
-              post.authorId === worker.activeAgentId &&
+              post.authorId === worker.botId &&
               post.modelLabel === `pi · ${BENCHMARK_PI_MODEL}` &&
               post.content?.trim(),
           )?.id ?? null,
@@ -563,8 +566,7 @@ async function run() {
       if (
         workers.length < 2 ||
         workers.length > 3 ||
-        new Set(workers.map(worker => worker.activeAgentId)).size !==
-          workers.length ||
+        new Set(workers.map(worker => worker.botId)).size !== workers.length ||
         report.workers.some(
           worker => worker.status !== 'done' || !worker.replyId,
         )

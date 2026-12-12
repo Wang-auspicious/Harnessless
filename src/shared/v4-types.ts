@@ -815,7 +815,14 @@ export interface CompactionNoticePayload {
   readonly toTokens?: number;
 }
 
+export interface UnifiedThreadListing {
+  readonly threads: readonly UnifiedThreadProjection[];
+}
+
 export interface UnifiedThreadProjection {
+  readonly fileScope?: readonly string[];
+  readonly resumePaths?: readonly string[];
+  readonly scopedCandidateAvailable?: boolean;
   readonly archived?: boolean;
   readonly pinned?: boolean;
   readonly completed?: boolean;

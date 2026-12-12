@@ -18,11 +18,9 @@ import {
 } from '../../src/main/providers/benchmark-model-lock.ts';
 import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
 import {scopedEditRevalidationCommand} from '../../src/shared/bot-chat.ts';
+import type {BotCandidateReviewPage} from '../../src/shared/swarm-types.ts';
 import type {
-  BotCandidateReviewPage,
-  SwarmSnapshot,
-} from '../../src/shared/swarm-types.ts';
-import type {
+  UnifiedThreadListing,
   CollabPostRecord,
   V4SessionDetail,
 } from '../../src/shared/v4-types.ts';
@@ -111,16 +109,18 @@ test('saved scoped proposal revalidation uses the exact bytes and original gate 
         language: 'zh-CN',
       });
     const threadOf = async (postId: string) =>
-      (await request<SwarmSnapshot>(path + '/swarm')).threads.find(
-        thread => thread.sourcePostId === postId,
-      );
+      (
+        await request<UnifiedThreadListing>(
+          `/api/v4/threads?sessionId=${encodeURIComponent(session.id)}`,
+        )
+      ).threads.find(thread => thread.sourcePostId === postId);
     const first = await run(
       '/delegate-edit value.mjs,notes.txt -- 更新结果',
       'original-proposal-01',
     );
     const failed = await threadOf(first.post.id);
     assert.equal(failed?.status, 'failed');
-    assert.match(failed.summary, /临时验收依赖未就绪/);
+    assert.match(failed.lastSummary, /临时验收依赖未就绪/);
     const original = runtime.store.v4.getScopedEditReceipt(failed.threadId);
     assert.ok(original);
     assert.equal(original.edits[0]?.content, content);
@@ -140,7 +140,7 @@ test('saved scoped proposal revalidation uses the exact bytes and original gate 
     const second = await run(command, 'revalidate-failure-01');
     const retriedFailure = await threadOf(second.post.id);
     assert.equal(retriedFailure?.status, 'failed');
-    assert.match(retriedFailure.summary, /临时验收依赖未就绪/);
+    assert.match(retriedFailure.lastSummary, /临时验收依赖未就绪/);
     assert.equal(reportRuns().length, 2);
     assert.equal(
       runtime.store.v4.getScopedEditArtifact(retriedFailure.threadId),
@@ -167,7 +167,7 @@ test('saved scoped proposal revalidation uses the exact bytes and original gate 
     ]);
     assert.equal(left.post.id, right.post.id);
     const done = await threadOf(left.post.id);
-    assert.equal(done?.status, 'done', done?.summary ?? 'no thread');
+    assert.equal(done?.status, 'done', done?.lastSummary ?? 'no thread');
     assert.deepEqual(done.fileScope, ['value.mjs', 'notes.txt']);
     assert.equal(reportRuns().length, 3);
     assert.equal(new Set(reportRuns()).size, 3);
@@ -206,7 +206,11 @@ test('saved scoped proposal revalidation uses the exact bytes and original gate 
       requestId: 'wrong-project-01',
     });
     assert.equal(
-      (await request<SwarmSnapshot>(otherPath + '/swarm')).threads.length,
+      (
+        await request<UnifiedThreadListing>(
+          `/api/v4/threads?sessionId=${encodeURIComponent(other.session.id)}`,
+        )
+      ).threads.length,
       0,
     );
     assert.equal(reportRuns().length, 3);

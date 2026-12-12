@@ -12,8 +12,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
-import type {SwarmSnapshot} from '../../src/shared/swarm-types.ts';
 import type {
+  UnifiedThreadListing,
   CollabPostRecord,
   ProjectVerificationConfig,
   V4SessionDetail,
@@ -224,12 +224,15 @@ test('selected repository configuration uses CAS and binds real hybrid verificat
         language: 'en',
       },
     );
-    const swarm = () => request<SwarmSnapshot>(`${page}/swarm`);
-    const failed = (await swarm()).threads.find(
+    const listingResult = () =>
+      request<UnifiedThreadListing>(
+        `/api/v4/threads?sessionId=${encodeURIComponent(mounted.session.id)}`,
+      );
+    const failed = (await listingResult()).threads.find(
       thread => thread.sourcePostId === failedPost.post.id,
     );
     assert.equal(failed?.status, 'failed');
-    assert.match(failed.summary, /Verification failed.*go test/);
+    assert.match(failed.lastSummary, /Verification failed.*go test/);
     const receipt = app.store.v4.getScopedEditReceipt(failed.threadId);
     assert.equal(receipt?.verifyCommandRevision, reverted.revision);
     const alternateAgain = await change('node --version', reverted.revision);
@@ -238,11 +241,11 @@ test('selected repository configuration uses CAS and binds real hybrid verificat
       content: `/delegate-edit --resume-failed ${failed.threadId} main.go -- Make it pass`,
       language: 'en',
     });
-    const replayThread = (await swarm()).threads.find(
+    const replayThread = (await listingResult()).threads.find(
       thread => thread.sourcePostId === replay.post.id,
     );
     assert.equal(replayThread?.status, 'failed');
-    assert.match(replayThread.summary, /verification command/);
+    assert.match(replayThread.lastSummary, /verification command/);
     assert.equal(workerInvocations, 1);
   } finally {
     await app.stop();

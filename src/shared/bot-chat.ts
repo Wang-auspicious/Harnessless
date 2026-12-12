@@ -235,7 +235,9 @@ export function parseBotDelegation(text: string): BotDelegationRequest | null {
   if (write) {
     let body = write[1] ?? '';
     const retry =
-      /^--resume-failed\s+(sw-[a-f0-9]{8})\s+--revalidate-only\s*$/i.exec(body);
+      /^--resume-failed\s+((?:sw|wk)-[a-f0-9]{8})\s+--revalidate-only\s*$/i.exec(
+        body,
+      );
     if (retry?.[1]) {
       return {
         kind: 'write',
@@ -249,7 +251,9 @@ export function parseBotDelegation(text: string): BotDelegationRequest | null {
     let resumeFailedThreadId: string | undefined;
     while (body.startsWith('--')) {
       const offline = /^--npm-offline\s+/i.exec(body);
-      const resume = /^--resume-failed\s+(sw-[a-f0-9]{8})\s+/i.exec(body);
+      const resume = /^--resume-failed\s+((?:sw|wk)-[a-f0-9]{8})\s+/i.exec(
+        body,
+      );
       if (offline && !retryWithOfflineNpm) {
         retryWithOfflineNpm = true;
         body = body.slice(offline[0].length);
