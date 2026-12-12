@@ -4,6 +4,9 @@
  */
 
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {readRecentGitCommits} from '../../src/main/git/repo-scanner.ts';
+import {SandboxProcessRunner} from '../../src/main/verification/sandbox/process-runner.ts';
 import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -465,4 +468,46 @@ describe('Core Domain & Cognitive Memory Invariants', () => {
       store.close();
     }
   });
+});
+
+it('history preserves commit time and the first path in a NUL-delimited log', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'history-'));
+  try {
+    const git = (...args: string[]) =>
+      execFileSync(
+        'git',
+        [
+          '-C',
+          root,
+          '-c',
+          'user.name=Test',
+          '-c',
+          'user.email=test@example.invalid',
+          ...args,
+        ],
+        {
+          windowsHide: true,
+          env: {
+            ...process.env,
+            GIT_AUTHOR_DATE: '2001-02-03T00:00:00Z',
+            GIT_COMMITTER_DATE: '2002-03-04T00:00:00Z',
+          },
+        },
+      );
+    git('init', '--quiet');
+    writeFileSync(join(root, 'a file.ts'), 'one');
+    writeFileSync(join(root, '中文.ts'), 'two');
+    git('add', '.');
+    git('commit', '--quiet', '-m', 'sample');
+    const [entry] = await readRecentGitCommits(
+      new SandboxProcessRunner(),
+      'sample',
+      root,
+    );
+    assert.ok(entry);
+    assert.equal(Date.parse(entry.committedAt), Date.UTC(2002, 2, 4));
+    assert.deepEqual(entry?.files, ['a file.ts', '中文.ts']);
+  } finally {
+    rmSync(root, {recursive: true, force: true});
+  }
 });
