@@ -315,7 +315,13 @@ test('BotGroup enforces MAX_GROUP_HANDOFF_DEPTH fuse, human Stop fence, and star
       text: '@PM 需求 Bot run slow check',
     });
     await turnStarted;
+    const waiting = stopRuntime.waitForMessageTurns(sent.message.id);
     const stopped = await stopRuntime.stopGroup(stopGroup.id);
+    assert.equal((await waiting)[0]?.status, 'stopped');
+    assert.equal(
+      (await stopRuntime.waitForMessageTurns(sent.message.id))[0]?.status,
+      'stopped',
+    );
     assert.equal(stopped.stoppedOperationIds.length, 1);
     await stopRuntime.waitForIdle();
     assert.equal(abortedSeen, true);
@@ -353,7 +359,15 @@ test('BotGroup enforces MAX_GROUP_HANDOFF_DEPTH fuse, human Stop fence, and star
       pendingContexts: new Map([[crashOpId, 'ctx']]),
     });
     stopRuntime.store.markOperationRunning(crashOpId);
+    const waitingForCrash = stopRuntime.waitForMessageTurns(
+      crashMsg.message.id,
+    );
     const recovered = stopRuntime.recoverOnStartup();
+    assert.equal((await waitingForCrash)[0]?.status, 'interrupted');
+    assert.equal(
+      (await stopRuntime.waitForMessageTurns(crashMsg.message.id))[0]?.status,
+      'interrupted',
+    );
     assert.equal(recovered.interruptedCount, 1);
     const afterCrash = stopRuntime.store.getMessage(crashMsg.message.id);
     assert.equal(afterCrash?.turns[0]?.status, 'interrupted');
@@ -691,6 +705,36 @@ test('BotGroup caps multi-bot exponential handoff fan-out at MAX_GROUP_HANDOFFS_
       1,
       'Must emit at most one deduplicated cap notice per root request',
     );
+    const rootMessage = msgs[0]!;
+    const source = rootMessage.turns[0]!;
+    runtime.store.transaction(() => {
+      for (let index = 0; index < 205; index++) {
+        runtime.store.appendMessageWithPending({
+          groupId: group.id,
+          author: {kind: 'owner', name: 'You'},
+          text: 'unrelated',
+          turns: [],
+          pendingContexts: new Map(),
+        });
+      }
+    });
+    const delayed = runtime.store.appendMessageWithPending({
+      groupId: group.id,
+      rootRequestId: rootMessage.id,
+      rootSequence: rootMessage.sequence,
+      author: {kind: 'owner', name: 'You'},
+      text: 'late reply',
+      turns: [{...source, operationId: 'late-operation', handedOff: undefined}],
+      pendingContexts: new Map(),
+    });
+    const targets = await runtime.handOffMentions(
+      group.id,
+      delayed.message.id,
+      'late-operation',
+      '@independent-critic review',
+    );
+    await runtime.waitForIdle();
+    assert.deepEqual(targets, []);
     assert.ok(
       maxObservedConcurrency <= MAX_GROUP_CONCURRENT_TURNS,
       `Concurrency ${maxObservedConcurrency} exceeded cap ${MAX_GROUP_CONCURRENT_TURNS}`,

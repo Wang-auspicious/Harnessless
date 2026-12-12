@@ -107,6 +107,9 @@ export class BotGroupStore {
       CREATE INDEX IF NOT EXISTS idx_bot_group_messages_room
         ON bot_group_messages (group_id, thread_id, sequence);
 
+      CREATE INDEX IF NOT EXISTS idx_bot_group_messages_root
+        ON bot_group_messages (group_id, root_request_id);
+
       CREATE TABLE IF NOT EXISTS bot_group_operations (
         operation_id TEXT PRIMARY KEY,
         group_id TEXT NOT NULL,
@@ -605,6 +608,15 @@ export class BotGroupStore {
     return existing;
   }
 
+  countRootHandoffs(groupId: string, rootRequestId: string): number {
+    const row = this.db
+      .prepare(
+        "SELECT COUNT(*) AS count FROM bot_group_messages WHERE group_id=? AND root_request_id=? AND json_extract(record_json,'$.handoffDepth')>0 AND json_extract(record_json,'$.author.kind')='bot'",
+      )
+      .get(groupId, rootRequestId);
+    return Number(row?.count ?? 0);
+  }
+
   ownerTurnIndex(message: BotGroupMessage): number {
     const row = this.db
       .prepare(
@@ -1016,6 +1028,8 @@ export class BotGroupStore {
   }
 
   recoverOnStartup(): {
+    readonly interruptedOperationIds: readonly string[];
+    readonly droppedOperationIds: readonly string[];
     readonly interruptedCount: number;
     readonly droppedStoppedCount: number;
     readonly pending: readonly PendingGroupDelivery[];
@@ -1045,7 +1059,7 @@ export class BotGroupStore {
           'SELECT p.*, o.retry_count FROM bot_group_pending p JOIN bot_group_operations o ON o.operation_id=p.operation_id ORDER BY p.created_at ASC',
         )
         .all() as Record<string, unknown>[];
-      let droppedStoppedCount = 0;
+      const droppedOperationIds: string[] = [];
       const pending: PendingGroupDelivery[] = [];
       for (const row of pendingRows) {
         const groupId = String(row.group_id);
@@ -1060,7 +1074,7 @@ export class BotGroupStore {
           !member ||
           (!row.retry_count && member.stoppedThroughSequence >= rootSequence)
         ) {
-          droppedStoppedCount += 1;
+          droppedOperationIds.push(operationId);
           this.db
             .prepare('DELETE FROM bot_group_pending WHERE operation_id=?')
             .run(operationId);
@@ -1088,7 +1102,9 @@ export class BotGroupStore {
       }
       return {
         interruptedCount: runningOps.length,
-        droppedStoppedCount,
+        interruptedOperationIds: runningOps.map(r => r.operation_id),
+        droppedOperationIds,
+        droppedStoppedCount: droppedOperationIds.length,
         pending,
       };
     });
