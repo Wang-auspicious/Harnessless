@@ -17,11 +17,12 @@ export const WORKSPACE_COMMENT_LIMIT = 2000;
 export const WORKSPACE_QUOTE_LIMIT = 8000;
 
 export function workspaceLineQuote(
-  content: string,
+  content: string | readonly string[],
   startLine: number,
   endLine: number,
 ): string | undefined {
-  const lines = content.split(/\r\n?|\n/);
+  const lines =
+    typeof content === 'string' ? content.split(/\r\n?|\n/) : content;
   if (startLine < 1 || endLine < startLine || endLine > lines.length) {
     return undefined;
   }

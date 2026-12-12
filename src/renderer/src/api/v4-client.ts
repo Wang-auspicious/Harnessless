@@ -454,7 +454,7 @@ export const v4Api = {
       `/api/v4/sessions/${encodeURIComponent(sessionId)}/conversation-files?thread=${encodeURIComponent(threadId ?? '')}&path=${encodeURIComponent(path)}`,
     ),
   workspaceRoot: (sessionId: string, threadId?: string) =>
-    v4Fetch<{name: string}>(
+    v4Fetch<{name: string; caseSensitive: boolean}>(
       `/api/v4/sessions/${encodeURIComponent(sessionId)}/conversation-files?view=root&thread=${encodeURIComponent(threadId ?? '')}`,
     ),
   workspaceTree: (sessionId: string, path: string, threadId?: string) =>
@@ -531,7 +531,7 @@ export const v4Api = {
     ),
 
   workspaceDiffPatch: (sessionId: string, file: string) =>
-    v4Fetch<{patch: string}>(
+    v4Fetch<{patch: string; revision: string}>(
       `/api/v4/sessions/${encodeURIComponent(sessionId)}/diffs?file=${encodeURIComponent(file)}`,
     ),
 

@@ -318,6 +318,7 @@ export function WorkspaceSource({
             key={index}
             className="wf-source-line"
             data-line={n}
+            data-wf-line={n}
             data-active-line={activeLine === n || undefined}
             data-selected={!!line && n >= line && n <= (endLine ?? line)}
           >

@@ -14,6 +14,7 @@ import {renderMarkdownToHtml} from '../../lib/mp-markdown/chatMarkdown.ts';
 
 export interface MpMarkdownProps {
   readonly text: string;
+  readonly sourceLocations?: boolean;
   readonly className?: string;
   readonly onMentionClick?: (mention: string) => void;
   readonly onImageClick?: (src: string, alt: string) => void;
@@ -22,6 +23,7 @@ export interface MpMarkdownProps {
 
 export function MpMarkdown({
   text,
+  sourceLocations = false,
   className,
   onMentionClick,
   onImageClick,
@@ -30,7 +32,10 @@ export function MpMarkdown({
   const files = useConversationFiles();
   const host = useRef<HTMLDivElement>(null);
   const targets = useRef<Record<string, ConversationFileTarget | null>>({});
-  const html = useMemo(() => renderMarkdownToHtml(text), [text]);
+  const html = useMemo(
+    () => renderMarkdownToHtml(text, sourceLocations),
+    [text, sourceLocations],
+  );
 
   useEffect(() => {
     let stale = false;

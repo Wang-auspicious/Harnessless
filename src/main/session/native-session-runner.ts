@@ -1,3 +1,4 @@
+import {workspaceCommentContext} from './workspace-comment-context.ts';
 import {
   DEFAULT_CLI_PERMISSION_MODE,
   type CliPermissionMode,
@@ -926,8 +927,15 @@ export class NativeSessionRunner {
       }
     }
 
-    if (turn.post.attachments.length > 0) {
-      const attSummary = turn.post.attachments
+    const commentContext = workspaceCommentContext(turn.post.attachments);
+    if (commentContext) {
+      sections.push(commentContext);
+    }
+    const otherAttachments = turn.post.attachments.filter(
+      attachment => attachment.kind !== 'workspace_comment',
+    );
+    if (otherAttachments.length > 0) {
+      const attSummary = otherAttachments
         .slice(0, 8)
         .map(a =>
           a.kind === 'image'

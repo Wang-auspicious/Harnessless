@@ -887,10 +887,29 @@ export const ChatMarkdown = (() => {
     return steps.length ? steps : [{title: 'Step 1', bodyLines: stepLines}];
   }
 
-  function renderBlocks(lines: string[]): MdNode[] {
+  function renderBlocks(lines: string[], sourceLocations = false): MdNode[] {
     const blocks: MdNode[] = [];
     let index = 0;
+    let blockStart = 0;
+    let markedBlocks = 0;
+    const mark = (node: MdNode, start: number, end: number) => {
+      node.setAttribute('data-wf-line', String(start + 1));
+      node.setAttribute('data-wf-end-line', String(end));
+    };
+    const markCompletedBlocks = () => {
+      if (!sourceLocations) {
+        return;
+      }
+      for (; markedBlocks < blocks.length; markedBlocks++) {
+        const block = blocks[markedBlocks];
+        if (block) {
+          mark(block, blockStart, index);
+        }
+      }
+    };
     while (index < lines.length) {
+      markCompletedBlocks();
+      blockStart = index;
       const line = lines[index] ?? '';
       if (!line.trim()) {
         index += 1;
@@ -1478,6 +1497,9 @@ export const ChatMarkdown = (() => {
           }
           let content = item[2] ?? '';
           const li = h('li');
+          if (sourceLocations) {
+            mark(li, index, index + 1);
+          }
           const task = /^\[([ xX])\]\s+(.+)$/.exec(content);
           if (task) {
             hasTaskItems = true;
@@ -1522,20 +1544,28 @@ export const ChatMarkdown = (() => {
         if (partIndex) {
           append(p, h('br'));
         }
+        const container = sourceLocations ? h('span') : p;
+        if (sourceLocations) {
+          mark(container, blockStart + partIndex, blockStart + partIndex + 1);
+        }
         for (const child of inlineNodes(part)) {
-          append(p, child);
+          append(container, child);
+        }
+        if (sourceLocations) {
+          append(p, container);
         }
       });
       blocks.push(p);
     }
+    markCompletedBlocks();
     return blocks;
   }
 
-  function render(markdown: unknown): MdNode {
+  function render(markdown: unknown, sourceLocations = false): MdNode {
     const root = h('div', {class: 'mp-chat-markdown'});
     const raw = String(markdown || '').replace(/\r\n?/g, '\n');
     const lines = raw.split('\n');
-    const blocks = renderBlocks(lines);
+    const blocks = renderBlocks(lines, sourceLocations);
     blocks.forEach((block, blockIndex) => {
       block.setAttribute('data-block-index', String(blockIndex));
       append(root, block);
@@ -1543,8 +1573,8 @@ export const ChatMarkdown = (() => {
     return root;
   }
 
-  function renderToHtml(markdown: unknown): string {
-    const node = render(markdown);
+  function renderToHtml(markdown: unknown, sourceLocations = false): string {
+    const node = render(markdown, sourceLocations);
     if (DOC) {
       return (node as Element).innerHTML;
     }
@@ -1559,6 +1589,9 @@ export const ChatMarkdown = (() => {
   };
 })();
 
-export function renderMarkdownToHtml(markdown: string): string {
-  return ChatMarkdown.renderToHtml(markdown);
+export function renderMarkdownToHtml(
+  markdown: string,
+  sourceLocations = false,
+): string {
+  return ChatMarkdown.renderToHtml(markdown, sourceLocations);
 }

@@ -148,6 +148,32 @@ export async function workspaceFileScope(
   };
 }
 
+export async function workspaceCaseSensitive(scope: Scope) {
+  if (scope.commit) {
+    return true;
+  }
+  const names = await readdir(scope.root);
+  const sample = names.find(name => /[A-Za-z]/.test(name));
+  if (!sample) {
+    return process.platform !== 'win32';
+  }
+  const other = sample.replace(/[A-Za-z]/, c =>
+    c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase(),
+  );
+  if (names.includes(other)) {
+    return true;
+  }
+  try {
+    const [first, second] = await Promise.all([
+      stat(resolve(scope.root, sample)),
+      stat(resolve(scope.root, other)),
+    ]);
+    return first.dev !== second.dev || first.ino !== second.ino;
+  } catch {
+    return true;
+  }
+}
+
 export function workspaceSubpath(scope: Scope, raw: string) {
   if (!raw) return '';
   const target = fileTarget(raw);

@@ -143,6 +143,20 @@ export function RichMediaAttachment({
   }
 
   // 3. File Attachment Pill (using MP file-type-icons.json)
+  if (attachment.kind === 'workspace_comment') {
+    return (
+      <details className="workspace-comment-reference in-transcript">
+        <summary title={attachment.fileName}>
+          {attachment.title} · {attachment.subtitle}
+        </summary>
+        {attachment.workspaceQuote ? (
+          <blockquote>{attachment.workspaceQuote}</blockquote>
+        ) : null}
+        <p>{attachment.markdownContent}</p>
+      </details>
+    );
+  }
+
   if (attachment.kind === 'file') {
     const fileLabel = attachment.fileName || attachment.title;
     const sizeLabel = attachment.fileSizeBytes

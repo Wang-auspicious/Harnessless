@@ -1,3 +1,4 @@
+import type {WorkspaceComment} from '../../../../shared/workspace-comments.ts';
 import {BOT_INBOX_SESSION_ID} from '../../../../shared/bot-chat.ts';
 import {WorkspaceFileBrowser} from './WorkspaceFileBrowser.tsx';
 import {WorkspaceBrowserPane} from './WorkspaceBrowserPane.tsx';
@@ -78,6 +79,7 @@ const BotGroupRoomView = lazyWithRetry(
   {reloadKey: 'BotGroupRoomView'},
 );
 export interface RightWorkspacePaneProps {
+  readonly onCommentReference?: (comment: WorkspaceComment) => void;
   readonly chatDrafts: ChatDrafts;
   readonly fileSessionId?: string;
   readonly fileThreadId?: string;
@@ -147,7 +149,7 @@ export interface RightWorkspacePaneProps {
     readonly anchorJson: string;
     readonly specNodeId?: string;
     readonly promptText: string;
-  }) => Promise<void>;
+  }) => Promise<boolean>;
   readonly onMergeDelivery: (changeId: string | null) => Promise<void>;
   readonly twinGraph?: TwinWorkflowGraph | null;
   readonly sessionPlan?:
@@ -164,6 +166,7 @@ export interface RightWorkspacePaneProps {
 }
 
 export function RightWorkspacePane({
+  onCommentReference,
   fileSessionId,
   fileThreadId,
   fileRequest,
@@ -568,6 +571,7 @@ export function RightWorkspacePane({
             {activeTab === 'delivery' && <DeliveryHistoryPane theme={theme} />}
             {activeTab === 'doc' && (
               <WorkspaceFileBrowser
+                onCommentReference={onCommentReference}
                 key={
                   (fileSessionId ?? detail?.session.id ?? '') +
                   ':' +
@@ -658,14 +662,11 @@ export function RightWorkspacePane({
                 pins={detail?.pins ?? []}
                 language={language}
                 busy={busy}
-                onCreateCodePin={input =>
+                onCreateCodePin={({promptText, ...anchor}) =>
                   onCreatePin({
                     surfaceType: 'code_diff',
-                    anchorJson: JSON.stringify({
-                      filePath: input.filePath,
-                      line: input.line,
-                    }),
-                    promptText: input.promptText,
+                    anchorJson: JSON.stringify(anchor),
+                    promptText,
                   })
                 }
               />

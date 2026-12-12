@@ -66,6 +66,7 @@ function readAttachments(
       kind !== 'image' &&
       kind !== 'video' &&
       kind !== 'file' &&
+      kind !== 'workspace_comment' &&
       kind !== 'link_preview' &&
       kind !== 'html_mockup'
     )
@@ -87,6 +88,7 @@ function readAttachments(
           : undefined,
       url: optionalText('url'),
       markdownContent: optionalText('markdownContent'),
+      workspaceQuote: optionalText('workspaceQuote'),
       htmlContent: optionalText('htmlContent'),
       domain: optionalText('domain'),
     });

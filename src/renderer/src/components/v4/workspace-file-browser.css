@@ -38,7 +38,7 @@
   z-index: 100;
   width: 100%;
 }
-.wf-browser button:not(.wf-tab-btn):hover,
+.wf-browser button:not(.wf-tab-btn, .wf-line-comment-trigger):hover,
 .wf-tab:hover,
 .wf-tab[data-active='true'],
 .wf-icon[aria-pressed='true'],
