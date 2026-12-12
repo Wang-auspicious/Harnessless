@@ -2,6 +2,8 @@ import {randomUUID} from 'node:crypto';
 import {realpathSync, statSync} from 'node:fs';
 import {isAbsolute, relative} from 'node:path';
 import {isBotInboxConversation} from '../../shared/bot-chat.ts';
+import {draftDocumentWorkflow} from '../spec-workflow/draft-document-gate.ts';
+import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
 import type {ForgeStore} from '../persistence/database.ts';
 import type {MasterSession} from '../../shared/v4-types.ts';
 
@@ -128,6 +130,218 @@ export function projectControlOperation(
   }
 }
 
+interface AutoScope {
+  workflows(): readonly RequirementSpecWorkflow[];
+  enabled(botId: string): boolean;
+}
+
+function routineOperation(
+  tool: string,
+  args: Args,
+  session: MasterSession,
+  scope: AutoScope,
+) {
+  const only = (...keys: string[]) =>
+    Object.keys(args).every(k => keys.includes(k));
+  const bot = args.botId;
+  if (tool === 'bot_list') return only();
+  if (tool === 'thread_search_history')
+    return (
+      only('query', 'repoId', 'limit', 'status') &&
+      (args.repoId === undefined || args.repoId === session.repoId) &&
+      typeof args.query === 'string' &&
+      (args.status === undefined || typeof args.status === 'string') &&
+      (args.limit === undefined ||
+        (typeof args.limit === 'number' &&
+          Number.isInteger(args.limit) &&
+          args.limit >= 1 &&
+          args.limit <= 50))
+    );
+  if (
+    (tool === 'repo_inspect' || tool === 'workspace_probe_repo') &&
+    args.repoId === session.repoId &&
+    only('repoId', 'focusQuery') &&
+    (args.focusQuery === undefined || typeof args.focusQuery === 'string')
+  )
+    return true;
+  if (tool === 'repo_inspect' || tool === 'thread_list_status')
+    return projectControlOperation(tool, args, session);
+  if (
+    tool === 'bot_wake' ||
+    tool === 'bot_message' ||
+    tool === 'thread_spawn'
+  ) {
+    if (
+      (args.repoId !== session.repoId &&
+        (tool === 'thread_spawn' || args.repoId !== undefined)) ||
+      typeof bot !== 'string' ||
+      ![
+        'pm-analyst',
+        'architect-lead',
+        'qa-visual-verifier',
+        'independent-critic',
+        'core-builder',
+      ].includes(bot) ||
+      !scope.enabled(bot)
+    )
+      return false;
+    if (
+      args.projectPath !== undefined &&
+      (typeof args.projectPath !== 'string' ||
+        !isAbsolute(args.projectPath) ||
+        relative(session.workspacePath, args.projectPath) !== '' ||
+        args.projectPath.split(/[\\/]/).includes('..'))
+    )
+      return false;
+    if (tool === 'bot_wake') return only('botId', 'repoId', 'projectPath');
+    if (tool === 'bot_message')
+      return (
+        only('botId', 'repoId', 'projectPath', 'message', 'waitForReply') &&
+        typeof args.message === 'string' &&
+        !!args.message.trim() &&
+        (args.waitForReply === undefined ||
+          typeof args.waitForReply === 'boolean')
+      );
+    if (projectControlOperation(tool, args, session)) return true;
+    if (
+      args.threadKind !== 'engineering' ||
+      args.autoStart !== true ||
+      typeof args.title !== 'string' ||
+      typeof args.goal !== 'string'
+    )
+      return false;
+    if (
+      args.priority !== undefined &&
+      !['low', 'medium', 'high', 'urgent'].some(p => p === args.priority)
+    )
+      return false;
+    if (args.mode !== undefined && args.mode !== 'single_worker') return false;
+    if (args.sessionId !== undefined && args.sessionId !== session.id)
+      return false;
+    const records = scope.workflows();
+    if (
+      bot === 'core-builder' &&
+      only(
+        'repoId',
+        'botId',
+        'threadKind',
+        'title',
+        'goal',
+        'autoStart',
+        'orchTaskId',
+        'priority',
+        'mode',
+        'sessionId',
+      )
+    )
+      return (
+        typeof args.orchTaskId === 'string' &&
+        records.some(
+          w =>
+            w.freezeManifest &&
+            w.handedOffTaskIds.includes(String(args.orchTaskId)),
+        )
+      );
+    if (
+      !only(
+        'repoId',
+        'botId',
+        'threadKind',
+        'title',
+        'goal',
+        'autoStart',
+        'targetFiles',
+        'priority',
+        'mode',
+        'sessionId',
+      ) ||
+      !Array.isArray(args.targetFiles) ||
+      !args.targetFiles.every(f => typeof f === 'string')
+    )
+      return false;
+    const draft = draftDocumentWorkflow(records, args.targetFiles);
+    return (
+      !!draft &&
+      args.targetFiles.every(f => {
+        const path = f.slice(('docs/changes/' + draft.changeId + '/').length);
+        if (bot === 'architect-lead')
+          return path === 'design.md' || path.startsWith('specs/');
+        if (bot === 'qa-visual-verifier') return path === 'test.md';
+        return bot === 'pm-analyst';
+      })
+    );
+  }
+  if (tool !== 'spec_workflow_run') return false;
+  const change = args.changeId;
+  if (
+    change !== undefined &&
+    (typeof change !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,95}$/i.test(change))
+  )
+    return false;
+  if (args.action === 'ground')
+    return (
+      only('action', 'changeId', 'rawRequest') &&
+      typeof change === 'string' &&
+      (args.rawRequest === undefined || typeof args.rawRequest === 'string')
+    );
+  const records = scope.workflows();
+  if (args.action === 'status')
+    return (
+      only('action', 'workflowId', 'changeId') &&
+      (args.workflowId === undefined ||
+        records.some(w => w.id === args.workflowId))
+    );
+  const wf = records.find(w => w.id === args.workflowId);
+  if (
+    !wf ||
+    wf.freezeManifest ||
+    (change !== undefined && change !== wf.changeId)
+  )
+    return false;
+  switch (args.action) {
+    case 'freeze':
+      return (
+        only('action', 'workflowId', 'changeId') &&
+        (wf.status === 'ready_to_freeze' ||
+          (wf.status === 'awaiting_human' &&
+            wf.reviewRounds.at(-1)?.outcome === 'approved' &&
+            wf.consistencyReport?.ok === true))
+      );
+    case 'review':
+      return (
+        only('action', 'workflowId', 'changeId', 'reviewStage') &&
+        (args.reviewStage === undefined ||
+          ['spec', 'full', 'tasks_and_test'].some(s => s === args.reviewStage))
+      );
+    case 'revise': {
+      const fixes = args.resolveFindings;
+      return (
+        only(
+          'action',
+          'workflowId',
+          'changeId',
+          'resolveFindings',
+          'bumpVersion',
+        ) &&
+        (args.bumpVersion === undefined ||
+          typeof args.bumpVersion === 'boolean') &&
+        (fixes === undefined ||
+          (!!fixes &&
+            typeof fixes === 'object' &&
+            !Array.isArray(fixes) &&
+            Object.entries(fixes).every(
+              ([id, v]) =>
+                typeof v === 'string' &&
+                !!v.trim() &&
+                wf.critiqueFindings.some(f => f.id === id),
+            )))
+      );
+    }
+    default:
+      return false;
+  }
+}
+
 export function turnHostPermission(
   store: ForgeStore,
   session: MasterSession,
@@ -135,6 +349,7 @@ export function turnHostPermission(
   existingDraft?: (changeId: string) => boolean,
   statusOnlyReadsRecords?: (workflowId?: string, changeId?: string) => boolean,
   explicitFreezeTarget?: string,
+  auto?: AutoScope,
 ) {
   const receipts: {
     key: string;
@@ -164,32 +379,53 @@ export function turnHostPermission(
       grant()?.revision,
     ]);
   };
-  const autonomous = (tool: string, args: Args) =>
-    tool === 'plan_update' ||
-    tool === 'decision_ask' ||
-    (Boolean(grant()) &&
-      (projectControlOperation(tool, args, session) ||
-        (tool === 'spec_workflow_run' &&
-          args.action === 'freeze' &&
-          explicitFreezeTarget !== undefined &&
-          args.workflowId === explicitFreezeTarget &&
-          Object.keys(args).every(k => k === 'action' || k === 'workflowId')) ||
-        (tool === 'spec_workflow_run' &&
-          args.action === 'status' &&
-          Object.keys(args).every(k =>
-            ['action', 'workflowId', 'changeId'].includes(k),
-          ) &&
-          (args.workflowId === undefined ||
-            typeof args.workflowId === 'string') &&
-          (args.changeId === undefined || typeof args.changeId === 'string') &&
-          statusOnlyReadsRecords?.(args.workflowId, args.changeId) === true) ||
-        (tool === 'spec_workflow_run' &&
-          args.action === 'ground' &&
-          typeof args.changeId === 'string' &&
-          Object.keys(args).every(k =>
-            ['action', 'changeId', 'rawRequest'].includes(k),
-          ) &&
-          existingDraft?.(args.changeId) === true)));
+  const initial =
+    auto && singleProject ? projectDirectoryIdentity(store, session) : null;
+  const canUseAuto = () => {
+    if (!initial) return false;
+    const current = projectDirectoryIdentity(store, session);
+    return (
+      current?.directoryId === initial.directoryId &&
+      current.root === initial.root &&
+      (!store.getMeta('project-host-control-v1:' + session.repoId) || !!grant())
+    );
+  };
+  const autonomous = (tool: string, raw: Args) => {
+    const args = {...raw};
+    if (typeof args.description === 'string') delete args.description;
+    return (
+      (auto && canUseAuto() && routineOperation(tool, args, session, auto)) ||
+      tool === 'plan_update' ||
+      tool === 'decision_ask' ||
+      (Boolean(grant()) &&
+        (projectControlOperation(tool, args, session) ||
+          (tool === 'spec_workflow_run' &&
+            args.action === 'freeze' &&
+            explicitFreezeTarget !== undefined &&
+            args.workflowId === explicitFreezeTarget &&
+            Object.keys(args).every(
+              k => k === 'action' || k === 'workflowId',
+            )) ||
+          (tool === 'spec_workflow_run' &&
+            args.action === 'status' &&
+            Object.keys(args).every(k =>
+              ['action', 'workflowId', 'changeId'].includes(k),
+            ) &&
+            (args.workflowId === undefined ||
+              typeof args.workflowId === 'string') &&
+            (args.changeId === undefined ||
+              typeof args.changeId === 'string') &&
+            statusOnlyReadsRecords?.(args.workflowId, args.changeId) ===
+              true) ||
+          (tool === 'spec_workflow_run' &&
+            args.action === 'ground' &&
+            typeof args.changeId === 'string' &&
+            Object.keys(args).every(k =>
+              ['action', 'changeId', 'rawRequest'].includes(k),
+            ) &&
+            existingDraft?.(args.changeId) === true)))
+    );
+  };
   return {
     autonomous,
     approvalContext,

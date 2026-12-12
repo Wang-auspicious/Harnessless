@@ -627,6 +627,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
   schema(store);
   const sql = store.db;
   const git = new TaskGitCandidate(runner);
+  const savedMode = store.v4.getSession(source.sourceSessionId)?.permissionMode;
+  const workerPermission =
+    source.composerRun?.permissionMode ??
+    (savedMode === 'auto' || savedMode === 'plan' ? savedMode : 'ask');
   const root = join(ctx.dataDir, 'worktrees', 'chief');
   const now = () => new Date().toISOString();
   const lastTouchMsByThread = new Map<string, number>();
@@ -1560,19 +1564,16 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                   contextRatio,
                 });
               }, persistentAsk)
-            : workerRun
-              ? {
-                  invokeAgentModel: (
-                    input: Parameters<
-                      ModelGatewayEngine['invokeAgentModel']
-                    >[0],
-                  ) =>
-                    master.gateway.invokeAgentModel({
-                      ...input,
-                      composerRun: workerRun,
-                    }),
-                }
-              : master.gateway;
+            : {
+                invokeAgentModel: (
+                  input: Parameters<ModelGatewayEngine['invokeAgentModel']>[0],
+                ) =>
+                  master.gateway.invokeAgentModel({
+                    ...input,
+                    composerRun: workerRun,
+                    permissionMode: workerPermission,
+                  }),
+              };
           const workerAgentId = bot.gatewayAgentId;
           const info = {
             workerId,
@@ -1678,7 +1679,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
               );
               if (size > 0 && size <= 8192) {
                 const content = await git.git(thread.worktreePath, [
-                  'show',
+                  'cat-file',
+                  'blob',
                   head + ':' + path,
                 ]);
                 if (!content.includes('\0')) evidence.push({path, content});
@@ -1815,7 +1817,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             candidate.changedFiles.map(async file => {
               if (!draftSources.has(file)) deny('规格候选超出写入范围。');
               const content = await git.git(thread.worktreePath, [
-                'show',
+                'cat-file',
+                'blob',
                 candidate.commitSha + ':' + file,
               ]);
               return {file, content};
@@ -2905,6 +2908,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             },
             onWebFetch: recordWebFetch,
             composerRun,
+            permissionMode: workerPermission,
             onCommentary: (_id, text) => {
               event(
                 thread.id,

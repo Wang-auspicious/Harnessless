@@ -304,6 +304,17 @@ describe('Persistent CLI runtime invariants & fallbacks', () => {
       );
       assert.deepEqual(steeredTexts, ['switch to file B']);
 
+      await assert.rejects(
+        pool.acquire({
+          spec: baseSpec,
+          dataDir: '/tmp',
+          sessionId: 'sess-a',
+          hostTools: [],
+          onToolCall: async () => ({}),
+        }),
+        /active writer/,
+      );
+      assert.equal(pool.getActive(baseSpec.key), first.handle);
       // Graceful interrupt by session prefix stops the active channel.
       assert.equal(await pool.interruptBySessionPrefix('sess-a'), true);
       assert.equal(interruptCalls, 1);

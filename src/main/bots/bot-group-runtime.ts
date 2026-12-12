@@ -52,6 +52,7 @@ import type {SessionJournalStore} from '../session/session-journal-store.ts';
 import type {TurnStateMachine} from '../session/turn-state-machine.ts';
 import {
   isPersistentCliId,
+  NativeWriterBusyError,
   type PersistentCliPool,
 } from '../session/persistent-cli/persistent-cli-pool.ts';
 import {PersistentCliUnsupportedError} from '../codex/codex-app-server-session.ts';
@@ -469,6 +470,7 @@ export class BotGroupRuntime {
   }
 
   async wakeBotHome(input: {
+    readonly permissionMode?: CliPermissionMode;
     readonly botId: string;
     readonly cliId?: string;
     readonly model?: string;
@@ -553,6 +555,7 @@ export class BotGroupRuntime {
           systemPrompt: baseSystemPrompt,
           readOnly: false,
           permissionMode:
+            input.permissionMode ??
             this.roomPermissionModes.get(home.id) ??
             DEFAULT_CLI_PERMISSION_MODE,
           inheritExternalMcp: this.getInheritExternalMcp?.() ?? false,
@@ -565,7 +568,8 @@ export class BotGroupRuntime {
         },
         dataDir: this.dataDir,
         sessionId: botRoomSessionId(home.id),
-        hostTools: homeTools,
+        hostTools:
+          input.permissionMode === 'auto' && input.projectPath ? [] : homeTools,
         onToolCall: this.executeHomeHostTool
           ? async (toolName, args) =>
               this.executeHomeHostTool!({
@@ -699,9 +703,14 @@ export class BotGroupRuntime {
   waitForMessageTurns(
     messageId: string,
     timeoutMs = 300_000,
+    deferPending?: () => BotTurnRequester,
   ): Promise<readonly BotTurnSettledEvent[]> {
     const message = this.store.getMessage(messageId);
     if (!message?.turns.length) {
+      if (deferPending)
+        return Promise.reject(
+          new Error('No bot turn receipt for ' + messageId),
+        );
       return Promise.resolve([]);
     }
     const settled = new Map<string, BotTurnSettledEvent>();
@@ -745,6 +754,35 @@ export class BotGroupRuntime {
       const timer = setTimeout(() => {
         for (const unsubscribe of remove) {
           unsubscribe();
+        }
+        try {
+          const current = this.store.getMessage(messageId);
+          if (current) {
+            for (const turn of current.turns) {
+              if (turn.status !== 'running' && turn.status !== 'queued')
+                settled.set(turn.operationId, snapshot(turn, turn.status));
+            }
+            if (message.turns.every(t => settled.has(t.operationId))) {
+              resolve(results());
+              return;
+            }
+            const only =
+              current.turns.length === 1 ? current.turns[0] : undefined;
+            if (
+              deferPending &&
+              only &&
+              (only.status === 'running' || only.status === 'queued') &&
+              only.operationId === message.turns[0]?.operationId &&
+              !this.turnRequesters.has(only.operationId)
+            ) {
+              this.turnRequesters.set(only.operationId, deferPending());
+              resolve([]);
+              return;
+            }
+          }
+        } catch (error) {
+          reject(error);
+          return;
         }
         reject(
           new Error(
@@ -2504,7 +2542,10 @@ export class BotGroupRuntime {
           },
           dataDir: this.dataDir,
           sessionId: botRoomSessionId(input.group.id),
-          hostTools: homeTools,
+          hostTools:
+            input.permissionMode === 'auto' && input.group.projectPath
+              ? []
+              : homeTools,
           onToolCall:
             isHomeRoom && this.executeHomeHostTool
               ? async (toolName, args, callId) => {
@@ -2598,6 +2639,7 @@ export class BotGroupRuntime {
           }
         }
       } catch (error) {
+        if (error instanceof NativeWriterBusyError) throw error;
         await this.persistentPool.invalidate(poolKey);
         if (error instanceof PersistentCliUnsupportedError) {
           this.persistentPool.markProtocolUnsupported(cliId);
@@ -2621,6 +2663,7 @@ export class BotGroupRuntime {
       : await this.gateway.invokeAgentModel({
           agentId: input.bot.id,
           allowCli: !offlineDeterministic,
+          permissionMode: input.permissionMode,
           toolFree: !allowTools,
           enableTools: allowTools,
           toolsOverride: allowTools ? 'read,bash' : undefined,

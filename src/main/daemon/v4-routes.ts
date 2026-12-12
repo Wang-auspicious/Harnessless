@@ -2073,7 +2073,6 @@ export async function handleV4Route(
           keepAlive = undefined;
         }
       };
-      req.once('close', stopKeepAlive);
       res.once('close', stopKeepAlive);
       res.once('error', stopKeepAlive);
       try {
@@ -2141,7 +2140,6 @@ export async function handleV4Route(
         }
       } finally {
         stopKeepAlive();
-        req.off('close', stopKeepAlive);
         res.off('close', stopKeepAlive);
         res.off('error', stopKeepAlive);
       }

@@ -316,6 +316,17 @@ test('BotGroup enforces MAX_GROUP_HANDOFF_DEPTH fuse, human Stop fence, and star
     });
     await turnStarted;
     const waiting = stopRuntime.waitForMessageTurns(sent.message.id);
+    const defer = () =>
+      stopRuntime.waitForMessageTurns(sent.message.id, 5, () => ({
+        handle: 'bot:chief-supervisor',
+      }));
+    const guard = setTimeout(() => {}, 2000);
+    try {
+      assert.deepEqual(await defer(), []);
+      await assert.rejects(defer(), /Timed out/);
+    } finally {
+      clearTimeout(guard);
+    }
     const stopped = await stopRuntime.stopGroup(stopGroup.id);
     assert.equal((await waiting)[0]?.status, 'stopped');
     assert.equal(

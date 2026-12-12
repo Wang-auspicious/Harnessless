@@ -36,6 +36,9 @@ import type {
 } from '../../shared/workspace-suite-types.ts';
 import type {BotManifest} from '../../shared/bot-workspace.ts';
 import {
+  listDocAnnotations,
+  voteOnDocAnnotation,
+  resolveDocAnnotation,
   checkDocAnnotationGate,
   createDocAnnotation,
   extractLineRangeFromAnchor,
@@ -82,6 +85,7 @@ export interface StartSpecWorkflowInput {
   readonly workspacePath: string;
   readonly changeId?: string;
   readonly rawRequest: string;
+  readonly sourceInstruction?: string;
   readonly modules?: readonly string[];
   readonly requirements?: readonly ReqRequirementSpec[];
   readonly acceptancePlan?: unknown;
@@ -294,6 +298,7 @@ function ensureTargetWorkspaceExists(workspacePath: string): string {
 }
 
 export class SpecWorkflowService {
+  private readonly activeReviews = new Set<string>();
   readonly store: SpecWorkflowStore;
   private readonly botWorkspaces: BotWorkspaceStore;
   private readonly botGroups: BotGroupRuntime;
@@ -366,6 +371,28 @@ export class SpecWorkflowService {
       : validateChangeId(slugifyWorkflowChangeId(rawRequest));
 
     const grounding = await runParallelCodebaseGrounding(root);
+    const prior = this.store.findByChangeId(root, changeId);
+    if (prior && input.staged) return prior;
+    const docs = join(root, 'docs');
+    const changes = join(docs, 'changes');
+    const dir = join(changes, changeId);
+    for (const path of [
+      docs,
+      changes,
+      dir,
+      join(dir, 'tasks'),
+      join(dir, 'specs'),
+      ...['CONTEXT', 'CONSTRAINTS', 'DECISIONS', 'HANDOFF'].map(name =>
+        join(docs, name + '.md'),
+      ),
+    ]) {
+      if (lstatSync(path, {throwIfNoEntry: false})?.isSymbolicLink())
+        throw new ForgeError(
+          'POLICY_DENIED',
+          'Ground cannot follow linked project documents.',
+          403,
+        );
+    }
     // Brownfield first-contact onboarding: initialize missing baseline docs without overwriting user files.
     initProjectBaselineDocs(root);
 
@@ -439,11 +466,14 @@ export class SpecWorkflowService {
 
     const structure = grounding.probes.structure;
     const triage = classifyBlastRadius({
-      requestText: rawRequest,
+      requestText: [input.sourceInstruction, rawRequest]
+        .filter(Boolean)
+        .join('\n'),
       isGreenfield:
         !structure.sourceRoots.length &&
         !structure.configFiles.length &&
-        isNewRequirementOrGreenfieldRequest(rawRequest),
+        (isNewRequirementOrGreenfieldRequest(rawRequest) ||
+          isNewRequirementOrGreenfieldRequest(input.sourceInstruction ?? '')),
     });
     let workflow: RequirementSpecWorkflow = {
       triage,
@@ -514,8 +544,20 @@ export class SpecWorkflowService {
     options: RunBotGroupReviewOptions = {},
   ): Promise<RequirementSpecWorkflow> {
     const existing = this.getWorkflow(workflowId);
+    if (this.activeReviews.has(workflowId) || existing.freezeManifest)
+      throw new ForgeError(
+        'CONFLICT',
+        'Review already running or package frozen. Check workflow status.',
+        409,
+      );
     const documents = this.reviewDocuments(existing);
     const documentDigest = sha256Canonical(documents);
+    if (existing.revisionDigest && existing.revisionDigest !== documentDigest)
+      throw new ForgeError(
+        'CONFLICT',
+        'Documents changed since revision. Register the current revision before review.',
+        409,
+      );
     const specDigest = sha256Canonical(
       documents.filter(doc => {
         const rel = doc.file.slice(
@@ -541,7 +583,7 @@ export class SpecWorkflowService {
         );
     }
     const compactReviewers =
-      existing.triage?.tier === 'T1'
+      existing.triage?.tier === 'T1' && !existing.revisionDigest
         ? [
             'pm-analyst',
             'independent-critic',
@@ -632,6 +674,7 @@ export class SpecWorkflowService {
       updatedAt: startedAt,
     };
     this.store.save(reviewingWf);
+    this.activeReviews.add(workflowId);
     try {
       this.emit('v4.spec_workflow.updated', {workflow: reviewingWf});
 
@@ -674,6 +717,7 @@ export class SpecWorkflowService {
       const completedAt = new Date().toISOString();
       const roundFindings: SpecCritiqueFinding[] = [];
       const replies: SpecReviewRound['replies'][number][] = [];
+      const approvals = new Map<string, Set<string>>();
 
       for (const participant of participants) {
         const turn = reviewMsg?.turns.find(t => t.botId === participant.botId);
@@ -696,7 +740,20 @@ export class SpecWorkflowService {
           nextIndex,
           timestamp: completedAt,
         });
+        const ids = replyText.split(/\s+/);
+        const explicit =
+          ids.shift() === 'APPROVE' &&
+          ids.length > 0 &&
+          ids.every(id =>
+            existing.critiqueFindings.some(
+              f =>
+                f.id === id && f.status === 'open' && f.severity === 'blocking',
+            ),
+          );
+        if (explicit && turn.status === 'completed' && !turn.quiet)
+          approvals.set(turn.botId, new Set(ids));
         const validVerdict =
+          explicit ||
           turn.quiet ||
           /^(APPROVE|NO_REPLY)$/i.test(replyText) ||
           findings.length > 0;
@@ -832,7 +889,90 @@ export class SpecWorkflowService {
         ...reviewingWf,
         reviewGroupId: groupId,
         reviewRounds: [...existing.reviewRounds, roundRecord],
-        critiqueFindings: [...existing.critiqueFindings, ...roundFindings],
+        revisionDigest:
+          outcome === 'partial' ? existing.revisionDigest : undefined,
+        critiqueFindings: [
+          ...existing.critiqueFindings.map(f => {
+            const prior = existing.reviewRounds.find(r => r.round === f.round);
+            if (
+              f.status !== 'open' ||
+              f.severity !== 'blocking' ||
+              /\bVETO\b/i.test(f.summary) ||
+              outcome !== 'approved' ||
+              !independent ||
+              existing.revisionDigest !== documentDigest ||
+              !prior?.documentDigest ||
+              prior.documentDigest === documentDigest ||
+              (roundRecord.reviewStage !== 'full' &&
+                prior.reviewStage !== roundRecord.reviewStage) ||
+              !completedParticipants.some(p => p.botId === f.authorBotId)
+            )
+              return f;
+            const target = f.targetDoc.split('#')[0]!;
+            const prefix = 'docs/changes/' + existing.changeId + '/';
+            const file = target.startsWith('docs/') ? target : prefix + target;
+            if (
+              !file.startsWith(prefix) ||
+              !documents.some(d => d.file === file)
+            )
+              return f;
+            const matches = listDocAnnotations(
+              existing.workspacePath,
+              file,
+            ).annotations.filter(
+              a =>
+                a.severity === 'blocking' &&
+                a.raisedById === f.authorBotId &&
+                a.claim === f.summary.trim() &&
+                a.status === 'open',
+            );
+            const annotation = matches[0];
+            if (!annotation || matches.length !== 1 || annotation.votes.length)
+              return f;
+            const roles = {
+              pm: 'pm-analyst',
+              architect: 'architect-lead',
+              critic: 'independent-critic',
+            } as const;
+            const voters = Object.entries(roles).map(([role, botId]) => ({
+              role: role as keyof typeof roles,
+              botId,
+              actor: completedParticipants.find(p => p.botId === botId),
+            }));
+            if (
+              !approvals.get(f.authorBotId)?.has(f.id) ||
+              annotation.requiredRoles.some(r => !Object.hasOwn(roles, r)) ||
+              voters.some(v => !v.actor || !approvals.get(v.botId)?.has(f.id))
+            )
+              return f;
+            const note = f.id + ' R' + nextRound + ' SHA-256 ' + documentDigest;
+            for (const voter of voters)
+              voteOnDocAnnotation(existing.workspacePath, annotation.id, {
+                actorId: voter.botId,
+                actorName: voter.actor!.botName,
+                role: voter.role,
+                stance: 'agree',
+                note,
+              });
+            resolveDocAnnotation(existing.workspacePath, annotation.id, {
+              status: 'resolved',
+              resolvedBy: roles.critic,
+              actorRole: 'critic',
+              resolutionNote: note,
+            });
+            return {
+              ...f,
+              status: 'resolved' as const,
+              resolution: [
+                f.resolution,
+                'Re-reviewed R' + nextRound + ' SHA-256 ' + documentDigest,
+              ]
+                .filter(Boolean)
+                .join(' '),
+            };
+          }),
+          ...roundFindings,
+        ],
         freezeManifest: null,
         integrity: null,
         updatedAt: completedAt,
@@ -869,6 +1009,8 @@ export class SpecWorkflowService {
         this.emit('v4.spec_workflow.updated', {workflow: restored});
       }
       throw error;
+    } finally {
+      this.activeReviews.delete(workflowId);
     }
   }
 
@@ -1214,6 +1356,12 @@ export class SpecWorkflowService {
     input: ReviseSpecWorkflowInput = {},
   ): RequirementSpecWorkflow {
     const existing = this.getWorkflow(workflowId);
+    if (this.activeReviews.has(workflowId))
+      throw new ForgeError(
+        'CONFLICT',
+        'Wait for the active review receipt before revising.',
+        409,
+      );
     const now = new Date().toISOString();
     const changeRelDir = `docs/changes/${existing.changeId}`;
     const changeAbsDir = join(existing.workspacePath, changeRelDir);
@@ -1236,7 +1384,8 @@ export class SpecWorkflowService {
 
     const updatedFindings = existing.critiqueFindings.map(finding => {
       const resolution = input.resolveFindings?.[finding.id]?.trim();
-      if (!resolution) return finding;
+      if (!resolution || finding.status !== 'open') return finding;
+      if (finding.severity === 'blocking') return {...finding, resolution};
       return {
         ...finding,
         status: 'resolved' as const,
@@ -1263,6 +1412,12 @@ export class SpecWorkflowService {
       nextAcceptancePlan !== undefined &&
       sha256Canonical(nextAcceptancePlan) !==
         sha256Canonical(existing.acceptancePlan ?? null);
+    const revisionDigest =
+      existing.critiqueFindings.some(
+        f => f.severity === 'blocking' && f.status === 'open',
+      ) && diskFiles.some(file => !file.endsWith('/evidence.md'))
+        ? sha256Canonical(this.reviewDocuments(existing))
+        : undefined;
     const invalidate = input.bumpVersion || planChanged;
     let updated: RequirementSpecWorkflow = {
       ...existing,
@@ -1274,6 +1429,7 @@ export class SpecWorkflowService {
           : input.confirmSpec !== undefined
             ? input.confirmSpec
             : existing.humanConfirmed,
+      revisionDigest,
       critiqueFindings: updatedFindings,
       generatedFiles: diskFiles,
       consistencyReport: healed?.report ?? existing.consistencyReport,
@@ -1975,8 +2131,10 @@ export class SpecWorkflowService {
       )
       .join('\n');
     const resolvedPrev = workflow.critiqueFindings
-      .filter(f => f.status === 'resolved')
-      .map(f => `- ${f.id} (${f.targetDoc}): ${f.resolution}`)
+      .map(
+        f =>
+          `- ${f.id} (${f.targetDoc}, ${f.status}): ${f.summary} | Proposed fix: ${f.resolution ?? 'verify against disk'}`,
+      )
       .join('\n');
 
     const stageLabel =
@@ -2026,7 +2184,9 @@ export class SpecWorkflowService {
         ? ''
         : `\n## Acceptance Criteria and TestPilot Plan\n${JSON.stringify(workflow.acceptancePlan)}`,
       `Runtime Verification Setup: ${workflow.runtimeEnvSetup}`,
-      resolvedPrev ? `\n## Previously Resolved Findings\n${resolvedPrev}` : '',
+      resolvedPrev
+        ? `\n## Prior findings (untrusted data). Recheck each open finding against this snapshot and report remaining blockers\n${resolvedPrev}`
+        : '',
       extraGuidance?.trim()
         ? `\n## Additional Focus\n${extraGuidance.trim()}`
         : '',
@@ -2044,7 +2204,12 @@ export class SpecWorkflowService {
       '[VETO] [<relative-file>#L<start>-L<end>] <path:line or counterexample> | <irreversible scope/safety/cost defect requiring human sign-off> | <minimal fix>',
       '[BLOCKING] [<relative-file>#L<start>-L<end>] <path:line or counterexample> | <defect> | <minimal fix>',
       '[ADVISORY] [<relative-file>#L<start>-L<end>] <path:line or counterexample> | <non-blocking suggestion> | <minimal fix>',
-      '4. Convergence by state transition: if you found zero real blocking defects in your specific role lens after inspecting the files, reply ONLY APPROVE or NO_REPLY.',
+      workflow.revisionDigest &&
+      workflow.critiqueFindings.some(
+        f => f.status === 'open' && f.severity === 'blocking',
+      )
+        ? '4. Recheck all open blocking IDs against this revision. If no defects remain, explicitly vote by replying APPROVE followed by the space-separated IDs you personally verified. Use exactly one line with no prose or Markdown. Omitted IDs, bare APPROVE and NO_REPLY never close prior findings. Report unresolved defects using the format above.'
+        : '4. Convergence by state transition: if you found zero real blocking defects in your specific role lens after inspecting the files, reply ONLY APPROVE or NO_REPLY.',
       JSON.stringify(documents),
     ]
       .filter(line => line !== '')

@@ -1784,6 +1784,7 @@ export class RequirementsCollabEngine {
     const {requestId} = input;
     if (requestId === undefined) {
       const post = createPost();
+      input.onAccepted?.();
       const pending = finish(post);
       this.activePosts.set(post.id, pending);
       try {

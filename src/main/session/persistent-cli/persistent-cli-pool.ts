@@ -66,6 +66,8 @@ function defaultCreateHandle(
   return new ClaudePersistentSession(spec);
 }
 
+export class NativeWriterBusyError extends Error {}
+
 /**
  * Manages long-lived native CLI connections (Pi RPC, Codex app-server, Claude
  * stream-json) alongside their turn-routed host tool bridges.
@@ -73,6 +75,7 @@ function defaultCreateHandle(
  * idle TTL eviction, protocol-unsupported fallback tracking, and clean shutdown.
  */
 export class PersistentCliPool {
+  private readonly acquiring = new Set<string>();
   private readonly entries = new Map<string, PooledEntry>();
   private readonly unsupportedClis = new Set<PersistentCliId>();
   private readonly idleTtlMs: number;
@@ -150,6 +153,22 @@ export class PersistentCliPool {
   }
 
   async acquire(
+    input: AcquirePersistentCliInput,
+  ): Promise<AcquiredPersistentCli> {
+    const key = input.spec.key;
+    if (this.acquiring.has(key) || this.getActive(key)?.isRunning)
+      throw new NativeWriterBusyError(
+        'Native thread busy: already has an active writer. Wait for its receipt before retrying.',
+      );
+    this.acquiring.add(key);
+    try {
+      return await this.acquireIdle(input);
+    } finally {
+      this.acquiring.delete(key);
+    }
+  }
+
+  private async acquireIdle(
     input: AcquirePersistentCliInput,
   ): Promise<AcquiredPersistentCli> {
     if (this.disposed) {

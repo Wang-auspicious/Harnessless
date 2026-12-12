@@ -162,6 +162,7 @@ export interface RequirementSpecWorkflow {
   readonly openQuestions: readonly ReqOpenQuestion[];
   readonly humanConfirmed: boolean;
   readonly reviewGroupId: string | null;
+  readonly revisionDigest?: string;
   readonly reviewRounds: readonly SpecReviewRound[];
   readonly critiqueFindings: readonly SpecCritiqueFinding[];
   readonly generatedFiles: readonly string[];

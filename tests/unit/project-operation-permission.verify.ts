@@ -33,6 +33,62 @@ test('project authority survives reopening and each dispatch observes revocation
     });
     const {session} = runtime.master.createProjectConversation(repo.id, 'en');
     assert.equal(projectPermission(runtime.store, session), null);
+    const autoScope = () =>
+      turnHostPermission(
+        runtime.store,
+        session,
+        true,
+        undefined,
+        undefined,
+        undefined,
+        {
+          workflows: () => [],
+          enabled: id => id === 'pm-analyst',
+        },
+      );
+    const auto = autoScope();
+    const wake = {repoId: repo.id, botId: 'pm-analyst', description: 'wake'};
+    assert.ok(auto.consume('bot_wake', wake));
+    assert.ok(auto.consume('bot_message', {...wake, message: 'draft'}));
+    assert.ok(
+      auto.consume('bot_message', {
+        ...wake,
+        projectPath: dir,
+        waitForReply: true,
+        message: 'revise',
+      }),
+    );
+    assert.ok(
+      auto.consume('repo_inspect', {repoId: repo.id, description: 'probe'}),
+    );
+    assert.ok(
+      auto.consume('spec_workflow_run', {
+        action: 'ground',
+        changeId: 'demo',
+        description: 'ground',
+      }),
+    );
+    assert.ok(!auto.consume('bot_wake', {...wake, repoId: 'other'}));
+    assert.ok(
+      !auto.consume('bot_message', {
+        ...wake,
+        message: 'draft',
+        projectPath: root,
+      }),
+    );
+    assert.ok(!auto.consume('bot_wake', {...wake, model: 'other'}));
+    assert.ok(
+      !auto.consume('spec_workflow_run', {
+        action: 'ground',
+        changeId: '../outside',
+      }),
+    );
+    assert.ok(
+      !auto.consume('spec_workflow_run', {
+        action: 'review',
+        workflowId: 'other',
+      }),
+    );
     const grant = projectPermission(runtime.store, session, 'grant');
     assert.ok(grant);
     await runtime.stop();
@@ -97,6 +153,7 @@ test('project authority survives reopening and each dispatch observes revocation
     renameSync(dir, dir + '-replacement');
     renameSync(dir + '-saved', dir);
     projectPermission(runtime.store, session, 'revoke');
+    assert.ok(!autoScope().consume('bot_wake', wake));
     assert.ok(!turn.consume('spec_workflow_run', freeze));
     assert.ok(!turn.consume('thread_list_status', {}));
   } finally {
