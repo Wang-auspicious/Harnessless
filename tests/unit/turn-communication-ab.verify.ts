@@ -5,10 +5,10 @@ import {turnCommunicationContract} from '../../src/shared/turn-communication-con
 test('turn communication contract is deterministic and bilingual', () => {
   const en = turnCommunicationContract(true);
   const zh = turnCommunicationContract(false);
-  assert.match(en, /Before your first tool call/);
-  assert.match(en, /brief update/);
+  assert.match(en, /Before the first tool call of a multi-step task/);
+  assert.match(en, /brief one-sentence update/);
   assert.match(en, /outcome/);
-  assert.match(zh, /第一次调用工具前/);
+  assert.match(zh, /第一次工具调用前/);
   assert.match(zh, /简短进展/);
   assert.match(zh, /结论/);
   assert.notEqual(en, zh);

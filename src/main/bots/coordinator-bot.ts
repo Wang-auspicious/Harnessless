@@ -127,10 +127,6 @@ export class CoordinatorBot {
   private readonly options: CoordinatorBotOptions;
   private readonly workQueue = new CoordinatorWorkQueue();
   private readonly repositoryLocks = new WorktreeLockManager();
-  private readonly delegatedMeta = new Map<
-    string,
-    ScopedCandidateThreadMeta & {readonly activeAgentId: string}
-  >();
 
   constructor(options: CoordinatorBotOptions) {
     this.options = options;
@@ -140,35 +136,27 @@ export class CoordinatorBot {
     sessionId: string,
     threadId: string,
   ): (ScopedCandidateThreadMeta & {readonly activeAgentId?: string}) | null {
-    const cached = this.delegatedMeta.get(threadId);
-    if (cached && cached.sessionId === sessionId) return cached;
-    const receipt = this.options.store.v4.getScopedEditReceipt(threadId);
-    if (!receipt || receipt.sessionId !== sessionId) return null;
-    const artifact = this.options.store.v4.getScopedEditArtifact(threadId);
-    const chiefRow = this.options.store.db
+    const {store} = this.options;
+    const chiefRow = store.db
       .prepare(
-        'SELECT source_post_id, bot_id, status FROM chief_threads WHERE id = ? LIMIT 1',
+        "SELECT source_post_id, bot_id, status,scope_json FROM chief_threads WHERE id=? AND session_id=? AND mode='delegated'",
       )
-      .get(threadId) as
-      {source_post_id?: string; bot_id?: string; status?: string} | undefined;
-    const humanPost = this.options.store.db
-      .prepare(
-        "SELECT id FROM v4_collab_posts WHERE session_id = ? AND author_kind = 'human' ORDER BY rowid DESC LIMIT 1",
-      )
-      .get(sessionId) as {id?: string} | undefined;
-    const sourcePostId = chiefRow?.source_post_id || humanPost?.id;
+      .get(threadId, sessionId);
+    if (
+      !chiefRow?.source_post_id ||
+      !['done', 'failed'].includes(String(chiefRow.status))
+    ) {
+      return null;
+    }
+    const sourcePostId = String(chiefRow.source_post_id);
     return {
       threadId,
       sessionId,
       sourcePostId,
-      rootPostId: sourcePostId ?? threadId,
-      status: artifact
-        ? 'done'
-        : chiefRow?.status === 'done'
-          ? 'done'
-          : 'failed',
-      fileScope: receipt.authorizedPaths,
-      activeAgentId: chiefRow?.bot_id,
+      rootPostId: sourcePostId,
+      status: chiefRow.status === 'done' ? 'done' : 'failed',
+      fileScope: JSON.parse(String(chiefRow.scope_json)) as string[],
+      activeAgentId: String(chiefRow.bot_id),
     };
   }
 
@@ -198,64 +186,77 @@ export class CoordinatorBot {
             const threadId = `wk-${randomUUID().slice(0, 8)}`;
             const activeAgentId = spec.subagents?.[0] ?? 'agent-coordinator';
             const rootPostId = options.sourcePostId;
-            this.delegatedMeta.set(threadId, {
-              threadId,
-              sessionId,
-              sourcePostId: options.sourcePostId,
-              rootPostId,
-              status: 'running',
-              fileScope: spec.fileScope ?? [],
-              activeAgentId,
-            });
-            try {
-              const result = await options.run(
-                {threadId, rootPostId, activeAgentId},
-                spec.goal,
-                spec,
-              );
-              if (result.artifact) {
-                this.options.store.v4.completeScopedEditReceipt(
-                  threadId,
-                  result.artifact,
-                );
-              }
-              this.delegatedMeta.set(threadId, {
+            const {store, collab} = this.options;
+            const startedAt = new Date().toISOString();
+            const fileScope = spec.fileScope ?? [];
+            store.db
+              .prepare(
+                `INSERT INTO chief_threads
+              (id,session_id,repo_id,source_session_id,source_post_id,channel_id,bot_id,thread_kind,title,goal,mode,status,scope_json,created_at,updated_at)
+              VALUES (?,?,?,?,?,?,?,?,?,?,'delegated','running',?,?,?)`,
+              )
+              .run(
                 threadId,
                 sessionId,
-                sourcePostId: options.sourcePostId,
+                store.v4.getSessionOrThrow(sessionId).repoId,
+                sessionId,
                 rootPostId,
-                status: result.status,
-                fileScope: spec.fileScope ?? [],
+                options.channelId,
                 activeAgentId,
+                fileScope.length ? 'bot_task' : 'research',
+                spec.title,
+                spec.goal,
+                JSON.stringify(fileScope),
+                startedAt,
+                startedAt,
+              );
+            const worker = {threadId, rootPostId, activeAgentId};
+            const finish = (result: BotThreadResult) => {
+              store.db
+                .prepare(
+                  'UPDATE chief_threads SET status=?,last_summary=?,model_label=?,error=?,updated_at=? WHERE id=?',
+                )
+                .run(
+                  result.status,
+                  result.content,
+                  result.modelLabel,
+                  result.status === 'failed' ? result.content : null,
+                  new Date().toISOString(),
+                  threadId,
+                );
+              collab.postAgentNotice(sessionId, {
+                channelId: options.channelId,
+                parentPostId: rootPostId,
+                authorId: activeAgentId,
+                authorName:
+                  this.options.gateway
+                    .listAgents()
+                    .find(a => a.id === activeAgentId)?.displayName ??
+                  spec.title,
+                modelLabel: result.modelLabel,
+                content: result.content,
               });
               return {
-                threadId,
-                rootPostId,
+                ...worker,
                 title: spec.title,
-                activeAgentId,
                 status: result.status,
                 summary: result.content,
               };
-            } catch (error) {
-              const msg =
-                error instanceof Error ? error.message : String(error);
-              this.delegatedMeta.set(threadId, {
-                threadId,
-                sessionId,
-                sourcePostId: options.sourcePostId,
-                rootPostId,
-                status: 'failed',
-                fileScope: spec.fileScope ?? [],
-                activeAgentId,
+            };
+            try {
+              const result = await options.run(worker, spec.goal, spec);
+              return store.atomic(() => {
+                if (result.artifact) {
+                  store.v4.completeScopedEditReceipt(threadId, result.artifact);
+                }
+                return finish(result);
               });
-              return {
-                threadId,
-                rootPostId,
-                title: spec.title,
-                activeAgentId,
-                status: 'failed' as const,
-                summary: msg,
-              };
+            } catch (error) {
+              return finish({
+                status: 'failed',
+                modelLabel: 'Bot Dispatch',
+                content: error instanceof Error ? error.message : String(error),
+              });
             }
           }),
         ),
@@ -649,7 +650,6 @@ export class CoordinatorBot {
             }),
         },
       );
-      for (const result of results) notice(result.summary, post.id);
       return results.length;
     }
 

@@ -353,18 +353,31 @@ export function recordBenchmarkPiResult(
   return outcome;
 }
 
-export function assertBenchmarkRestRoute(method: string, path: string): void {
+export function assertBenchmarkRestRoute(
+  method: string,
+  path: string,
+  sessionId?: string | null,
+): void {
   if (!benchmarkModelLocked()) return;
+  if (method === 'GET' && path === '/api/v4/threads' && sessionId?.trim()) {
+    return;
+  }
+  if (
+    (method === 'GET' || method === 'PATCH') &&
+    /^\/api\/v4\/sessions\/[^/]+\/verification$/.test(path)
+  ) {
+    return;
+  }
   if (
     method === 'POST' &&
-    /^\/api\/v4\/sessions\/[^/]+\/swarm\/threads\/sw-[a-f0-9]{8}\/candidate\/certify$/.test(
+    /^\/api\/v4\/sessions\/[^/]+\/swarm\/threads\/(?:sw|wk)-[a-f0-9]{8}\/candidate\/certify$/.test(
       path,
     )
   )
     return;
   if (
     method === 'GET' &&
-    /^\/api\/v4\/sessions\/[^/]+\/swarm\/threads\/sw-[a-f0-9]{8}\/candidate$/.test(
+    /^\/api\/v4\/sessions\/[^/]+\/swarm\/threads\/(?:sw|wk)-[a-f0-9]{8}\/candidate$/.test(
       path,
     )
   )
@@ -400,16 +413,12 @@ export function assertBenchmarkRestRoute(method: string, path: string): void {
     return;
   if (
     method === 'POST' &&
-    [
-      '/api/hubs',
-      '/api/repositories',
-      '/api/v4/onboard-folder',
-      '/api/v4/bot/inbox',
-    ].includes(path)
+    ['/api/v4/onboard-folder', '/api/v4/bot/inbox'].includes(path)
   )
     return;
-  const route =
-    /^\/api\/v4\/sessions\/[^/]+(\/turn|\/collab\/posts|\/swarm)?$/.exec(path);
+  const route = /^\/api\/v4\/sessions\/[^/]+(\/turn|\/collab\/posts)?$/.exec(
+    path,
+  );
   if (
     route &&
     ((method === 'GET' && route[1] !== '/turn') ||

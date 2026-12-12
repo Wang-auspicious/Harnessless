@@ -249,26 +249,27 @@ test('Bot inbox read-only dispatch excludes demo and benchmark registrations and
     });
     assert.equal(demo.session.sessionKind, 'demo');
     await assertEmpty();
-    await post('/api/v4/sessions/prune-demos', {});
+    assert.ok(
+      !app.store.v4.listWorkspaceSessions().some(s => s.id === demo.session.id),
+    );
     async function register(name: string) {
       const path = join(root, name);
       mkdirSync(path);
-      const hub = await post<{id: string}>('/api/hubs', {
+      const hub = app.store.createHub({
         name,
         rootPath: path,
+        description: name,
         permissionTier: 'supervised',
       });
-      return post<{id: string; hubId: string; localPath: string}>(
-        '/api/repositories',
-        {
-          hubId: hub.id,
-          localPath: path,
-          name,
-          tier: 'service',
-          boundedContext: name,
-          verifyCommand: 'node --test',
-        },
-      );
+      return app.store.registerRepository({
+        hubId: hub.id,
+        localPath: path,
+        name,
+        tier: 'service',
+        boundedContext: name,
+        contractSummary: name,
+        verifyCommand: 'node --test',
+      });
     }
     const benchmark = await register('基准仓库');
     app.store.v4.createSession({

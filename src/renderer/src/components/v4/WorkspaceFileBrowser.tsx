@@ -580,12 +580,13 @@ function WorkspaceFiles({
             }
           },
           failure => {
-            if (active)
+            if (active) {
               setSearchResult({
                 query: filter,
                 entries: [],
                 error: String(failure?.message ?? failure),
               });
+            }
           },
         ),
       150,
@@ -983,7 +984,9 @@ function WorkspaceFiles({
             onCommentReference={onCommentReference}
             onOpenFileLink={rawPath => {
               const target = documentFileTarget(selected.path, rawPath);
-              if (!target) return;
+              if (!target) {
+                return;
+              }
               if (target.path.endsWith('/')) {
                 findFile();
                 setFilter(target.path.replace(/\/+$/, ''));

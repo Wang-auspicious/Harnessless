@@ -1,3 +1,5 @@
+import {toolIdentifier} from '../../../../shared/tool-identifier.ts';
+export {toolIdentifier};
 /**
  * Natural-language tool-call consolidation and streaming timing utilities
  * for calm, low-noise conversation streams.
@@ -36,6 +38,7 @@ const EN_WORDS = {
   grep: ['Searched', 'code'],
   glob: ['Found', 'files'],
   web: ['Searched', 'the web'],
+  task_update: ['Updated', 'a task', '# tasks'],
   task: ['Dispatched', 'a thread', '# threads'],
   todo: ['Updated', 'plan'],
   projects: ['Listed', 'workspace projects'],
@@ -59,6 +62,7 @@ const ZH_WORDS: Record<Category, WordEntry> = {
   grep: ['搜索了', '代码'],
   glob: ['查找了', '文件'],
   web: ['检索了', '网页'],
+  task_update: ['更新了', '1 个任务', '# 个任务'],
   task: ['调度了', '1 个线程', '# 个线程'],
   todo: ['更新了', '计划'],
   projects: ['列出了', '工作区项目'],
@@ -78,6 +82,7 @@ const TOOL_CATEGORIES: Readonly<Record<string, Category>> = {
   repo_inspect: 'probe',
   qa_acceptance_run: 'probe',
   thread_spawn: 'task',
+  task_upsert: 'task_update',
   thread_steer: 'steer',
   note_or_adr_write: 'note',
   spec_workflow_run: 'note',
@@ -119,15 +124,6 @@ const TOOL_CATEGORIES: Readonly<Record<string, Category>> = {
   update_plan: 'todo',
   plan_update: 'todo',
 };
-
-export function toolIdentifier(name: string): string {
-  const first =
-    name
-      .trim()
-      .split(/[\s·(]/u)[0]
-      ?.toLowerCase() ?? '';
-  return first.split(/__|\./).at(-1) ?? first;
-}
 
 export function inferToolCategory(name: string): Category {
   const id = toolIdentifier(name);

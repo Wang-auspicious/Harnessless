@@ -33,6 +33,7 @@ export function requestBenchmarkJson(
     readonly token: string;
     readonly signal: AbortSignal;
     readonly body?: unknown;
+    readonly method?: 'PATCH';
   },
 ): Promise<unknown> {
   const {token, signal, body} = options;
@@ -56,7 +57,7 @@ export function requestBenchmarkJson(
     const outbound = request(
       url,
       {
-        method: payload === undefined ? 'GET' : 'POST',
+        method: options.method ?? (payload === undefined ? 'GET' : 'POST'),
         headers: {
           Authorization: `Bearer ${token}`,
           'Content-Type': 'application/json',

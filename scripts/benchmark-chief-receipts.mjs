@@ -9,49 +9,56 @@ export function verifyChiefReceipts(
   previousModelRow,
 ) {
   const source = posted.post;
-  const row = db
+  const turn = db
     .prepare(
-      'SELECT session_id,channel_id,reply_id,progress_json FROM v4_chief_turn_progress WHERE post_id=?',
+      'SELECT * FROM session_turns WHERE source_post_id=? AND session_id=? AND channel_id=?',
     )
-    .get(source.id);
+    .get(source.id, source.sessionId, source.channelId);
   const check = ok => {
     if (!ok)
       throw new Error(
         '总管源帖、工具回执、最终回复与锁定模型调用未能逐项对应。',
       );
   };
+  check(turn?.state === 'completed' && source.authorKind === 'human');
+  const entries = db
+    .prepare(
+      `SELECT kind,status,payload_json FROM session_journal_entries
+       WHERE session_id=? AND channel_id=? AND turn_id=?
+       AND (attempt_id=? OR (attempt_id=0 AND kind='user_message')) AND superseded_by_attempt_id IS NULL ORDER BY seq`,
+    )
+    .all(source.sessionId, source.channelId, turn.turn_id, turn.attempt_id)
+    .map(e => ({...e, payload: JSON.parse(e.payload_json)}));
+  const user = entries.find(e => e.kind === 'user_message');
   check(
-    row &&
-      row.session_id === source.sessionId &&
-      row.channel_id === source.channelId &&
-      source.authorKind === 'human',
+    user?.payload.postId === source.id &&
+      user.payload.content === source.content,
   );
-  const progress = JSON.parse(row.progress_json);
-  check(progress.sourceHash === sha256Text(source.content));
+  const completion = entries.find(e => e.kind === 'turn_completed');
+  check(completion?.status === 'completed');
   const reply = posted.detail.posts?.find(
-    post =>
-      post.id === row.reply_id &&
-      post.sessionId === row.session_id &&
-      post.channelId === row.channel_id &&
-      post.authorId === 'agent-coordinator' &&
-      post.authorKind === 'agent',
+    p =>
+      p.id === completion.payload.postId &&
+      p.sessionId === source.sessionId &&
+      p.channelId === source.channelId &&
+      p.authorKind === 'agent' &&
+      p.authorId === 'agent-coordinator',
+  );
+  const answer = entries.findLast(
+    e =>
+      e.kind === 'assistant_text' &&
+      e.status === 'completed' &&
+      !e.payload.intermediate,
   );
   check(
     reply &&
-      progress.answer?.content === reply.content &&
-      progress.answer.modelLabel === reply.modelLabel &&
+      answer?.payload.text === reply.content &&
+      turn.model_label === reply.modelLabel &&
       reply.modelLabel === 'pi · ' + BENCHMARK_PI_MODEL,
-  );
-  check(
-    !progress.pending &&
-      !progress.pendingBatch?.length &&
-      !progress.stopped &&
-      progress.decisions.length === progress.steps &&
-      progress.decisions.length > 0,
   );
   const rows = db
     .prepare(
-      'SELECT rowid AS seq, receipt_json FROM v4_chief_model_receipts WHERE post_id=? ORDER BY rowid',
+      'SELECT rowid AS seq, receipt_json FROM session_model_receipts WHERE turn_id=? ORDER BY rowid',
     )
     .all(source.id);
   const calls = rows.map(row => JSON.parse(row.receipt_json));
@@ -70,7 +77,9 @@ export function verifyChiefReceipts(
     call => call.chiefSource?.phase === 'decision',
   );
   check(
-    decisionCalls.length === progress.decisions.length &&
+    decisionCalls.length > 0 &&
+      decisionCalls.every((call, i) => call.chiefSource.step === i + 1) &&
+      decisionCalls.at(-1).outputHash === sha256Text(reply.content) &&
       calls.every(
         call =>
           call.route === 'local-cli' &&
@@ -82,96 +91,43 @@ export function verifyChiefReceipts(
           call.chiefSource?.postId === source.id,
       ),
   );
-  const toolRows = db
-    .prepare(
-      'SELECT id,name,argument_hash,state FROM v4_chief_tool_calls WHERE post_id=?',
-    )
-    .all(source.id);
+  const tools = entries.filter(e => e.kind === 'tool_call');
+  const publicTraces = (reply.attachments ?? [])
+    .filter(a => a.kind === 'tool_trace' && a.traceMode === 'compact')
+    .flatMap(a => a.traceSteps ?? []);
   const seen = new Set();
   const receipts = [];
-  for (const [i, decision] of progress.decisions.entries()) {
-    const modelCall = decisionCalls[i];
+  for (const tool of tools) {
+    const {tool: name, callId} = tool.payload;
     check(
-      modelCall.chiefSource.step === decision.step &&
-        decision.step === i + 1 &&
-        modelCall.outputHash === decision.outputHash &&
-        /^[0-9a-f]{64}$/.test(decision.outputHash),
+      name &&
+        callId &&
+        !seen.has(callId) &&
+        ['completed', 'failed'].includes(tool.status),
     );
+    seen.add(callId);
+    const state = tool.status === 'completed' ? 'done' : 'failed';
     check(
-      (decision.action === 'final') === (i === progress.decisions.length - 1),
+      publicTraces.some(
+        trace =>
+          trace.label === name && trace.id === callId && trace.status === state,
+      ),
     );
-    if (decision.action === 'final')
-      check(modelCall.finalTextHash === sha256Text(reply.content));
-    if (decision.action === 'tool')
-      check(
-        modelCall.toolName === decision.tool &&
-          modelCall.argumentsHash === decision.argumentHash,
-      );
-    if (decision.action === 'parallel') {
-      check(modelCall.batchHash === decision.argumentHash);
-      if (decision.members) {
-        check(
-          decision.members.length >= 2 &&
-            decision.members.length <= 4 &&
-            decision.members.length === modelCall.batchMembers?.length &&
-            decision.members.every(
-              (m, i) =>
-                modelCall.batchMembers[i]?.tool === m.tool &&
-                modelCall.batchMembers[i]?.argumentHash === m.argumentHash,
-            ),
-        );
-      }
-    }
-    const operations =
-      decision.action === 'parallel' ? (decision.members ?? []) : [decision];
-    for (const action of operations) {
-      const observation = progress.observations.find(
-        o => o.callId === action.callId && o.ok,
-      );
-      const tool = action.callId
-        ? toolRows.find(
-            r =>
-              r.id ===
-              sha256Text(
-                [source.sessionId, source.id, action.callId].join('/'),
-              ),
-          )
-        : null;
-      if (tool && !seen.has(tool.id)) {
-        check(
-          tool.name === action.tool &&
-            tool.argument_hash === action.argumentHash &&
-            (tool.state === 'done') === Boolean(observation),
-        );
-        seen.add(tool.id);
-      }
-      receipts.push({
-        step: decision.step,
-        action: decision.action,
-        modelOutputHash: decision.outputHash,
-        ...(tool
-          ? {callId: action.callId, tool: tool.name, state: tool.state}
-          : {}),
-      });
-    }
+    receipts.push({action: 'tool', callId, tool: name, state});
   }
   check(
-    seen.size === toolRows.length &&
-      progress.observations.filter(o => o.ok).length ===
-        toolRows.filter(r => r.state === 'done').length,
+    publicTraces.length === seen.size &&
+      publicTraces.every(trace => seen.has(trace.id)),
   );
-  const childCalls = calls.filter(call => call.chiefSource?.phase === 'tool');
-  check(
-    childCalls.every(
-      call =>
-        receipts.some(
-          r =>
-            r.step === call.chiefSource.step &&
-            r.callId === call.chiefSource.callId &&
-            r.state === 'done',
-        ) && /^[0-9a-f]{64}$/.test(call.outputHash),
-    ),
-  );
+  for (const call of calls) {
+    check(/^[0-9a-f]{64}$/.test(call.outputHash));
+    if (call.chiefSource.phase === 'tool')
+      check(seen.has(call.chiefSource.callId));
+  }
+  receipts.push({
+    action: 'final',
+    modelOutputHash: decisionCalls.at(-1).outputHash,
+  });
   return {
     reply,
     receipts,

@@ -11,8 +11,10 @@ import {
   verifyCandidateSignature,
   type SignedCandidateVerdict,
 } from '../../src/main/daemon/runtime-watchdog.ts';
-import type {SwarmSnapshot} from '../../src/shared/swarm-types.ts';
-import type {V4SessionDetail} from '../../src/shared/v4-types.ts';
+import type {
+  UnifiedThreadListing,
+  V4SessionDetail,
+} from '../../src/shared/v4-types.ts';
 import {
   BENCHMARK_MODEL_LOCK_VALUE,
   BENCHMARK_PI_MODEL,
@@ -100,8 +102,12 @@ test(
           language: 'zh-CN',
         });
         assert.equal(result.status, 201, JSON.stringify(result.body));
-        const swarm = (await api(uri + '/swarm')).body as SwarmSnapshot;
-        const thread = swarm.threads.find(
+        const listing = await api(
+          'threads?sessionId=' + encodeURIComponent(session.id),
+        );
+        assert.equal(listing.status, 200, JSON.stringify(listing.body));
+        const listingResult = listing.body as UnifiedThreadListing;
+        const thread = listingResult.threads.find(
           w => w.sourcePostId === (result.body as {post: {id: string}}).post.id,
         );
         assert.ok(thread);
@@ -131,14 +137,14 @@ test(
       ] as const) {
         const failed = await submit(allowed, file, content);
         assert.equal(failed.status, 'failed', JSON.stringify(failed));
-        assert.match(failed.summary, reason);
+        assert.match(failed.lastSummary, reason);
         failures.push({
           sourcePostId: failed.sourcePostId,
           threadId: failed.threadId,
           authorized: allowed,
           requested: file,
           status: failed.status,
-          reason: failed.summary,
+          reason: failed.lastSummary,
         });
         assert.equal(
           runtime.store.v4.getScopedEditArtifact(failed.threadId),
@@ -154,7 +160,7 @@ test(
         'review.md',
         '按真实工单更新\n',
       );
-      assert.equal(candidate.status, 'done', candidate.summary);
+      assert.equal(candidate.status, 'done', candidate.lastSummary);
       const artifact = runtime.store.v4.getScopedEditArtifact(
         candidate.threadId,
       )!;

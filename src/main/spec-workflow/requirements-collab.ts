@@ -1,4 +1,6 @@
 import {workspaceCommentContext} from '../session/workspace-comment-context.ts';
+import {chiefToolReceipt} from '../bots/chief-tool-display.ts';
+import {isPublicTool} from '../../shared/tool-identifier.ts';
 import {
   loadChiefWorkerEscalations,
   loadChiefWorkerReports,
@@ -2659,26 +2661,12 @@ export class RequirementsCollabEngine {
                   ),
                 ]
               : []),
-            ...(reply.tools.length || reply.summary
-              ? [
-                  {
-                    id: `receipts-${turnId}-a${attemptId}`,
-                    reasoningSummary: reply.summary,
-                    kind: 'tool_trace',
-                    title: isEn ? 'Tool receipts' : '工具执行回执',
-                    traceMode: 'compact',
-                    traceStatus: 'done',
-                    traceSteps: reply.tools.map((note, index) => ({
-                      id: note.callId ?? `step-${attemptId}-${index}`,
-                      kind: 'tool',
-                      label: note.tool,
-                      status: note.ok ? 'done' : 'failed',
-                      target: note.target,
-                      detail: note.ok ? note.displayOutput : note.result,
-                    })),
-                  } satisfies PostAttachment,
-                ]
-              : []),
+            ...chiefToolReceipt(
+              `receipts-${turnId}-a${attemptId}`,
+              reply.tools,
+              reply.summary,
+              isEn,
+            ),
           ],
         });
         answerPostId = answer.id;
@@ -2933,7 +2921,10 @@ export class RequirementsCollabEngine {
           ),
         );
       }
-      const attemptTools = attemptEntries.filter(e => e.kind === 'tool_call');
+      const attemptTools = attemptEntries.filter(
+        e =>
+          e.kind === 'tool_call' && isPublicTool(String(e.payload.tool ?? '')),
+      );
       if (attemptTools.length > 0) {
         partialAttachments.push({
           id: `receipts-${turnId}-a${attemptId}`,
@@ -3517,6 +3508,7 @@ export class RequirementsCollabEngine {
             });
         const traces = inv.toolTraces?.filter(
           trace =>
+            isPublicTool(trace.toolName) &&
             (!liveTools || !trace.shell) &&
             !(trace.webFetch && trace.callId && fetchCalls.has(trace.callId)),
         );

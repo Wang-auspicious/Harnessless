@@ -256,7 +256,7 @@ export class ForgeHttpServer {
     try {
       const method = req.method ?? 'GET';
       const path = url.pathname;
-      assertBenchmarkRestRoute(method, path);
+      assertBenchmarkRestRoute(method, path, url.searchParams.get('sessionId'));
 
       if (method === 'GET' && path === '/api/events') {
         res.writeHead(200, {

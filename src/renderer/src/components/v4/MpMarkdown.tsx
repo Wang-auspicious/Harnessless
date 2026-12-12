@@ -59,8 +59,10 @@ export function MpMarkdown({
       }
     };
     if (onFileClick) {
-      for (const el of links) enable(el, true, 'conversation-file-link');
-    } else if (files && refs.length)
+      for (const el of links) {
+        enable(el, true, 'conversation-file-link');
+      }
+    } else if (files && refs.length) {
       void files
         .resolve(refs)
         .then(found => {
@@ -94,6 +96,7 @@ export function MpMarkdown({
           }
         })
         .catch(() => {});
+    }
     for (const anchor of root.querySelectorAll<HTMLAnchorElement>('a[href]')) {
       const page = artifactUrl(anchor.href);
       if (page && files?.receipts.get(page.id)?.kind === 'published')
@@ -150,7 +153,9 @@ export function MpMarkdown({
     );
     if (copyBtn) {
       const codeText = copyBtn.getAttribute('data-mp-chat-copy') ?? '';
-      if (copyBtn.disabled || copyBtn.classList.contains('is-copied')) return;
+      if (copyBtn.disabled || copyBtn.classList.contains('is-copied')) {
+        return;
+      }
       copyBtn.disabled = true;
       const header = copyBtn.parentElement;
       header?.querySelector('[data-copy-error]')?.remove();

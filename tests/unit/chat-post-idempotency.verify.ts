@@ -13,8 +13,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
-import type {SwarmSnapshot} from '../../src/shared/swarm-types.ts';
 import type {
+  UnifiedThreadListing,
   CollabPostRecord,
   V4SessionDetail,
 } from '../../src/shared/v4-types.ts';
@@ -241,7 +241,11 @@ test('one channel send reaches SQLite and its handler once, including ordinary a
       editRun.post.id,
     );
     assert.equal(calls, editCalls);
-    const threads = (await api.request<SwarmSnapshot>(`${page}/swarm`)).threads;
+    const threads = (
+      await api.request<UnifiedThreadListing>(
+        `/api/v4/threads?sessionId=${encodeURIComponent(session.id)}`,
+      )
+    ).threads;
     assert.equal(
       threads.filter(thread => thread.sourcePostId === editRun.post.id).length,
       1,
@@ -255,9 +259,12 @@ test('one channel send reaches SQLite and its handler once, including ordinary a
       thread => thread.sourcePostId === editRun.post.id,
     );
     const committed = /Verified commit ([a-f0-9]{40,64})/.exec(
-      editThread?.summary ?? '',
+      editThread?.lastSummary ?? '',
     )?.[1];
-    assert.ok(committed, editThread?.summary ?? 'Scoped edit thread missing');
+    assert.ok(
+      committed,
+      editThread?.lastSummary ?? 'Scoped edit thread missing',
+    );
     const artifact = await runtime.runner.run({
       executable: 'git',
       args: ['show', `${committed}:result.mjs`],

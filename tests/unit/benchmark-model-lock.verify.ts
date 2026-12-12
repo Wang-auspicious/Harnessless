@@ -191,13 +191,18 @@ if (input.includes('续问检查') && !input.includes('第一条隔离问题')) 
 const drift = input.includes('错误身份探针');
 const appendix = '长正文'.repeat(14000)+'正文尾标';
 if (input.includes('核对长文') && !input.includes(appendix)) process.exit(15);
-const state = (()=>{try{return JSON.parse(input)}catch{return {}}})();
-const chatText = input.includes('第一条隔离问题') && !state.observations?.length
-  ? JSON.stringify({tool:'workspace_list_projects',args:{}})
-  : JSON.stringify({final:'这是隔离夹具的回复。'});
+(async()=>{
+if(input.includes('第一条隔离问题') && !input.includes('续问检查') && !drift) {
+ const res = await fetch(process.env.HARNESSLESS_BRIDGE_URL+'/tool-call',{method:'POST',
+   headers:{'Content-Type':'application/json','X-Harnessless-Bridge-Token':process.env.HARNESSLESS_BRIDGE_TOKEN},
+   body:JSON.stringify({tool:'plan_update',callId:'benchmark-plan',args:{items:[{phase:'Verification',content:'Read project brief',status:'completed'}]}})});
+ if(!res.ok || !(await res.json()).ok) process.exit(16);
+}
+const chatText = '这是隔离夹具的回复。';
 const text = input.includes('核对长文') ? JSON.stringify([{path:'README.md',replacements:[{before:'正文尾标',after:'核对通过'}]}])
   : input.includes('空仓实现') ? JSON.stringify([{path:'README.md',content:'# 隔离交付\\n'+appendix}]) : chatText;
 process.stdout.write(JSON.stringify({type: 'message_end', message: {role: 'assistant', provider: 'opencode-go', model: drift ? 'unexpected-fixture-model' : 'deepseek-v4.1-flash', stopReason: 'stop', content: [{type:'text',text}]}}) + '\\n');
+})().catch(()=>process.exit(17));
 `,
         {mode: 0o700},
       );
@@ -299,7 +304,11 @@ process.stdout.write(JSON.stringify({type: 'message_end', message: {role: 'assis
         .trim()
         .split('\n')
         .map(line => JSON.parse(line));
-      assert.equal(lockedCalls.length, 2);
+      assert.equal(lockedCalls.length, 1);
+      assert.equal(
+        (first['chiefReceipts'] as {tool: string}[])[0]!.tool,
+        'plan_update',
+      );
       assert.ok(
         lockedCalls.every(
           call =>
@@ -327,9 +336,11 @@ process.stdout.write(JSON.stringify({type: 'message_end', message: {role: 'assis
         import {readFileSync} from 'node:fs';
         import {verifyChiefReceipts} from './scripts/benchmark-chief-receipts.mjs';
         const [dbPath,postId,modelFile]=process.argv.slice(1),db=new DatabaseSync(dbPath,{readOnly:true});
-        const get=id=>db.prepare('SELECT id,session_id AS sessionId,channel_id AS channelId,author_kind AS authorKind,author_id AS authorId,content,model_label AS modelLabel FROM v4_collab_posts WHERE id=?').get(id);
-        const answerId=db.prepare('SELECT reply_id FROM v4_chief_turn_progress WHERE post_id=?').get(postId).reply_id;
+        try {
+        const get=id=>db.prepare('SELECT id,session_id AS sessionId,channel_id AS channelId,author_kind AS authorKind,author_id AS authorId,content,model_label AS modelLabel,attachments_json AS attachments FROM v4_collab_posts WHERE id=?').get(id);
+        const answerId=db.prepare("SELECT json_extract(payload_json,'$.postId') AS reply_id FROM session_journal_entries WHERE kind='turn_completed' AND turn_id=?").get(postId).reply_id;
         const posted={post:get(postId),detail:{posts:[get(answerId)]}};
+        posted.detail.posts[0].attachments=JSON.parse(posted.detail.posts[0].attachments);
         const receipts=readFileSync(modelFile,'utf8').trim().split('\\n').map(s=>JSON.parse(s));
         verifyChiefReceipts(db,posted,receipts,0);
         assert.throws(()=>verifyChiefReceipts(db,posted,receipts.slice(1),0));
@@ -338,7 +349,7 @@ process.stdout.write(JSON.stringify({type: 'message_end', message: {role: 'assis
         assert.throws(()=>verifyChiefReceipts(db,posted,receipts.map(r=>({...r,actualModels:['other-model']})),0));
         posted.detail.posts[0].content+='tampered';
         assert.throws(()=>verifyChiefReceipts(db,posted,receipts,0));
-        db.close();
+        } finally { db.close(); }
       `,
           join(runDir, 'data', 'harnessless.sqlite'),
           String(first['postId']),

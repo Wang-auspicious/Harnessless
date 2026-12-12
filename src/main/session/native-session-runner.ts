@@ -1,4 +1,5 @@
 import {workspaceCommentContext} from './workspace-comment-context.ts';
+import {isPublicTool} from '../../shared/tool-identifier.ts';
 import {
   DEFAULT_CLI_PERMISSION_MODE,
   type CliPermissionMode,
@@ -770,11 +771,20 @@ export class NativeSessionRunner {
       .join('\n');
     const pendingApprovals = (() => {
       try {
+        const approvalSessions = [input.session.id];
+        if (isBotInboxConversation(input.session.id)) {
+          for (const session of this.store.v4.listWorkspaceSessions()) {
+            if (input.repoIds.includes(session.repoId)) {
+              approvalSessions.push(session.id);
+            }
+          }
+        }
         const rows = this.store.db
           .prepare(
-            "SELECT summary, risk_tier FROM v4_command_approvals WHERE session_id=? AND status='pending' ORDER BY created_at DESC LIMIT 8",
+            `SELECT summary, risk_tier FROM v4_command_approvals
+             WHERE session_id IN (SELECT value FROM json_each(?)) AND status='pending' ORDER BY created_at DESC LIMIT 8`,
           )
-          .all(input.session.id) as Array<{
+          .all(JSON.stringify(approvalSessions)) as Array<{
           summary?: string;
           risk_tier?: string;
         }>;
@@ -1262,7 +1272,11 @@ export class NativeSessionRunner {
     const hostToolNames = new Set(hostTools.map(t => t.name));
 
     const handleLiveToolEvent = (ev: CliLiveToolEvent) => {
-      if (hostToolNames.has(ev.toolName) || hostHandledCallIds.has(ev.callId)) {
+      if (
+        !isPublicTool(ev.toolName) ||
+        hostToolNames.has(ev.toolName) ||
+        hostHandledCallIds.has(ev.callId)
+      ) {
         return;
       }
       if (ev.phase === 'start') {
