@@ -1,0 +1,51 @@
+.review-decision-dock {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  max-height: 46vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 12px;
+  border: 1px solid var(--mp-rule);
+  border-radius: 12px;
+  background: var(--mp-panel-subtle);
+  color: var(--mp-text);
+  line-height: 1.5;
+}
+.review-decision-dock small, .review-decision-row span {
+  color: var(--mp-text-secondary);
+}
+.review-decision-dock .sd-input {
+  width: 100%;
+  min-width: 0;
+}
+.review-decision-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.review-decision-row > :last-child {
+  margin-inline-start: auto;
+}
+
+.review-decision-evidence {
+  display: grid;
+  gap: 6px;
+  min-height: 4em;
+  overflow: auto;
+}
+.review-decision-evidence details:not([open]),
+.review-decision-evidence summary {
+  display: inline;
+}
+.review-decision-evidence summary {
+  color: var(--mp-text-secondary);
+  cursor: pointer;
+  text-decoration: underline;
+}
+.review-decision-dock > :not(.review-decision-evidence) {
+  flex-shrink: 0;
+}

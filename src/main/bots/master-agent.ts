@@ -724,6 +724,7 @@ export class MasterAgentEngine {
             workflowId: updated.id,
             status: updated.status,
             reviewRounds: updated.reviewRounds.length,
+            pendingAnnotations: this.specWorkflows.annotationBlockers(updated),
             openBlockers: updated.critiqueFindings.filter(
               f => f.status === 'open' && f.severity === 'blocking',
             ).length,

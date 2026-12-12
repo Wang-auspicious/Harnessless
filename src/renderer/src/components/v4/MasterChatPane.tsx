@@ -2,6 +2,7 @@ import {inferCliHistoryCapabilitiesFromLabel} from '../../../../shared/cli-histo
 import {ProjectPermissionMenu} from './approval/ProjectPermissionMenu.tsx';
 import {sessionStore} from '../../store/session-store.ts';
 import {ApprovalReceipt} from './approval/ApprovalReceipt.tsx';
+import {ReviewDecisionDock} from './approval/ReviewDecisionDock.tsx';
 import {ChatApprovalDock} from './approval/ChatApprovalDock.tsx';
 import type {SuperAgentAttentionItem} from '../../../../shared/twin-checkpoint-types.ts';
 import {SLASH_COMMANDS} from './composer-commands.ts';
@@ -1485,14 +1486,23 @@ function MasterChatContent({
   const composerSeat = (
     <ComposerSeat
       prompt={
-        <ChatApprovalDock
-          approvals={chatApprovals}
-          decisions={chatDecisions}
-          onOpenDecision={onOpenDecision}
-          language={language}
-          busy={busy}
-          onResolve={onResolveCommandApproval}
-        />
+        <>
+          {session?.workspacePath && (
+            <ReviewDecisionDock
+              key={session.id}
+              sessionId={session.id}
+              language={language}
+            />
+          )}
+          <ChatApprovalDock
+            approvals={chatApprovals}
+            decisions={chatDecisions}
+            onOpenDecision={onOpenDecision}
+            language={language}
+            busy={busy}
+            onResolve={onResolveCommandApproval}
+          />
+        </>
       }
       ref={composerRef}
       onDragOver={e => {

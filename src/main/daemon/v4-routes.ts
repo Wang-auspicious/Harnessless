@@ -2490,6 +2490,29 @@ export async function handleV4Route(
     return true;
   }
 
+  const reviewDecisionsMatch =
+    /^\/api\/v4\/sessions\/([^/]+)\/review-decisions$/.exec(path);
+  if (reviewDecisionsMatch && (method === 'GET' || method === 'POST')) {
+    const session = master
+      .getStore()
+      .v4.getSessionOrThrow(decodeURIComponent(reviewDecisionsMatch[1]!));
+    const ws = session.workspacePath;
+    if (!ws) throw new ForgeError('VALIDATION_ERROR', '缺少项目目录。', 400);
+    const service = master.specWorkflows;
+    const result =
+      method === 'POST'
+        ? await service.decideReview(
+            ws,
+            (await helpers.readJsonBody(req)) as Record<string, unknown>,
+          )
+        : undefined;
+    helpers.sendJson(res, 200, {
+      cards: service.reviewCards(ws),
+      status: result?.status,
+    });
+    return true;
+  }
+
   const docAnnMatch =
     /^\/api\/v4\/sessions\/([^/]+)\/doc-annotations(?:\/([^/]+)\/(vote|resolve))?$/.exec(
       path,
@@ -2546,9 +2569,9 @@ export async function handleV4Route(
     if (method === 'POST' && annId && action === 'vote') {
       const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
       const updated = voteOnDocAnnotation(ws, annId, {
-        actorId: String(body.actorId ?? 'human'),
-        actorName: String(body.actorName ?? 'Reviewer'),
-        role: String(body.role ?? 'human') as DocAnnotationRole,
+        actorId: 'human',
+        actorName: '人类',
+        role: 'human',
         stance: String(body.stance ?? 'agree') as DocAnnotationStance,
         note: typeof body.note === 'string' ? body.note : undefined,
       });

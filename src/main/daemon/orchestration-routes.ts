@@ -824,6 +824,7 @@ export async function handleOrchestrationRoute(
     /^\/api\/v4\/orchestration\/req\/workflows\/([^/]+)\/freeze$/.exec(path);
   if (req.method === 'POST' && wfFreezeMatch) {
     const id = decodeURIComponent(wfFreezeMatch[1]!);
+    await master.specWorkflows.prepareFreeze(id);
     const workflow = master.specWorkflows.freezeWorkflow(id);
     helpers.sendJson(res, 200, {workflow});
     return true;
