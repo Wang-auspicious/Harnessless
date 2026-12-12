@@ -1,3 +1,4 @@
+import {documentFileTarget} from '../../src/renderer/src/components/v4/workspace-file-navigation.ts';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {renderMarkdownToHtml} from '../../src/renderer/src/lib/mp-markdown/chatMarkdown.ts';
@@ -26,4 +27,16 @@ test('bare workspace files in Chinese prose can be opened without line numbers o
   ]);
   assert.deepEqual(references('https://example.test/README.md'), []);
   assert.deepEqual(references('```ts\nimport "./file.ts";\n```'), []);
+});
+
+test('document links resolve from the document folder and preserve line ranges', () => {
+  assert.deepEqual(documentFileTarget('docs/guide.md', './a.md'), {
+    path: 'docs/a.md',
+  });
+  assert.deepEqual(documentFileTarget('docs\\guide.md', '../src/a.ts#L2-L8'), {
+    path: 'src/a.ts',
+    line: 2,
+    endLine: 8,
+  });
+  assert.equal(documentFileTarget('docs/guide.md', '../../outside.md'), null);
 });

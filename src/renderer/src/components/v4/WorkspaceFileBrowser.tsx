@@ -11,7 +11,10 @@ import type {
   WorkspacePreview,
   WorkspaceTreeEntry,
 } from '../../../../shared/workspace-browser.ts';
-import type {WorkspaceFileRequest} from './workspace-file-navigation.ts';
+import {
+  documentFileTarget,
+  type WorkspaceFileRequest,
+} from './workspace-file-navigation.ts';
 import {ClaudeFileIcon} from './ClaudeFileIcon.tsx';
 import {CdsIcon} from './CdsIcon.tsx';
 import {WorkspaceSource} from './WorkspaceSource.tsx';
@@ -553,16 +556,20 @@ function WorkspaceFiles({
   const alive = useRef(true);
   const requests = useRef(new Map<string, symbol>());
   const [filter, setFilter] = useState('');
+  const [searchAttempt, retrySearch] = useState(0);
   const [searchResult, setSearchResult] = useState<{
     query: string;
+    error?: string;
     entries: WorkspaceTreeEntry[];
   }>();
-  const matches = searchResult?.query === filter ? searchResult.entries : [];
+  const result = searchResult?.query === filter ? searchResult : undefined;
+  const matches = result?.entries ?? [];
   useEffect(() => {
     if (!filter.trim() || !sessionId) {
       setSearchResult(undefined);
       return;
     }
+    setSearchResult(undefined);
     let active = true;
     const timer = window.setTimeout(
       () =>
@@ -572,10 +579,13 @@ function WorkspaceFiles({
               setSearchResult({query: filter, entries});
             }
           },
-          () => {
-            if (active) {
-              setSearchResult({query: filter, entries: []});
-            }
+          failure => {
+            if (active)
+              setSearchResult({
+                query: filter,
+                entries: [],
+                error: String(failure?.message ?? failure),
+              });
           },
         ),
       150,
@@ -584,7 +594,7 @@ function WorkspaceFiles({
       active = false;
       window.clearTimeout(timer);
     };
-  }, [filter, sessionId, threadId]);
+  }, [filter, sessionId, threadId, searchAttempt]);
   useEffect(() => {
     scopes.delete(scope);
     scopes.set(scope, state);
@@ -702,8 +712,8 @@ function WorkspaceFiles({
       search.current?.select();
     });
   }, [compact]);
-  const openPath = (path: string, line?: number) => {
-    select({path, line});
+  const openPath = (path: string, line?: number, endLine?: number) => {
+    select({path, line, endLine});
     anchor.current = path;
     setPicked(new Set());
     setOverlay(false);
@@ -972,18 +982,14 @@ function WorkspaceFiles({
             onDraft={updateDraft}
             onCommentReference={onCommentReference}
             onOpenFileLink={rawPath => {
-              const cleaned = rawPath
-                .trim()
-                .replace(/^file:\/\/\/?/i, '')
-                .replaceAll('\\', '/');
-              if (!cleaned) return;
-              if (cleaned.endsWith('/')) {
-                const dir = cleaned.replace(/\/+$/, '');
-                setState(old => ({...old, tree: true}));
-                setFilter(dir);
+              const target = documentFileTarget(selected.path, rawPath);
+              if (!target) return;
+              if (target.path.endsWith('/')) {
+                findFile();
+                setFilter(target.path.replace(/\/+$/, ''));
                 return;
               }
-              openPath(cleaned);
+              openPath(target.path, target.line, target.endLine);
             }}
           />
         ) : (
@@ -1113,6 +1119,28 @@ function WorkspaceFiles({
                 )}
               </label>
             </div>
+            {filter.trim() && !matches.length ? (
+              <div
+                className="wf-message"
+                role={result?.error ? 'alert' : 'status'}
+              >
+                {!result ? (
+                  t(language, '正在搜索…', 'Searching…')
+                ) : result.error ? (
+                  <>
+                    {t(language, '搜索失败', 'Search failed')} · {result.error}{' '}
+                    <button
+                      type="button"
+                      onClick={() => retrySearch(value => value + 1)}
+                    >
+                      {t(language, '重试', 'Retry')}
+                    </button>
+                  </>
+                ) : (
+                  t(language, '没有匹配的文件', 'No matching files')
+                )}
+              </div>
+            ) : null}
             <div
               role="tree"
               aria-multiselectable="true"

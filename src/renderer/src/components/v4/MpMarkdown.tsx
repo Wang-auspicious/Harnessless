@@ -58,7 +58,9 @@ export function MpMarkdown({
         entry.removeAttribute('tabindex');
       }
     };
-    if (files && refs.length)
+    if (onFileClick) {
+      for (const el of links) enable(el, true, 'conversation-file-link');
+    } else if (files && refs.length)
       void files
         .resolve(refs)
         .then(found => {
@@ -113,8 +115,8 @@ export function MpMarkdown({
     return () => {
       stale = true;
     };
-  }, [html, files?.resolve, files?.receipts]);
-  const handleClick = (e: MouseEvent<HTMLDivElement>): void => {
+  }, [html, files?.resolve, files?.receipts, onFileClick]);
+  const handleClick = async (e: MouseEvent<HTMLDivElement>): Promise<void> => {
     const target = e.target as HTMLElement | null;
     if (!target) return;
 
@@ -148,7 +150,26 @@ export function MpMarkdown({
     );
     if (copyBtn) {
       const codeText = copyBtn.getAttribute('data-mp-chat-copy') ?? '';
-      void navigator.clipboard?.writeText(codeText).catch(() => {});
+      if (copyBtn.disabled || copyBtn.classList.contains('is-copied')) return;
+      copyBtn.disabled = true;
+      const header = copyBtn.parentElement;
+      header?.querySelector('[data-copy-error]')?.remove();
+      try {
+        await navigator.clipboard.writeText(codeText);
+      } catch {
+        const error = document.createElement('span');
+        error.dataset.copyError = '';
+        error.setAttribute('role', 'alert');
+        error.textContent =
+          files?.language === 'en' ||
+          document.documentElement.lang.startsWith('en')
+            ? 'Copy failed. Try again.'
+            : '复制失败，请重试。';
+        header?.insertBefore(error, copyBtn);
+        return;
+      } finally {
+        copyBtn.disabled = false;
+      }
       const icon = copyBtn.querySelector<HTMLElement>('.cds-icon');
       copyBtn.classList.add('is-copied');
       if (icon) {
