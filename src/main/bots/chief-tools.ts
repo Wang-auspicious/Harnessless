@@ -392,6 +392,7 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
         );
         const runtime = await confirmedBotRuntime(bot(a.botId), a, '', true);
         return await master.botGroups.wakeBotHome({
+          permissionMode: ctx.composerRun?.permissionMode,
           botId: a.botId,
           cliId: runtime?.cliId,
           model: runtime?.model,
@@ -418,8 +419,9 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
         const senderName = senderBot?.name ?? '管家';
         const effectiveCli = runtime?.cliId ?? targetBot.primaryCli;
         const composerRun =
-          runtime || a.thinkingLevel
+          runtime || a.thinkingLevel || ctx.composerRun?.permissionMode
             ? {
+                permissionMode: ctx.composerRun?.permissionMode,
                 ...(runtime
                   ? {cliId: runtime.cliId, model: runtime.model}
                   : {}),
@@ -427,8 +429,7 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
               }
             : undefined;
 
-        let requester: BotTurnRequester | undefined;
-        if (!a.waitForReply) {
+        const createRequester = (): BotTurnRequester => {
           const batch = ensureDelegationBatchRun();
           const orchProvider: import('../orchestration/types.ts').ProviderKey =
             effectiveCli === 'claude'
@@ -451,7 +452,7 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
             immediateStart: true,
             enqueueOutbox: false,
           });
-          requester = {
+          return {
             handle: batch.coordinatorHandle,
             runId: batch.runId,
             taskId: orchTask.id,
@@ -461,7 +462,8 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
             channelId: ctx.channelId,
             postId: ctx.sourcePostId,
           };
-        }
+        };
+        const requester = a.waitForReply ? undefined : createRequester();
 
         const sent = await master.botGroups.sendMessage({
           groupId: home.id,
@@ -471,17 +473,30 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
           projectPath,
           composerRun,
           modelApprovalBaseline: runtime?.baseline,
-          skipSteerIfBusy: Boolean(runtime),
+          skipSteerIfBusy: Boolean(runtime || ctx.composerRun?.permissionMode),
           requester,
         });
 
         if (a.waitForReply) {
           const settled = await master.botGroups.waitForMessageTurns(
             sent.message.id,
+            undefined,
+            createRequester,
           );
           const turn = settled[0];
+          if (!turn) {
+            return {
+              ok: true,
+              mode: 'async',
+              status: 'reply_pending',
+              botId: targetBot.id,
+              homeGroupId: home.id,
+              messageId: sent.message.id,
+              note: 'Reply deadline reached. The original message is still pending. End the turn and wait for its asynchronous receipt. Do not resend.',
+            };
+          }
           return {
-            ok: turn ? turn.status === 'completed' : true,
+            ok: turn.status === 'completed',
             mode: 'sync',
             botId: targetBot.id,
             botName: targetBot.name,
@@ -1096,7 +1111,9 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
       [
         ctx.sourceSessionId,
         ctx.sourcePostId,
-        ctx.callId || tool + argHash,
+        ['bot_message', 'bot_wake', 'thread_spawn'].includes(tool)
+          ? tool + argHash
+          : ctx.callId || tool + argHash,
       ].join('/'),
     );
     const reserved = db

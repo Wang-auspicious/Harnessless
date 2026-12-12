@@ -225,6 +225,13 @@ function waitForHostAnswer(
         ...(status === 'answered' ? {answeredBy: 'person' as const} : {}),
       });
       if (decision === 'allow') resolve();
+      else if (status === 'expired' && !prompt.personOnly)
+        reject(
+          new Error(
+            prompt.title +
+              ': approval expired before execution. Check project authorization and retry this operation.',
+          ),
+        );
       else reject(new Error(prompt.title + ': ' + (decision ?? status)));
     };
     const abort = () => finish('worker-ended');

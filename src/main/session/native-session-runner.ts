@@ -87,6 +87,7 @@ import {
 import {PersistentCliUnsupportedError} from '../codex/codex-app-server-session.ts';
 import {
   isPersistentCliId,
+  NativeWriterBusyError,
   PersistentCliPool,
 } from './persistent-cli/persistent-cli-pool.ts';
 import {SessionJournalStore} from './session-journal-store.ts';
@@ -1344,7 +1345,14 @@ export class NativeSessionRunner {
       signal?.throwIfAborted();
       const repoIds = this.authorizedRepos(session);
       const cwd = this.resolveWorkingDirectory(session, repoIds);
+      const permissionMode = resolveCliPermissionMode(
+        cliId,
+        turn.permissionMode ??
+          session.permissionMode ??
+          DEFAULT_CLI_PERMISSION_MODE,
+      );
       const toolContextBase: ChiefToolContext = {
+        composerRun: {permissionMode},
         sourceSessionId: session.id,
         sourcePostId: post.id,
         channelId: post.channelId,
@@ -1390,12 +1398,7 @@ export class NativeSessionRunner {
               ?.store.list(cwd)
               .filter(wf => !wf.freezeManifest)
           : undefined;
-      const permissionMode = resolveCliPermissionMode(
-        cliId,
-        turn.permissionMode ??
-          session.permissionMode ??
-          DEFAULT_CLI_PERMISSION_MODE,
-      );
+
       const inheritExternalMcp =
         this.store.v4?.getInheritExternalMcpSetting?.() ?? false;
       const hostPermission = turnHostPermission(
@@ -1432,6 +1435,15 @@ export class NativeSessionRunner {
           );
         },
         freezeTargets?.length === 1 ? freezeTargets[0]?.id : undefined,
+        permissionMode === 'auto' && !turn.readOnly
+          ? {
+              workflows: () => this.getSpecWorkflows?.()?.store.list(cwd) ?? [],
+              enabled: id =>
+                this.bots
+                  .list()
+                  .some(b => b.id === id && b.status === 'enabled'),
+            }
+          : undefined,
       );
       const checkDispatchStage = (
         toolName: string,
@@ -1508,6 +1520,37 @@ export class NativeSessionRunner {
         const label =
           description || (target ? `${toolName} · ${target}` : toolName);
         const toolStartedAt = Date.now();
+        let stage = 'policy';
+        let permission = 'pending';
+        const trace = (status: string) =>
+          console.info(
+            JSON.stringify({
+              event: 'host_tool',
+              requestId: effectiveCallId,
+              sessionId: session.id,
+              run: turnId,
+              attemptId,
+              tool: toolName,
+              action:
+                toolName === 'spec_workflow_run' &&
+                [
+                  'ground',
+                  'start',
+                  'status',
+                  'review',
+                  'revise',
+                  'freeze',
+                ].includes(String(args.action))
+                  ? String(args.action)
+                  : undefined,
+              permissionMode,
+              permission,
+              stage,
+              status,
+              elapsedMs: Date.now() - toolStartedAt,
+            }),
+          );
+        trace('started');
         emitTool({
           callId: effectiveCallId,
           tool: toolName,
@@ -1526,6 +1569,9 @@ export class NativeSessionRunner {
             permissionMode !== 'full-access' &&
             !hostPermission.consume(toolName, args)
           ) {
+            stage = 'authorization';
+            permission = 'manual';
+            trace('waiting');
             const approvalScope = hostPermission.approvalContext();
             if (!this.publish)
               throw Error('Host permission requires an active workbench');
@@ -1547,6 +1593,9 @@ export class NativeSessionRunner {
               );
             checkDispatchStage(toolName, args);
           }
+          permission = permission === 'manual' ? 'approved' : 'policy_allowed';
+          stage = 'execution';
+          trace('started');
           let result: unknown;
           if (toolName === 'plan_update') {
             const normalized = normalizePlanUpdatePayload(args);
@@ -1815,7 +1864,12 @@ export class NativeSessionRunner {
             }
             if (
               typeof args.workflowId === 'string' &&
-              !records.some(wf => wf.id === args.workflowId)
+              !records.some(
+                wf =>
+                  wf.id === args.workflowId &&
+                  (args.changeId === undefined ||
+                    args.changeId === wf.changeId),
+              )
             ) {
               throw new Error('Workflow is outside the current project.');
             }
@@ -1843,6 +1897,7 @@ export class NativeSessionRunner {
                   status: wf.status,
                   reviewGroupId: wf.reviewGroupId,
                   latestReview: reviewReceipt(wf),
+                  revisionDigest: wf.revisionDigest,
                   openQuestions: wf.openQuestions.filter(
                     q => q.status === 'open',
                   ),
@@ -1966,6 +2021,7 @@ export class NativeSessionRunner {
                 const wf = await specWorkflows.startWorkflow({
                   workspacePath: cwd,
                   changeId: requestedChangeId,
+                  sourceInstruction: post.content,
                   rawRequest,
                   requirements: reqs,
                   acceptancePlan: validAcceptancePlan,
@@ -2110,6 +2166,10 @@ export class NativeSessionRunner {
                 changeId: revised.changeId,
                 status: revised.status,
                 generatedFiles: revised.generatedFiles,
+                revisionDigest: revised.revisionDigest,
+                nextStep: revised.revisionDigest
+                  ? 'Request formal re-review of the registered snapshot. Blocking findings stay open until independent approval.'
+                  : undefined,
                 consistencyOk: revised.consistencyReport?.ok ?? null,
                 consistencySummary: revised.consistencyReport?.summary ?? null,
                 consistencyErrors: (revised.consistencyReport?.issues ?? [])
@@ -2546,8 +2606,33 @@ export class NativeSessionRunner {
             durationMs: Date.now() - toolStartedAt,
             ok,
           });
+          trace(
+            toolName === 'bot_message' &&
+              result &&
+              typeof result === 'object' &&
+              'status' in result &&
+              result.status === 'reply_pending'
+              ? 'reply_pending'
+              : ok
+                ? 'completed'
+                : 'negative_receipt',
+          );
           return result;
         } catch (error) {
+          const detail = error instanceof Error ? error.message : '';
+          trace(
+            /expired/.test(detail) && stage === 'authorization'
+              ? 'approval_timeout'
+              : /active writer|busy/i.test(detail)
+                ? 'busy'
+                : /filename too long|ENAMETOOLONG/i.test(detail)
+                  ? 'path_too_long'
+                  : /\btimed out\b|ETIMEDOUT|UND_ERR_HEADERS_TIMEOUT|^timeout\b/i.test(
+                        detail,
+                      )
+                    ? 'execution_timeout'
+                    : 'failed',
+          );
           pendingPublication = undefined;
           const errMessage =
             error instanceof Error ? error.message : String(error);
@@ -2789,6 +2874,7 @@ export class NativeSessionRunner {
                 }
               }
             } catch (error) {
+              if (error instanceof NativeWriterBusyError) throw error;
               await this.persistentPool.invalidate(poolKey);
               if (error instanceof PersistentCliUnsupportedError) {
                 this.persistentPool.markProtocolUnsupported(cliId);
@@ -3048,6 +3134,26 @@ export class NativeSessionRunner {
         providerSessionId,
       };
     } catch (error) {
+      if (
+        error instanceof Error &&
+        /\btimed out\b|^timeout\b|ETIMEDOUT|UND_ERR_HEADERS_TIMEOUT/i.test(
+          error.message,
+        )
+      ) {
+        console.warn(
+          JSON.stringify({
+            event: 'native_turn',
+            sessionId: session.id,
+            run: turnId,
+            attemptId,
+            stage: /MCP|JSON-RPC/i.test(error.message)
+              ? 'protocol'
+              : 'provider',
+            status: 'timeout',
+            cliId,
+          }),
+        );
+      }
       const abortReason = extractTurnAbortReason(signal, error);
       if (
         error instanceof SessionTurnSuperseded ||

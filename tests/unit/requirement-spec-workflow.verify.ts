@@ -886,13 +886,22 @@ test('staged workflow skips stub dump, preserves specialist modular specs/tasks 
       model: 'opencode-go/glm-5.3-flash',
       status: 'enabled',
     });
+    botWorkspaces.update('pm-analyst', {model: 'opencode-go/glm-5.3-flash'});
+    let recheck = false;
     const botGroups = new BotGroupRuntime({
       db,
       dataDir,
       botWorkspaces,
       gateway: {} as never,
       invokeMember: async input => ({
-        text: 'APPROVE',
+        text: recheck
+          ? input.userPrompt.includes('Prior findings') &&
+            input.userPrompt.includes('CRIT-R1-1 (prd.md#L12, open)')
+            ? 'APPROVE CRIT-R1-1'
+            : 'APPROVE'
+          : input.bot.id === 'independent-critic'
+            ? '[BLOCKING] [prd.md#L12] Missing zero case.'
+            : 'APPROVE',
         modelLabel: `pi · ${input.bot.model}`,
       }),
     });
@@ -951,6 +960,29 @@ test('staged workflow skips stub dump, preserves specialist modular specs/tasks 
       botIds: ['independent-critic', 'architect-lead'],
       reviewStage: 'spec',
     });
+    const prd = join(changeDir, 'prd.md');
+    writeFileSync(
+      prd,
+      readFileSync(prd, 'utf8') + '\nZero plus zero SHALL return zero.\n',
+    );
+    const registered = service.reviseWorkflow(wf.id, {
+      resolveFindings: {'CRIT-R1-1': 'Covered zero.'},
+    });
+    assert.equal(registered.critiqueFindings[0]?.status, 'open');
+    assert.match(registered.revisionDigest!, /^[a-f0-9]{64}$/);
+    writeFileSync(prd, readFileSync(prd, 'utf8') + '\n');
+    await assert.rejects(
+      service.runBotGroupReview(wf.id, {reviewStage: 'spec'}),
+      /changed since revision/,
+    );
+    service.reviseWorkflow(wf.id);
+    recheck = true;
+    const reviewed = await service.runBotGroupReview(wf.id, {
+      botIds: ['pm-analyst', 'independent-critic', 'architect-lead'],
+      reviewStage: 'spec',
+    });
+    assert.equal(reviewed.critiqueFindings[0]?.status, 'resolved');
+    assert.equal(listDocAnnotations(targetWs).gate.ok, true);
     // Review must NEVER clobber specialist-authored proposal.md / prd.md!
     assert.ok(
       readFileSync(join(changeDir, 'proposal.md'), 'utf8').includes(
