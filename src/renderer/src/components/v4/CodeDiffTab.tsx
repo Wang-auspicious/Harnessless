@@ -18,6 +18,31 @@ import {t, type StudioLang} from './studioLocale.ts';
 import {kernelLabel} from './v4-labels.ts';
 import './code-diff-pane.css';
 
+interface ReviewTarget {
+  readonly filePath: string;
+  readonly line: number;
+  readonly side: 'old' | 'new';
+  readonly revision: string;
+  readonly source: 'working' | 'turns';
+}
+
+function reviewLabel(target: Partial<ReviewTarget>) {
+  const side = target.side === 'old' ? '−' : target.side === 'new' ? '+' : '';
+  return (
+    splitPathDirAndName(target.filePath ?? '').name + ':' + side + target.line
+  );
+}
+function storedReviewLabel(raw: string) {
+  try {
+    const value = JSON.parse(raw);
+    if (typeof value?.filePath === 'string' && Number.isInteger(value?.line)) {
+      return reviewLabel(value);
+    }
+  } catch {
+    // Older pins may store a plain path.
+  }
+  return raw;
+}
 export interface CodeDiffTabProps {
   readonly onOpenFileAtLine?: (filePath: string, line?: number) => void;
   readonly sessionId: string | null;
@@ -25,11 +50,9 @@ export interface CodeDiffTabProps {
   readonly pins: readonly ArtifactPin[];
   readonly language?: StudioLang;
   readonly busy: boolean;
-  readonly onCreateCodePin: (input: {
-    readonly filePath: string;
-    readonly line: number;
-    readonly promptText: string;
-  }) => Promise<void>;
+  readonly onCreateCodePin: (
+    input: ReviewTarget & {readonly promptText: string},
+  ) => Promise<boolean>;
 }
 
 interface ParsedDiffRow {
@@ -140,11 +163,29 @@ export function CodeDiffTab({
   const [filter, setFilter] = useState('');
   const [selectedPath, setSelectedPath] = useState('');
   const [changedOnly, setChangedOnly] = useState(false);
-  const [pinTarget, setPinTarget] = useState<{
-    readonly filePath: string;
-    readonly line: number;
-  } | null>(null);
-  const [pinText, setPinText] = useState('');
+  const [pinTarget, setPinTarget] = useState<ReviewTarget | null>(null);
+  const [drafts, setDrafts] = useState<Map<string, string>>(() => new Map());
+  const saving = useRef(false);
+  const [submitting, setSubmitting] = useState(false);
+  const draftKey = JSON.stringify(pinTarget);
+  const pinText = drafts.get(draftKey) ?? '';
+  const setPinText = (text: string) =>
+    setDrafts(previous => {
+      const next = new Map(previous);
+      if (text) {
+        next.set(draftKey, text);
+      } else {
+        next.delete(draftKey);
+      }
+      return next;
+    });
+  function dismissPin() {
+    if (saving.current) {
+      return;
+    }
+    setPinText('');
+    setPinTarget(null);
+  }
 
   const fetchLiveDiff = useCallback(() => {
     const request = ++latestRequest.current;
@@ -217,6 +258,7 @@ export function CodeDiffTab({
     sessionId: string;
     path: string;
     text: string;
+    revision?: string;
     error?: string;
   }>();
   useEffect(() => {
@@ -226,9 +268,9 @@ export function CodeDiffTab({
     let active = true;
     setLivePatch(undefined);
     void v4Api.workspaceDiffPatch(sessionId, path).then(
-      ({patch}) => {
+      ({patch, revision}) => {
         if (active) {
-          setLivePatch({sessionId, path, text: patch});
+          setLivePatch({sessionId, path, text: patch, revision});
         }
       },
       failure => {
@@ -260,15 +302,27 @@ export function CodeDiffTab({
 
   const codePins = pins.filter(p => p.surfaceType === 'code_diff');
 
-  const handleSubmitPin = async (): Promise<void> => {
-    if (!pinTarget || !pinText.trim()) return;
-    await onCreateCodePin({
-      filePath: pinTarget.filePath,
-      line: pinTarget.line,
-      promptText: pinText.trim(),
-    });
-    setPinTarget(null);
-    setPinText('');
+  const revision =
+    effectiveSource === 'turns' ? activeTurnDiff?.id : livePatch?.revision;
+  const handleSubmitPin = async () => {
+    if (!pinTarget || !pinText.trim() || busy || saving.current) {
+      return;
+    }
+    saving.current = true;
+    setSubmitting(true);
+    try {
+      const ok = await onCreateCodePin({
+        ...pinTarget,
+        promptText: pinText.trim(),
+      });
+      if (ok) {
+        setPinText('');
+        setPinTarget(current => (current === pinTarget ? null : current));
+      }
+    } finally {
+      saving.current = false;
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -379,15 +433,17 @@ export function CodeDiffTab({
             : null}
         </div>
       ) : null}
-      {pinTarget ? (
+      {pinTarget &&
+      pinTarget.filePath === path &&
+      pinTarget.revision === revision ? (
         <div className="cd-pin-bar">
-          <span className="cd-pin-anchor">
-            {splitPathDirAndName(pinTarget.filePath).name}:{pinTarget.line}
-          </span>
+          <span className="cd-pin-anchor">{reviewLabel(pinTarget)}</span>
           <input
             type="text"
             className="cd-pin-input"
             value={pinText}
+            maxLength={4000}
+            disabled={submitting}
             onChange={e => setPinText(e.target.value)}
             placeholder={t(
               language,
@@ -395,17 +451,21 @@ export function CodeDiffTab({
               'Add review note for this line…',
             )}
             onKeyDown={e => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) {
+                return;
+              }
               if (e.key === 'Enter' && pinText.trim()) {
+                e.preventDefault();
                 void handleSubmitPin();
               } else if (e.key === 'Escape') {
-                setPinTarget(null);
+                dismissPin();
               }
             }}
           />
           <button
             type="button"
             className="cd-pin-submit"
-            disabled={busy || !pinText.trim()}
+            disabled={busy || submitting || !pinText.trim()}
             onClick={() => void handleSubmitPin()}
           >
             {t(language, '标记', 'Pin')}
@@ -414,7 +474,8 @@ export function CodeDiffTab({
             type="button"
             className="cd-icon-btn"
             aria-label={t(language, '取消', 'Cancel')}
-            onClick={() => setPinTarget(null)}
+            onClick={dismissPin}
+            disabled={submitting}
           >
             <X size={13} aria-hidden="true" />
           </button>
@@ -495,14 +556,19 @@ export function CodeDiffTab({
                         <button
                           type="button"
                           className="cd-line-pin"
+                          disabled={submitting || !revision}
                           aria-label={t(
                             language,
                             `审阅第 ${row.newLine ?? row.oldLine} 行`,
                             `Review line ${row.newLine ?? row.oldLine}`,
                           )}
                           onClick={() =>
+                            revision &&
                             setPinTarget({
                               filePath: file.path,
+                              revision,
+                              side: row.kind === 'del' ? 'old' : 'new',
+                              source: effectiveSource,
                               line: row.newLine ?? row.oldLine ?? index + 1,
                             })
                           }
@@ -589,7 +655,7 @@ export function CodeDiffTab({
           {codePins.map(pin => (
             <div key={pin.id} className="cd-pin-row">
               <span className="cd-pin-anchor">
-                {pin.anchorJson.slice(0, 48)}
+                {storedReviewLabel(pin.anchorJson)}
               </span>
               <span>{pin.promptText}</span>
             </div>

@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {applyWorkspaceCommentRequest} from './workspace-comment-route.ts';
 import {
   CLI_PERMISSION_MODES,
@@ -12,6 +13,7 @@ import {
   streamWorkspaceAsset,
   workspaceEntries,
   workspaceFileScope,
+  workspaceCaseSensitive,
 } from './workspace-browser.ts';
 import {
   handleBotGroupRoute,
@@ -1169,7 +1171,10 @@ export async function handleV4Route(
       const target = url.searchParams.get('path') ?? '',
         view = url.searchParams.get('view');
       if (view === 'root')
-        helpers.sendJson(res, 200, {name: basename(scope.root) || scope.root});
+        helpers.sendJson(res, 200, {
+          name: basename(scope.root) || scope.root,
+          caseSensitive: await workspaceCaseSensitive(scope),
+        });
       else if (view === 'tree')
         helpers.sendJson(res, 200, await workspaceEntries(scope, target));
       else if (view === 'search')
@@ -1232,8 +1237,10 @@ export async function handleV4Route(
     const sessionId = decodeURIComponent(diffsMatch[1]!);
     const file = url.searchParams.get('file');
     if (file !== null) {
+      const patch = await master.getLiveWorkspacePatch(sessionId, file);
       helpers.sendJson(res, 200, {
-        patch: await master.getLiveWorkspacePatch(sessionId, file),
+        patch,
+        revision: createHash('sha256').update(patch).digest('hex'),
       });
       return true;
     }

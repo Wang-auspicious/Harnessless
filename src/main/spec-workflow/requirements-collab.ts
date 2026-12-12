@@ -1,3 +1,4 @@
+import {workspaceCommentContext} from '../session/workspace-comment-context.ts';
 import {
   loadChiefWorkerEscalations,
   loadChiefWorkerReports,
@@ -3057,6 +3058,7 @@ export class RequirementsCollabEngine {
           quickChatSource: attachments.find(
             attachment => attachment?.kind === 'quick_chat_source',
           ),
+          workspaceComments: workspaceCommentContext(attachments),
           uploadedTextFiles: uploadedTextFiles(postId, attachments),
           uploadedImageFiles: this.resolveImageAttachments(attachments),
         };
@@ -3347,10 +3349,15 @@ export class RequirementsCollabEngine {
                   ]
                 : []),
             ].join('\n'),
-            userPrompt:
+            userPrompt: [
+              promptText,
               textFiles && !inBotInbox
-                ? `${promptText}\n\n${JSON.stringify({uploadedTextFiles: textFiles})}`
-                : promptText,
+                ? JSON.stringify({uploadedTextFiles: textFiles})
+                : '',
+              item.workspaceComments,
+            ]
+              .filter(Boolean)
+              .join('\n\n'),
             inputImages: item.uploadedImageFiles,
             cwd: readOnlyContext || deferredEdit ? undefined : workspaceCwd,
             enableTools: !readOnlyContext && !deferredEdit,
