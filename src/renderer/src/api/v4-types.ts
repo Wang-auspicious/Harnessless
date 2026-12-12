@@ -410,6 +410,8 @@ export type TaskMutation =
     };
 
 export interface TurnDiffFileEntry {
+  readonly status?: 'A' | 'D' | 'M';
+  readonly patchUnavailable?: boolean;
   readonly path: string;
   readonly added: number;
   readonly removed: number;
@@ -418,10 +420,11 @@ export interface TurnDiffFileEntry {
 
 export interface LiveGitDiffFile {
   readonly path: string;
-  readonly status: 'M' | 'A' | 'D' | 'R' | 'U';
-  readonly added: number;
-  readonly removed: number;
-  readonly patch: string;
+  readonly status: 'M' | 'A' | 'D' | 'R' | 'U' | 'C';
+  readonly added: number | null;
+  readonly removed: number | null;
+  readonly patchUnavailable?: boolean;
+  readonly patch?: string;
 }
 
 export interface TurnDiffSnapshot {
@@ -818,6 +821,7 @@ export interface MeetingAttendeeRef {
 }
 
 export interface PostAttachment {
+  readonly workspaceQuote?: string;
   readonly publication?: import('../../../shared/conversation-files.ts').PublishedArtifactReceipt;
   readonly id: string;
   readonly kind: PostAttachmentKind;

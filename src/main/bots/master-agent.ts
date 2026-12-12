@@ -39,7 +39,10 @@ import {inferTaskPaths} from '../orchestration/task-context.ts';
  * - Clean Delivery Commit + Hosted App Cards + Cross-Agent Collab Feed
  */
 
-import {execFileSync} from 'node:child_process';
+import {
+  listWorkspaceChanges,
+  readWorkspaceChangePatch,
+} from '../git/live-workspace-diff.ts';
 import {createHash, randomUUID} from 'node:crypto';
 import {
   realpathSync,
@@ -2737,137 +2740,16 @@ export class MasterAgentEngine {
     return this.store.v4.listTurnDiffSnapshots(sessionId);
   }
 
-  getLiveWorkspaceDiff(sessionId: string): {
-    readonly isGitRepo: boolean;
-    readonly files: readonly {
-      readonly path: string;
-      readonly status: 'M' | 'A' | 'D' | 'R' | 'U';
-      readonly added: number;
-      readonly removed: number;
-      readonly patch: string;
-    }[];
-  } {
-    const session = this.store.v4.getSessionOrThrow(sessionId);
-    const root = session.workspacePath;
-    if (!root || !existsSync(root)) {
-      return {isGitRepo: false, files: []};
-    }
-    const runGit = (args: readonly string[]): string | null => {
-      try {
-        return execFileSync('git', ['-C', root, ...args], {
-          encoding: 'utf8',
-          timeout: 4000,
-          maxBuffer: 2 * 1024 * 1024,
-          windowsHide: true,
-        });
-      } catch {
-        return null;
-      }
-    };
+  getLiveWorkspaceDiff(sessionId: string) {
+    return listWorkspaceChanges(
+      this.store.v4.getSessionOrThrow(sessionId).workspacePath,
+    );
+  }
 
-    const inside = runGit(['rev-parse', '--is-inside-work-tree']);
-    if (!inside || inside.trim() !== 'true') {
-      return {isGitRepo: false, files: []};
-    }
-
-    const statusOut = runGit([
-      '-c',
-      'core.quotepath=false',
-      'status',
-      '--porcelain=v1',
-      '-uall',
-    ]);
-    if (!statusOut || !statusOut.trim()) {
-      return {isGitRepo: true, files: []};
-    }
-
-    const hasHead = Boolean(runGit(['rev-parse', '--verify', 'HEAD']));
-    const out: Array<{
-      readonly path: string;
-      readonly status: 'M' | 'A' | 'D' | 'R' | 'U';
-      readonly added: number;
-      readonly removed: number;
-      readonly patch: string;
-    }> = [];
-
-    const lines = statusOut.split(/\r?\n/).filter(Boolean).slice(0, 80);
-    for (const rawLine of lines) {
-      if (rawLine.length < 4) continue;
-      const xy = rawLine.slice(0, 2);
-      let filePath = rawLine.slice(3).trim();
-      if (filePath.includes(' -> ')) {
-        filePath = filePath.split(' -> ').at(-1)!.trim();
-      }
-      if (filePath.startsWith('"') && filePath.endsWith('"')) {
-        filePath = filePath.slice(1, -1);
-      }
-      if (!filePath) continue;
-
-      const status: 'M' | 'A' | 'D' | 'R' | 'U' =
-        xy === '??'
-          ? 'U'
-          : xy.includes('R')
-            ? 'R'
-            : xy.includes('D')
-              ? 'D'
-              : xy.includes('A')
-                ? 'A'
-                : 'M';
-
-      if (status === 'U') {
-        const abs = join(root, filePath);
-        let patch = '';
-        let added = 0;
-        try {
-          const st = statSync(abs);
-          if (st.isFile() && st.size <= 24 * 1024) {
-            const buf = readFileSync(abs);
-            if (!buf.includes(0)) {
-              const textLines = buf.toString('utf8').split(/\r?\n/);
-              added = textLines.length;
-              patch = [
-                `@@ -0,0 +1,${added} @@`,
-                ...textLines.slice(0, 400).map(l => `+${l}`),
-              ].join('\n');
-            } else {
-              patch = 'Binary file (untracked)';
-            }
-          } else {
-            patch = `Untracked file (${Math.round(st.size / 1024)} KB)`;
-          }
-        } catch {
-          patch = '';
-        }
-        out.push({path: filePath, status, added, removed: 0, patch});
-        continue;
-      }
-
-      const rawPatch =
-        (hasHead
-          ? runGit([
-              '-c',
-              'core.quotepath=false',
-              'diff',
-              'HEAD',
-              '--',
-              filePath,
-            ])
-          : runGit(['-c', 'core.quotepath=false', 'diff', '--', filePath])) ??
-        '';
-      let added = 0;
-      let removed = 0;
-      const patchLines = rawPatch.split(/\r?\n/);
-      const bodyStart = patchLines.findIndex(l => l.startsWith('@@'));
-      const trimmedLines =
-        bodyStart >= 0 ? patchLines.slice(bodyStart) : patchLines;
-      for (const line of trimmedLines) {
-        if (line.startsWith('+') && !line.startsWith('+++')) added += 1;
-        else if (line.startsWith('-') && !line.startsWith('---')) removed += 1;
-      }
-      const cappedPatch = trimmedLines.slice(0, 600).join('\n').slice(0, 40000);
-      out.push({path: filePath, status, added, removed, patch: cappedPatch});
-    }
-
-    return {isGitRepo: true, files: out};
+  getLiveWorkspacePatch(sessionId: string, path: string) {
+    return readWorkspaceChangePatch(
+      this.store.v4.getSessionOrThrow(sessionId).workspacePath,
+      path,
+    );
   }
 }

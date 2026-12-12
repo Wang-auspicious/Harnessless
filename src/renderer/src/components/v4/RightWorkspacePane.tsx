@@ -651,11 +651,7 @@ export function RightWorkspacePane({
 
             {activeTab === 'code' ? (
               <CodeDiffTab
-                onOpenVerification={
-                  detail?.session.repoId
-                    ? () => onSelectTab('verify')
-                    : undefined
-                }
+                key={detail?.session.id}
                 onOpenFileAtLine={openWorkspaceFileAtLine}
                 sessionId={detail?.session.id ?? null}
                 diffs={detail?.diffs ?? []}

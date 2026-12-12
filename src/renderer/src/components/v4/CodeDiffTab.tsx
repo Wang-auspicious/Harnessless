@@ -3,18 +3,10 @@ import {
   useEffect,
   useMemo,
   useState,
+  useRef,
   type ReactElement,
 } from 'react';
-import {
-  ChevronDown,
-  ChevronRight,
-  ChevronsDownUp,
-  ChevronsUpDown,
-  ExternalLink,
-  RefreshCw,
-  Search,
-  X,
-} from 'lucide-react';
+import {ExternalLink, RefreshCw, Search, X} from 'lucide-react';
 import {v4Api} from '../../api/v4-client.ts';
 import type {
   ArtifactPin,
@@ -27,7 +19,6 @@ import {kernelLabel} from './v4-labels.ts';
 import './code-diff-pane.css';
 
 export interface CodeDiffTabProps {
-  readonly onOpenVerification?: () => void;
   readonly onOpenFileAtLine?: (filePath: string, line?: number) => void;
   readonly sessionId: string | null;
   readonly diffs: readonly TurnDiffSnapshot[];
@@ -47,6 +38,7 @@ interface ParsedDiffRow {
   readonly newLine: number | null;
   readonly sign: string;
   readonly text: string;
+  readonly noNewline?: boolean;
 }
 
 function parseUnifiedPatch(patch: string): readonly ParsedDiffRow[] {
@@ -54,18 +46,12 @@ function parseUnifiedPatch(patch: string): readonly ParsedDiffRow[] {
   const rows: ParsedDiffRow[] = [];
   let oldLn = 0;
   let newLn = 0;
-  for (const raw of patch.split(/\r?\n/)) {
-    if (
-      raw.startsWith('diff --git ') ||
-      raw.startsWith('index ') ||
-      raw.startsWith('--- ') ||
-      raw.startsWith('+++ ')
-    ) {
-      continue;
-    }
+  let inHunk = false;
+  for (const raw of patch.replace(/\r?\n$/, '').split(/\r?\n/)) {
     if (raw.startsWith('@@')) {
       const m = /^@@\s+-(\d+)(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@/.exec(raw);
       if (m) {
+        inHunk = true;
         oldLn = Number(m[1]);
         newLn = Number(m[2]);
       }
@@ -76,6 +62,10 @@ function parseUnifiedPatch(patch: string): readonly ParsedDiffRow[] {
         sign: '',
         text: raw,
       });
+      continue;
+    }
+    if (!inHunk || /^[^+ \-\\]/.test(raw)) {
+      inHunk = false;
       continue;
     }
     if (raw.startsWith('+')) {
@@ -100,7 +90,12 @@ function parseUnifiedPatch(patch: string): readonly ParsedDiffRow[] {
       if (oldLn > 0) oldLn += 1;
       continue;
     }
-    if (raw.startsWith('\\')) continue;
+    if (raw.startsWith('\\')) {
+      const previous = rows.at(-1);
+      if (previous && previous.kind !== 'hunk')
+        rows[rows.length - 1] = {...previous, noNewline: true};
+      continue;
+    }
     rows.push({
       kind: 'ctx',
       oldLine: oldLn || null,
@@ -135,14 +130,15 @@ export function CodeDiffTab({
 }: CodeDiffTabProps): ReactElement {
   const [liveFiles, setLiveFiles] = useState<readonly LiveGitDiffFile[]>([]);
   const [isGitRepo, setIsGitRepo] = useState<boolean | null>(null);
-  const [loadingLive, setLoadingLive] = useState(false);
+  const [loadingLive, setLoadingLive] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const latestRequest = useRef(0);
+  const [rowLimit, setRowLimit] = useState(600);
   const [sourceMode, setSourceMode] = useState<'working' | 'turns'>('working');
   const [selectedDiffId, setSelectedDiffId] = useState<string | null>(null);
   const [filter, setFilter] = useState('');
-  const [collapsedFiles, setCollapsedFiles] = useState<Record<string, boolean>>(
-    {},
-  );
-  const autoCollapsedKeyRef = useState(() => ({key: ''}))[0];
+  const [selectedPath, setSelectedPath] = useState('');
+  const [changedOnly, setChangedOnly] = useState(false);
   const [pinTarget, setPinTarget] = useState<{
     readonly filePath: string;
     readonly line: number;
@@ -150,70 +146,48 @@ export function CodeDiffTab({
   const [pinText, setPinText] = useState('');
 
   const fetchLiveDiff = useCallback(() => {
+    const request = ++latestRequest.current;
+    setLoadError('');
     if (!sessionId) {
       setLiveFiles([]);
       setIsGitRepo(null);
+      setLoadingLive(false);
       return;
     }
     setLoadingLive(true);
     void v4Api
       .listDiffs(sessionId)
       .then(res => {
+        if (request !== latestRequest.current) return;
         setLiveFiles(res.liveFiles ?? []);
         setIsGitRepo(res.isGitRepo ?? null);
       })
-      .catch(() => {
-        setLiveFiles([]);
+      .catch(error => {
+        if (request === latestRequest.current)
+          setLoadError(String(error.message ?? error));
       })
       .finally(() => {
-        setLoadingLive(false);
+        if (request === latestRequest.current) setLoadingLive(false);
       });
   }, [sessionId]);
 
   useEffect(() => {
     fetchLiveDiff();
+    return () => {
+      latestRequest.current++;
+    };
   }, [fetchLiveDiff, diffs.length]);
 
-  const effectiveSource =
-    sourceMode === 'working' && liveFiles.length === 0 && diffs.length > 0
-      ? 'turns'
-      : sourceMode;
-
+  const effectiveSource = diffs.length ? sourceMode : 'working';
   const activeTurnDiff =
     diffs.find(d => d.id === selectedDiffId) ?? diffs[diffs.length - 1] ?? null;
 
   const displayFiles = useMemo<readonly LiveGitDiffFile[]>(() => {
     if (effectiveSource === 'turns' && activeTurnDiff) {
-      return activeTurnDiff.files.map(f => ({
-        path: f.path,
-        status:
-          f.added > 0 && f.removed === 0
-            ? 'A'
-            : f.removed > 0 && f.added === 0
-              ? 'D'
-              : 'M',
-        added: f.added,
-        removed: f.removed,
-        patch: f.patch,
-      }));
+      return activeTurnDiff.files.map(f => ({...f, status: f.status ?? 'M'}));
     }
     return liveFiles;
   }, [effectiveSource, activeTurnDiff, liveFiles]);
-
-  useEffect(() => {
-    const scopeKey = `${sessionId ?? ''}:${effectiveSource}:${displayFiles.length}`;
-    if (autoCollapsedKeyRef.key === scopeKey) return;
-    autoCollapsedKeyRef.key = scopeKey;
-    if (displayFiles.length > 6) {
-      const next: Record<string, boolean> = {};
-      displayFiles.forEach((f, idx) => {
-        if (idx >= 3) next[f.path] = true;
-      });
-      setCollapsedFiles(next);
-    } else {
-      setCollapsedFiles({});
-    }
-  }, [sessionId, effectiveSource, displayFiles, autoCollapsedKeyRef]);
 
   const filteredFiles = useMemo(() => {
     const q = filter.trim().toLowerCase();
@@ -222,31 +196,56 @@ export function CodeDiffTab({
   }, [displayFiles, filter]);
 
   const totalAdded = useMemo(
-    () => filteredFiles.reduce((acc, f) => acc + f.added, 0),
+    () => filteredFiles.reduce((acc, f) => acc + (f.added ?? 0), 0),
     [filteredFiles],
   );
   const totalRemoved = useMemo(
-    () => filteredFiles.reduce((acc, f) => acc + f.removed, 0),
+    () => filteredFiles.reduce((acc, f) => acc + (f.removed ?? 0), 0),
     [filteredFiles],
   );
 
-  const allCollapsed =
-    filteredFiles.length > 0 &&
-    filteredFiles.every(f => Boolean(collapsedFiles[f.path]));
-
-  const toggleAllCollapsed = () => {
-    if (allCollapsed) {
-      setCollapsedFiles({});
-      return;
-    }
-    const next: Record<string, boolean> = {};
-    for (const f of filteredFiles) next[f.path] = true;
-    setCollapsedFiles(next);
-  };
-
-  const toggleFile = (path: string) => {
-    setCollapsedFiles(prev => ({...prev, [path]: !prev[path]}));
-  };
+  const selected =
+    filteredFiles.find(file => file.path === selectedPath) ?? filteredFiles[0];
+  const path = selected?.path;
+  const [livePatch, setLivePatch] = useState<{
+    sessionId: string;
+    path: string;
+    text: string;
+    error?: string;
+  }>();
+  useEffect(() => {
+    if (!sessionId || !path || effectiveSource !== 'working') return;
+    let active = true;
+    setLivePatch(undefined);
+    void v4Api.workspaceDiffPatch(sessionId, path).then(
+      ({patch}) => {
+        if (active) setLivePatch({sessionId, path, text: patch});
+      },
+      failure => {
+        if (active)
+          setLivePatch({
+            sessionId,
+            path,
+            text: '',
+            error: String(failure.message ?? failure),
+          });
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [sessionId, path, effectiveSource, liveFiles]);
+  const patch =
+    effectiveSource === 'turns'
+      ? selected?.patch
+      : livePatch?.path === path && livePatch?.sessionId === sessionId
+        ? livePatch
+        : undefined;
+  const text = typeof patch === 'string' ? patch : patch?.text;
+  useEffect(() => setRowLimit(600), [text, path]);
+  const rows = useMemo(() => parseUnifiedPatch(text ?? ''), [text]);
+  const shownRows = changedOnly ? rows.filter(row => row.kind !== 'ctx') : rows;
+  const file = selected && {...selected, ...splitPathDirAndName(selected.path)};
 
   const codePins = pins.filter(p => p.surfaceType === 'code_diff');
 
@@ -272,6 +271,11 @@ export function CodeDiffTab({
               `${filteredFiles.length} changed file${filteredFiles.length === 1 ? '' : 's'}`,
             )}
           </span>
+          {filteredFiles.some(entry => entry.added === null) ? (
+            <span>
+              {t(language, '部分行数未知', 'Some line counts unavailable')}
+            </span>
+          ) : null}
           {totalAdded > 0 && <span className="cd-stat-add">+{totalAdded}</span>}
           {totalRemoved > 0 && (
             <span className="cd-stat-del">−{totalRemoved}</span>
@@ -279,29 +283,6 @@ export function CodeDiffTab({
         </div>
 
         <div className="cd-topbar-actions">
-          {filteredFiles.length > 0 ? (
-            <button
-              type="button"
-              className="cd-icon-btn"
-              title={
-                allCollapsed
-                  ? t(language, '展开全部文件', 'Expand all files')
-                  : t(language, '折叠全部文件', 'Collapse all files')
-              }
-              aria-label={
-                allCollapsed
-                  ? t(language, '展开全部文件', 'Expand all files')
-                  : t(language, '折叠全部文件', 'Collapse all files')
-              }
-              onClick={toggleAllCollapsed}
-            >
-              {allCollapsed ? (
-                <ChevronsUpDown size={14} aria-hidden="true" />
-              ) : (
-                <ChevronsDownUp size={14} aria-hidden="true" />
-              )}
-            </button>
-          ) : null}
           <button
             type="button"
             className="cd-icon-btn"
@@ -339,7 +320,7 @@ export function CodeDiffTab({
           ) : null}
         </div>
 
-        {liveFiles.length > 0 && diffs.length > 0 ? (
+        {diffs.length > 0 ? (
           <div className="cd-source-pills">
             <button
               type="button"
@@ -359,7 +340,7 @@ export function CodeDiffTab({
         ) : null}
       </div>
 
-      {effectiveSource === 'turns' && diffs.length > 1 ? (
+      {effectiveSource === 'turns' && diffs.length > 0 ? (
         <div className="cd-turn-strip">
           {diffs.map((d, idx) => (
             <button
@@ -374,6 +355,19 @@ export function CodeDiffTab({
         </div>
       ) : null}
 
+      {loadError ? (
+        <div role="alert" className="cd-load-error">
+          {t(
+            language,
+            '工作区变更读取失败，请刷新重试。',
+            'Could not load workspace changes. Refresh to retry.',
+          )}{' '}
+          {loadError}
+          {liveFiles.length
+            ? t(language, '正在显示上次结果。', 'Showing the previous results.')
+            : null}
+        </div>
+      ) : null}
       {pinTarget ? (
         <div className="cd-pin-bar">
           <span className="cd-pin-anchor">
@@ -416,145 +410,168 @@ export function CodeDiffTab({
         </div>
       ) : null}
 
-      <div className="cd-list">
-        {filteredFiles.length === 0 ? (
-          <div className="cd-empty">
-            {loadingLive
-              ? t(language, '正在读取代码变更…', 'Loading changes…')
-              : isGitRepo === false
-                ? t(
-                    language,
-                    '当前目录未初始化 Git，执行任务波次后可在此查看快照变更。',
-                    'Workspace is not a Git repository. Turn diff snapshots will appear here after runs.',
-                  )
-                : t(
-                    language,
-                    '工作区干净，当前没有未提交的代码变更。',
-                    'Working tree is clean. No pending code changes.',
-                  )}
-          </div>
-        ) : (
-          filteredFiles.map(file => {
-            const collapsed = Boolean(collapsedFiles[file.path]);
-            const {name, dir} = splitPathDirAndName(file.path);
-            const rows = collapsed ? [] : parseUnifiedPatch(file.patch);
-            return (
-              <section
-                key={file.path}
-                className="cd-file-card"
-                data-testid="code-diff-file"
-              >
-                <div
-                  className="cd-file-head"
-                  role="button"
-                  tabIndex={0}
-                  aria-expanded={!collapsed}
-                  onClick={() => toggleFile(file.path)}
-                  onKeyDown={e => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      toggleFile(file.path);
-                    }
+      {file ? (
+        <div className="cd-review">
+          <nav
+            className="cd-files"
+            aria-label={t(language, '变更文件', 'Changed files')}
+          >
+            {filteredFiles.map(entry => {
+              const {name, dir} = splitPathDirAndName(entry.path);
+              return (
+                <button
+                  key={entry.path}
+                  type="button"
+                  className="cd-file-choice"
+                  title={entry.path}
+                  aria-current={entry.path === file.path || undefined}
+                  data-testid="code-diff-file"
+                  onClick={() => {
+                    setSelectedPath(entry.path);
+                    setPinTarget(null);
                   }}
                 >
-                  <div className="cd-file-head-left">
-                    <span className="cd-file-chevron" aria-hidden="true">
-                      {collapsed ? (
-                        <ChevronRight size={14} />
-                      ) : (
-                        <ChevronDown size={14} />
-                      )}
-                    </span>
-                    <ClaudeFileIcon path={file.path} size={14} />
-                    <span className="cd-file-name" title={file.path}>
-                      {name}
-                    </span>
-                    {dir ? (
-                      <span className="cd-file-dir" title={dir}>
-                        {dir}
-                      </span>
-                    ) : null}
-                  </div>
-                  <div className="cd-file-head-right">
-                    {file.added > 0 ? (
-                      <span className="cd-stat-add">+{file.added}</span>
-                    ) : null}
-                    {file.removed > 0 ? (
-                      <span className="cd-stat-del">−{file.removed}</span>
-                    ) : null}
-                    <span
-                      className="cd-status-badge"
-                      data-status={file.status}
-                      title={file.status}
-                    >
-                      {file.status}
-                    </span>
-                    {onOpenFileAtLine ? (
-                      <button
-                        type="button"
-                        className="cd-file-open-btn"
-                        title={t(language, '在文件视图打开', 'Open file')}
-                        aria-label={t(language, '在文件视图打开', 'Open file')}
-                        onClick={e => {
-                          e.stopPropagation();
-                          onOpenFileAtLine(file.path);
-                        }}
-                      >
-                        <ExternalLink size={12.5} aria-hidden="true" />
-                      </button>
-                    ) : null}
-                  </div>
-                </div>
-
-                {!collapsed ? (
-                  <div className="cd-diff-body">
-                    {rows.length === 0 ? (
-                      <div
-                        style={{
-                          padding: '10px 12px',
-                          color: 'var(--ws-ink-muted)',
-                          fontFamily: 'var(--ws-font-sans)',
-                        }}
-                      >
-                        {file.patch.trim() ||
-                          t(language, '无文本差异内容', 'No textual diff')}
-                      </div>
-                    ) : (
-                      rows.map((row, idx) => (
-                        <div
-                          key={`${file.path}-${idx}`}
-                          className={`cd-diff-row is-${row.kind}`}
-                          title={
-                            row.kind !== 'hunk'
-                              ? t(
-                                  language,
-                                  '点击此行添加审阅标记',
-                                  'Click line to pin review comment',
-                                )
-                              : undefined
-                          }
-                          onClick={() => {
-                            if (row.kind === 'hunk') return;
+                  <ClaudeFileIcon path={entry.path} size={14} />
+                  <span className="cd-file-location">
+                    <span className="cd-file-name">{name}</span>
+                    {dir ? <span className="cd-file-dir">{dir}</span> : null}
+                  </span>
+                  <span className="cd-file-status">{entry.status}</span>
+                </button>
+              );
+            })}
+          </nav>
+          <section className="cd-patch" key={file.path} aria-label={file.path}>
+            <header className="cd-patch-header">
+              <span className="cd-patch-name" title={file.path}>
+                {file.name}
+              </span>
+              <span className="cd-patch-stats">
+                {(file.added ?? 0) > 0 ? (
+                  <span className="cd-stat-add">+{file.added}</span>
+                ) : null}
+                {(file.removed ?? 0) > 0 ? (
+                  <span className="cd-stat-del">−{file.removed}</span>
+                ) : null}
+              </span>
+              <label className="cd-context-option">
+                <input
+                  type="checkbox"
+                  checked={changedOnly}
+                  onChange={event => setChangedOnly(event.target.checked)}
+                />
+                {t(language, '仅变更行', 'Changes only')}
+              </label>
+              {onOpenFileAtLine && file.status !== 'D' ? (
+                <button
+                  type="button"
+                  className="cd-icon-btn"
+                  aria-label={t(language, '在文件视图打开', 'Open file')}
+                  onClick={() => onOpenFileAtLine(file.path)}
+                >
+                  <ExternalLink size={14} />
+                </button>
+              ) : null}
+            </header>
+            <div className="cd-diff-body" data-testid="code-diff-patch">
+              {shownRows.length ? (
+                shownRows.slice(0, rowLimit).map((row, index) => (
+                  <div key={index} className={`cd-diff-row is-${row.kind}`}>
+                    <span className="cd-ln">{row.oldLine ?? ''}</span>
+                    <span className="cd-ln">{row.newLine ?? ''}</span>
+                    <span className="cd-sign">
+                      {row.kind === 'hunk' ? null : (
+                        <button
+                          type="button"
+                          className="cd-line-pin"
+                          aria-label={t(
+                            language,
+                            `审阅第 ${row.newLine ?? row.oldLine} 行`,
+                            `Review line ${row.newLine ?? row.oldLine}`,
+                          )}
+                          onClick={() =>
                             setPinTarget({
                               filePath: file.path,
-                              line: row.newLine ?? row.oldLine ?? idx + 1,
-                            });
-                          }}
+                              line: row.newLine ?? row.oldLine ?? index + 1,
+                            })
+                          }
                         >
-                          <span className="cd-ln">{row.oldLine ?? ''}</span>
-                          <span className="cd-ln">{row.newLine ?? ''}</span>
-                          <span className="cd-sign">{row.sign}</span>
-                          <span className="cd-code">{row.text || ' '}</span>
-                        </div>
-                      ))
-                    )}
+                          <span aria-hidden="true">{row.sign}</span>
+                        </button>
+                      )}
+                    </span>
+                    <span className="cd-code">
+                      {row.text || ' '}
+                      {row.noNewline ? (
+                        <em>
+                          {' '}
+                          {t(
+                            language,
+                            '（行尾无换行符）',
+                            '(no newline at end of file)',
+                          )}
+                        </em>
+                      ) : null}
+                    </span>
                   </div>
-                ) : null}
-              </section>
-            );
-          })
-        )}
-      </div>
+                ))
+              ) : (
+                <p className="cd-empty">
+                  {(file.patchUnavailable &&
+                    t(
+                      language,
+                      '补丁过大，仅保留文件变更统计。',
+                      'Patch too large. File statistics only.',
+                    )) ||
+                    (typeof patch === 'object' && patch.error) ||
+                    (patch === undefined
+                      ? t(language, '正在读取补丁…', 'Loading patch…')
+                      : t(language, '无文本差异内容', 'No textual diff'))}
+                </p>
+              )}
+              {shownRows.length > rowLimit ? (
+                <button
+                  type="button"
+                  className="cd-turn-chip"
+                  onClick={() => setRowLimit(current => current + 600)}
+                >
+                  {t(
+                    language,
+                    '继续加载，剩余 ' + (shownRows.length - rowLimit) + ' 行',
+                    'Load more (' +
+                      (shownRows.length - rowLimit) +
+                      ' lines remaining)',
+                  )}
+                </button>
+              ) : null}
+            </div>
+          </section>
+        </div>
+      ) : (
+        <p className="cd-empty" role="status">
+          {loadError || !sessionId
+            ? null
+            : loadingLive
+              ? t(language, '正在读取代码变更…', 'Loading changes…')
+              : filter.trim()
+                ? t(
+                    language,
+                    '没有匹配的变更文件。',
+                    'No matching changed files.',
+                  )
+                : isGitRepo === false
+                  ? t(
+                      language,
+                      '当前目录未初始化 Git。',
+                      'Workspace is not a Git repository.',
+                    )
+                  : t(
+                      language,
+                      '当前没有未提交的代码变更。',
+                      'No pending code changes.',
+                    )}
+        </p>
+      )}
 
       {codePins.length > 0 ? (
         <div className="cd-pins-footer">
