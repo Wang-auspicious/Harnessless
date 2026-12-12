@@ -558,6 +558,16 @@ function mapToolEntry(entry: SessionJournalEntry): TimelineToolItem {
   };
 }
 
+function isLegacyCodexTimeout(entry: SessionJournalEntry): boolean {
+  return (
+    entry.kind === 'turn_error' &&
+    entry.payload.errorKind === 'transport_unavailable' &&
+    /^(?:Model gateway: )?codex · [^\n]+ 未返回有效答复（请求超时）。$/.test(
+      asString(entry.payload.reason).trim(),
+    )
+  );
+}
+
 function mapNoticeEntry(
   entry: SessionJournalEntry,
   language: StudioLang,
@@ -577,6 +587,15 @@ function mapNoticeEntry(
         ? 'Turn failed'
         : '本次响应失败');
   const errorKind = asString(payload.errorKind);
+  if (isLegacyCodexTimeout(entry)) {
+    return {
+      kind: 'error',
+      label: isEn ? 'Codex request timed out' : 'Codex 请求超时',
+      details: reason,
+      retryable: true,
+      modelId: modelLabel ?? undefined,
+    };
+  }
   if (entry.kind === 'turn_interrupted' || errorKind === 'user_stopped') {
     return {
       kind: 'interrupted',
@@ -1233,7 +1252,8 @@ export function projectSessionTimeline(input: {
         activeTurn.turnId === entry.turnId &&
         isActiveTurnState(activeTurn.state);
       const isTurnCompleted = latestTurn?.state === 'completed';
-      const retryable = payload.retryable !== false;
+      const retryable =
+        payload.retryable !== false || isLegacyCodexTimeout(entry);
       const canRetry =
         !isTurnRunning &&
         !isTurnCompleted &&

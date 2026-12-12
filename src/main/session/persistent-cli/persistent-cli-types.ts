@@ -62,6 +62,10 @@ export interface PersistentCliTurnRequest {
   readonly hardCeilingMs?: number;
   readonly signal?: AbortSignal;
   readonly onProgress?: (kind: 'summary' | 'text', delta: string) => void;
+  readonly onProviderRetry?: (
+    reason: 'server_overloaded' | 'stream_retry',
+  ) => void;
+  readonly onThreadStarted?: (threadId: string) => void;
   readonly onToolEvent?: (event: CliLiveToolEvent) => void;
   readonly onPlan?: (items: readonly ConversationPlanItem[]) => void;
   readonly hostPermission?: import('../project-operation-permission.ts').ProjectHostPermission;

@@ -82,6 +82,7 @@ interface ActiveCodexTurn {
   readonly questions?: CodexNativeQuestions;
   readonly approvals: CodexApprovals;
   readonly toolStarts: Map<string, number>;
+  providerRetry?: LocalCliInvokeResult['providerInterruption'];
   turnId: string;
   finalText: string;
   streamedText: string;
@@ -443,10 +444,7 @@ export class CodexAppServerSession implements PersistentCliHandle {
       },
     });
 
-    this.child.stdout.on('data', (chunk: Buffer) => {
-      this.activeTurn?.watchdog.touch();
-      this.framer.push(chunk);
-    });
+    this.child.stdout.on('data', (chunk: Buffer) => this.framer.push(chunk));
 
     this.child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
       this.stderrTail = (this.stderrTail + chunk).slice(-2400);
@@ -702,6 +700,8 @@ export class CodexAppServerSession implements PersistentCliHandle {
       req.thinkingLevel,
     );
     const effort = codexEffortFromThinking(normalized.thinkingLevel);
+    if (this.threadId && !this.spec.strictToolFree)
+      req.onThreadStarted?.(this.threadId);
 
     return await new Promise<LocalCliInvokeResult>(resolve => {
       let resolveSettled!: () => void;
@@ -741,7 +741,8 @@ export class CodexAppServerSession implements PersistentCliHandle {
         readonly aborted?: boolean;
       }): void => {
         const turn = this.activeTurn;
-        if (!turn || turn.settled) return;
+        if (!turn || turn.settled || turn.settledPromise !== settledPromise)
+          return;
         turn.settled = true;
         turn.watchdog.dispose();
         turn.questions?.close();
@@ -788,12 +789,14 @@ export class CodexAppServerSession implements PersistentCliHandle {
             reason === 'idle_timeout'
               ? `Codex app-server idle timeout after ${idleTimeoutMs}ms`
               : `Codex app-server hard ceiling exceeded after ${hardCeilingMs}ms`;
-          void this.interrupt(1_500);
-          finishTurn({error: msg, timedOut: true});
+          void this.interrupt(1_500).then(() =>
+            finishTurn({error: msg, timedOut: true}),
+          );
         },
         onAbort: () => {
-          void this.interrupt(2_500);
-          finishTurn({error: 'Aborted', aborted: true});
+          void this.interrupt(2_500).then(() =>
+            finishTurn({error: 'Aborted', aborted: true}),
+          );
         },
       });
 
@@ -870,7 +873,8 @@ export class CodexAppServerSession implements PersistentCliHandle {
       })
         .then(result => {
           const turn = this.activeTurn;
-          if (!turn || turn.settled) return;
+          if (!turn || turn.settled || turn.settledPromise !== settledPromise)
+            return;
           const startedId = asObj(result.turn).id;
           if (typeof startedId === 'string' && startedId) {
             turn.turnId = startedId;
@@ -1014,7 +1018,7 @@ export class CodexAppServerSession implements PersistentCliHandle {
           return true;
         } catch (error) {
           const code = (error as {code?: number}).code;
-          return code === -32600;
+          return turn.settled || code === -32600;
         }
       },
     });
@@ -1290,6 +1294,37 @@ export class CodexAppServerSession implements PersistentCliHandle {
       turn.turnId = incomingTurnId;
     }
 
+    if (method === 'error' && incomingTurnId && params.willRetry === true) {
+      turn.providerRetry =
+        asObj(params.error).codexErrorInfo === 'serverOverloaded'
+          ? 'server_overloaded'
+          : 'stream_retry';
+      turn.req.onProviderRetry?.(turn.providerRetry);
+      return;
+    }
+
+    // Only work on this turn renews its idle budget. Usage and retry frames can repeat without progress.
+    if (
+      method === 'turn/started' ||
+      method === 'turn/plan/updated' ||
+      ((method === 'item/started' || method === 'item/completed') &&
+        asObj(params.item).type !== 'userMessage') ||
+      (method.startsWith('item/') &&
+        typeof params.delta === 'string' &&
+        params.delta)
+    ) {
+      turn.watchdog.touch();
+      if (
+        method === 'item/agentMessage/delta' ||
+        method.startsWith('item/reasoning/') ||
+        (method === 'item/completed' &&
+          ['agentMessage', 'reasoning'].includes(
+            String(asObj(params.item).type),
+          ))
+      )
+        turn.providerRetry = undefined;
+    }
+
     if (method === 'thread/tokenUsage/updated') {
       const total = asObj(params.tokenUsage ?? params.usage);
       const usage: PersistentTurnContextUsage = {
@@ -1462,6 +1497,13 @@ export class CodexAppServerSession implements PersistentCliHandle {
       const errObj = asObj(turnObj.error);
       const errMsg = typeof errObj.message === 'string' ? errObj.message : '';
       const interrupted = status === 'interrupted';
+      const timedOut = interrupted && turn.watchdog.timedOut;
+      const providerInterruption =
+        status === 'failed' && errObj.codexErrorInfo === 'serverOverloaded'
+          ? 'server_overloaded'
+          : interrupted && turn.watchdog.stopReason === 'idle_timeout'
+            ? turn.providerRetry
+            : undefined;
       const finalOutput = (turn.finalText || turn.streamedText).trim();
       const hasFileOutput =
         this.spec.scopedWorktree &&
@@ -1507,15 +1549,23 @@ export class CodexAppServerSession implements PersistentCliHandle {
         cliId: 'codex',
         model: this.currentModel || done.req.model || '',
         text: finalOutput,
-        stderr: interrupted
-          ? 'Aborted'
-          : failed
-            ? errMsg || 'Codex turn failed without a final response.'
-            : '',
+        stderr:
+          providerInterruption === 'server_overloaded'
+            ? 'Codex server overloaded'
+            : timedOut
+              ? 'Codex app-server timed out'
+              : interrupted
+                ? 'Aborted'
+                : failed
+                  ? errMsg || 'Codex turn failed without a final response.'
+                  : '',
         durationMs: Date.now() - done.startedAt,
         exitCode: failed || interrupted ? null : 0,
-        timedOut: false,
-        ...(interrupted ? {aborted: true} : {}),
+        timedOut,
+        ...(providerInterruption && !done.toolStarts.size
+          ? {providerInterruption}
+          : {}),
+        ...(interrupted && !timedOut ? {aborted: true} : {}),
         ...(done.hasNativeImage ? {hasNativeImage: true} : {}),
         ...(this.threadId && !this.spec.strictToolFree
           ? {providerSessionId: this.threadId}
@@ -1565,10 +1615,13 @@ export class CodexAppServerSession implements PersistentCliHandle {
         cliId: 'codex',
         model: this.currentModel,
         text: (turn.finalText || turn.streamedText).trim(),
-        stderr: classified.detail,
+        stderr: turn.watchdog.timedOut
+          ? 'Codex app-server timed out'
+          : classified.detail,
         durationMs: Date.now() - turn.startedAt,
         exitCode: code,
-        timedOut: false,
+        timedOut: turn.watchdog.timedOut,
+        ...(turn.watchdog.aborted ? {aborted: true} : {}),
       });
     }
   }
