@@ -871,3 +871,76 @@ test('BotGroup forks each member from its project-home native Pi session without
     rmSync(root, {recursive: true, force: true});
   }
 });
+
+test('a manual retry preserves its original input and stop fence while superseding partial output', async () => {
+  const {root, db, botWorkspaces} = makeEnv('bot-retry-');
+  try {
+    const prompts: string[] = [];
+    const runtime = new BotGroupRuntime({
+      db,
+      botWorkspaces,
+      gateway: {
+        invokeAgentModel: async () => {
+          throw Error('unexpected gateway');
+        },
+      },
+      invokeMember: async input => {
+        prompts.push(input.userPrompt);
+        return {
+          text: 'partial @architect-lead',
+          error: 'interrupted',
+          modelLabel: 'fixture',
+          durationMs: 123,
+          toolTraces: [{toolName: 'read', ok: true, summary: 'file'}],
+        };
+      },
+    });
+    const group = runtime.createGroup({
+      name: 'Review',
+      memberBotIds: ['pm-analyst', 'architect-lead'],
+    });
+    const input = {
+      groupId: group.id,
+      text: '@pm-analyst review',
+      clientMessageId: 'review-1',
+      protocolPrompt: 'Review this snapshot',
+      composerRun: {cliId: 'pi' as const, model: 'fixture'},
+    };
+    const first = await runtime.sendMessage(input);
+    await runtime.waitForIdle();
+    await assert.rejects(
+      runtime.sendMessage({...input, threadId: 'other'}),
+      /different message/,
+    );
+    assert.equal(prompts.length, 1);
+    const saved = runtime.store.getMessage(first.message.id)!.turns[0]!;
+    assert.equal(saved.status, 'failed');
+    assert.equal(saved.reply, 'partial @architect-lead');
+    await runtime.sendMessage({groupId: group.id, text: 'unaddressed'});
+    const stopped = await runtime.stopGroup(group.id);
+    const queued = runtime.store.requeueOperationForRetry(
+      group.id,
+      saved.operationId,
+      {composerRun: {thinkingLevel: 'high'}},
+    )!;
+    const retried = queued.message.turns[0]!;
+    assert.deepEqual(retried.composerRun, {
+      cliId: 'pi',
+      model: 'fixture',
+      thinkingLevel: 'high',
+    });
+    assert.equal(retried.durationMs, undefined);
+    assert.equal(retried.toolTraces, undefined);
+    assert.equal(
+      runtime.getGroup(group.id).members[0]?.stoppedThroughSequence,
+      stopped.stoppedThroughSequence,
+    );
+    assert.equal(runtime.recoverOnStartup().resumedCount, 1);
+    await runtime.waitForIdle();
+    assert.equal(prompts.length, 2);
+    assert.equal(prompts[1], prompts[0]);
+  } finally {
+    db.close();
+    rmSync(root, {recursive: true, force: true});
+  }
+});

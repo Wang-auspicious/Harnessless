@@ -253,6 +253,7 @@ export class TurnStateMachine {
   }
 
   retryTurn(input: {
+    readonly onPrepare?: () => void;
     readonly sessionId: string;
     readonly channelId: string;
     readonly turnId: string;
@@ -301,6 +302,7 @@ export class TurnStateMachine {
         };
       }
 
+      input.onPrepare?.();
       const previousAttemptId = existing?.attemptId ?? 0;
       const nextAttemptId = previousAttemptId + 1;
       const supersededCount =

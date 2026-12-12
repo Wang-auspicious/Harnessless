@@ -95,3 +95,20 @@ test('botGroupMentions matches both display name and canonical bot id', () => {
     [['pm-analyst'], ['architect-lead']],
   );
 });
+
+test('ambiguous addresses suppress all-mode broadcast and variable-length code spans mask targets', () => {
+  const members = [
+    {id: 'a', name: '架构'},
+    {id: 'b', name: 'QA'},
+    {id: 'c', name: 'QA'},
+  ];
+  assert.deepEqual(botGroupOwnerTargets('@QA', members, 'all'), []);
+  assert.deepEqual(
+    botGroupOwnerTargets('`` @QA `` @架构请检查', members, 'mentions_only'),
+    ['a'],
+  );
+  assert.deepEqual(
+    botGroupOwnerTargets('`` @架构 ``', members, 'mentions_only'),
+    [],
+  );
+});
