@@ -591,7 +591,9 @@ export class BotGroupStore {
     threadId: string,
     text: string,
   ): BotGroupMessage | null {
-    if (!id?.trim()) return null;
+    if (!id?.trim()) {
+      return null;
+    }
     const existing = this.getMessage(id.trim());
     if (
       existing &&
@@ -710,12 +712,13 @@ export class BotGroupStore {
           "UPDATE bot_group_messages SET record_json=json_set(record_json,'$.turns',json(?)) WHERE id=? AND sequence=? AND json_array_length(record_json,'$.turns')=0",
         )
         .run(JSON.stringify(turns), message.id, message.sequence);
-      if (!updated.changes)
+      if (!updated.changes) {
         throw new ForgeError(
           'CONFLICT',
           'Message changed while steering.',
           409,
         );
+      }
       const pending = this.insertOperations(
         message,
         turns,
@@ -880,8 +883,9 @@ export class BotGroupStore {
         !row ||
         row.status !== 'queued' ||
         (retryCount !== undefined && row.retry_count !== retryCount)
-      )
+      ) {
         return false;
+      }
       const now = nowIso();
       this.db
         .prepare('DELETE FROM bot_group_pending WHERE operation_id=?')
@@ -1116,9 +1120,13 @@ export class BotGroupStore {
         'SELECT * FROM bot_group_operations WHERE group_id=? AND (operation_id=? OR message_id=?) ORDER BY updated_at DESC LIMIT 1',
       )
       .get(groupId, id, id);
-    if (!row) return null;
+    if (!row) {
+      return null;
+    }
     const message = this.getMessage(String(row.message_id));
-    if (!message) return null;
+    if (!message) {
+      return null;
+    }
     if (row.status === 'completed') {
       throw new ForgeError(
         'CONFLICT',
@@ -1152,12 +1160,16 @@ export class BotGroupStore {
       const group = this.getGroup(groupId);
       if (!group) return null;
       const delivery = this.retryTarget(groupId, turnIdOrOperationId);
-      if (!delivery) return null;
+      if (!delivery) {
+        return null;
+      }
       const message = this.getMessage(delivery.messageId)!;
       const existingTurn = message.turns.find(
         t => t.operationId === delivery.operationId,
       );
-      if (!existingTurn) return null;
+      if (!existingTurn) {
+        return null;
+      }
       const previous = existingTurn.composerRun;
       const override = options?.composerRun;
       const switched = override?.cliId && override.cliId !== previous?.cliId;

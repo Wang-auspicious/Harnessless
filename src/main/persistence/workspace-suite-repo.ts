@@ -2035,12 +2035,13 @@ export class WorkspaceSuiteRepository {
         id,
         input.linkedEntityId ?? null,
       );
-    if (!changed.changes)
+    if (!changed.changes) {
       throw new ForgeError(
         'CONFLICT',
         'Specification task changed during handoff.',
         409,
       );
+    }
     return this.getTask(id)!;
   }
 

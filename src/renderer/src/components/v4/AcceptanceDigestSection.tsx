@@ -216,7 +216,9 @@ export function AcceptanceDigestSection({
         }
       }),
     ).then(entries => {
-      if (current) setVisualImages(Object.fromEntries(entries));
+      if (current) {
+        setVisualImages(Object.fromEntries(entries));
+      }
     });
     return () => {
       current = false;
@@ -350,7 +352,9 @@ export function AcceptanceDigestSection({
     !needsChange;
   const changeId = digest.changeId;
   async function saveAction(action: () => Promise<void>) {
-    if (unavailable) return;
+    if (unavailable) {
+      return;
+    }
     setActionMsg('');
     setSaving(true);
     try {
@@ -363,7 +367,9 @@ export function AcceptanceDigestSection({
   }
 
   async function handleConfirmClick(): Promise<void> {
-    if (!canConfirm) return;
+    if (!canConfirm) {
+      return;
+    }
     await saveAction(async () => {
       await onConfirmDelivery(changeId);
       setHumanConfirmed(true);
@@ -373,17 +379,20 @@ export function AcceptanceDigestSection({
 
   async function handleSubmitReturn(): Promise<void> {
     const promptText = returnNote.trim();
-    if (!promptText || needsChange) return;
+    if (!promptText || needsChange) {
+      return;
+    }
     await saveAction(async () => {
       const {pin} = await v4Api.createPin(sessionId, {
         surfaceType: 'html_verify',
         anchorJson: JSON.stringify({changeId}),
         promptText,
       });
-      if (!pin?.id)
+      if (!pin?.id) {
         throw new Error(
           t(language, '未收到修订记录。', 'Missing revision receipt.'),
         );
+      }
       setHumanConfirmed(false);
       setShowReturnBox(false);
       setReturnNote('');
@@ -396,17 +405,17 @@ export function AcceptanceDigestSection({
   }
 
   function openLightboxAt(path: string): void {
-    const loaded = digest!.visualArtifacts.filter(a => visualImages[a.relPath]);
-    const index = loaded.findIndex(a => a.relPath === path);
-    if (index >= 0)
-      setLightbox({
-        images: loaded.map(a => ({
-          src: visualImages[a.relPath]!,
-          alt: a.caption,
-          fileName: a.fileName,
-        })),
-        index,
-      });
+    const loaded =
+      digest?.visualArtifacts.flatMap(art => {
+        const src = visualImages[art.relPath];
+        return src
+          ? [{src, alt: art.caption, fileName: art.fileName, path: art.relPath}]
+          : [];
+      }) ?? [];
+    const index = loaded.findIndex(image => image.path === path);
+    if (index >= 0) {
+      setLightbox({images: loaded, index});
+    }
   }
 
   return (

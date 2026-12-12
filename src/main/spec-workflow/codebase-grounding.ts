@@ -65,11 +65,15 @@ const MAX_TEST_SCAN_FILES = 400;
 
 async function readPackage(root: string) {
   const file = await open(join(root, 'package.json'), 'r').catch(() => null);
-  if (!file) return null;
+  if (!file) {
+    return null;
+  }
   try {
     const info = await file.stat();
     if (!info.isFile()) return null;
-    if (info.size > MAX_READ_BYTES) return {truncated: true} as const;
+    if (info.size > MAX_READ_BYTES) {
+      return {truncated: true} as const;
+    }
     const bytes = Buffer.alloc(info.size);
     let offset = 0;
     while (offset < bytes.length) {
@@ -79,7 +83,9 @@ async function readPackage(root: string) {
         bytes.length - offset,
         offset,
       );
-      if (!bytesRead) break;
+      if (!bytesRead) {
+        break;
+      }
       offset += bytesRead;
     }
     return {truncated: false, text: bytes.toString('utf8', 0, offset)} as const;
@@ -121,7 +127,7 @@ async function probeStructure(root: string): Promise<StructureProbeResult> {
 
 async function probeStackAndScripts(root: string): Promise<StackProbeResult> {
   const pkgRaw = await readPackage(root);
-  if (pkgRaw?.truncated)
+  if (pkgRaw?.truncated) {
     return {
       ecosystem: 'Node.js',
       packageName: null,
@@ -129,6 +135,7 @@ async function probeStackAndScripts(root: string): Promise<StackProbeResult> {
       keyDependencies: [],
       packageTooLarge: true,
     };
+  }
   if (pkgRaw) {
     try {
       const parsed = JSON.parse(pkgRaw.text) as {
@@ -275,8 +282,9 @@ async function countTestFiles(
             entry.name,
           ) ||
           /(?:Tests?|Spec)\.(?:java|kt|cs|php|swift)$/.test(entry.name)
-        )
+        ) {
           total += 1;
+        }
       }
     }
   } catch {
@@ -302,7 +310,9 @@ async function probeTestsAndVcs(root: string): Promise<TestsVcsProbeResult> {
     headSha: null,
     dirtyCount: 0,
   };
-  if (!existsSync(join(root, '.git'))) return result;
+  if (!existsSync(join(root, '.git'))) {
+    return result;
+  }
   const git = async (...args: string[]) =>
     execFileAsync('git', ['--no-optional-locks', '-C', root, ...args], {
       timeout: 3000,
@@ -312,8 +322,9 @@ async function probeTestsAndVcs(root: string): Promise<TestsVcsProbeResult> {
       ({stdout}) => stdout,
       () => null,
     );
-  if ((await git('rev-parse', '--is-inside-work-tree'))?.trim() !== 'true')
+  if ((await git('rev-parse', '--is-inside-work-tree'))?.trim() !== 'true') {
     return result;
+  }
   const [branch, head, status] = await Promise.all([
     git('symbolic-ref', '--quiet', '--short', 'HEAD'),
     git('rev-parse', '--verify', '--short', 'HEAD'),
@@ -400,14 +411,16 @@ export async function runParallelCodebaseGrounding(
       'Missing baseline docs (CONSTRAINTS.md / CONTEXT.md); initialize docs baseline before implementation.',
     );
   }
-  if (stackAndScripts.packageTooLarge)
+  if (stackAndScripts.packageTooLarge) {
     risks.push(
       'package.json exceeds the 32 KiB inspection limit. Scripts and dependencies were not inspected.',
     );
-  if (testsAndVcs.statusUnavailable)
+  }
+  if (testsAndVcs.statusUnavailable) {
     risks.push(
       'Git status unavailable. Check uncommitted changes before coding.',
     );
+  }
   if (testsAndVcs.testFileCount === 0) {
     risks.push(
       'No automated test files detected. Define executable verification in test.md.',

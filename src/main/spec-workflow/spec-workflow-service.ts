@@ -828,7 +828,6 @@ export class SpecWorkflowService {
         replies,
       };
 
-      // Any new review round invalidates previous freeze snapshot if already frozen.
       let updated: RequirementSpecWorkflow = {
         ...reviewingWf,
         reviewGroupId: groupId,
@@ -1419,7 +1418,8 @@ export class SpecWorkflowService {
     }
 
     const refreshed = this.refreshIntegrity(wf);
-    if (!refreshed.freezeManifest || !refreshed.integrity) {
+    const {freezeManifest} = refreshed;
+    if (!freezeManifest || !refreshed.integrity) {
       return {
         ready: false,
         reason: `Change ${safeChangeId} is not frozen (status=${refreshed.status}).`,
@@ -1444,7 +1444,7 @@ export class SpecWorkflowService {
       !refreshed.taskBindings?.some(
         binding =>
           binding.taskId === taskId &&
-          binding.frozenAt === refreshed.freezeManifest!.frozenAt,
+          binding.frozenAt === freezeManifest.frozenAt,
       )
     ) {
       return {
@@ -1458,7 +1458,7 @@ export class SpecWorkflowService {
     }
     return {
       ready: true,
-      reason: `Change ${safeChangeId} is frozen and intact (${refreshed.freezeManifest.files.length} files verified).`,
+      reason: `Change ${safeChangeId} is frozen and intact (${freezeManifest.files.length} files verified).`,
       workflowId: refreshed.id,
       integrity: refreshed.integrity,
       consistencyReport: refreshed.consistencyReport,
@@ -1559,12 +1559,13 @@ export class SpecWorkflowService {
         matched &&
         (matched.dispatchStatus === 'queued' ||
           matched.dispatchStatus === 'running')
-      )
+      ) {
         throw new ForgeError(
           'CONFLICT',
           `Task ${top.id} from the previous revision is still active.`,
           409,
         );
+      }
 
       const subItems = childrenByParent.get(top.id) ?? [];
       const subLines =
@@ -1614,8 +1615,11 @@ export class SpecWorkflowService {
         : adapter.createTask(input);
       bindings.set(top.id, {code: top.id, taskId: task.id, frozenAt});
       projected.push(task);
-      if (refresh) reusedCount += 1;
-      else createdCount += 1;
+      if (refresh) {
+        reusedCount += 1;
+      } else {
+        createdCount += 1;
+      }
     }
 
     const now = new Date().toISOString();
@@ -1645,43 +1649,47 @@ export class SpecWorkflowService {
     const tasksAbs = join(root, tasksRel);
 
     const prior = this.store.findByChangeId(root, safeChangeId);
-    if (!prior?.freezeManifest)
+    if (!prior?.freezeManifest) {
       throw new ForgeError(
         'CONFLICT',
         'A frozen specification is required for an execution receipt.',
         409,
       );
+    }
     const wf = this.refreshIntegrity(prior);
-    if (!wf.freezeManifest || !wf.integrity?.ok)
+    const {freezeManifest} = wf;
+    if (!freezeManifest || !wf.integrity?.ok) {
       throw new ForgeError(
         'CONFLICT',
         `Frozen specification drifted before recording receipt: ${wf.integrity?.summary}`,
         409,
       );
+    }
     const binding = input.taskId
       ? wf.taskBindings?.find(
           b =>
-            b.taskId === input.taskId &&
-            b.frozenAt === wf.freezeManifest!.frozenAt,
+            b.taskId === input.taskId && b.frozenAt === freezeManifest.frozenAt,
         )
       : undefined;
-    if (input.taskId && !binding)
+    if (input.taskId && !binding) {
       throw new ForgeError(
         'CONFLICT',
         'The task does not belong to the current frozen revision.',
         409,
       );
+    }
     const readFrozen = (path: string, rel: string) => {
       const text = readFileSync(path, 'utf8');
       if (
-        wf.freezeManifest!.files.find(f => f.relPath === rel)?.sha256 !==
+        freezeManifest.files.find(f => f.relPath === rel)?.sha256 !==
         sha256Utf8(text)
-      )
+      ) {
         throw new ForgeError(
           'CONFLICT',
           `Frozen document changed: ${rel}`,
           409,
         );
+      }
       return text;
     };
     const existingEvidence = readFrozen(evidenceAbs, evidenceRel);
@@ -1689,13 +1697,14 @@ export class SpecWorkflowService {
       existingEvidence
         .split(/\r?\n/)
         .some(line => line.startsWith(`| \`${input.runId}\` |`))
-    )
+    ) {
       return {
         recorded: false,
         deduplicated: true,
         taskChecked: null,
         evidencePath: evidenceRel,
       };
+    }
 
     const safeCell = (val: string, limit = 160) =>
       val
@@ -1756,23 +1765,28 @@ export class SpecWorkflowService {
   private finishPendingReceipt(
     wf: RequirementSpecWorkflow,
   ): RequirementSpecWorkflow {
-    if (!wf.pendingReceipt || !wf.freezeManifest) return wf;
+    if (!wf.pendingReceipt || !wf.freezeManifest) {
+      return wf;
+    }
     const {updates} = wf.pendingReceipt;
     const files = wf.freezeManifest.files.map(entry => {
       const content = updates.find(
         update => update.relPath === entry.relPath,
       )?.content;
-      if (content === undefined) return entry;
+      if (content === undefined) {
+        return entry;
+      }
       const path = join(wf.workspacePath, entry.relPath);
       const disk = sha256Utf8(readFileSync(path, 'utf8'));
       const target = sha256Utf8(content);
       if (disk !== target) {
-        if (disk !== entry.sha256)
+        if (disk !== entry.sha256) {
           throw new ForgeError(
             'CONFLICT',
             `Receipt cannot replace edited file: ${entry.relPath}`,
             409,
           );
+        }
         atomicWriteFileSync(path, content, {mode: statSync(path).mode & 0o777});
       }
       return {

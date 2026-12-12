@@ -32,9 +32,17 @@ export async function workspaceGit(
 export function workspaceChangeStatus(
   state: string,
 ): NonNullable<WorkspaceTreeEntry['status']> {
-  if (state === '??') return 'U';
-  if (state.includes('U') || state === 'AA' || state === 'DD') return 'C';
-  if (state.includes('D')) return 'D';
-  if (state.includes('A')) return 'A';
+  if (state === '??') {
+    return 'U';
+  }
+  if (state.includes('U') || state === 'AA' || state === 'DD') {
+    return 'C';
+  }
+  if (state.includes('D')) {
+    return 'D';
+  }
+  if (state.includes('A')) {
+    return 'A';
+  }
   return 'M';
 }

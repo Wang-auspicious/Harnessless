@@ -171,12 +171,13 @@ export function createWorkspaceTask(
     input.workspacePath &&
     repo &&
     relative(input.workspacePath, repo.localPath)
-  )
+  ) {
     throw new ForgeError(
       'CONFLICT',
       'Task project differs from the frozen specification workspace.',
       409,
     );
+  }
   const proposedPaths = repo
     ? scope.length
       ? [...new Set(scope.filter(path => validFileScope([path])))].slice(0, 4)

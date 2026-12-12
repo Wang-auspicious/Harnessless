@@ -443,7 +443,9 @@ export class BotGroupRuntime {
   }
 
   private emitTurnSettled(ev: BotTurnSettledEvent): void {
-    for (const waiter of this.turnWaiters.get(ev.operationId) ?? []) waiter(ev);
+    for (const waiter of this.turnWaiters.get(ev.operationId) ?? []) {
+      waiter(ev);
+    }
     for (const listener of this.turnSettledListeners) {
       try {
         listener(ev);
@@ -688,7 +690,9 @@ export class BotGroupRuntime {
   ): void {
     for (const id of ids) {
       this.turnRequesters.delete(id);
-      for (const waiter of this.turnWaiters.get(id) ?? []) waiter(status);
+      for (const waiter of this.turnWaiters.get(id) ?? []) {
+        waiter(status);
+      }
     }
   }
 
@@ -697,7 +701,9 @@ export class BotGroupRuntime {
     timeoutMs = 300_000,
   ): Promise<readonly BotTurnSettledEvent[]> {
     const message = this.store.getMessage(messageId);
-    if (!message?.turns.length) return Promise.resolve([]);
+    if (!message?.turns.length) {
+      return Promise.resolve([]);
+    }
     const settled = new Map<string, BotTurnSettledEvent>();
     const snapshot = (
       turn: BotGroupTurn,
@@ -723,17 +729,23 @@ export class BotGroupRuntime {
       settledAtMs: Date.now(),
     });
     const pending = message.turns.filter(turn => {
-      if (turn.status === 'running' || turn.status === 'queued') return true;
+      if (turn.status === 'running' || turn.status === 'queued') {
+        return true;
+      }
       settled.set(turn.operationId, snapshot(turn, turn.status));
       return false;
     });
     const results = () =>
       message.turns.map(turn => settled.get(turn.operationId)!);
-    if (!pending.length) return Promise.resolve(results());
+    if (!pending.length) {
+      return Promise.resolve(results());
+    }
     return new Promise((resolve, reject) => {
       const remove: Array<() => void> = [];
       const timer = setTimeout(() => {
-        for (const unsubscribe of remove) unsubscribe();
+        for (const unsubscribe of remove) {
+          unsubscribe();
+        }
         reject(
           new Error(
             `Timed out after ${timeoutMs}ms waiting for bot turns on ${messageId}`,
@@ -746,7 +758,9 @@ export class BotGroupRuntime {
         const waiters = this.turnWaiters.get(id) ?? new Set<TurnWaiter>();
         const unsubscribe = () => {
           waiters.delete(waiter);
-          if (!waiters.size) this.turnWaiters.delete(id);
+          if (!waiters.size) {
+            this.turnWaiters.delete(id);
+          }
         };
         const waiter: TurnWaiter = event => {
           unsubscribe();
@@ -991,8 +1005,9 @@ export class BotGroupRuntime {
     if (
       !delivery.retryCount &&
       member.stoppedThroughSequence >= delivery.rootSequence
-    )
+    ) {
       return false;
+    }
     const bot = this.botWorkspaces.list().find(b => b.id === delivery.botId);
     if (!bot || bot.status === 'paused') return false;
     return true;
@@ -1088,8 +1103,9 @@ export class BotGroupRuntime {
         threadId,
         text,
       );
-      if (duplicate)
+      if (duplicate) {
         return {message: duplicate, deduplicated: true, pending: []};
+      }
       if (input.projectPath?.trim()) {
         const currentGroup = this.store.getGroup(input.groupId);
         if (
@@ -1196,7 +1212,9 @@ export class BotGroupRuntime {
             turns: [],
             pendingContexts: new Map(),
           });
-          if (claimed.deduplicated) return claimed;
+          if (claimed.deduplicated) {
+            return claimed;
+          }
           if (await this.persistentPool.steer(poolKey, text)) {
             return {...claimed, steeredBotId: runningHomeTurn.botId};
           }
@@ -1417,8 +1435,9 @@ export class BotGroupRuntime {
     return this.enqueue(groupId, async () => {
       const groupBefore = this.store.requireGroup(groupId);
       const anchorMessage = this.store.getMessage(messageId);
-      if (!anchorMessage || anchorMessage.groupId !== groupId)
+      if (!anchorMessage || anchorMessage.groupId !== groupId) {
         throw new ForgeError('NOT_FOUND', 'Group message not found', 404);
+      }
       const userTurnIndex = this.store.ownerTurnIndex(anchorMessage);
       const roomSessionId = botRoomSessionId(groupId);
 
@@ -1428,12 +1447,13 @@ export class BotGroupRuntime {
       for (const member of groupBefore.members) {
         const bot = this.botWorkspaces.list().find(b => b.id === member.botId);
         const cliId = member.nativeCli || bot?.primaryCli;
-        if (!cliId)
+        if (!cliId) {
           throw new ForgeError(
             'CONFLICT',
             'Cannot rewind without the member CLI.',
             409,
           );
+        }
         const sessionFile =
           cliId === 'pi'
             ? member.sessionFile ||
@@ -1490,7 +1510,9 @@ export class BotGroupRuntime {
         }
       }
       const outcome = this.store.transaction(() => {
-        for (const update of updates) update();
+        for (const update of updates) {
+          update();
+        }
         return this.store.rewindFromMessage(groupId, messageId);
       });
       for (const opId of outcome.stoppedOperationIds) {
@@ -1978,7 +2000,9 @@ export class BotGroupRuntime {
             : delivery.contextText,
         signal: controller.signal,
         onActivity: activity => {
-          if (!isCurrentAttempt()) return;
+          if (!isCurrentAttempt()) {
+            return;
+          }
           const clean = activity.replace(/\s+/g, ' ').trim().slice(0, 120);
           if (!clean) return;
           activeEntry.activity = clean;
@@ -1994,7 +2018,9 @@ export class BotGroupRuntime {
           });
         },
         onStream: patch => {
-          if (!isCurrentAttempt()) return;
+          if (!isCurrentAttempt()) {
+            return;
+          }
           if (this.journalStore) {
             if (patch.liveThinking?.trim()) {
               activeThinkingText = patch.liveThinking;
@@ -2077,7 +2103,9 @@ export class BotGroupRuntime {
       const durationMs =
         outcome.durationMs ?? Math.max(0, Date.now() - startedMs);
 
-      if (!isCurrentAttempt()) return;
+      if (!isCurrentAttempt()) {
+        return;
+      }
       if (!this.isDeliveryAuthorized(delivery, activeSessionId)) {
         const stoppedMsg = this.store.updateTurn(
           delivery.messageId,
@@ -2122,10 +2150,11 @@ export class BotGroupRuntime {
 
       if (outcome.error) {
         const partial = quietBotResultText(outcome.text).trim();
-        if (partial)
+        if (partial) {
           upsertBotAssistantText(partial, 'completed', outcome.modelLabel, {
             durationMs,
           });
+        }
         const failedMsg = this.store.updateTurn(
           delivery.messageId,
           delivery.operationId,
@@ -2382,8 +2411,11 @@ export class BotGroupRuntime {
         });
       }
     } finally {
-      if (this.activeTurns.get(delivery.operationId)?.controller === controller)
+      if (
+        this.activeTurns.get(delivery.operationId)?.controller === controller
+      ) {
         this.activeTurns.delete(delivery.operationId);
+      }
     }
   }
 
