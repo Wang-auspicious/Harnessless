@@ -160,8 +160,18 @@ function routineOperation(
     Object.keys(args).every(k => keys.includes(k));
   const bot = args.botId;
   if (tool === 'bot_list') return only();
-  if (tool === 'thread_mailbox_check')
-    return projectControlOperation(tool, args, session);
+  if (tool === 'thread_mailbox_check') {
+    const {runId, ...query} = args;
+    return (
+      projectControlOperation(tool, query, session) &&
+      (runId === undefined ||
+        runId === session.id ||
+        (typeof runId === 'string' &&
+          !!store.db
+            .prepare('SELECT 1 FROM orch_runs WHERE id=? AND session_id=?')
+            .get(runId, session.id)))
+    );
+  }
   if (
     tool === 'thread_inspect_diff' ||
     tool === 'thread_inspect_trace' ||

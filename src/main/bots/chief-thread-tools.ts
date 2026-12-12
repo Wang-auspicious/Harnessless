@@ -4809,9 +4809,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       return get(thread.id);
     },
     thread_mailbox_check(input: ChiefToolInput<'thread_mailbox_check'>) {
-      const run = input.runId
-        ? master.orchestration.getRun(input.runId)
-        : (master.orchestration.listRuns(source.sourceSessionId)[0] ?? null);
+      const run =
+        input.runId && (input.claim || input.runId !== source.sourceSessionId)
+          ? master.orchestration.getRun(input.runId)
+          : (master.orchestration.listRuns(source.sourceSessionId)[0] ?? null);
       if (!run || run.sessionId !== source.sourceSessionId) {
         return {
           runId: null,
