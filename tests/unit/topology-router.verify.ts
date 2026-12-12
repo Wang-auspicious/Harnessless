@@ -77,7 +77,7 @@ test('six topology decisions are deterministic and respect observed evidence', (
     builders: ['deepseek'],
     reviewers: ['deepseek'],
   });
-  assert.equal(review.admitted, 0);
+  assert.ok(review.admitted > 0);
   assert.equal(review.independentApproval, false);
 });
 test('measured conflicts and failed compaction cause targeted fallback', () => {

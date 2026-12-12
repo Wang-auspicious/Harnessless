@@ -520,7 +520,7 @@ export const BOT_TEMPLATE_CATALOG: readonly BotTemplateCatalogEntry[] = [
     nameEn: 'Independent Critic',
     nameZh: '独立批判者',
     taglineEn:
-      'Challenges assumptions, catches edge cases, and validates cross-vendor candidates.',
+      'Challenges assumptions, catches edge cases, and validates candidates in isolation.',
     taglineZh: '以独立视角审计潜在漏洞、边缘故障与假阳性测试。',
     descriptionEn:
       'Adversarial code & spec reviewer catching security flaws, race conditions, and weak tests.',

@@ -930,6 +930,7 @@ test('Partial review round with any failed reviewer cannot mark approved, claim 
     });
     assert.equal(sameVendor.reviewRounds.at(-1)?.outcome, 'approved');
     assert.equal(sameVendor.reviewRounds.at(-1)?.crossVendor, false);
+    assert.equal(sameVendor.status, 'ready_to_freeze');
     const authorAlone = await service.runBotGroupReview(wf.id, {
       botIds: ['architect-lead'],
     });

@@ -1,14 +1,20 @@
+import {chiefToolSchemas} from '../bots/chief-tool-contract.ts';
 import {randomUUID} from 'node:crypto';
 import {realpathSync, statSync} from 'node:fs';
 import {isAbsolute, relative} from 'node:path';
 import {isBotInboxConversation} from '../../shared/bot-chat.ts';
-import {draftDocumentWorkflow} from '../spec-workflow/draft-document-gate.ts';
+import {
+  draftAuthorScope,
+  draftDocumentWorkflow,
+} from '../spec-workflow/draft-document-gate.ts';
 import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
 import type {ForgeStore} from '../persistence/database.ts';
 import type {MasterSession} from '../../shared/v4-types.ts';
 
 type Args = Record<string, unknown>;
 export interface ProjectHostPermission {
+  approvalContext?(): string;
+  observeWait?(listener: (waiting: boolean) => void): void;
   autonomous(tool: string, args: Args): boolean;
   confirmed(tool: string, args: Args): void;
 }
@@ -88,7 +94,15 @@ export function projectControlOperation(
         (args.sessionId === undefined || args.sessionId === session.id)
       );
     case 'thread_mailbox_check':
-      return only('limit', 'claim') && args.claim !== true;
+      return (
+        only('limit', 'claim') &&
+        (args.claim === undefined || args.claim === false) &&
+        (args.limit === undefined ||
+          (typeof args.limit === 'number' &&
+            Number.isInteger(args.limit) &&
+            args.limit > 0 &&
+            args.limit <= 50))
+      );
     case 'thread_read_report':
       return (
         only('dispatchId', 'offset') && typeof args.dispatchId === 'string'
@@ -140,11 +154,83 @@ function routineOperation(
   args: Args,
   session: MasterSession,
   scope: AutoScope,
+  store: ForgeStore,
 ) {
   const only = (...keys: string[]) =>
     Object.keys(args).every(k => keys.includes(k));
   const bot = args.botId;
   if (tool === 'bot_list') return only();
+  if (tool === 'project_supervision_pulse') {
+    try {
+      const query = chiefToolSchemas.project_supervision_pulse.parse(args);
+      return (
+        only('sessionId', 'repoId', 'stallThresholdSec') &&
+        (query.repoId === undefined || query.repoId === session.repoId) &&
+        (query.sessionId === undefined || query.sessionId === session.id)
+      );
+    } catch {
+      return false;
+    }
+  }
+  if (tool === 'thread_mailbox_check') {
+    const {runId, ...query} = args;
+    return (
+      projectControlOperation(tool, query, session) &&
+      (runId === undefined ||
+        runId === session.id ||
+        (typeof runId === 'string' &&
+          !!store.db
+            .prepare('SELECT 1 FROM orch_runs WHERE id=? AND session_id=?')
+            .get(runId, session.id)))
+    );
+  }
+  if (
+    tool === 'thread_inspect_diff' ||
+    tool === 'thread_inspect_trace' ||
+    tool === 'thread_audit_turn'
+  ) {
+    try {
+      const {threadId} = chiefToolSchemas[tool].parse(args);
+      return !!store.db
+        .prepare(
+          'SELECT 1 FROM v4_visible_chief_threads WHERE id=? AND repo_id=? AND (source_session_id=? OR (source_session_id IS NULL AND session_id=?))',
+        )
+        .get(threadId, session.repoId, session.id, session.id);
+    } catch {
+      return false;
+    }
+  }
+  if (tool === 'thread_resume' || tool === 'thread_steer') {
+    if (
+      !only(
+        'threadId',
+        'instruction',
+        ...(tool === 'thread_steer' ? ['action'] : []),
+      ) ||
+      (tool === 'thread_steer' && args.action !== 'continue') ||
+      typeof args.instruction !== 'string' ||
+      !args.instruction.trim()
+    )
+      return false;
+    try {
+      const {threadId} = chiefToolSchemas[tool].parse(args);
+      const row = store.db
+        .prepare(
+          `SELECT bot_id,scope_json FROM v4_visible_chief_threads WHERE id=? AND repo_id=? AND source_session_id=?
+      AND status IN ('ready','failed') AND operation IS NULL AND thread_kind='engineering' AND orca_task_id IS NULL
+      AND worktree_path<>'' AND NOT EXISTS(SELECT 1 FROM chief_thread_events WHERE thread_id=? AND kind='runtime-override')`,
+        )
+        .get(threadId, session.repoId, session.id, threadId);
+      if (!row || !scope.enabled(String(row.bot_id))) return false;
+      const paths = JSON.parse(String(row.scope_json));
+      if (!Array.isArray(paths) || !paths.every(p => typeof p === 'string'))
+        return false;
+      const wf = draftDocumentWorkflow(scope.workflows(), paths);
+      return !!wf && draftAuthorScope(wf, row.bot_id, paths);
+    } catch {
+      return false;
+    }
+  }
   if (tool === 'thread_search_history')
     return (
       only('query', 'repoId', 'limit', 'status') &&
@@ -260,16 +346,7 @@ function routineOperation(
     )
       return false;
     const draft = draftDocumentWorkflow(records, args.targetFiles);
-    return (
-      !!draft &&
-      args.targetFiles.every(f => {
-        const path = f.slice(('docs/changes/' + draft.changeId + '/').length);
-        if (bot === 'architect-lead')
-          return path === 'design.md' || path.startsWith('specs/');
-        if (bot === 'qa-visual-verifier') return path === 'test.md';
-        return bot === 'pm-analyst';
-      })
-    );
+    return !!draft && draftAuthorScope(draft, bot, args.targetFiles);
   }
   if (tool !== 'spec_workflow_run') return false;
   const change = args.changeId;
@@ -280,7 +357,13 @@ function routineOperation(
     return false;
   if (args.action === 'ground')
     return (
-      only('action', 'changeId', 'rawRequest') &&
+      only('action', 'changeId', 'rawRequest', 'nonGoals') &&
+      (args.nonGoals === undefined ||
+        (Array.isArray(args.nonGoals) &&
+          args.nonGoals.length <= 40 &&
+          args.nonGoals.every(
+            v => typeof v === 'string' && v.length <= 1000,
+          ))) &&
       typeof change === 'string' &&
       (args.rawRequest === undefined || typeof args.rawRequest === 'string')
     );
@@ -309,7 +392,17 @@ function routineOperation(
       );
     case 'review':
       return (
-        only('action', 'workflowId', 'changeId', 'reviewStage') &&
+        only(
+          'action',
+          'workflowId',
+          'changeId',
+          'reviewStage',
+          'extraGuidance',
+        ) &&
+        (args.extraGuidance === undefined ||
+          (typeof args.extraGuidance === 'string' &&
+            args.extraGuidance.length <= 4000 &&
+            !args.extraGuidance.includes('\0'))) &&
         (args.reviewStage === undefined ||
           ['spec', 'full', 'tasks_and_test'].some(s => s === args.reviewStage))
       );
@@ -394,7 +487,9 @@ export function turnHostPermission(
     const args = {...raw};
     if (typeof args.description === 'string') delete args.description;
     return (
-      (auto && canUseAuto() && routineOperation(tool, args, session, auto)) ||
+      (auto &&
+        canUseAuto() &&
+        routineOperation(tool, args, session, auto, store)) ||
       tool === 'plan_update' ||
       tool === 'decision_ask' ||
       (Boolean(grant()) &&
@@ -426,7 +521,18 @@ export function turnHostPermission(
             existingDraft?.(args.changeId) === true)))
     );
   };
+  const waiting = new Set<string>();
+  let notify: ((waiting: boolean) => void) | undefined;
   return {
+    observeWait(listener: (waiting: boolean) => void) {
+      notify = listener;
+      listener(waiting.size > 0);
+    },
+    setWaiting(id: string, pending: boolean) {
+      if (pending) waiting.add(id);
+      else waiting.delete(id);
+      notify?.(waiting.size > 0);
+    },
     autonomous,
     approvalContext,
     confirmed(tool: string, args: Args) {

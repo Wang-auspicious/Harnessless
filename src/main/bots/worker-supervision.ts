@@ -694,6 +694,7 @@ export function evaluateWorkerTurnCompleteness(input: {
 
 export function buildProjectSupervisionPulse(input: {
   readonly projectId: string;
+  readonly sessionId: string;
   readonly db: DatabaseSync;
   readonly orchestration: OrchestrationStore;
   readonly threads: readonly {
@@ -715,7 +716,8 @@ export function buildProjectSupervisionPulse(input: {
   const nowMs = input.nowMs ?? Date.now();
   const stallThresholdMs = input.stallThresholdMs ?? DEFAULT_STALL_THRESHOLD_MS;
   const activeRunIds = input.orchestration
-    .listRuns()
+    .listRuns(input.sessionId)
+    .filter(r => !!input.sessionId && r.sessionId === input.sessionId)
     .filter(r => r.status === 'active' || r.status === 'paused')
     .map(r => r.id);
 

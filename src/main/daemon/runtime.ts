@@ -43,6 +43,7 @@ import {
 import {HostSecretVault} from './secret-vault.ts';
 
 export interface ForgeRuntimeOptions {
+  readonly onHumanQueueChanged?: () => void;
   readonly guestBackend?: ProductGuestBackend;
   readonly dataDir: string;
   readonly seedDemoOnEmpty?: boolean;
@@ -101,7 +102,10 @@ export class ForgeRuntime {
     });
     this.orchestration = new OrchestrationStore(this.store.db, {
       onOutboxEnqueued: () => this.outboxWorker.wake(),
-      onWorkerReport: runId => this.wakeChief(runId),
+      onWorkerReport: runId => {
+        options.onHumanQueueChanged?.();
+        return this.wakeChief(runId);
+      },
     });
     this.outboxWorker = new OutboxWorker({
       store: this.store,
@@ -110,7 +114,23 @@ export class ForgeRuntime {
       publish,
       signal: this.rootAbortController.signal,
     });
+    this.store.suite.onDecisionChanged = options.onHumanQueueChanged;
     const publishV4 = (ev: V4SseEvent): void => {
+      if (
+        ev.type === 'session.turn.state' ||
+        ev.type === 'v4.session.updated' ||
+        ev.type === 'v4.spec_workflow.updated'
+      )
+        this.master?.sessionRunner.refreshRestoredPrompts();
+      if (
+        ev.type === 'v4.session.updated' ||
+        ev.type === 'v4.command.updated' ||
+        ev.type === 'session.turn.state' ||
+        (ev.type === 'session.journal.entry' &&
+          ev.entry.kind === 'decision_prompt') ||
+        ev.type === 'v4.spec_workflow.updated'
+      )
+        options.onHumanQueueChanged?.();
       this.httpServer.broadcast(ev);
     };
 
@@ -222,6 +242,11 @@ export class ForgeRuntime {
       'Process restarted before turn completed',
     );
     this.master.botGroups.recoverOnStartup();
+    this.master.sessionRunner.restoreHostPrompts(
+      (sessionId, noticePostId) =>
+        this.master.collab.retrySessionTurn(sessionId, {noticePostId})
+          .attemptId,
+    );
     this.store.db.exec(
       "UPDATE v4_collab_unread_queue SET status = 'queued' WHERE status = 'processing'",
     );
@@ -274,6 +299,7 @@ export class ForgeRuntime {
     this.shuttingDown = true;
     const ownership = this.ownership;
     try {
+      this.master.sessionRunner.detachRestoredPrompts();
       this.master.sessionRunner.turnMachine.interruptAll(
         'Runtime shutting down',
       );

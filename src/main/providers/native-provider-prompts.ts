@@ -44,17 +44,32 @@ export function pendingNativeInboxItems(): InboxItemRecord[] {
 }
 
 const prompts = new Map<string, Respond>();
+const listeners = new Set<() => void>();
+
+export function observeNativePrompts(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+export function liveNativePromptIds() {
+  return [...prompts.keys()];
+}
+
+function changed() {
+  for (const listener of listeners) listener();
+}
 
 export function registerNativeProviderPrompt(
   id: string,
   respond: Respond,
 ): void {
   prompts.set(id, respond);
+  changed();
 }
 
 export function forgetNativeProviderPrompt(id: string): void {
   inbox.delete(id);
-  prompts.delete(id);
+  if (prompts.delete(id)) changed();
 }
 
 export function isNativeProviderPromptLive(id: string): boolean {
@@ -114,7 +129,6 @@ export function askHostPermission(
     status: 'pending',
     mcpElicitation: true,
     questions: [],
-    expiresAt: new Date(Date.now() + 90_000).toISOString(),
   };
   return waitForHostAnswer(prompt, publish, signal, answer => {
     if (answer.action === 'answer')
@@ -142,7 +156,6 @@ export function askBotModelChange(
       status: 'pending',
       mcpElicitation: true,
       questions: [],
-      expiresAt: new Date(Date.now() + 90_000).toISOString(),
     },
     publish,
     signal,
@@ -169,7 +182,6 @@ export function askSpecSignoff(
     title: '规格冻结确认',
     toolName: 'spec_signoff',
     status: 'pending',
-    expiresAt: new Date(Date.now() + 90_000).toISOString(),
     questions: [
       {
         question: `是否批准冻结 ${changeId} 的本次评审版本？`,
@@ -187,20 +199,22 @@ export function askSpecSignoff(
       },
     ],
   };
-  return waitForHostAnswer(prompt, publish, signal, answer => {
-    if (answer.action === 'cancel' || answer.action === 'deny')
-      return answer.action;
-    if (
-      answer.action !== 'answer' ||
-      answer.answers.length !== 1 ||
-      answer.answers[0]?.other ||
-      answer.answers[0]?.selected.length !== 1
-    )
-      throw Error('Select a sign-off option.');
-    const choice = answer.answers[0].selected[0];
-    if (choice !== 0 && choice !== 1) throw Error('Invalid sign-off option.');
-    return choice === 0 ? 'allow' : 'deny';
-  });
+  return waitForHostAnswer(prompt, publish, signal, readSignoff);
+}
+
+export function readSignoff(answer: NativeProviderAnswer) {
+  if (answer.action === 'cancel' || answer.action === 'deny')
+    return answer.action;
+  if (
+    answer.action !== 'answer' ||
+    answer.answers.length !== 1 ||
+    answer.answers[0]?.other ||
+    answer.answers[0]?.selected.length !== 1
+  )
+    throw Error('Select a sign-off option.');
+  const choice = answer.answers[0].selected[0];
+  if (choice !== 0 && choice !== 1) throw Error('Invalid sign-off option.');
+  return choice === 0 ? 'allow' : 'deny';
 }
 
 function waitForHostAnswer(
@@ -216,7 +230,7 @@ function waitForHostAnswer(
       decision?: 'allow' | 'deny',
     ) => {
       forgetNativeProviderPrompt(prompt.id);
-      clearTimeout(timer);
+
       signal?.removeEventListener('abort', abort);
       publish({
         ...prompt,
@@ -225,18 +239,9 @@ function waitForHostAnswer(
         ...(status === 'answered' ? {answeredBy: 'person' as const} : {}),
       });
       if (decision === 'allow') resolve();
-      else if (status === 'expired' && !prompt.personOnly)
-        reject(
-          new Error(
-            prompt.title +
-              ': approval expired before execution. Check project authorization and retry this operation.',
-          ),
-        );
       else reject(new Error(prompt.title + ': ' + (decision ?? status)));
     };
     const abort = () => finish('worker-ended');
-    const timer = setTimeout(() => finish('expired'), 90_000);
-    timer.unref?.();
     registerNativeProviderPrompt(prompt.id, answer => {
       const choice = read(answer);
       if (choice === 'cancel') finish('cancelled');

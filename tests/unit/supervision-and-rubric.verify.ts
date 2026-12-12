@@ -215,6 +215,7 @@ test('Worker Supervision catches slacking, zero-diff claims, scope drift, thrash
     const nowMs = Date.now();
     const pulse = buildProjectSupervisionPulse({
       projectId: 'proj-alpha',
+      sessionId: 'sess-pulse',
       db,
       orchestration: orch,
       threads: [
@@ -249,6 +250,15 @@ test('Worker Supervision catches slacking, zero-diff claims, scope drift, thrash
     assert.equal(pulse.flaggedThreads.length, 1);
     assert.equal(pulse.pendingDecisionPackets.length, 1);
     assert.ok(pulse.unreadMailboxCount >= 1);
+    const other = buildProjectSupervisionPulse({
+      projectId: 'proj-beta',
+      sessionId: 'other-session',
+      db,
+      orchestration: orch,
+      threads: [],
+    });
+    assert.equal(other.unreadMailboxCount, 0);
+    assert.deepEqual(other.pendingDecisionPackets, []);
     assert.ok(pulse.recommendedNextAction.includes('th-flagged'));
   } finally {
     db.close();

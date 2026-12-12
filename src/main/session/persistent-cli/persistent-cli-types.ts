@@ -65,7 +65,6 @@ export interface PersistentCliTurnRequest {
   readonly onToolEvent?: (event: CliLiveToolEvent) => void;
   readonly onPlan?: (items: readonly ConversationPlanItem[]) => void;
   readonly hostPermission?: import('../project-operation-permission.ts').ProjectHostPermission;
-  readonly promptTimeoutMs?: number;
   readonly onNativePrompt?: (prompt: NativeProviderPrompt) => void;
   readonly onNativeImage?: (image: NativeProviderImage) => void;
   readonly onCommentary?: (id: string, text: string) => void;

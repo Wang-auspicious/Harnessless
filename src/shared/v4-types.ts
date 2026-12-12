@@ -651,6 +651,10 @@ export interface NativeRuntimeBridge {
 
 export type V4SseEvent =
   | {
+      readonly type: 'v4.spec_workflow.updated';
+      readonly workflow: import('./spec-workflow.ts').RequirementSpecWorkflow;
+    }
+  | {
       readonly type: 'v4.session.updated';
       readonly session: MasterSession;
     }

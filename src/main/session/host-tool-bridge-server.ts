@@ -631,10 +631,11 @@ function writeJsonResponse(
   payload: unknown,
 ): void {
   const body = JSON.stringify(payload);
-  res.writeHead(statusCode, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Content-Length': Buffer.byteLength(body, 'utf8'),
-  });
+  if (!res.headersSent)
+    res.writeHead(statusCode, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Length': Buffer.byteLength(body, 'utf8'),
+    });
   res.end(body);
 }
 
@@ -709,6 +710,18 @@ export async function startHostToolBridgeServer(
       const body = await readJsonRequest(req);
       const urlPath = (req.url ?? '').split('?')[0] ?? '';
 
+      if (['/tool-call', '/mcp', '/mcp-receipt'].includes(urlPath)) {
+        const keepAlive = setInterval(() => {
+          if (!res.headersSent)
+            res.writeHead(200, {
+              'Content-Type': 'application/json; charset=utf-8',
+            });
+          if (!res.destroyed && !res.writableEnded && !res.writableNeedDrain)
+            res.write(' ');
+        }, 30000);
+        keepAlive.unref();
+        res.once('close', () => clearInterval(keepAlive));
+      }
       if (urlPath === '/tool-call') {
         const toolName = typeof body.tool === 'string' ? body.tool.trim() : '';
         const args =

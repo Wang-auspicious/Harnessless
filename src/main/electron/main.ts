@@ -1,4 +1,5 @@
 import {asRecord, reqEnum, reqString} from '../../shared/validation.ts';
+import {bindApprovalBadge} from './approval-badge.ts';
 import {
   projectPermission,
   projectDirectoryIdentity,
@@ -327,6 +328,8 @@ async function bootstrapDesktop(): Promise<void> {
       if (action === 'grant' && (!identityKey || expected !== identityKey))
         throw Error('Project directory changed. Reopen project permissions.');
       const grant = projectPermission(runtime.store, project, action);
+      if (action === 'grant' || action === 'revoke')
+        runtime.master.sessionRunner.refreshRestoredPrompts();
       if (action === 'grant' && !grant)
         throw Error('Project directory identity could not be verified');
       return {
@@ -439,6 +442,7 @@ async function bootstrapDesktop(): Promise<void> {
         reqEnum(input, 'action', ['approve', 'return'] as const),
         typeof input.note === 'string' ? input.note.trim().slice(0, 1000) : '',
       );
+      runtime.store.suite.onDecisionChanged?.();
       if (result.action === 'return') {
         void runtime.master.collab
           .postToChannel(sessionId, {
@@ -884,12 +888,16 @@ async function bootstrapDesktop(): Promise<void> {
   // Start the loopback runtime while Chromium creates its renderer. The preload
   // IPC receives the authenticated URL only after the listener is ready.
   runtimeStarted = (async () => {
+    let refresh: (() => void) | undefined;
     runtime = new ForgeRuntime({
+      onHumanQueueChanged: () => refresh?.(),
       dataDir,
       seedDemoOnEmpty: false,
       desktopApprovalTransport: true,
     });
     await runtime.start();
+    if (mainWindow && !mainWindow.isDestroyed())
+      refresh = bindApprovalBadge(mainWindow, runtime);
   })();
   await Promise.all([
     pageLoaded.catch(error => {

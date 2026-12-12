@@ -83,7 +83,7 @@ export function independentVendors(
   return {
     builders: owners,
     reviewers: peers,
-    eligible: [...new Set(peers.filter(v => !owners.includes(v)))].sort(),
+    eligible: [...new Set(peers)].sort(),
   };
 }
 
@@ -244,7 +244,11 @@ export function findCertifiedCandidate(
         c.command === command &&
         c.commandRevision === revision &&
         p.builders.length > 0 &&
-        independentVendors(p.builders, p.reviewerVendors).eligible.length >= 2
+        independentVendors(p.builders, p.reviewerVendors).reviewers.length >=
+          2 &&
+        p.measurements.filter(
+          m => m.kind === 'independent-review' && m.status === 'passed',
+        ).length >= 2
       )
         return proof;
     } catch {

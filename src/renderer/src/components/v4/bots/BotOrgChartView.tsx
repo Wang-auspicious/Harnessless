@@ -58,7 +58,7 @@ function roleSubtitle(bot: BotManifest, language: StudioLang): string {
           : bot.kind === 'builder'
             ? t(language, '隔离工作树实现', 'Core Builder')
             : bot.kind === 'critic'
-              ? t(language, '异构独立冷审', 'Independent Critic')
+              ? t(language, '独立冷审', 'Independent Critic')
               : t(language, '实机质量验收', 'QA Verifier');
   return `${roleLabel} · ${modelShort}`;
 }

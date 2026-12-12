@@ -389,8 +389,6 @@ export async function handleOrchestrationRoute(
         },
       },
       {
-        workerDeadline:
-          timeout === undefined ? undefined : new Date(Date.now() + timeout),
         workerDispatchId: dispatch.id,
       },
     );

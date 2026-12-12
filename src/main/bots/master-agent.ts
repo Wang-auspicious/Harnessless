@@ -1584,6 +1584,12 @@ export class MasterAgentEngine {
         'INSERT OR IGNORE INTO v4_removed_conversations(session_id) VALUES (?)',
       )
       .run(sessionId);
+    this.sessionRunner.turnMachine.interruptSession(
+      sessionId,
+      'Conversation removed',
+    );
+    this.sessionRunner.refreshRestoredPrompts();
+    this.store.suite.onDecisionChanged?.();
   }
 
   isConversationRemoved(sessionId: string): boolean {
@@ -1603,7 +1609,7 @@ export class MasterAgentEngine {
       .listRepositories()
       .filter(repo => workspacePathKey(repo.localPath) === root)
       .map(repo => repo.id);
-    return this.store.atomic(() => {
+    const removed = this.store.atomic(() => {
       if (title !== undefined) {
         const rename = this.store.db.prepare(
           'UPDATE repositories SET name=? WHERE id=?',
@@ -1620,6 +1626,11 @@ export class MasterAgentEngine {
         remove.all(id).map(row => String(row['session_id'])),
       );
     });
+    for (const id of removed)
+      this.sessionRunner.turnMachine.interruptSession(id, 'Project removed');
+    this.sessionRunner.refreshRestoredPrompts();
+    this.store.suite.onDecisionChanged?.();
+    return removed;
   }
 
   updateSessionMeta(

@@ -27,6 +27,35 @@ export function draftDocumentWorkflow<
   );
 }
 
+export function draftAuthorScope(
+  workflow: RequirementSpecWorkflow,
+  bot: unknown,
+  files: readonly string[],
+) {
+  const approved =
+    workflow.reviewRounds
+      .filter(r => r.reviewStage === 'spec' || r.reviewStage === 'full')
+      .at(-1)?.outcome === 'approved';
+  return files.every(file => {
+    const path = file.slice(('docs/changes/' + workflow.changeId + '/').length);
+    if (bot === 'qa-visual-verifier') return path === 'test.md';
+    if (bot === 'architect-lead')
+      return (
+        path === 'design.md' ||
+        path.startsWith('specs/') ||
+        (approved && (path === 'tasks.md' || path.startsWith('tasks/')))
+      );
+    return (
+      bot === 'pm-analyst' &&
+      (workflow.triage?.tier === 'T1' ||
+        path === 'proposal.md' ||
+        path === 'prd.md' ||
+        path === 'tasks.md' ||
+        path.startsWith('tasks/'))
+    );
+  });
+}
+
 export function normalizeDraftHeader(text: string): string {
   const match = /^(---\r?\n)([\s\S]*?)(\r?\n---(?:\r?\n|$))/.exec(text);
   if (!match) return text;

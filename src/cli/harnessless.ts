@@ -756,13 +756,13 @@ async function dispatchOverHttp(
       args: JSON.parse(strFlag(flags, 'args') ?? '{}'),
       timeoutMs: wait ? numFlag(flags, 'timeout-ms') : undefined,
     })) as Awaited<ReturnType<typeof status>>;
-    const deadline = response.approval.expiresAt
-      ? Date.parse(response.approval.expiresAt)
-      : Number.POSITIVE_INFINITY;
+    const waitMs = numFlag(flags, 'timeout-ms');
+    const deadline =
+      waitMs === undefined ? Number.POSITIVE_INFINITY : Date.now() + waitMs;
     while (
       wait &&
       response.approval.status === 'pending' &&
-      Date.now() < deadline + 2000
+      Date.now() < deadline
     ) {
       await delay(250);
       response = await status(response.approval.approvalId);
