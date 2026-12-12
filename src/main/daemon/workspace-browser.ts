@@ -1,11 +1,14 @@
-import {execFile, spawn} from 'node:child_process';
+import {
+  workspaceGit as git,
+  workspaceChangeStatus,
+} from '../git/workspace-git.ts';
+import {spawn} from 'node:child_process';
 import {createReadStream} from 'node:fs';
 import type {ServerResponse} from 'node:http';
 import {Readable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
 import {open, readdir, realpath, stat} from 'node:fs/promises';
 import {isAbsolute, relative, resolve, sep} from 'node:path';
-import {promisify} from 'node:util';
 import {fileTarget} from '../../shared/conversation-files.ts';
 import {ForgeError} from '../../shared/errors.ts';
 import type {
@@ -17,7 +20,6 @@ import type {UnifiedThreadProjection} from '../../shared/v4-types.ts';
 import {archivedThreadFileScope} from './archived-thread-files.ts';
 import {decodeWorkspaceText} from '../../shared/workspace-text-preview.ts';
 
-const exec = promisify(execFile);
 const textLimit = 50 * 1024 * 1024;
 const mediaLimit = 512 * 1024 * 1024;
 const nativeMimes: Record<string, string> = {
@@ -51,15 +53,6 @@ type Scope = {
   base?: string;
   originalRoot?: string;
 };
-
-async function git(root: string, args: string[], maxBuffer = 8 * 1024 * 1024) {
-  const {stdout} = await exec(
-    'git',
-    ['--no-replace-objects', '--no-pager', '-C', root, ...args],
-    {encoding: 'buffer', timeout: 7000, maxBuffer, windowsHide: true},
-  );
-  return stdout;
-}
 
 export async function workspaceFileScope(
   store: ForgeStore,
@@ -155,7 +148,33 @@ export async function workspaceFileScope(
   };
 }
 
-function subpath(scope: Scope, raw: string) {
+export async function workspaceCaseSensitive(scope: Scope) {
+  if (scope.commit) {
+    return true;
+  }
+  const names = await readdir(scope.root);
+  const sample = names.find(name => /[A-Za-z]/.test(name));
+  if (!sample) {
+    return process.platform !== 'win32';
+  }
+  const other = sample.replace(/[A-Za-z]/, c =>
+    c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase(),
+  );
+  if (names.includes(other)) {
+    return true;
+  }
+  try {
+    const [first, second] = await Promise.all([
+      stat(resolve(scope.root, sample)),
+      stat(resolve(scope.root, other)),
+    ]);
+    return first.dev !== second.dev || first.ino !== second.ino;
+  } catch {
+    return true;
+  }
+}
+
+export function workspaceSubpath(scope: Scope, raw: string) {
   if (!raw) return '';
   const target = fileTarget(raw);
   if (!target) throw missing();
@@ -283,18 +302,7 @@ function workspaceChanges(scope: Scope): Promise<Map<string, Change>> {
         state = archived ? row : row.slice(0, 2).trim(),
         path = archived ? rows[++i] : row.slice(3);
       if (!path) continue;
-      mark(
-        path,
-        state === '??'
-          ? 'U'
-          : state.includes('U')
-            ? 'C'
-            : state.includes('D')
-              ? 'D'
-              : state.includes('A')
-                ? 'A'
-                : 'M',
-      );
+      mark(path, workspaceChangeStatus(state));
     }
     return result;
   })().catch(() => new Map<string, Change>());
@@ -308,7 +316,7 @@ export async function directoryEntries(
   scope: Scope,
   raw: string,
 ): Promise<WorkspaceTreeEntry[]> {
-  const path = subpath(scope, raw);
+  const path = workspaceSubpath(scope, raw);
   const entries = scope.commit
     ? (await gitTree(scope, path)).map(({oid: _, ...item}) => item)
     : (
@@ -343,14 +351,7 @@ export async function workspaceEntries(
   );
 }
 
-export async function searchWorkspaceFiles(
-  scope: Scope,
-  raw: string,
-): Promise<WorkspaceTreeEntry[]> {
-  const query = raw.trim().toLowerCase();
-  if (!query || query.length > 256) return [];
-  if (query.startsWith('?'))
-    return searchFileContents(scope, query.slice(1).trim());
+async function indexedPaths(scope: Scope) {
   const args = scope.commit
     ? ['ls-tree', '-r', '--name-only', '-z', scope.commit]
     : [
@@ -362,14 +363,45 @@ export async function searchWorkspaceFiles(
         '--',
         '.',
       ];
-  const output = await git(scope.root, args).catch(() => undefined);
-  if (output) {
-    return output
-      .toString('utf8')
-      .split('\0')
-      .filter(path => path && path.toLowerCase().includes(query))
-      .slice(0, 100)
-      .map(path => ({path, name: path.split('/').at(-1)!, kind: 'file'}));
+  const result = await git(scope.root, args).catch(() => undefined);
+  if (!result) {
+    return;
+  }
+  return [...new Set(result.toString('utf8').split('\0').filter(Boolean))];
+}
+
+export async function searchWorkspaceFiles(
+  scope: Scope,
+  raw: string,
+): Promise<WorkspaceTreeEntry[]> {
+  const query = raw.trim().toLowerCase();
+  if (!query || query.length > 256) {
+    return [];
+  }
+  if (query.startsWith('?')) {
+    return searchFileContents(scope, query.slice(1).trim());
+  }
+  const paths = await indexedPaths(scope);
+  if (paths) {
+    const found: WorkspaceTreeEntry[] = [];
+    for (const path of paths) {
+      if (!path.toLowerCase().includes(query)) {
+        continue;
+      }
+      if (
+        !scope.commit &&
+        !(await diskPath(scope, path)
+          .then(async file => (await stat(file)).isFile())
+          .catch(() => false))
+      ) {
+        continue;
+      }
+      found.push({path, name: path.split('/').at(-1)!, kind: 'file'});
+      if (found.length === 100) {
+        break;
+      }
+    }
+    return found;
   }
   const hits: WorkspaceTreeEntry[] = [];
   const queue = [''];
@@ -455,7 +487,73 @@ async function searchFileContents(
     clearTimeout(timeout);
   }
   const status = await closed;
-  if (hits.length || status === 0 || status === 1 || scope.commit) return hits;
+  if (hits.length >= 100) {
+    return hits;
+  }
+  if (status === 0 || status === 1 || hits.length || scope.commit) {
+    // Git grep -I skips UTF-16. Look for UTF-16 signatures before decoding bounded candidates.
+    const candidates = (pattern: string, flag: string) =>
+      git(scope.root, [
+        'grep',
+        '-l',
+        '-z',
+        '-a',
+        flag,
+        ...(scope.commit ? [] : ['--untracked']),
+        '-e',
+        pattern,
+        ...(scope.commit ? [scope.commit] : []),
+        '--',
+        '.',
+      ]);
+    const raw = await candidates('\\x00|\\xff\\xfe|\\xfe\\xff', '-P').catch(
+      error =>
+        error.code === 1
+          ? undefined
+          : candidates('[^[:print:][:space:]]', '-E').catch(() => undefined),
+    );
+    if (!raw) {
+      return hits;
+    }
+    const seen = new Set(hits.map(item => item.path));
+    let bytes = 0;
+    for (const item of raw.toString('utf8').split('\0').slice(0, 2000)) {
+      const path =
+        scope.commit && item.startsWith(scope.commit + ':')
+          ? item.slice(scope.commit.length + 1)
+          : item;
+      if (!path || seen.has(path)) {
+        continue;
+      }
+      seen.add(path);
+      if (hits.length >= 100 || bytes >= 16 * 1024 * 1024) {
+        break;
+      }
+      try {
+        const file = await located(scope, path);
+        const size = await sizeOf(scope, file);
+        if (size > 512 * 1024) {
+          continue;
+        }
+        bytes += size;
+        const body = decodeWorkspaceText(await readRange(scope, file, size));
+        const line = body
+          ?.split(/\r\n?|\n/)
+          .findIndex(line => line.toLowerCase().includes(query));
+        if (line !== undefined && line >= 0) {
+          hits.push({
+            path,
+            kind: 'file',
+            name: path.split('/').at(-1)!,
+            line: line + 1,
+          });
+        }
+      } catch {
+        // Files may have changed between the index and the preview.
+      }
+    }
+    return hits;
+  }
   // A workspace can be a plain directory. Use the same bounded file browser in that case.
   const queue = [''];
   for (
@@ -490,7 +588,7 @@ async function searchFileContents(
   return hits;
 }
 async function located(scope: Scope, raw: string) {
-  const path = subpath(scope, raw);
+  const path = workspaceSubpath(scope, raw);
   if (!path) throw missing();
   if (scope.commit) {
     const slash = path.lastIndexOf('/');

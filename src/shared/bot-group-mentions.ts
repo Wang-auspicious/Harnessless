@@ -21,15 +21,17 @@ const MENTION_START = /(^|[^\p{L}\p{N}_.@])@/gu;
 const LEADING_GAP = /^[\s,:;!?，：；！？、]*$/u;
 const QUOTED_ROOM_HISTORY =
   /<quoted_room_history>[\s\S]*?(?:<\/quoted_room_history>|(?![\s\S]))/gu;
-const UNADDRESSED_PROSE =
-  /```[\s\S]*?(?:```|(?![\s\S]))|~~~[\s\S]*?(?:~~~|(?![\s\S]))|`[^`\n]*`|^[ \t]*>.*$|\u201c[^\u201d]*\u201d|"[^"\n]*"/gmu;
+const UNADDRESSED_PROSE = /^[ \t]*>.*$|\u201c[^\u201d]*\u201d|"[^"\n]*"/gmu;
+const CODE_FENCE =
+  /^[ \t]{0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^[ \t]{0,3}\1[ \t]*$|(?![\s\S]))/gmu;
+const INLINE_CODE = /(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/gu;
 const FILE_REFERENCE =
   /@"[^"\n]+"|@(?:[\\/~]|[a-zA-Z]:[\\/])\S*|@[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+/gu;
 const ASCII_TAIL = /[A-Za-z0-9]$/;
 const ASCII_WORD_CONT = /^[A-Za-z0-9_]/;
 const GENERAL_BOUNDARY =
   /^(?:$|[\s,:;!?)\]}>，。：；！？、）】》]|\.(?:\s|$))/u;
-const REPLY_CJK_START = /^\p{Script=Han}/u;
+const CJK_START = /^\p{Script=Han}/u;
 const REPLY_GENERAL_BOUNDARY = /^(?![\p{L}\p{N}_])/u;
 
 function blankInPlace(text: string, pattern: RegExp): string {
@@ -44,6 +46,8 @@ function blankInPlace(text: string, pattern: RegExp): string {
 export function maskUnaddressedMentionText(text: string): string {
   if (!text.includes('@')) return text;
   let masked = blankInPlace(text, QUOTED_ROOM_HISTORY);
+  masked = blankInPlace(masked, CODE_FENCE);
+  masked = blankInPlace(masked, INLINE_CODE);
   masked = blankInPlace(masked, FILE_REFERENCE);
   masked = blankInPlace(masked, UNADDRESSED_PROSE);
   return masked;
@@ -57,7 +61,9 @@ function isBoundaryAfterName(
   if (!after) return true;
   if (ASCII_TAIL.test(name)) {
     if (ASCII_WORD_CONT.test(after)) return false;
-    if (REPLY_CJK_START.test(after)) return true;
+  }
+  if (CJK_START.test(after)) {
+    return true;
   }
   return mode === 'reply'
     ? REPLY_GENERAL_BOUNDARY.test(after) || GENERAL_BOUNDARY.test(after)
@@ -160,7 +166,9 @@ export function botGroupOwnerTargets(
     }
   }
   if (targets.length > 0) return targets;
-  if (replyMode === 'all') return members.map(m => m.id);
+  if (replyMode === 'all' && mentions.length === 0) {
+    return members.map(m => m.id);
+  }
   return [];
 }
 

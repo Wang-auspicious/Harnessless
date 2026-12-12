@@ -38,7 +38,7 @@ export function classifyBlastRadius(
     );
   const isGreenfield =
     input.isGreenfield ||
-    /\b(greenfield|from scratch|new project|0->1|0→1)\b|从零|新立项|重构核心/.test(
+    /\b(greenfield|from scratch|new project|0->1|0→1)\b|从\s*0\s*到\s*1|从零|新立项|重构核心/.test(
       lower,
     );
   const isNewDep =

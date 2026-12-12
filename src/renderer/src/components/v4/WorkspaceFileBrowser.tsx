@@ -1,10 +1,20 @@
-import {useCallback, useEffect, useRef, useState, type ReactNode} from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import {v4Api} from '../../api/v4-client.ts';
 import type {
   WorkspacePreview,
   WorkspaceTreeEntry,
 } from '../../../../shared/workspace-browser.ts';
-import type {WorkspaceFileRequest} from './workspace-file-navigation.ts';
+import {
+  documentFileTarget,
+  type WorkspaceFileRequest,
+} from './workspace-file-navigation.ts';
 import {ClaudeFileIcon} from './ClaudeFileIcon.tsx';
 import {CdsIcon} from './CdsIcon.tsx';
 import {WorkspaceSource} from './WorkspaceSource.tsx';
@@ -15,6 +25,8 @@ import {
 } from './workspace-preview-scroll.ts';
 import {MpMarkdown} from './MpMarkdown.tsx';
 import {DocAnnotationsBanner} from './DocAnnotationsBanner.tsx';
+import {WorkspaceLineComments} from './WorkspaceLineComments.tsx';
+import type {WorkspaceComment} from '../../../../shared/workspace-comments.ts';
 import {t, type StudioLang} from './studioLocale.ts';
 import {WorkspaceFileToolbar} from './WorkspaceFileToolbar.tsx';
 import {WorkspaceFileTabs} from './WorkspaceFileTabs.tsx';
@@ -25,19 +37,27 @@ type Tab = Pick<
   WorkspaceFileRequest,
   'path' | 'line' | 'endLine' | 'attachment'
 > & {reveal?: number; draft?: string; saved?: string};
-const normalizeTabPath = (path: string) =>
-  path.replaceAll('\\', '/').replace(/^\.\//, '').toLowerCase();
-const tabKey = (tab: Tab) =>
-  tab.attachment
-    ? 'attachment:' + tab.attachment.id
-    : normalizeTabPath(tab.path);
+function tabKeys(caseSensitive: boolean) {
+  function normalizeTabPath(path: string) {
+    const key = path.replaceAll('\\', '/').replace(/^\.\//, '');
+    return caseSensitive ? key : key.toLowerCase();
+  }
+  const tabKey = (tab: Tab) =>
+    tab.attachment
+      ? 'attachment:' + tab.attachment.id
+      : normalizeTabPath(tab.path);
+  return {tabKey, normalizeTabPath};
+}
 const leaf = (path: string) =>
   path.replaceAll('\\', '/').split('/').at(-1) || path;
 type Tabs = {tabs: Tab[]; selected: string; tree: boolean};
 const scopes = new Map<string, Tabs>();
 const lastFileRequest = new Map<string, WorkspaceFileRequest>();
 const initial = (): Tabs => ({tabs: [], selected: '', tree: true});
-function restoreTabs(scope: string): Tabs {
+function restoreTabs(
+  scope: string,
+  {normalizeTabPath, tabKey}: ReturnType<typeof tabKeys>,
+): Tabs {
   const active = scopes.get(scope);
   if (active) return active;
   try {
@@ -173,6 +193,7 @@ interface PreviewCommands {
 }
 
 function Preview({
+  tabId,
   tab,
   sessionId,
   threadId,
@@ -182,7 +203,9 @@ function Preview({
   onCommands,
   onDraft,
   onOpenFileLink,
+  onCommentReference,
 }: {
+  tabId: string;
   tab: Tab;
   sessionId: string;
   threadId?: string;
@@ -192,6 +215,7 @@ function Preview({
   onCommands: (commands: PreviewCommands) => void;
   onDraft: (patch: Pick<Tab, 'draft' | 'saved'>) => void;
   onOpenFileLink?: (filePath: string) => void;
+  onCommentReference?: (comment: WorkspaceComment) => void;
 }) {
   const [result, setResult] = useState<WorkspacePreview>();
   const [error, setError] = useState('');
@@ -203,7 +227,7 @@ function Preview({
   const isHtml =
     tab.attachment?.format === 'html' || /\.html?$/i.test(tab.path);
   const isSvg = /\.svg$/i.test(tab.path);
-  const scrollKey = JSON.stringify([sessionId, threadId ?? '', tabKey(tab)]);
+  const scrollKey = JSON.stringify([sessionId, threadId ?? '', tabId]);
   const [rendered, setRendered] = useState(() =>
     previewMode(
       scrollKey,
@@ -257,7 +281,7 @@ function Preview({
   const save = tab.attachment?.save;
   useEffect(() => {
     onCommands({
-      key: tabKey(tab),
+      key: tabId,
       rendered,
       onCopyContents:
         result?.kind === 'text'
@@ -282,6 +306,7 @@ function Preview({
           : undefined,
     });
   }, [
+    tabId,
     tab.path,
     tab.attachment,
     onCommands,
@@ -297,6 +322,78 @@ function Preview({
     isHtml,
     isSvg,
   ]);
+  const previewContent =
+    !error &&
+    (!result ? (
+      <p className="wf-message">
+        {t(language, '正在读取文件…', 'Loading file…')}
+      </p>
+    ) : result.kind === 'media' ? (
+      <Media
+        file={result}
+        sessionId={sessionId}
+        threadId={threadId}
+        language={language}
+      />
+    ) : result.kind !== 'text' ? (
+      <p className="wf-message">
+        {result.kind === 'large'
+          ? t(
+              language,
+              '文件过大，无法预览。',
+              'This file is too large to preview.',
+            )
+          : t(
+              language,
+              '无法预览此二进制文件。',
+              'This binary file cannot be previewed.',
+            )}
+      </p>
+    ) : rendered && isHtml ? (
+      <iframe
+        className="wf-html"
+        sandbox=""
+        referrerPolicy="no-referrer"
+        title={leaf(tab.path)}
+        srcDoc={body}
+      />
+    ) : rendered && isSvg ? (
+      <div className="wf-image">
+        <img
+          alt={leaf(tab.path)}
+          src={'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(body)}
+        />
+      </div>
+    ) : rendered && isMd ? (
+      <div className="wf-markdown" data-word-wrap={wordWrap} ref={bodyScroll}>
+        <MpMarkdown
+          text={body}
+          onFileClick={onOpenFileLink}
+          sourceLocations={Boolean(onCommentReference && !tab.attachment)}
+        />
+      </div>
+    ) : save ? (
+      <textarea
+        className="wf-edit"
+        data-word-wrap={wordWrap}
+        wrap={wordWrap ? 'soft' : 'off'}
+        ref={bodyScroll}
+        value={draft}
+        aria-label={tab.path}
+        onChange={e => onDraft({draft: e.target.value})}
+      />
+    ) : (
+      <WorkspaceSource
+        scrollKey={scrollKey}
+        wordWrap={wordWrap}
+        content={body}
+        path={tab.path}
+        line={tab.line}
+        endLine={tab.endLine}
+        reveal={tab.reveal}
+        dark={dark}
+      />
+    ));
   return (
     <section className="wf-preview" aria-label={tab.path}>
       {error && (
@@ -304,102 +401,88 @@ function Preview({
           {error}
         </p>
       )}
-      {!error &&
-        (!result ? (
-          <p className="wf-message">
-            {t(language, '正在读取文件…', 'Loading file…')}
-          </p>
-        ) : result.kind === 'media' ? (
-          <Media
-            file={result}
-            sessionId={sessionId}
-            threadId={threadId}
-            language={language}
-          />
-        ) : result.kind !== 'text' ? (
-          <p className="wf-message">
-            {result.kind === 'large'
-              ? t(
-                  language,
-                  '文件过大，无法预览。',
-                  'This file is too large to preview.',
-                )
-              : t(
-                  language,
-                  '无法预览此二进制文件。',
-                  'This binary file cannot be previewed.',
-                )}
-          </p>
-        ) : rendered && isHtml ? (
-          <iframe
-            className="wf-html"
-            sandbox=""
-            referrerPolicy="no-referrer"
-            title={leaf(tab.path)}
-            srcDoc={body}
-          />
-        ) : rendered && isSvg ? (
-          <div className="wf-image">
-            <img
-              alt={leaf(tab.path)}
-              src={
-                'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(body)
-              }
-            />
-          </div>
-        ) : rendered && isMd ? (
-          <div
-            className="wf-markdown"
-            data-word-wrap={wordWrap}
-            ref={bodyScroll}
-          >
-            {sessionId ? (
-              <DocAnnotationsBanner
-                sessionId={sessionId}
-                filePath={tab.path}
-                language={language}
-              />
-            ) : null}
-            <MpMarkdown text={body} onFileClick={onOpenFileLink} />
-          </div>
-        ) : save ? (
-          <textarea
-            className="wf-edit"
-            data-word-wrap={wordWrap}
-            wrap={wordWrap ? 'soft' : 'off'}
-            ref={bodyScroll}
-            value={draft}
-            aria-label={tab.path}
-            onChange={e => onDraft({draft: e.target.value})}
-          />
-        ) : (
-          <>
-            {isMd && sessionId ? (
-              <div style={{padding: '10px 14px 0'}}>
-                <DocAnnotationsBanner
-                  sessionId={sessionId}
-                  filePath={tab.path}
-                  language={language}
-                />
-              </div>
-            ) : null}
-            <WorkspaceSource
-              scrollKey={scrollKey}
-              wordWrap={wordWrap}
-              content={body}
-              path={tab.path}
-              line={tab.line}
-              endLine={tab.endLine}
-              reveal={tab.reveal}
-              dark={dark}
-            />
-          </>
-        ))}
+      {result?.kind === 'text' && isMd && !tab.attachment ? (
+        <DocAnnotationsBanner
+          sessionId={sessionId}
+          filePath={tab.path}
+          language={language}
+        />
+      ) : null}
+      {result?.kind === 'text' &&
+      onCommentReference &&
+      !tab.attachment &&
+      (!rendered || isMd) ? (
+        <WorkspaceLineComments
+          sessionId={sessionId}
+          threadId={threadId}
+          path={result.path}
+          content={body}
+          language={language}
+          onReference={onCommentReference}
+        >
+          {previewContent}
+        </WorkspaceLineComments>
+      ) : (
+        previewContent
+      )}
     </section>
   );
 }
 
-export function WorkspaceFileBrowser({
+interface BrowserProps {
+  rootLabel?: string;
+  paneExpanded?: boolean;
+  onPaneExpand?: (expanded: boolean) => void;
+  sessionId?: string;
+  threadId?: string;
+  request?: WorkspaceFileRequest;
+  language: StudioLang;
+  dark: boolean;
+  onCommentReference?: (comment: WorkspaceComment) => void;
+  onClose: () => void;
+}
+
+export function WorkspaceFileBrowser(props: BrowserProps) {
+  const {sessionId, threadId, rootLabel} = props;
+  const [root, setRoot] = useState<{name: string; caseSensitive: boolean}>();
+  useEffect(() => {
+    let active = true;
+    if (!sessionId) {
+      return;
+    }
+    void v4Api.workspaceRoot(sessionId, threadId).then(
+      root => {
+        if (active) {
+          setRoot(root);
+        }
+      },
+      () => {
+        if (active) {
+          setRoot({name: '', caseSensitive: true});
+        }
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [sessionId, threadId]);
+  if (sessionId && !root) {
+    return (
+      <p className="wf-message">
+        {t(props.language, '正在读取工作区…', 'Loading workspace…')}
+      </p>
+    );
+  }
+  return (
+    <WorkspaceFiles
+      {...props}
+      rootLabel={root?.name || rootLabel}
+      caseSensitive={root?.caseSensitive ?? true}
+    />
+  );
+}
+function WorkspaceFiles({
+  caseSensitive,
   paneExpanded,
   onPaneExpand,
   rootLabel,
@@ -409,34 +492,13 @@ export function WorkspaceFileBrowser({
   language,
   dark,
   onClose,
-}: {
-  rootLabel?: string;
-  paneExpanded?: boolean;
-  onPaneExpand?: (expanded: boolean) => void;
-  sessionId?: string;
-  threadId?: string;
-  request?: WorkspaceFileRequest;
-  language: StudioLang;
-  dark: boolean;
-  onClose: () => void;
-}) {
+  onCommentReference,
+}: BrowserProps & {caseSensitive: boolean}) {
   const scope = (sessionId ?? '') + '\n' + (threadId ?? '');
-  const [state, setState] = useState<Tabs>(() => restoreTabs(scope));
+  const keys = useMemo(() => tabKeys(caseSensitive), [caseSensitive]);
+  const {tabKey, normalizeTabPath} = keys;
+  const [state, setState] = useState<Tabs>(() => restoreTabs(scope, keys));
   const [commands, setCommands] = useState<PreviewCommands>();
-  const [workspaceName, setWorkspaceName] = useState('');
-  useEffect(() => {
-    let active = true;
-    if (sessionId)
-      void v4Api
-        .workspaceRoot(sessionId, threadId)
-        .then(root => {
-          if (active) setWorkspaceName(root.name);
-        })
-        .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [sessionId, threadId]);
   const [localFill, setLocalFill] = useState(false);
   const [wordWrap, setWordWrap] = useState(() => {
     try {
@@ -459,7 +521,7 @@ export function WorkspaceFileBrowser({
           tabKey(tab) === old.selected ? {...tab, ...patch} : tab,
         ),
       })),
-    [],
+    [tabKey],
   );
   useEffect(() => {
     const pane = browserRef.current;
@@ -492,23 +554,39 @@ export function WorkspaceFileBrowser({
   });
   const drag = useRef<{x: number; width: number} | null>(null);
   const alive = useRef(true);
-  const requests = useRef(new Map<string, number>());
+  const requests = useRef(new Map<string, symbol>());
   const [filter, setFilter] = useState('');
-  const [matches, setMatches] = useState<WorkspaceTreeEntry[]>([]);
+  const [searchAttempt, retrySearch] = useState(0);
+  const [searchResult, setSearchResult] = useState<{
+    query: string;
+    error?: string;
+    entries: WorkspaceTreeEntry[];
+  }>();
+  const result = searchResult?.query === filter ? searchResult : undefined;
+  const matches = result?.entries ?? [];
   useEffect(() => {
     if (!filter.trim() || !sessionId) {
-      setMatches([]);
+      setSearchResult(undefined);
       return;
     }
+    setSearchResult(undefined);
     let active = true;
     const timer = window.setTimeout(
       () =>
         void v4Api.searchWorkspaceFiles(sessionId, filter, threadId).then(
           entries => {
-            if (active) setMatches(entries);
+            if (active) {
+              setSearchResult({query: filter, entries});
+            }
           },
-          () => {
-            if (active) setMatches([]);
+          failure => {
+            if (active) {
+              setSearchResult({
+                query: filter,
+                entries: [],
+                error: String(failure?.message ?? failure),
+              });
+            }
           },
         ),
       150,
@@ -517,7 +595,7 @@ export function WorkspaceFileBrowser({
       active = false;
       window.clearTimeout(timer);
     };
-  }, [filter, sessionId, threadId]);
+  }, [filter, sessionId, threadId, searchAttempt]);
   useEffect(() => {
     scopes.delete(scope);
     scopes.set(scope, state);
@@ -549,14 +627,17 @@ export function WorkspaceFileBrowser({
   const load = useCallback(
     (path: string, refresh = false) => {
       if (!sessionId || (!refresh && requests.current.has(path))) return;
-      const generation = (requests.current.get(path) ?? 0) + 1;
+      const generation = Symbol();
       requests.current.set(path, generation);
       setErrors(prev => ({...prev, [path]: ''}));
       const current = () =>
         alive.current && requests.current.get(path) === generation;
       void v4Api.workspaceTree(sessionId, path, threadId).then(
         entries => {
-          if (current()) setFolders(prev => ({...prev, [path]: entries}));
+          if (current()) {
+            requests.current.delete(path);
+            setFolders(prev => ({...prev, [path]: entries}));
+          }
         },
         ex => {
           if (current()) {
@@ -599,7 +680,7 @@ export function WorkspaceFileBrowser({
         setExpanded(old => new Set([...old, ...ancestors]));
       }
     },
-    [load],
+    [load, tabKey],
   );
   useEffect(() => {
     if (
@@ -632,8 +713,8 @@ export function WorkspaceFileBrowser({
       search.current?.select();
     });
   }, [compact]);
-  const openPath = (path: string, line?: number) => {
-    select({path, line});
+  const openPath = (path: string, line?: number, endLine?: number) => {
+    select({path, line, endLine});
     anchor.current = path;
     setPicked(new Set());
     setOverlay(false);
@@ -756,7 +837,9 @@ export function WorkspaceFileBrowser({
             aria-level={depth + 1}
             aria-expanded={folder ? open : undefined}
             aria-selected={
-              picked.size ? picked.has(item.path) : state.selected === item.path
+              picked.size
+                ? picked.has(item.path)
+                : state.selected === normalizeTabPath(item.path)
             }
             data-wf-path={folder ? undefined : item.path}
             data-status={item.status}
@@ -774,7 +857,9 @@ export function WorkspaceFileBrowser({
                 else next.add(item.path);
                 return next;
               });
-              if (!open) load(item.path);
+              if (!open) {
+                load(item.path, true);
+              }
             }}
           >
             {folder ? (
@@ -829,7 +914,7 @@ export function WorkspaceFileBrowser({
         language={language}
         path={selected?.path}
         browsePath={!selected?.attachment}
-        rootLabel={workspaceName || rootLabel}
+        rootLabel={rootLabel}
         tree={showTree}
         onToggleTree={toggleTree}
         canCollapse={expanded.size > 0}
@@ -887,6 +972,7 @@ export function WorkspaceFileBrowser({
         {selected && sessionId ? (
           <Preview
             key={tabKey(selected)}
+            tabId={tabKey(selected)}
             tab={selected}
             onCommands={setCommands}
             wordWrap={wordWrap}
@@ -895,19 +981,18 @@ export function WorkspaceFileBrowser({
             language={language}
             dark={dark}
             onDraft={updateDraft}
+            onCommentReference={onCommentReference}
             onOpenFileLink={rawPath => {
-              const cleaned = rawPath
-                .trim()
-                .replace(/^file:\/\/\/?/i, '')
-                .replaceAll('\\', '/');
-              if (!cleaned) return;
-              if (cleaned.endsWith('/')) {
-                const dir = cleaned.replace(/\/+$/, '');
-                setState(old => ({...old, tree: true}));
-                setFilter(dir);
+              const target = documentFileTarget(selected.path, rawPath);
+              if (!target) {
                 return;
               }
-              openPath(cleaned);
+              if (target.path.endsWith('/')) {
+                findFile();
+                setFilter(target.path.replace(/\/+$/, ''));
+                return;
+              }
+              openPath(target.path, target.line, target.endLine);
             }}
           />
         ) : (
@@ -1037,6 +1122,28 @@ export function WorkspaceFileBrowser({
                 )}
               </label>
             </div>
+            {filter.trim() && !matches.length ? (
+              <div
+                className="wf-message"
+                role={result?.error ? 'alert' : 'status'}
+              >
+                {!result ? (
+                  t(language, '正在搜索…', 'Searching…')
+                ) : result.error ? (
+                  <>
+                    {t(language, '搜索失败', 'Search failed')} · {result.error}{' '}
+                    <button
+                      type="button"
+                      onClick={() => retrySearch(value => value + 1)}
+                    >
+                      {t(language, '重试', 'Retry')}
+                    </button>
+                  </>
+                ) : (
+                  t(language, '没有匹配的文件', 'No matching files')
+                )}
+              </div>
+            ) : null}
             <div
               role="tree"
               aria-multiselectable="true"
@@ -1085,7 +1192,7 @@ export function WorkspaceFileBrowser({
                       aria-selected={
                         picked.size
                           ? picked.has(file.path)
-                          : state.selected === file.path
+                          : state.selected === normalizeTabPath(file.path)
                       }
                       onClick={e => pickFile(e, file)}
                     >

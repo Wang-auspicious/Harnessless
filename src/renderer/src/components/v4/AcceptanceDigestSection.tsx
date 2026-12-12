@@ -4,7 +4,8 @@ import type {
   AcceptanceDigestPayload,
   LiveAcceptanceProbeEntry,
 } from '../../../../shared/acceptance-digest.ts';
-import {v4Fetch} from '../../api/v4-client.ts';
+import {validTestCounts} from '../../../../shared/acceptance-digest.ts';
+import {v4Api, v4Fetch} from '../../api/v4-client.ts';
 import {
   ImageCarouselLightbox,
   type LightboxImageItem,
@@ -22,8 +23,7 @@ export interface AcceptanceDigestSectionProps {
   readonly busy?: boolean;
   readonly showFullReport?: boolean;
   readonly onToggleFullReport?: () => void;
-  readonly onConfirmDelivery?: () => Promise<void>;
-  readonly onReturnForRevision?: (note: string) => Promise<void>;
+  readonly onConfirmDelivery: (changeId: string | null) => Promise<void>;
   readonly onOpenFile?: (
     filePath: string,
     lineStart?: number,
@@ -149,10 +149,12 @@ export function AcceptanceDigestSection({
   showFullReport = false,
   onToggleFullReport,
   onConfirmDelivery,
-  onReturnForRevision,
+
   onOpenFile,
   onOpenDiff,
 }: AcceptanceDigestSectionProps): ReactElement {
+  const [selection, setSelection] = useState('');
+  const [saving, setSaving] = useState(false);
   const [digest, setDigest] = useState<AcceptanceDigestPayload | null>(null);
   const [activeTab, setActiveTab] = useState<QaTabId>('overview');
   const [liveResults, setLiveResults] = useState<
@@ -179,7 +181,10 @@ export function AcceptanceDigestSection({
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const data = await v4Fetch<AcceptanceDigestPayload>(apiBase);
+      const data = await v4Fetch<AcceptanceDigestPayload>(
+        apiBase +
+          (selection ? '?changeId=' + encodeURIComponent(selection) : ''),
+      );
       setDigest(data);
       setError('');
     } catch (err) {
@@ -187,38 +192,38 @@ export function AcceptanceDigestSection({
     } finally {
       setLoading(false);
     }
-  }, [apiBase]);
+  }, [apiBase, selection]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  // Load workspace visual artifact images on demand when user opens 视觉证据
   useEffect(() => {
     if (activeTab !== 'visual' || !digest?.visualArtifacts.length) return;
-    let cancelled = false;
+    let current = true;
     void Promise.all(
       digest.visualArtifacts.map(async art => {
-        if (visualImages[art.relPath]) return;
         try {
           const res = await v4Fetch<{base64: string; mediaType: string}>(
-            `${apiBase}/image?path=${encodeURIComponent(art.relPath)}`,
+            apiBase + '/image?path=' + encodeURIComponent(art.relPath),
           );
-          if (!cancelled) {
-            setVisualImages(prev => ({
-              ...prev,
-              [art.relPath]: `data:${res.mediaType};base64,${res.base64}`,
-            }));
-          }
+          return [
+            art.relPath,
+            'data:' + res.mediaType + ';base64,' + res.base64,
+          ] as const;
         } catch {
-          // ignore single broken artifact
+          return [art.relPath, ''] as const;
         }
       }),
-    );
+    ).then(entries => {
+      if (current) {
+        setVisualImages(Object.fromEntries(entries));
+      }
+    });
     return () => {
-      cancelled = true;
+      current = false;
     };
-  }, [activeTab, apiBase, digest?.visualArtifacts, visualImages]);
+  }, [activeTab, apiBase, digest?.visualArtifacts]);
 
   async function runProbe(probeId: string): Promise<void> {
     setRunningProbeId(probeId);
@@ -270,10 +275,17 @@ export function AcceptanceDigestSection({
     );
   }
 
-  if (error && !digest) {
+  if (error) {
     return (
       <div className="qa-shell">
         <p className="qa-error-line">{error}</p>
+        <button
+          type="button"
+          className="qa-btn"
+          onClick={() => (selection ? setSelection('') : void load())}
+        >
+          {t(language, '重新读取', 'Reload')}
+        </button>
       </div>
     );
   }
@@ -283,10 +295,10 @@ export function AcceptanceDigestSection({
   // Merge live probe runs into overview checks
   const effectiveChecks: AcceptanceCheckRow[] = digest.overviewChecks.map(
     row => {
-      if (row.id === 'human_visual' && (humanConfirmed || deliveryReady)) {
+      if (row.id === 'human_visual' && humanConfirmed) {
         return {...row, status: 'passed', statusText: '已确认'};
       }
-      if (row.probeId && liveResults[row.probeId]) {
+      if (row.status !== 'failed' && row.probeId && liveResults[row.probeId]) {
         const r = liveResults[row.probeId]!;
         return {
           ...row,
@@ -307,81 +319,102 @@ export function AcceptanceDigestSection({
   const totalBlockers = digest.openBlockers.length + failedLiveProbes.length;
 
   // Dynamic test count from live `npm test` if run, else server summary
-  const liveTestCounts = parseTestCountsFromOutput(
+  const counts = parseTestCountsFromOutput(
     liveResults['script-test']?.outputExcerpt,
   );
+  const liveTestCounts =
+    counts && validTestCounts(counts.passed, counts.total) ? counts : null;
   const autoPassed = liveTestCounts?.passed ?? digest.autoTestSummary.passed;
   const autoTotal = liveTestCounts?.total ?? digest.autoTestSummary.total;
 
   const objectiveRows = effectiveChecks.filter(c => c.id !== 'human_visual');
-  const objectivePassedCount = Math.max(
-    digest.objectiveSummary.passed,
-    objectiveRows.filter(c => c.status === 'passed').length,
-  );
-  const objectiveTotalCount = Math.max(
-    digest.objectiveSummary.total,
-    objectiveRows.length,
-  );
+  const objectivePassedCount = objectiveRows.filter(
+    c => c.status === 'passed',
+  ).length;
+  const objectiveTotalCount = objectiveRows.length;
 
   const statusTone =
-    totalBlockers > 0
-      ? 'is-blocked'
-      : humanConfirmed || deliveryReady
-        ? 'is-ok'
-        : 'is-pending';
+    totalBlockers > 0 ? 'is-blocked' : humanConfirmed ? 'is-ok' : 'is-pending';
   const statusLabel =
     totalBlockers > 0
       ? t(language, `存在 ${totalBlockers} 项阻断`, `${totalBlockers} Blocking`)
-      : humanConfirmed || deliveryReady
+      : humanConfirmed
         ? t(language, '已确认交付', 'Approved')
         : t(language, '待人工确认', 'Awaiting Confirmation');
 
-  async function handleConfirmClick(): Promise<void> {
-    if (totalBlockers > 0) return;
-    setActionMsg('');
-    if (onConfirmDelivery) {
-      try {
-        await onConfirmDelivery();
-        setHumanConfirmed(true);
-        setActionMsg(t(language, '已确认交付。', 'Delivery confirmed.'));
-      } catch (err) {
-        setActionMsg(err instanceof Error ? err.message : String(err));
-      }
-    } else {
-      setHumanConfirmed(true);
-      setActionMsg(
-        t(
-          language,
-          '主观视觉与候选版本已标记为人工确认通过。',
-          'Candidate marked as confirmed.',
-        ),
-      );
+  const needsChange = !digest.changeId && digest.changeIds.length > 1;
+  const unavailable = busy || saving || loading || !!runningProbeId;
+  const canConfirm =
+    deliveryReady &&
+    !humanConfirmed &&
+    !unavailable &&
+    !totalBlockers &&
+    !needsChange;
+  const changeId = digest.changeId;
+  async function saveAction(action: () => Promise<void>) {
+    if (unavailable) {
+      return;
     }
+    setActionMsg('');
+    setSaving(true);
+    try {
+      await action();
+    } catch (err) {
+      setActionMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleConfirmClick(): Promise<void> {
+    if (!canConfirm) {
+      return;
+    }
+    await saveAction(async () => {
+      await onConfirmDelivery(changeId);
+      setHumanConfirmed(true);
+      setActionMsg(t(language, '已确认交付。', 'Delivery confirmed.'));
+    });
   }
 
   async function handleSubmitReturn(): Promise<void> {
-    const trimmed = returnNote.trim();
-    if (!trimmed) return;
-    if (onReturnForRevision) {
-      await onReturnForRevision(trimmed);
+    const promptText = returnNote.trim();
+    if (!promptText || needsChange) {
+      return;
     }
-    setShowReturnBox(false);
-    setReturnNote('');
-    setActionMsg(
-      t(language, '已退回修改并记录修订意见。', 'Returned for revision.'),
-    );
+    await saveAction(async () => {
+      const {pin} = await v4Api.createPin(sessionId, {
+        surfaceType: 'html_verify',
+        anchorJson: JSON.stringify({changeId}),
+        promptText,
+      });
+      if (!pin?.id) {
+        throw new Error(
+          t(language, '未收到修订记录。', 'Missing revision receipt.'),
+        );
+      }
+      setHumanConfirmed(false);
+      setShowReturnBox(false);
+      setReturnNote('');
+      setActiveTab('issues');
+      await load();
+      setActionMsg(
+        t(language, '已退回修改并记录修订意见。', 'Returned for revision.'),
+      );
+    });
   }
 
-  function openLightboxAt(idx: number): void {
-    const imgs: LightboxImageItem[] = digest!.visualArtifacts
-      .map(art => ({
-        src: visualImages[art.relPath] ?? '',
-        alt: art.caption,
-        fileName: art.fileName,
-      }))
-      .filter(i => Boolean(i.src));
-    if (imgs.length > 0) {
-      setLightbox({images: imgs, index: Math.min(idx, imgs.length - 1)});
+  function openLightboxAt(path: string): void {
+    const loaded =
+      digest?.visualArtifacts.flatMap(art => {
+        const src = visualImages[art.relPath];
+        return src
+          ? [{src, alt: art.caption, fileName: art.fileName, path: art.relPath}]
+          : [];
+      }) ?? [];
+    const index = loaded.findIndex(image => image.path === path);
+    if (index >= 0) {
+      setLightbox({images: loaded, index});
     }
   }
 
@@ -433,7 +466,33 @@ export function AcceptanceDigestSection({
         </span>
       </header>
 
-      {/* Segmented 4-Tab Bar */}
+      {digest.changeIds.length > 1 && (
+        <select
+          className="qa-btn"
+          aria-label={t(language, '验收变更包', 'Change package')}
+          value={digest.changeId ?? ''}
+          disabled={unavailable || !!returnNote}
+          onChange={e => {
+            setSelection(e.target.value);
+            setDigest(null);
+            setLoading(true);
+            setHumanConfirmed(false);
+            setActionMsg('');
+            setVisualImages({});
+            setLiveResults({});
+            setLightbox(null);
+          }}
+        >
+          <option value="" disabled>
+            {t(language, '选择要验收的变更包', 'Select a change package')}
+          </option>
+          {digest.changeIds.map(id => (
+            <option key={id} value={id}>
+              {id}
+            </option>
+          ))}
+        </select>
+      )}
       <nav className="qa-tabs" role="tablist" aria-label="QA 验收视图">
         {(
           [
@@ -516,7 +575,7 @@ export function AcceptanceDigestSection({
                       <button
                         type="button"
                         className="qa-btn-subtle"
-                        disabled={Boolean(runningProbeId)}
+                        disabled={unavailable}
                         onClick={() => void runProbe(row.probeId!)}
                       >
                         {isRunning ? '运行中…' : '▶ 实跑'}
@@ -636,7 +695,7 @@ export function AcceptanceDigestSection({
                 <button
                   type="button"
                   className="qa-btn-subtle"
-                  disabled={Boolean(runningProbeId)}
+                  disabled={unavailable}
                   onClick={() => void runAllProbes()}
                 >
                   {runningProbeId
@@ -716,7 +775,7 @@ export function AcceptanceDigestSection({
                         type="button"
                         className="qa-btn-subtle"
                         data-testid={`run-live-probe-${probe.id}`}
-                        disabled={Boolean(runningProbeId)}
+                        disabled={unavailable}
                         onClick={() => void runProbe(probe.id)}
                       >
                         {isRunning ? '运行中…' : res ? '重跑' : '▶ 运行'}
@@ -811,14 +870,14 @@ export function AcceptanceDigestSection({
           {digest.visualArtifacts.length > 0 ? (
             <>
               <div className="qa-visual-grid">
-                {digest.visualArtifacts.map((art, idx) => {
+                {digest.visualArtifacts.map(art => {
                   const dataUrl = visualImages[art.relPath];
                   return (
                     <button
                       key={art.id}
                       type="button"
                       className="qa-visual-tile"
-                      onClick={() => openLightboxAt(idx)}
+                      onClick={() => openLightboxAt(art.relPath)}
                       title={art.relPath}
                     >
                       <div className="qa-visual-frame">
@@ -831,7 +890,13 @@ export function AcceptanceDigestSection({
                               color: 'var(--cds-ink-muted)',
                             }}
                           >
-                            加载实机截图中…
+                            {art.relPath in visualImages
+                              ? t(language, '截图加载失败', 'Image unavailable')
+                              : t(
+                                  language,
+                                  '加载实机截图中…',
+                                  'Loading image…',
+                                )}
                           </span>
                         )}
                       </div>
@@ -916,6 +981,23 @@ export function AcceptanceDigestSection({
                       ) : null}
                     </div>
                     <div>{b.title}</div>
+                    {b.revisionPinId && (
+                      <button
+                        className="qa-btn"
+                        type="button"
+                        disabled={unavailable}
+                        onClick={() =>
+                          void saveAction(async () => {
+                            await v4Api.updatePin(sessionId, b.id, {
+                              status: 'resolved',
+                            });
+                            await load();
+                          })
+                        }
+                      >
+                        {t(language, '标记已解决', 'Mark resolved')}
+                      </button>
+                    )}
                   </div>
                 );
               })}
@@ -960,6 +1042,8 @@ export function AcceptanceDigestSection({
               'Describe required revisions…',
             )}
             value={returnNote}
+            disabled={saving}
+            maxLength={4000}
             onChange={e => setReturnNote(e.target.value)}
           />
           <div style={{display: 'flex', justifyContent: 'flex-end', gap: 8}}>
@@ -973,7 +1057,7 @@ export function AcceptanceDigestSection({
             <button
               type="button"
               className="qa-btn is-primary"
-              disabled={!returnNote.trim() || busy}
+              disabled={!returnNote.trim() || unavailable || needsChange}
               onClick={() => void handleSubmitReturn()}
             >
               {t(language, '提交退回意见', 'Submit Revision Note')}
@@ -1007,7 +1091,7 @@ export function AcceptanceDigestSection({
         <button
           type="button"
           className="qa-btn"
-          disabled={busy}
+          disabled={unavailable || needsChange}
           onClick={() => setShowReturnBox(v => !v)}
         >
           {t(language, '退回修改', 'Return for Revision')}
@@ -1016,19 +1100,25 @@ export function AcceptanceDigestSection({
           type="button"
           className="qa-btn is-primary"
           data-testid="qa-confirm-delivery-btn"
-          disabled={busy || totalBlockers > 0}
+          disabled={!canConfirm}
           title={
-            totalBlockers > 0
+            !deliveryReady
               ? t(
                   language,
-                  '存在未解决的阻断项，请先在「未解决问题」中清零后再确认交付',
-                  'Resolve all blocking items before confirming delivery',
+                  '请先生成交付分支',
+                  'Generate the delivery branch first',
                 )
-              : undefined
+              : totalBlockers > 0
+                ? t(
+                    language,
+                    '存在未解决的阻断项，请先在「未解决问题」中清零后再确认交付',
+                    'Resolve all blocking items before confirming delivery',
+                  )
+                : undefined
           }
           onClick={() => void handleConfirmClick()}
         >
-          {humanConfirmed || deliveryReady
+          {humanConfirmed
             ? t(language, '已确认交付', 'Delivered')
             : t(language, '确认交付', 'Confirm Delivery')}
         </button>

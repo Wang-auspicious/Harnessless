@@ -3,25 +3,45 @@ import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
-test('requirements-collab excludes internal protocol self-repair entries from user-facing tool_trace', () => {
-  const src = readFileSync(
-    join(process.cwd(), 'src/main/spec-workflow/requirements-collab.ts'),
-    'utf8',
+import {chiefToolReceipt} from '../../src/main/bots/chief-tool-display.ts';
+import {summarizeToolCallsText} from '../../src/renderer/src/components/v4/chat-tool-summary.ts';
+
+test('chief receipts omit internal repairs without hiding real failures', () => {
+  const repair = {tool: 'protocol', ok: false, result: 'internal correction'};
+  assert.deepEqual(chiefToolReceipt('r', [repair], undefined, true), []);
+  const [receipt] = chiefToolReceipt(
+    'r',
+    [
+      repair,
+      {
+        tool: 'task_upsert',
+        callId: 'task',
+        ok: false,
+        result: 'task not found',
+      },
+    ],
+    undefined,
+    true,
   );
-  assert.match(src, /filter\(note => note\.tool !== 'protocol'\)/);
-  assert.match(
-    src,
-    /const visibleObs = obs\.filter\(note => note\.tool !== 'protocol'\)/,
-  );
+  assert.deepEqual(receipt?.traceSteps, [
+    {
+      id: 'task',
+      kind: 'tool',
+      label: 'task_upsert',
+      status: 'failed',
+      target: undefined,
+      detail: 'task not found',
+    },
+  ]);
 });
 
-test('ClaudeStreamCards maps task_upsert and filters legacy protocol repair rows', () => {
-  const src = readFileSync(
-    join(process.cwd(), 'src/renderer/src/components/v4/ClaudeStreamCards.tsx'),
-    'utf8',
+test('task_upsert preserves task semantics and failure state', () => {
+  const summary = summarizeToolCallsText(
+    [{key: 'task_upsert', outcome: 'failed'}],
+    'en',
   );
-  assert.match(src, /task_upsert:\s*\[/);
-  assert.match(src, /toolIdentifier\(it\.name\) !== 'protocol'/);
+  assert.equal(summary.text, 'Updated a task (1 failed)');
+  assert.equal(summary.hasError, true);
 });
 
 test('scoped-bot-edit retries transient empty response and timeout glitches before failing', () => {

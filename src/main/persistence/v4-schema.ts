@@ -83,6 +83,19 @@ export function initV4Schema(db: DatabaseSync): void {
       PRIMARY KEY(session_id, kind)
     );
 
+    CREATE TABLE IF NOT EXISTS v4_workspace_comments (
+      session_id TEXT NOT NULL REFERENCES v4_master_sessions(id) ON DELETE CASCADE,
+      scope_key TEXT NOT NULL,
+      path TEXT NOT NULL,
+      id TEXT NOT NULL,
+      start_line INTEGER NOT NULL CHECK (start_line > 0),
+      end_line INTEGER NOT NULL CHECK (end_line >= start_line),
+      quote TEXT NOT NULL,
+      body TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (session_id, scope_key, path, id)
+    );
+
     CREATE TABLE IF NOT EXISTS v4_artifact_pins (
       id TEXT PRIMARY KEY,
       session_id TEXT NOT NULL REFERENCES v4_master_sessions(id) ON DELETE CASCADE,

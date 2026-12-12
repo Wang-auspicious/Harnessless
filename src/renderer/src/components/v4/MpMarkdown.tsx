@@ -14,6 +14,7 @@ import {renderMarkdownToHtml} from '../../lib/mp-markdown/chatMarkdown.ts';
 
 export interface MpMarkdownProps {
   readonly text: string;
+  readonly sourceLocations?: boolean;
   readonly className?: string;
   readonly onMentionClick?: (mention: string) => void;
   readonly onImageClick?: (src: string, alt: string) => void;
@@ -22,6 +23,7 @@ export interface MpMarkdownProps {
 
 export function MpMarkdown({
   text,
+  sourceLocations = false,
   className,
   onMentionClick,
   onImageClick,
@@ -30,7 +32,10 @@ export function MpMarkdown({
   const files = useConversationFiles();
   const host = useRef<HTMLDivElement>(null);
   const targets = useRef<Record<string, ConversationFileTarget | null>>({});
-  const html = useMemo(() => renderMarkdownToHtml(text), [text]);
+  const html = useMemo(
+    () => renderMarkdownToHtml(text, sourceLocations),
+    [text, sourceLocations],
+  );
 
   useEffect(() => {
     let stale = false;
@@ -53,7 +58,11 @@ export function MpMarkdown({
         entry.removeAttribute('tabindex');
       }
     };
-    if (files && refs.length)
+    if (onFileClick) {
+      for (const el of links) {
+        enable(el, true, 'conversation-file-link');
+      }
+    } else if (files && refs.length) {
       void files
         .resolve(refs)
         .then(found => {
@@ -87,6 +96,7 @@ export function MpMarkdown({
           }
         })
         .catch(() => {});
+    }
     for (const anchor of root.querySelectorAll<HTMLAnchorElement>('a[href]')) {
       const page = artifactUrl(anchor.href);
       if (page && files?.receipts.get(page.id)?.kind === 'published')
@@ -108,8 +118,8 @@ export function MpMarkdown({
     return () => {
       stale = true;
     };
-  }, [html, files?.resolve, files?.receipts]);
-  const handleClick = (e: MouseEvent<HTMLDivElement>): void => {
+  }, [html, files?.resolve, files?.receipts, onFileClick]);
+  const handleClick = async (e: MouseEvent<HTMLDivElement>): Promise<void> => {
     const target = e.target as HTMLElement | null;
     if (!target) return;
 
@@ -143,7 +153,28 @@ export function MpMarkdown({
     );
     if (copyBtn) {
       const codeText = copyBtn.getAttribute('data-mp-chat-copy') ?? '';
-      void navigator.clipboard?.writeText(codeText).catch(() => {});
+      if (copyBtn.disabled || copyBtn.classList.contains('is-copied')) {
+        return;
+      }
+      copyBtn.disabled = true;
+      const header = copyBtn.parentElement;
+      header?.querySelector('[data-copy-error]')?.remove();
+      try {
+        await navigator.clipboard.writeText(codeText);
+      } catch {
+        const error = document.createElement('span');
+        error.dataset.copyError = '';
+        error.setAttribute('role', 'alert');
+        error.textContent =
+          files?.language === 'en' ||
+          document.documentElement.lang.startsWith('en')
+            ? 'Copy failed. Try again.'
+            : '复制失败，请重试。';
+        header?.insertBefore(error, copyBtn);
+        return;
+      } finally {
+        copyBtn.disabled = false;
+      }
       const icon = copyBtn.querySelector<HTMLElement>('.cds-icon');
       copyBtn.classList.add('is-copied');
       if (icon) {

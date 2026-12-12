@@ -15,8 +15,8 @@ import {test} from 'node:test';
 import {setTimeout as delay} from 'node:timers/promises';
 import {ChatDrafts} from '../../src/renderer/src/components/v4/chat-drafts.ts';
 import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
-import type {SwarmSnapshot} from '../../src/shared/swarm-types.ts';
 import type {
+  UnifiedThreadListing,
   CollabPostRecord,
   V4SessionDetail,
 } from '../../src/shared/v4-types.ts';
@@ -250,14 +250,14 @@ test('Bot coordinates concurrent repos, linked checkout overlaps, three slots, a
     release('failed');
     const gammaPost = await failed;
     assert.equal(gammaPost.spawnedCount, 1);
-    const snapshot = await request<SwarmSnapshot>(
-      `/api/v4/sessions/${gamma.session.id}/swarm`,
+    const snapshot = await request<UnifiedThreadListing>(
+      `/api/v4/threads?sessionId=${encodeURIComponent(gamma.session.id)}`,
     );
     const failedRun = snapshot.threads.find(
       thread => thread.sourcePostId === gammaPost.post.id,
     );
     assert.equal(failedRun?.status, 'failed');
-    assert.match(failedRun.summary, /Verification failed.*npm test/);
+    assert.match(failedRun.lastSummary, /Verification failed.*npm test/);
     const allGammaPosts = (
       await request<{posts: CollabPostRecord[]}>(channelPath(gamma))
     ).posts;
@@ -272,11 +272,11 @@ test('Bot coordinates concurrent repos, linked checkout overlaps, three slots, a
       ).length,
       1,
     );
-    const alphaSnapshot = await request<SwarmSnapshot>(
-      `/api/v4/sessions/${alpha.session.id}/swarm`,
+    const alphaSnapshot = await request<UnifiedThreadListing>(
+      `/api/v4/threads?sessionId=${encodeURIComponent(alpha.session.id)}`,
     );
     assert.match(
-      alphaSnapshot.threads[0]?.summary ?? '',
+      alphaSnapshot.threads[0]?.lastSummary ?? '',
       /Verified commit.*npm test/,
     );
     assert.equal(
@@ -345,7 +345,8 @@ test('restart preserves running and queued Bot requests without launching them a
       ]);
     let address = await signal();
     assert.equal(address.kind, 'ready');
-    const page = `/api/v4/sessions/${address.sessionId}`;
+    const sessionId = address.sessionId;
+    const page = `/api/v4/sessions/${sessionId}`;
     const postsPath = `${page}/collab/posts`;
     const send = (payload?: object, path = postsPath) =>
       fetch(address.apiBaseUrl + path, {
@@ -360,8 +361,13 @@ test('restart preserves running and queued Bot requests without launching them a
       assert.ok(response.ok);
       return (await response.json()) as T;
     }
-    const getSwarm = async () =>
-      read<SwarmSnapshot>(await send(undefined, `${page}/swarm`));
+    const getThreads = async () =>
+      read<UnifiedThreadListing>(
+        await send(
+          undefined,
+          `/api/v4/threads?sessionId=${encodeURIComponent(sessionId)}`,
+        ),
+      );
     const running = {
       requestId: randomUUID(),
       content: '/delegate-edit result.mjs -- Held at model',
@@ -381,7 +387,7 @@ test('restart preserves running and queued Bot requests without launching them a
           post.authorKind === 'human' && post.content === waiting.content,
       );
     });
-    const active = await getSwarm();
+    const active = await getThreads();
     assert.equal(active.threads.length, 1);
     assert.equal(active.threads[0]?.status, 'running');
     child.kill();
@@ -413,14 +419,14 @@ test('restart preserves running and queued Bot requests without launching them a
       assert.equal(accepted.post.content, payload.content);
       assert.equal(accepted.deliveryState, 'unconfirmed');
     }
-    const state = await getSwarm();
+    const state = await getThreads();
     assert.equal(state.threads.length, 1);
     assert.equal(state.threads[0]?.status, 'failed');
     assert.equal(invocations, 0);
     const retry = await send({...waiting, requestId: randomUUID()});
     assert.equal(retry.status, 201);
     const data = await read<{post: CollabPostRecord}>(retry);
-    const after = await getSwarm();
+    const after = await getThreads();
     assert.equal(
       after.threads.find(thread => thread.sourcePostId === data.post.id)
         ?.status,

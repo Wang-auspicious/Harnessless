@@ -69,6 +69,7 @@ import {
   scopesOverlap,
 } from '../core/glob-scope.ts';
 import {isConfiguredVerifyCommand} from '../../shared/repository-verification.ts';
+import {checkpointChanges} from '../git/live-workspace-diff.ts';
 import {TaskGitCandidate} from '../git/task-git-candidate.ts';
 import {
   buildProjectSupervisionPulse,
@@ -124,7 +125,7 @@ function schema(store: ForgeStore) {
   store.db.exec(`
     UPDATE chief_threads SET status='paused', operation=NULL, terminal_id=NULL,
       error='运行时中断，需重新核对工作树'
-      WHERE operation IS NOT NULL OR status IN ('starting','running');
+      WHERE mode<>'delegated' AND (operation IS NOT NULL OR status IN ('starting','running'));
   `);
   initialized.add(store);
 }
@@ -666,6 +667,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
   schema(store);
   const sql = store.db;
   const git = new TaskGitCandidate(runner);
+  const savedMode = store.v4.getSession(source.sourceSessionId)?.permissionMode;
+  const workerPermission =
+    source.composerRun?.permissionMode ??
+    (savedMode === 'auto' || savedMode === 'plan' ? savedMode : 'ask');
   const root = join(ctx.dataDir, 'worktrees', 'chief');
   const now = () => new Date().toISOString();
   const lastTouchMsByThread = new Map<string, number>();
@@ -1044,9 +1049,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     sha: string,
   ) {
     if (!/^[a-f0-9]{40,64}$/i.test(sha)) conflict('无有效 Git 提交。');
-    const previous = history(thread.id, 'checkpoint').find(
-      r => r.data.nodeId === nodeId,
-    );
+    const checkpoints = history(thread.id, 'checkpoint');
+    const previous = checkpoints.find(r => r.data.nodeId === nodeId);
     if (previous) {
       if (previous.data.commitSha !== sha) conflict('检查点已有其他提交。');
       return previous.data;
@@ -1061,7 +1065,28 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         createHash('sha256').update(nodeId).digest('hex'),
       sha,
     ]);
-    event(thread.id, 'checkpoint', checkpoint);
+    const last = checkpoints.at(-1);
+    const rollback = history(thread.id, 'rollback').at(-1);
+    const from =
+      rollback && last && rollback.id > last.id
+        ? checkpoints.find(row => row.data.nodeId === rollback.data.nodeId)
+        : last;
+    const before = from?.data.commitSha;
+    const snapshot =
+      typeof before === 'string' && before !== sha
+        ? await checkpointChanges(thread.worktreePath, before, sha)
+        : undefined;
+    store.atomic(() => {
+      if (snapshot?.files.length) {
+        store.v4.recordTurnDiffSnapshot({
+          sessionId: thread.sessionId,
+          taskId: thread.id,
+          kernelId: 'master',
+          ...snapshot,
+        });
+      }
+      event(thread.id, 'checkpoint', checkpoint);
+    });
     return checkpoint;
   }
   async function rewind(thread: Thread, nodeId: string, reason: string) {
@@ -1579,19 +1604,16 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                   contextRatio,
                 });
               }, persistentAsk)
-            : workerRun
-              ? {
-                  invokeAgentModel: (
-                    input: Parameters<
-                      ModelGatewayEngine['invokeAgentModel']
-                    >[0],
-                  ) =>
-                    master.gateway.invokeAgentModel({
-                      ...input,
-                      composerRun: workerRun,
-                    }),
-                }
-              : master.gateway;
+            : {
+                invokeAgentModel: (
+                  input: Parameters<ModelGatewayEngine['invokeAgentModel']>[0],
+                ) =>
+                  master.gateway.invokeAgentModel({
+                    ...input,
+                    composerRun: workerRun,
+                    permissionMode: workerPermission,
+                  }),
+              };
           const workerAgentId = bot.gatewayAgentId;
           const info = {
             workerId,
@@ -1697,7 +1719,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
               );
               if (size > 0 && size <= 8192) {
                 const content = await git.git(thread.worktreePath, [
-                  'show',
+                  'cat-file',
+                  'blob',
                   head + ':' + path,
                 ]);
                 if (!content.includes('\0')) evidence.push({path, content});
@@ -1834,7 +1857,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             candidate.changedFiles.map(async file => {
               if (!draftSources.has(file)) deny('规格候选超出写入范围。');
               const content = await git.git(thread.worktreePath, [
-                'show',
+                'cat-file',
+                'blob',
                 candidate.commitSha + ':' + file,
               ]);
               return {file, content};
@@ -2623,7 +2647,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       !providerRoute &&
       targetCli === 'claude' &&
       composerRun?.claudeTerminal === true;
-    const isReadOnly = false;
+    const isReadOnly =
+      discussionOnly || thread.threadKind === 'research' || source.readOnly;
     const activeTurns =
       nativeBotTurns.get(store) ?? new Map<string, AbortController>();
     nativeBotTurns.set(store, activeTurns);
@@ -2770,10 +2795,9 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         existingSessionRow?.provider_session_id
           ? existingSessionRow.provider_session_id
           : undefined;
-      const systemPrompt = buildPureWorkerSystemPrompt({
-        thread,
-        cwd,
-      });
+      const systemPrompt =
+        buildPureWorkerSystemPrompt({thread, cwd}) +
+        (isReadOnly ? '\n只读研究，严禁修改文件或工作区状态。' : '');
 
       const userPrompt = buildPureWorkerPrompt(instruction);
 
@@ -2924,6 +2948,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             },
             onWebFetch: recordWebFetch,
             composerRun,
+            permissionMode: workerPermission,
             onCommentary: (_id, text) => {
               event(
                 thread.id,
@@ -3012,9 +3037,13 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
               ? BENCHMARK_PI_MODEL
               : requestedModel.trim() || undefined,
             cwd,
-            toolFree: false,
-            enableTools: !benchmarkModelLocked(),
-            readOnly: false,
+            toolFree: discussionOnly,
+            enableTools: !discussionOnly && !benchmarkModelLocked(),
+            readOnly: isReadOnly,
+            toolsOverride:
+              isReadOnly && !discussionOnly
+                ? 'read,bash,ls,find,grep'
+                : undefined,
             persistSession: !benchmarkModelLocked(),
             sessionFile: nativeSessionFile,
             resumeSessionId: resumeProviderId,

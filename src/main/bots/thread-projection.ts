@@ -255,6 +255,8 @@ function projectChiefRow(
   const sourceSessionId = String(row.source_session_id || sessionId);
   const repoId = String(row.repo_id ?? '');
   const botId = String(row.bot_id || 'chief-supervisor');
+  const delegated = row.mode === 'delegated';
+  const receipt = delegated ? store.v4.getScopedEditReceipt(id) : null;
   const rawModelLabel = String(row.model_label ?? '');
   const identity = resolveBotIdentity(master, botId, rawModelLabel);
   const repo = repoId ? store.getRepository(repoId) : null;
@@ -360,7 +362,18 @@ function projectChiefRow(
     sessionId,
     sourceSessionId,
     sourcePostId: String(row.source_post_id || ''),
-    rootPostId: null,
+    rootPostId: delegated ? String(row.source_post_id) : null,
+    ...(delegated
+      ? {
+          fileScope: JSON.parse(String(row.scope_json)) as string[],
+          ...(receipt && status === 'failed'
+            ? {resumePaths: receipt.edits.map(edit => edit.path)}
+            : {}),
+          scopedCandidateAvailable:
+            status === 'done' &&
+            Boolean(receipt && store.v4.getScopedEditArtifact(id)),
+        }
+      : {}),
     repoId,
     repoLabel,
     botId,

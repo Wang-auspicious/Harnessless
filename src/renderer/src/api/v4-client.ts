@@ -1,3 +1,7 @@
+import type {
+  WorkspaceComment,
+  WorkspaceCommentInput,
+} from '../../../shared/workspace-comments.ts';
 import type {ForgePreloadBridge} from '../../../shared/api.ts';
 import type {CliPermissionMode} from '../../../shared/cli-permission-mode.ts';
 import type {
@@ -184,6 +188,15 @@ export function buildPtyWsUrl(terminalId: string): string {
   const cfg = getBridgeConfig();
   const base = cfg.apiBaseUrl.replace(/^http/i, 'ws').replace(/\/+$/, '');
   return `${base}/ws/pty/${encodeURIComponent(terminalId)}?token=${encodeURIComponent(cfg.sessionToken)}`;
+}
+
+function workspaceCommentsUrl(
+  sessionId: string,
+  path: string,
+  threadId?: string,
+): string {
+  const query = new URLSearchParams({path, thread: threadId ?? ''});
+  return `/api/v4/sessions/${encodeURIComponent(sessionId)}/conversation-files/comments?${query}`;
 }
 
 export const v4Api = {
@@ -441,7 +454,7 @@ export const v4Api = {
       `/api/v4/sessions/${encodeURIComponent(sessionId)}/conversation-files?thread=${encodeURIComponent(threadId ?? '')}&path=${encodeURIComponent(path)}`,
     ),
   workspaceRoot: (sessionId: string, threadId?: string) =>
-    v4Fetch<{name: string}>(
+    v4Fetch<{name: string; caseSensitive: boolean}>(
       `/api/v4/sessions/${encodeURIComponent(sessionId)}/conversation-files?view=root&thread=${encodeURIComponent(threadId ?? '')}`,
     ),
   workspaceTree: (sessionId: string, path: string, threadId?: string) =>
@@ -459,6 +472,34 @@ export const v4Api = {
   workspacePreview: (sessionId: string, path: string, threadId?: string) =>
     v4Fetch<import('../../../shared/workspace-browser.ts').WorkspacePreview>(
       `/api/v4/sessions/${encodeURIComponent(sessionId)}/conversation-files?view=preview&thread=${encodeURIComponent(threadId ?? '')}&path=${encodeURIComponent(path)}`,
+    ),
+  listWorkspaceComments: (sessionId: string, path: string, threadId?: string) =>
+    v4Fetch<readonly WorkspaceComment[]>(
+      workspaceCommentsUrl(sessionId, path, threadId),
+    ),
+  saveWorkspaceComment: (
+    sessionId: string,
+    path: string,
+    threadId: string | undefined,
+    comment: WorkspaceCommentInput,
+  ) =>
+    v4Fetch<WorkspaceComment>(workspaceCommentsUrl(sessionId, path, threadId), {
+      method: 'POST',
+      body: comment,
+    }),
+  deleteWorkspaceComment: (
+    sessionId: string,
+    path: string,
+    threadId: string | undefined,
+    id: string,
+  ) =>
+    v4Fetch<null>(
+      workspaceCommentsUrl(sessionId, path, threadId) +
+        '&id=' +
+        encodeURIComponent(id),
+      {
+        method: 'DELETE',
+      },
     ),
   workspaceAsset: async (
     sessionId: string,
@@ -487,6 +528,11 @@ export const v4Api = {
   ): Promise<WorkspaceFileContent> =>
     v4Fetch(
       `/api/v4/sessions/${encodeURIComponent(sessionId)}/file?path=${encodeURIComponent(relPath)}`,
+    ),
+
+  workspaceDiffPatch: (sessionId: string, file: string) =>
+    v4Fetch<{patch: string; revision: string}>(
+      `/api/v4/sessions/${encodeURIComponent(sessionId)}/diffs?file=${encodeURIComponent(file)}`,
     ),
 
   listDiffs: (
@@ -531,14 +577,18 @@ export const v4Api = {
 
   mergeDelivery: (
     sessionId: string,
+    changeId: string | null,
   ): Promise<{
     readonly mergedCommitSha: string;
     readonly detail: V4SessionDetail;
   }> =>
-    v4Fetch(`/api/v4/sessions/${encodeURIComponent(sessionId)}/deliver/merge`, {
-      method: 'POST',
-      body: {},
-    }),
+    v4Fetch(
+      `/api/v4/sessions/${encodeURIComponent(sessionId)}/deliver/merge${changeId ? '?changeId=' + encodeURIComponent(changeId) : ''}`,
+      {
+        method: 'POST',
+        body: {},
+      },
+    ),
 
   listKernels: (): Promise<{
     readonly kernels: readonly NativeKernelCard[];

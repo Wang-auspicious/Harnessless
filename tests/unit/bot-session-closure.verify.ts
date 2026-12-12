@@ -128,6 +128,15 @@ test('Bot Home Chat shares SessionJournalStore + TurnStateMachine, injects SOUL/
     assert.equal(finalTurn?.state, 'completed');
     assert.equal(finalTurn?.attemptId, 2);
 
+    await assert.rejects(
+      runtime.retryTurn(homeRoom.id, operationId),
+      /already completed/,
+    );
+    const saved = runtime.store.getMessage(sent.message.id)?.turns[0];
+    assert.equal(saved?.status, 'completed');
+    assert.equal(saved?.reply, 'Verified memory and release-notes item.');
+    assert.equal(runtime.recoverOnStartup().resumedCount, 0);
+
     const activeEntries = journalStore.listTimeline(roomSession, 'main');
     const kinds = activeEntries.map(e => e.kind);
     assert.ok(kinds.includes('user_message'));

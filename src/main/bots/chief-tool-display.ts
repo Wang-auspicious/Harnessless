@@ -1,3 +1,37 @@
+import {isPublicTool} from '../../shared/tool-identifier.ts';
+import type {PostAttachment} from '../../shared/v4-types.ts';
+import type {TurnToolObservation} from '../session/native-session-runner.ts';
+
+export function chiefToolReceipt(
+  id: string,
+  tools: readonly TurnToolObservation[],
+  summary: string | undefined,
+  isEn: boolean,
+): PostAttachment[] {
+  const visible = tools.filter(note => isPublicTool(note.tool));
+  if (!visible.length && !summary) {
+    return [];
+  }
+  return [
+    {
+      id,
+      reasoningSummary: summary,
+      kind: 'tool_trace',
+      title: isEn ? 'Tool receipts' : '工具执行回执',
+      traceMode: 'compact',
+      traceStatus: 'done',
+      traceSteps: visible.map((note, index) => ({
+        id: note.callId ?? `${id}-step-${index}`,
+        kind: 'tool',
+        label: note.tool,
+        status: note.ok ? 'done' : 'failed',
+        target: note.target,
+        detail: note.ok ? note.displayOutput : note.result,
+      })),
+    },
+  ];
+}
+
 // Project only fields that belong in a conversation receipt. Tool arguments also carry authorization.
 export function chiefToolTarget(args: Record<string, unknown>) {
   for (const key of [

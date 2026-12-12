@@ -1,3 +1,4 @@
+import {workspaceLineLocation} from '../../../shared/workspace-comments.ts';
 import {
   workspaceFileEvent,
   type WorkspaceFileRequest,
@@ -1841,14 +1842,17 @@ export function ForgeStudioApp(): ReactElement {
     readonly anchorJson: string;
     readonly specNodeId?: string;
     readonly promptText: string;
-  }): Promise<void> => {
+  }): Promise<boolean> => {
     if (!detail) {
-      return;
+      return false;
     }
-    await withBusy(async () => {
+    const saved = await withBusy(async () => {
       await v4Api.createPin(detail.session.id, input);
-      await loadSessionDetail(detail.session.id);
     });
+    if (saved && selectedSession.current === detail.session.id) {
+      void loadSessionDetail(detail.session.id);
+    }
+    return saved;
   };
 
   const handleResolveCommandApproval = async (
@@ -1869,12 +1873,22 @@ export function ForgeStudioApp(): ReactElement {
     });
   };
 
-  const handleMergeDelivery = async (): Promise<void> => {
-    if (!detail) return;
-    await withBusy(async () => {
-      const merged = await v4Api.mergeDelivery(detail.session.id);
+  const handleMergeDelivery = async (
+    changeId: string | null,
+  ): Promise<void> => {
+    if (!detail) {
+      throw new Error('No active session');
+    }
+    setBusy(true);
+    try {
+      const merged = await v4Api.mergeDelivery(detail.session.id, changeId);
+      if (!merged.mergedCommitSha) {
+        throw new Error('Missing merge receipt');
+      }
       applySessionDetail(merged.detail);
-    });
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleProbeKernels = async (): Promise<void> => {
@@ -3687,6 +3701,31 @@ export function ForgeStudioApp(): ReactElement {
               }}
               onOpenMailTarget={handleOpenMailTarget}
               groupNameLookup={groupNameLookup}
+              onCommentReference={comment => {
+                const reference = {
+                  id: comment.id,
+                  kind: 'workspace_comment',
+                  title: comment.path.split('/').at(-1) ?? comment.path,
+                  fileName: comment.path,
+                  subtitle: workspaceLineLocation(
+                    comment.startLine,
+                    comment.endLine,
+                  ),
+                  markdownContent: comment.body,
+                  workspaceQuote: comment.quote,
+                } satisfies PostAttachment;
+                currentDraftBuffer.update(draft => ({
+                  ...draft,
+                  attachments: [
+                    ...draft.attachments.filter(
+                      item => item.id !== reference.id,
+                    ),
+                    reference,
+                  ],
+                  intent: undefined,
+                  recoveryLimited: undefined,
+                }));
+              }}
               chatDrafts={chatDrafts}
               activeThreadRootId={activeThreadRootId}
               liveThreads={liveThreads}

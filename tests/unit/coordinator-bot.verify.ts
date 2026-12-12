@@ -16,8 +16,8 @@ import {setTimeout} from 'node:timers/promises';
 import type {ModelInvocationResult} from '../../src/main/providers/model-gateway.ts';
 import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
 import {scopedEditResumePrefix} from '../../src/shared/bot-chat.ts';
-import type {SwarmSnapshot} from '../../src/shared/swarm-types.ts';
 import type {
+  UnifiedThreadListing,
   CollabPostRecord,
   V4SessionDetail,
 } from '../../src/shared/v4-types.ts';
@@ -357,7 +357,9 @@ test('Bot inbox, live role routing, and verified scoped edits use the normal cha
       }),
     ]);
     assert.equal(concurrency, 3);
-    const snapshot = await request<SwarmSnapshot>(`${route}/swarm`);
+    const snapshot = await request<UnifiedThreadListing>(
+      `/api/v4/threads?sessionId=${encodeURIComponent(project.session.id)}`,
+    );
     for (const response of commands) {
       assert.equal(response.spawnedCount, 3);
       const threads = snapshot.threads.filter(
@@ -451,7 +453,9 @@ test('Bot inbox, live role routing, and verified scoped edits use the normal cha
       content: '/delegate-edit result.mjs -- Attempt an out-of-scope proposal',
       language: 'en',
     });
-    const after = await request<SwarmSnapshot>(`${route}/swarm`);
+    const after = await request<UnifiedThreadListing>(
+      `/api/v4/threads?sessionId=${encodeURIComponent(project.session.id)}`,
+    );
     assert.equal(
       after.threads.find(thread => thread.sourcePostId === edit.post.id)
         ?.status,
@@ -463,12 +467,19 @@ test('Bot inbox, live role routing, and verified scoped edits use the normal cha
       'failed',
     );
     assert.equal(
-      after.leases.filter(lease => lease.status === 'active').length,
+      after.threads.filter(
+        thread =>
+          thread.status === 'running' ||
+          thread.status === 'queued' ||
+          thread.status === 'starting',
+      ).length,
       0,
     );
     assert.ok(
       rejected.detail.posts?.some(post =>
-        post.content.includes('did not return a valid live edit proposal'),
+        post.content.includes(
+          'Could not apply the scoped edit: 包含未授权路径',
+        ),
       ),
     );
     editCase = 'bad-value';
@@ -480,12 +491,14 @@ test('Bot inbox, live role routing, and verified scoped edits use the normal cha
         language: 'en',
       },
     );
-    const afterVerification = await request<SwarmSnapshot>(`${route}/swarm`);
+    const afterVerification = await request<UnifiedThreadListing>(
+      `/api/v4/threads?sessionId=${encodeURIComponent(project.session.id)}`,
+    );
     const failed = afterVerification.threads.find(
       thread => thread.sourcePostId === failedVerification.post.id,
     );
     assert.equal(failed?.status, 'failed');
-    assert.match(failed?.summary ?? '', /^Verification failed/);
+    assert.match(failed?.lastSummary ?? '', /^Verification failed/);
     assert.ok(
       !failedVerification.detail.posts?.some(post =>
         post.content.startsWith(
@@ -500,7 +513,9 @@ test('Bot inbox, live role routing, and verified scoped edits use the normal cha
         '/delegate-edit --npm-offline result.mjs -- Verify with staged npm dependencies',
       language: 'en',
     });
-    const afterRetry = await request<SwarmSnapshot>(`${route}/swarm`);
+    const afterRetry = await request<UnifiedThreadListing>(
+      `/api/v4/threads?sessionId=${encodeURIComponent(project.session.id)}`,
+    );
     const thread = afterRetry.threads.find(
       item => item.sourcePostId === retried.post.id,
     );
@@ -520,7 +535,7 @@ test('Bot inbox, live role routing, and verified scoped edits use the normal cha
     assert.ok(first >= 0 && offline > first && retry > offline);
     assert.match(timeline[offline] ?? '', /package\.json SHA-256 [a-f0-9]{64}/);
     const [, verifiedCommit] =
-      /Verified commit ([a-f0-9]{40,64})/.exec(thread.summary) ?? [];
+      /Verified commit ([a-f0-9]{40,64})/.exec(thread.lastSummary) ?? [];
     assert.ok(verifiedCommit);
     const git = await runtime.runner.run({
       executable: 'git',
@@ -540,9 +555,11 @@ test('Bot inbox, live role routing, and verified scoped edits use the normal cha
     const postEdit = (content: string, path = route) =>
       request<ChatOutcome>(`${path}/collab/posts`, {content, language: 'en'});
     const associatedThread = async (outcome: ChatOutcome) =>
-      (await request<SwarmSnapshot>(`${route}/swarm`)).threads.find(
-        item => item.sourcePostId === outcome.post.id,
-      );
+      (
+        await request<UnifiedThreadListing>(
+          `/api/v4/threads?sessionId=${encodeURIComponent(project.session.id)}`,
+        )
+      ).threads.find(item => item.sourcePostId === outcome.post.id);
     editCase = 'rewrite';
     const rewrite = await associatedThread(
       await postEdit(
@@ -550,7 +567,7 @@ test('Bot inbox, live role routing, and verified scoped edits use the normal cha
       ),
     );
     assert.equal(rewrite?.status, 'failed');
-    assert.match(rewrite.summary, /Verification changed the candidate/);
+    assert.match(rewrite.lastSummary, /Verification changed the candidate/);
 
     editCase = 'failed-replay';
     const older = await associatedThread(
@@ -659,7 +676,7 @@ test('Bot inbox, live role routing, and verified scoped edits use the normal cha
       await postEdit(prefix + '保留原提案再验证'),
     );
     assert.ok(keepReplay);
-    assert.match(keepReplay.summary, /^Verification failed/);
+    assert.match(keepReplay.lastSummary, /^Verification failed/);
     assert.deepEqual(
       runtime.store.v4.getScopedEditReceipt(keepReplay.threadId)?.edits,
       saved.edits,
@@ -669,7 +686,7 @@ test('Bot inbox, live role routing, and verified scoped edits use the normal cha
       await postEdit(prefix + '恢复一个文件的原文'),
     );
     assert.ok(restoreOriginal);
-    assert.match(restoreOriginal.summary, /^Verification failed/);
+    assert.match(restoreOriginal.lastSummary, /^Verification failed/);
     assert.deepEqual(
       runtime.store.v4
         .getScopedEditReceipt(restoreOriginal.threadId)
@@ -683,7 +700,7 @@ test('Bot inbox, live role routing, and verified scoped edits use the normal cha
       ),
     );
     assert.ok(resumed);
-    assert.equal(resumed.status, 'done', resumed.summary);
+    assert.equal(resumed.status, 'done', resumed.lastSummary);
     assert.equal(
       runtime.store.v4.getScopedEditReceipt(resumed.threadId)?.previousThreadId,
       older.threadId,
@@ -693,13 +710,15 @@ test('Bot inbox, live role routing, and verified scoped edits use the normal cha
       saved,
     );
     assert.equal(
-      (await request<SwarmSnapshot>(`${route}/swarm`)).threads.find(
-        item => item.threadId === older.threadId,
-      )?.status,
+      (
+        await request<UnifiedThreadListing>(
+          `/api/v4/threads?sessionId=${encodeURIComponent(project.session.id)}`,
+        )
+      ).threads.find(item => item.threadId === older.threadId)?.status,
       'failed',
     );
     const resumedCommit = /Verified commit ([0-9a-f]{40,64})/.exec(
-      resumed.summary,
+      resumed.lastSummary,
     )?.[1];
     assert.ok(resumedCommit);
     assert.equal(
@@ -746,7 +765,7 @@ test('Bot inbox, live role routing, and verified scoped edits use the normal cha
       await postEdit(prefix + 'Attempt after changing verification'),
     );
     assert.equal(differentVerifier?.status, 'failed');
-    assert.match(differentVerifier.summary, /verification command/);
+    assert.match(differentVerifier.lastSummary, /verification command/);
     assert.equal(gateway.mock.calls.length, attempts);
     updateVerifier.run(saved.verifyCommand, project.session.repoId);
 
@@ -765,7 +784,7 @@ test('Bot inbox, live role routing, and verified scoped edits use the normal cha
     );
     assert.equal(stale?.status, 'failed');
     assert.match(
-      stale.summary,
+      stale.lastSummary,
       /different repository, base commit, or verification command/,
     );
     assert.equal(gateway.mock.calls.length, callsBeforeOldBase);

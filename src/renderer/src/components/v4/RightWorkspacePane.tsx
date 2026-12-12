@@ -1,3 +1,4 @@
+import type {WorkspaceComment} from '../../../../shared/workspace-comments.ts';
 import {BOT_INBOX_SESSION_ID} from '../../../../shared/bot-chat.ts';
 import {WorkspaceFileBrowser} from './WorkspaceFileBrowser.tsx';
 import {WorkspaceBrowserPane} from './WorkspaceBrowserPane.tsx';
@@ -78,6 +79,7 @@ const BotGroupRoomView = lazyWithRetry(
   {reloadKey: 'BotGroupRoomView'},
 );
 export interface RightWorkspacePaneProps {
+  readonly onCommentReference?: (comment: WorkspaceComment) => void;
   readonly chatDrafts: ChatDrafts;
   readonly fileSessionId?: string;
   readonly fileThreadId?: string;
@@ -147,8 +149,8 @@ export interface RightWorkspacePaneProps {
     readonly anchorJson: string;
     readonly specNodeId?: string;
     readonly promptText: string;
-  }) => Promise<void>;
-  readonly onMergeDelivery: () => Promise<void>;
+  }) => Promise<boolean>;
+  readonly onMergeDelivery: (changeId: string | null) => Promise<void>;
   readonly twinGraph?: TwinWorkflowGraph | null;
   readonly sessionPlan?:
     import('../../../../shared/session-plan-types.ts').SessionPlanView | null;
@@ -164,6 +166,7 @@ export interface RightWorkspacePaneProps {
 }
 
 export function RightWorkspacePane({
+  onCommentReference,
   fileSessionId,
   fileThreadId,
   fileRequest,
@@ -536,7 +539,16 @@ export function RightWorkspacePane({
               />
             )}
             {activeTab === 'browser' && (
-              <WorkspaceBrowserPane language={language} />
+              <WorkspaceBrowserPane
+                language={language}
+                projectKey={
+                  detail?.session.repoId ||
+                  detail?.session.workspacePath ||
+                  detail?.session.id ||
+                  fileSessionId ||
+                  'home'
+                }
+              />
             )}
             {activeTab === 'bot_group' && rightBotGroupId && (
               <BotGroupRoomView
@@ -559,6 +571,7 @@ export function RightWorkspacePane({
             {activeTab === 'delivery' && <DeliveryHistoryPane theme={theme} />}
             {activeTab === 'doc' && (
               <WorkspaceFileBrowser
+                onCommentReference={onCommentReference}
                 key={
                   (fileSessionId ?? detail?.session.id ?? '') +
                   ':' +
@@ -642,25 +655,18 @@ export function RightWorkspacePane({
 
             {activeTab === 'code' ? (
               <CodeDiffTab
-                onOpenVerification={
-                  detail?.session.repoId
-                    ? () => onSelectTab('verify')
-                    : undefined
-                }
+                key={detail?.session.id}
                 onOpenFileAtLine={openWorkspaceFileAtLine}
                 sessionId={detail?.session.id ?? null}
                 diffs={detail?.diffs ?? []}
                 pins={detail?.pins ?? []}
                 language={language}
                 busy={busy}
-                onCreateCodePin={input =>
+                onCreateCodePin={({promptText, ...anchor}) =>
                   onCreatePin({
                     surfaceType: 'code_diff',
-                    anchorJson: JSON.stringify({
-                      filePath: input.filePath,
-                      line: input.line,
-                    }),
-                    promptText: input.promptText,
+                    anchorJson: JSON.stringify(anchor),
+                    promptText,
                   })
                 }
               />

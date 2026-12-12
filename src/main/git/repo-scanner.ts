@@ -200,23 +200,30 @@ export function parseGitLogWithFiles(
     files: string[];
   } | null = null;
 
-  for (const rawLine of stdout.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line) continue;
-    if (line.startsWith('COMMIT\x1f')) {
+  for (const record of stdout.split('\0')) {
+    if (!record) {
+      continue;
+    }
+    if (record.startsWith('COMMIT\x1f')) {
       if (current) {
         commits.push({repoId, ...current});
       }
-      const parts = line.split('\x1f');
-      current = {
-        sha: parts[1] ?? '',
-        subject: parts[2] ?? '',
-        author: parts[3] ?? '',
-        committedAt: parts[4] ?? '',
-        files: [],
-      };
+      const [, sha, subject, author, committedAt] = record.split('\x1f');
+      current =
+        sha && committedAt
+          ? {
+              sha,
+              subject: subject ?? '',
+              author: author ?? '',
+              committedAt,
+              files: [],
+            }
+          : null;
     } else if (current) {
-      current.files.push(line.replace(/\\/g, '/'));
+      const path = current.files.length ? record : record.replace(/^\r?\n/, '');
+      if (path) {
+        current.files.push(path);
+      }
     }
   }
   if (current) {
@@ -235,42 +242,32 @@ export async function readRecentGitCommits(
   if (!existsSync(join(repoPath, '.git'))) {
     return [];
   }
-  const rangeArgs =
-    sinceSha && /^[0-9a-f]{7,40}$/i.test(sinceSha)
-      ? [`${sinceSha}..HEAD`, '-n', String(limit)]
-      : ['-n', String(limit)];
-  try {
-    const res = await runner.run({
+  const readLog = (range: string[]) =>
+    runner.run({
       executable: 'git',
       args: [
         'log',
-        ...rangeArgs,
-        '--pretty=format:COMMIT%x1f%H%x1f%s%x1f%an%x1f%aI',
+        ...range,
+        '-n',
+        String(limit),
+        '--pretty=format:COMMIT%x1f%H%x1f%s%x1f%an%x1f%cI%x00',
         '--name-only',
+        '-z',
       ],
       cwd: repoPath,
       extraEnv: {LC_ALL: 'C'},
       timeoutMs: 4000,
     });
-    if (res.exitCode !== 0 && sinceSha) {
-      const fallback = await runner.run({
-        executable: 'git',
-        args: [
-          'log',
-          '-n',
-          String(limit),
-          '--pretty=format:COMMIT%x1f%H%x1f%s%x1f%an%x1f%aI',
-          '--name-only',
-        ],
-        cwd: repoPath,
-        extraEnv: {LC_ALL: 'C'},
-        timeoutMs: 4000,
-      });
-      return fallback.exitCode === 0
-        ? parseGitLogWithFiles(repoId, fallback.stdout)
-        : [];
+  const range =
+    sinceSha && /^[0-9a-f]{7,40}$/i.test(sinceSha) ? [sinceSha + '..HEAD'] : [];
+  try {
+    let result = await readLog(range);
+    if (result.exitCode !== 0 && range.length) {
+      result = await readLog([]);
     }
-    return res.exitCode === 0 ? parseGitLogWithFiles(repoId, res.stdout) : [];
+    return result.exitCode === 0
+      ? parseGitLogWithFiles(repoId, result.stdout)
+      : [];
   } catch {
     return [];
   }

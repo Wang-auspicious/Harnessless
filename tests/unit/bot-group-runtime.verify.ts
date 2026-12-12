@@ -315,7 +315,24 @@ test('BotGroup enforces MAX_GROUP_HANDOFF_DEPTH fuse, human Stop fence, and star
       text: '@PM 需求 Bot run slow check',
     });
     await turnStarted;
+    const waiting = stopRuntime.waitForMessageTurns(sent.message.id);
+    const defer = () =>
+      stopRuntime.waitForMessageTurns(sent.message.id, 5, () => ({
+        handle: 'bot:chief-supervisor',
+      }));
+    const guard = setTimeout(() => {}, 2000);
+    try {
+      assert.deepEqual(await defer(), []);
+      await assert.rejects(defer(), /Timed out/);
+    } finally {
+      clearTimeout(guard);
+    }
     const stopped = await stopRuntime.stopGroup(stopGroup.id);
+    assert.equal((await waiting)[0]?.status, 'stopped');
+    assert.equal(
+      (await stopRuntime.waitForMessageTurns(sent.message.id))[0]?.status,
+      'stopped',
+    );
     assert.equal(stopped.stoppedOperationIds.length, 1);
     await stopRuntime.waitForIdle();
     assert.equal(abortedSeen, true);
@@ -353,7 +370,15 @@ test('BotGroup enforces MAX_GROUP_HANDOFF_DEPTH fuse, human Stop fence, and star
       pendingContexts: new Map([[crashOpId, 'ctx']]),
     });
     stopRuntime.store.markOperationRunning(crashOpId);
+    const waitingForCrash = stopRuntime.waitForMessageTurns(
+      crashMsg.message.id,
+    );
     const recovered = stopRuntime.recoverOnStartup();
+    assert.equal((await waitingForCrash)[0]?.status, 'interrupted');
+    assert.equal(
+      (await stopRuntime.waitForMessageTurns(crashMsg.message.id))[0]?.status,
+      'interrupted',
+    );
     assert.equal(recovered.interruptedCount, 1);
     const afterCrash = stopRuntime.store.getMessage(crashMsg.message.id);
     assert.equal(afterCrash?.turns[0]?.status, 'interrupted');
@@ -691,6 +716,36 @@ test('BotGroup caps multi-bot exponential handoff fan-out at MAX_GROUP_HANDOFFS_
       1,
       'Must emit at most one deduplicated cap notice per root request',
     );
+    const rootMessage = msgs[0]!;
+    const source = rootMessage.turns[0]!;
+    runtime.store.transaction(() => {
+      for (let index = 0; index < 205; index++) {
+        runtime.store.appendMessageWithPending({
+          groupId: group.id,
+          author: {kind: 'owner', name: 'You'},
+          text: 'unrelated',
+          turns: [],
+          pendingContexts: new Map(),
+        });
+      }
+    });
+    const delayed = runtime.store.appendMessageWithPending({
+      groupId: group.id,
+      rootRequestId: rootMessage.id,
+      rootSequence: rootMessage.sequence,
+      author: {kind: 'owner', name: 'You'},
+      text: 'late reply',
+      turns: [{...source, operationId: 'late-operation', handedOff: undefined}],
+      pendingContexts: new Map(),
+    });
+    const targets = await runtime.handOffMentions(
+      group.id,
+      delayed.message.id,
+      'late-operation',
+      '@independent-critic review',
+    );
+    await runtime.waitForIdle();
+    assert.deepEqual(targets, []);
     assert.ok(
       maxObservedConcurrency <= MAX_GROUP_CONCURRENT_TURNS,
       `Concurrency ${maxObservedConcurrency} exceeded cap ${MAX_GROUP_CONCURRENT_TURNS}`,
@@ -866,6 +921,79 @@ test('BotGroup forks each member from its project-home native Pi session without
       observedSysPrompts['architect-lead'] ?? '',
       /<prior_project_home_context>[\s\S]*Analyze schema keys/,
     );
+  } finally {
+    db.close();
+    rmSync(root, {recursive: true, force: true});
+  }
+});
+
+test('a manual retry preserves its original input and stop fence while superseding partial output', async () => {
+  const {root, db, botWorkspaces} = makeEnv('bot-retry-');
+  try {
+    const prompts: string[] = [];
+    const runtime = new BotGroupRuntime({
+      db,
+      botWorkspaces,
+      gateway: {
+        invokeAgentModel: async () => {
+          throw Error('unexpected gateway');
+        },
+      },
+      invokeMember: async input => {
+        prompts.push(input.userPrompt);
+        return {
+          text: 'partial @architect-lead',
+          error: 'interrupted',
+          modelLabel: 'fixture',
+          durationMs: 123,
+          toolTraces: [{toolName: 'read', ok: true, summary: 'file'}],
+        };
+      },
+    });
+    const group = runtime.createGroup({
+      name: 'Review',
+      memberBotIds: ['pm-analyst', 'architect-lead'],
+    });
+    const input = {
+      groupId: group.id,
+      text: '@pm-analyst review',
+      clientMessageId: 'review-1',
+      protocolPrompt: 'Review this snapshot',
+      composerRun: {cliId: 'pi' as const, model: 'fixture'},
+    };
+    const first = await runtime.sendMessage(input);
+    await runtime.waitForIdle();
+    await assert.rejects(
+      runtime.sendMessage({...input, threadId: 'other'}),
+      /different message/,
+    );
+    assert.equal(prompts.length, 1);
+    const saved = runtime.store.getMessage(first.message.id)!.turns[0]!;
+    assert.equal(saved.status, 'failed');
+    assert.equal(saved.reply, 'partial @architect-lead');
+    await runtime.sendMessage({groupId: group.id, text: 'unaddressed'});
+    const stopped = await runtime.stopGroup(group.id);
+    const queued = runtime.store.requeueOperationForRetry(
+      group.id,
+      saved.operationId,
+      {composerRun: {thinkingLevel: 'high'}},
+    )!;
+    const retried = queued.message.turns[0]!;
+    assert.deepEqual(retried.composerRun, {
+      cliId: 'pi',
+      model: 'fixture',
+      thinkingLevel: 'high',
+    });
+    assert.equal(retried.durationMs, undefined);
+    assert.equal(retried.toolTraces, undefined);
+    assert.equal(
+      runtime.getGroup(group.id).members[0]?.stoppedThroughSequence,
+      stopped.stoppedThroughSequence,
+    );
+    assert.equal(runtime.recoverOnStartup().resumedCount, 1);
+    await runtime.waitForIdle();
+    assert.equal(prompts.length, 2);
+    assert.equal(prompts[1], prompts[0]);
   } finally {
     db.close();
     rmSync(root, {recursive: true, force: true});

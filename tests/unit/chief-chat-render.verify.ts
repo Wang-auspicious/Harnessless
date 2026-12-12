@@ -21,6 +21,8 @@ test('SessionTimeline renders active turn footer, strict seq order, and excludes
         contents: `
         import {createElement} from 'react';
         import {renderToStaticMarkup} from 'react-dom/server';
+        import {ClaudeToolActivityStack} from './src/renderer/src/components/v4/ClaudeStreamCards.tsx';
+        export const renderTools = items=>renderToStaticMarkup(createElement(ClaudeToolActivityStack,{items,language:'en',defaultExpanded:true}));
         import {SessionTimeline} from './src/renderer/src/components/session/SessionTimeline.tsx';
         import {projectSessionTimeline} from './src/renderer/src/components/session/session-timeline-projection.ts';
         export const render = (entries, activeTurn, latestTurn, supersededPairs = []) => {
@@ -50,11 +52,17 @@ test('SessionTimeline renders active turn footer, strict seq order, and excludes
       format: 'cjs',
       bundle: true,
       jsx: 'automatic',
-      loader: {'.css': 'empty'},
+      loader: {'.css': 'empty', '.svg': 'dataurl'},
+      banner: {
+        js: 'const __viteGlob = () => ({}); if (typeof globalThis.sessionStorage === "undefined") { globalThis.sessionStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} }; }',
+      },
+      define: {'import.meta.glob': '__viteGlob'},
     });
     const {
       render,
+      renderTools,
     }: {
+      renderTools: (items: object[]) => string;
       render: (
         entries: readonly SessionJournalEntry[],
         activeTurn: SessionTurnSnapshot | null,
@@ -62,6 +70,22 @@ test('SessionTimeline renders active turn footer, strict seq order, and excludes
         supersededPairs?: readonly (readonly [string, number])[],
       ) => string;
     } = createRequire(import.meta.url)(outfile);
+
+    const legacy = {
+      id: 'internal',
+      name: 'protocol',
+      state: 'failed',
+      output: 'internal repair',
+    };
+    const task = {
+      id: 'task',
+      name: 'task_upsert',
+      state: 'done',
+      target: 'Release',
+    };
+    assert.equal(renderTools([legacy]), '');
+    assert.ok(renderTools([task]));
+    assert.equal(renderTools([legacy, task]), renderTools([task]));
 
     const makeEntry = (
       overrides: Partial<SessionJournalEntry> &

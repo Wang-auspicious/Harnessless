@@ -211,6 +211,12 @@ export class ForgeRuntime {
       .catch(() => undefined);
     this.master.collab.onChiefBatchReady = runId => this.wakeChief(runId);
     this.botMailboxWakeup.start();
+    this.store.db
+      .prepare(
+        `UPDATE chief_threads SET status='failed',error='Interrupted before a verified result was recorded',updated_at=?
+      WHERE mode='delegated' AND status='running'`,
+      )
+      .run(new Date().toISOString());
     this.store.suite.recoverInterruptedTaskDispatches();
     this.master.sessionRunner.turnMachine.reconcileInterruptedOnStartup(
       'Process restarted before turn completed',

@@ -530,6 +530,8 @@ test('harnessless CLI drives live HTTP runtime and serves version-matched skill 
       'create',
       '--objective',
       'CLI end-to-end orchestration',
+      '--handle',
+      'cli-test-coordinator',
       '--request-id',
       'req-idem-1',
       ...baseFlags,
@@ -542,6 +544,8 @@ test('harnessless CLI drives live HTTP runtime and serves version-matched skill 
       'create',
       '--objective',
       'CLI end-to-end orchestration',
+      '--handle',
+      'cli-test-coordinator',
       '--request-id',
       'req-idem-1',
       ...baseFlags,
@@ -648,6 +652,6 @@ test('harnessless CLI drives live HTTP runtime and serves version-matched skill 
     );
   } finally {
     await runtime.stop();
-    rmSync(dir, {recursive: true, force: true});
+    rmSync(dir, {recursive: true, force: true, maxRetries: 5, retryDelay: 100});
   }
 });

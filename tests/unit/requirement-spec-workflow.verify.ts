@@ -142,6 +142,7 @@ test('Requirement-to-Spec closed loop enforces BotGroup blocking review, freeze 
     );
     const specPath = join(targetWs, 'docs/changes/chg-scan-timeout/spec.md');
 
+    let changeDuringReview = false;
     let incomplete = true;
     const botGroups: BotGroupRuntime = new BotGroupRuntime({
       db,
@@ -156,6 +157,13 @@ test('Requirement-to-Spec closed loop enforces BotGroup blocking review, freeze 
               modelLabel: 'codex · gpt-6.1-sol',
               text: reviewed.reviewRounds.at(-1)!.outcome,
             };
+          }
+          if (changeDuringReview) {
+            changeDuringReview = false;
+            writeFileSync(
+              specPath,
+              readFileSync(specPath, 'utf8') + '\nChanged during review\n',
+            );
           }
           assert.equal(input.cwd, targetWs);
           assert.equal(input.readOnly, true);
@@ -279,6 +287,15 @@ test('Requirement-to-Spec closed loop enforces BotGroup blocking review, freeze 
 
     // Cannot freeze before human decision & BotGroup review
     assert.throws(() => service.freezeWorkflow(started.id), /unresolved human/);
+
+    const originalDraft = readFileSync(specPath, 'utf8');
+    changeDuringReview = true;
+    await assert.rejects(
+      service.runBotGroupReview(started.id),
+      /updated during review/,
+    );
+    assert.equal(service.getWorkflow(started.id).status, 'awaiting_human');
+    writeFileSync(specPath, originalDraft);
 
     // 2. Round 1 zero-history BotGroup review raises a blocking finding
     writeFileSync(
@@ -438,21 +455,28 @@ test('Requirement-to-Spec closed loop enforces BotGroup blocking review, freeze 
     assert.throws(() => service.freezeWorkflow(started.id), /human sign-off/);
     service.submitDecision(started.id, {confirmSpec: true});
     service.freezeWorkflow(started.id);
+    taskAdapter.createTask({
+      title: '[T1] Other project',
+      workspacePath: scratch,
+      proposedPaths: [],
+      linkedEntityType: 'change_spec',
+      linkedEntityId: 'chg-scan-timeout',
+    });
     const firstHandoff = service.handoffToTasks(started.id, taskAdapter);
     assert.equal(firstHandoff.createdCount, 2);
     assert.equal(firstHandoff.reusedCount, 0);
     assert.equal(firstHandoff.workflow.status, 'handed_off');
-    assert.equal(taskAdapter.listTasks().length, 2);
-    assert.equal(taskAdapter.listTasks()[0]!.linkedEntityType, 'change_spec');
-    assert.equal(
-      taskAdapter.listTasks()[0]!.linkedEntityId,
-      'chg-scan-timeout',
-    );
+    assert.equal(taskAdapter.listTasks().length, 3);
+    assert.equal(firstHandoff.tasks[0]!.linkedEntityType, 'change_spec');
+    assert.equal(firstHandoff.tasks[0]!.linkedEntityId, 'chg-scan-timeout');
 
+    Object.assign(firstHandoff.tasks[0]!, {
+      title: 'Renamed without a task prefix',
+    });
     const secondHandoff = service.handoffToTasks(started.id, taskAdapter);
     assert.equal(secondHandoff.createdCount, 0);
     assert.equal(secondHandoff.reusedCount, 2);
-    assert.equal(taskAdapter.listTasks().length, 2);
+    assert.equal(taskAdapter.listTasks().length, 3);
   } finally {
     db.close();
     await rm(scratch, {recursive: true, force: true});
@@ -689,14 +713,25 @@ test('Task dispatch enforces spec freeze drift gate, preserves real errors, and 
 
     // 3. Successful dispatch -> writes receipt into evidence.md, checks T1 in tasks.md, keeps freeze intact!
     shouldThrow = false;
-    const verifiedTask = await suiteEngine.dispatchTask(task.id, {
-      expectedRunId: failedTask.dispatchRun?.id ?? null,
-      sessionId: session.id,
-      repoId: repo.id,
-      fileScope: ['src/index.ts'],
-      language: 'en',
-    });
+    store.suite.updateTask(task.id, {title: 'Renamed without a task prefix'});
+    store.db
+      .exec(`CREATE TEMP TRIGGER fail_receipt_commit BEFORE UPDATE ON req_spec_workflows
+    WHEN json_extract(old.record_json,'$.pendingReceipt') IS NOT NULL AND json_extract(new.record_json,'$.pendingReceipt') IS NULL
+    BEGIN SELECT RAISE(ABORT, 'interrupted receipt'); END`);
+    await assert.rejects(
+      suiteEngine.dispatchTask(task.id, {
+        expectedRunId: failedTask.dispatchRun?.id ?? null,
+        sessionId: session.id,
+        repoId: repo.id,
+        fileScope: ['src/index.ts'],
+        language: 'en',
+      }),
+      /interrupted receipt/,
+    );
+    store.db.exec('DROP TRIGGER fail_receipt_commit');
+    const verifiedTask = store.suite.getTask(task.id)!;
     assert.equal(verifiedTask.dispatchStatus, 'verified');
+    assert.equal(specService.getWorkflow(wf.id).integrity?.ok, true);
 
     const evidenceText = readFileSync(
       join(targetWs, 'docs/changes/chg-receipt-loop/evidence.md'),
@@ -738,6 +773,32 @@ test('Task dispatch enforces spec freeze drift gate, preserves real errors, and 
     });
     assert.equal(dup.deduplicated, true);
     assert.equal(dup.recorded, false);
+    const tasksPath = join(targetWs, 'docs/changes/chg-receipt-loop/tasks.md');
+    writeFileSync(tasksPath, tasksText + '\nUnreviewed change\n');
+    assert.throws(
+      () =>
+        specService.recordExecutionReceipt({
+          workspacePath: targetWs,
+          changeId: 'chg-receipt-loop',
+          taskTitle: task.title,
+          runId: 'next-run',
+          status: 'verified',
+          modelLabel: 'local',
+          verifyCommand: null,
+          fileScope: [],
+          outputExcerpt: '',
+          completedAt: new Date().toISOString(),
+        }),
+      /drifted/,
+    );
+    assert.equal(
+      readFileSync(
+        join(targetWs, 'docs/changes/chg-receipt-loop/evidence.md'),
+        'utf8',
+      ),
+      evidenceText,
+    );
+    assert.equal(specService.getWorkflow(wf.id).integrity?.ok, false);
   } finally {
     store.close();
     await rm(scratch, {recursive: true, force: true});
@@ -932,13 +993,22 @@ test('staged workflow skips stub dump, preserves specialist modular specs/tasks 
       model: 'opencode-go/glm-5.3-flash',
       status: 'enabled',
     });
+    botWorkspaces.update('pm-analyst', {model: 'opencode-go/glm-5.3-flash'});
+    let recheck = false;
     const botGroups = new BotGroupRuntime({
       db,
       dataDir,
       botWorkspaces,
       gateway: {} as never,
       invokeMember: async input => ({
-        text: 'APPROVE',
+        text: recheck
+          ? input.userPrompt.includes('Prior findings') &&
+            input.userPrompt.includes('CRIT-R1-1 (prd.md#L12, open)')
+            ? 'APPROVE CRIT-R1-1'
+            : 'APPROVE'
+          : input.bot.id === 'independent-critic'
+            ? '[BLOCKING] [prd.md#L12] Missing zero case.'
+            : 'APPROVE',
         modelLabel: `pi · ${input.bot.model}`,
       }),
     });
@@ -997,6 +1067,29 @@ test('staged workflow skips stub dump, preserves specialist modular specs/tasks 
       botIds: ['independent-critic', 'architect-lead'],
       reviewStage: 'spec',
     });
+    const prd = join(changeDir, 'prd.md');
+    writeFileSync(
+      prd,
+      readFileSync(prd, 'utf8') + '\nZero plus zero SHALL return zero.\n',
+    );
+    const registered = service.reviseWorkflow(wf.id, {
+      resolveFindings: {'CRIT-R1-1': 'Covered zero.'},
+    });
+    assert.equal(registered.critiqueFindings[0]?.status, 'open');
+    assert.match(registered.revisionDigest!, /^[a-f0-9]{64}$/);
+    writeFileSync(prd, readFileSync(prd, 'utf8') + '\n');
+    await assert.rejects(
+      service.runBotGroupReview(wf.id, {reviewStage: 'spec'}),
+      /changed since revision/,
+    );
+    service.reviseWorkflow(wf.id);
+    recheck = true;
+    const reviewed = await service.runBotGroupReview(wf.id, {
+      botIds: ['pm-analyst', 'independent-critic', 'architect-lead'],
+      reviewStage: 'spec',
+    });
+    assert.equal(reviewed.critiqueFindings[0]?.status, 'resolved');
+    assert.equal(listDocAnnotations(targetWs).gate.ok, true);
     // Review must NEVER clobber specialist-authored proposal.md / prd.md!
     assert.ok(
       readFileSync(join(changeDir, 'proposal.md'), 'utf8').includes(

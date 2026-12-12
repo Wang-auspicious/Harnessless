@@ -1,3 +1,4 @@
+import './workspace-line-comments.css';
 import {inferCliHistoryCapabilitiesFromLabel} from '../../../../shared/cli-history-capabilities.ts';
 import {ProjectPermissionMenu} from './approval/ProjectPermissionMenu.tsx';
 import {sessionStore} from '../../store/session-store.ts';
@@ -1969,6 +1970,41 @@ function MasterChatContent({
                 aria-label="Attachments"
               >
                 {pendingAttachments.map(att => {
+                  if (att.kind === 'workspace_comment') {
+                    return (
+                      <div
+                        className="workspace-comment-reference"
+                        data-testid="composer-workspace-comment"
+                        key={att.id}
+                      >
+                        <CdsIcon name="File" size="xs" />
+                        <span className="workspace-comment-reference-text">
+                          <strong title={att.fileName}>
+                            {att.title} · {att.subtitle}
+                          </strong>
+                          <span title={att.markdownContent}>
+                            {att.markdownContent}
+                          </span>
+                        </span>
+                        <button
+                          type="button"
+                          className="workspace-comment-remove"
+                          aria-label={t(
+                            language,
+                            '移除评论引用',
+                            'Remove comment reference',
+                          )}
+                          onClick={() =>
+                            setPendingAttachments(previous =>
+                              previous.filter(item => item.id !== att.id),
+                            )
+                          }
+                        >
+                          <CdsIcon name="X" size="xs" />
+                        </button>
+                      </div>
+                    );
+                  }
                   const isImage = att.kind === 'image' && Boolean(att.url);
                   const fileName = att.fileName ?? att.title;
                   const extMatch = fileName.match(/\.([a-z0-9]{1,8})$/i);
@@ -2980,7 +3016,8 @@ function MasterChatContent({
                     att => att.kind === 'image' && Boolean(att.url),
                   );
                   const humanFiles = post.attachments.filter(
-                    att => att.kind === 'file',
+                    att =>
+                      att.kind === 'file' || att.kind === 'workspace_comment',
                   );
                   const gallery: LightboxImageItem[] = humanImages.map(att => ({
                     src: att.url!,

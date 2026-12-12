@@ -362,7 +362,8 @@ export default function registerHarnesslessHostBridge(pi) {
 `;
 }
 
-const MCP_STDIO_BRIDGE_SOURCE = `const argv = process.argv.slice(2);
+const MCP_STDIO_BRIDGE_SOURCE = `import {randomUUID} from 'node:crypto';
+const argv = process.argv.slice(2);
 function flag(name) {
   const idx = argv.indexOf(name);
   return idx >= 0 && idx + 1 < argv.length ? argv[idx + 1] : '';
@@ -396,15 +397,25 @@ async function dispatchRpc(body) {
     return;
   }
   try {
-    const response = await fetch(baseUrl + '/mcp', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token ? {'X-Harnessless-Bridge-Token': token} : {}),
-      },
-      body: JSON.stringify(body),
+    const requestId = randomUUID();
+    const send = async path => {
+      const response = await fetch(baseUrl + path, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Harnessless-Request': requestId,
+          ...(token ? {'X-Harnessless-Bridge-Token': token} : {}),
+        },
+        body: JSON.stringify(body),
+      });
+      return await response.json();
+    };
+    const result = await send('/mcp').catch(async error => {
+      if (body.method !== 'tools/call') throw error;
+      return send('/mcp-receipt').catch(() => {
+        throw new Error('MCP transport lost for ' + requestId + '. Receipt lookup failed. Check workflow or thread status before retrying.');
+      });
     });
-    const result = await response.json();
     if (body && body.id !== undefined) {
       writeMessage(result);
     }
@@ -667,6 +678,10 @@ export async function startHostToolBridgeServer(
     mode: 0o600,
   });
 
+  const receipts = new Map<
+    string,
+    {hash: string; rpc: Promise<Record<string, unknown>>}
+  >();
   let activeOnToolCall = options.onToolCall;
   const names = new Set(options.tools.map(tool => tool.name));
   const dispatch = (
@@ -726,12 +741,56 @@ export async function startHostToolBridgeServer(
         return;
       }
 
-      if (urlPath === '/mcp') {
-        const rpc = await handleHostControlRpc(body, {
+      if (urlPath === '/mcp' || urlPath === '/mcp-receipt') {
+        const header = req.headers['x-harnessless-request'];
+        const id =
+          typeof header === 'string' && /^[a-f0-9-]{36}$/.test(header)
+            ? header
+            : undefined;
+        const original = id && receipts.get(id);
+        const hash = createHash('sha256')
+          .update(JSON.stringify(body))
+          .digest('hex');
+        if (urlPath === '/mcp-receipt' || original) {
+          writeJsonResponse(
+            res,
+            200,
+            original && original.hash === hash
+              ? await original.rpc
+              : {
+                  jsonrpc: '2.0',
+                  id: body.id,
+                  error: {
+                    code: -32001,
+                    message:
+                      'MCP receipt unknown. Check workflow or thread status before retrying.',
+                  },
+                },
+          );
+          return;
+        }
+        const rpc = handleHostControlRpc(body, {
           tools: options.tools,
-          onToolCall: dispatch,
+          onToolCall: (name, args) => dispatch(name, args, id),
         });
-        writeJsonResponse(res, 200, rpc);
+        if (id && body.method === 'tools/call') {
+          receipts.set(id, {hash, rpc});
+          if (receipts.size > 64)
+            receipts.delete(receipts.keys().next().value!);
+          res.once('close', () => {
+            if (!res.writableFinished)
+              console.warn(
+                JSON.stringify({
+                  event: 'host_tool',
+                  stage: 'transport',
+                  status: 'disconnected',
+                  requestId: id,
+                  sessionId: options.sessionId,
+                }),
+              );
+          });
+        }
+        writeJsonResponse(res, 200, await rpc);
         return;
       }
 
@@ -795,6 +854,7 @@ export async function startHostToolBridgeServer(
     config,
     env,
     setToolCallHandler(handler) {
+      receipts.clear();
       activeOnToolCall = handler;
     },
     async close() {

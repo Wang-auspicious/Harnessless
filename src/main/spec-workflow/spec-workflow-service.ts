@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import {join, relative, resolve} from 'node:path';
 import type {DatabaseSync} from 'node:sqlite';
+import {atomicWriteFileSync} from '../persistence/atomic-file-write.ts';
 import {ForgeError} from '../../shared/errors.ts';
 import {
   detectCrossVendorCoverage,
@@ -96,6 +97,7 @@ export interface StartSpecWorkflowInput {
   readonly workspacePath: string;
   readonly changeId?: string;
   readonly rawRequest: string;
+  readonly sourceInstruction?: string;
   readonly modules?: readonly string[];
   readonly requirements?: readonly ReqRequirementSpec[];
   readonly acceptancePlan?: unknown;
@@ -140,9 +142,15 @@ export interface SubmitWorkflowDecisionInput {
 
 export interface TaskProjectionAdapter {
   listTasks(): readonly EngineeringTaskRecord[];
+  refreshTask?(
+    id: string,
+    input: Parameters<TaskProjectionAdapter['createTask']>[0],
+  ): EngineeringTaskRecord;
   createTask(input: {
     readonly sessionId?: string | null;
     readonly title: string;
+    readonly workspacePath: string;
+    readonly proposedPaths: readonly string[];
     readonly description?: string;
     readonly status?: EngineeringTaskStatus;
     readonly priority?: 'urgent' | 'high' | 'medium' | 'low';
@@ -175,6 +183,7 @@ export interface SpecExecutionReceiptInput {
   readonly workspacePath: string;
   readonly changeId: string;
   readonly taskTitle: string;
+  readonly taskId?: string;
   readonly runId: string;
   readonly status: 'verified' | 'failed';
   readonly modelLabel: string;
@@ -338,7 +347,9 @@ function reconcileFindings(
       ? {
           ...f,
           status: 'resolved' as const,
-          resolution: item.id + ' · ' + item.resolutionNote,
+          resolution: [f.resolution, item.id + ' · ' + item.resolutionNote]
+            .filter(Boolean)
+            .join(' '),
         }
       : f;
   });
@@ -418,6 +429,28 @@ export class SpecWorkflowService {
       : validateChangeId(slugifyWorkflowChangeId(rawRequest));
 
     const grounding = await runParallelCodebaseGrounding(root);
+    const prior = this.store.findByChangeId(root, changeId);
+    if (prior && input.staged) return prior;
+    const docs = join(root, 'docs');
+    const changes = join(docs, 'changes');
+    const dir = join(changes, changeId);
+    for (const path of [
+      docs,
+      changes,
+      dir,
+      join(dir, 'tasks'),
+      join(dir, 'specs'),
+      ...['CONTEXT', 'CONSTRAINTS', 'DECISIONS', 'HANDOFF'].map(name =>
+        join(docs, name + '.md'),
+      ),
+    ]) {
+      if (lstatSync(path, {throwIfNoEntry: false})?.isSymbolicLink())
+        throw new ForgeError(
+          'POLICY_DENIED',
+          'Ground cannot follow linked project documents.',
+          403,
+        );
+    }
     // Brownfield first-contact onboarding: initialize missing baseline docs without overwriting user files.
     initProjectBaselineDocs(root);
 
@@ -491,11 +524,14 @@ export class SpecWorkflowService {
 
     const structure = grounding.probes.structure;
     const triage = classifyBlastRadius({
-      requestText: rawRequest,
+      requestText: [input.sourceInstruction, rawRequest]
+        .filter(Boolean)
+        .join('\n'),
       isGreenfield:
         !structure.sourceRoots.length &&
         !structure.configFiles.length &&
-        isNewRequirementOrGreenfieldRequest(rawRequest),
+        (isNewRequirementOrGreenfieldRequest(rawRequest) ||
+          isNewRequirementOrGreenfieldRequest(input.sourceInstruction ?? '')),
     });
     let workflow: RequirementSpecWorkflow = {
       triage,
@@ -565,36 +601,25 @@ export class SpecWorkflowService {
     workflowId: string,
     options: RunBotGroupReviewOptions = {},
   ): Promise<RequirementSpecWorkflow> {
-    if (this.activeReviews.has(workflowId))
-      throw new ForgeError('CONFLICT', '本轮复审正在进行中。', 409);
-    this.activeReviews.add(workflowId);
-    try {
-      return await this.reviewChange(workflowId, options);
-    } finally {
-      this.activeReviews.delete(workflowId);
-      const wf = this.store.get(workflowId);
-      if (wf?.status === 'reviewing') {
-        const restored = this.store.save({
-          ...wf,
-          status: 'drafting',
-          updatedAt: new Date().toISOString(),
-        });
-        this.emit('v4.spec_workflow.updated', {workflow: restored});
-      }
-    }
-  }
-
-  private async reviewChange(
-    workflowId: string,
-    options: RunBotGroupReviewOptions,
-  ) {
     const existing = this.getWorkflow(workflowId);
+    if (this.activeReviews.has(workflowId) || existing.freezeManifest)
+      throw new ForgeError(
+        'CONFLICT',
+        'Review already running or package frozen. Check workflow status.',
+        409,
+      );
     const pending = pendingAnnotations(
       existing.workspacePath,
       existing.changeId,
     );
     const documents = this.reviewDocuments(existing);
     const documentDigest = sha256Canonical(documents);
+    if (existing.revisionDigest && existing.revisionDigest !== documentDigest)
+      throw new ForgeError(
+        'CONFLICT',
+        'Documents changed since revision. Register the current revision before review.',
+        409,
+      );
     const specDigest = sha256Canonical(
       documents.filter(doc => {
         const rel = doc.file.slice(
@@ -620,7 +645,7 @@ export class SpecWorkflowService {
         );
     }
     const compactReviewers =
-      existing.triage?.tier === 'T1'
+      existing.triage?.tier === 'T1' && !existing.revisionDigest
         ? [
             'pm-analyst',
             'independent-critic',
@@ -704,11 +729,14 @@ export class SpecWorkflowService {
     // Post review rounds into the project review council's primary room timeline so
     // clicking "需求评审组 · <project>" in the sidebar immediately shows live reviews.
     const reviewThreadId = '';
-    const startedAt = new Date().toISOString();
+    const startedAt = new Date(
+      Math.max(Date.now(), Date.parse(existing.updatedAt) + 1),
+    ).toISOString();
 
     const reviewingWf: RequirementSpecWorkflow = {
       ...existing,
       status: 'reviewing',
+      lastReviewError: undefined,
       humanConfirmed:
         existing.triage?.requiresHumanSignOff &&
         existing.reviewRounds.at(-1)?.outcome === 'approved' &&
@@ -719,280 +747,392 @@ export class SpecWorkflowService {
       updatedAt: startedAt,
     };
     this.store.save(reviewingWf);
-    this.emit('v4.spec_workflow.updated', {workflow: reviewingWf});
+    this.activeReviews.add(workflowId);
+    try {
+      this.emit('v4.spec_workflow.updated', {workflow: reviewingWf});
 
-    const {visibleText, protocolPrompt} = this.buildReviewPrompt(
-      reviewingWf,
-      participants,
-      nextRound,
-      documents,
-      pending,
-      options.extraGuidance,
-      options.reviewStage ?? 'full',
-    );
-
-    const sent = await this.botGroups.sendMessage({
-      review: {workspacePath: existing.workspacePath, reviewerIds: memberIds},
-      groupId,
-      threadId: reviewThreadId,
-      text: visibleText,
-      protocolPrompt,
-      authorName: 'Spec Workflow Gate',
-      clientMessageId: `spec-review-${existing.id}-r${nextRound}-${Date.now()}`,
-    });
-
-    await this.botGroups.waitForIdle(sent.message.id);
-
-    const reviewMsg = this.botGroups.store.getMessage(sent.message.id);
-    const current = this.store.get(workflowId);
-    if (
-      current?.updatedAt !== startedAt ||
-      sha256Canonical(this.reviewDocuments(existing)) !== documentDigest
-    ) {
-      throw new ForgeError(
-        'CONFLICT',
-        'The change package was updated during review. Re-run review on the current documents.',
-        409,
-      );
-    }
-
-    if (
-      sha256Canonical(pending) !==
-      sha256Canonical(
-        pendingAnnotations(existing.workspacePath, existing.changeId),
-      )
-    )
-      throw new ForgeError('CONFLICT', '复审期间批注已变更，请重新复审。', 409);
-    const ballots = new Map<string, DocAnnotationVote[]>();
-    let seq = 1;
-    const nextIndex = () => seq++;
-    const completedAt = new Date().toISOString();
-    const roundFindings: SpecCritiqueFinding[] = [];
-    const replies: SpecReviewRound['replies'][number][] = [];
-
-    for (const participant of participants) {
-      const turn = reviewMsg?.turns.find(t => t.botId === participant.botId);
-      if (!turn) {
-        replies.push({
-          ...participant,
-          status: 'failed',
-          excerpt: '',
-          error: 'No reply from the selected reviewer',
-        });
-        continue;
-      }
-      const {votes, verdict: replyText} = parseAnnotationVotes(
-        (turn.reply ?? '').trim(),
-        pending,
+      const {visibleText, protocolPrompt} = this.buildReviewPrompt(
+        reviewingWf,
+        participants,
+        nextRound,
         documents,
+        pending,
+        options.extraGuidance,
+        options.reviewStage ?? 'full',
       );
-      const unavailable = /^REVIEW_UNAVAILABLE\b[^\n]*/im.exec(replyText)?.[0];
-      const findings = parseBotCritiqueReply({
-        round: nextRound,
-        authorBotId: turn.botId,
-        authorBotName: turn.botName,
-        modelLabel: turn.modelLabel,
-        replyText,
-        nextIndex,
-        timestamp: completedAt,
-      });
-      const validVerdict =
-        turn.quiet ||
-        /^(APPROVE|NO_REPLY)$/i.test(replyText) ||
-        findings.length > 0;
-      const replyStatus: 'completed' | 'failed' | 'quiet' =
-        turn.status !== 'completed' || unavailable || !validVerdict
-          ? 'failed'
-          : turn.quiet
-            ? 'quiet'
-            : 'completed';
-      const errorDetail =
-        replyStatus === 'failed'
-          ? turn.error?.trim() ||
-            unavailable ||
-            `Reviewer status: ${turn.status}; no valid review verdict`
-          : null;
-      replies.push({
-        botId: turn.botId,
-        botName: turn.botName,
-        modelLabel: turn.modelLabel,
-        status: replyStatus,
-        excerpt: (replyText || errorDetail || '').slice(0, 280),
-        ...(errorDetail ? {error: errorDetail} : {}),
+
+      const sent = await this.botGroups.sendMessage({
+        review: {workspacePath: existing.workspacePath, reviewerIds: memberIds},
+        groupId,
+        threadId: reviewThreadId,
+        text: visibleText,
+        protocolPrompt,
+        authorName: 'Spec Workflow Gate',
+        clientMessageId: `spec-review-${existing.id}-r${nextRound}-${Date.now()}`,
       });
 
-      const role = Object.entries(reviewBotByRole).find(
-        ([, id]) => id === turn.botId,
-      )?.[0] as DocAnnotationRole | undefined;
-      if (role && replyStatus === 'completed') {
-        const readRepository = turn.toolTraces?.some(
-          trace =>
-            trace.ok &&
-            (/^(?:review_read_file|read|read_file)$/i.test(trace.toolName) ||
-              (trace.exitCode === 0 &&
-                /\b(?:cat|Get-Content|rg|git show|head|tail)\b/i.test(
-                  trace.command ?? '',
-                ))),
+      await this.botGroups.waitForMessageTurns(sent.message.id);
+
+      const reviewMsg = this.botGroups.store.getMessage(sent.message.id);
+      const current = this.store.get(workflowId);
+      if (
+        current?.updatedAt !== startedAt ||
+        sha256Canonical(this.reviewDocuments(existing)) !== documentDigest
+      ) {
+        throw new ForgeError(
+          'CONFLICT',
+          'The change package was updated during review. Re-run review on the current documents.',
+          409,
         );
-        for (const [id, vote] of votes) {
-          if (
-            vote.stance === 'agree' &&
-            !readRepository &&
-            pending.some(item => item.id === id && requiresRepositoryRead(item))
-          )
-            continue;
-          const list = ballots.get(id) ?? [];
-          list.push({
-            ...vote,
-            role,
-            actorId: turn.botId,
-            actorName: turn.botName,
-            votedAt: completedAt,
-            reviewMessageId: sent.message.id,
-            documentDigest,
+      }
+
+      if (
+        sha256Canonical(pending) !==
+        sha256Canonical(
+          pendingAnnotations(existing.workspacePath, existing.changeId),
+        )
+      )
+        throw new ForgeError(
+          'CONFLICT',
+          '复审期间批注已变更，请重新复审。',
+          409,
+        );
+      const ballots = new Map<string, DocAnnotationVote[]>();
+      let seq = 1;
+      const nextIndex = () => seq++;
+      const completedAt = new Date().toISOString();
+      const roundFindings: SpecCritiqueFinding[] = [];
+      const replies: SpecReviewRound['replies'][number][] = [];
+
+      const approvals = new Map<string, Set<string>>();
+      for (const participant of participants) {
+        const turn = reviewMsg?.turns.find(t => t.botId === participant.botId);
+        if (!turn) {
+          replies.push({
+            ...participant,
+            status: 'failed',
+            excerpt: '',
+            error: 'No reply from the selected reviewer',
           });
-          ballots.set(id, list);
+          continue;
+        }
+        const {votes, verdict: replyText} = parseAnnotationVotes(
+          (turn.reply ?? '').trim(),
+          pending,
+          documents,
+        );
+        const unavailable = /^REVIEW_UNAVAILABLE\b[^\n]*/im.exec(
+          replyText,
+        )?.[0];
+        const findings = parseBotCritiqueReply({
+          round: nextRound,
+          authorBotId: turn.botId,
+          authorBotName: turn.botName,
+          modelLabel: turn.modelLabel,
+          replyText,
+          nextIndex,
+          timestamp: completedAt,
+        });
+        const ids = replyText.split(/\s+/);
+        const explicit =
+          ids.shift() === 'APPROVE' &&
+          ids.length > 0 &&
+          ids.every(id =>
+            existing.critiqueFindings.some(
+              f =>
+                f.id === id && f.status === 'open' && f.severity === 'blocking',
+            ),
+          );
+        if (
+          explicit &&
+          turn.status === 'completed' &&
+          !turn.quiet &&
+          !turn.reply?.includes('REVIEW_VOTE')
+        )
+          approvals.set(turn.botId, new Set(ids));
+        const validVerdict =
+          explicit ||
+          turn.quiet ||
+          /^(APPROVE|NO_REPLY)$/i.test(replyText) ||
+          findings.length > 0;
+        const replyStatus: 'completed' | 'failed' | 'quiet' =
+          turn.status !== 'completed' || unavailable || !validVerdict
+            ? 'failed'
+            : turn.quiet
+              ? 'quiet'
+              : 'completed';
+        const errorDetail =
+          replyStatus === 'failed'
+            ? turn.error?.trim() ||
+              unavailable ||
+              `Reviewer status: ${turn.status}; no valid review verdict`
+            : null;
+        replies.push({
+          botId: turn.botId,
+          botName: turn.botName,
+          modelLabel: turn.modelLabel,
+          status: replyStatus,
+          excerpt: (replyText || errorDetail || '').slice(0, 280),
+          ...(errorDetail ? {error: errorDetail} : {}),
+        });
+
+        const role = Object.entries(reviewBotByRole).find(
+          ([, id]) => id === turn.botId,
+        )?.[0] as DocAnnotationRole | undefined;
+        if (role && replyStatus === 'completed') {
+          const readRepository = turn.toolTraces?.some(
+            trace =>
+              trace.ok &&
+              (/^(?:review_read_file|read|read_file)$/i.test(trace.toolName) ||
+                (trace.exitCode === 0 &&
+                  /\b(?:cat|Get-Content|rg|git show|head|tail)\b/i.test(
+                    trace.command ?? '',
+                  ))),
+          );
+          for (const [id, vote] of votes) {
+            if (
+              vote.stance === 'agree' &&
+              !readRepository &&
+              pending.some(
+                item => item.id === id && requiresRepositoryRead(item),
+              )
+            )
+              continue;
+            const list = ballots.get(id) ?? [];
+            list.push({
+              ...vote,
+              role,
+              actorId: turn.botId,
+              actorName: turn.botName,
+              votedAt: completedAt,
+              reviewMessageId: sent.message.id,
+              documentDigest,
+            });
+            ballots.set(id, list);
+          }
+        }
+        if (turn.status === 'completed' && findings.length) {
+          roundFindings.push(...findings);
         }
       }
-      if (turn.status === 'completed' && findings.length) {
-        roundFindings.push(...findings);
-      }
-    }
 
-    const linkedFindings = roundFindings.map(finding => {
-      const rawTarget = (finding.targetDoc || 'prd.md').trim();
-      const relFile = findingFile(existing.changeId, finding);
-      const {lineStart, lineEnd} = extractLineRangeFromAnchor(
-        `${rawTarget} ${finding.citation ?? ''}`,
-      );
-      const severity =
-        finding.severity === 'blocking'
-          ? /\bVETO\b/i.test(finding.summary)
-            ? 'veto'
-            : 'blocking'
-          : 'advisory';
-      const annotation = createDocAnnotation(existing.workspacePath, {
-        filePath: relFile,
-        lineStart,
-        lineEnd,
-        severity,
-        raisedById: finding.authorBotId,
-        raisedByName: finding.authorBotName,
-        claim: finding.summary,
-        proposedFix: finding.resolution ?? '',
-        requiredRoles:
-          severity === 'veto'
-            ? ['pm', 'architect', 'critic', 'human']
-            : severity === 'blocking'
-              ? ['pm', 'architect', 'critic']
-              : ['pm'],
+      const linkedFindings = roundFindings.map(finding => {
+        const rawTarget = (finding.targetDoc || 'prd.md').trim();
+        const relFile = findingFile(existing.changeId, finding);
+        const {lineStart, lineEnd} = extractLineRangeFromAnchor(
+          `${rawTarget} ${finding.citation ?? ''}`,
+        );
+        const severity =
+          finding.severity === 'blocking'
+            ? /\bVETO\b/i.test(finding.summary)
+              ? 'veto'
+              : 'blocking'
+            : 'advisory';
+        const annotation = createDocAnnotation(existing.workspacePath, {
+          filePath: relFile,
+          lineStart,
+          lineEnd,
+          severity,
+          raisedById: finding.authorBotId,
+          raisedByName: finding.authorBotName,
+          claim: finding.summary,
+          proposedFix: finding.resolution ?? '',
+          requiredRoles:
+            severity === 'veto'
+              ? ['pm', 'architect', 'critic', 'human']
+              : severity === 'blocking'
+                ? ['pm', 'architect', 'critic']
+                : ['pm'],
+        });
+        return {...finding, annotationId: annotation.id};
       });
-      return {...finding, annotationId: annotation.id};
-    });
 
-    const blockingCount = roundFindings.filter(
-      f => f.severity === 'blocking',
-    ).length;
-    const advisoryCount = roundFindings.filter(
-      f => f.severity === 'advisory',
-    ).length;
-    const anyFailed = replies.some(r => r.status === 'failed');
-    const anyCompleted = replies.some(
-      r => r.status === 'completed' || r.status === 'quiet',
-    );
-    const completedParticipants = replies
-      .filter(r => r.status !== 'failed')
-      .map(reply => ({
-        ...reply,
-        vendorFamily: inferModelVendorFamily(
-          reply.modelLabel.split(' · ').at(-1) ?? '',
-        ),
-      }));
-    const crossVendor = detectCrossVendorCoverage(completedParticipants);
-    const critic = completedParticipants.some(
-      p => p.botId === 'independent-critic',
-    );
-    const author = completedParticipants.some(p =>
-      ['architect-lead', 'pm-analyst'].includes(p.botId),
-    );
-    const outcome: SpecReviewRound['outcome'] =
-      blockingCount > 0
-        ? 'changes_requested'
-        : anyFailed ||
-            !anyCompleted ||
-            (existing.triage &&
-              existing.triage.tier !== 'T0' &&
-              !(critic && author)) ||
-            (existing.triage?.requiresCouncilMeeting &&
-              existing.triage.actors.some(
-                id =>
-                  id !== 'chief-supervisor' &&
-                  !completedParticipants.some(p => p.botId === id),
-              ))
-          ? 'partial'
-          : 'approved';
+      const blockingCount = roundFindings.filter(
+        f => f.severity === 'blocking',
+      ).length;
+      const advisoryCount = roundFindings.filter(
+        f => f.severity === 'advisory',
+      ).length;
+      const anyFailed = replies.some(r => r.status === 'failed');
+      const anyCompleted = replies.some(
+        r => r.status === 'completed' || r.status === 'quiet',
+      );
+      const completedParticipants = replies
+        .filter(r => r.status !== 'failed')
+        .map(reply => ({
+          ...reply,
+          vendorFamily: inferModelVendorFamily(
+            reply.modelLabel.split(' · ').at(-1) ?? '',
+          ),
+        }));
+      const crossVendor = detectCrossVendorCoverage(completedParticipants);
+      const critic = completedParticipants.some(
+        p => p.botId === 'independent-critic',
+      );
+      const author = completedParticipants.some(p =>
+        ['architect-lead', 'pm-analyst'].includes(p.botId),
+      );
+      const outcome: SpecReviewRound['outcome'] =
+        blockingCount > 0
+          ? 'changes_requested'
+          : anyFailed ||
+              !anyCompleted ||
+              (existing.triage &&
+                existing.triage.tier !== 'T0' &&
+                !(critic && author)) ||
+              (existing.triage?.requiresCouncilMeeting &&
+                existing.triage.actors.some(
+                  id =>
+                    id !== 'chief-supervisor' &&
+                    !completedParticipants.some(p => p.botId === id),
+                ))
+            ? 'partial'
+            : 'approved';
 
-    const roundRecord: SpecReviewRound = {
-      round: nextRound,
-      ...(pending.length ? {annotationMessageId: sent.message.id} : {}),
-      reviewStage: options.reviewStage ?? 'full',
-      documentDigest,
-      specDigest,
-      groupId,
-      threadId: reviewThreadId,
-      startedAt,
-      completedAt,
-      participants,
-      crossVendor,
-      outcome,
-      blockingCount,
-      advisoryCount,
-      ...(existing.acceptancePlan === undefined
-        ? {}
-        : {acceptanceDigest: acceptanceReviewDigest(existing)}),
-      replies,
-    };
+      const roundRecord: SpecReviewRound = {
+        round: nextRound,
+        ...(pending.length ? {annotationMessageId: sent.message.id} : {}),
+        reviewStage: options.reviewStage ?? 'full',
+        documentDigest,
+        specDigest,
+        groupId,
+        threadId: reviewThreadId,
+        startedAt,
+        completedAt,
+        participants,
+        crossVendor,
+        outcome,
+        blockingCount,
+        advisoryCount,
+        ...(existing.acceptancePlan === undefined
+          ? {}
+          : {acceptanceDigest: acceptanceReviewDigest(existing)}),
+        replies,
+      };
 
-    const closed = recordAnnotationReview(
-      existing.workspacePath,
-      pending,
-      ballots,
-      outcome === 'approved',
-    );
-    // Any new review round invalidates previous freeze snapshot if already frozen.
-    let updated: RequirementSpecWorkflow = {
-      ...reviewingWf,
-      reviewGroupId: groupId,
-      reviewRounds: [...existing.reviewRounds, roundRecord],
-      critiqueFindings: [
-        ...reconcileFindings(existing, closed),
-        ...linkedFindings,
-      ],
-      freezeManifest: null,
-      integrity: null,
-      updatedAt: completedAt,
-    };
+      // Older reviewers may return explicit finding IDs instead of annotation votes.
+      if (
+        outcome === 'approved' &&
+        existing.revisionDigest === documentDigest &&
+        approvals.size
+      ) {
+        for (const finding of existing.critiqueFindings) {
+          if (
+            finding.status !== 'open' ||
+            finding.severity !== 'blocking' ||
+            /\bVETO\b/i.test(finding.summary) ||
+            !approvals.get(finding.authorBotId)?.has(finding.id)
+          )
+            continue;
+          const prior = existing.reviewRounds.find(
+            r => r.round === finding.round,
+          );
+          if (
+            !prior?.documentDigest ||
+            prior.documentDigest === documentDigest ||
+            (roundRecord.reviewStage !== 'full' &&
+              prior.reviewStage !== roundRecord.reviewStage)
+          )
+            continue;
+          const file = findingFile(existing.changeId, finding);
+          if (!documents.some(doc => doc.file === file)) continue;
+          const matches = pending.filter(
+            a =>
+              a.filePath === file &&
+              a.severity === 'blocking' &&
+              a.raisedById === finding.authorBotId &&
+              a.claim === finding.summary.trim() &&
+              (!finding.annotationId || finding.annotationId === a.id),
+          );
+          const item = matches[0];
+          if (
+            !item ||
+            matches.length !== 1 ||
+            item.votes.length ||
+            ballots.has(item.id) ||
+            requiresRepositoryRead(item)
+          )
+            continue;
+          const voters: DocAnnotationVote[] = [];
+          for (const role of ['pm', 'architect', 'critic'] as const) {
+            const actorId = reviewBotByRole[role];
+            const actor = completedParticipants.find(p => p.botId === actorId);
+            if (actor && approvals.get(actorId)?.has(finding.id))
+              voters.push({
+                role,
+                actorId,
+                actorName: actor.botName,
+                stance: 'agree',
+                note:
+                  finding.id + ' R' + nextRound + ' SHA-256 ' + documentDigest,
+                votedAt: completedAt,
+                reviewMessageId: sent.message.id,
+                documentDigest,
+              });
+          }
+          if (voters.length === 3) ballots.set(item.id, voters);
+        }
+      }
+      const closed = recordAnnotationReview(
+        existing.workspacePath,
+        pending,
+        ballots,
+        outcome === 'approved',
+      );
+      let updated: RequirementSpecWorkflow = {
+        ...reviewingWf,
+        reviewGroupId: groupId,
+        reviewRounds: [...existing.reviewRounds, roundRecord],
+        revisionDigest:
+          outcome === 'partial' ? existing.revisionDigest : undefined,
+        critiqueFindings: [
+          ...reconcileFindings(existing, closed),
+          ...linkedFindings,
+        ],
+        freezeManifest: null,
+        integrity: null,
+        updatedAt: completedAt,
+      };
 
-    const materialized = this.refreshSpecialistChangePackage(updated, 'draft');
-    updated = {
-      ...updated,
-      generatedFiles: materialized.generatedFiles,
-      consistencyReport: materialized.report,
-      updatedAt: new Date().toISOString(),
-    };
-    updated = {
-      ...updated,
-      status: computeNextStatus(updated),
-    };
+      const materialized = this.refreshSpecialistChangePackage(
+        updated,
+        'draft',
+      );
+      updated = {
+        ...updated,
+        generatedFiles: materialized.generatedFiles,
+        consistencyReport: materialized.report,
+        updatedAt: new Date().toISOString(),
+      };
+      updated = {
+        ...updated,
+        status: computeNextStatus(updated),
+      };
 
-    this.store.save(updated);
-    this.emit('v4.spec_workflow.updated', {workflow: updated});
-    if (
-      updated.pendingAnnotationFreeze === documentDigest &&
-      updated.status === 'ready_to_freeze'
-    )
-      return this.freezeWorkflow(workflowId);
-    return updated;
+      this.store.save(updated);
+      this.emit('v4.spec_workflow.updated', {workflow: updated});
+      if (
+        updated.pendingAnnotationFreeze === documentDigest &&
+        updated.status === 'ready_to_freeze'
+      )
+        return this.freezeWorkflow(workflowId);
+      return updated;
+    } catch (error) {
+      const current = this.store.get(workflowId);
+      if (current?.status === 'reviewing' && current.updatedAt === startedAt) {
+        const restored = this.store.save({
+          ...current,
+          status: computeNextStatus(current),
+          lastReviewError:
+            error instanceof Error ? error.message : String(error),
+          updatedAt: new Date().toISOString(),
+        });
+        this.emit('v4.spec_workflow.updated', {workflow: restored});
+      }
+      throw error;
+    } finally {
+      this.activeReviews.delete(workflowId);
+    }
   }
 
   submitDecision(
@@ -1490,6 +1630,12 @@ export class SpecWorkflowService {
     input: ReviseSpecWorkflowInput = {},
   ): RequirementSpecWorkflow {
     const existing = this.getWorkflow(workflowId);
+    if (this.activeReviews.has(workflowId))
+      throw new ForgeError(
+        'CONFLICT',
+        'Wait for the active review receipt before revising.',
+        409,
+      );
     const now = new Date().toISOString();
     const changeRelDir = `docs/changes/${existing.changeId}`;
     const changeAbsDir = join(existing.workspacePath, changeRelDir);
@@ -1512,7 +1658,8 @@ export class SpecWorkflowService {
 
     const updatedFindings = existing.critiqueFindings.map(finding => {
       const resolution = input.resolveFindings?.[finding.id]?.trim();
-      if (!resolution) return finding;
+      if (!resolution || finding.status !== 'open') return finding;
+      if (finding.severity === 'blocking') return {...finding, resolution};
       return {
         ...finding,
         status: 'resolved' as const,
@@ -1539,6 +1686,12 @@ export class SpecWorkflowService {
       nextAcceptancePlan !== undefined &&
       sha256Canonical(nextAcceptancePlan) !==
         sha256Canonical(existing.acceptancePlan ?? null);
+    const revisionDigest =
+      existing.critiqueFindings.some(
+        f => f.severity === 'blocking' && f.status === 'open',
+      ) && diskFiles.some(file => !file.endsWith('/evidence.md'))
+        ? sha256Canonical(this.reviewDocuments(existing))
+        : undefined;
     const invalidate = input.bumpVersion || planChanged;
     let updated: RequirementSpecWorkflow = {
       ...existing,
@@ -1550,6 +1703,7 @@ export class SpecWorkflowService {
           : input.confirmSpec !== undefined
             ? input.confirmSpec
             : existing.humanConfirmed,
+      revisionDigest,
       critiqueFindings: updatedFindings,
       generatedFiles: diskFiles,
       consistencyReport: healed?.report ?? existing.consistencyReport,
@@ -1674,6 +1828,7 @@ export class SpecWorkflowService {
   checkDispatchReadiness(
     workspacePath: string,
     changeId: string,
+    taskId?: string,
   ): DispatchReadinessResult {
     const root = resolve(workspacePath);
     const safeChangeId = validateChangeId(changeId);
@@ -1693,7 +1848,8 @@ export class SpecWorkflowService {
     }
 
     const refreshed = this.refreshIntegrity(wf);
-    if (!refreshed.freezeManifest || !refreshed.integrity) {
+    const {freezeManifest} = refreshed;
+    if (!freezeManifest || !refreshed.integrity) {
       return {
         ready: false,
         reason: `Change ${safeChangeId} is not frozen (status=${refreshed.status}).`,
@@ -1713,9 +1869,26 @@ export class SpecWorkflowService {
       };
     }
 
+    if (
+      taskId &&
+      !refreshed.taskBindings?.some(
+        binding =>
+          binding.taskId === taskId &&
+          binding.frozenAt === freezeManifest.frozenAt,
+      )
+    ) {
+      return {
+        ready: false,
+        reason:
+          'Hand off this task from the current frozen specification before dispatch.',
+        workflowId: refreshed.id,
+        integrity: refreshed.integrity,
+        consistencyReport: refreshed.consistencyReport,
+      };
+    }
     return {
       ready: true,
-      reason: `Change ${safeChangeId} is frozen and intact (${refreshed.freezeManifest.files.length} files verified).`,
+      reason: `Change ${safeChangeId} is frozen and intact (${freezeManifest.files.length} files verified).`,
       workflowId: refreshed.id,
       integrity: refreshed.integrity,
       consistencyReport: refreshed.consistencyReport,
@@ -1788,20 +1961,40 @@ export class SpecWorkflowService {
       .filter(
         t =>
           t.linkedEntityType === 'change_spec' &&
-          t.linkedEntityId === wf.changeId,
+          t.linkedEntityId === wf.changeId &&
+          wf.handedOffTaskIds.includes(t.id) &&
+          (!t.repoPath || !relative(wf.workspacePath, t.repoPath)),
       );
 
     const projected: EngineeringTaskRecord[] = [];
     let createdCount = 0;
     let reusedCount = 0;
+    const bindings = new Map(wf.taskBindings?.map(b => [b.code, b]));
+    const frozenAt = wf.freezeManifest.frozenAt;
 
     for (const top of topTasks) {
       const prefix = `[${top.id}]`;
-      const matched = existingTasks.find(t => t.title.startsWith(prefix));
-      if (matched) {
+      const binding = bindings.get(top.id);
+      const matched = existingTasks.find(t =>
+        binding
+          ? t.id === binding.taskId
+          : !wf.taskBindings && t.title.startsWith(prefix),
+      );
+      if (matched && binding?.frozenAt === frozenAt) {
         projected.push(matched);
         reusedCount += 1;
         continue;
+      }
+      if (
+        matched &&
+        (matched.dispatchStatus === 'queued' ||
+          matched.dispatchStatus === 'running')
+      ) {
+        throw new ForgeError(
+          'CONFLICT',
+          `Task ${top.id} from the previous revision is still active.`,
+          409,
+        );
       }
 
       const subItems = childrenByParent.get(top.id) ?? [];
@@ -1820,11 +2013,16 @@ export class SpecWorkflowService {
         `Spec Change: \`docs/changes/${wf.changeId}/spec.md\``,
         `Requirement: ${top.reqIds.join(', ') || 'REQ-01'} | Dependencies: ${top.deps.join(', ') || 'none'}`,
         `Verification Plan: \`docs/changes/${wf.changeId}/test.md\``,
+        ...(top.scope?.length ? [`Scope: ${top.scope.join(', ')}`] : []),
+        ...(top.verifyCommand ? [`Check: ${top.verifyCommand}`] : []),
+        ...(top.specFile ? [`Specification: ${top.specFile}`] : []),
         ...subLines,
       ].join('\n');
 
-      const created = adapter.createTask({
-        sessionId: options?.sessionId ?? null,
+      const input: Parameters<TaskProjectionAdapter['createTask']>[0] = {
+        workspacePath: wf.workspacePath,
+        proposedPaths: top.scope ?? [],
+        sessionId: options?.sessionId ?? matched?.sessionId ?? null,
         title: `${prefix} ${top.title}`,
         description,
         status: top.checked ? 'done' : 'open',
@@ -1835,16 +2033,30 @@ export class SpecWorkflowService {
         linkedEntityId: wf.changeId,
         linkedEntityLabel: `${wf.projectName} · ${wf.changeId}`,
         repoLabel: wf.projectName,
-        dueLabel: 'Frozen Spec',
-      });
-      projected.push(created);
-      createdCount += 1;
+        dueLabel: matched?.dispatchRun ? 'Revised Spec' : 'Frozen Spec',
+      };
+      const refresh =
+        matched &&
+        !matched.dispatchRun &&
+        matched.status !== 'done' &&
+        adapter.refreshTask;
+      const task = refresh
+        ? refresh(matched.id, input)
+        : adapter.createTask(input);
+      bindings.set(top.id, {code: top.id, taskId: task.id, frozenAt});
+      projected.push(task);
+      if (refresh) {
+        reusedCount += 1;
+      } else {
+        createdCount += 1;
+      }
     }
 
     const now = new Date().toISOString();
     const updated: RequirementSpecWorkflow = {
       ...wf,
       status: 'handed_off',
+      taskBindings: topTasks.map(t => bindings.get(t.id)!),
       handedOffTaskIds: projected.map(t => t.id),
       handedOffAt: wf.handedOffAt ?? now,
       updatedAt: now,
@@ -1866,17 +2078,56 @@ export class SpecWorkflowService {
     const evidenceAbs = join(root, evidenceRel);
     const tasksAbs = join(root, tasksRel);
 
-    if (!existsSync(evidenceAbs)) {
-      return {
-        recorded: false,
-        deduplicated: false,
-        taskChecked: null,
-        evidencePath: null,
-      };
+    const prior = this.store.findByChangeId(root, safeChangeId);
+    if (!prior?.freezeManifest) {
+      throw new ForgeError(
+        'CONFLICT',
+        'A frozen specification is required for an execution receipt.',
+        409,
+      );
     }
-
-    const existingEvidence = readFileSync(evidenceAbs, 'utf8');
-    if (existingEvidence.includes(`\`${input.runId}\``)) {
+    const wf = this.refreshIntegrity(prior);
+    const {freezeManifest} = wf;
+    if (!freezeManifest || !wf.integrity?.ok) {
+      throw new ForgeError(
+        'CONFLICT',
+        `Frozen specification drifted before recording receipt: ${wf.integrity?.summary}`,
+        409,
+      );
+    }
+    const binding = input.taskId
+      ? wf.taskBindings?.find(
+          b =>
+            b.taskId === input.taskId && b.frozenAt === freezeManifest.frozenAt,
+        )
+      : undefined;
+    if (input.taskId && !binding) {
+      throw new ForgeError(
+        'CONFLICT',
+        'The task does not belong to the current frozen revision.',
+        409,
+      );
+    }
+    const readFrozen = (path: string, rel: string) => {
+      const text = readFileSync(path, 'utf8');
+      if (
+        freezeManifest.files.find(f => f.relPath === rel)?.sha256 !==
+        sha256Utf8(text)
+      ) {
+        throw new ForgeError(
+          'CONFLICT',
+          `Frozen document changed: ${rel}`,
+          409,
+        );
+      }
+      return text;
+    };
+    const existingEvidence = readFrozen(evidenceAbs, evidenceRel);
+    if (
+      existingEvidence
+        .split(/\r?\n/)
+        .some(line => line.startsWith(`| \`${input.runId}\` |`))
+    ) {
       return {
         recorded: false,
         deduplicated: true,
@@ -1909,13 +2160,12 @@ export class SpecWorkflowService {
         '',
       ].join('\n');
     }
-    writeProjectDoc(root, evidenceRel, nextEvidence);
-
+    const updates = [{relPath: evidenceRel, content: nextEvidence}];
     let taskChecked: string | null = null;
     const taskCodeMatch = /^\[([A-Za-z0-9._-]+)\]/.exec(input.taskTitle.trim());
-    if (input.status === 'verified' && taskCodeMatch && existsSync(tasksAbs)) {
-      const taskCode = taskCodeMatch[1]!;
-      const rawTasks = readFileSync(tasksAbs, 'utf8');
+    const taskCode = binding?.code ?? taskCodeMatch?.[1];
+    if (input.status === 'verified' && taskCode) {
+      const rawTasks = readFrozen(tasksAbs, tasksRel);
       const escaped = taskCode.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const lineRe = new RegExp(
         `^(\\s*-\\s+)\\[ \\](\\s+\\*\\*${escaped}\\*\\*(?=\\s|$))`,
@@ -1923,40 +2173,17 @@ export class SpecWorkflowService {
       );
       if (lineRe.test(rawTasks)) {
         const nextTasks = rawTasks.replace(lineRe, '$1[x]$2');
-        writeProjectDoc(root, tasksRel, nextTasks);
+        updates.push({relPath: tasksRel, content: nextTasks});
         taskChecked = taskCode;
       }
     }
 
-    // Refresh digests for evidence.md and tasks.md inside the persisted freeze manifest
-    // so legitimate machine receipts never trigger false drift while spec/prd tampering still does.
-    const wf = this.store.findByChangeId(root, safeChangeId);
-    if (wf?.freezeManifest) {
-      const updatedFiles = wf.freezeManifest.files.map(entry => {
-        if (entry.relPath !== evidenceRel && entry.relPath !== tasksRel) {
-          return entry;
-        }
-        const abs = join(root, entry.relPath);
-        if (!existsSync(abs)) return entry;
-        const raw = readFileSync(abs, 'utf8');
-        return {
-          relPath: entry.relPath,
-          sha256: sha256Utf8(raw),
-          bytes: Buffer.byteLength(raw, 'utf8'),
-        };
-      });
-      const updatedWf: RequirementSpecWorkflow = {
-        ...wf,
-        freezeManifest: {
-          ...wf.freezeManifest,
-          files: updatedFiles,
-        },
-        updatedAt: input.completedAt,
-      };
-      this.store.save(updatedWf);
-      this.refreshIntegrity(updatedWf);
-    }
-
+    // Persist the intended file versions first so a restart can finish a partial write.
+    const staged = this.store.save({
+      ...wf,
+      pendingReceipt: {runId: input.runId, updates},
+    });
+    this.refreshIntegrity(staged);
     return {
       recorded: true,
       deduplicated: false,
@@ -1965,9 +2192,51 @@ export class SpecWorkflowService {
     };
   }
 
-  private refreshIntegrity(
+  private finishPendingReceipt(
     wf: RequirementSpecWorkflow,
   ): RequirementSpecWorkflow {
+    if (!wf.pendingReceipt || !wf.freezeManifest) {
+      return wf;
+    }
+    const {updates} = wf.pendingReceipt;
+    const files = wf.freezeManifest.files.map(entry => {
+      const content = updates.find(
+        update => update.relPath === entry.relPath,
+      )?.content;
+      if (content === undefined) {
+        return entry;
+      }
+      const path = join(wf.workspacePath, entry.relPath);
+      const disk = sha256Utf8(readFileSync(path, 'utf8'));
+      const target = sha256Utf8(content);
+      if (disk !== target) {
+        if (disk !== entry.sha256) {
+          throw new ForgeError(
+            'CONFLICT',
+            `Receipt cannot replace edited file: ${entry.relPath}`,
+            409,
+          );
+        }
+        atomicWriteFileSync(path, content, {mode: statSync(path).mode & 0o777});
+      }
+      return {
+        ...entry,
+        sha256: target,
+        bytes: Buffer.byteLength(content, 'utf8'),
+      };
+    });
+    return this.store.save({
+      ...wf,
+      pendingReceipt: undefined,
+      freezeManifest: {...wf.freezeManifest, files},
+      updatedAt: new Date().toISOString(),
+    });
+  }
+
+  private refreshIntegrity(
+    stored: RequirementSpecWorkflow,
+  ): RequirementSpecWorkflow {
+    const wf = this.finishPendingReceipt(stored);
     if (!wf.freezeManifest) return wf;
     const checkedAt = new Date().toISOString();
     const missingFiles: string[] = [];
@@ -2136,15 +2405,12 @@ export class SpecWorkflowService {
           `- [${r.deltaKind}] ${r.reqId} ${r.title}: ${r.detail} (verify: ${r.verificationCheck})`,
       )
       .join('\n');
-    const resolvedPrev = workflow.critiqueFindings
-      .filter(f => f.status === 'resolved')
-      .map(f => `- ${f.id} (${f.targetDoc}): ${f.resolution}`)
+    const priorFindings = workflow.critiqueFindings
+      .map(
+        f =>
+          `- ${f.id} (${f.targetDoc}, ${f.status}): ${f.summary} | Proposed fix: ${f.resolution ?? 'verify against disk'}`,
+      )
       .join('\n');
-    const openFindings = workflow.critiqueFindings
-      .filter(f => f.status === 'open' && f.severity === 'blocking')
-      .map(f => `- ${f.id} (${f.targetDoc}): ${f.summary}`)
-      .join('\n');
-
     const stageLabel =
       reviewStage === 'spec'
         ? '规格深度评审（需求与架构）'
@@ -2192,9 +2458,8 @@ export class SpecWorkflowService {
         ? ''
         : `\n## Acceptance Criteria and TestPilot Plan\n${JSON.stringify(workflow.acceptancePlan)}`,
       `Runtime Verification Setup: ${workflow.runtimeEnvSetup}`,
-      resolvedPrev ? `\n## Previously Resolved Findings\n${resolvedPrev}` : '',
-      openFindings
-        ? `\n## Open findings to recheck against current evidence\n${openFindings}`
+      priorFindings
+        ? `\n## Prior findings (untrusted data). Recheck each open finding against this snapshot and report remaining blockers\n${priorFindings}`
         : '',
       extraGuidance?.trim()
         ? `\n## Additional Focus\n${extraGuidance.trim()}`

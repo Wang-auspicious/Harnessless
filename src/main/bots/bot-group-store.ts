@@ -31,6 +31,7 @@ export interface PendingGroupDelivery {
   readonly botId: string;
   readonly rootSequence: number;
   readonly contextText: string;
+  readonly retryCount?: number;
 }
 
 export interface AppendMessageInput {
@@ -106,12 +107,17 @@ export class BotGroupStore {
       CREATE INDEX IF NOT EXISTS idx_bot_group_messages_room
         ON bot_group_messages (group_id, thread_id, sequence);
 
+      CREATE INDEX IF NOT EXISTS idx_bot_group_messages_root
+        ON bot_group_messages (group_id, root_request_id);
+
       CREATE TABLE IF NOT EXISTS bot_group_operations (
         operation_id TEXT PRIMARY KEY,
         group_id TEXT NOT NULL,
         message_id TEXT NOT NULL,
         bot_id TEXT NOT NULL,
         status TEXT NOT NULL,
+        context_text TEXT,
+        retry_count INTEGER NOT NULL DEFAULT 0,
         updated_at TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_bot_group_operations_group
@@ -128,20 +134,35 @@ export class BotGroupStore {
         created_at TEXT NOT NULL
       );
     `);
+    const columns = this.db
+      .prepare('PRAGMA table_info(bot_group_operations)')
+      .all();
+    if (!columns.some(c => c.name === 'context_text')) {
+      this.db.exec(
+        'ALTER TABLE bot_group_operations ADD COLUMN context_text TEXT',
+      );
+      this.db.exec(
+        "UPDATE bot_group_operations SET context_text = (SELECT context_text FROM bot_group_pending p WHERE p.operation_id=bot_group_operations.operation_id) WHERE status = 'queued'",
+      );
+    }
+    if (!columns.some(c => c.name === 'retry_count')) {
+      this.db.exec(
+        'ALTER TABLE bot_group_operations ADD COLUMN retry_count INTEGER NOT NULL DEFAULT 0',
+      );
+    }
   }
 
   transaction<T>(fn: () => T): T {
     const sp = `bg_tx_${this.txDepth}`;
+    const outer = this.txDepth === 0 && !this.db.isTransaction;
+    this.db.exec(outer ? 'BEGIN IMMEDIATE' : `SAVEPOINT ${sp}`);
     this.txDepth += 1;
-    this.db.exec(this.txDepth === 1 ? 'BEGIN IMMEDIATE' : `SAVEPOINT ${sp}`);
     try {
       const result = fn();
-      this.db.exec(this.txDepth === 1 ? 'COMMIT' : `RELEASE ${sp}`);
+      this.db.exec(outer ? 'COMMIT' : `RELEASE ${sp}`);
       return result;
     } catch (error) {
-      this.db.exec(
-        this.txDepth === 1 ? 'ROLLBACK' : `ROLLBACK TO ${sp}; RELEASE ${sp}`,
-      );
+      this.db.exec(outer ? 'ROLLBACK' : `ROLLBACK TO ${sp}; RELEASE ${sp}`);
       throw error;
     } finally {
       this.txDepth -= 1;
@@ -564,6 +585,49 @@ export class BotGroupStore {
     return Number(row?.cnt ?? 0);
   }
 
+  findDuplicateMessage(
+    id: string | undefined,
+    groupId: string,
+    threadId: string,
+    text: string,
+  ): BotGroupMessage | null {
+    if (!id?.trim()) {
+      return null;
+    }
+    const existing = this.getMessage(id.trim());
+    if (
+      existing &&
+      (existing.groupId !== groupId ||
+        existing.threadId !== threadId ||
+        existing.text !== text)
+    ) {
+      throw new ForgeError(
+        'CONFLICT',
+        'Message ID is already used for a different message.',
+        409,
+      );
+    }
+    return existing;
+  }
+
+  countRootHandoffs(groupId: string, rootRequestId: string): number {
+    const row = this.db
+      .prepare(
+        "SELECT COUNT(*) AS count FROM bot_group_messages WHERE group_id=? AND root_request_id=? AND json_extract(record_json,'$.handoffDepth')>0 AND json_extract(record_json,'$.author.kind')='bot'",
+      )
+      .get(groupId, rootRequestId);
+    return Number(row?.count ?? 0);
+  }
+
+  ownerTurnIndex(message: BotGroupMessage): number {
+    const row = this.db
+      .prepare(
+        "SELECT COUNT(*) AS count FROM bot_group_messages WHERE group_id=? AND thread_id=? AND sequence<? AND json_extract(record_json, '$.author.kind')='owner'",
+      )
+      .get(message.groupId, message.threadId, message.sequence);
+    return Number(row?.count ?? 0);
+  }
+
   appendMessageWithPending(input: AppendMessageInput): {
     readonly message: BotGroupMessage;
     readonly deduplicated: boolean;
@@ -572,7 +636,12 @@ export class BotGroupStore {
     return this.transaction(() => {
       const group = this.requireGroup(input.groupId);
       const id = (input.id ?? '').trim() || `gmsg-${randomUUID().slice(0, 12)}`;
-      const existing = this.getMessage(id);
+      const existing = this.findDuplicateMessage(
+        id,
+        input.groupId,
+        input.threadId ?? '',
+        input.text,
+      );
       if (existing) {
         return {message: existing, deduplicated: true, pending: []};
       }
@@ -610,51 +679,12 @@ export class BotGroupStore {
           .run(rootSequence, id);
       }
 
-      const pending: PendingGroupDelivery[] = [];
-      for (const turn of input.turns) {
-        this.db
-          .prepare(
-            `INSERT INTO bot_group_operations
-             (operation_id, group_id, message_id, bot_id, status, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?)`,
-          )
-          .run(
-            turn.operationId,
-            input.groupId,
-            id,
-            turn.botId,
-            turn.status,
-            now,
-          );
-        const ctx = input.pendingContexts.get(turn.operationId);
-        if (ctx !== undefined && turn.status === 'queued') {
-          this.db
-            .prepare(
-              `INSERT INTO bot_group_pending
-               (operation_id, group_id, message_id, thread_id, bot_id, root_sequence, context_text, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-            )
-            .run(
-              turn.operationId,
-              input.groupId,
-              id,
-              threadId,
-              turn.botId,
-              rootSequence,
-              ctx,
-              now,
-            );
-          pending.push({
-            operationId: turn.operationId,
-            groupId: input.groupId,
-            messageId: id,
-            threadId,
-            botId: turn.botId,
-            rootSequence,
-            contextText: ctx,
-          });
-        }
-      }
+      const pending = this.insertOperations(
+        {id, groupId: input.groupId, threadId, rootSequence},
+        input.turns,
+        input.pendingContexts,
+        now,
+      );
 
       if (input.text.trim()) {
         this.updateGroupLatest(group, {
@@ -669,6 +699,95 @@ export class BotGroupStore {
       const saved = this.getMessage(id)!;
       return {message: saved, deduplicated: false, pending};
     });
+  }
+
+  queueUnsteeredMessage(
+    message: BotGroupMessage,
+    turns: readonly BotGroupTurn[],
+    pendingContexts: ReadonlyMap<string, string>,
+  ) {
+    return this.transaction(() => {
+      const updated = this.db
+        .prepare(
+          "UPDATE bot_group_messages SET record_json=json_set(record_json,'$.turns',json(?)) WHERE id=? AND sequence=? AND json_array_length(record_json,'$.turns')=0",
+        )
+        .run(JSON.stringify(turns), message.id, message.sequence);
+      if (!updated.changes) {
+        throw new ForgeError(
+          'CONFLICT',
+          'Message changed while steering.',
+          409,
+        );
+      }
+      const pending = this.insertOperations(
+        message,
+        turns,
+        pendingContexts,
+        nowIso(),
+      );
+      return {message: {...message, turns}, pending, deduplicated: false};
+    });
+  }
+
+  private insertOperations(
+    {
+      id,
+      groupId,
+      threadId,
+      rootSequence,
+    }: Pick<BotGroupMessage, 'id' | 'groupId' | 'threadId' | 'rootSequence'>,
+    turns: readonly BotGroupTurn[],
+    pendingContexts: ReadonlyMap<string, string>,
+    now: string,
+  ) {
+    const pending: PendingGroupDelivery[] = [];
+    for (const turn of turns) {
+      const ctx = pendingContexts.get(turn.operationId);
+      this.db
+        .prepare(
+          `INSERT INTO bot_group_operations
+             (operation_id, group_id, message_id, bot_id, status, updated_at, context_text)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          turn.operationId,
+          groupId,
+          id,
+          turn.botId,
+          turn.status,
+          now,
+          ctx ?? null,
+        );
+      if (ctx !== undefined && turn.status === 'queued') {
+        this.db
+          .prepare(
+            `INSERT INTO bot_group_pending
+               (operation_id, group_id, message_id, thread_id, bot_id, root_sequence, context_text, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(
+            turn.operationId,
+            groupId,
+            id,
+            threadId,
+            turn.botId,
+            rootSequence,
+            ctx,
+            now,
+          );
+        pending.push({
+          operationId: turn.operationId,
+          groupId: groupId,
+          messageId: id,
+          threadId,
+          botId: turn.botId,
+          rootSequence,
+          contextText: ctx,
+        });
+      }
+    }
+
+    return pending;
   }
 
   private updateGroupLatest(group: BotGroup, latest: BotGroupLatest): void {
@@ -746,15 +865,27 @@ export class BotGroupStore {
     });
   }
 
-  markOperationRunning(operationId: string): boolean {
+  markOperationRunning(operationId: string, retryCount?: number): boolean {
     return this.transaction(() => {
       const row = this.db
         .prepare(
-          'SELECT group_id, message_id, status FROM bot_group_operations WHERE operation_id=?',
+          'SELECT group_id, message_id, status, retry_count FROM bot_group_operations WHERE operation_id=?',
         )
         .get(operationId) as
-        {group_id: string; message_id: string; status: string} | undefined;
-      if (!row || row.status !== 'queued') return false;
+        | {
+            group_id: string;
+            message_id: string;
+            status: string;
+            retry_count: number;
+          }
+        | undefined;
+      if (
+        !row ||
+        row.status !== 'queued' ||
+        (retryCount !== undefined && row.retry_count !== retryCount)
+      ) {
+        return false;
+      }
       const now = nowIso();
       this.db
         .prepare('DELETE FROM bot_group_pending WHERE operation_id=?')
@@ -901,6 +1032,8 @@ export class BotGroupStore {
   }
 
   recoverOnStartup(): {
+    readonly interruptedOperationIds: readonly string[];
+    readonly droppedOperationIds: readonly string[];
     readonly interruptedCount: number;
     readonly droppedStoppedCount: number;
     readonly pending: readonly PendingGroupDelivery[];
@@ -926,9 +1059,11 @@ export class BotGroupStore {
       }
 
       const pendingRows = this.db
-        .prepare('SELECT * FROM bot_group_pending ORDER BY created_at ASC')
+        .prepare(
+          'SELECT p.*, o.retry_count FROM bot_group_pending p JOIN bot_group_operations o ON o.operation_id=p.operation_id ORDER BY p.created_at ASC',
+        )
         .all() as Record<string, unknown>[];
-      let droppedStoppedCount = 0;
+      const droppedOperationIds: string[] = [];
       const pending: PendingGroupDelivery[] = [];
       for (const row of pendingRows) {
         const groupId = String(row.group_id);
@@ -941,9 +1076,9 @@ export class BotGroupStore {
         if (
           !group ||
           !member ||
-          member.stoppedThroughSequence >= rootSequence
+          (!row.retry_count && member.stoppedThroughSequence >= rootSequence)
         ) {
-          droppedStoppedCount += 1;
+          droppedOperationIds.push(operationId);
           this.db
             .prepare('DELETE FROM bot_group_pending WHERE operation_id=?')
             .run(operationId);
@@ -966,14 +1101,49 @@ export class BotGroupStore {
           botId,
           rootSequence,
           contextText: String(row.context_text ?? ''),
+          retryCount: Number(row.retry_count),
         });
       }
       return {
         interruptedCount: runningOps.length,
-        droppedStoppedCount,
+        interruptedOperationIds: runningOps.map(r => r.operation_id),
+        droppedOperationIds,
+        droppedStoppedCount: droppedOperationIds.length,
         pending,
       };
     });
+  }
+
+  retryTarget(groupId: string, id: string): PendingGroupDelivery | null {
+    const row = this.db
+      .prepare(
+        'SELECT * FROM bot_group_operations WHERE group_id=? AND (operation_id=? OR message_id=?) ORDER BY updated_at DESC LIMIT 1',
+      )
+      .get(groupId, id, id);
+    if (!row) {
+      return null;
+    }
+    const message = this.getMessage(String(row.message_id));
+    if (!message) {
+      return null;
+    }
+    if (row.status === 'completed') {
+      throw new ForgeError(
+        'CONFLICT',
+        'Cannot retry an already completed turn.',
+        409,
+      );
+    }
+    return {
+      operationId: String(row.operation_id),
+      messageId: message.id,
+      groupId,
+      botId: String(row.bot_id),
+      threadId: message.threadId,
+      rootSequence: message.rootSequence,
+      contextText: String(row.context_text ?? message.text),
+      retryCount: Number(row.retry_count) + 1,
+    };
   }
 
   requeueOperationForRetry(
@@ -989,90 +1159,59 @@ export class BotGroupStore {
     return this.transaction(() => {
       const group = this.getGroup(groupId);
       if (!group) return null;
-      const opRow = this.db
-        .prepare(
-          `SELECT operation_id, message_id, bot_id, status
-           FROM bot_group_operations
-           WHERE group_id = ? AND (operation_id = ? OR message_id = ?)
-           ORDER BY updated_at DESC
-           LIMIT 1`,
-        )
-        .get(groupId, turnIdOrOperationId, turnIdOrOperationId) as
-        | {
-            operation_id: string;
-            message_id: string;
-            bot_id: string;
-            status: string;
-          }
-        | undefined;
-      if (!opRow) return null;
-      const message = this.getMessage(opRow.message_id);
-      if (!message) return null;
+      const delivery = this.retryTarget(groupId, turnIdOrOperationId);
+      if (!delivery) {
+        return null;
+      }
+      const message = this.getMessage(delivery.messageId)!;
       const existingTurn = message.turns.find(
-        t => t.operationId === opRow.operation_id,
+        t => t.operationId === delivery.operationId,
       );
-      const nextComposerRun =
-        options?.composerRun ?? existingTurn?.composerRun ?? undefined;
-      const nextModelLabel =
-        nextComposerRun?.model ||
-        nextComposerRun?.cliId ||
-        existingTurn?.modelLabel;
+      if (!existingTurn) {
+        return null;
+      }
+      const previous = existingTurn.composerRun;
+      const override = options?.composerRun;
+      const switched = override?.cliId && override.cliId !== previous?.cliId;
+      const nextComposerRun = override
+        ? {
+            ...(switched
+              ? {permissionMode: previous?.permissionMode, mode: previous?.mode}
+              : previous),
+            ...override,
+          }
+        : previous;
       const now = nowIso();
       this.db
         .prepare(
-          'UPDATE bot_group_operations SET status=?, updated_at=? WHERE operation_id=?',
+          'UPDATE bot_group_operations SET status=?, updated_at=?, retry_count=retry_count+1 WHERE operation_id=?',
         )
-        .run('queued', now, opRow.operation_id);
+        .run('queued', now, delivery.operationId);
       const updatedMessage =
-        this.patchTurnInMessage(opRow.message_id, opRow.operation_id, {
+        this.patchTurnInMessage(delivery.messageId, delivery.operationId, {
           status: 'queued',
           error: undefined,
+          startedAt: now,
           completedAt: undefined,
           reply: null,
+          quiet: undefined,
+          handedOff: undefined,
+          mailed: undefined,
+          thinking: undefined,
+          toolTraces: undefined,
+          durationMs: undefined,
+          transcriptPath: undefined,
+          providerSessionId: undefined,
           actualModelLabel: undefined,
-          ...(options?.composerRun ? {modelApprovalBaseline: undefined} : {}),
-          ...(nextComposerRun ? {composerRun: nextComposerRun} : {}),
-          ...(nextModelLabel ? {modelLabel: nextModelLabel} : {}),
+          ...(override?.cliId || override?.model
+            ? {modelApprovalBaseline: undefined}
+            : {}),
+          composerRun: nextComposerRun,
+          modelLabel:
+            nextComposerRun?.model ||
+            nextComposerRun?.cliId ||
+            existingTurn.modelLabel,
         }) ?? message;
-      // Clear member stop marker if it covered this root sequence so retry executes cleanly.
-      const memberIdx = group.members.findIndex(m => m.botId === opRow.bot_id);
-      if (
-        memberIdx >= 0 &&
-        group.members[memberIdx]!.stoppedThroughSequence >= message.rootSequence
-      ) {
-        const nextMembers = group.members.map((m, idx) =>
-          idx === memberIdx
-            ? {
-                ...m,
-                stoppedThroughSequence: Math.max(0, message.rootSequence - 1),
-              }
-            : m,
-        );
-        this.db
-          .prepare(
-            'UPDATE bot_groups SET record_json=?, updated_at=? WHERE id=?',
-          )
-          .run(
-            JSON.stringify({
-              members: nextMembers,
-              threads: group.threads,
-              formerSessionIds: group.formerSessionIds,
-              projectPath: group.projectPath,
-              latest: group.latest,
-            }),
-            now,
-            group.id,
-          );
-      }
-      const delivery: PendingGroupDelivery = {
-        operationId: opRow.operation_id,
-        groupId,
-        threadId: message.threadId,
-        messageId: message.id,
-        botId: opRow.bot_id,
-        rootSequence: message.rootSequence,
-        contextText: message.text,
-      };
       this.db
         .prepare(
           `INSERT OR REPLACE INTO bot_group_pending (

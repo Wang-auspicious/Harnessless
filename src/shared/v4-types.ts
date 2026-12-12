@@ -459,6 +459,8 @@ export type TaskMutation =
     };
 
 export interface TurnDiffFile {
+  readonly status?: 'A' | 'D' | 'M';
+  readonly patchUnavailable?: boolean;
   readonly path: string;
   readonly added: number;
   readonly removed: number;
@@ -818,7 +820,14 @@ export interface CompactionNoticePayload {
   readonly toTokens?: number;
 }
 
+export interface UnifiedThreadListing {
+  readonly threads: readonly UnifiedThreadProjection[];
+}
+
 export interface UnifiedThreadProjection {
+  readonly fileScope?: readonly string[];
+  readonly resumePaths?: readonly string[];
+  readonly scopedCandidateAvailable?: boolean;
   readonly archived?: boolean;
   readonly pinned?: boolean;
   readonly completed?: boolean;
@@ -1109,6 +1118,7 @@ export type PostAttachmentKind =
   | 'meeting_card'
   | 'swarm_thread'
   | 'bot_summary'
+  | 'workspace_comment'
   | 'workspace_project'
   | 'tool_trace'
   | 'prompt_suggestions'
@@ -1175,6 +1185,7 @@ export interface MeetingAttendeeRef {
 }
 
 export interface PostAttachment {
+  readonly workspaceQuote?: string;
   readonly publication?: import('../shared/conversation-files.ts').PublishedArtifactReceipt;
   readonly id: string;
   readonly kind: PostAttachmentKind;

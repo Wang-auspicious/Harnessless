@@ -89,11 +89,12 @@ test('HostToolBridgeServer enforces token auth and serves both /tool-call and /m
         ['plan_update'],
       );
 
-      const mcpCall = await fetch(`${bridge.url}/mcp`, {
+      const request = {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'X-Harnessless-Bridge-Token': bridge.token,
+          'X-Harnessless-Request': '182b5c46-8451-49b1-93e4-69560d32dbf5',
         },
         body: JSON.stringify({
           jsonrpc: '2.0',
@@ -101,7 +102,10 @@ test('HostToolBridgeServer enforces token auth and serves both /tool-call and /m
           method: 'tools/call',
           params: {name: 'plan_update', arguments: {tag: 'mcp'}},
         }),
-      });
+      };
+      const lost = await fetch(`${bridge.url}/mcp`, request);
+      await lost.body?.cancel();
+      const mcpCall = await fetch(`${bridge.url}/mcp-receipt`, request);
       const callJson = (await mcpCall.json()) as {
         result: {content: Array<{text: string}>};
       };
