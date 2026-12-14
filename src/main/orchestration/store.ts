@@ -1299,7 +1299,7 @@ export class OrchestrationStore {
         const dispatchId =
           typeof payload.dispatchId === 'string' ? payload.dispatchId : '';
         const outcome: WorkerReportOutcome =
-          payload.outcome === 'failed' ? 'failed' : 'succeeded';
+          payload.outcome === 'succeeded' ? 'succeeded' : 'failed';
         if (this.getDispatch(dispatchId)?.runId !== run.id)
           throw new Error('Worker report does not belong to this run.');
         const receipt = buildStructuredWorkerReceipt({
@@ -1338,6 +1338,9 @@ export class OrchestrationStore {
             subject: params.subject,
             body: params.body ?? '',
             outcome,
+            ...(outcome === 'failed' && payload.supervisionAudit
+              ? {supervisionAudit: payload.supervisionAudit}
+              : {}),
             filesModified: receipt.header.filesTouched,
             reportPath: receipt.spilloverPath,
             receipt,

@@ -180,6 +180,9 @@ const IMPL_CLAIM_PATTERN =
 const VERIFICATION_CLAIM_PATTERN =
   /(?:\b(?:all tests? pass(?:ed)?|tests? pass(?:ed)?|verified|build succeeded|typecheck passed)\b|(?:测试(?:全部)?通过|验收通过|构建通过|已验证通过))/i;
 
+const TEST_FILE_PATTERN =
+  /(?:^|\/)(?:__tests__|tests?|specs?|e2e|fixtures)\/|(?:^|[./_-])(?:test|spec|verify)(?:[._-]|$)/i;
+
 const TEST_CMD_PATTERN =
   /(?:\b(?:test|pytest|vitest|jest|mocha|cargo\s+test|go\s+test|tsc|typecheck|lint|build|verify|smoke|probe)\b|--test\b)/i;
 
@@ -302,8 +305,10 @@ export function readThreadIntermediateTrace(
       (data.passed === true || status === 'completed' || status === 'passed');
     if (
       isPassedGate ||
-      ((kind === 'tool-call' || kind === 'tool-result' || kind === 'gate') &&
-        TEST_CMD_PATTERN.test(rawCmd))
+      (kind === 'tool-result' &&
+        (status === 'completed' || status === 'done' || status === 'passed') &&
+        typeof data.command === 'string' &&
+        TEST_CMD_PATTERN.test(data.command))
     ) {
       const compact = rawCmd.replace(/\s+/g, ' ').trim().slice(0, 180);
       if (compact && !testCommandsRun.includes(compact)) {
@@ -481,6 +486,7 @@ export function evaluateWorkerTurnCompleteness(input: {
   readonly goal: string;
   readonly replyText: string;
   readonly expectCodeChanges: boolean;
+  readonly targetFiles?: readonly string[];
   readonly diff?: WorktreeDiffInspection | null;
   readonly trace?: ThreadIntermediateTraceResult | null;
   readonly autoNudgeCount?: number;
@@ -534,6 +540,22 @@ export function evaluateWorkerTurnCompleteness(input: {
 
   const diff = input.diff ?? null;
   if (diff) {
+    if (
+      input.expectCodeChanges &&
+      input.targetFiles?.some(
+        file => !TEST_FILE_PATTERN.test(normalizeRel(file)),
+      ) &&
+      diff.changedFiles.length > 0 &&
+      diff.changedFiles.every(file => TEST_FILE_PATTERN.test(file))
+    ) {
+      signals.push({
+        code: 'UNVERIFIED_COMPLETION',
+        severity: 'high',
+        evidence:
+          'Only tests changed. Reproduce the reported behavior on the real product, inspect the affected source and verify the actual outcome. If no change is needed, supply the reproduction and counterevidence for review.',
+        suggestedAction: 'auto_followup',
+      });
+    }
     if (diff.frozenFilesTouched.length > 0) {
       signals.push({
         code: 'FROZEN_TEST_TAMPER',
@@ -582,16 +604,25 @@ export function evaluateWorkerTurnCompleteness(input: {
   if (trace) {
     if (trace.failedToolCount >= 3) {
       const failedTail = trace.entries
-        .filter(e => e.status === 'failed' || e.status === 'error')
+        .filter(
+          e =>
+            e.kind === 'tool-result' ||
+            e.kind === 'gate' ||
+            (e.kind === 'tool-call' && e.status !== 'running'),
+        )
         .slice(-3);
       if (
         failedTail.length >= 3 &&
-        failedTail.every(e => e.toolName === failedTail[0]?.toolName)
+        failedTail.every(
+          e =>
+            (e.status === 'failed' || e.status === 'error') &&
+            e.toolName === failedTail[0]?.toolName,
+        )
       ) {
         signals.push({
           code: 'REPEATED_TOOL_FAILURE',
           severity: 'high',
-          evidence: `Tool "${failedTail[0]?.toolName ?? 'unknown'}" failed ${trace.failedToolCount} times consecutively.`,
+          evidence: `Tool "${failedTail[0]?.toolName ?? 'unknown'}" failed three consecutive times.`,
           suggestedAction: 'rollback_or_reassign',
         });
       }
@@ -667,7 +698,7 @@ export function evaluateWorkerTurnCompleteness(input: {
       `Supervisor completeness check flagged this turn as "${verdict}" (attempt ${autoNudgeCount + 1}/${maxAutoNudges}).`,
       'Address every concrete gap below inside this same worktree before stopping:',
       ...bulletLines,
-      'Do NOT leave TODO stubs, do NOT skip real verification commands, and report exact commands run with exit codes and changed file paths.',
+      'Trace one real input to the delivered output. Report expected vs observed behavior, artifact paths and any unverified risk. Inspect the rendered result at the affected sizes for visible changes. Passing tests alone do not establish correctness.',
     ].join('\n');
   }
 

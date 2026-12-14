@@ -6,6 +6,13 @@ const handoffChars = 48_000;
 const pageChars = 2_000;
 const settled = `SELECT d.id AS dispatchId, d.status, d.created_at, t.title,
   (SELECT th.id FROM chief_threads th WHERE th.dispatch_id=d.id LIMIT 1) AS threadId,
+  CASE WHEN d.status='failed' AND json_valid(d.last_failure)
+    AND NOT EXISTS (SELECT 1 FROM orch_dispatches newer WHERE newer.task_id=d.task_id AND newer.rowid>d.rowid)
+    THEN substr(coalesce(json_extract(d.last_failure,'$.supervisionAudit.escalationSummary'),
+                        json_extract(d.last_failure,'$.supervisionAudit.autoFollowUpPrompt')),1,1200) END AS followUp,
+  CASE WHEN d.status='failed' AND json_valid(d.last_failure)
+    AND NOT EXISTS (SELECT 1 FROM orch_dispatches newer WHERE newer.task_id=d.task_id AND newer.rowid>d.rowid)
+    THEN json_extract(d.last_failure,'$.supervisionAudit.canAutoContinue') END AS canAutoContinue,
   CASE WHEN d.status='completed' THEN coalesce(json_extract(t.result_json,'$.body'),'')
        WHEN json_valid(d.last_failure) THEN coalesce(json_extract(d.last_failure,'$.body'),d.last_failure)
        ELSE coalesce(d.last_failure,'') END AS body
@@ -21,7 +28,7 @@ export function loadChiefWorkerReports(db: DatabaseSync, postId: string) {
       count(*) OVER () AS members FROM settled
   ), limits AS (
     SELECT *, CASE WHEN total<=? THEN totalChars ELSE min(totalChars,?/members) END AS chars FROM sizes
-  ) SELECT dispatchId,threadId,status,title,totalChars,
+  ) SELECT dispatchId,threadId,status,title,totalChars,followUp,canAutoContinue,
       CASE WHEN chars<totalChars THEN chars END AS nextOffset,substr(body,1,chars) AS result
     FROM limits ORDER BY created_at,dispatchId`,
     )

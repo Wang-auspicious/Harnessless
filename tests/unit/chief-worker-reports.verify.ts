@@ -9,6 +9,61 @@ import {
   readChiefWorkerReport,
 } from '../../src/main/bots/chief-worker-reports.ts';
 
+test('a request for rework cannot unlock dependent tasks or lose its evidence on resume', () => {
+  const store = new ForgeStore(':memory:');
+  try {
+    const orch = new OrchestrationStore(store.db);
+    const run = orch.createRun({objective: 'Repair a broken filter'});
+    store.db
+      .prepare("INSERT INTO orch_chief_batches VALUES (?,?,'resuming','en')")
+      .run('source', run.id);
+    const task = orch.createTask({
+      runId: run.id,
+      title: 'Repair',
+      spec: 'Restore filtering',
+    });
+    const next = orch.createTask({
+      runId: run.id,
+      title: 'Publish',
+      spec: 'Deliver',
+      deps: [task.id],
+    });
+    const {dispatch, dispatchCapability} = orch.dispatchTask({
+      runId: run.id,
+      taskId: task.id,
+      providerKey: 'pi',
+      assigneeHandle: 'worker',
+      immediateStart: true,
+      enqueueOutbox: false,
+    });
+    orch.sendMessage({
+      runId: run.id,
+      fromHandle: 'worker',
+      type: 'worker_done',
+      subject: 'Repair',
+      body: 'Tests passed',
+      dispatchCapability,
+      payload: {
+        taskId: task.id,
+        dispatchId: dispatch.id,
+        outcome: 'needs_followup',
+        supervisionAudit: {
+          healthy: false,
+          canAutoContinue: true,
+          autoFollowUpPrompt: 'Only test files were changed',
+        },
+      },
+    });
+    assert.equal(orch.getTask(task.id)?.status, 'failed');
+    assert.equal(orch.getTask(next.id)?.status, 'pending');
+    const report = loadChiefWorkerReports(store.db, 'source')[0]!;
+    assert.equal(report.status, 'failed');
+    assert.equal(report.followUp, 'Only test files were changed');
+  } finally {
+    store.close();
+  }
+});
+
 test('the resumed chief receives complete reports or an explicit, source-scoped continuation cursor', () => {
   const store = new ForgeStore(':memory:');
   try {

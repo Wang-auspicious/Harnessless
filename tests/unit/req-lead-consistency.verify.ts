@@ -17,7 +17,7 @@ import {
 } from '../../src/main/orchestration/spec-task-graph.ts';
 import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
 
-test('ReqLeadOrchestrator runs AutoGen-style Selector meeting with Human pause, generates 5+4 MDs without scope field, enforces ConsistencyGate, and feeds Execution DAG', async () => {
+test('ReqLeadOrchestrator runs AutoGen-style Selector meeting with Human pause, stops at spec and keeps later task and acceptance documents independently versioned', async () => {
   const ws = mkdtempSync(join(tmpdir(), 'forge-reqlead-'));
   try {
     const lead = new ReqLeadOrchestrator();
@@ -73,7 +73,7 @@ test('ReqLeadOrchestrator runs AutoGen-style Selector meeting with Human pause, 
     assert.equal(converged.criticApproved, true);
     assert.equal(converged.humanConfirmed, true);
     assert.equal(converged.consistencyReport?.ok, true);
-    assert.equal(converged.consistencyReport?.canDispatch, true);
+    assert.equal(converged.consistencyReport?.canDispatch, false);
 
     // Verify all 5 core change MDs + 4 companion baseline MDs exist!
     for (const rel of [
@@ -84,8 +84,6 @@ test('ReqLeadOrchestrator runs AutoGen-style Selector meeting with Human pause, 
       'docs/changes/chg-notify-agent/proposal.md',
       'docs/changes/chg-notify-agent/prd.md',
       'docs/changes/chg-notify-agent/spec.md',
-      'docs/changes/chg-notify-agent/tasks.md',
-      'docs/changes/chg-notify-agent/test.md',
     ]) {
       assert.equal(existsSync(join(ws, rel)), true, `Missing ${rel}`);
       const content = readFileSync(join(ws, rel), 'utf8');
@@ -99,7 +97,42 @@ test('ReqLeadOrchestrator runs AutoGen-style Selector meeting with Human pause, 
       );
     }
 
-    // Verify tasks.md parses directly into our Wave 2 Two-Level Execution DAG!
+    const base = 'docs/changes/chg-notify-agent/';
+    for (const path of ['tasks.md', 'test.md'])
+      assert.equal(existsSync(join(ws, base + path)), false);
+    const header = (type: string) =>
+      [
+        '---',
+        'id: changes-' + type,
+        'project: demo',
+        'type: ' + type,
+        'status: draft',
+        'version: 1.0.0',
+        'depends_on:',
+        '  - spec@1.0.0',
+        'updated_at: 2026-12-01',
+        '---',
+        '',
+      ].join('\n');
+    writeProjectDoc(
+      ws,
+      base + 'tasks.md',
+      header('tasks') +
+        [
+          '- [ ] **T1** Deliver notification',
+          '  - [ ] **T1.1** Format payload',
+          '  - [ ] **T1.2** Record HTTP response',
+          '- [ ] **T2** Recover delivery',
+          '  - [ ] **T2.1** Queue missed webhooks',
+          '  - [ ] **T2.2** Escalate exhausted retries',
+        ].join('\n'),
+    );
+    writeProjectDoc(
+      ws,
+      base + 'test.md',
+      header('test') + '# Environment\nHTTP receiver and retry log.',
+    );
+
     const tasksRaw = readFileSync(
       join(ws, 'docs/changes/chg-notify-agent/tasks.md'),
       'utf8',

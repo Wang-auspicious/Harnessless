@@ -1,5 +1,11 @@
-import {existsSync, readdirSync, readFileSync, statSync} from 'node:fs';
-import {dirname, join} from 'node:path';
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+} from 'node:fs';
+import {dirname, join, relative, isAbsolute} from 'node:path';
 import {parseBotRoomSessionId} from '../../shared/bot-group.ts';
 import type {ForgeStore} from '../persistence/database.ts';
 import {parseTasksMarkdown} from '../orchestration/spec-task-graph.ts';
@@ -447,6 +453,8 @@ function readTaskSpecMarkdown(
     const abs = join(changeDir, rel);
     if (!existsSync(abs)) continue;
     try {
+      const local = relative(realpathSync(changeDir), realpathSync(abs));
+      if (local.startsWith('..') || isAbsolute(local)) continue;
       const st = statSync(abs);
       if (st.isFile() && st.size <= 64_000) {
         return {
@@ -461,107 +469,114 @@ function readTaskSpecMarkdown(
   return explicitSpecFile ? {specFile: explicitSpecFile} : {};
 }
 
+function taskCardSteps(task: SessionPlanTaskItem): SessionPlanTaskItem[] {
+  if (!task.markdown || task.parentId) return [];
+  const steps: SessionPlanTaskItem[] = [];
+  let inSteps = false;
+  let fenced = false;
+  for (const line of task.markdown.split(/\r?\n/)) {
+    if (/^\s*(?:```|~~~)/.test(line)) {
+      fenced = !fenced;
+      continue;
+    }
+    if (fenced) continue;
+    if (/^#{1,6}\s/.test(line)) {
+      inSteps =
+        /^#{1,6}\s+(?:\d+[.、)]\s*)?(?:具体任务内容|任务步骤|实施步骤|执行步骤|工作步骤|implementation steps|steps)(?:$|[\s:：（(])/i.test(
+          line,
+        );
+      continue;
+    }
+    if (!inSteps) continue;
+    const step = /^(?:[-*]\s+\[([ xX])\]|\d+[.)、])\s+(.+?)\s*$/.exec(line);
+    if (!step) continue;
+    const number = steps.length + 1;
+    steps.push({
+      id: task.id + '/step-' + number,
+      code: task.code + ' · ' + number,
+      title: step[2]!,
+      parentId: task.id,
+      phaseId: task.phaseId,
+      phaseTitle: task.phaseTitle,
+      specFile: task.specFile,
+      ownerLabel: task.ownerLabel,
+      reqIds: task.reqIds,
+      updatedAt: task.updatedAt,
+      status:
+        step[1] === undefined
+          ? task.status
+          : step[1].toLowerCase() === 'x'
+            ? 'completed'
+            : 'pending',
+      ...(number > 1 && step[1] === undefined
+        ? {deps: [steps[number - 2]!.id]}
+        : {}),
+    });
+  }
+  return steps;
+}
+
 function parseSpecTasksMarkdown(
   markdown: string,
   updatedAt: string,
   tasksFilePath?: string,
 ): RawPhaseSeed[] {
-  if (/<!--\s*(?:stage|phase)\s*:/i.test(markdown)) {
-    const parsed = parseTasksMarkdown(markdown);
-    if (parsed.tasks.length === 0) return [];
-    const phaseMap = new Map<string, RawPhaseSeed>();
-    for (const stage of parsed.stages) {
+  const parsed = parseTasksMarkdown(markdown);
+  if (parsed.tasks.length === 0) return [];
+  const phaseMap = new Map<string, RawPhaseSeed>();
+  for (const stage of parsed.stages) {
+    const order = phaseMap.size + 1;
+    phaseMap.set(stage.stageId, {
+      id: `phase-${stage.stageId.toLowerCase()}`,
+      title: formatPhaseTitle(order, stage.name),
+      order,
+      tasks: [],
+    });
+  }
+  for (const item of parsed.tasks) {
+    let phase = phaseMap.get(item.stageId);
+    if (!phase) {
       const order = phaseMap.size + 1;
-      phaseMap.set(stage.stageId, {
-        id: `phase-${stage.stageId.toLowerCase()}`,
-        title: formatPhaseTitle(order, stage.name),
+      phase = {
+        id: `phase-${item.stageId.toLowerCase()}`,
+        title: formatPhaseTitle(order, item.stageName || `Phase ${order}`),
         order,
         tasks: [],
-      });
-    }
-    for (const item of parsed.tasks) {
-      let phase = phaseMap.get(item.stageId);
-      if (!phase) {
-        const order = phaseMap.size + 1;
-        phase = {
-          id: `phase-${item.stageId.toLowerCase()}`,
-          title: formatPhaseTitle(order, item.stageName || `Phase ${order}`),
-          order,
-          tasks: [],
-        };
-        phaseMap.set(item.stageId, phase);
-      }
-      const {explicitCode, title} = stripLeadingTaskCode(item.title);
-      const specDoc = readTaskSpecMarkdown(
-        tasksFilePath,
-        item.id,
-        item.specFile,
-      );
-      phase.tasks.push({
-        id: item.id,
-        code: normalizeTaskCode(
-          explicitCode ?? item.id,
-          phase.order,
-          phase.tasks.length + 1,
-        ),
-        title: title || normalizePlanTaskTitle(item.title),
-        phaseId: phase.id,
-        phaseTitle: phase.title,
-        status: item.checked ? 'completed' : 'pending',
-        ...(item.owner ? {ownerLabel: item.owner} : {}),
-        ...(item.checkpointId ? {checkpointId: item.checkpointId} : {}),
-        ...(item.reqIds.length > 0 ? {reqIds: item.reqIds} : {}),
-        ...(item.scope && item.scope.length > 0 ? {fileScope: item.scope} : {}),
-        ...(item.deps.length > 0 ? {deps: item.deps} : {}),
-        ...(item.verifyCommand ? {verifyCommand: item.verifyCommand} : {}),
-        ...(specDoc.specFile ? {specFile: specDoc.specFile} : {}),
-        ...(specDoc.markdown ? {markdown: specDoc.markdown} : {}),
-        updatedAt,
-      });
-    }
-    return Array.from(phaseMap.values()).filter(p => p.tasks.length > 0);
-  }
-
-  const phases: RawPhaseSeed[] = [];
-  let current: RawPhaseSeed | null = null;
-  for (const line of markdown.split(/\r?\n/)) {
-    const heading = line.match(/^#{2,3}\s+(.+)$/);
-    if (heading) {
-      const text = normalizePlanTaskTitle(heading[1]!, 96);
-      if (text) {
-        const order = phases.length + 1;
-        current = {
-          id: `phase-${order}`,
-          title: formatPhaseTitle(order, text),
-          order,
-          tasks: [],
-        };
-        phases.push(current);
-      }
-      continue;
-    }
-    const itemMatch = line.match(/^\s*-\s*\[([ xX])\]\s*(.+)$/);
-    if (!itemMatch) continue;
-    if (!current) {
-      current = {
-        id: 'phase-1',
-        title: DEFAULT_PHASE_TITLE,
-        order: 1,
-        tasks: [],
       };
-      phases.push(current);
+      phaseMap.set(item.stageId, phase);
     }
-    const body = itemMatch[2]!.replace(/<!--[\s\S]*?-->/g, '').trim();
-    const task = buildTaskSeed(
-      {status: itemMatch[1]!.toLowerCase() === 'x' ? 'completed' : 'pending'},
-      body,
-      current,
-      current.tasks.length + 1,
-      updatedAt,
+    const split = item.title.match(/^([^：]{2,28})：(.+)$/);
+    const {explicitCode, title} = stripLeadingTaskCode(
+      split?.[1] ?? item.title,
     );
-    if (task) current.tasks.push(task);
+    const specDoc = readTaskSpecMarkdown(tasksFilePath, item.id, item.specFile);
+    phase.tasks.push({
+      id: item.id,
+      ...(item.parentId ? {parentId: item.parentId} : {}),
+      description:
+        split?.[2]?.trim() ??
+        (item.title.length > title.length ? item.title : undefined),
+      code: normalizeTaskCode(
+        explicitCode ?? item.id,
+        phase.order,
+        phase.tasks.length + 1,
+      ),
+      title: title || normalizePlanTaskTitle(item.title),
+      phaseId: phase.id,
+      phaseTitle: phase.title,
+      status: item.checked ? 'completed' : 'pending',
+      ...(item.owner ? {ownerLabel: item.owner} : {}),
+      ...(item.checkpointId ? {checkpointId: item.checkpointId} : {}),
+      ...(item.reqIds.length > 0 ? {reqIds: item.reqIds} : {}),
+      ...(item.scope && item.scope.length > 0 ? {fileScope: item.scope} : {}),
+      ...(item.deps.length > 0 ? {deps: item.deps} : {}),
+      ...(item.verifyCommand ? {verifyCommand: item.verifyCommand} : {}),
+      ...(specDoc.specFile ? {specFile: specDoc.specFile} : {}),
+      ...(specDoc.markdown ? {markdown: specDoc.markdown} : {}),
+      updatedAt,
+    });
   }
-  return phases.filter(p => p.tasks.length > 0);
+  return Array.from(phaseMap.values()).filter(p => p.tasks.length > 0);
 }
 
 function collectSessionThreadFacts(
@@ -842,6 +857,7 @@ export function normalizeSessionChannelId(
 function enrichPhasesWithSpecTasks(
   phases: readonly Omit<SessionPlanPhase, 'completedCount' | 'totalCount'>[],
   specPhases: readonly RawPhaseSeed[],
+  historical = false,
 ): Omit<SessionPlanPhase, 'completedCount' | 'totalCount'>[] {
   if (specPhases.length === 0) return [...phases];
   const specTasks = specPhases.flatMap(p => p.tasks);
@@ -852,7 +868,8 @@ function enrichPhasesWithSpecTasks(
     byId.set(st.id.toLowerCase(), st);
     byCode.set(st.code.replace(/^Task\s+/i, '').toLowerCase(), st);
   }
-  return phases.map(phase => ({
+  const matchedIds = new Map<string, string>();
+  const merged = phases.map(phase => ({
     ...phase,
     tasks: phase.tasks.map(task => {
       const keyCode = task.code.replace(/^Task\s+/i, '').toLowerCase();
@@ -862,12 +879,28 @@ function enrichPhasesWithSpecTasks(
         specTasks.find(
           st => normalizeMatchText(st.title) === normalizeMatchText(task.title),
         );
-      if (!matched) return task;
+      if (!matched || matchedIds.has(matched.id)) return task;
+      if (historical)
+        return {
+          ...task,
+          specFile: task.specFile ?? matched.specFile,
+          markdown: task.markdown ?? matched.markdown,
+          verifyCommand: task.verifyCommand ?? matched.verifyCommand,
+        };
+      matchedIds.set(matched.id, task.id);
       // Preserve canonical immutable title from tasks.md so post-completion telemetry
       // passed via plan_update never overwrites a clean Task x.x.x title.
       return {
         ...task,
         code: matched.code || task.code,
+        parentId: matched.parentId,
+        status:
+          matched.status === 'completed' &&
+          task.status !== 'blocked' &&
+          task.status !== 'failed' &&
+          !task.linkedThreadId
+            ? ('completed' as const)
+            : task.status,
         title: matched.title || task.title,
         description: task.description ?? matched.description,
         specFile: task.specFile ?? matched.specFile,
@@ -880,6 +913,49 @@ function enrichPhasesWithSpecTasks(
         ownerLabel: task.ownerLabel ?? matched.ownerLabel,
       };
     }),
+  }));
+  if (!matchedIds.size) return merged;
+  const remap = (id: string) => matchedIds.get(id) ?? id;
+  for (const stage of specPhases) {
+    const missing = stage.tasks.filter(
+      t => !t.parentId && !matchedIds.has(t.id),
+    );
+    if (!missing.length) continue;
+    const siblingIds = new Set(
+      stage.tasks.filter(t => matchedIds.has(t.id)).map(t => remap(t.id)),
+    );
+    let phase = merged.find(p => p.tasks.some(t => siblingIds.has(t.id)));
+    if (!phase) {
+      const order = merged.length + 1;
+      phase = {
+        id: 'spec-' + stage.id,
+        title: formatPhaseTitle(
+          order,
+          stage.title.replace(/^Phase\s*\d+[:：]\s*/i, ''),
+        ),
+        order,
+        tasks: [],
+      };
+      merged.push(phase);
+    }
+    for (const item of missing)
+      phase.tasks.push({...item, phaseTitle: phase.title, phaseId: phase.id});
+  }
+  for (const item of specTasks) {
+    if (!item.parentId || matchedIds.has(item.id)) continue;
+    const phase = merged.find(p =>
+      p.tasks.some(t => t.id === remap(item.parentId!)),
+    );
+    if (phase)
+      phase.tasks.push({...item, phaseTitle: phase.title, phaseId: phase.id});
+  }
+  return merged.map(phase => ({
+    ...phase,
+    tasks: phase.tasks.map(task => ({
+      ...task,
+      ...(task.parentId ? {parentId: remap(task.parentId)} : {}),
+      ...(task.deps ? {deps: task.deps.map(remap)} : {}),
+    })),
   }));
 }
 
@@ -983,11 +1059,23 @@ export function projectSessionPlan(
     ];
   }
 
+  const parents = new Set(phases.flatMap(p => p.tasks.map(t => t.parentId)));
+  phases = phases.map(phase => ({
+    ...phase,
+    tasks: phase.tasks.flatMap(task =>
+      parents.has(task.id) ? [task] : [task, ...taskCardSteps(task)],
+    ),
+  }));
+
   const previousPlans: SessionPlanHistoryEntry[] = [];
   for (const older of distinctSnapshots.slice(1)) {
     const olderRaw = parseSnapshotPhases(older.payload, older.updatedAt);
     if (olderRaw.length === 0) continue;
-    const enrichedOlder = enrichPhasesWithSpecTasks(olderRaw, diskSpecPhases);
+    const enrichedOlder = enrichPhasesWithSpecTasks(
+      olderRaw,
+      diskSpecPhases,
+      true,
+    );
     const summarizedOlder = summarizeSessionPlan({
       sessionId,
       channelId: older.channelId,

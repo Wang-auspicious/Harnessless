@@ -37,7 +37,6 @@ test('project authority survives reopening and each dispatch observes revocation
       workspacePath: dir,
       changeId: 'demo',
       rawRequest: 'Prepare a project draft',
-      staged: true,
     });
     const autoScope = () =>
       turnHostPermission(

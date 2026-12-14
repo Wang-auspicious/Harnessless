@@ -61,7 +61,7 @@ export const EXTRA_HOST_TOOLS: readonly HostControlToolDefinition[] = [
   {
     name: 'plan_update',
     description:
-      'Publish or update the full multi-phase execution plan for the current session upfront in Step 1 (with all phases and concrete sub-tasks), then update statuses in-place as each task starts, completes, blocks, or fails.',
+      'Plan the requested stage only. Requirements end at specification review. After approval, derive coding tasks from the reviewed spec. Preserve stable phase and task IDs during status updates, including retries.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -185,7 +185,7 @@ export const EXTRA_HOST_TOOLS: readonly HostControlToolDefinition[] = [
   {
     name: 'spec_workflow_run',
     description:
-      'Drive the staged OpenSpec workflow and fixed Multi-Bot Spec Review Group in the active workspace. Phased lifecycle: (1) action="ground" initializes baseline docs and change directories (docs/changes/<change-id>/specs/ & tasks/) WITHOUT dumping stub templates; (2) specialist bots (pm-analyst, architect-lead) author proposal.md, prd.md, design.md, and modular specs/<capability>/spec.md; (3) action="review" with reviewStage="spec" runs evidence-based HAMA-Loop review in the fixed council group; (4) action="revise" records genuine finding resolutions after specialists patch files on disk (also supports living mid-flight spec/task version bumps); (5) AFTER spec convergence, specialists decompose tasks into tasks.md + per-task tasks/T*.md + test.md, then reviewStage="tasks_and_test" verifies them; (6) action="freeze" validates consistency & zero open BLOCKING findings, promotes frontmatter to frozen without overwriting specialist Markdown, writes SHA-256 evidence.md, and hands off tasks.',
+      'Drive the staged OpenSpec workflow and fixed Multi-Bot Spec Review Group in the active workspace. Phased lifecycle: (1) action="ground" initializes baseline docs and change directories (docs/changes/<change-id>/specs/ & tasks/) WITHOUT dumping stub templates; (2) follow draftDispatch one document per call in dependency order: proposal, PRD, required design, then modular specs; read each published document before continuing; (3) action="review" with reviewStage="spec" runs evidence-based HAMA-Loop review in the fixed council group; (4) action="revise" records genuine finding resolutions after specialists patch files on disk (also supports living mid-flight spec/task version bumps); (5) only for requested implementation after spec approval, publish tasks.md, then each task card, then QA writes test.md with observable checks and visual evidence for UI, then reviewStage="tasks_and_test" verifies them; (6) action="freeze" validates consistency & zero open BLOCKING findings, promotes frontmatter to frozen without overwriting specialist Markdown, writes SHA-256 evidence.md, and hands off tasks.',
     inputSchema: {
       type: 'object',
       properties: {

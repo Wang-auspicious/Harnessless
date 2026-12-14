@@ -3514,7 +3514,10 @@ export function ForgeStudioApp(): ReactElement {
                 }
                 liveThreads={liveThreads}
                 onOpenInbox={() => setActiveNav('attention')}
-                onOpenTaskFlow={sid => {
+                sessionPlan={sessionPlan}
+                projectTitle={detail?.session.title}
+                onOpenTaskFlow={(sid, task) => {
+                  setFocusedFlowTask(task ?? null);
                   setActiveSessionId(sid);
                   void loadSessionDetail(sid);
                   setActiveNav('chat');

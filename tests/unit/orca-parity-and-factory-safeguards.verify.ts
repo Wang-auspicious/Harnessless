@@ -1,3 +1,4 @@
+import {existingChange} from './existing-change.ts';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {
@@ -396,6 +397,7 @@ test('Track D & E: HAMA-Loop Brownfield onboarding, single persistent BotGroup, 
 
   try {
     // D1 & D2: Multi-requirement EARS generation + Brownfield onboarding
+    existingChange(ws, 'chg-stats-limiter', ['Expose stats', 'Limit requests']);
     const wf1 = await service.startWorkflow({
       workspacePath: ws,
       changeId: 'chg-stats-limiter',
@@ -421,6 +423,7 @@ test('Track D & E: HAMA-Loop Brownfield onboarding, single persistent BotGroup, 
     assert.equal(prdParsed.frontmatter?.owner, 'pm-analyst');
 
     // D3: Single persistent requirement BotGroup reused across 2 workflows
+    existingChange(ws, 'chg-health-headers', ['Add X-Service-Version header']);
     const wf2 = await service.startWorkflow({
       workspacePath: ws,
       changeId: 'chg-health-headers',

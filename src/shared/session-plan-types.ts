@@ -13,6 +13,7 @@ export type SessionPlanSource = 'journal_plan' | 'spec_tasks' | 'threads';
 export interface SessionPlanTaskItem {
   readonly id: string;
   readonly code: string;
+  readonly parentId?: string;
   readonly title: string;
   readonly description?: string;
   readonly specFile?: string;

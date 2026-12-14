@@ -9,6 +9,47 @@ import type {
 } from '../../shared/twin-checkpoint-types.ts';
 import type {UnifiedThreadProjection} from '../../shared/v4-types.ts';
 
+import type {SessionPlanView} from '../../shared/session-plan-types.ts';
+
+export function sessionPlanToParsedTasksMd(
+  plan?: SessionPlanView | null,
+): ParsedTasksMdResult | null {
+  if (!plan?.phases.length) return null;
+  return {
+    stages: plan.phases.map(p => ({stageId: p.id, name: p.title})),
+    tasks: plan.phases.flatMap(phase =>
+      phase.tasks.map((task, index): ParsedTaskMdItem => ({
+        id: task.id,
+        code: task.code,
+        title: task.title,
+        description: task.description,
+        checked: task.status === 'completed',
+        status:
+          task.status === 'completed'
+            ? 'done'
+            : task.status === 'in_progress'
+              ? 'running'
+              : task.status === 'blocked'
+                ? 'awaiting_human'
+                : task.status,
+        stageId: phase.id,
+        stageName: phase.title,
+        parentId: task.parentId ?? null,
+        deps: task.deps ?? [],
+        linkedThreadId: task.linkedThreadId,
+        owner: task.ownerLabel ?? '',
+        checkpointId: task.checkpointId ?? null,
+        reqIds: task.reqIds ?? [],
+        scope: task.fileScope,
+        specFile: task.specFile,
+        verifyCommand: task.verifyCommand,
+        lineNumber: index + 1,
+      })),
+    ),
+    errors: [],
+  };
+}
+
 export interface FlowPlanTaskLike {
   readonly id: string;
   readonly title: string;
@@ -53,6 +94,10 @@ export interface ParsedTaskMdStage {
 }
 
 export interface ParsedTaskMdItem {
+  readonly code?: string;
+  readonly status?: FlowNodeStatus;
+  readonly linkedThreadId?: string;
+  readonly description?: string;
   readonly id: string;
   readonly title: string;
   readonly checked: boolean;
@@ -195,12 +240,22 @@ export function parseTasksMarkdown(markdown: string): ParsedTasksMdResult {
     stageId: 'S0',
     name: 'Plan',
   };
+  const explicitStages = /<!--\s*(?:stage|phase)\s*:/i.test(markdown);
   const stageSeen = new Set<string>();
   const indentStack: Array<{indent: number; id: string}> = [];
 
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i]!;
     const lineNumber = i + 1;
+    const heading = !explicitStages && line.match(/^#{2,3}\s+(.+)$/);
+    if (heading) {
+      currentStage = {
+        stageId: 'P' + (stages.length + 1),
+        name: heading[1]!.trim(),
+      };
+      indentStack.length = 0;
+      continue;
+    }
 
     // Stage directive comment: <!-- stage: S1 | name: ... | gate: ... -->
     const stageMatch = line.match(/<!--\s*(?:stage|phase)\s*:\s*([^>]+)-->/i);
@@ -217,6 +272,7 @@ export function parseTasksMarkdown(markdown: string): ParsedTasksMdResult {
         if (k === 'name' || k === 'title') name = v;
         if (k === 'gate') gate = v;
       }
+      indentStack.length = 0;
       currentStage = {stageId: firstVal, name, gate};
       if (!stageSeen.has(firstVal)) {
         stages.push(currentStage);
@@ -239,7 +295,11 @@ export function parseTasksMarkdown(markdown: string): ParsedTasksMdResult {
       /^\*\*(?:Task\s+)?([A-Za-z0-9._-]+)\*\*\s*(.+)$/i,
     );
     const explicitId = meta.id || boldIdMatch?.[1] || `T${tasks.length + 1}`;
-    const cleanTitle = (boldIdMatch?.[2] ?? visibleBody).trim();
+    const rawTitle = (boldIdMatch?.[2] ?? visibleBody).trim();
+    const tag = rawTitle.match(
+      /^\[(?:ADDED|MODIFIED|REMOVED)\s*[·|:]\s*(REQ-[\w.-]+)\]\s*/i,
+    );
+    const cleanTitle = tag ? rawTitle.slice(tag[0].length) : rawTitle;
 
     while (
       indentStack.length > 0 &&
@@ -269,6 +329,7 @@ export function parseTasksMarkdown(markdown: string): ParsedTasksMdResult {
             .filter(Boolean)
         : [];
 
+    if (!reqIds.length && tag) reqIds.push(tag[1]!);
     const scope =
       meta.scope && meta.scope !== '-' && meta.scope !== 'none'
         ? meta.scope
@@ -298,7 +359,7 @@ export function parseTasksMarkdown(markdown: string): ParsedTasksMdResult {
       stageName: currentStage.name,
       parentId,
       deps,
-      owner: meta.owner || 'codex',
+      owner: meta.owner || '',
       checkpointId:
         meta.cp && meta.cp !== '-' && meta.cp !== 'none'
           ? meta.cp
@@ -503,16 +564,7 @@ export function buildOverviewExecutionFlow(
   const logs: FlowLogEntry[] = [];
   let totalMs = 0;
 
-  const hasStructuredSpecTasks = Boolean(
-    input.parsedTasksMd &&
-    input.parsedTasksMd.tasks.length > 0 &&
-    input.parsedTasksMd.tasks.some(
-      t => Boolean(t.checkpointId) || t.deps.length > 0 || t.reqIds.length > 0,
-    ),
-  );
-
-  // Source 1: Real liveThreads when no structured Spec/Checkpoint DAG is present
-  if (input.liveThreads.length > 0 && !hasStructuredSpecTasks) {
+  if (input.liveThreads.length > 0 && !input.parsedTasksMd?.tasks.length) {
     const orchestratorId = 'orch-root';
     nodes.push({
       id: orchestratorId,
@@ -533,7 +585,7 @@ export function buildOverviewExecutionFlow(
       checkpointId: null,
       linkedThreadId: null,
       linkedTaskId: null,
-      drilldownCount: input.liveThreads.length,
+      drilldownCount: 0,
       inputRows: [
         {
           key: lang === 'en' ? 'Session' : '主会话',
@@ -589,9 +641,6 @@ export function buildOverviewExecutionFlow(
         durMs > 0 ? formatMs(durMs) : status === 'running' ? '...' : '—';
       const stage = inferStageFromText(`${th.title} ${th.mode}`, lang);
       const nodeId = `th:${th.threadId}`;
-      const checkpointsForThread =
-        input.twinGraph?.nodes.filter(n => n.status !== 'ghost').length ?? 3;
-
       nodes.push({
         id: nodeId,
         title: th.title,
@@ -626,7 +675,7 @@ export function buildOverviewExecutionFlow(
         checkpointId: null,
         linkedThreadId: th.threadId,
         linkedTaskId: null,
-        drilldownCount: Math.max(3, checkpointsForThread),
+        drilldownCount: 0,
         inputRows: [
           {
             key: lang === 'en' ? 'Repository' : '仓库',
@@ -730,7 +779,7 @@ export function buildOverviewExecutionFlow(
         checkpointId: null,
         linkedThreadId: th.threadId,
         linkedTaskId: null,
-        drilldownCount: 3,
+        drilldownCount: 0,
         inputRows: [
           {
             key: lang === 'en' ? 'Scope' : '复核范围',
@@ -842,7 +891,7 @@ export function buildOverviewExecutionFlow(
       checkpointId: null,
       linkedThreadId: null,
       linkedTaskId: null,
-      drilldownCount: 2,
+      drilldownCount: 0,
       inputRows: [
         {
           key: lang === 'en' ? 'Threads' : '汇总线程数',
@@ -905,23 +954,18 @@ export function buildOverviewExecutionFlow(
       'schedule',
     ];
 
-    const matchLiveThread = (
-      item: ParsedTaskMdItem,
-    ): UnifiedThreadProjection | null => {
-      if (input.liveThreads.length === 0) return null;
-      const needleId = item.id.toLowerCase();
-      const needleTitle = item.title.toLowerCase();
-      for (const th of input.liveThreads) {
-        const hay = `${th.title} ${th.goal || ''}`.toLowerCase();
-        if (
-          hay.includes(`task ${needleId}`) ||
-          hay.includes(needleId) ||
-          (needleTitle.length >= 4 && hay.includes(needleTitle.slice(0, 12)))
-        ) {
-          return th;
-        }
-      }
-      return null;
+    const matchLiveThread = (item: ParsedTaskMdItem) => {
+      if (item.status)
+        return input.liveThreads.find(
+          th => th.threadId === item.linkedThreadId,
+        );
+      const token = item.id.toLowerCase();
+      return input.liveThreads.find(th =>
+        (th.title + ' ' + (th.goal ?? ''))
+          .toLowerCase()
+          .split(/[^a-z0-9_.-]+/)
+          .includes(token),
+      );
     };
 
     const formatCanonicalTaskCode = (rawId: string): string => {
@@ -944,29 +988,32 @@ export function buildOverviewExecutionFlow(
       const brand = normalizeBrand(
         matchedThread?.modelLabel || matchedThread?.vendorBrand || item.owner,
       );
-      const status: FlowNodeStatus = matchedThread
-        ? mapThreadStatus(matchedThread.status)
-        : item.checked
-          ? 'done'
-          : 'pending';
+      const status: FlowNodeStatus =
+        item.status ??
+        (matchedThread
+          ? mapThreadStatus(matchedThread.status)
+          : item.checked
+            ? 'done'
+            : 'pending');
       const durMs = matchedThread ? computeThreadDurationMs(matchedThread) : 0;
       totalMs += durMs;
       const durLabel =
         durMs > 0 ? formatMs(durMs) : status === 'running' ? '...' : '—';
-      const canonicalCode = formatCanonicalTaskCode(item.id);
-      const cleanTitle = item.title.replace(
-        new RegExp(
-          `^${canonicalCode.replace(/\./g, '\\.')}\\s*[:：·-]?\\s*`,
-          'i',
-        ),
-        '',
-      );
+      const canonicalCode = item.code ?? formatCanonicalTaskCode(item.id);
+      const cleanTitle = item.title.startsWith(canonicalCode + ' ')
+        ? item.title.slice(canonicalCode.length).trim()
+        : item.title;
       const node: FlowCardNode = {
         id: `md:${item.id}`,
         title: `${canonicalCode} ${cleanTitle || item.title}`.trim(),
-        subtitle: brandSubtitle(brand, matchedThread?.modelLabel),
+        subtitle: matchedThread
+          ? brandSubtitle(brand, matchedThread.modelLabel)
+          : item.owner ||
+            item.reqIds.join(', ') ||
+            (lang === 'en' ? 'Unassigned' : '未分派'),
         description:
           matchedThread?.lastSummary ||
+          item.description ||
           (item.scope?.length
             ? item.scope.join(', ')
             : item.reqIds.length > 0
@@ -981,21 +1028,33 @@ export function buildOverviewExecutionFlow(
               ? 'Running...'
               : '运行中...'
             : `${Math.max(1, matchedThread.eventCount)} ${lang === 'en' ? 'events' : '步'} · ${durLabel}`
-          : item.checked
+          : status === 'running'
             ? lang === 'en'
-              ? 'Completed'
-              : '已完成'
-            : lang === 'en'
-              ? 'Ready'
-              : '待执行',
+              ? 'Running'
+              : '进行中'
+            : status === 'failed'
+              ? lang === 'en'
+                ? 'Failed'
+                : '失败'
+              : status === 'awaiting_human'
+                ? lang === 'en'
+                  ? 'Blocked'
+                  : '受阻'
+                : status === 'done'
+                  ? lang === 'en'
+                    ? 'Completed'
+                    : '已完成'
+                  : lang === 'en'
+                    ? 'Ready'
+                    : '待执行',
         durationLabel: durLabel,
         brand,
         col,
         row,
         checkpointId: item.checkpointId,
-        linkedThreadId: matchedThread?.threadId ?? null,
+        linkedThreadId: item.linkedThreadId ?? matchedThread?.threadId ?? null,
         linkedTaskId: item.id,
-        drilldownCount: Math.max(1, children.length),
+        drilldownCount: children.length,
         inputRows: [
           {
             key: lang === 'en' ? 'Task' : '任务编号',
@@ -1182,7 +1241,7 @@ export function buildOverviewExecutionFlow(
           id: `e-${src.id}-${cpNodeId}`,
           source: src.id,
           target: cpNodeId,
-          label: src.checkpointId || cpCode,
+          label: src.checkpointId || '',
           active: src.status === 'done',
         });
       }
@@ -1306,7 +1365,7 @@ export function buildOverviewExecutionFlow(
         checkpointId: tn.id,
         linkedThreadId: null,
         linkedTaskId: null,
-        drilldownCount: Math.max(1, tn.acceptanceChecks.length),
+        drilldownCount: 0,
         inputRows: [
           {key: 'Checkpoint', value: `${tn.code} (${tn.id})`, status: 'ok'},
           {key: 'Input Contract', value: tn.inputContract || '—'},
@@ -1377,7 +1436,7 @@ export function buildOverviewExecutionFlow(
         checkpointId: task.checkpointId ?? null,
         linkedThreadId: null,
         linkedTaskId: task.id,
-        drilldownCount: Math.max(1, files.length),
+        drilldownCount: 0,
         inputRows: [
           {key: 'Task ID', value: task.id},
           {key: 'Files', value: files.join(', ') || '—'},
@@ -1536,15 +1595,22 @@ export function buildTaskDrilldownFlow(
       const logs: FlowLogEntry[] = [];
       children.forEach((child, idx) => {
         const brand = normalizeBrand(child.owner);
-        const status: FlowNodeStatus = child.checked ? 'done' : 'pending';
+        const status: FlowNodeStatus =
+          child.status ?? (child.checked ? 'done' : 'pending');
         const nodeId = `sub:${child.id}`;
         nodes.push({
           id: nodeId,
-          title: `${child.id} · ${child.title}`,
-          subtitle: brandSubtitle(brand),
-          description: child.checkpointId
-            ? `Checkpoint ${child.checkpointId}`
-            : child.stageName,
+          title: `${child.code ?? child.id} · ${child.title}`,
+          subtitle:
+            child.owner ||
+            child.reqIds.join(', ') ||
+            (lang === 'en' ? 'Unassigned' : '未分派'),
+          description:
+            child.description ||
+            child.scope?.join(', ') ||
+            (child.checkpointId
+              ? `Checkpoint ${child.checkpointId}`
+              : child.stageName),
           stageLabel: `Step ${idx + 1}`,
           stageTone: idx === children.length - 1 ? 'verify' : 'generate',
           status,
@@ -1560,37 +1626,43 @@ export function buildTaskDrilldownFlow(
           col: idx,
           row: 0,
           checkpointId: child.checkpointId,
-          linkedThreadId: null,
+          linkedThreadId: child.linkedThreadId ?? null,
           linkedTaskId: child.id,
           drilldownCount: 0,
           inputRows: [
-            {key: 'Subtask', value: child.id, status: 'ok'},
+            {
+              key: lang === 'en' ? 'Subtask' : '子任务',
+              value: child.code ?? child.id,
+              status: 'ok',
+            },
             {key: 'Deps', value: child.deps.join(', ') || 'None'},
           ],
           outputRows: [
             {
               key: 'Status',
-              value: child.checked ? 'done' : 'pending',
+              value: status,
               status: child.checked ? 'ok' : 'muted',
             },
           ],
           diffSummary: null,
         });
-        if (idx > 0) {
-          edges.push({
-            id: `e-sub-${idx}`,
-            source: `sub:${children[idx - 1]!.id}`,
-            target: nodeId,
-            label: lang === 'en' ? 'next' : '推进',
-            active: children[idx - 1]!.checked,
-          });
+        for (const dep of child.deps) {
+          const source = children.find(t => t.id === dep);
+          if (source)
+            edges.push({
+              id: 'sub:' + dep + '->' + child.id,
+              source: 'sub:' + dep,
+              target: nodeId,
+              label: dep,
+              active: source.checked,
+            });
         }
         logs.push({
           id: `log-${nodeId}`,
           stageLabel: `Step ${idx + 1}`,
           stageTone: 'generate',
           nodeId,
-          title: `${child.id} · ${child.title}`,
+          title: `${child.code ?? child.id} · ${child.title}`,
           brand,
           durationLabel: '—',
           status,
@@ -1606,97 +1678,27 @@ export function buildTaskDrilldownFlow(
         edges,
         logs,
         totalDurationLabel: parent.durationLabel,
-        needsHumanCount: 0,
+        needsHumanCount: nodes.filter(n => n.status === 'awaiting_human')
+          .length,
       };
     }
   }
 
-  const stages = [
-    ['explore', 'Context and scope', '上下文与范围', 'ingest', 0, 0],
-    ['implement', 'Scoped edit', '限定文件修改', 'generate', 1, 0],
-    ['test', 'Unit tests', '单元测试', 'verify', 2, 0],
-    ['repair', 'Repair and retest', '修复与复测', 'followup', 2, 1],
-    ['ci', 'CI checks', 'CI 检查', 'verify', 3, 0],
-    ['accept', 'Acceptance', '验收', 'review', 4, 0],
-  ] as const;
-  const steps: FlowCardNode[] = stages.map(([id, en, zh, tone, col, row]) => ({
-    id: parentNodeId + ':' + id,
-    title: lang === 'en' ? en : zh,
-    stageLabel: lang === 'en' ? en : zh,
-    subtitle: '',
-    description: '',
-    metricLabel: lang === 'en' ? 'Awaiting evidence' : '待验证',
-    stageTone: tone,
-    status: 'pending',
-    durationLabel: '—',
-    brand: parent?.brand ?? 'master',
-    col,
-    row,
-    checkpointId: null,
-    linkedThreadId: parent?.linkedThreadId ?? null,
-    linkedTaskId: parent?.linkedTaskId ?? null,
-    drilldownCount: 0,
-    inputRows: [],
-    outputRows: [],
-    diffSummary: null,
-  }));
-  const edges: FlowCardEdge[] = [
-    {
-      id: 'e-sub-1-2',
-      source: steps[0]!.id,
-      target: steps[1]!.id,
-      label: lang === 'en' ? 'baseline' : '基线就绪',
-      active: false,
-    },
-    {
-      id: 'e-sub-2-3',
-      source: steps[1]!.id,
-      target: steps[2]!.id,
-      label: lang === 'en' ? 'unit test' : '跑最小单测',
-      active: false,
-    },
-    {
-      id: 'e-sub-3-repair',
-      source: steps[2]!.id,
-      target: steps[3]!.id,
-      label: lang === 'en' ? '1st fail → patch' : '首轮失败→微调',
-      active: false,
-    },
-    {
-      id: 'e-sub-repair-ci',
-      source: steps[3]!.id,
-      target: steps[4]!.id,
-      label: lang === 'en' ? 'rerun green' : '复跑转绿→进CI',
-      active: false,
-    },
-    {
-      id: 'e-sub-3-ci',
-      source: steps[2]!.id,
-      target: steps[4]!.id,
-      label: lang === 'en' ? 'to CI' : '送 CI 层',
-      active: false,
-    },
-    {
-      id: 'e-sub-ci-verify',
-      source: steps[4]!.id,
-      target: steps[5]!.id,
-      label: lang === 'en' ? 'CI green' : 'CI 全绿→验收',
-      active: false,
-    },
-  ];
-
+  const members = parent?.id.startsWith('cp:stage-')
+    ? overview.nodes.filter(n => n.linkedTaskId && n.col === parent.col - 1)
+    : [];
+  const ids = new Set(members.map(n => n.id));
   return {
     level: 'drilldown',
     parentNodeId,
     breadcrumbRoot: overview.breadcrumbRoot,
     breadcrumbCurrent: title,
-    nodes: steps,
-    edges,
-    logs: [],
+    nodes: members.map((n, index) => ({...n, col: index, row: 0})),
+    edges: overview.edges.filter(e => ids.has(e.source) && ids.has(e.target)),
+    logs: overview.logs.filter(l => ids.has(l.nodeId)),
     totalDurationLabel: parent?.durationLabel ?? '—',
-    needsHumanCount:
-      parent?.status === 'awaiting_human' || parent?.status === 'paused'
-        ? 1
-        : 0,
+    needsHumanCount: members.filter(
+      n => n.status === 'failed' || n.status === 'awaiting_human',
+    ).length,
   };
 }

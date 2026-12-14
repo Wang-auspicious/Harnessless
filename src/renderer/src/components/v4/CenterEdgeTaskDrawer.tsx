@@ -96,7 +96,7 @@ function buildTaskSpecMarkdown(
   return lines.join('\n');
 }
 
-function toDrawerTaskItem(
+export function toDrawerTaskItem(
   phase: SessionPlanPhase,
   task: SessionPlanTaskItem,
 ): DrawerTaskItem {

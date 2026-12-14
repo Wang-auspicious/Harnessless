@@ -1,5 +1,6 @@
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -312,6 +313,7 @@ export function writeProjectDoc(
 export function buildBaselineTemplate(
   kind: 'CONSTRAINTS.md' | 'CONTEXT.md' | 'DECISIONS.md' | 'HANDOFF.md',
   projectName: string,
+  workspacePath?: string,
 ): string {
   const now = new Date().toISOString();
   switch (kind) {
@@ -333,7 +335,34 @@ updated_at: ${now}
 | Verification | Every task requires real-environment execution evidence, never static code review alone. |
 | Scope Discipline | Only edit authorized files; escalate schema or interface breaks before proceeding. |
 `;
-    case 'CONTEXT.md':
+    case 'CONTEXT.md': {
+      const entries = workspacePath
+        ? readdirSync(workspacePath, {withFileTypes: true})
+            .filter(
+              e =>
+                e.isDirectory() &&
+                !e.name.startsWith('.') &&
+                !['node_modules', 'dist', 'build'].includes(e.name),
+            )
+            .slice(0, 30)
+            .map(e => '- ' + e.name + '/')
+        : [];
+      let scripts: string[] = [];
+      if (workspacePath) {
+        try {
+          const file = join(workspacePath, 'package.json');
+          const stat = lstatSync(file, {throwIfNoEntry: false});
+          const pkg =
+            stat?.isFile() && stat.size <= 1024 * 1024
+              ? JSON.parse(readFileSync(file, 'utf8'))
+              : {};
+          scripts = Object.keys(pkg.scripts ?? {})
+            .filter(name => /^[a-zA-Z0-9:_-]+$/.test(name))
+            .map(name => '- npm run ' + name);
+        } catch {
+          scripts = [];
+        }
+      }
       return `---
 id: baseline-context
 project: ${projectName}
@@ -345,18 +374,12 @@ updated_at: ${now}
 
 # Project Context Map
 
-## Directory Responsibilities
-| Path | Purpose |
-| --- | --- |
-| \`src/\` | Core runtime, domain engines, storage, and HTTP APIs |
-| \`src/renderer/\` | Desktop UI components, views, and visual tokens |
-| \`tests/\` | Automated behavioral unit and end-to-end verification suites |
+## Workspace directories
+${entries.join('\n')}
 
-## Key Commands
-- Typecheck: \`npm run typecheck\`
-- Build: \`npm run build\`
-- UI Probe: \`npm run verify:ui-probe\`
+${scripts.length ? '## Available commands\n' + scripts.join('\n') : ''}
 `;
+    }
     case 'DECISIONS.md':
       return `---
 id: baseline-decisions
@@ -412,7 +435,11 @@ export function initProjectBaselineDocs(
     const relPath = subDir ? `${subDir}/${kind}` : kind;
     const full = assertSafeWorkspaceDocPath(root, relPath);
     if (!existsSync(full) && !existsSync(join(root, kind))) {
-      writeProjectDoc(root, relPath, buildBaselineTemplate(kind, projectName));
+      writeProjectDoc(
+        root,
+        relPath,
+        buildBaselineTemplate(kind, projectName, root),
+      );
       created.push(relPath);
     }
   }

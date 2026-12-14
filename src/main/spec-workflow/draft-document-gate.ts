@@ -1,3 +1,10 @@
+import {
+  currentSpecificationApproved,
+  listChangePackageFiles,
+} from './change-package-documents.ts';
+import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {parseTasksMarkdown} from '../orchestration/spec-task-graph.ts';
 import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
 import {
   extractFrontmatterMap,
@@ -27,33 +34,85 @@ export function draftDocumentWorkflow<
   );
 }
 
+export function nextDraftDocument(workflow: RequirementSpecWorkflow) {
+  const prefix = 'docs/changes/' + workflow.changeId + '/';
+  const files = listChangePackageFiles(
+    workflow.workspacePath,
+    workflow.changeId,
+  ).map(path => path.slice(prefix.length));
+  if (!files.includes('proposal.md'))
+    return {botId: 'pm-analyst', file: 'proposal.md'};
+  if (!files.includes('prd.md')) return {botId: 'pm-analyst', file: 'prd.md'};
+  if (workflow.triage?.requiresDesignDoc && !files.includes('design.md'))
+    return {botId: 'architect-lead', file: 'design.md'};
+  const needSpec = workflow.modules.find(
+    name => !files.includes('specs/' + name + '/spec.md'),
+  );
+  if (
+    needSpec ||
+    !files.some(path => path === 'spec.md' || path.endsWith('/spec.md'))
+  ) {
+    return {
+      botId: 'architect-lead',
+      file: 'specs/' + (needSpec || workflow.changeId) + '/spec.md',
+    };
+  }
+  if (!currentSpecificationApproved(workflow))
+    return {reviewStage: 'spec'} as const;
+  if (!files.includes('tasks.md'))
+    return {botId: 'architect-lead', file: 'tasks.md'};
+  const tasks = parseTasksMarkdown(
+    readFileSync(join(workflow.workspacePath, prefix, 'tasks.md'), 'utf8'),
+  );
+  if (!tasks.tasks.length || tasks.errors.length)
+    return {botId: 'architect-lead', file: 'tasks.md'};
+  for (const task of tasks.tasks) {
+    if (task.parentId && !task.specFile) continue;
+    const file =
+      task.specFile ??
+      'tasks/' + (/^T/i.test(task.id) ? task.id : 'Task-' + task.id) + '.md';
+    if (!files.includes(file)) return {botId: 'architect-lead', file};
+  }
+  if (!files.includes('test.md'))
+    return {botId: 'qa-visual-verifier', file: 'test.md'};
+  return {reviewStage: 'tasks_and_test'} as const;
+}
+
 export function draftAuthorScope(
   workflow: RequirementSpecWorkflow,
   bot: unknown,
   files: readonly string[],
 ) {
-  const approved =
-    workflow.reviewRounds
-      .filter(r => r.reviewStage === 'spec' || r.reviewStage === 'full')
-      .at(-1)?.outcome === 'approved';
-  return files.every(file => {
-    const path = file.slice(('docs/changes/' + workflow.changeId + '/').length);
-    if (bot === 'qa-visual-verifier') return path === 'test.md';
-    if (bot === 'architect-lead')
-      return (
-        path === 'design.md' ||
-        path.startsWith('specs/') ||
-        (approved && (path === 'tasks.md' || path.startsWith('tasks/')))
-      );
+  if (files.length !== 1 || !draftDocumentWorkflow([workflow], files))
+    return false;
+  const prefix = 'docs/changes/' + workflow.changeId + '/';
+  const path = files[0]!.slice(prefix.length);
+  const existing = listChangePackageFiles(
+    workflow.workspacePath,
+    workflow.changeId,
+  );
+  const has = (file: string) => existing.includes(prefix + file);
+  if (path === 'proposal.md') return bot === 'pm-analyst';
+  if (!has('proposal.md')) return false;
+  if (path === 'prd.md') return bot === 'pm-analyst';
+  if (!has('prd.md')) return false;
+  if (path === 'design.md') return bot === 'architect-lead';
+  if (workflow.triage?.requiresDesignDoc && !has('design.md')) return false;
+  if (path.startsWith('specs/')) return bot === 'architect-lead';
+  if (
+    !existing.some(file => file.endsWith('/spec.md')) ||
+    !currentSpecificationApproved(workflow)
+  )
+    return false;
+  if (path === 'test.md') {
+    const next = nextDraftDocument(workflow);
     return (
-      bot === 'pm-analyst' &&
-      (workflow.triage?.tier === 'T1' ||
-        path === 'proposal.md' ||
-        path === 'prd.md' ||
-        path === 'tasks.md' ||
-        path.startsWith('tasks/'))
+      bot === 'qa-visual-verifier' &&
+      (next.file === 'test.md' || next.reviewStage === 'tasks_and_test')
     );
-  });
+  }
+  if (bot !== 'architect-lead' && bot !== 'pm-analyst') return false;
+  return path === 'tasks.md' || (path.startsWith('tasks/') && has('tasks.md'));
 }
 
 export function normalizeDraftHeader(text: string): string {

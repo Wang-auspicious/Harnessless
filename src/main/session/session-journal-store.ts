@@ -527,11 +527,7 @@ export class SessionJournalStore {
     channelId?: string,
     options?: {readonly excludeTurnId?: string},
   ): SessionJournalEntry | null {
-    const clauses = [
-      'session_id = ?',
-      "kind = 'plan_snapshot'",
-      'superseded_by_attempt_id IS NULL',
-    ];
+    const clauses = ['session_id = ?', "kind = 'plan_snapshot'"];
     const params: (string | number)[] = [sessionId];
     if (channelId) {
       clauses.push('channel_id = ?');
@@ -568,11 +564,7 @@ export class SessionJournalStore {
     channelId?: string,
     limit = 6,
   ): readonly SessionJournalEntry[] {
-    const clauses = [
-      'session_id = ?',
-      "kind = 'plan_snapshot'",
-      'superseded_by_attempt_id IS NULL',
-    ];
+    const clauses = ['session_id = ?', "kind = 'plan_snapshot'"];
     const params: (string | number)[] = [sessionId];
     if (channelId) {
       clauses.push('channel_id = ?');

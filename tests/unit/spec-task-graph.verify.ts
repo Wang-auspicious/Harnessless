@@ -138,10 +138,11 @@ test('builds two-level Overview -> Single-Task Drill-Down Execution DAG from rea
     drill.breadcrumbCurrent,
     'JSONCrack：补齐 isColorFormat 边界与 35 项单测',
   );
-  assert.equal(drill.nodes.length, 6);
-  assert.ok(
-    drill.nodes.every(n => n.status === 'pending' && !n.runLogs?.length),
-  );
+  assert.deepEqual(drill.nodes, []);
   assert.deepEqual(drill.logs, []);
-  assert.ok(drill.edges.every(e => !e.active));
+  assert.deepEqual(drill.edges, []);
+  assert.equal(
+    overview.nodes.find(n => n.id === 'th:th-jsoncrack')?.drilldownCount,
+    0,
+  );
 });

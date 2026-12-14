@@ -784,6 +784,12 @@ export async function handleOrchestrationRoute(
     const botIds = parseStringArray(body.botIds);
     const extraGuidance = optStr(body, 'extraGuidance', 4000);
     const workflow = await master.specWorkflows.runBotGroupReview(id, {
+      reviewStage:
+        body.reviewStage === 'spec' ||
+        body.reviewStage === 'tasks_and_test' ||
+        body.reviewStage === 'full'
+          ? body.reviewStage
+          : undefined,
       botIds: botIds.length > 0 ? botIds : undefined,
       extraGuidance,
     });
