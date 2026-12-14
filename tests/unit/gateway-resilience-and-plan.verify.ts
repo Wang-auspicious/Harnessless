@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdirSync, mkdtempSync, rmSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {it} from 'node:test';
@@ -184,7 +184,7 @@ it('preserves incomplete plan state across interrupted turns when continuing on 
       allowCli: true,
     });
     const planItems = [
-      {content: 'Inspect gateway logs', status: 'completed' as const},
+      {content: 'Inspect gateway logs', status: 'pending' as const},
       {content: 'Verify build gates', status: 'pending' as const},
     ];
     runtime.master.sessionRunner.journalStore.upsertStreamItem({
@@ -198,13 +198,10 @@ it('preserves incomplete plan state across interrupted turns when continuing on 
       payload: {items: planItems},
     });
 
-    const inherited = runtime.master.sessionRunner.journalStore.getLatestPlan(
-      session.id,
-      channelId,
-      {onlyIncomplete: true, excludeTurnId: 'next-post-id'},
+    writeFileSync(
+      join(workspace, 'tasks.md'),
+      '## Recovery\n- [x] **T1** Inspect gateway logs\n- [ ] **T2** Verify build gates\n',
     );
-    assert.deepEqual(inherited, planItems);
-
     const p2 = await collab.postToChannel(session.id, {
       channelId,
       content: '@coordinator Continue with new model',
@@ -212,15 +209,21 @@ it('preserves incomplete plan state across interrupted turns when continuing on 
       allowCli: true,
     });
     assert.equal(p2.spawnedCount, 1);
-    assert.match(seenPrompts.at(-1) ?? '', /Inspect gateway logs/);
-    assert.match(seenPrompts.at(-1) ?? '', /Verify build gates/);
-    const doneInherited =
-      runtime.master.sessionRunner.journalStore.getLatestPlan(
-        session.id,
-        channelId,
-        {onlyIncomplete: true, excludeTurnId: 'third-post-id'},
-      );
-    assert.equal(doneInherited, undefined);
+    assert.match(
+      seenPrompts.at(-1) ?? '',
+      /\[completed\][^\n]*Inspect gateway logs/,
+    );
+    assert.match(
+      seenPrompts.at(-1) ?? '',
+      /\[pending\][^\n]*Verify build gates/,
+    );
+    await collab.postToChannel(session.id, {
+      channelId,
+      content: '@coordinator What changed?',
+      language: 'en',
+      allowCli: true,
+    });
+    assert.doesNotMatch(seenPrompts.at(-1) ?? '', /Current active plan/);
   } finally {
     await runtime.stop();
     rmSync(root, {recursive: true, force: true});

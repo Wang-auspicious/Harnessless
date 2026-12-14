@@ -331,19 +331,33 @@ export function normalizePlanUpdatePayload(
     })),
   }));
 
-  const items: ConversationPlanItem[] = parsed.flatMap(phase =>
-    phase.tasks.map(task => ({
-      content: `[${phase.title}] ${task.title}`.slice(0, 240),
-      status:
-        task.status === 'completed'
-          ? 'completed'
-          : task.status === 'in_progress'
-            ? 'in_progress'
-            : 'pending',
-    })),
-  );
-
+  const items = conversationPlanItems(phases);
   return items.length > 0 ? {phases, items} : null;
+}
+
+export function conversationPlanItems(
+  phases: readonly PlanUpdatePhaseInput[],
+  actionableOnly = false,
+): ConversationPlanItem[] {
+  return phases.flatMap(phase =>
+    phase.tasks
+      .filter(
+        task =>
+          !actionableOnly ||
+          task.status === 'pending' ||
+          task.status === 'in_progress',
+      )
+      .map((task): ConversationPlanItem => ({
+        content: `[${phase.title}] ${task.title ?? task.content ?? ''}`.slice(
+          0,
+          240,
+        ),
+        status:
+          task.status === 'completed' || task.status === 'in_progress'
+            ? task.status
+            : 'pending',
+      })),
+  );
 }
 
 function resolveSessionWorkspacePath(
@@ -1059,6 +1073,11 @@ export function projectSessionPlan(
     ];
   }
 
+  const missingTaskCards = activeChangeId
+    ? diskSpecPhases.flatMap(p =>
+        p.tasks.filter(t => !t.parentId && !t.markdown?.trim()).map(t => t.id),
+      )
+    : [];
   const parents = new Set(phases.flatMap(p => p.tasks.map(t => t.parentId)));
   phases = phases.map(phase => ({
     ...phase,
@@ -1129,7 +1148,7 @@ export function projectSessionPlan(
     channelId,
     revision,
     source,
-    ...(activeChangeId ? {changeId: activeChangeId} : {}),
+    ...(activeChangeId ? {changeId: activeChangeId, missingTaskCards} : {}),
     phases,
     ...(previousPlans.length > 0 ? {previousPlans} : {}),
     updatedAt: updatedAt || new Date().toISOString(),

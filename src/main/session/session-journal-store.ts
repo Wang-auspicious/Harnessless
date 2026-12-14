@@ -11,7 +11,6 @@ import {
   type TurnFailureReasonKind,
   type TurnState,
 } from '../../shared/session-journal-types.ts';
-import type {ConversationPlanItem} from '../../shared/v4-types.ts';
 
 type SqlRow = Record<string, unknown>;
 
@@ -596,56 +595,6 @@ export class SessionJournalStore {
     return out;
   }
 
-  getLatestPlan(
-    sessionId: string,
-    channelId: string,
-    options?: {
-      readonly onlyIncomplete?: boolean;
-      readonly excludeTurnId?: string;
-    },
-  ): readonly ConversationPlanItem[] | undefined {
-    const entry = this.getLatestPlanSnapshot(sessionId, channelId, {
-      excludeTurnId: options?.excludeTurnId,
-    });
-    if (!entry) return undefined;
-    const payload = entry.payload;
-    let items: ConversationPlanItem[] | null = Array.isArray(payload.items)
-      ? (payload.items as ConversationPlanItem[])
-      : null;
-    if ((!items || items.length === 0) && Array.isArray(payload.phases)) {
-      items = [];
-      for (const phase of payload.phases) {
-        if (!phase || typeof phase !== 'object') continue;
-        const pRec = phase as Record<string, unknown>;
-        const pTitle = typeof pRec.title === 'string' ? pRec.title.trim() : '';
-        const tasks = Array.isArray(pRec.tasks) ? pRec.tasks : [];
-        for (const task of tasks) {
-          if (!task || typeof task !== 'object') continue;
-          const tRec = task as Record<string, unknown>;
-          const text = String(tRec.title ?? tRec.content ?? '').trim();
-          const st =
-            tRec.status === 'completed'
-              ? 'completed'
-              : tRec.status === 'in_progress'
-                ? 'in_progress'
-                : 'pending';
-          if (!text) continue;
-          items.push({
-            content: pTitle ? `[${pTitle}] ${text}` : text,
-            status: st,
-          });
-        }
-      }
-    }
-    if (!items || items.length === 0) return undefined;
-    if (options?.onlyIncomplete) {
-      return items.some(item => item.status !== 'completed')
-        ? items
-        : undefined;
-    }
-    return items;
-  }
-
   getTurn(turnId: string): SessionTurnSnapshot | null {
     const row = this.db
       .prepare('SELECT * FROM session_turns WHERE turn_id = ?')
@@ -811,6 +760,23 @@ export class SessionJournalStore {
       .prepare('SELECT * FROM session_journal_entries WHERE entry_id = ?')
       .get(entryId) as SqlRow | undefined;
     return row ? mapEntryRow(row) : null;
+  }
+
+  pendingDecisions(
+    sessionId: string,
+    channelId: string,
+  ): readonly SessionJournalEntry[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT j.* FROM session_journal_entries j
+      WHERE j.session_id=? AND j.channel_id=? AND j.kind='decision_prompt' AND j.status='pending'
+      AND j.superseded_by_attempt_id IS NULL
+      AND NOT EXISTS(SELECT 1 FROM session_turns t WHERE t.turn_id=j.turn_id AND t.state IN ('interrupted','failed'))
+      ORDER BY j.seq DESC`,
+        )
+        .all(sessionId, channelId) as SqlRow[]
+    ).map(mapEntryRow);
   }
 
   resolveDecisionEntry(

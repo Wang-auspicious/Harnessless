@@ -59,6 +59,7 @@ export interface SessionPlanView {
   readonly revision: number;
   readonly source: SessionPlanSource;
   readonly changeId?: string;
+  readonly missingTaskCards?: readonly string[];
   readonly phases: readonly SessionPlanPhase[];
   readonly previousPlans?: readonly SessionPlanHistoryEntry[];
   readonly totalCount: number;
@@ -167,6 +168,7 @@ export function summarizeSessionPlan(input: {
   readonly revision: number;
   readonly source: SessionPlanSource;
   readonly changeId?: string;
+  readonly missingTaskCards?: readonly string[];
   readonly phases: readonly Omit<
     SessionPlanPhase,
     'completedCount' | 'totalCount'
@@ -211,6 +213,9 @@ export function summarizeSessionPlan(input: {
     revision: input.revision,
     source: input.source,
     ...(input.changeId ? {changeId: input.changeId} : {}),
+    ...(input.missingTaskCards?.length
+      ? {missingTaskCards: input.missingTaskCards}
+      : {}),
     phases,
     ...(input.previousPlans && input.previousPlans.length > 0
       ? {previousPlans: input.previousPlans}
