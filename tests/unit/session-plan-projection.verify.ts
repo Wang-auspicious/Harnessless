@@ -15,6 +15,7 @@ import {
   mapThreadStatusToPlanStatus,
   normalizePlanUpdatePayload,
   projectSessionPlan,
+  validatePlanReplacement,
 } from '../../src/main/session/session-plan-projection.ts';
 import {buildJournalItemKey} from '../../src/shared/session-journal-types.ts';
 
@@ -604,6 +605,84 @@ test('retry retains phases and binds checked markdown and nested tasks by exact 
     assert.equal(
       view.phases[2]?.tasks[0]?.markdown,
       '# Inspect the route legend\n## Steps\n1. Plot the bay\n2. Select its route\n## Exclusions\n1. No uploads',
+    );
+  } finally {
+    env.cleanup();
+  }
+});
+
+test('a grouped status update cannot erase tasks or complete a displaced decision', () => {
+  const env = createTempStore();
+  try {
+    const task = (
+      id: string,
+      title: string,
+      status = 'completed',
+      code = id,
+    ) => ({id, code, title, status});
+    const phase = (tasks: ReturnType<typeof task>[]) => ({
+      id: 'work',
+      title: 'Work',
+      tasks,
+    });
+    const prior = phase([
+      task('T1', 'Load'),
+      task('T2', 'Display'),
+      task('T3', 'Approval', 'in_progress'),
+    ]);
+    const grouped = phase([
+      task('T1', 'Load', 'completed', 'T1-T2'),
+      task('T3', 'Approval'),
+      task('T4', 'Approval', 'blocked'),
+    ]);
+    const original = normalizePlanUpdatePayload({phases: [prior]})!.phases;
+    const invalid = normalizePlanUpdatePayload({phases: [grouped]})!.phases;
+    assert.throws(
+      () => validatePlanReplacement(original, invalid),
+      /one row per task/,
+    );
+    const shifted = phase([
+      ...prior.tasks.slice(0, 2),
+      task('T3', 'Display audit'),
+      task('T4', 'Approval', 'blocked'),
+    ]);
+    assert.throws(
+      () =>
+        validatePlanReplacement(
+          original,
+          normalizePlanUpdatePayload({phases: [shifted]})!.phases,
+        ),
+      /Keep T3/,
+    );
+    for (const [turnId, phases] of [
+      ['before', original],
+      ['after', invalid],
+    ] as const) {
+      env.journal.upsertStreamItem({
+        sessionId: env.session.id,
+        channelId: 'ch-req-room',
+        turnId,
+        attemptId: 1,
+        kind: 'plan_snapshot',
+        itemKey: 'plan_snapshot:' + turnId,
+        status: 'completed',
+        payload: {phases},
+      });
+    }
+    const view = projectSessionPlan(env.store, env.session.id, {
+      channelId: 'ch-req-room',
+    });
+    assert.deepEqual(
+      view.phases.flatMap(p => p.tasks.map(t => [t.id, t.status])),
+      [
+        ['T1', 'completed'],
+        ['T2', 'completed'],
+        ['T3', 'blocked'],
+      ],
+    );
+    assert.deepEqual(
+      env.journal.getLatestPlanSnapshot(env.session.id)?.payload.phases,
+      invalid,
     );
   } finally {
     env.cleanup();

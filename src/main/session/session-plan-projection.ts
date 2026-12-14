@@ -7,6 +7,7 @@ import {
 } from 'node:fs';
 import {dirname, join, relative, isAbsolute} from 'node:path';
 import {parseBotRoomSessionId} from '../../shared/bot-group.ts';
+import type {SessionJournalEntry} from '../../shared/session-journal-types.ts';
 import type {ForgeStore} from '../persistence/database.ts';
 import {parseTasksMarkdown} from '../orchestration/spec-task-graph.ts';
 import {
@@ -333,6 +334,111 @@ export function normalizePlanUpdatePayload(
 
   const items = conversationPlanItems(phases);
   return items.length > 0 ? {phases, items} : null;
+}
+
+function taskRange(code?: string) {
+  return /^(?:Task\s+|T)(\d+)\s*(?:[-–—~至])\s*(?:Task\s+|T)?(\d+)$/i.exec(
+    code ?? '',
+  );
+}
+
+export function validatePlanReplacement(
+  prior: readonly PlanUpdatePhaseInput[],
+  next: readonly PlanUpdatePhaseInput[],
+) {
+  const seen = new Set<string>();
+  const tasks = next.flatMap(p => p.tasks);
+  for (const task of tasks) {
+    const id = task.id?.toLowerCase();
+    if (id && seen.has(id))
+      throw new Error(
+        'Duplicate task ID ' + task.id + '. Keep one row per task.',
+      );
+    if (id) seen.add(id);
+    if (taskRange(task.code))
+      throw new Error(
+        'Keep one row per task instead of ' +
+          task.code +
+          '. Use amend for status changes. The previous plan is unchanged.',
+      );
+  }
+  const byId = new Map(tasks.map(t => [t.id?.toLowerCase(), t]));
+  for (const old of prior.flatMap(p => p.tasks)) {
+    if (!old.id || !old.title) continue;
+    const replacement = byId.get(old.id.toLowerCase());
+    if (!replacement || replacement.title === old.title) continue;
+    if (tasks.some(t => t !== replacement && t.title === old.title))
+      throw new Error(
+        'Keep ' +
+          old.id +
+          ' for "' +
+          old.title +
+          '". Use a new ID for new work. The previous plan is unchanged.',
+      );
+  }
+}
+
+export function activeSnapshotPhases(
+  snapshot: SessionJournalEntry,
+  previous?: SessionJournalEntry,
+) {
+  const phases = parseSnapshotPhases(snapshot.payload, snapshot.updatedAt);
+  if (!previous || !phases.some(p => p.tasks.some(t => taskRange(t.code))))
+    return phases;
+  // Older replacements combined rows and copied a displaced task's title onto its old ID.
+  const prior = parseSnapshotPhases(previous.payload, previous.updatedAt);
+  const ids = new Set(phases.flatMap(p => p.tasks.map(t => t.id)));
+  const referenced = new Set(
+    phases.flatMap(p => p.tasks.flatMap(t => t.deps ?? [])),
+  );
+  return phases.map(phase => {
+    const old = prior.find(p => p.id === phase.id);
+    if (!old) return phase;
+    const byId = new Map(old.tasks.map(t => [t.id, t]));
+    const tasks = phase.tasks.flatMap(task => {
+      const range = taskRange(task.code);
+      if (!range) return [task];
+      const first = old.tasks.findIndex(
+        t => t.id === task.id && t.code === 'Task ' + range[1],
+      );
+      const last = old.tasks.findIndex(t => t.code === 'Task ' + range[2]);
+      if (
+        first < 0 ||
+        last <= first ||
+        last - first !== Number(range[2]) - Number(range[1])
+      )
+        return [task];
+      const rows = old.tasks.slice(first, last + 1);
+      if (rows.some((t, i) => t.code !== 'Task ' + (Number(range[1]) + i)))
+        return [task];
+      return rows
+        .filter(t => t.id === task.id || !ids.has(t.id))
+        .map(t => ({...t, phaseTitle: phase.title}));
+    });
+    for (const task of [...tasks]) {
+      const priorTask = byId.get(task.id);
+      if (
+        task.status !== 'completed' ||
+        priorTask?.title !== task.title ||
+        priorTask.status === 'completed'
+      )
+        continue;
+      const duplicate = tasks.find(
+        t =>
+          t.title === task.title &&
+          t.status === 'blocked' &&
+          !byId.has(t.id) &&
+          !referenced.has(t.id) &&
+          !t.linkedThreadId &&
+          !t.specFile,
+      );
+      if (!duplicate || tasks.filter(t => t.title === task.title).length !== 2)
+        continue;
+      tasks.splice(tasks.indexOf(duplicate), 1);
+      tasks[tasks.indexOf(task)] = {...task, status: duplicate.status};
+    }
+    return {...phase, tasks};
+  });
 }
 
 export function conversationPlanItems(
@@ -1031,7 +1137,7 @@ export function projectSessionPlan(
   let snapshotSeq = 0;
 
   if (snapshot) {
-    const parsed = parseSnapshotPhases(snapshot.payload, snapshot.updatedAt);
+    const parsed = activeSnapshotPhases(snapshot, distinctSnapshots[1]);
     if (parsed.length > 0) {
       source = 'journal_plan';
       channelId = snapshot.channelId;
