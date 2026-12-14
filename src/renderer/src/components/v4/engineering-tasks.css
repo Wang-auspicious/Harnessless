@@ -714,3 +714,36 @@ body[data-ds-dark-theme] .eno-icon.is-ai-muted {
   color: var(--eno-ink-3);
   font-variant-numeric: tabular-nums;
 }
+
+.eno-plan h1, .eno-plan h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.eno-plan h2 {
+  font-size: var(--cds-font-size-heading);
+  margin: 24px 0 4px;
+}
+.eno-plan small {
+  font-size: var(--cds-font-size-footnote);
+  color: var(--mp-text-secondary);
+  font-weight: normal;
+  white-space: nowrap;
+}
+.eno-plan .eno-sheet-member {
+  font: inherit;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.eno-plan .eno-sheet-member:hover {
+  background: var(--cds-hover);
+}
+.eno-plan .eno-sheet-member[data-child='true'] {
+  padding-inline-start: 20px;
+}
+.eno-plan .eno-sheet-member .eno-flow-link {
+  flex: none;
+  color: var(--mp-text-secondary);
+  font-size: var(--cds-font-size-footnote);
+}

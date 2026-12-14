@@ -8,6 +8,7 @@ import {
 } from 'react';
 import {
   buildOverviewExecutionFlow,
+  sessionPlanToParsedTasksMd,
   buildTaskDrilldownFlow,
   type FlowCardNode,
   type FlowNodeRunLogEntry,
@@ -19,6 +20,7 @@ import type {TwinWorkflowGraph} from '../../../../shared/twin-checkpoint-types.t
 import type {SessionPlanView} from '../../../../shared/session-plan-types.ts';
 import {v4Fetch} from '../../api/v4-client.ts';
 import type {UnifiedThreadProjection} from '../../api/v4-types.ts';
+import {ListChecks} from 'lucide-react';
 import {AgentBrandIcon} from './AgentAvatar.tsx';
 import type {DrawerTaskItem} from './CenterEdgeTaskDrawer.tsx';
 import {CdsIcon} from './CdsIcon.tsx';
@@ -92,46 +94,6 @@ function edgePath(
     midX: midX + (tx - midX) * 0.48,
     midY: ty - 9,
   };
-}
-
-function sessionPlanToParsedTasksMd(
-  plan: SessionPlanView | null | undefined,
-): ParsedTasksMdResult | null {
-  if (!plan || plan.phases.length === 0) return null;
-  const stages = plan.phases.map(phase => ({
-    stageId: `P${phase.order}`,
-    name: phase.title,
-  }));
-  const tasks = plan.phases.flatMap((phase, phaseIdx) =>
-    phase.tasks.map((task, taskIdx) => ({
-      id: task.id,
-      title: `${task.code} ${task.title}`,
-      checked: task.status === 'completed',
-      stageId: `P${phase.order}`,
-      stageName: phase.title,
-      parentId: null,
-      deps:
-        task.deps && task.deps.length > 0
-          ? [...task.deps]
-          : phaseIdx > 0 &&
-              taskIdx === 0 &&
-              plan.phases[phaseIdx - 1]!.tasks.length > 0
-            ? [
-                plan.phases[phaseIdx - 1]!.tasks[
-                  plan.phases[phaseIdx - 1]!.tasks.length - 1
-                ]!.id,
-              ]
-            : [],
-      owner: task.ownerLabel || 'pi',
-      checkpointId: task.checkpointId ?? null,
-      reqIds: task.reqIds ? [...task.reqIds] : [],
-      ...(task.fileScope ? {scope: [...task.fileScope]} : {}),
-      ...(task.specFile ? {specFile: task.specFile} : {}),
-      ...(task.verifyCommand ? {verifyCommand: task.verifyCommand} : {}),
-      lineNumber: taskIdx + 1,
-    })),
-  );
-  return tasks.length > 0 ? {stages, tasks, errors: []} : null;
 }
 
 const SPLIT_RATIO_STORAGE_KEY = 'harnessless.eflow.dagRatio';
@@ -351,22 +313,26 @@ export function ExecutionFlowCanvas({
   useEffect(() => {
     if (focusedTask) {
       setDrillNodeId(null);
-      const matchedNode =
-        overview.nodes.find(
-          n =>
-            n.id === focusedTask.id ||
-            n.id === `md-${focusedTask.id}` ||
-            n.linkedTaskId === focusedTask.id ||
-            n.title.includes(focusedTask.code) ||
-            n.title.includes(focusedTask.title),
-        ) ?? overview.nodes[0];
+      const matchedNode = overview.nodes.find(
+        n =>
+          n.linkedTaskId === focusedTask.id ||
+          n.linkedThreadId === focusedTask.id,
+      );
       if (matchedNode) {
         setSelectedNodeId(matchedNode.id);
+      } else {
+        const child = effectiveParsedTasksMd?.tasks.find(
+          t => t.id === focusedTask.id,
+        );
+        if (child?.parentId) {
+          setDrillNodeId('md:' + child.parentId);
+          setSelectedNodeId('sub:' + child.id);
+        }
       }
       setInspectorTab('summary');
       setInspectorCollapsed(false);
     }
-  }, [focusedTask, overview.nodes]);
+  }, [focusedTask, overview.nodes, effectiveParsedTasksMd]);
 
   const activeLevel = useMemo(() => {
     if (drillNodeId && overview.nodes.some(n => n.id === drillNodeId)) {
@@ -378,8 +344,7 @@ export function ExecutionFlowCanvas({
   const effectiveSelectedId =
     (selectedNodeId && activeLevel.nodes.some(n => n.id === selectedNodeId)
       ? selectedNodeId
-      : (activeLevel.nodes[Math.min(1, activeLevel.nodes.length - 1)]?.id ??
-        activeLevel.nodes[0]?.id)) ?? null;
+      : activeLevel.nodes[0]?.id) ?? null;
 
   const selectedNode =
     activeLevel.nodes.find(n => n.id === effectiveSelectedId) ?? null;
@@ -408,10 +373,24 @@ export function ExecutionFlowCanvas({
     [activeLevel.nodes],
   );
 
-  const summaryMarkdown = useMemo(
-    () => buildNodeMarkdownSummary(selectedNode, focusedTask, language),
-    [selectedNode, focusedTask, language],
-  );
+  const selectedTask = sessionPlan?.phases
+    .flatMap(p => p.tasks)
+    .find(t => t.id === selectedNode?.linkedTaskId);
+  const summaryMarkdown =
+    selectedTask?.markdown ||
+    buildNodeMarkdownSummary(
+      selectedNode,
+      focusedTask?.id === selectedNode?.linkedTaskId ? focusedTask : null,
+      language,
+    );
+
+  useEffect(() => {
+    if (!effectiveSelectedId) return;
+    const node = Array.from(
+      rootRef.current?.querySelectorAll<HTMLElement>('.eflow-card') ?? [],
+    ).find(el => el.dataset.testid === 'flow-node-' + effectiveSelectedId);
+    node?.scrollIntoView({block: 'nearest', inline: 'nearest'});
+  }, [effectiveSelectedId]);
 
   const parsedSummary = useMemo(
     () => parseFrontmatter(summaryMarkdown),
@@ -419,11 +398,11 @@ export function ExecutionFlowCanvas({
   );
 
   const taskVirtualPath = useMemo(() => {
-    const slug = (focusedTask?.code || selectedNode?.id || 'task')
+    const slug = (selectedTask?.code || selectedNode?.id || 'task')
       .replace(/[^a-zA-Z0-9._-]+/g, '-')
       .toLowerCase();
     return `tasks/${slug}.md`;
-  }, [focusedTask?.code, selectedNode?.id]);
+  }, [selectedTask?.code, selectedNode?.id]);
 
   const handleCopySummary = (): void => {
     void navigator.clipboard.writeText(summaryMarkdown).then(
@@ -628,7 +607,10 @@ export function ExecutionFlowCanvas({
                     data-testid={`flow-node-${node.id}`}
                     data-status={node.status}
                     style={{left: pos.x, top: pos.y, width: CARD_W}}
-                    onClick={() => setSelectedNodeId(node.id)}
+                    onClick={() => {
+                      onClearFocusedTask?.();
+                      setSelectedNodeId(node.id);
+                    }}
                     onDoubleClick={() => {
                       if (
                         activeLevel.level === 'overview' &&
@@ -645,13 +627,17 @@ export function ExecutionFlowCanvas({
 
                     <div className="eflow-card-head">
                       <span className="eflow-card-icon">
-                        <AgentBrandIcon
-                          kernelId={
-                            node.brand === 'code' ? 'codex' : node.brand
-                          }
-                          theme={theme}
-                          size={15}
-                        />
+                        {node.id.startsWith('md:') && !node.linkedThreadId ? (
+                          <ListChecks size={15} />
+                        ) : (
+                          <AgentBrandIcon
+                            kernelId={
+                              node.brand === 'code' ? 'codex' : node.brand
+                            }
+                            theme={theme}
+                            size={15}
+                          />
+                        )}
                       </span>
                       <div className="eflow-card-titles">
                         <strong className="eflow-card-title" title={node.title}>
@@ -694,6 +680,7 @@ export function ExecutionFlowCanvas({
                           data-testid={`flow-drill-${node.id}`}
                           onClick={e => {
                             e.stopPropagation();
+                            onClearFocusedTask?.();
                             setDrillNodeId(node.id);
                             setSelectedNodeId(null);
                           }}
@@ -801,11 +788,7 @@ export function ExecutionFlowCanvas({
                   name={inspectorCollapsed ? 'CaretRight' : 'CaretDown'}
                   size="xs"
                 />
-                <strong>
-                  {focusedTask
-                    ? `${focusedTask.code} · ${focusedTask.title}`
-                    : selectedNode?.title || '—'}
-                </strong>
+                <strong>{selectedNode?.title || '—'}</strong>
               </button>
               {selectedNode?.linkedThreadId && onSelectLiveThread ? (
                 <button

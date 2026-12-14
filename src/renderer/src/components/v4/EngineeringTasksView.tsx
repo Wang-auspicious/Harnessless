@@ -30,6 +30,11 @@ import {
   isRoutineChatThreadTask,
   parseTaskDocumentBody,
 } from './livingTaskModel.ts';
+import {
+  toDrawerTaskItem,
+  type DrawerTaskItem,
+} from './CenterEdgeTaskDrawer.tsx';
+import type {SessionPlanView} from '../../../../shared/session-plan-types.ts';
 import './engineering-tasks.css';
 
 export interface EngineeringTasksViewProps {
@@ -45,7 +50,9 @@ export interface EngineeringTasksViewProps {
   readonly onOpenMeeting?: (id: string) => void;
   readonly liveThreads?: readonly UnifiedThreadProjection[];
   readonly onOpenInbox?: () => void;
-  readonly onOpenTaskFlow?: (sessionId: string) => void;
+  readonly sessionPlan?: SessionPlanView | null;
+  readonly projectTitle?: string;
+  readonly onOpenTaskFlow?: (sessionId: string, task?: DrawerTaskItem) => void;
 }
 
 const STATUS_OPTIONS: readonly {
@@ -333,6 +340,8 @@ export function EngineeringTasksView({
   onQuickChatRecordChange,
   liveThreads = [],
   onOpenTaskFlow,
+  sessionPlan,
+  projectTitle,
 }: EngineeringTasksViewProps): ReactElement {
   const [tasks, setTasks] = useState<EngineeringTaskRecord[]>(() =>
     initialTasks ? [...initialTasks] : [],
@@ -439,10 +448,16 @@ export function EngineeringTasksView({
     }
     return byId;
   }, [visibleTasks]);
-  const effectiveSelectedId =
-    selectedTaskId &&
-    (sheets.has(selectedTaskId) ||
-      tasks.some(task => task.id === selectedTaskId))
+  const plan =
+    sessionPlan?.sessionId === activeSessionId && sessionPlan?.totalCount
+      ? sessionPlan
+      : null;
+  const showingPlan = Boolean(plan && !selectedTaskId);
+  const effectiveSelectedId = showingPlan
+    ? undefined
+    : selectedTaskId &&
+        (sheets.has(selectedTaskId) ||
+          tasks.some(task => task.id === selectedTaskId))
       ? selectedTaskId
       : sheets.keys().next().value;
   const activeSheet = sheets.get(effectiveSelectedId ?? '');
@@ -786,11 +801,16 @@ export function EngineeringTasksView({
           >
             <TaskDocGlyph />
             <span>Tasks</span>
-            {sheets.size > 1 && (
+            {sheets.size > 1 && !showingPlan && (
               <span className="eno-crumb-count">{sheets.size}</span>
             )}
           </button>
 
+          {showingPlan && (
+            <span className="eno-crumb-title">
+              {projectTitle || plan?.changeId}
+            </span>
+          )}
           {selectedTask?.group && (
             <button
               type="button"
@@ -810,6 +830,29 @@ export function EngineeringTasksView({
           {switcherOpen && (
             <div className="eno-switcher-menu" role="menu">
               <div className="eno-switcher-list">
+                {plan && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={
+                      showingPlan
+                        ? 'eno-switcher-item is-active'
+                        : 'eno-switcher-item'
+                    }
+                    onClick={() => {
+                      setSelectedTaskId(null);
+                      setSwitcherOpen(false);
+                    }}
+                  >
+                    <span className="eno-switcher-title">
+                      {projectTitle || plan.changeId} ·{' '}
+                      {t(language, '执行计划', 'Execution plan')}
+                    </span>
+                    <span className="eno-switcher-repo">
+                      {plan.completedCount}/{plan.totalCount}
+                    </span>
+                  </button>
+                )}
                 {Array.from(sheets.values()).map(sheet => {
                   const tk = sheet.members[0]!;
                   const active = sheet.id === effectiveSelectedId;
@@ -836,7 +879,7 @@ export function EngineeringTasksView({
                     </button>
                   );
                 })}
-                {visibleTasks.length === 0 && (
+                {!plan && visibleTasks.length === 0 && (
                   <div className="eno-switcher-empty">
                     {t(language, '暂无任务文档', 'No tasks yet')}
                   </div>
@@ -941,7 +984,63 @@ export function EngineeringTasksView({
 
       {/* Pure Enobase Living Document Canvas */}
       <main className="eno-canvas" data-testid="living-task-document">
-        {selectedGroup ? (
+        {showingPlan && plan ? (
+          <article
+            className="eno-task-sheet eno-plan"
+            data-testid="session-task-sheet"
+          >
+            <h1>
+              {t(language, '执行计划', 'Execution plan')}{' '}
+              <small>
+                {plan.completedCount} / {plan.totalCount}
+              </small>
+            </h1>
+            {plan.phases.map(phase => (
+              <section key={phase.id}>
+                <h2>
+                  {phase.title}
+                  <small>
+                    {phase.completedCount} / {phase.totalCount}
+                  </small>
+                </h2>
+                {phase.tasks.map(task => (
+                  <button
+                    key={task.id}
+                    type="button"
+                    className="eno-sheet-member"
+                    data-plan-task={task.id}
+                    data-child={Boolean(task.parentId)}
+                    onClick={() =>
+                      onOpenTaskFlow?.(
+                        plan.sessionId,
+                        toDrawerTaskItem(phase, task),
+                      )
+                    }
+                  >
+                    <i
+                      className={'ced-task-dot is-' + task.status}
+                      aria-hidden
+                    />
+                    <small>{task.code}</small>
+                    <span>{task.title}</span>
+                    <small>
+                      {task.status === 'completed'
+                        ? t(language, '已完成', 'Done')
+                        : task.status === 'in_progress'
+                          ? t(language, '进行中', 'Active')
+                          : task.status === 'failed'
+                            ? t(language, '失败', 'Failed')
+                            : task.status === 'blocked'
+                              ? t(language, '受阻', 'Blocked')
+                              : t(language, '待处理', 'Pending')}
+                    </small>
+                    <span className="eno-flow-link">Flow ›</span>
+                  </button>
+                ))}
+              </section>
+            ))}
+          </article>
+        ) : selectedGroup ? (
           <article
             className="eno-task-sheet"
             data-testid="living-task-group-document"
