@@ -102,9 +102,11 @@ import {
 } from './persistent-cli/persistent-cli-pool.ts';
 import {SessionJournalStore} from './session-journal-store.ts';
 import {
+  activeSnapshotPhases,
   conversationPlanItems,
   projectSessionPlan,
   publishSessionPlanUpdate,
+  validatePlanReplacement,
 } from './session-plan-projection.ts';
 import {
   extractTurnAbortReason,
@@ -1964,13 +1966,17 @@ export class NativeSessionRunner {
               args.mode === 'append_phase' || args.mode === 'amend'
                 ? args.mode
                 : 'replace';
-            const priorSnapshot = this.journalStore.getLatestPlanSnapshot(
-              session.id,
-              post.channelId,
-            );
-            const priorPhases = Array.isArray(priorSnapshot?.payload?.phases)
-              ? (priorSnapshot!.payload.phases as typeof normalized.phases)
+            const [priorSnapshot, previous] =
+              this.journalStore.listDistinctTurnPlanSnapshots(
+                session.id,
+                post.channelId,
+                2,
+              );
+            const priorPhases: typeof normalized.phases = priorSnapshot
+              ? activeSnapshotPhases(priorSnapshot, previous)
               : [];
+            if (updateMode === 'replace' || !priorPhases.length)
+              validatePlanReplacement(priorPhases, normalized.phases);
             let effectivePhases = normalized.phases;
             if (updateMode === 'append_phase' && priorPhases.length > 0) {
               const baseOrder = priorPhases.reduce(
@@ -1985,6 +1991,7 @@ export class NativeSessionRunner {
                   order: baseOrder + idx + 1,
                 }));
               effectivePhases = [...priorPhases, ...appended];
+              validatePlanReplacement([], effectivePhases);
             } else if (priorPhases.length > 0) {
               // Lock immutable titles for existing tasks unless explicitly amended,
               // and propagate stale=true to downstream dependents on amend.
@@ -2024,6 +2031,8 @@ export class NativeSessionRunner {
                       return {
                         ...pt,
                         ...patch,
+                        id: pt.id,
+                        code: pt.code,
                         title:
                           patch.amend && patch.title
                             ? patch.title
