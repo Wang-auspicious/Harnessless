@@ -3,9 +3,7 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
-  readdirSync,
   readFileSync,
-  realpathSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
@@ -84,6 +82,12 @@ import type {
 } from './req-lead-orchestrator.ts';
 import {SpecWorkflowStore} from './spec-workflow-store.ts';
 import {readAcceptancePlan} from '../verification/testing/acceptance-plan.ts';
+import {
+  isSpecificationFile,
+  reviewDocuments,
+  listChangePackageFiles,
+  currentSpecificationApproved,
+} from './change-package-documents.ts';
 import {sha256Canonical} from '../core/canonical-json.ts';
 
 const DEFAULT_REVIEW_BOT_PRIORITY = [
@@ -109,7 +113,6 @@ export interface StartSpecWorkflowInput {
   }[];
   readonly bypassWipCap?: boolean;
   readonly maxActiveWip?: number;
-  readonly staged?: boolean;
   readonly elicitor?: (input: {
     readonly rawRequest: string;
     readonly grounding: CodebaseGroundingReport;
@@ -394,10 +397,7 @@ export class SpecWorkflowService {
 
   reviewSnapshot(id: string) {
     const workflow = this.getWorkflow(id);
-    return sha256Canonical([
-      workflow.updatedAt,
-      this.reviewDocuments(workflow),
-    ]);
+    return sha256Canonical([workflow.updatedAt, reviewDocuments(workflow)]);
   }
 
   getWorkflow(id: string): RequirementSpecWorkflow {
@@ -416,9 +416,22 @@ export class SpecWorkflowService {
     const wf = this.getWorkflow(workflowId);
     if (wf.freezeManifest)
       throw new ForgeError('CONFLICT', 'The draft is already frozen.', 409);
+    if (
+      published.length !== 1 ||
+      !listChangePackageFiles(wf.workspacePath, wf.changeId).includes(
+        published[0]!,
+      )
+    ) {
+      throw new ForgeError(
+        'CONFLICT',
+        'Publish one change document at a time and verify it on disk.',
+        409,
+      );
+    }
     const updated: RequirementSpecWorkflow = {
       ...wf,
       generatedFiles: [...new Set([...wf.generatedFiles, ...published])].sort(),
+      revisionDigest: undefined,
       consistencyReport: null,
       updatedAt: new Date().toISOString(),
     };
@@ -441,7 +454,7 @@ export class SpecWorkflowService {
 
     const grounding = await runParallelCodebaseGrounding(root);
     const prior = this.store.findByChangeId(root, changeId);
-    if (prior && input.staged) return prior;
+    if (prior) return prior;
     const docs = join(root, 'docs');
     const changes = join(docs, 'changes');
     const dir = join(changes, changeId);
@@ -576,33 +589,18 @@ export class SpecWorkflowService {
       updatedAt: now,
     };
 
-    if (input.staged) {
-      const changeAbsDir = join(root, 'docs', 'changes', changeId);
-      mkdirSync(join(changeAbsDir, 'specs'), {recursive: true});
-      mkdirSync(join(changeAbsDir, 'tasks'), {recursive: true});
-      const existingFiles = this.listChangePackageFiles(root, changeId);
-      const report =
-        existingFiles.length > 0 ? runConsistencyGate(changeAbsDir) : null;
-      workflow = {
-        ...workflow,
-        generatedFiles: existingFiles,
-        consistencyReport: report,
-        updatedAt: new Date().toISOString(),
-      };
-    } else {
-      const materialized = this.materializeChangePackage(workflow, 'draft');
-      workflow = {
-        ...workflow,
-        generatedFiles: materialized.generatedFiles,
-        consistencyReport: materialized.report,
-        updatedAt: new Date().toISOString(),
-      };
-      workflow = {
-        ...workflow,
-        status: computeNextStatus(workflow),
-      };
-    }
-
+    mkdirSync(join(dir, 'specs'), {recursive: true});
+    mkdirSync(join(dir, 'tasks'), {recursive: true});
+    const existingFiles = listChangePackageFiles(root, changeId);
+    workflow = {
+      ...workflow,
+      generatedFiles: existingFiles,
+      importedPackage: ['tasks.md', 'test.md'].every(name =>
+        existingFiles.includes('docs/changes/' + changeId + '/' + name),
+      ),
+      consistencyReport: existingFiles.length ? runConsistencyGate(dir) : null,
+    };
+    workflow = {...workflow, status: computeNextStatus(workflow)};
     this.store.save(workflow);
     this.emit('v4.spec_workflow.updated', {workflow});
     return workflow;
@@ -698,7 +696,7 @@ export class SpecWorkflowService {
       existing.workspacePath,
       existing.changeId,
     );
-    const documents = this.reviewDocuments(existing);
+    const documents = reviewDocuments(existing);
     const documentDigest = sha256Canonical(documents);
     if (existing.revisionDigest && existing.revisionDigest !== documentDigest)
       throw new ForgeError(
@@ -707,28 +705,54 @@ export class SpecWorkflowService {
         409,
       );
     const specDigest = sha256Canonical(
-      documents.filter(doc => {
-        const rel = doc.file.slice(
-          ('docs/changes/' + existing.changeId + '/').length,
-        );
-        return (
-          rel !== 'tasks.md' && rel !== 'test.md' && !rel.startsWith('tasks/')
-        );
-      }),
+      documents.filter(d =>
+        isSpecificationFile(d.file, 'docs/changes/' + existing.changeId + '/'),
+      ),
     );
-    if (options.reviewStage === 'tasks_and_test') {
-      const specReview = existing.reviewRounds
-        .filter(r => r.reviewStage === 'spec' || r.reviewStage === 'full')
-        .at(-1);
-      if (
-        specReview?.outcome !== 'approved' ||
-        specReview.specDigest !== specDigest
-      )
+    const prefix = 'docs/changes/' + existing.changeId + '/';
+    const has = (file: string) =>
+      documents.some(doc => doc.file === prefix + file);
+    const hasSpec = documents.some(doc => doc.file.endsWith('/spec.md'));
+    const currentSpec = currentSpecificationApproved(existing, documents);
+    const imported =
+      existing.importedPackage ?? (has('tasks.md') && has('test.md'));
+    const reviewStage =
+      options.reviewStage ??
+      (imported
+        ? 'full'
+        : currentSpec && has('tasks.md') && has('test.md')
+          ? 'tasks_and_test'
+          : 'spec');
+    options = {...options, reviewStage};
+    if (
+      reviewStage === 'tasks_and_test' ||
+      (reviewStage === 'full' && !imported)
+    ) {
+      if (!currentSpec)
         throw new ForgeError(
           'CONFLICT',
           'Review the current specification before requesting task and test review.',
           409,
         );
+    }
+    if (
+      !has('proposal.md') ||
+      !has('prd.md') ||
+      !hasSpec ||
+      (existing.triage?.requiresDesignDoc && !has('design.md'))
+    ) {
+      throw new ForgeError(
+        'CONFLICT',
+        'Complete proposal, PRD, required design and capability specs in order before review.',
+        409,
+      );
+    }
+    if (reviewStage !== 'spec' && (!has('tasks.md') || !has('test.md'))) {
+      throw new ForgeError(
+        'CONFLICT',
+        'Finish task decomposition before defining the acceptance checks and reviewing them.',
+        409,
+      );
     }
     const compactReviewers =
       existing.triage?.tier === 'T1' && !existing.revisionDigest
@@ -824,7 +848,9 @@ export class SpecWorkflowService {
       existing,
       participants,
       nextRound,
-      documents,
+      reviewStage === 'spec'
+        ? documents.filter(d => isSpecificationFile(d.file, prefix))
+        : documents,
       pending,
       options.extraGuidance,
       options.reviewStage ?? 'full',
@@ -946,7 +972,7 @@ export class SpecWorkflowService {
       const current = this.store.get(workflowId);
       if (
         current?.updatedAt !== startedAt ||
-        sha256Canonical(this.reviewDocuments(existing)) !== documentDigest
+        sha256Canonical(reviewDocuments(existing)) !== documentDigest
       ) {
         throw new ForgeError(
           'CONFLICT',
@@ -1385,15 +1411,7 @@ export class SpecWorkflowService {
     )
       updated = {...updated, humanConfirmed: false};
 
-    const changesDraft =
-      Object.keys(answers).length > 0 ||
-      input.acceptancePlan !== undefined ||
-      Boolean(input.runtimeEnvSetup?.trim() || input.nonGoals?.length);
-    const materialized =
-      changesDraft &&
-      !this.hasSpecialistAuthoredDocs(updated.workspacePath, updated.changeId)
-        ? this.materializeChangePackage(updated, 'draft')
-        : this.refreshSpecialistChangePackage(updated, 'draft');
+    const materialized = this.refreshSpecialistChangePackage(updated, 'draft');
     updated = {
       ...updated,
       generatedFiles: materialized.generatedFiles,
@@ -1437,7 +1455,7 @@ export class SpecWorkflowService {
       throw new ForgeError('CONFLICT', '正在复审，请等待本轮结束。', 409);
     const blockers = this.annotationBlockers(wf);
     if (!blockers.length) return wf;
-    const digest = sha256Canonical(this.reviewDocuments(wf));
+    const digest = sha256Canonical(reviewDocuments(wf));
     const last = wf.reviewRounds.at(-1);
     const checked =
       last?.documentDigest === digest &&
@@ -1473,7 +1491,7 @@ export class SpecWorkflowService {
       if (!annotations.length && !signoff) return [];
       const reviewing =
         wf.status === 'reviewing' && this.activeReviews.has(wf.id);
-      const documents = this.reviewDocuments(wf);
+      const documents = reviewDocuments(wf);
       const revision = sha256Canonical({
         updatedAt: wf.updatedAt,
         annotations,
@@ -1545,7 +1563,7 @@ export class SpecWorkflowService {
       if (
         !hasFinalReview(wf) ||
         wf.reviewRounds.at(-1)?.documentDigest !==
-          sha256Canonical(this.reviewDocuments(wf))
+          sha256Canonical(reviewDocuments(wf))
       )
         wf = await this.runBotGroupReview(id);
     }
@@ -1553,7 +1571,7 @@ export class SpecWorkflowService {
     if (!wf.pendingAnnotationFreeze) {
       wf = this.store.save({
         ...wf,
-        pendingAnnotationFreeze: sha256Canonical(this.reviewDocuments(wf)),
+        pendingAnnotationFreeze: sha256Canonical(reviewDocuments(wf)),
       });
       this.emit('v4.spec_workflow.updated', {workflow: wf});
     }
@@ -1629,7 +1647,7 @@ export class SpecWorkflowService {
       );
     }
     const reviewedDigest = existing.reviewRounds.at(-1)?.documentDigest;
-    const documents = this.reviewDocuments(existing);
+    const documents = reviewDocuments(existing);
     if (!reviewedDigest || sha256Canonical(documents) !== reviewedDigest) {
       throw new ForgeError(
         'CONFLICT',
@@ -1701,44 +1719,24 @@ export class SpecWorkflowService {
     const changeRelDir = `docs/changes/${existing.changeId}`;
     const changeAbsDir = join(existing.workspacePath, changeRelDir);
 
-    const existingDiskFiles = this.listChangePackageFiles(
+    const existingDiskFiles = listChangePackageFiles(
       existing.workspacePath,
       existing.changeId,
     ).filter(f => !f.endsWith('/evidence.md'));
-    const hasSpecialistAuthoredPackage =
-      existingDiskFiles.length >= 2 &&
-      existingDiskFiles.some(
-        f => f.endsWith('/spec.md') || f.includes('/specs/'),
-      ) &&
-      existingDiskFiles.some(f => f.endsWith('/tasks.md'));
-
-    let coreFiles: string[];
-    let firstPassReport: ConsistencyGateReport;
-
-    if (hasSpecialistAuthoredPackage) {
-      // Preserve specialist-authored Markdown bodies verbatim; only promote frontmatter status to frozen.
-      for (const relPath of existingDiskFiles) {
-        this.promoteFrontmatterStatus(
-          join(existing.workspacePath, relPath),
-          'frozen',
-          frozenAt,
-        );
-      }
-      const healed = healConsistencyGate(changeAbsDir, {maxPasses: 2});
-      firstPassReport = healed.report;
-      coreFiles = this.listChangePackageFiles(
-        existing.workspacePath,
-        existing.changeId,
-      ).filter(f => !f.endsWith('/evidence.md'));
-    } else {
-      const firstPass = this.materializeChangePackage(existing, 'frozen', {
+    for (const relPath of existingDiskFiles) {
+      this.promoteFrontmatterStatus(
+        join(existing.workspacePath, relPath),
+        'frozen',
         frozenAt,
-      });
-      firstPassReport = firstPass.report;
-      coreFiles = firstPass.generatedFiles.filter(
-        f => !f.endsWith('/evidence.md'),
       );
     }
+    const firstPassReport = healConsistencyGate(changeAbsDir, {
+      maxPasses: 2,
+    }).report;
+    const coreFiles = listChangePackageFiles(
+      existing.workspacePath,
+      existing.changeId,
+    ).filter(f => !f.endsWith('/evidence.md'));
 
     if (!firstPassReport.ok) {
       const errorLines = firstPassReport.issues
@@ -1834,7 +1832,7 @@ export class SpecWorkflowService {
     const changeRelDir = `docs/changes/${existing.changeId}`;
     const changeAbsDir = join(existing.workspacePath, changeRelDir);
 
-    const diskFiles = this.listChangePackageFiles(
+    const diskFiles = listChangePackageFiles(
       existing.workspacePath,
       existing.changeId,
     );
@@ -1884,7 +1882,7 @@ export class SpecWorkflowService {
       existing.critiqueFindings.some(
         f => f.severity === 'blocking' && f.status === 'open',
       ) && diskFiles.some(file => !file.endsWith('/evidence.md'))
-        ? sha256Canonical(this.reviewDocuments(existing))
+        ? sha256Canonical(reviewDocuments(existing))
         : undefined;
     const invalidate = input.bumpVersion || planChanged;
     let updated: RequirementSpecWorkflow = {
@@ -1913,52 +1911,6 @@ export class SpecWorkflowService {
     this.store.save(updated);
     this.emit('v4.spec_workflow.updated', {workflow: updated});
     return updated;
-  }
-
-  private listChangePackageFiles(
-    workspacePath: string,
-    changeId: string,
-  ): string[] {
-    const root = resolve(workspacePath);
-    const changeAbsDir = join(root, 'docs', 'changes', changeId);
-    if (!existsSync(changeAbsDir)) return [];
-    if (
-      relative(
-        realpathSync.native(changeAbsDir),
-        join(realpathSync.native(root), 'docs', 'changes', changeId),
-      )
-    ) {
-      throw new ForgeError(
-        'POLICY_DENIED',
-        'The change directory must be inside the registered project without links.',
-        403,
-      );
-    }
-    const results: string[] = [];
-    const walk = (dir: string) => {
-      for (const entry of readdirSync(dir)) {
-        const full = join(dir, entry);
-        let st;
-        try {
-          st = lstatSync(full);
-        } catch {
-          continue;
-        }
-        if (st.isSymbolicLink()) {
-          throw new ForgeError(
-            'POLICY_DENIED',
-            'The change package contains a linked path.',
-            403,
-          );
-        } else if (st.isDirectory()) {
-          walk(full);
-        } else if (st.isFile() && entry.toLowerCase().endsWith('.md')) {
-          results.push(relative(root, full).replace(/\\/g, '/'));
-        }
-      }
-    };
-    walk(changeAbsDir);
-    return results.sort();
   }
 
   private promoteFrontmatterStatus(
@@ -2629,36 +2581,6 @@ export class SpecWorkflowService {
     });
   }
 
-  private reviewDocuments(workflow: RequirementSpecWorkflow) {
-    const prefix = `docs/changes/${workflow.changeId}/`;
-    const files = this.listChangePackageFiles(
-      workflow.workspacePath,
-      workflow.changeId,
-    ).filter(path =>
-      /^(?:(?:proposal|prd|design|spec|tasks|test)\.md|specs\/[\w-]+\/spec\.md|tasks\/[^/]+\.md)$/.test(
-        path.slice(prefix.length),
-      ),
-    );
-    if (!files.length)
-      throw new ForgeError(
-        'CONFLICT',
-        'No specification documents are on disk to review. Complete specialist authoring first.',
-        409,
-      );
-    let bytes = 0;
-    return files.map(file => {
-      const path = join(workflow.workspacePath, file);
-      bytes += statSync(path).size;
-      if (bytes > 192_000)
-        throw new ForgeError(
-          'CONFLICT',
-          'The review package exceeds 192,000 UTF-8 bytes. Split the change before requesting review.',
-          409,
-        );
-      return {file, content: readFileSync(path, 'utf8')};
-    });
-  }
-
   private buildReviewPrompt(
     workflow: RequirementSpecWorkflow,
     participants: readonly SpecReviewParticipant[],
@@ -2799,27 +2721,6 @@ export class SpecWorkflowService {
     });
   }
 
-  private hasSpecialistAuthoredDocs(
-    workspacePath: string,
-    changeId: string,
-  ): boolean {
-    const files = this.listChangePackageFiles(workspacePath, changeId).filter(
-      rel => !rel.endsWith('/evidence.md'),
-    );
-    for (const rel of files) {
-      const abs = join(workspacePath, rel);
-      try {
-        const content = readFileSync(abs, 'utf8');
-        if (!content.includes('<!-- harnessless:auto-stub -->')) {
-          return true;
-        }
-      } catch {
-        // Ignore unreadable entries.
-      }
-    }
-    return false;
-  }
-
   private refreshSpecialistChangePackage(
     workflow: RequirementSpecWorkflow,
     docStatus: 'draft' | 'approved' | 'frozen',
@@ -2831,6 +2732,16 @@ export class SpecWorkflowService {
     const now = options?.frozenAt ?? new Date().toISOString();
     const baseDir = `docs/changes/${workflow.changeId}`;
     const changeAbsDir = join(workflow.workspacePath, baseDir);
+    if (!workflow.reviewRounds.length) {
+      const generatedFiles = listChangePackageFiles(
+        workflow.workspacePath,
+        workflow.changeId,
+      );
+      return {
+        generatedFiles,
+        report: generatedFiles.length ? runConsistencyGate(changeAbsDir) : null,
+      };
+    }
     const preReport = existsSync(changeAbsDir)
       ? healConsistencyGate(changeAbsDir, {maxPasses: 2}).report
       : workflow.consistencyReport;
@@ -2847,347 +2758,11 @@ export class SpecWorkflowService {
     const report = existsSync(changeAbsDir)
       ? healConsistencyGate(changeAbsDir, {maxPasses: 2}).report
       : preReport;
-    const generatedFiles = this.listChangePackageFiles(
+    const generatedFiles = listChangePackageFiles(
       workflow.workspacePath,
       workflow.changeId,
     );
     return {generatedFiles, report};
-  }
-
-  private materializeChangePackage(
-    workflow: RequirementSpecWorkflow,
-    docStatus: 'draft' | 'approved' | 'frozen',
-    options?: {readonly frozenAt?: string},
-  ): {
-    readonly generatedFiles: readonly string[];
-    readonly report: ConsistencyGateReport;
-  } {
-    initProjectBaselineDocs(workflow.workspacePath, 'docs');
-
-    const now = options?.frozenAt ?? new Date().toISOString();
-    const baseDir = `docs/changes/${workflow.changeId}`;
-    const generated: string[] = [];
-    const STUB_MARKER = '<!-- harnessless:auto-stub -->';
-    const writeStubDoc = (relPath: string, content: string): void => {
-      const absPath = join(workflow.workspacePath, relPath);
-      if (existsSync(absPath)) {
-        try {
-          const existingContent = readFileSync(absPath, 'utf8');
-          if (!existingContent.includes(STUB_MARKER)) {
-            generated.push(relPath);
-            return;
-          }
-        } catch {
-          // Fall through if unreadable.
-        }
-      }
-      writeProjectDoc(
-        workflow.workspacePath,
-        relPath,
-        `${content.trimEnd()}\n\n${STUB_MARKER}\n`,
-      );
-      generated.push(relPath);
-    };
-    const reqs = workflow.requirements;
-    const acceptance =
-      workflow.acceptancePlan === undefined
-        ? null
-        : readAcceptancePlan(
-            workflow.acceptancePlan,
-            reqs.map(item => item.reqId),
-          );
-    const cell = (value: string) => value.replace(/[\r\n|]+/g, ' ');
-
-    // 1. proposal.md
-    const groundingSummary = workflow.grounding.evidenceItems
-      .map(e => `${e.id}: ${e.summary}`)
-      .join(' ; ');
-    const proposalMd = `---
-id: ${workflow.changeId}-proposal
-project: ${workflow.projectName}
-type: proposal
-status: ${docStatus}
-version: 1.0.0
-owner: pm-analyst
-depends_on: []
-updated_at: ${now}
----
-
-# Proposal: ${workflow.rawRequest}
-
-| Dimension | Definition |
-| --- | --- |
-| Goal | ${workflow.rawRequest} |
-| Non-Goals | ${workflow.nonGoals.join(' / ')} |
-| Stack | ${workflow.grounding.probes.stackAndScripts.ecosystem} |
-| Parallel Grounding | ${groundingSummary} |
-| Review Rounds | ${workflow.reviewRounds.length} zero-history BotGroup round(s) |
-`;
-    writeStubDoc(`${baseDir}/proposal.md`, proposalMd);
-
-    // 2. prd.md
-    const prdRows = reqs
-      .map(r => `| ${r.reqId} | ${r.title} | ${toEarsStatement(r.detail)} |`)
-      .join('\n');
-    const prdMd = `---
-id: ${workflow.changeId}-prd
-project: ${workflow.projectName}
-type: prd
-status: ${docStatus}
-version: 1.0.0
-owner: pm-analyst
-depends_on:
-  - proposal@1.0.0
-updated_at: ${now}
----
-
-# PRD: ${workflow.rawRequest}
-
-| ID | Capability | EARS Contract |
-| --- | --- | --- |
-${prdRows}
-${
-  acceptance
-    ? `
-## Acceptance Criteria
-| Requirement | Criterion | Type | Required | Condition |
-| --- | --- | --- | --- | --- |
-${acceptance.criteria.map(item => `| ${item.requirementId} | ${item.id} | ${item.kind} | ${item.required ? 'Yes' : 'No'} | ${cell(item.condition)} |`).join('\n')}`
-    : ''
-}
-`;
-    writeStubDoc(`${baseDir}/prd.md`, prdMd);
-
-    // 2.5 design.md (OpenSpec technical design)
-    const designMd = `---
-id: ${workflow.changeId}-design
-project: ${workflow.projectName}
-type: design
-status: ${docStatus}
-version: 1.0.0
-owner: architect-lead
-depends_on:
-  - prd@1.0.0
-updated_at: ${now}
----
-
-# Technical Design: ${workflow.rawRequest}
-
-## Scope and Architecture
-- Target project: \`${workflow.projectName}\` (\`${workflow.grounding.probes.stackAndScripts.ecosystem}\`)
-- Requirements covered: ${reqs.map(r => r.reqId).join(', ')}
-- Non-goals: ${workflow.nonGoals.join(' / ')}
-
-## Verification Environment
-${workflow.runtimeEnvSetup}
-`;
-    writeStubDoc(`${baseDir}/design.md`, designMd);
-
-    const renderDeltaSections = (list: readonly ReqRequirementSpec[]) => {
-      const added = list.filter(r => r.deltaKind === 'ADDED');
-      const modified = list.filter(r => r.deltaKind === 'MODIFIED');
-      const removed = list.filter(r => r.deltaKind === 'REMOVED');
-      const section = (label: string, items: readonly ReqRequirementSpec[]) =>
-        items.length === 0
-          ? ''
-          : `## ${label} Requirements\n${items
-              .map(
-                r =>
-                  `- **${r.reqId}** ${r.title}: ${toEarsStatement(r.detail)}`,
-              )
-              .join('\n')}\n`;
-      return [
-        section('ADDED', added),
-        section('MODIFIED', modified),
-        section('REMOVED', removed),
-      ]
-        .filter(Boolean)
-        .join('\n');
-    };
-
-    // 3. spec.md (+ modular specs/<module>/spec.md when multiple modules exist)
-    const isModular = workflow.modules.length > 1;
-    if (isModular) {
-      const moduleIndexRows = workflow.modules
-        .map(m => `| ${m} | \`specs/${m}/spec.md\` | \`tasks.md\` |`)
-        .join('\n');
-      const indexSpecMd = `---
-id: ${workflow.changeId}-spec-index
-project: ${workflow.projectName}
-type: spec
-status: ${docStatus}
-version: 1.0.0
-owner: architect-lead
-depends_on:
-  - prd@1.0.0
-  - design@1.0.0
-updated_at: ${now}
----
-
-# Spec Index: ${workflow.rawRequest}
-
-| Module | Sub-Spec | Tasks |
-| --- | --- | --- |
-${moduleIndexRows}
-`;
-      writeStubDoc(`${baseDir}/spec.md`, indexSpecMd);
-
-      for (const mod of workflow.modules) {
-        const modReqs = reqs.filter(
-          r => (r.moduleName ?? workflow.modules[0]) === mod,
-        );
-        const targetReqs = modReqs.length > 0 ? modReqs : reqs;
-        const subSpecMd = `---
-id: ${workflow.changeId}-spec-${mod}
-project: ${workflow.projectName}
-type: spec
-status: ${docStatus}
-version: 1.0.0
-owner: architect-lead
-depends_on:
-  - prd@1.0.0
-  - design@1.0.0
-updated_at: ${now}
----
-
-# Delta Spec (${mod})
-
-${renderDeltaSections(targetReqs)}
-`;
-        writeStubDoc(`${baseDir}/specs/${mod}/spec.md`, subSpecMd);
-      }
-    } else {
-      const specMd = `---
-id: ${workflow.changeId}-spec
-project: ${workflow.projectName}
-type: spec
-status: ${docStatus}
-version: 1.0.0
-owner: architect-lead
-depends_on:
-  - prd@1.0.0
-  - design@1.0.0
-updated_at: ${now}
----
-
-# Delta Spec: ${workflow.rawRequest}
-
-${renderDeltaSections(reqs)}
-`;
-      writeStubDoc(`${baseDir}/spec.md`, specMd);
-    }
-
-    // 4. tasks.md — concrete OpenSpec hierarchical tasks with scope, AC IDs, and executable verification checks
-    const acIdsByReq = new Map<string, string[]>();
-    for (const c of acceptance?.criteria ?? []) {
-      const list = acIdsByReq.get(c.requirementId) ?? [];
-      list.push(c.id);
-      acIdsByReq.set(c.requirementId, list);
-    }
-    const cleanInline = (raw: string, maxLen = 140) => {
-      const flat = raw.replace(/\s+/g, ' ').trim();
-      return flat.length <= maxLen ? flat : `${flat.slice(0, maxLen - 1)}…`;
-    };
-    const taskLines = reqs
-      .map((r, idx) => {
-        const tid = `T${idx + 1}`;
-        const prev = idx > 0 ? `T${idx}` : '-';
-        const detailText = cleanInline(r.detail || r.title, 140);
-        const checkText = cleanInline(r.verificationCheck || 'npm test', 120);
-        const acIds = acIdsByReq.get(r.reqId) ?? [];
-        const acTag =
-          acIds.length > 0 ? `（验收标准: ${acIds.join(', ')}）` : '';
-        const modTag = r.moduleName ? `[${r.moduleName}] ` : '';
-        return [
-          `- [ ] **${tid}** [${r.deltaKind} · ${r.reqId}] ${modTag}${r.title} <!-- id:${tid} parent:- deps:${prev} owner:${r.owner} cp:cp-${idx + 1} req:${r.reqId} -->`,
-          `  - [ ] **${tid}.1** 实现 ${r.reqId}: ${detailText} <!-- id:${tid}.1 parent:${tid} deps:- owner:${r.owner} -->`,
-          `  - [ ] **${tid}.2** 独立审校与真实验证 ${r.reqId}${acTag}: 执行 \`${checkText}\` 并留存运行证据 <!-- id:${tid}.2 parent:${tid} deps:${tid}.1 owner:qa-visual-verifier -->`,
-        ].join('\n');
-      })
-      .join('\n');
-
-    const tasksMd = `---
-id: ${workflow.changeId}-tasks
-project: ${workflow.projectName}
-type: tasks
-status: ${docStatus}
-version: 1.0.0
-owner: architect-lead
-depends_on:
-  - spec@1.0.0
-updated_at: ${now}
----
-
-# Implementation & Verification Tasks: ${workflow.rawRequest}
-
-<!-- stage: S1 | name: 工程实现与真实验收 | gate: consistency-and-e2e -->
-${taskLines}
-`;
-    writeStubDoc(`${baseDir}/tasks.md`, tasksMd);
-
-    // 5. test.md
-    const testRows = reqs
-      .map(
-        r =>
-          `| ${r.reqId} | ${r.verificationCheck} | Exit code 0 + real runtime receipt |`,
-      )
-      .join('\n');
-    const testMd = `---
-id: ${workflow.changeId}-test
-project: ${workflow.projectName}
-type: test
-status: ${docStatus}
-version: 1.0.0
-owner: qa-visual-verifier
-depends_on:
-  - spec@1.0.0
-updated_at: ${now}
----
-
-# Real-Environment Acceptance Plan
-
-## Runtime Environment Setup
-${workflow.runtimeEnvSetup}
-
-## End-to-End Black-Box Verification Matrix
-| Requirement | Executable Verification Check | Required Objective Evidence |
-| --- | --- | --- |
-${testRows}
-${
-  acceptance
-    ? `
-## Executable Criteria
-| Suite | Level | Criterion | Case |
-| --- | --- | --- | --- |
-${[...acceptance.suites].flatMap(([key, suite]) => Object.entries(suite.acceptanceCases).map(([id, name]) => `| ${key} | ${suite.level} | ${id} | ${cell(name)} |`)).join('\n')}
-
-${acceptance.visualNotApplicable ? `Visual acceptance not applicable: ${cell(acceptance.visualNotApplicable)}` : 'Playwright produces candidate screenshots for human review.'}
-
-\`\`\`json
-${JSON.stringify(workflow.acceptancePlan, null, 2).replaceAll('`', '\\u0060')}
-\`\`\``
-    : ''
-}
-`;
-    writeStubDoc(`${baseDir}/test.md`, testMd);
-
-    // 6. evidence.md
-    const changeAbsDir = join(workflow.workspacePath, baseDir);
-    const preReport = healConsistencyGate(changeAbsDir).report;
-    const evidenceMd = this.renderEvidenceMarkdown(
-      {...workflow, consistencyReport: preReport},
-      docStatus,
-      now,
-    );
-    writeProjectDoc(
-      workflow.workspacePath,
-      `${baseDir}/evidence.md`,
-      evidenceMd,
-    );
-    generated.push(`${baseDir}/evidence.md`);
-
-    const report = healConsistencyGate(changeAbsDir).report;
-    return {generatedFiles: generated, report};
   }
 
   /**
@@ -3320,7 +2895,7 @@ ${JSON.stringify(workflow.acceptancePlan, null, 2).replaceAll('`', '\\u0060')}
       return '1.0.0';
     };
     const evDeps: string[] = [];
-    const changeFilesNow = this.listChangePackageFiles(
+    const changeFilesNow = listChangePackageFiles(
       workflow.workspacePath,
       workflow.changeId,
     );

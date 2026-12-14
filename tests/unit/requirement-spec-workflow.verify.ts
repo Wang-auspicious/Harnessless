@@ -1,3 +1,8 @@
+import {
+  draftAuthorScope,
+  nextDraftDocument,
+} from '../../src/main/spec-workflow/draft-document-gate.ts';
+import {existingChange} from './existing-change.ts';
 import assert from 'node:assert/strict';
 import {
   existsSync,
@@ -234,7 +239,11 @@ test('Requirement-to-Spec closed loop enforces BotGroup blocking review, freeze 
       botGroups,
     });
 
-    // 1. Start workflow -> parallel grounding + 6-doc draft in target project workspace
+    // Register an existing change without overwriting its documents.
+    existingChange(targetWs, 'chg-scan-timeout', [
+      'Enforce 30s scan cancellation boundary',
+      'Persist checkpoint cursor in SQLite',
+    ]);
     const started = await service.startWorkflow({
       workspacePath: targetWs,
       changeId: 'chg-scan-timeout',
@@ -280,7 +289,6 @@ test('Requirement-to-Spec closed loop enforces BotGroup blocking review, freeze 
       'docs/changes/chg-scan-timeout/spec.md',
       'docs/changes/chg-scan-timeout/tasks.md',
       'docs/changes/chg-scan-timeout/test.md',
-      'docs/changes/chg-scan-timeout/evidence.md',
     ]) {
       assert.equal(existsSync(join(targetWs, rel)), true, `Missing ${rel}`);
     }
@@ -528,6 +536,12 @@ test('Live HTTP /api/v4/orchestration/req/* routes persist workflows across quer
       workflow: {id: string; changeId: string};
     };
     assert.equal(workflow.changeId, 'chg-http-smoke');
+    for (const name of ['proposal', 'prd', 'design', 'spec', 'tasks', 'test']) {
+      assert.equal(
+        existsSync(join(targetWs, 'docs/changes/chg-http-smoke', name + '.md')),
+        false,
+      );
+    }
 
     const listRes = await fetch(
       `${runtime.httpServer.apiBaseUrl}/api/v4/orchestration/req/workflows?workspacePath=${encodeURIComponent(targetWs)}`,
@@ -595,6 +609,9 @@ test('Task dispatch enforces spec freeze drift gate, preserves real errors, and 
       botGroups,
     });
 
+    existingChange(targetWs, 'chg-receipt-loop', [
+      'Implement deterministic receipt loop',
+    ]);
     const wf = await specService.startWorkflow({
       workspacePath: targetWs,
       changeId: 'chg-receipt-loop',
@@ -898,6 +915,9 @@ test('Partial review round with any failed reviewer cannot mark approved, claim 
     });
 
     const service = new SpecWorkflowService({db, botWorkspaces, botGroups});
+    existingChange(targetWs, 'chg-partial-gate', [
+      'Add dry-run guard to scanner',
+    ]);
     const wf = await service.startWorkflow({
       workspacePath: targetWs,
       changeId: 'chg-partial-gate',
@@ -1046,9 +1066,25 @@ test('staged workflow skips stub dump, preserves specialist modular specs/tasks 
       workspacePath: targetWs,
       changeId: 'chg-staged-modular',
       rawRequest: 'Build modular calculator with per-task specs',
-      staged: true,
     });
     assert.equal(wf.generatedFiles.length, 0);
+    const base = 'docs/changes/chg-staged-modular/';
+    assert.deepEqual(nextDraftDocument(wf), {
+      botId: 'pm-analyst',
+      file: 'proposal.md',
+    });
+    assert.equal(
+      draftAuthorScope(wf, 'pm-analyst', [
+        base + 'proposal.md',
+        base + 'prd.md',
+      ]),
+      false,
+    );
+    assert.equal(draftAuthorScope(wf, 'pm-analyst', [base + 'prd.md']), false);
+    assert.equal(
+      draftAuthorScope(wf, 'qa-visual-verifier', [base + 'test.md']),
+      false,
+    );
 
     const changeDir = join(targetWs, 'docs', 'changes', 'chg-staged-modular');
     const now = new Date().toISOString();
@@ -1068,22 +1104,11 @@ test('staged workflow skips stub dump, preserves specialist modular specs/tasks 
       `---\nid: spec-math\nproject: demo-app\ntype: spec\nstatus: draft\nversion: 1.0.0\ndepends_on:\n  - prd@1.0.0\nupdated_at: ${now}\n---\n\n# Delta: math\n\nSPECIALIST_PROSE_MARKER_REQ-01\n`,
       'utf8',
     );
-    writeFileSync(
-      join(changeDir, 'tasks.md'),
-      `---\nid: tasks1\nproject: demo-app\ntype: tasks\nstatus: draft\nversion: 1.0.0\ndepends_on:\n  - spec@1.0.0\nupdated_at: ${now}\n---\n\n<!-- stage: P1 | name: Core -->\n- [ ] **T1** Implement add <!-- id:T1 deps:- owner:core-builder scope:src/math.ts;src/add.ts req:REQ-01 spec:tasks/T1-add.md verify:node --test -->\n`,
-      'utf8',
+    assert.equal(
+      draftAuthorScope(wf, 'pm-analyst', [base + 'tasks.md']),
+      false,
     );
-    writeFileSync(
-      join(changeDir, 'tasks', 'T1-add.md'),
-      `---\nid: t1\nproject: demo-app\ntype: other\nstatus: draft\nversion: 1.0.0\ndepends_on:\n  - tasks@1.0.0\nupdated_at: ${now}\n---\n\n# T1: Implement add (REQ-01)\n`,
-      'utf8',
-    );
-    writeFileSync(
-      join(changeDir, 'test.md'),
-      `---\nid: test1\nproject: demo-app\ntype: test\nstatus: draft\nversion: 1.0.0\ndepends_on:\n  - spec@1.0.0\nupdated_at: ${now}\n---\n\n# Real-Environment Acceptance Plan\n\n## Runtime Environment Setup\nNode.js 24 local sandbox with isolated working directory.\n\n## End-to-End Black-Box Verification Matrix\n| Requirement | Executable Check | Expected |\n| --- | --- | --- |\n| REQ-01 | \`node --test\` | Exit code 0 |\n`,
-      'utf8',
-    );
-
+    assert.equal(nextDraftDocument(wf).reviewStage, 'spec');
     await assert.rejects(
       service.runBotGroupReview(wf.id, {
         botIds: ['independent-critic', 'architect-lead'],
@@ -1117,6 +1142,39 @@ test('staged workflow skips stub dump, preserves specialist modular specs/tasks 
       reviewStage: 'spec',
     });
     assert.equal(reviewed.critiqueFindings[0]?.status, 'resolved');
+    assert.equal(nextDraftDocument(reviewed).file, 'tasks.md');
+    assert.equal(
+      draftAuthorScope(reviewed, 'architect-lead', [base + 'tasks.md']),
+      true,
+    );
+    const approvedText = readFileSync(prd, 'utf8');
+    writeFileSync(prd, approvedText + 'Changed after review');
+    assert.equal(
+      draftAuthorScope(reviewed, 'architect-lead', [base + 'tasks.md']),
+      false,
+    );
+    writeFileSync(prd, approvedText);
+    writeFileSync(
+      join(changeDir, 'tasks.md'),
+      `---\nid: tasks1\nproject: demo-app\ntype: tasks\nstatus: draft\nversion: 1.0.0\ndepends_on:\n  - spec@1.0.0\nupdated_at: ${now}\n---\n\n<!-- stage: P1 | name: Core -->\n- [ ] **T1** Implement add <!-- id:T1 deps:- owner:core-builder scope:src/math.ts;src/add.ts req:REQ-01 spec:tasks/T1-add.md verify:node --test -->\n`,
+      'utf8',
+    );
+    writeFileSync(
+      join(changeDir, 'tasks', 'T1-add.md'),
+      `---\nid: t1\nproject: demo-app\ntype: other\nstatus: draft\nversion: 1.0.0\ndepends_on:\n  - tasks@1.0.0\nupdated_at: ${now}\n---\n\n# T1: Implement add (REQ-01)\n`,
+      'utf8',
+    );
+    writeFileSync(
+      join(changeDir, 'test.md'),
+      `---\nid: test1\nproject: demo-app\ntype: test\nstatus: draft\nversion: 1.0.0\ndepends_on:\n  - spec@1.0.0\nupdated_at: ${now}\n---\n\n# Real-Environment Acceptance Plan\n\n## Runtime Environment Setup\nNode.js 24 local sandbox with isolated working directory.\n\n## End-to-End Black-Box Verification Matrix\n| Requirement | Executable Check | Expected |\n| --- | --- | --- |\n| REQ-01 | \`node --test\` | Exit code 0 |\n`,
+      'utf8',
+    );
+
+    assert.equal(
+      draftAuthorScope(reviewed, 'qa-visual-verifier', [base + 'test.md']),
+      true,
+    );
+
     assert.equal(listDocAnnotations(targetWs).gate.ok, true);
     // Review must NEVER clobber specialist-authored proposal.md / prd.md!
     assert.ok(

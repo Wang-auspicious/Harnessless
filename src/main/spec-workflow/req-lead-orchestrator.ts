@@ -360,7 +360,10 @@ export class ReqLeadOrchestrator {
       const now = new Date().toISOString();
 
       if (nextSpeaker === 'CONVERGED') {
-        const {generatedFiles, report} = this.materializeChangePackage(session);
+        const {generatedFiles, report} = this.publishRequirements(
+          session,
+          'spec',
+        );
         return {
           ...session,
           status: report.ok ? 'converged' : 'blocked',
@@ -409,6 +412,17 @@ export class ReqLeadOrchestrator {
 
       // Specialist resolves their assigned open questions deterministically grounded in preScan & input
       const resolvedIds: string[] = [];
+      if (
+        nextSpeaker === 'product_analyst' ||
+        nextSpeaker === 'tech_architect'
+      ) {
+        const {generatedFiles, report} = this.publishRequirements(
+          session,
+          nextSpeaker === 'product_analyst' ? 'proposal' : 'prd',
+        );
+        session = {...session, generatedFiles, consistencyReport: report};
+        if (!report.ok) return {...session, status: 'blocked'};
+      }
       const nextQuestions = session.openQuestions.map(q => {
         if (q.status === 'open' && q.targetRole === nextSpeaker) {
           resolvedIds.push(q.id);
@@ -445,11 +459,10 @@ export class ReqLeadOrchestrator {
     return {...session, status: 'blocked', updatedAt: new Date().toISOString()};
   }
 
-  /**
-   * Writes the 5 concise, frontmatter-versioned OpenSpec change MDs (zero `scope` field!)
-   * plus baseline companion docs if absent, then immediately executes ConsistencyGate.
-   */
-  private materializeChangePackage(session: ReqMeetingSession): {
+  private publishRequirements(
+    session: ReqMeetingSession,
+    stage: 'proposal' | 'prd' | 'spec',
+  ): {
     generatedFiles: readonly string[];
     report: ConsistencyGateReport;
   } {
@@ -457,11 +470,28 @@ export class ReqLeadOrchestrator {
 
     const now = new Date().toISOString();
     const baseDir = `docs/changes/${session.changeId}`;
-    const generated: string[] = [];
+    const generated = [...session.generatedFiles];
+    const result = () => ({
+      generatedFiles: generated,
+      report: runConsistencyGate(join(session.workspacePath, baseDir)),
+    });
+    const required =
+      stage === 'prd' ? 'proposal' : stage === 'spec' ? 'prd' : null;
+    if (
+      required &&
+      !existsSync(join(session.workspacePath, baseDir, required + '.md'))
+    )
+      throw new Error('Missing upstream document ' + required);
+    const publish = (relativePath: string, text: string) => {
+      if (!existsSync(join(session.workspacePath, relativePath)))
+        writeProjectDoc(session.workspacePath, relativePath, text);
+      generated.push(relativePath);
+    };
     const reqs = session.requirements;
 
     // 1. proposal.md
-    const proposalMd = `---
+    if (stage === 'proposal') {
+      const proposalMd = `---
 id: ${session.changeId}-proposal
 project: ${session.projectName}
 type: proposal
@@ -479,18 +509,14 @@ updated_at: ${now}
 | Workspace Scan | ${session.preScan.topDirs.join(', ') || 'workspace root'} |
 | Meeting Rounds | ${session.turns.length} turns (Selector + Critic + Human Gate) |
 `;
-    writeProjectDoc(
-      session.workspacePath,
-      `${baseDir}/proposal.md`,
-      proposalMd,
-    );
-    generated.push(`${baseDir}/proposal.md`);
-
-    // 2. prd.md
-    const prdRows = reqs
-      .map(r => `| ${r.reqId} | ${r.title} | ${r.detail} |`)
-      .join('\n');
-    const prdMd = `---
+      publish(baseDir + '/proposal.md', proposalMd);
+      return result();
+    }
+    if (stage === 'prd') {
+      const prdRows = reqs
+        .map(r => `| ${r.reqId} | ${r.title} | ${r.detail} |`)
+        .join('\n');
+      const prdMd = `---
 id: ${session.changeId}-prd
 project: ${session.projectName}
 type: prd
@@ -507,14 +533,13 @@ updated_at: ${now}
 | --- | --- | --- |
 ${prdRows}
 `;
-    writeProjectDoc(session.workspacePath, `${baseDir}/prd.md`, prdMd);
-    generated.push(`${baseDir}/prd.md`);
-
-    // 3. spec.md (OpenSpec Delta Spec; splits into specs/<module>.md automatically when multiple modules exist!)
+      publish(baseDir + '/prd.md', prdMd);
+      return result();
+    }
     const isModular = session.modules.length > 1;
     if (isModular) {
       const moduleIndexRows = session.modules
-        .map(m => `| ${m} | \`specs/${m}.md\` | \`tasks/${m}.tasks.md\` |`)
+        .map(m => `| ${m} | \`specs/${m}.md\` |`)
         .join('\n');
       const indexSpecMd = `---
 id: ${session.changeId}-spec-index
@@ -529,12 +554,11 @@ updated_at: ${now}
 
 # Spec Index: ${session.rawRequest}
 
-| Module | Sub-Spec | Sub-Tasks |
-| --- | --- | --- |
+| Module | Sub-Spec |
+| --- | --- |
 ${moduleIndexRows}
 `;
-      writeProjectDoc(session.workspacePath, `${baseDir}/spec.md`, indexSpecMd);
-      generated.push(`${baseDir}/spec.md`);
+      publish(`${baseDir}/spec.md`, indexSpecMd);
 
       for (const mod of session.modules) {
         const modReqs = reqs.filter(
@@ -560,12 +584,7 @@ updated_at: ${now}
 
 ${deltaLines}
 `;
-        writeProjectDoc(
-          session.workspacePath,
-          `${baseDir}/specs/${mod}.md`,
-          subSpecMd,
-        );
-        generated.push(`${baseDir}/specs/${mod}.md`);
+        publish(`${baseDir}/specs/${mod}.md`, subSpecMd);
       }
     } else {
       const deltaLines = reqs
@@ -586,74 +605,10 @@ updated_at: ${now}
 
 ${deltaLines}
 `;
-      writeProjectDoc(session.workspacePath, `${baseDir}/spec.md`, specMd);
-      generated.push(`${baseDir}/spec.md`);
+      publish(`${baseDir}/spec.md`, specMd);
     }
 
-    // 4. tasks.md (concise one-line hierarchical checklist with <!-- id:... --> metadata!)
-    const taskLines = reqs
-      .map((r, idx) => {
-        const tid = `T${idx + 1}`;
-        const prev = idx > 0 ? `T${idx}` : '-';
-        return [
-          `- [ ] **${tid}** ${r.title} <!-- id:${tid} parent:- deps:${prev} owner:${r.owner} cp:cp-${idx + 1} req:${r.reqId} -->`,
-          `  - [ ] **${tid}.1** 实现 ${r.reqId} 核心改动 <!-- id:${tid}.1 parent:${tid} deps:- owner:${r.owner} -->`,
-          `  - [ ] **${tid}.2** 运行 ${r.reqId} 真实环境验收 <!-- id:${tid}.2 parent:${tid} deps:${tid}.1 owner:claude -->`,
-        ].join('\n');
-      })
-      .join('\n');
-
-    const tasksMd = `---
-id: ${session.changeId}-tasks
-project: ${session.projectName}
-type: tasks
-status: approved
-version: 1.0.0
-depends_on:
-  - spec@1.0.0
-updated_at: ${now}
----
-
-<!-- stage: S1 | name: 工程实现与真实验收 | gate: consistency-and-e2e -->
-${taskLines}
-`;
-    writeProjectDoc(session.workspacePath, `${baseDir}/tasks.md`, tasksMd);
-    generated.push(`${baseDir}/tasks.md`);
-
-    // 5. test.md (Real-environment E2E verification, NEVER static code review!)
-    const testRows = reqs
-      .map(
-        r =>
-          `| ${r.reqId} | ${r.verificationCheck} | Exit code 0 + real state/log receipt |`,
-      )
-      .join('\n');
-    const testMd = `---
-id: ${session.changeId}-test
-project: ${session.projectName}
-type: test
-status: approved
-version: 1.0.0
-depends_on:
-  - spec@1.0.0
-updated_at: ${now}
----
-
-# Real-Environment Acceptance Plan
-
-## Runtime Environment Setup
-${session.runtimeEnvSetup}
-
-## End-to-End Black-Box Verification Matrix
-| Requirement | Executable Verification Check | Required Objective Evidence |
-| --- | --- | --- |
-${testRows}
-`;
-    writeProjectDoc(session.workspacePath, `${baseDir}/test.md`, testMd);
-    generated.push(`${baseDir}/test.md`);
-
-    // Enforce Consistency Gate immediately!
-    const report = runConsistencyGate(join(session.workspacePath, baseDir));
-    return {generatedFiles: generated, report};
+    return result();
   }
 }
 

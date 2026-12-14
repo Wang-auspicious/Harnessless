@@ -3,6 +3,7 @@ import {writeSpecDocumentWithCas} from '../spec-workflow/openspec-write-guard.ts
 import {
   draftDocumentType,
   draftDocumentWorkflow,
+  draftAuthorScope,
 } from '../spec-workflow/draft-document-gate.ts';
 import {copyFile, mkdir, rename, rm} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
@@ -1553,6 +1554,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           .run(JSON.stringify(writeScope), thread.id);
     }
     const draft = writeScope.length ? currentDraft(thread) : undefined;
+    if (draft && !draftAuthorScope(draft, thread.botId, writeScope))
+      deny('本次只能按顺序发布当前阶段的一份文档。');
     if (draft && writeScope.some(file => !thread.targetFiles.includes(file)))
       deny('规格子任务只能写入逐项授权的准确文件。');
     if (!draft && writeScope.length && !benchmarkModelLocked()) {
@@ -1938,6 +1941,11 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         );
         if (
           currentDraft(thread)?.id !== draft.id ||
+          !draftAuthorScope(
+            draft,
+            thread.botId,
+            documents.map(d => d.file),
+          ) ||
           documents.some(({file}) => readDraft(file) !== draftSources.get(file))
         )
           conflict('规格状态或文档基线已改变，请基于当前草稿重新派工。');
@@ -3950,6 +3958,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           master.specWorkflows.store.list(draftRepo.localPath),
           scope,
         );
+      if (scopedDraft && !draftAuthorScope(scopedDraft, input.botId, scope))
+        deny('请先完成前置文档并通过相应评审，每次只派发一份文档。');
       const readOnlyReviewIntent =
         !scopedDraft &&
         !(

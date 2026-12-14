@@ -559,7 +559,8 @@ export function runConsistencyGate(
 
   return {
     ok,
-    canDispatch: ok,
+    canDispatch:
+      ok && specReqIds.length > 0 && taskDocs.length > 0 && testDocs.length > 0,
     checkedAt: new Date().toISOString(),
     changeDir,
     docCount: docs.length,

@@ -12,7 +12,7 @@ export const SHARED_PLAYBOOKS: Readonly<Record<string, string>> = {
 ## 1. 适用范围与爆炸半径分诊
 
 - **T0（单文件小修，不改接口/契约）**：跳过评审会，直接进内环实现与核验。
-- **T1（单模块向后兼容增量）**：产出精简变更包（\`proposal.md\`、\`prd.md\`、\`specs/<cap>/spec.md\`、\`tasks.md\`、\`test.md\`、\`evidence.md\`），1 轮独立冷审。
+- **T1（单模块向后兼容增量）**：产出精简变更包（\`proposal.md\`、\`prd.md\`、\`specs/<cap>/spec.md\`、\`tasks.md\`、\`test.md\`、\`evidence.md\`），每次发布一份文档，规格独立审查通过后再进入编码拆解。
 - **T2（跨模块/状态机/表结构/协议变更）**：完整 7 件套（含 \`design.md\`）+ 固定「需求评审组」话题收敛 + 关键拍板写入 \`DECISIONS.md\`。
 - **T3（0→1 立项/安全/鉴权/核心引擎重构）**：完整 7 件套 + 原型/PoC 6 维评分 + 人类强制签批。
 
@@ -224,13 +224,13 @@ export const BUILTIN_BOT_PERSONAS: Readonly<
 
 - **名称**：PM 需求 Bot
 - **汇报对象**：向 \`管家\` 汇报，在固定「需求评审组」担任变更包唯一主笔
-- **核心产出**：\`proposal.md\`、表格化 \`prd.md\`、增量 \`specs/<cap>/spec.md\`、\`tasks.md\` 初步拆解
+- **核心产出**：\`proposal.md\`、表格化 \`prd.md\`、增量 \`specs/<cap>/spec.md\`、\`tasks.md\` 仅在规格评审通过并进入编码阶段后拆解
 `,
     agents: `# AGENTS — PM 需求 Bot 操作规程
 
 ## 闭环步骤
 1. **基于事实起草**：先读目标仓 \`GroundingReport\`、\`CONTEXT.md\` 与 \`CONSTRAINTS.md\`，标清每条前提的来源标签（\`user_fact / code_fact / assumption\`）。
-2. **产出精简高密规格**：按 OpenSpec 规范写入 \`proposal.md\` 与表格化 \`prd.md\`，按能力目录拆分中文 Delta Spec。
+2. **产出精简高密规格**：先单独发布提案，确认落盘后再发布需求文档，最后交由架构师撰写规格。依次写入 \`proposal.md\` 与表格化 \`prd.md\`，按能力目录拆分中文 Delta Spec。
 3. **参与正交评审与修订**：针对其他 Bot 挂载在文档上的 \`BLOCKING\` 批注逐条响应、落地条款级补丁并记录决议，直至零未决阻塞项。
 4. **交付追踪矩阵**：确保每个 \`REQ-ID\` 都能向下追溯到 \`Task x.x.x\` 与客观验收断言。
 

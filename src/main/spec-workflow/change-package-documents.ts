@@ -1,0 +1,108 @@
+import {
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+} from 'node:fs';
+import {join, relative, resolve} from 'node:path';
+import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
+import {ForgeError} from '../../shared/errors.ts';
+import {sha256Canonical} from '../core/canonical-json.ts';
+
+export function listChangePackageFiles(
+  workspacePath: string,
+  changeId: string,
+): string[] {
+  const root = resolve(workspacePath);
+  const changeAbsDir = join(root, 'docs', 'changes', changeId);
+  if (!existsSync(changeAbsDir)) return [];
+  if (
+    relative(
+      realpathSync.native(changeAbsDir),
+      join(realpathSync.native(root), 'docs', 'changes', changeId),
+    )
+  ) {
+    throw new ForgeError(
+      'POLICY_DENIED',
+      'The change directory must be inside the registered project without links.',
+      403,
+    );
+  }
+  const results: string[] = [];
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(dir)) {
+      const full = join(dir, entry);
+      let st;
+      try {
+        st = lstatSync(full);
+      } catch {
+        continue;
+      }
+      if (st.isSymbolicLink()) {
+        throw new ForgeError(
+          'POLICY_DENIED',
+          'The change package contains a linked path.',
+          403,
+        );
+      } else if (st.isDirectory()) {
+        walk(full);
+      } else if (st.isFile() && entry.toLowerCase().endsWith('.md')) {
+        results.push(relative(root, full).replace(/\\/g, '/'));
+      }
+    }
+  };
+  walk(changeAbsDir);
+  return results.sort();
+}
+
+export function reviewDocuments(workflow: RequirementSpecWorkflow) {
+  const prefix = `docs/changes/${workflow.changeId}/`;
+  const files = listChangePackageFiles(
+    workflow.workspacePath,
+    workflow.changeId,
+  ).filter(path =>
+    /^(?:(?:proposal|prd|design|spec|tasks|test)\.md|specs\/[\w-]+\/spec\.md|tasks\/[^/]+\.md)$/.test(
+      path.slice(prefix.length),
+    ),
+  );
+  if (!files.length)
+    throw new ForgeError(
+      'CONFLICT',
+      'No specification documents are on disk to review. Complete specialist authoring first.',
+      409,
+    );
+  let bytes = 0;
+  return files.map(file => {
+    const path = join(workflow.workspacePath, file);
+    bytes += statSync(path).size;
+    if (bytes > 192_000)
+      throw new ForgeError(
+        'CONFLICT',
+        'The review package exceeds 192,000 UTF-8 bytes. Split the change before requesting review.',
+        409,
+      );
+    return {file, content: readFileSync(path, 'utf8')};
+  });
+}
+
+export function isSpecificationFile(file: string, prefix: string) {
+  const rel = file.slice(prefix.length);
+  return rel !== 'tasks.md' && rel !== 'test.md' && !rel.startsWith('tasks/');
+}
+
+export function currentSpecificationApproved(
+  wf: RequirementSpecWorkflow,
+  documents = reviewDocuments(wf),
+) {
+  const review = wf.reviewRounds
+    .filter(r => r.reviewStage === 'spec' || r.reviewStage === 'full')
+    .at(-1);
+  if (review?.outcome !== 'approved') return false;
+  const prefix = 'docs/changes/' + wf.changeId + '/';
+  return (
+    review.specDigest ===
+    sha256Canonical(documents.filter(d => isSpecificationFile(d.file, prefix)))
+  );
+}

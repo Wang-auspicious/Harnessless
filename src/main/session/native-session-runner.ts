@@ -17,6 +17,7 @@ import {
 } from '../providers/tool-batch-labeler.ts';
 import {
   draftAuthorScope,
+  nextDraftDocument,
   draftDocumentWorkflow,
 } from '../spec-workflow/draft-document-gate.ts';
 import {createHash, randomUUID} from 'node:crypto';
@@ -1058,17 +1059,17 @@ export class NativeSessionRunner {
       '- Respect the requested stopping point. When the user requests only partial deliverables, finish at that stage and report the published files. Start subsequent review, freeze, or implementation only when it belongs to the requested outcome.',
       '- Triage by blast radius first:',
       '  * T0 (pure read-only Q&A or single-line typo with zero behavioral/contract change): answer using available tools or dispatch the smallest scoped edit.',
-      '  * T1: use a compact change package and one independent cold review. T2/T3: orchestrate the phased OpenSpec and specialist Bot pipeline below. Escalate irreversible decisions and VETOs through the Chief.',
+      '  * T1: use a compact change package with the same document order and stage boundaries. T2/T3: orchestrate the phased OpenSpec and specialist Bot pipeline below. Escalate irreversible decisions and VETOs through the Chief.',
       '- Phased OpenSpec & Weak-Model Strong-Normative Writing Rules (apply to BOTH 0-to-1 and incremental changes):',
       '  * Language consistency: keep ALL OpenSpec files (proposal.md, prd.md, design.md, specs/*/spec.md, tasks.md, tasks/Task-*.md, test.md) in the SAME language as the user (concise Chinese for Chinese requests; keep code symbols, file paths, REQ-IDs, and SHALL/MUST/GIVEN/WHEN/THEN exact).',
       '  * Read real code first: ground Why and Design in exact file paths, line numbers, and real schemas—zero invented requirements.',
       '  1. Ground: call spec_workflow_run(action="ground", changeId, rawRequest) to run 0-token repo grounding and prepare docs/changes/<change-id>/specs/ & tasks/.',
-      '  2. Specialist Spec Authoring (BEFORE task decomposition): spawn specialist threads via thread_spawn — pm-analyst authors concise proposal.md (Why with code evidence, What Changes, Capabilities, Non-Goals) + tabular prd.md (4 crisp Markdown tables: metrics, EARS REQ-IDs, GIVEN/WHEN/THEN scenarios, non-functional bounds); architect-lead authors concise design.md (module boundaries, dataflow, rejected alternatives, rollback) + modular Delta Specs docs/changes/<change-id>/specs/<capability>/spec.md (only ADDED/MODIFIED/REMOVED deltas relative to docs/specs/<capability>/spec.md).',
+      '  2. For managed change packages always use draftDispatch, never direct Write, Edit or shell writes. Author one file per thread and read the published file before the next dispatch. PM writes proposal.md first, then prd.md. Architect writes design.md when required, then one specs/<capability>/spec.md per capability. Requirements-only work stops after specification review.',
       '  3. Evidence-Based Spec Convergence: call spec_workflow_run(action="review", workflowId, reviewStage="spec") so PM/Architect/Critic/QA inspect actual files on disk in the fixed review council. Reviewers MUST respect locked Non-Goals and only raise evidence-backed hard defects. Run both review and re-review with this tool in fresh read-only reviewer sessions, including when a Bot Home thread reports an active writer. The independent critic can use the same model as the author. If BLOCKING findings are raised, steer the specialist author to fix the files on disk, call spec_workflow_run(action="revise", workflowId, resolveFindings={...}), and re-run review within the two-round repair budget. Escalate an exhausted budget with the unresolved evidence. Historical annotations are rechecked automatically during formal review and freeze. Never ask the user to register Bot votes. For a VETO or disagreement use the existing project chat decision card. Use decision_ask for other product tradeoffs.',
-      '  4. Post-Spec Task, Checkpoint & Test Decomposition (ONLY AFTER spec converges): delegate to pm-analyst/architect-lead + qa-visual-verifier via thread_spawn to author:',
+      '  4. Coding stage only, after current spec approval and only if implementation was requested. Publish in order, one file per dispatch: delegate to pm-analyst/architect-lead + qa-visual-verifier via thread_spawn to author:',
       '     (a) docs/changes/<change-id>/tasks.md with Stage directives (<!-- stage: P1 | name: ... | gate: inner-loop -->), explicit checkpoints (cp:cp-1.1.1), and immutable concise task lines: `- [ ] **Task 1.1.1** 极简动宾标题 <!-- id:1.1.1 parent:- deps:- owner:core-builder scope:src/... req:REQ-01 cp:cp-1.1.1 -->` plus a Mermaid DAG mapping Task x.x.x nodes to CP-1/CP-2/CP-3 stage checkpoints. Keep shared-entry wiring in a single serial merge task at CP-2 so parallel workers never collide on the same entry file.',
       '     (b) Per-task executable specs docs/changes/<change-id>/tasks/Task-1.1.1.md (natural concise Markdown: 对应需求, 目标文件, 具体任务内容编号清单, 禁止事项红线, 完成校验命令 — NEVER dummy Phase/Status placeholders).',
-      '     (c) docs/changes/<change-id>/test.md with executable commands (`exit code 0`) and REQ-ID black-box probe matrix (read-only for builders).',
+      '     (c) docs/changes/<change-id>/test.md only after task cards. Map each REQ-ID to setup, concrete inputs, expected observable output, negative cases and evidence. For visible changes include screenshots at target widths and an independent visual inspection (read-only for builders).',
       '     Then review with spec_workflow_run(action="review", workflowId, reviewStage="tasks_and_test") and freeze with spec_workflow_run(action="freeze", workflowId).',
       '  5. Delegated Wave Execution: use thread_spawn(threadKind="engineering", orchTaskId=<taskBindings[].taskId>, botId=<frozen owner>, autoStart=true) for handed-off tasks. The host derives targetFiles from the frozen task. A dispatch acknowledgement is not an execution result. Only report current-turn receipts as new work. Dispatch Wave 0 foundation first until CP-1 passes, then fan out disjoint-fileScope workers to core-builder via thread_spawn (passing each task its exact tasks/Task-x.x.x.md path, exact reference files, forbiddenScope/Non-Goals, and per-task verify command). Child threads run asynchronously in the background: NEVER run `sleep` or polling loops in Bash after spawning child threads. End your current turn immediately with a concise dispatch note; the host automatically enters waiting_children and wakes you with full child reports once all child threads finish. Inspect results with thread_inspect_diff / thread_inspect_trace. If mid-flight code reveals a spec flaw, revise via spec_workflow_run(action="revise", workflowId, bumpVersion=true) and only roll back the affected task branch to its upstream CP-x checkpoint.',
       '  6. Phase 3 Verification: after implementation tasks pass their per-task checks, dispatch zero-history qa-visual-verifier (and/or call qa_acceptance_run(workflowId)) for independent black-box verification + redline diff audit so the collapsible QualityAcceptanceCard renders for human sign-off.',
@@ -1739,7 +1740,8 @@ export class NativeSessionRunner {
             if (draft) {
               if (!draftAuthorScope(draft, args.botId, args.targetFiles))
                 throw Error(
-                  'Draft scope does not match the specialist. Split into separate author calls: QA (qa-visual-verifier) owns test.md, pm-analyst owns proposal.md and prd.md, architect-lead owns design.md and specs/. After spec approval PM or architect may author tasks.md and tasks/T*.md. No thread started.',
+                  'Dispatch one document at a time. PM writes proposal then PRD, architect writes required design then specs. After current spec approval publish tasks.md, then the individual cards. QA writes test.md last. Next: ' +
+                    JSON.stringify(nextDraftDocument(draft)),
                 );
               return;
             }
@@ -2237,7 +2239,6 @@ export class NativeSessionRunner {
                 })),
               };
             } else if (action === 'ground' || action === 'start') {
-              const staged = action === 'ground';
               const requestedChangeId =
                 typeof args.changeId === 'string' && args.changeId.trim()
                   ? args.changeId.trim()
@@ -2253,7 +2254,14 @@ export class NativeSessionRunner {
                 );
               const draftDispatch = (workflow: RequirementSpecWorkflow) => {
                 const dir = 'docs/changes/' + workflow.changeId + '/';
-                const compact = workflow.triage?.tier === 'T1';
+                const next = nextDraftDocument(workflow);
+                if (!next.file)
+                  return {
+                    tool: 'spec_workflow_run',
+                    action: 'review',
+                    reviewStage: next.reviewStage,
+                    workflowId: workflow.id,
+                  };
                 const repoId = repoIds.find(
                   id =>
                     workspacePathKey(
@@ -2267,34 +2275,11 @@ export class NativeSessionRunner {
                     threadKind: 'engineering',
                     autoStart: true,
                   },
-                  authors: compact
-                    ? [
-                        {
-                          botId: 'pm-analyst',
-                          targetFiles: [
-                            dir + 'proposal.md',
-                            dir + 'prd.md',
-                            dir + 'tasks.md',
-                            dir + 'test.md',
-                          ],
-                          additionalScope:
-                            'Include the concrete modular spec and task card paths. Split into separate scoped calls if necessary, then request one full cold review.',
-                        },
-                      ]
-                    : [
-                        {
-                          botId: 'pm-analyst',
-                          targetFiles: [dir + 'proposal.md', dir + 'prd.md'],
-                        },
-                        {
-                          botId: 'architect-lead',
-                          targetFiles: [dir + 'design.md'],
-                          additionalScope:
-                            'Add one concrete specs/<capability>/spec.md path per capability to targetFiles.',
-                        },
-                      ],
+                  authors: [
+                    {botId: next.botId, targetFiles: [dir + next.file]},
+                  ],
                   instruction:
-                    'Send a separate call per author with a title, goal, and exact targetFiles. Only request files that belong to that author.',
+                    'Publish this single file, read it back, then request the next stage. Stop at spec for a requirements-only request.',
                 };
               };
               if (existingSame) {
@@ -2348,7 +2333,6 @@ export class NativeSessionRunner {
                     typeof args.runtimeEnvSetup === 'string'
                       ? args.runtimeEnvSetup
                       : undefined,
-                  staged,
                 });
                 if (this.publish) {
                   publishSessionPlanUpdate(
@@ -2367,18 +2351,15 @@ export class NativeSessionRunner {
                   changeId: wf.changeId,
                   changeDir: `docs/changes/${wf.changeId}`,
                   status: wf.status,
-                  staged,
-                  ...(staged ? {draftDispatch: draftDispatch(wf)} : {}),
+                  staged: true,
+                  draftDispatch: draftDispatch(wf),
                   triage: wf.triage,
                   generatedFiles: wf.generatedFiles,
                   groundingSummary: wf.grounding.evidenceItems.map(
                     e => `${e.id}: ${e.summary}`,
                   ),
-                  nextStep: staged
-                    ? wf.triage?.tier === 'T1'
-                      ? 'Use the compact draftDispatch scopes, then call reviewStage="full" for the independent cold review.'
-                      : `Dispatch pm-analyst to write docs/changes/${wf.changeId}/proposal.md and prd.md, and architect-lead to write design.md and modular docs/changes/${wf.changeId}/specs/<capability>/spec.md. Then call spec_workflow_run(action="review", workflowId="${wf.id}", reviewStage="spec").`
-                    : 'Call spec_workflow_run(action="review", workflowId) for evidence-based multi-bot review.',
+                  nextStep:
+                    'Follow draftDispatch one file at a time. Re-read the current workflow after each receipt.',
                 };
               }
             } else if (action === 'review') {
@@ -2389,19 +2370,20 @@ export class NativeSessionRunner {
               if (!wfId) {
                 throw new Error('No OpenSpec workflow found to review.');
               }
-              const reviewStage =
+              const requestedReviewStage =
                 args.reviewStage === 'spec' ||
                 args.reviewStage === 'tasks_and_test' ||
                 args.reviewStage === 'full'
                   ? args.reviewStage
-                  : 'full';
+                  : undefined;
               const reviewed = await specWorkflows.runBotGroupReview(wfId, {
-                reviewStage,
+                reviewStage: requestedReviewStage,
                 extraGuidance:
                   typeof args.extraGuidance === 'string'
                     ? args.extraGuidance
                     : undefined,
               });
+              const reviewStage = reviewed.reviewRounds.at(-1)?.reviewStage;
               const openBlocking = reviewed.critiqueFindings.filter(
                 f => f.severity === 'blocking' && f.status === 'open',
               );
@@ -2443,7 +2425,7 @@ export class NativeSessionRunner {
                           : openBlocking.length > 0
                             ? `There are ${openBlocking.length} open BLOCKING finding(s). Steer the specialist author to fix the affected files on disk, record concrete resolutions with spec_workflow_run(action="revise", workflowId="${reviewed.id}", resolveFindings={...}), and re-run review.`
                             : reviewStage === 'spec'
-                              ? `Spec review converged with 0 blocking defects. Assign tasks.md and per-task docs/changes/${reviewed.changeId}/tasks/T*.md to pm-analyst or architect-lead, and test.md separately to qa-visual-verifier, then run reviewStage="tasks_and_test" and freeze.`
+                              ? `Stop here for requirements-only work. For implementation, dispatch tasks.md first, then individual docs/changes/${reviewed.changeId}/tasks/T*.md to pm-analyst or architect-lead, and only after those files, test.md to qa-visual-verifier, then run reviewStage="tasks_and_test" and freeze.`
                               : `Review converged cleanly. Call spec_workflow_run(action="freeze", workflowId="${reviewed.id}") to freeze frontmatter & SHA-256 evidence and hand off tasks.`,
               };
             } else if (action === 'revise') {

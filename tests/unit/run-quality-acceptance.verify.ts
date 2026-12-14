@@ -1,3 +1,4 @@
+import {existingChange} from './existing-change.ts';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
@@ -143,6 +144,7 @@ test('combines real operations', () => assert.equal(add(add(2, 3), add(1, 4)), 1
       botWorkspaces,
       botGroups,
     });
+    existingChange(workspace, 'chg-arithmetic-qa', ['Add two operands']);
     const workflow = await specs.startWorkflow({
       workspacePath: workspace,
       changeId: 'chg-arithmetic-qa',
