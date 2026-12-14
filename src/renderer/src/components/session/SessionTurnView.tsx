@@ -507,6 +507,7 @@ export function SessionTurnView({
             data-testid="session-timeline-assistant"
             data-seq={block.seq}
           >
+            {renderGroupAuthorHeader(block)}
             <MpMarkdown
               text={block.text}
               onMentionClick={onMentionClick}

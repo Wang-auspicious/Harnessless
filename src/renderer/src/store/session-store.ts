@@ -182,8 +182,10 @@ export function applySessionStoreEvent(
       state.channels[key] ??
       createEmptyChannelState(nextTurn.sessionId, channelId);
 
-    const acceptActive = shouldAcceptTurnStateUpdate(prev.activeTurn, nextTurn);
     const acceptLatest = shouldAcceptTurnStateUpdate(prev.latestTurn, nextTurn);
+    if (!acceptLatest && prev.latestTurn?.turnId === nextTurn.turnId)
+      return state;
+    const acceptActive = shouldAcceptTurnStateUpdate(prev.activeTurn, nextTurn);
 
     let nextLiveBotActivity = state.liveBotActivity;
     const roomGroupId = parseBotRoomSessionId(nextTurn.sessionId);
@@ -288,7 +290,11 @@ export function applySessionStoreEvent(
       state.channels[key] ??
       createEmptyChannelState(entry.sessionId, channelId);
     if (
-      !shouldAcceptJournalEntry(prev.activeTurn, entry, prev.supersededByTurn)
+      !shouldAcceptJournalEntry(
+        prev.activeTurn ?? prev.latestTurn,
+        entry,
+        prev.supersededByTurn,
+      )
     ) {
       return state;
     }
@@ -583,15 +589,20 @@ export class SessionStore {
     const key = sessionChannelKey(input.sessionId, resolved);
     const prev = this.state.channels[key];
     const liveSince = input.liveSince;
-    const supersededByTurn =
+    const supersededByTurn = new Map(
       liveSince && prev && prev.supersededByTurn !== liveSince.supersededByTurn
         ? prev.supersededByTurn
-        : EMPTY_SUPERSEDED_MAP;
-    let entries = supersededByTurn.size
-      ? input.entries.filter(entry =>
-          shouldAcceptJournalEntry(null, entry, supersededByTurn),
-        )
-      : input.entries;
+        : EMPTY_SUPERSEDED_MAP,
+    );
+    for (const entry of input.entries) {
+      if (entry.supersededByAttemptId !== null) {
+        supersededByTurn.set(
+          entry.turnId,
+          Math.max(supersededByTurn.get(entry.turnId) ?? 0, entry.attemptId),
+        );
+      }
+    }
+    let entries = input.entries;
     if (liveSince && prev && prev.entries !== liveSince.entries) {
       const beforeById = new Map(
         liveSince.entries.map(entry => [entry.entryId, entry]),
@@ -604,7 +615,8 @@ export class SessionStore {
         if (
           entry !== beforeById.get(entry.entryId) &&
           (!persisted || persisted.updatedAt < entry.updatedAt) &&
-          shouldAcceptJournalEntry(null, entry, supersededByTurn)
+          (entry.supersededByAttemptId !== null ||
+            shouldAcceptJournalEntry(null, entry, supersededByTurn))
         ) {
           entries = upsertSessionJournalEntry(entries, entry);
         }
@@ -802,8 +814,14 @@ export class SessionStore {
       }
       if (typeof res.attemptId === 'number') {
         const current = this.state.channels[key] ?? optimisticSlice;
+        if (
+          current.activeTurn?.turnId !== input.turnId ||
+          current.activeTurn.attemptId >= res.attemptId
+        ) {
+          return {retried: true, detail: res.session};
+        }
         const syncedTurn: SessionTurnSnapshot = {
-          ...(current.activeTurn ?? optimistic.turn),
+          ...current.activeTurn,
           turnId: res.turnId ?? optimistic.turn.turnId,
           sourcePostId: res.sourcePostId || optimistic.turn.sourcePostId,
           attemptId: res.attemptId,

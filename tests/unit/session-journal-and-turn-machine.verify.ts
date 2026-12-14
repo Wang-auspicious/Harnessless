@@ -182,7 +182,7 @@ test('TurnStateMachine blocks illegal state transitions and atomically resets/su
   }
 });
 
-test('HTTP /retry returns non-blocking (<50ms), accepts agy cliId, supersedes concurrent attempts, and preserves monotonic child callbacks without duplicate tool cards', async t => {
+test('HTTP /retry returns without waiting for generation, accepts agy cliId, supersedes concurrent attempts, and preserves monotonic child callbacks without duplicate tool cards', async t => {
   const root = mkdtempSync(join(tmpdir(), 'hl-d3-journal-'));
   const repoDir = initTempGitRepo(root, 'gamma');
   const runtime = new ForgeRuntime({
@@ -229,6 +229,8 @@ test('HTTP /retry returns non-blocking (<50ms), accepts agy cliId, supersedes co
             ok: true,
             summary: '# gamma',
           });
+          req.onProgress?.('text', 'I will');
+          req.onProgress?.('text', ' inspect the file.');
           return {
             ok: false,
             cliId: req.cliId,
@@ -378,7 +380,18 @@ test('HTTP /retry returns non-blocking (<50ms), accepts agy cliId, supersedes co
       'Must never emit legacy chief-reply-/chief-dispatch- IDs',
     );
 
-    // 2. Call HTTP /retry with cliId='agy' -> must return in <50ms (non-blocking).
+    const failedJournal = await api(
+      `/api/sessions/${session.id}/journal?channelId=${encodeURIComponent(channelId)}`,
+    );
+    assert.equal(failedJournal.status, 200);
+    const beforeRetry = (await failedJournal.json()) as {
+      entries: Array<{kind: string; payload: Record<string, unknown>}>;
+    };
+    assert.equal(
+      beforeRetry.entries.find(e => e.kind === 'assistant_text')?.payload.text,
+      'I will inspect the file.',
+    );
+
     const t0 = Date.now();
     const retryRes1 = await api(`/api/v4/sessions/${session.id}/retry`, {
       noticePostId: noticePost.id,
@@ -471,6 +484,11 @@ test('HTTP /retry returns non-blocking (<50ms), accepts agy cliId, supersedes co
       e => e.attemptId === 1 && e.kind === 'turn_error',
     );
     assert.equal(a1Error?.supersededByAttemptId, 2);
+
+    const partial = journalPayload.entries.find(
+      e => e.attemptId === 1 && e.kind === 'assistant_text',
+    );
+    assert.equal(partial?.payload.text, 'I will inspect the file.');
 
     // Every tool call appears exactly once (no reprinting across retries or child callbacks).
     const toolCallIds = journalPayload.entries

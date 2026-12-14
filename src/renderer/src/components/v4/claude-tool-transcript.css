@@ -16,7 +16,7 @@
   min-width: 0;
   margin: 0;
   color: var(--code-tool-secondary);
-  font: 400 14px/20px var(--cds-font-sans);
+  font: 400 var(--cds-font-size-body)/20px var(--cds-font-sans);
 }
 
 details.code-tool-transcript {
@@ -82,6 +82,17 @@ details.code-tool-transcript > .code-tool-trigger,
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+.code-tool-row-main > .code-tool-label:has(+ .code-tool-meta) {
+  flex-shrink: 0;
+  max-width: 85%;
+}
+
+.code-tool-transcript .mp-chat-think-viewport {
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
 
 .code-tool-meta {

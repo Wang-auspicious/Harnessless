@@ -272,7 +272,11 @@ export function BotGroupRoomView({
     const active = new Set<string>();
     if (isActiveTurnState(activeTurn?.state)) {
       for (const entry of journalEntries) {
-        if (entry.turnId === activeTurn?.turnId) {
+        if (
+          entry.turnId === activeTurn?.turnId &&
+          entry.attemptId === activeTurn.attemptId &&
+          entry.supersededByAttemptId === null
+        ) {
           const bid = entry.payload['botId'];
           if (typeof bid === 'string' && bid) active.add(bid);
         }
@@ -306,7 +310,9 @@ export function BotGroupRoomView({
 
   const roomContextUsage = useMemo(() => {
     for (let i = journalEntries.length - 1; i >= 0; i -= 1) {
-      const u = contextUsage(journalEntries[i]?.payload?.['usage']);
+      const entry = journalEntries[i];
+      if (entry?.supersededByAttemptId !== null) continue;
+      const u = contextUsage(entry.payload['usage']);
       if (u) return u;
     }
     return undefined;

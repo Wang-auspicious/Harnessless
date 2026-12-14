@@ -317,6 +317,86 @@ test('superseded attempts and optimistic retry hide old error card and activate 
   );
 });
 
+test('retry retains prior work in order without reviving prompts or treating progress as an answer', () => {
+  const history = [
+    makeEntry({seq: 1, kind: 'user_message', payload: {content: 'Continue'}}),
+    makeEntry({seq: 2, kind: 'assistant_text', payload: {text: 'Checking'}}),
+    makeEntry({seq: 3, kind: 'tool_call', payload: {tool: 'read'}}),
+    makeEntry({
+      seq: 4,
+      kind: 'assistant_text',
+      status: 'failed',
+      payload: {text: 'Partial'},
+    }),
+    makeEntry({
+      seq: 5,
+      kind: 'native_prompt',
+      payload: {prompt: {id: 'obsolete'}},
+    }),
+    makeEntry({
+      seq: 6,
+      kind: 'turn_error',
+      status: 'failed',
+      payload: {reason: 'Timeout'},
+    }),
+  ];
+  const failed = projectSessionTimeline({
+    entries: history,
+    activeTurn: null,
+    language: 'en',
+  });
+  assert.ok(
+    failed.filter(b => b.kind === 'assistant_text').every(b => b.intermediate),
+  );
+  const {turn, supersededEvent} = createOptimisticRetryState({
+    currentTurn: makeTurn({state: 'failed'}),
+    sessionId: 'sess-1',
+    channelId: 'ch-1',
+    turnId: 'turn-1',
+    sourcePostId: 'turn-1',
+  });
+  const entries = [
+    ...applySupersededAttempt(history, supersededEvent),
+    makeEntry({
+      seq: 7,
+      kind: 'assistant_text',
+      attemptId: 2,
+      status: 'streaming',
+      payload: {text: 'Continuing'},
+    }),
+  ];
+  const live = projectSessionTimeline({
+    entries,
+    activeTurn: turn,
+    supersededByTurn: new Map([['turn-1', 1]]),
+    language: 'en',
+  });
+  assert.deepEqual(
+    live.map(b => b.seq),
+    [1, 2, 3, 4, 7],
+  );
+  assert.deepEqual(
+    live.filter(b => b.kind === 'assistant_text').map(b => b.intermediate),
+    [true, true, true],
+  );
+  const saved = projectSessionTimeline({
+    entries: [...entries.slice(0, -1), {...entries[6]!, status: 'completed'}],
+    activeTurn: null,
+    latestTurn: makeTurn({attemptId: 2, state: 'completed'}),
+    language: 'en',
+  });
+  assert.deepEqual(
+    saved
+      .filter(b => b.kind === 'assistant_text' && !b.intermediate)
+      .map(b => b.seq),
+    [7],
+  );
+  assert.deepEqual(
+    saved.map(b => b.seq),
+    [1, 2, 3, 4, 7],
+  );
+});
+
 test('stale SSE events never resurrect finished turns or re-inject superseded attempts', () => {
   const completedTurn = makeTurn({attemptId: 2, state: 'completed'});
   const staleHeartbeat = makeTurn({attemptId: 2, state: 'running'});

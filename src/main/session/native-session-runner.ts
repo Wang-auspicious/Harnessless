@@ -1334,96 +1334,86 @@ export class NativeSessionRunner {
     let thinkingSegmentIndex = 0;
     let activeThinkingSegment = '';
     const sealedThinkingSegments: string[] = [];
-    let lastThinkingFlushMs = 0;
-    const upsertThinking = (
-      text: string,
-      status: 'streaming' | 'completed',
-      force = false,
-    ) => {
-      if (!isCurrent() || !text.trim()) return;
-      const nowMs = Date.now();
-      if (!force && status === 'streaming' && nowMs - lastThinkingFlushMs < 200)
-        return;
-      lastThinkingFlushMs = nowMs;
-      const itemKey =
-        thinkingSegmentIndex === 0
-          ? buildJournalItemKey('thinking', turnId, attemptId)
-          : buildJournalItemKey(
-              'thinking',
-              turnId,
-              attemptId,
-              thinkingSegmentIndex,
-            );
-      const entry = this.journalStore.upsertStreamItem({
-        sessionId: session.id,
-        channelId: post.channelId,
-        turnId,
-        attemptId,
-        kind: 'thinking',
-        itemKey,
-        status,
-        payload: {text},
-      });
-      emitEntry(entry);
-    };
-
     let assistantSegmentIndex = 0;
     let activeAssistantSegment = '';
-    let lastTextFlushMs = 0;
-    const upsertAssistantText = (
-      text: string,
-      status: 'streaming' | 'completed',
-      extra?: {readonly modelLabel?: string},
-      force = false,
+
+    const segmentWriter = (
+      kind: 'thinking' | 'assistant_text',
+      index: () => number,
     ) => {
-      if (!isCurrent() || !text.trim()) return;
-      const nowMs = Date.now();
-      if (!force && status === 'streaming' && nowMs - lastTextFlushMs < 200)
-        return;
-      lastTextFlushMs = nowMs;
-      const itemKey =
-        assistantSegmentIndex === 0
-          ? buildJournalItemKey('assistant_text', turnId, attemptId)
-          : buildJournalItemKey(
-              'assistant_text',
-              turnId,
-              attemptId,
-              assistantSegmentIndex,
-            );
-      const entry = this.journalStore.upsertStreamItem({
-        sessionId: session.id,
-        channelId: post.channelId,
-        turnId,
-        attemptId,
-        kind: 'assistant_text',
-        itemKey,
-        status,
-        payload: {
-          text,
-          ...(extra?.modelLabel ? {modelLabel: extra.modelLabel} : {}),
+      let lastFlush = 0;
+      let pending = '';
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const cancel = () => {
+        clearTimeout(timer);
+        timer = undefined;
+        pending = '';
+      };
+      const write = (
+        text: string,
+        status: 'streaming' | 'completed' | 'failed' | 'interrupted',
+        modelLabel?: string,
+      ) => {
+        cancel();
+        if (!text.trim() || !isCurrent()) return;
+        lastFlush = status === 'streaming' ? Date.now() : 0;
+        const segment = index();
+        emitEntry(
+          this.journalStore.upsertStreamItem({
+            sessionId: session.id,
+            channelId: post.channelId,
+            turnId,
+            attemptId,
+            kind,
+            itemKey:
+              segment === 0
+                ? buildJournalItemKey(kind, turnId, attemptId)
+                : buildJournalItemKey(kind, turnId, attemptId, segment),
+            status,
+            payload: {text, ...(modelLabel ? {modelLabel} : {})},
+          }),
+        );
+      };
+      const stream = (text: string) => {
+        if (signal.aborted) return;
+        const delay = 200 - (Date.now() - lastFlush);
+        if (delay <= 0) return write(text, 'streaming');
+        // A tool may spend seconds preparing arguments after the last text delta.
+        pending = text;
+        timer ??= setTimeout(() => {
+          if (!signal.aborted) write(pending, 'streaming');
+        }, delay);
+      };
+      return {
+        stream,
+        complete: (text: string, modelLabel?: string) =>
+          write(text, 'completed', modelLabel),
+        fail: (stopped: boolean) => {
+          if (pending) write(pending, stopped ? 'interrupted' : 'failed');
         },
-      });
-      emitEntry(entry);
+        cancel,
+      };
     };
+    const thinkingWriter = segmentWriter(
+      'thinking',
+      () => thinkingSegmentIndex,
+    );
+    const textWriter = segmentWriter(
+      'assistant_text',
+      () => assistantSegmentIndex,
+    );
 
     const sealActiveStreamingSegments = () => {
       if (activeThinkingSegment.trim()) {
         const trimmed = activeThinkingSegment.trim();
-        upsertThinking(trimmed, 'completed', true);
+        thinkingWriter.complete(trimmed);
         sealedThinkingSegments.push(trimmed);
         activeThinkingSegment = '';
-        lastThinkingFlushMs = 0;
         thinkingSegmentIndex += 1;
       }
       if (activeAssistantSegment.trim()) {
-        upsertAssistantText(
-          activeAssistantSegment.trim(),
-          'completed',
-          undefined,
-          true,
-        );
+        textWriter.complete(activeAssistantSegment.trim());
         activeAssistantSegment = '';
-        lastTextFlushMs = 0;
         assistantSegmentIndex += 1;
       }
     };
@@ -3065,12 +3055,12 @@ export class NativeSessionRunner {
           onThinkingText: thinking => {
             activeThinkingSegment = thinking;
             finalThinking = thinking;
-            upsertThinking(thinking, 'streaming');
+            thinkingWriter.stream(thinking);
           },
           onResponseText: text => {
             activeAssistantSegment = text;
             finalText = text;
-            upsertAssistantText(text, 'streaming');
+            textWriter.stream(text);
           },
           onToolEvent: handleLiveToolEvent,
         });
@@ -3142,11 +3132,11 @@ export class NativeSessionRunner {
             ]
               .filter(Boolean)
               .join('\n\n');
-            upsertThinking(activeThinkingSegment, 'streaming');
+            thinkingWriter.stream(activeThinkingSegment);
           } else {
             activeAssistantSegment += delta;
             streamedText = activeAssistantSegment;
-            upsertAssistantText(activeAssistantSegment, 'streaming');
+            textWriter.stream(activeAssistantSegment);
           }
         };
 
@@ -3579,21 +3569,19 @@ export class NativeSessionRunner {
       }
 
       if (activeThinkingSegment.trim()) {
-        upsertThinking(activeThinkingSegment.trim(), 'completed', true);
+        thinkingWriter.complete(activeThinkingSegment.trim());
         sealedThinkingSegments.push(activeThinkingSegment.trim());
         activeThinkingSegment = '';
       } else if (thinkingSegmentIndex === 0 && finalThinking) {
-        upsertThinking(finalThinking, 'completed', true);
+        thinkingWriter.complete(finalThinking);
       }
 
       const activeBatch = !locked ? this.queryActiveBatch(post.id) : null;
       if (activeBatch) {
         if (activeAssistantSegment.trim()) {
-          upsertAssistantText(
+          textWriter.complete(
             activeAssistantSegment.trim(),
-            'completed',
-            {modelLabel: modelLabel || 'Harnessless'},
-            true,
+            modelLabel || 'Harnessless',
           );
           activeAssistantSegment = '';
         }
@@ -3650,12 +3638,7 @@ export class NativeSessionRunner {
           ? 'Completed requested actions.'
           : '已完成请求的操作。');
       const resolvedModelLabel = modelLabel || cliId;
-      upsertAssistantText(
-        resolvedContent,
-        'completed',
-        {modelLabel: resolvedModelLabel},
-        true,
-      );
+      textWriter.complete(resolvedContent, resolvedModelLabel);
       if (managedLocally) {
         this.turnMachine.completeTurn(turnId, attemptId, {
           modelLabel: resolvedModelLabel,
@@ -3724,6 +3707,8 @@ export class NativeSessionRunner {
         abortReason?.kind === 'user_stopped' ||
         error instanceof SessionTurnStopped ||
         (Boolean(signal?.aborted) && abortReason?.kind !== 'idle_timeout');
+      thinkingWriter.fail(userStopped);
+      textWriter.fail(userStopped);
       if (managedLocally) {
         this.turnMachine.failTurn(turnId, attemptId, {
           reason,
@@ -3742,6 +3727,8 @@ export class NativeSessionRunner {
       }
       throw error;
     } finally {
+      thinkingWriter.cancel();
+      textWriter.cancel();
       lifetime.abort();
       if (managedLocally) {
         this.turnMachine.releaseAttempt(turnId, attemptId);
