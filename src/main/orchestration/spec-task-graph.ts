@@ -1600,7 +1600,7 @@ export function buildTaskDrilldownFlow(
         const nodeId = `sub:${child.id}`;
         nodes.push({
           id: nodeId,
-          title: `${child.id} · ${child.title}`,
+          title: `${child.code ?? child.id} · ${child.title}`,
           subtitle:
             child.owner ||
             child.reqIds.join(', ') ||
@@ -1626,17 +1626,21 @@ export function buildTaskDrilldownFlow(
           col: idx,
           row: 0,
           checkpointId: child.checkpointId,
-          linkedThreadId: null,
+          linkedThreadId: child.linkedThreadId ?? null,
           linkedTaskId: child.id,
           drilldownCount: 0,
           inputRows: [
-            {key: 'Subtask', value: child.id, status: 'ok'},
+            {
+              key: lang === 'en' ? 'Subtask' : '子任务',
+              value: child.code ?? child.id,
+              status: 'ok',
+            },
             {key: 'Deps', value: child.deps.join(', ') || 'None'},
           ],
           outputRows: [
             {
               key: 'Status',
-              value: child.checked ? 'done' : 'pending',
+              value: status,
               status: child.checked ? 'ok' : 'muted',
             },
           ],
@@ -1658,7 +1662,7 @@ export function buildTaskDrilldownFlow(
           stageLabel: `Step ${idx + 1}`,
           stageTone: 'generate',
           nodeId,
-          title: `${child.id} · ${child.title}`,
+          title: `${child.code ?? child.id} · ${child.title}`,
           brand,
           durationLabel: '—',
           status,
@@ -1674,7 +1678,8 @@ export function buildTaskDrilldownFlow(
         edges,
         logs,
         totalDurationLabel: parent.durationLabel,
-        needsHumanCount: 0,
+        needsHumanCount: nodes.filter(n => n.status === 'awaiting_human')
+          .length,
       };
     }
   }

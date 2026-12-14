@@ -469,6 +469,53 @@ function readTaskSpecMarkdown(
   return explicitSpecFile ? {specFile: explicitSpecFile} : {};
 }
 
+function taskCardSteps(task: SessionPlanTaskItem): SessionPlanTaskItem[] {
+  if (!task.markdown || task.parentId) return [];
+  const steps: SessionPlanTaskItem[] = [];
+  let inSteps = false;
+  let fenced = false;
+  for (const line of task.markdown.split(/\r?\n/)) {
+    if (/^\s*(?:```|~~~)/.test(line)) {
+      fenced = !fenced;
+      continue;
+    }
+    if (fenced) continue;
+    if (/^#{1,6}\s/.test(line)) {
+      inSteps =
+        /^#{1,6}\s+(?:\d+[.、)]\s*)?(?:具体任务内容|任务步骤|实施步骤|执行步骤|工作步骤|implementation steps|steps)(?:$|[\s:：（(])/i.test(
+          line,
+        );
+      continue;
+    }
+    if (!inSteps) continue;
+    const step = /^(?:[-*]\s+\[([ xX])\]|\d+[.)、])\s+(.+?)\s*$/.exec(line);
+    if (!step) continue;
+    const number = steps.length + 1;
+    steps.push({
+      id: task.id + '/step-' + number,
+      code: task.code + ' · ' + number,
+      title: step[2]!,
+      parentId: task.id,
+      phaseId: task.phaseId,
+      phaseTitle: task.phaseTitle,
+      specFile: task.specFile,
+      ownerLabel: task.ownerLabel,
+      reqIds: task.reqIds,
+      updatedAt: task.updatedAt,
+      status:
+        step[1] === undefined
+          ? task.status
+          : step[1].toLowerCase() === 'x'
+            ? 'completed'
+            : 'pending',
+      ...(number > 1 && step[1] === undefined
+        ? {deps: [steps[number - 2]!.id]}
+        : {}),
+    });
+  }
+  return steps;
+}
+
 function parseSpecTasksMarkdown(
   markdown: string,
   updatedAt: string,
@@ -810,6 +857,7 @@ export function normalizeSessionChannelId(
 function enrichPhasesWithSpecTasks(
   phases: readonly Omit<SessionPlanPhase, 'completedCount' | 'totalCount'>[],
   specPhases: readonly RawPhaseSeed[],
+  historical = false,
 ): Omit<SessionPlanPhase, 'completedCount' | 'totalCount'>[] {
   if (specPhases.length === 0) return [...phases];
   const specTasks = specPhases.flatMap(p => p.tasks);
@@ -831,7 +879,14 @@ function enrichPhasesWithSpecTasks(
         specTasks.find(
           st => normalizeMatchText(st.title) === normalizeMatchText(task.title),
         );
-      if (!matched) return task;
+      if (!matched || matchedIds.has(matched.id)) return task;
+      if (historical)
+        return {
+          ...task,
+          specFile: task.specFile ?? matched.specFile,
+          markdown: task.markdown ?? matched.markdown,
+          verifyCommand: task.verifyCommand ?? matched.verifyCommand,
+        };
       matchedIds.set(matched.id, task.id);
       // Preserve canonical immutable title from tasks.md so post-completion telemetry
       // passed via plan_update never overwrites a clean Task x.x.x title.
@@ -859,7 +914,33 @@ function enrichPhasesWithSpecTasks(
       };
     }),
   }));
+  if (!matchedIds.size) return merged;
   const remap = (id: string) => matchedIds.get(id) ?? id;
+  for (const stage of specPhases) {
+    const missing = stage.tasks.filter(
+      t => !t.parentId && !matchedIds.has(t.id),
+    );
+    if (!missing.length) continue;
+    const siblingIds = new Set(
+      stage.tasks.filter(t => matchedIds.has(t.id)).map(t => remap(t.id)),
+    );
+    let phase = merged.find(p => p.tasks.some(t => siblingIds.has(t.id)));
+    if (!phase) {
+      const order = merged.length + 1;
+      phase = {
+        id: 'spec-' + stage.id,
+        title: formatPhaseTitle(
+          order,
+          stage.title.replace(/^Phase\s*\d+[:：]\s*/i, ''),
+        ),
+        order,
+        tasks: [],
+      };
+      merged.push(phase);
+    }
+    for (const item of missing)
+      phase.tasks.push({...item, phaseTitle: phase.title, phaseId: phase.id});
+  }
   for (const item of specTasks) {
     if (!item.parentId || matchedIds.has(item.id)) continue;
     const phase = merged.find(p =>
@@ -978,11 +1059,23 @@ export function projectSessionPlan(
     ];
   }
 
+  const parents = new Set(phases.flatMap(p => p.tasks.map(t => t.parentId)));
+  phases = phases.map(phase => ({
+    ...phase,
+    tasks: phase.tasks.flatMap(task =>
+      parents.has(task.id) ? [task] : [task, ...taskCardSteps(task)],
+    ),
+  }));
+
   const previousPlans: SessionPlanHistoryEntry[] = [];
   for (const older of distinctSnapshots.slice(1)) {
     const olderRaw = parseSnapshotPhases(older.payload, older.updatedAt);
     if (olderRaw.length === 0) continue;
-    const enrichedOlder = enrichPhasesWithSpecTasks(olderRaw, diskSpecPhases);
+    const enrichedOlder = enrichPhasesWithSpecTasks(
+      olderRaw,
+      diskSpecPhases,
+      true,
+    );
     const summarizedOlder = summarizeSessionPlan({
       sessionId,
       channelId: older.channelId,

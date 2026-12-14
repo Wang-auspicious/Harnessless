@@ -265,11 +265,19 @@ export function ExecutionFlowCanvas({
       return;
     }
     let cancelled = false;
+    setExecutionLedger(null);
     void v4Fetch<{ledger: ChangeExecutionLedger | null}>(
       `/api/v4/sessions/${encodeURIComponent(sessionId)}/execution-ledger`,
     )
       .then(res => {
-        if (!cancelled) setExecutionLedger(res.ledger ?? null);
+        if (!cancelled)
+          setExecutionLedger(
+            res.ledger &&
+              (!sessionPlan?.changeId ||
+                sessionPlan.changeId === res.ledger.changeId)
+              ? res.ledger
+              : null,
+          );
       })
       .catch(() => {
         if (!cancelled) setExecutionLedger(null);
@@ -277,7 +285,7 @@ export function ExecutionFlowCanvas({
     return () => {
       cancelled = true;
     };
-  }, [sessionId]);
+  }, [sessionId, sessionPlan?.changeId]);
 
   const effectiveParsedTasksMd = useMemo(
     () => parsedTasksMd ?? sessionPlanToParsedTasksMd(sessionPlan),
@@ -377,7 +385,7 @@ export function ExecutionFlowCanvas({
     .flatMap(p => p.tasks)
     .find(t => t.id === selectedNode?.linkedTaskId);
   const summaryMarkdown =
-    selectedTask?.markdown ||
+    (activeLevel.level === 'overview' && selectedTask?.markdown) ||
     buildNodeMarkdownSummary(
       selectedNode,
       focusedTask?.id === selectedNode?.linkedTaskId ? focusedTask : null,

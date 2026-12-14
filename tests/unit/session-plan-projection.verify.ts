@@ -7,6 +7,8 @@ import {ForgeStore} from '../../src/main/persistence/database.ts';
 import {SessionJournalStore} from '../../src/main/session/session-journal-store.ts';
 import {
   buildOverviewExecutionFlow,
+  buildTaskDrilldownFlow,
+  sessionPlanToParsedTasksMd,
   parseTasksMarkdown,
 } from '../../src/main/orchestration/spec-task-graph.ts';
 import {
@@ -526,11 +528,12 @@ test('retry retains phases and binds checked markdown and nested tasks by exact 
         '  - [x] **T1.1** Match page numbers',
         '## Delivery',
         '- [ ] **T10** Review the map',
+        '- [ ] **T11** Export the map',
       ].join('\n'),
     );
     writeFileSync(
       join(change, 'tasks', 'T10.md'),
-      '# Inspect the route legend',
+      '# Inspect the route legend\n## Steps\n1. Plot the bay\n2. Select its route\n## Exclusions\n1. No uploads',
     );
     const channelId = `ch-${env.session.id}-requirements`;
     env.journal.upsertStreamItem({
@@ -576,16 +579,31 @@ test('retry retains phases and binds checked markdown and nested tasks by exact 
     });
     assert.deepEqual(
       view.phases.map(p => p.tasks.map(t => t.code)),
-      [['Task 0.1'], ['Task 1', 'Task 1.1'], ['Task 10']],
+      [
+        ['Task 0.1'],
+        ['Task 1', 'Task 1.1'],
+        ['Task 10', 'Task 10 · 1', 'Task 10 · 2', 'Task 11'],
+      ],
     );
     assert.equal(view.completedCount, 3);
     assert.equal(
       view.phases[1]?.tasks[1]?.parentId,
       view.phases[1]?.tasks[0]?.id,
     );
+    const input = {
+      parsedTasksMd: sessionPlanToParsedTasksMd(view),
+      sessionTitle: 'Gallery',
+      liveThreads: [],
+    };
+    const overview = buildOverviewExecutionFlow(input);
+    const detail = buildTaskDrilldownFlow(overview, 'md:t10', input);
+    assert.deepEqual(
+      detail.nodes.map(n => n.title),
+      ['Task 10 · 1 · Plot the bay', 'Task 10 · 2 · Select its route'],
+    );
     assert.equal(
       view.phases[2]?.tasks[0]?.markdown,
-      '# Inspect the route legend',
+      '# Inspect the route legend\n## Steps\n1. Plot the bay\n2. Select its route\n## Exclusions\n1. No uploads',
     );
   } finally {
     env.cleanup();
