@@ -1,12 +1,53 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 import {MessageSquareText, X} from 'lucide-react';
+import {MpMarkdown} from '../MpMarkdown.tsx';
 import {ClaudeTooltip} from '../ClaudeUiPrimitives.tsx';
 import type {ReviewDecisionCard} from '../../../../../shared/doc-review-annotations.ts';
 import {v4Fetch} from '../../../api/v4-client.ts';
 import {sessionStore} from '../../../store/session-store.ts';
 import {t, type StudioLang} from '../studioLocale.ts';
 import './review-decision.css';
+
+type ReviewNote = ReviewDecisionCard['annotations'][number];
+
+function reviewText(text: string) {
+  return text
+    .trim()
+    .replace(
+      /^(?:(?:\[(?:veto|blocking|advisory|warning|critical|info)\]|(?:veto|blocking|advisory)\s*[:：])\s*)+/i,
+      '',
+    )
+    .replace(/^\[[^\]\n]+#L\d+(?:-L?\d+)?\]\s*/, '');
+}
+
+function reviewSummary(item: ReviewNote) {
+  const lines = reviewText(item.claim).split(/\s+[|｜]\s+/);
+  const claim = lines.shift() ?? '';
+  const reference = claim.search(/[：:]\s*`[^`]+(?:#L\d+|\.\w+\/?)`/);
+  const observation = reference > 0 ? claim.slice(0, reference) : claim;
+  const evidence = reference > 0 ? claim.slice(reference + 1).trim() : '';
+  const impact = lines.length >= 2 ? lines.shift() : undefined;
+  const remedy = [
+    ...new Set([...lines, item.proposedFix].map(reviewText).filter(Boolean)),
+  ].join('\n\n');
+  const options = remedy.match(
+    /^二选一[：:]\s*(.+?)[，,；;]\s*或(?:者)?(.+?)(?:[，,；;]\s*(二者.+))?$/s,
+  );
+  const suggestion = options
+    ? [
+        '1. ' + options[1],
+        '2. ' + options[2],
+        options[3] ? '\n' + options[3] : '',
+      ].join('\n')
+    : remedy;
+  const headline =
+    observation
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/\*\*/g, '')
+      .split(/[。；\n]/)[0] || observation;
+  return {observation, evidence, impact, suggestion, headline};
+}
 
 type Reply = {cards: ReviewDecisionCard[]; status?: string};
 export function ReviewDecisionDock({
@@ -19,6 +60,7 @@ export function ReviewDecisionDock({
   const [cards, setCards] = useState<ReviewDecisionCard[]>([]);
   const [selected, setSelected] = useState('');
   const [note, setNote] = useState('');
+  const [action, setAction] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const version = useRef(0);
@@ -77,7 +119,10 @@ export function ReviewDecisionDock({
     .sort((a, b) => Number(needsAction(b)) - Number(needsAction(a)));
   const active = matches.find(e => e.key === selected) ?? matches[0];
   const card = active?.card;
-  useEffect(() => setNote(''), [active?.key, card?.revision]);
+  useEffect(() => {
+    setNote('');
+    setAction('');
+  }, [active?.key, card?.revision]);
   const item = active?.item;
   const tr = (zh: string, en: string) => t(language, zh, en);
   const labels = {
@@ -85,6 +130,8 @@ export function ReviewDecisionDock({
     revise: tr('需修订', 'Revise'),
     disagree: tr('反对关闭', 'Oppose closure'),
   };
+  const summary = item && reviewSummary(item);
+  const closing = action === 'resolved' || action === 'rejected';
   const title = tr('规格评审', 'Spec review');
   const count = decisions
     ? tr(`${decisions} 条待确认`, `${decisions} pending`)
@@ -108,9 +155,17 @@ export function ReviewDecisionDock({
       ++version.current;
       setCards(res.cards);
       setNote('');
+      setAction('');
       if (res.status === 'frozen')
         setMessage(
           card.changeId + tr(' · 规格已冻结', ' · Specification frozen'),
+        );
+      else if (action in labels && res.cards.length)
+        setMessage(
+          tr(
+            '意见已记录。这条批注仍然开放。',
+            'Opinion saved. The note remains open.',
+          ),
         );
       else if (!res.cards.length)
         setMessage(
@@ -161,6 +216,8 @@ export function ReviewDecisionDock({
           }}
           onClose={() => {
             setQuery('');
+            setAction('');
+            setNote('');
             if (!entries.length) setMessage('');
           }}
           onClick={event => {
@@ -211,7 +268,10 @@ export function ReviewDecisionDock({
                         type="button"
                         aria-current={active?.key === e.key}
                         disabled={busy}
-                        onClick={() => setSelected(e.key)}
+                        onClick={() => {
+                          setSelected(e.key);
+                          setMessage('');
+                        }}
                       >
                         <small>
                           {needsAction(e) && (
@@ -223,141 +283,218 @@ export function ReviewDecisionDock({
                               e.item.lineStart
                             : tr('确认冻结', 'Confirm freeze')}
                         </small>
-                        <span>{e.item?.claim || e.card.changeId}</span>
+                        <span>
+                          {e.item
+                            ? reviewSummary(e.item).headline
+                            : e.card.changeId}
+                        </span>
                       </button>
                     ))}
                   </div>
                 </div>
                 {card ? (
                   <div className="review-decision-detail" key={active?.key}>
-                    <div className="review-decision-row">
-                      <strong>{card.changeId}</strong>
-                      {item && (
-                        <button
-                          type="button"
-                          className="cds-btn is-sm"
-                          disabled={disabled}
-                          onClick={() => void submit('review')}
-                        >
-                          {disabled
-                            ? tr('处理中…', 'Working…')
-                            : tr('让 Bot 复审并继续冻结', 'Recheck and freeze')}
-                        </button>
-                      )}
-                    </div>
-                    {item && (
+                    {item && summary && (
                       <>
                         <div className="review-decision-evidence" key={item.id}>
-                          <div>
+                          <header>
                             <small>
-                              {item.severity.toUpperCase()} · {item.filePath} #L
-                              {item.lineStart} · {item.raisedByName}
-                            </small>
-                            <div>{item.claim}</div>
-                          </div>
-                          {item.proposedFix && <div>{item.proposedFix}</div>}
-                          {item.votes.map(v => (
-                            <div key={v.role}>
-                              <strong>
-                                {v.actorName} · {labels[v.stance]}
-                              </strong>{' '}
-                              {v.note}{' '}
-                              {v.quote && (
-                                <details>
-                                  <summary>
-                                    {tr('查看原文', 'Show quote')}
-                                  </summary>
-                                  <small>「{v.quote}」</small>
-                                </details>
-                              )}
-                            </div>
-                          ))}
-                          {item.missingReviewers.length > 0 && (
-                            <small>
+                              {item.raisedByName} ·{' '}
+                              {item.filePath.split(/[\\/]/).pop()} ·{' '}
                               {tr(
-                                '尚缺有效复审意见 · ',
-                                'Awaiting verified votes · ',
+                                '第 ' + item.lineStart + ' 行',
+                                'Line ' + item.lineStart,
                               )}
-                              {item.missingReviewers
-                                .map(
-                                  r =>
-                                    ({
-                                      pm: 'PM',
-                                      architect: tr('架构', 'Architecture'),
-                                      critic: tr('独立审校', 'Critic'),
-                                      qa: 'QA',
-                                      human: 'Human',
-                                      chief: 'Chief',
-                                    })[r],
-                                )
-                                .join(' / ')}
                             </small>
+                            <h3>
+                              {item.needsDecision
+                                ? tr('需要你决定', 'Your decision is needed')
+                                : item.votes.some(v => v.stance === 'revise')
+                                  ? tr('需要修改', 'Revision requested')
+                                  : tr('待复核', 'Awaiting review')}
+                            </h3>
+                          </header>
+                          <MpMarkdown text={summary.observation} />
+                          {summary.impact && (
+                            <section>
+                              <h4>{tr('影响', 'Impact')}</h4>
+                              <MpMarkdown text={summary.impact} />
+                            </section>
                           )}
-                          {!item.needsDecision && (
+                          {summary.suggestion && (
+                            <section>
+                              <h4>{tr('处理建议', 'Suggested action')}</h4>
+                              <MpMarkdown text={summary.suggestion} />
+                            </section>
+                          )}
+                          <details className="review-decision-history">
+                            <summary>
+                              {tr(
+                                '来源和评审记录',
+                                'Source and review history',
+                              )}
+                            </summary>
                             <small>
-                              {item.votes.some(v => v.stance === 'revise')
-                                ? tr(
-                                    '仍需修订，修改后可重新复审。',
-                                    'Revise before rechecking.',
-                                  )
-                                : tr(
-                                    '评审 Bot 会逐条核查并登记意见，一致确认已解决后自动关闭。',
-                                    'Reviewers verify each annotation and close it on consensus.',
-                                  )}
+                              {card.changeId}
+                              <br />
+                              {item.filePath} · {item.lineStart}
+                              {item.lineEnd > item.lineStart &&
+                                '–' + item.lineEnd}
                             </small>
-                          )}
+                            {summary.evidence && (
+                              <MpMarkdown text={summary.evidence} />
+                            )}
+                            {item.votes.map(v => (
+                              <div key={v.role}>
+                                <strong>
+                                  {v.actorName} · {labels[v.stance]}
+                                </strong>{' '}
+                                {v.note && (
+                                  <MpMarkdown text={reviewText(v.note)} />
+                                )}{' '}
+                                {v.quote && (
+                                  <details>
+                                    <summary>
+                                      {tr('查看原文', 'Show quote')}
+                                    </summary>
+                                    <small>「{reviewText(v.quote)}」</small>
+                                  </details>
+                                )}
+                              </div>
+                            ))}
+                            {item.missingReviewers.length > 0 && (
+                              <small>
+                                {tr('待复核 · ', 'Awaiting verified votes · ')}
+                                {item.missingReviewers
+                                  .map(
+                                    r =>
+                                      ({
+                                        pm: 'PM',
+                                        architect: tr('架构', 'Architecture'),
+                                        critic: tr('独立审校', 'Critic'),
+                                        qa: 'QA',
+                                        human: 'Human',
+                                        chief: 'Chief',
+                                      })[r],
+                                  )
+                                  .join(' / ')}
+                              </small>
+                            )}
+                          </details>
                         </div>
-                        {item.needsDecision && (
-                          <>
-                            <input
-                              className="sd-input"
-                              aria-label={tr('决议说明', 'Decision note')}
-                              placeholder={tr(
-                                '填写拍板理由后可关闭批注，单独表态不会关闭',
-                                'Explain a final decision. Voting alone leaves the note open.',
+                        <footer className="review-decision-actions">
+                          {item.needsDecision ? (
+                            <>
+                              {action && action !== 'review' && (
+                                <textarea
+                                  className="sd-input"
+                                  aria-label={tr('决议说明', 'Decision note')}
+                                  placeholder={
+                                    closing
+                                      ? tr(
+                                          '说明处理理由，提交后将关闭这条批注',
+                                          'A reason is required to close this note',
+                                        )
+                                      : tr(
+                                          '补充意见（选填），提交后保留批注',
+                                          'Optional comment. The note will stay open.',
+                                        )
+                                  }
+                                  value={note}
+                                  disabled={disabled}
+                                  rows={2}
+                                  onChange={e => setNote(e.target.value)}
+                                />
                               )}
-                              value={note}
-                              disabled={disabled}
-                              onChange={e => setNote(e.target.value)}
-                            />
-                            <div className="review-decision-row">
-                              {Object.entries(labels).map(([action, label]) => (
+                              <div className="review-decision-row">
+                                <select
+                                  className="sd-input"
+                                  aria-label={tr('处理方式', 'Action')}
+                                  disabled={disabled}
+                                  value={action}
+                                  onChange={e => setAction(e.target.value)}
+                                >
+                                  <option value="" disabled>
+                                    {tr('选择处理方式', 'Choose an action')}
+                                  </option>
+                                  <optgroup label={tr('保留批注', 'Keep open')}>
+                                    {Object.entries(labels).map(
+                                      ([value, label]) => (
+                                        <option key={value} value={value}>
+                                          {label}
+                                        </option>
+                                      ),
+                                    )}
+                                  </optgroup>
+                                  <optgroup
+                                    label={tr('关闭批注', 'Close note')}
+                                  >
+                                    <option value="resolved">
+                                      {tr('问题已解决', 'Issue resolved')}
+                                    </option>
+                                    <option value="rejected">
+                                      {tr('驳回这条意见', 'Dismiss this note')}
+                                    </option>
+                                  </optgroup>
+                                  <option value="review">
+                                    {tr(
+                                      '让 Bot 复审全部批注',
+                                      'Recheck all notes',
+                                    )}
+                                  </option>
+                                </select>
                                 <button
                                   type="button"
-                                  className="cds-btn is-sm"
-                                  key={action}
-                                  disabled={disabled}
+                                  className="cds-btn is-sm is-primary"
+                                  disabled={
+                                    disabled ||
+                                    !action ||
+                                    (closing && !note.trim())
+                                  }
                                   onClick={() => void submit(action)}
                                 >
-                                  {label}
+                                  {disabled
+                                    ? tr('处理中…', 'Working…')
+                                    : closing
+                                      ? tr('确认关闭', 'Confirm closure')
+                                      : action === 'review'
+                                        ? tr(
+                                            '复审并继续冻结',
+                                            'Recheck and resume freeze',
+                                          )
+                                        : tr('提交意见', 'Submit opinion')}
                                 </button>
-                              ))}
+                              </div>
+                            </>
+                          ) : (
+                            <div className="review-decision-row">
+                              <small>
+                                {tr(
+                                  '修改后可复审全部批注。',
+                                  'Recheck all notes after revision.',
+                                )}
+                              </small>
                               <button
                                 type="button"
                                 className="cds-btn is-sm"
-                                disabled={disabled || !note.trim()}
-                                onClick={() => void submit('rejected')}
+                                disabled={disabled}
+                                onClick={() => void submit('review')}
                               >
-                                {tr('驳回并关闭', 'Dismiss claim')}
-                              </button>
-                              <button
-                                type="button"
-                                className="cds-btn is-sm is-primary"
-                                disabled={disabled || !note.trim()}
-                                onClick={() => void submit('resolved')}
-                              >
-                                {tr(
-                                  '确认解决并继续冻结',
-                                  'Resolve and continue',
-                                )}
+                                {disabled
+                                  ? tr('处理中…', 'Working…')
+                                  : tr(
+                                      '复审并继续冻结',
+                                      'Recheck and resume freeze',
+                                    )}
                               </button>
                             </div>
-                          </>
-                        )}
+                          )}
+                        </footer>
                       </>
                     )}
                     {card.signoff && (
                       <>
+                        <strong>{card.changeId}</strong>
                         <p>
                           {tr(
                             '评审已通过，等待你确认冻结这份规格。',
