@@ -1,51 +1,166 @@
-.review-decision-dock {
+body.studio .mpw-header-actions .review-decision-trigger {
+  white-space: nowrap;
+  width: auto;
+  font-size: var(--cds-font-size-footnote);
+}
+
+.review-decision-dialog {
+  width: min(880px, 92vw);
+  max-height: 84vh;
+  padding: 0;
+  border: 1px solid var(--mp-rule);
+  border-radius: var(--cds-radius-composer);
+  background: var(--mp-panel);
+  color: var(--mp-text);
+  font-size: var(--cds-font-size-body);
+  line-height: 1.5;
+  box-shadow: var(--cds-shadow-card);
+  overflow: hidden;
+}
+
+.review-decision-dialog::backdrop {
+  background: color-mix(in srgb, var(--cds-ink) 18%, transparent);
+}
+
+.review-decision-panel {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  width: 100%;
-  min-width: 0;
-  max-height: 46vh;
-  overflow: auto;
+  max-height: 83vh;
   overflow-wrap: anywhere;
-  padding: 12px;
-  border: 1px solid var(--mp-rule);
-  border-radius: 12px;
-  background: var(--mp-panel-subtle);
-  color: var(--mp-text);
-  line-height: 1.5;
 }
-.review-decision-dock small, .review-decision-row span {
-  color: var(--mp-text-secondary);
-}
-.review-decision-dock .sd-input {
-  width: 100%;
-  min-width: 0;
-}
+
+.review-decision-heading,
 .review-decision-row {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
 }
-.review-decision-row > :last-child {
+
+.review-decision-heading {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--mp-rule);
+}
+
+.review-decision-heading > :last-child,
+.review-decision-row > button:last-child {
   margin-inline-start: auto;
 }
 
-.review-decision-evidence {
-  display: grid;
-  gap: 6px;
-  min-height: 4em;
+body.studio .review-decision-heading .cds-tip-popup {
+  top: calc(100% + 6px);
+  bottom: auto;
+}
+
+.review-decision-heading > strong {
+  font-size: var(--cds-font-size-heading);
+}
+
+.review-decision-heading > span,
+.review-decision-dialog small,
+.review-decision-message,
+.review-decision-empty {
+  font-size: var(--cds-font-size-footnote);
+  color: var(--mp-text-secondary);
+}
+
+.review-decision-empty,
+.review-decision-message {
+  padding: 12px 16px;
+  max-height: 20vh;
   overflow: auto;
 }
-.review-decision-evidence details:not([open]),
-.review-decision-evidence summary {
-  display: inline;
+
+.review-decision-content {
+  display: grid;
+  grid-template-columns: minmax(180px, 31%) minmax(0, 1fr);
+  min-height: 0;
+  height: min(520px, 67vh);
 }
+
+.review-decision-list,
+.review-decision-detail,
+.review-decision-evidence {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  min-width: 0;
+}
+
+.review-decision-list {
+  padding: 12px 8px;
+  border-inline-end: 1px solid var(--mp-rule);
+  background: var(--mp-panel-subtle);
+}
+
+.review-decision-dialog .sd-input {
+  width: 100%;
+  min-width: 0;
+  flex: none;
+}
+
+.review-decision-results,
+.review-decision-detail,
+.review-decision-evidence {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.review-decision-results button {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  text-align: start;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  border: 0;
+  border-radius: var(--cds-radius);
+  padding: 8px 10px;
+  cursor: pointer;
+}
+
+.review-decision-results button:hover {
+  background: var(--cds-hover);
+}
+
+.review-decision-results button[aria-current='true'] {
+  background: var(--cds-selected);
+}
+
+.review-decision-results button:focus-visible {
+  outline-offset: -2px;
+}
+
+.review-decision-results button span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.review-decision-detail {
+  padding: 16px;
+}
+
+.review-decision-detail > :not(.review-decision-evidence) {
+  flex: none;
+}
+
+.review-decision-evidence {
+  flex: 1;
+  min-height: 5em;
+  padding-block: 4px;
+}
+
+.review-decision-evidence small {
+  display: block;
+  margin-bottom: 6px;
+}
+
 .review-decision-evidence summary {
   color: var(--mp-text-secondary);
   cursor: pointer;
   text-decoration: underline;
-}
-.review-decision-dock > :not(.review-decision-evidence) {
-  flex-shrink: 0;
 }

@@ -683,8 +683,8 @@ export const v4Api = {
     channelId?: string,
   ): Promise<SessionJournalResponse> =>
     v4Fetch<SessionJournalResponse>(
-      `/api/sessions/${encodeURIComponent(sessionId)}/journal${
-        channelId ? `?channelId=${encodeURIComponent(channelId)}` : ''
+      `/api/sessions/${encodeURIComponent(sessionId)}/journal?includeSuperseded=true${
+        channelId ? `&channelId=${encodeURIComponent(channelId)}` : ''
       }`,
     ),
 

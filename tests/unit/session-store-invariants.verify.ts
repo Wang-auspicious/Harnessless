@@ -293,6 +293,50 @@ test('SessionStore retryTurn optimistically supersedes and rolls back atomically
   assert.equal(store.getState().activeTurnsBySession['sess-a']?.attemptId, 2);
 });
 
+test('a late retry response and stale streaming events cannot reopen a completed answer', async () => {
+  const store = new SessionStore();
+  const completed = makeTurn({state: 'completed', attemptId: 2});
+  const {sessionId, channelId, turnId} = completed;
+  const retry = store.retryTurn(
+    {sessionId, channelId, turnId, noticePostId: turnId, failedAttemptId: 1},
+    async () => {
+      store.dispatchEvent({type: 'session.turn.state', turn: completed});
+      return {retried: true, turnId, sourcePostId: turnId, attemptId: 2};
+    },
+  );
+  await retry;
+  store.dispatchEvent({
+    type: 'session.turn.state',
+    turn: makeTurn({attemptId: 2}),
+  });
+  const saved = store.getChannelState(sessionId, channelId);
+  assert.equal(saved.activeTurn, null);
+  assert.equal(saved.latestTurn?.state, 'completed');
+  const old = makeEntry({
+    attemptId: 1,
+    supersededByAttemptId: 2,
+    status: 'completed',
+    payload: {text: 'saved'},
+  });
+  store.hydrateChannel({
+    sessionId,
+    channelId,
+    entries: [old],
+    activeTurn: null,
+    latestTurn: completed,
+  });
+  store.dispatchEvent({
+    type: 'session.journal.entry',
+    entry: {
+      ...old,
+      supersededByAttemptId: null,
+      status: 'streaming',
+      payload: {text: 'late'},
+    },
+  });
+  assert.deepEqual(store.getChannelState(sessionId, channelId).entries, [old]);
+});
+
 test('SessionStore isolates focusedThreadEvents on thread switch and scopes bot stopped events', () => {
   const store = new SessionStore();
   store.focusThread('th-1');

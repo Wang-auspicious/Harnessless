@@ -12,7 +12,6 @@ import {
 import type {ConversationActivity} from '../../../../shared/v4-types.ts';
 import {useTranscriptView} from './transcript-view.ts';
 import {
-  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -232,7 +231,21 @@ export function ClaudeShimmerText({
   );
 }
 
-/* --------------------- Native Thinking Disclosure ----------------------- */
+function activityCaret(open: boolean) {
+  return (
+    <span className="code-tool-caret" aria-hidden="true" data-open={open}>
+      {'\uf003'}
+    </span>
+  );
+}
+
+function thoughtCount(count: number, language: StudioLang) {
+  return language === 'en'
+    ? count === 1
+      ? 'Thought once'
+      : `Thought ${count} times`
+    : `进行了 ${count} 次思考`;
+}
 
 export function ClaudeThinkingCard({
   thinkingText,
@@ -250,7 +263,9 @@ export function ClaudeThinkingCard({
   const toggleOpen = () => setManualOpen(!open);
   const label = isStreaming
     ? t(language, '正在思考…', 'Thinking…')
-    : t(language, '思考过程', 'Thought process');
+    : embedded
+      ? t(language, '思考过程', 'Thought process')
+      : thoughtCount(1, language);
 
   if (!thinkingText.trim()) return null;
   // Older app-server records concatenated adjacent bold-only summary parts.
@@ -262,56 +277,64 @@ export function ClaudeThinkingCard({
         : line,
     )
     .join('\n');
-  const firstLine = markdown
-    .split('\n')
-    .map(l => l.replace(/^\*\*|\*\*$/g, '').trim())
-    .find(Boolean);
   const preview =
-    !open && firstLine
-      ? firstLine.length > 72
-        ? `${firstLine.slice(0, 72)}…`
-        : firstLine
+    embedded && !open
+      ? markdown
+          .split('\n')
+          .find(line => line.trim())
+          ?.trim()
+          .replace(/^\*\*|\*\*$/g, '')
       : '';
-  return (
-    <div
-      className={`mp-chat-disclosure mp-chat-think cds-think-card${embedded ? ' is-embedded' : ''}`}
-      data-cds="TurnStatus"
-      data-testid="chat-thinking-card"
-      data-open={open ? 'true' : 'false'}
-      data-state={isStreaming ? 'running' : 'done'}
-    >
-      <div className="mp-chat-row" data-expandable="true" onClick={toggleOpen}>
-        <span className="mp-chat-title">
-          <ClaudeShimmerText text={label} active={isStreaming} />
-        </span>
-        {preview ? (
-          <span className="cds-think-preview" title={firstLine}>
-            {preview}
-          </span>
-        ) : null}
+  const detail = open && (
+    <div className="code-tool-cell-detail">
+      <div className="mp-chat-think-viewport">
+        <MpMarkdown className="mp-chat-think-body" text={markdown} />
+      </div>
+    </div>
+  );
+  const title = (
+    <span className="code-tool-label">
+      <ClaudeShimmerText text={label} active={isStreaming} />
+    </span>
+  );
+  if (embedded) {
+    return (
+      <div className="code-tool-cell" data-testid="chat-thinking-card">
         <button
           type="button"
-          className="mp-chat-row-toggle mp-chat-think-toggle"
+          className="code-tool-row"
           aria-expanded={open}
-          aria-label={label}
-          onClick={e => {
-            e.stopPropagation();
-            toggleOpen();
-          }}
+          onClick={toggleOpen}
         >
-          <span className="mp-chat-row-caret" aria-hidden="true">
-            {'\ue02a'}
+          <span className="code-tool-row-main">
+            {title}
+            {preview && <span className="code-tool-meta">{preview}</span>}
+            {activityCaret(open)}
           </span>
         </button>
+        {detail}
       </div>
-      {open ? (
-        <div className="mp-chat-body-wrap">
-          <div className="mp-chat-think-viewport">
-            <MpMarkdown className="mp-chat-think-body" text={markdown} />
-          </div>
-        </div>
-      ) : null}
-    </div>
+    );
+  }
+  return (
+    <details
+      className="mp-chat-tool-group code-tool-transcript"
+      data-testid="chat-thinking-card"
+      open={open}
+    >
+      <summary
+        className="code-tool-trigger"
+        aria-expanded={open}
+        onClick={event => {
+          event.preventDefault();
+          toggleOpen();
+        }}
+      >
+        {title}
+        {activityCaret(open)}
+      </summary>
+      {detail}
+    </details>
   );
 }
 
@@ -760,9 +783,14 @@ export function ClaudeToolActivityStack({
         toolIdentifier(prev.name) === toolIdentifier(item.name) &&
         (prev.target ?? '') === (item.target ?? '') &&
         prev.command === item.command &&
-        prev.state === item.state
+        prev.state === item.state &&
+        !prev.followingThinking?.length &&
+        !item.precedingThinking?.length
       ) {
-        deduped[deduped.length - 1] = item;
+        deduped[deduped.length - 1] = {
+          ...item,
+          precedingThinking: prev.precedingThinking,
+        };
       } else {
         deduped.push(item);
       }
@@ -839,8 +867,6 @@ export function ClaudeToolActivityStack({
     return out;
   }, [cleanedItems]);
 
-  if (cleanedItems.length === 0) return null;
-
   const {precedingThinkingCount, followingThinkingCount} = useMemo(() => {
     let pre = 0;
     let post = 0;
@@ -855,12 +881,7 @@ export function ClaudeToolActivityStack({
   const combinedBatchTitle = useMemo(() => {
     const base = batchLabel ?? summary.text;
     if (totalEmbeddedThinkingCount <= 0) return base;
-    const thinkPart =
-      language === 'en'
-        ? totalEmbeddedThinkingCount === 1
-          ? 'thought once'
-          : `thought ${totalEmbeddedThinkingCount} times`
-        : `进行了 ${totalEmbeddedThinkingCount} 次思考`;
+    const thinkPart = thoughtCount(totalEmbeddedThinkingCount, language);
     const sep = language === 'en' ? ', ' : '、';
     if (
       (thinkingText || precedingThinkingCount > 0) &&
@@ -868,7 +889,7 @@ export function ClaudeToolActivityStack({
     ) {
       return `${thinkPart}${sep}${base}`;
     }
-    return `${base}${sep}${thinkPart}`;
+    return `${base}${sep}${language === 'en' ? thinkPart.toLowerCase() : thinkPart}`;
   }, [
     batchLabel,
     summary.text,
@@ -878,6 +899,8 @@ export function ClaudeToolActivityStack({
     thinkingText,
     language,
   ]);
+
+  if (cleanedItems.length === 0) return null;
 
   const isSingle =
     cleanedItems.length === 1 && totalEmbeddedThinkingCount === 0;
@@ -1877,11 +1900,6 @@ export function ClaudeToolActivityStack({
     );
   };
 
-  const caret = (open: boolean) => (
-    <span className="code-tool-caret" aria-hidden="true" data-open={open}>
-      {'\uf003'}
-    </span>
-  );
   const label = (item: StreamToolCallItem) => {
     const kind = inferToolKind(item);
     const title = formatToolVerbAndSummary(item, kind, language);
@@ -2065,7 +2083,7 @@ export function ClaudeToolActivityStack({
             )}
           </>
         )}
-        {caret(groupOpen)}
+        {activityCaret(groupOpen)}
         {!groupOpen && batchReadImages.length > 0 ? (
           <ImageHoverThumbStrip
             images={batchReadImages}
@@ -2081,16 +2099,28 @@ export function ClaudeToolActivityStack({
         ) : (
           <ClaudeToolGroupFrame>
             {thinkingText && (
-              <div className="code-tool-cell is-thinking-cell">
-                <ClaudeThinkingCard
-                  thinkingText={thinkingText}
-                  isStreaming={hasActive}
-                  language={language}
-                  embedded
-                />
-              </div>
+              <ClaudeThinkingCard
+                key="thinking"
+                thinkingText={thinkingText}
+                isStreaming={hasActive}
+                language={language}
+                embedded
+              />
             )}
-            {cleanedItems.map(item => {
+            {cleanedItems.flatMap(item => {
+              const thoughts = (
+                texts: readonly string[] = [],
+                position: 'before' | 'after',
+              ) =>
+                texts.map((thought, index) => (
+                  <ClaudeThinkingCard
+                    key={`${item.id}-${position}-${index}`}
+                    thinkingText={thought}
+                    isStreaming={false}
+                    language={language}
+                    embedded
+                  />
+                ));
               const open = Boolean(openIds[item.id]);
               const expandable = hasToolDetail(item);
               const readImgUrl = item.fileRead?.imageUrl;
@@ -2104,46 +2134,51 @@ export function ClaudeToolActivityStack({
                     batchReadImages.findIndex(x => x.src === readImgUrl),
                   )
                 : 0;
-              return (
-                <Fragment key={item.id}>
-                  {item.precedingThinking && item.precedingThinking.length > 0
-                    ? item.precedingThinking.map((thought, tIdx) => (
-                        <div
-                          key={`${item.id}-think-${tIdx}`}
-                          className="code-tool-cell is-thinking-cell"
-                          data-testid="tool-preceding-thinking"
-                        >
-                          <ClaudeThinkingCard
-                            thinkingText={thought}
-                            isStreaming={false}
-                            language={language}
-                            embedded
-                          />
-                        </div>
-                      ))
-                    : null}
-                  <div className="code-tool-cell" data-state={item.state}>
-                    {item.onSelect || expandable ? (
-                      <button
-                        type="button"
-                        className="code-tool-row"
-                        aria-expanded={item.onSelect ? undefined : open}
-                        onClick={() =>
-                          item.onSelect ? item.onSelect() : toggleItem(item.id)
-                        }
-                      >
-                        <span className="code-tool-row-main">
-                          {label(item)}
-                          {caret(open)}
-                        </span>
-                        {!open && readImgUrl ? (
-                          <span
-                            className="cds-read-row-thumb"
-                            data-testid="read-row-mini-thumb"
-                            role="button"
-                            tabIndex={0}
-                            aria-label={readImgName}
-                            onClick={event => {
+              return [
+                ...thoughts(item.precedingThinking, 'before'),
+                <div
+                  key={item.id}
+                  className="code-tool-cell"
+                  data-state={item.state}
+                >
+                  {item.onSelect || expandable ? (
+                    <button
+                      type="button"
+                      className="code-tool-row"
+                      aria-expanded={item.onSelect ? undefined : open}
+                      onClick={() =>
+                        item.onSelect ? item.onSelect() : toggleItem(item.id)
+                      }
+                    >
+                      <span className="code-tool-row-main">
+                        {label(item)}
+                        {activityCaret(open)}
+                      </span>
+                      {!open && readImgUrl ? (
+                        <span
+                          className="cds-read-row-thumb"
+                          data-testid="read-row-mini-thumb"
+                          role="button"
+                          tabIndex={0}
+                          aria-label={readImgName}
+                          onClick={event => {
+                            event.stopPropagation();
+                            onOpenLightbox?.(
+                              batchReadImages.length > 0
+                                ? batchReadImages
+                                : [
+                                    {
+                                      src: readImgUrl,
+                                      alt: readImgName,
+                                      fileName: readImgName,
+                                    },
+                                  ],
+                              readImgIdx,
+                            );
+                          }}
+                          onKeyDown={event => {
+                            if (event.key === 'Enter' || event.key === ' ') {
+                              event.preventDefault();
                               event.stopPropagation();
                               onOpenLightbox?.(
                                 batchReadImages.length > 0
@@ -2157,60 +2192,27 @@ export function ClaudeToolActivityStack({
                                     ],
                                 readImgIdx,
                               );
-                            }}
-                            onKeyDown={event => {
-                              if (event.key === 'Enter' || event.key === ' ') {
-                                event.preventDefault();
-                                event.stopPropagation();
-                                onOpenLightbox?.(
-                                  batchReadImages.length > 0
-                                    ? batchReadImages
-                                    : [
-                                        {
-                                          src: readImgUrl,
-                                          alt: readImgName,
-                                          fileName: readImgName,
-                                        },
-                                      ],
-                                  readImgIdx,
-                                );
-                              }
-                            }}
-                          >
-                            <img
-                              src={resolveApiMediaUrl(readImgUrl)}
-                              alt={readImgName}
-                            />
-                          </span>
-                        ) : null}
-                      </button>
-                    ) : (
-                      <div className="code-tool-static">{label(item)}</div>
-                    )}
-                    {open && expandable && (
-                      <div className="code-tool-cell-detail">
-                        {renderToolDetail(item, false)}
-                      </div>
-                    )}
-                  </div>
-                  {item.followingThinking && item.followingThinking.length > 0
-                    ? item.followingThinking.map((thought, tIdx) => (
-                        <div
-                          key={`${item.id}-post-think-${tIdx}`}
-                          className="code-tool-cell is-thinking-cell"
-                          data-testid="tool-following-thinking"
+                            }
+                          }}
                         >
-                          <ClaudeThinkingCard
-                            thinkingText={thought}
-                            isStreaming={false}
-                            language={language}
-                            embedded
+                          <img
+                            src={resolveApiMediaUrl(readImgUrl)}
+                            alt={readImgName}
                           />
-                        </div>
-                      ))
-                    : null}
-                </Fragment>
-              );
+                        </span>
+                      ) : null}
+                    </button>
+                  ) : (
+                    <div className="code-tool-static">{label(item)}</div>
+                  )}
+                  {open && expandable && (
+                    <div className="code-tool-cell-detail">
+                      {renderToolDetail(item, false)}
+                    </div>
+                  )}
+                </div>,
+                ...thoughts(item.followingThinking, 'after'),
+              ];
             })}
           </ClaudeToolGroupFrame>
         ))}
@@ -2269,7 +2271,11 @@ export function TurnInlineNoticeRow({
     const onKeyDown = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || event.key !== 'Enter') return;
       const active = document.activeElement;
-      if (active?.closest('.mpw-input-form')) return;
+      if (
+        event.defaultPrevented ||
+        active?.closest('.mpw-input-form, dialog, [role="dialog"]')
+      )
+        return;
       event.preventDefault();
       handleRetry();
     };
@@ -2389,7 +2395,9 @@ export function TurnInlineNoticeRow({
           <div className="cds-recovery-card-body">
             {noticeHeader}
             {detailsSection}
-            <p className="cds-inline-retry-summary">{retrySummaryText}</p>
+            <p className="cds-inline-retry-summary">
+              {notice.hint || retrySummaryText}
+            </p>
           </div>
           <div className="claude-session-approval-foot">
             <button

@@ -750,10 +750,12 @@ export class RequirementsCollabEngine {
       };
     }
 
-    // Defer attempt startup onto a macrotask so the HTTP /retry response flushes immediately (<50ms).
+    // Let the response reach the socket and the next I/O poll run before CLI setup.
     const runPromise = new Promise<void>(resolve => {
-      const timer = setTimeout(() => {
-        void this.deliverChiefReply(
+      setImmediate(() => setImmediate(resolve));
+    })
+      .then(() =>
+        this.deliverChiefReply(
           session,
           resolved.sourcePost,
           resolved.queueId,
@@ -765,17 +767,14 @@ export class RequirementsCollabEngine {
             attemptId: retried.nextAttemptId,
             controller: retried.controller,
           },
-        )
-          .then(() => {
-            this.onChiefBatchReady?.();
-          })
-          .catch(() => {
-            // Error state is persisted and broadcast inside deliverChiefReply.
-          })
-          .finally(resolve);
-      }, 0);
-      timer.unref();
-    });
+        ),
+      )
+      .then(() => {
+        this.onChiefBatchReady?.();
+      })
+      .catch(() => {
+        // Error state is persisted and broadcast inside deliverChiefReply.
+      });
     this.pendingRetryRuns.add(runPromise);
     void runPromise.finally(() => {
       this.pendingRetryRuns.delete(runPromise);

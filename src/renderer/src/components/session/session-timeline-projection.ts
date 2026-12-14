@@ -362,6 +362,10 @@ export function applySupersededAttempt(
       changed = true;
       return {
         ...entry,
+        status:
+          entry.status === 'streaming' || entry.status === 'running'
+            ? ('interrupted' as const)
+            : entry.status,
         supersededByAttemptId: event.nextAttemptId,
       };
     }
@@ -605,6 +609,18 @@ function mapNoticeEntry(
       modelId: modelLabel ?? undefined,
     };
   }
+  if (errorKind === 'idle_timeout') {
+    return {
+      kind: 'error',
+      label: isEn ? 'Request timed out' : '请求超时',
+      details: reason,
+      retryable: payload.retryable !== false,
+      modelId: modelLabel ?? undefined,
+      hint: isEn
+        ? 'Retry with the selected model. Earlier replies and tool activity will stay in the conversation.'
+        : '可使用当前模型重试，之前的回复和工具记录会保留在对话中。',
+    };
+  }
   const classified = classifyTurnFailureText({
     rawText: reason,
     isEn,
@@ -800,7 +816,7 @@ export function parseLegacyMailboxWakeReceipts(
  *
  * Invariants:
  * 1. Output blocks are strictly ordered by `seq ASC` (never reordered across seq).
- * 2. Superseded attempts (`supersededByAttemptId != null`) are omitted.
+ * 2. Retried work stays visible, but earlier prompts and notices are inert.
  * 3. Only immediately consecutive `tool_call` entries within the same `(turnId, attemptId)`
  *    are grouped into a `tool_batch`; tool calls after a `dispatch_notice` or `child_result`
  *    stay strictly below them.
@@ -832,9 +848,13 @@ export function projectSessionTimeline(input: {
 
   // Track highest active/present attempt per turnId so older error attempts stay hidden.
   const maxAttemptByTurn = new Map<string, number>();
+  const failedAttempts = new Set<string>();
   for (const entry of entries) {
     if (entry.supersededByAttemptId !== null) continue;
     if (entry.kind === 'user_message') continue;
+    if (entry.kind === 'turn_error' || entry.kind === 'turn_interrupted') {
+      failedAttempts.add(`${entry.turnId}:${entry.attemptId}`);
+    }
     const prev = maxAttemptByTurn.get(entry.turnId) ?? 0;
     if (entry.attemptId > prev)
       maxAttemptByTurn.set(entry.turnId, entry.attemptId);
@@ -846,13 +866,21 @@ export function projectSessionTimeline(input: {
     }
   }
 
+  const isHistory = (entry: SessionJournalEntry) =>
+    entry.supersededByAttemptId !== null ||
+    entry.attemptId <= (supersededByTurn?.get(entry.turnId) ?? -1);
   const visibleEntries = entries
     .filter(entry => {
-      if (entry.supersededByAttemptId !== null) return false;
       if (entry.kind === 'user_message') return true;
-      const supersededMax = supersededByTurn?.get(entry.turnId);
-      if (supersededMax !== undefined && entry.attemptId <= supersededMax) {
-        return false;
+      if (isHistory(entry)) {
+        return (
+          entry.kind === 'assistant_text' ||
+          entry.kind === 'thinking' ||
+          entry.kind === 'tool_call' ||
+          entry.kind === 'dispatch_notice' ||
+          entry.kind === 'child_result' ||
+          entry.kind === 'plan_snapshot'
+        );
       }
       const turnMax = maxAttemptByTurn.get(entry.turnId) ?? entry.attemptId;
       if (
@@ -988,23 +1016,19 @@ export function projectSessionTimeline(input: {
             isThreadLaunchToolName(item.name) ||
             isMessageTraceToolName(item.name),
         );
-      const matchingExistingIdx =
-        prev &&
-        prev.kind === 'tool_batch' &&
-        prev.turnId === entry.turnId &&
-        prev.attemptId === entry.attemptId
-          ? prev.items.findIndex(
-              item =>
-                item.callId &&
-                toolItem.callId &&
-                item.callId === toolItem.callId,
-            )
-          : -1;
-      if (
-        prev &&
-        prev.kind === 'tool_batch' &&
+      const sameBatch =
+        prev?.kind === 'tool_batch' &&
         prev.turnId === entry.turnId &&
         prev.attemptId === entry.attemptId &&
+        (prev.botId ?? '') === asString(payload.botId);
+      const matchingExistingIdx = sameBatch
+        ? prev.items.findIndex(
+            item =>
+              item.callId && toolItem.callId && item.callId === toolItem.callId,
+          )
+        : -1;
+      if (
+        sameBatch &&
         (matchingExistingIdx >= 0 || (!isStandaloneTool && !prevHasStandalone))
       ) {
         const nextItems =
@@ -1059,6 +1083,15 @@ export function projectSessionTimeline(input: {
         attemptId: entry.attemptId,
         text,
         isStreaming,
+        intermediate:
+          isHistory(entry) ||
+          entry.status !== 'completed' ||
+          failedAttempts.has(`${entry.turnId}:${entry.attemptId}`) ||
+          (activeTurn?.turnId === entry.turnId &&
+            isActiveTurnState(activeTurn.state)) ||
+          (latestTurn?.turnId === entry.turnId &&
+            (latestTurn.state === 'failed' ||
+              latestTurn.state === 'interrupted')),
         modelLabel: asString(payload.modelLabel) || undefined,
         authorName: asString(payload.authorName) || undefined,
         botId: asString(payload.botId) || undefined,
@@ -1081,7 +1114,13 @@ export function projectSessionTimeline(input: {
         let mergedIntoExisting = false;
         for (let bi = blocks.length - 1; bi >= 0; bi -= 1) {
           const blk = blocks[bi];
-          if (!blk || blk.kind !== 'tool_batch') continue;
+          if (
+            !blk ||
+            blk.kind !== 'tool_batch' ||
+            blk.turnId !== entry.turnId ||
+            blk.attemptId !== entry.attemptId
+          )
+            continue;
           const idx = blk.items.findIndex(
             it =>
               isThreadLaunchToolName(it.name) &&
@@ -1688,7 +1727,7 @@ function clusterParallelGroupRoomBlocks(
         if (
           (b.kind === 'thinking' ||
             b.kind === 'tool_batch' ||
-            (b.kind === 'assistant_text' && !b.intermediate)) &&
+            b.kind === 'assistant_text') &&
           b.isGroupRoom &&
           b.authorName
         ) {
@@ -2252,20 +2291,17 @@ export function projectThreadEventsToTimeline(input: {
       turnEnd += 1;
     }
     let lastAssistantIdx = -1;
-    let lastActivityAfterAssistant = -1;
     for (let i = turnStart; i < turnEnd; i += 1) {
       const b = blocks[i]!;
       if (b.kind === 'assistant_text') {
         lastAssistantIdx = i;
-      } else if (b.kind === 'tool_batch' || b.kind === 'thinking') {
-        lastActivityAfterAssistant = i;
       }
     }
     for (let i = turnStart; i < turnEnd; i += 1) {
       const b = blocks[i]!;
       if (b.kind !== 'assistant_text') continue;
       const shouldBeIntermediate =
-        i < lastAssistantIdx || (isRunning && i < lastActivityAfterAssistant);
+        i < lastAssistantIdx || (isRunning && turnEnd === blocks.length);
       if (shouldBeIntermediate && !b.intermediate) {
         blocks[i] = {...b, intermediate: true};
       } else if (

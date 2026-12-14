@@ -1,4 +1,7 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
+import {createPortal} from 'react-dom';
+import {MessageSquareText, X} from 'lucide-react';
+import {ClaudeTooltip} from '../ClaudeUiPrimitives.tsx';
 import type {ReviewDecisionCard} from '../../../../../shared/doc-review-annotations.ts';
 import {v4Fetch} from '../../../api/v4-client.ts';
 import {sessionStore} from '../../../store/session-store.ts';
@@ -19,6 +22,8 @@ export function ReviewDecisionDock({
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const version = useRef(0);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [query, setQuery] = useState('');
   const path =
     '/api/v4/sessions/' + encodeURIComponent(sessionId) + '/review-decisions';
   const load = useCallback(async () => {
@@ -53,10 +58,24 @@ export function ReviewDecisionDock({
         }))
       : [{card, item: undefined, key: card.workflowId}],
   );
-  const active =
-    entries.find(e => e.key === selected) ??
-    entries.find(e => e.item?.needsDecision) ??
-    entries[0];
+  const needsAction = (entry: (typeof entries)[number]) =>
+    entry.card.signoff || Boolean(entry.item?.needsDecision);
+  const decisions = entries.filter(needsAction).length;
+  const search = query.trim().toLowerCase();
+  const matches = entries
+    .filter(
+      ({card, item}) =>
+        !search ||
+        [
+          card.changeId,
+          item?.id,
+          item?.claim,
+          item?.filePath,
+          item?.raisedByName,
+        ].some(field => field?.toLowerCase().includes(search)),
+    )
+    .sort((a, b) => Number(needsAction(b)) - Number(needsAction(a)));
+  const active = matches.find(e => e.key === selected) ?? matches[0];
   const card = active?.card;
   useEffect(() => setNote(''), [active?.key, card?.revision]);
   const item = active?.item;
@@ -66,7 +85,10 @@ export function ReviewDecisionDock({
     revise: tr('需修订', 'Revise'),
     disagree: tr('反对关闭', 'Oppose closure'),
   };
-  const decisions = card?.annotations.filter(a => a.needsDecision).length ?? 0;
+  const title = tr('规格评审', 'Spec review');
+  const count = decisions
+    ? tr(`${decisions} 条待确认`, `${decisions} pending`)
+    : tr(`${entries.length} 条批注`, `${entries.length} notes`);
   const disabled = busy || card?.reviewing;
   async function submit(action: string) {
     if (!card || disabled) return;
@@ -104,194 +126,266 @@ export function ReviewDecisionDock({
       setBusy(false);
     }
   }
-  if (!card && !message && !busy) return null;
+  if (!entries.length && !message && !busy) return null;
   return (
-    <section
-      data-testid="review-decision-dock"
-      className="review-decision-dock"
-    >
-      {message && (
-        <div className="review-decision-row" role="status">
-          {message}
-          <button
-            className="cds-btn is-sm"
-            type="button"
-            onClick={() => setMessage('')}
-          >
-            {tr('关闭', 'Dismiss')}
-          </button>
-        </div>
-      )}
-      {card && (
-        <>
-          <div className="review-decision-row">
-            <strong>
-              {card.signoff
-                ? tr('规格待确认', 'Sign-off')
-                : tr('规格批注', 'Review notes')}{' '}
-              · {card.changeId}
-            </strong>
-            {item && (
-              <span>
-                {card.annotations.length} {tr('条未关闭', 'open')}
-                {decisions > 0 &&
-                  ' · ' + decisions + tr(' 条需拍板', ' decisions')}
-              </span>
-            )}
-            {item && (
-              <button
-                type="button"
-                className="cds-btn is-sm"
-                disabled={disabled}
-                onClick={() => void submit('review')}
-              >
-                {disabled
-                  ? tr('处理中…', 'Working…')
-                  : tr('让 Bot 复审并继续冻结', 'Recheck and freeze')}
-              </button>
-            )}
-          </div>
-          {entries.length > 1 && (
-            <select
-              className="sd-input"
-              aria-label={tr('选择批注', 'Select annotation')}
-              value={active?.key}
-              disabled={busy}
-              onChange={e => {
-                setSelected(e.target.value);
-                setNote('');
-              }}
-            >
-              {entries.map(e => (
-                <option value={e.key} key={e.key}>
-                  {e.card.changeId} ·{' '}
-                  {e.item
-                    ? (e.item.needsDecision
-                        ? tr('待拍板 · ', 'Decision · ')
-                        : '') +
-                      e.item.id +
-                      ' · ' +
-                      e.item.claim.slice(0, 56)
-                    : tr('确认冻结', 'Confirm freeze')}
-                </option>
-              ))}
-            </select>
-          )}
-          {item && (
-            <>
-              <div className="review-decision-evidence" key={item.id}>
-                <div>
-                  <small>
-                    {item.severity.toUpperCase()} · {item.filePath} #L
-                    {item.lineStart} · {item.raisedByName}
-                  </small>
-                  <div>{item.claim}</div>
-                </div>
-                {item.proposedFix && <div>{item.proposedFix}</div>}
-                {item.votes.map(v => (
-                  <div key={v.role}>
-                    <strong>
-                      {v.actorName} · {labels[v.stance]}
-                    </strong>{' '}
-                    {v.note}{' '}
-                    {v.quote && (
-                      <details>
-                        <summary>{tr('查看原文', 'Show quote')}</summary>
-                        <small>「{v.quote}」</small>
-                      </details>
-                    )}
-                  </div>
-                ))}
-                {item.missingReviewers.length > 0 && (
-                  <small>
-                    {tr('尚缺有效复审意见 · ', 'Awaiting verified votes · ')}
-                    {item.missingReviewers
-                      .map(
-                        r =>
-                          ({
-                            pm: 'PM',
-                            architect: tr('架构', 'Architecture'),
-                            critic: tr('独立审校', 'Critic'),
-                            qa: 'QA',
-                            human: 'Human',
-                            chief: 'Chief',
-                          })[r],
-                      )
-                      .join(' / ')}
-                  </small>
-                )}
-                {!item.needsDecision && (
-                  <small>
-                    {item.votes.some(v => v.stance === 'revise')
-                      ? tr(
-                          '仍需修订，修改后可重新复审。',
-                          'Revise before rechecking.',
-                        )
-                      : tr(
-                          '评审 Bot 会逐条核查并登记意见，一致确认已解决后自动关闭。',
-                          'Reviewers verify each annotation and close it on consensus.',
-                        )}
-                  </small>
-                )}
+    <>
+      <button
+        type="button"
+        className="cds-crumb-btn review-decision-trigger"
+        data-testid="review-decision-dock"
+        aria-haspopup="dialog"
+        onClick={() => {
+          dialog.current?.showModal();
+          dialog.current
+            ?.querySelector<HTMLInputElement>('input[type="search"]')
+            ?.focus();
+        }}
+      >
+        <MessageSquareText size={14} aria-hidden />
+        <span aria-live="polite">
+          {title}
+          {entries.length ? ' · ' + count : ''}
+        </span>
+      </button>
+      {createPortal(
+        <dialog
+          ref={dialog}
+          className="review-decision-dialog"
+          aria-label={title}
+          onKeyDown={event => {
+            event.stopPropagation();
+            if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              event.currentTarget.close();
+            }
+          }}
+          onClose={() => {
+            setQuery('');
+            if (!entries.length) setMessage('');
+          }}
+          onClick={event => {
+            if (event.target === event.currentTarget) dialog.current?.close();
+          }}
+        >
+          <div className="review-decision-panel">
+            <div className="review-decision-heading">
+              <strong>{title}</strong>
+              {entries.length > 0 && (
+                <span>
+                  {tr(`${entries.length} 项未处理`, `${entries.length} open`)}
+                  {decisions > 0 && ' · ' + count}
+                </span>
+              )}
+              <ClaudeTooltip title={tr('关闭', 'Close')} align="end">
+                <button
+                  type="button"
+                  className="cds-btn is-sm"
+                  aria-label={tr('关闭', 'Close')}
+                  onClick={() => dialog.current?.close()}
+                >
+                  <X size={16} aria-hidden />
+                </button>
+              </ClaudeTooltip>
+            </div>
+            {message && (
+              <div className="review-decision-message" role="status">
+                {message}
               </div>
-              {item.needsDecision && (
-                <>
+            )}
+            {entries.length > 0 && (
+              <div className="review-decision-content">
+                <div className="review-decision-list">
                   <input
+                    type="search"
                     className="sd-input"
-                    aria-label={tr('决议说明', 'Decision note')}
-                    placeholder={tr(
-                      '填写拍板理由后可关闭批注，单独表态不会关闭',
-                      'Explain a final decision. Voting alone leaves the note open.',
-                    )}
-                    value={note}
-                    disabled={disabled}
-                    onChange={e => setNote(e.target.value)}
+                    aria-label={tr('搜索批注', 'Search notes')}
+                    placeholder={tr('搜索批注或文件', 'Search notes or files')}
+                    value={query}
+                    onChange={event => setQuery(event.target.value)}
+                    disabled={busy}
                   />
-                  <div className="review-decision-row">
-                    {Object.entries(labels).map(([action, label]) => (
+                  <div className="review-decision-results">
+                    {matches.map(e => (
                       <button
+                        key={e.key}
                         type="button"
-                        className="cds-btn is-sm"
-                        key={action}
-                        disabled={disabled}
-                        onClick={() => void submit(action)}
+                        aria-current={active?.key === e.key}
+                        disabled={busy}
+                        onClick={() => setSelected(e.key)}
                       >
-                        {label}
+                        <small>
+                          {needsAction(e) && (
+                            <strong>{tr('待确认', 'Pending')} · </strong>
+                          )}
+                          {e.item
+                            ? e.item.filePath.split(/[\\/]/).pop() +
+                              ' · L' +
+                              e.item.lineStart
+                            : tr('确认冻结', 'Confirm freeze')}
+                        </small>
+                        <span>{e.item?.claim || e.card.changeId}</span>
                       </button>
                     ))}
-                    <button
-                      type="button"
-                      className="cds-btn is-sm"
-                      disabled={disabled || !note.trim()}
-                      onClick={() => void submit('rejected')}
-                    >
-                      {tr('驳回并关闭', 'Dismiss claim')}
-                    </button>
-                    <button
-                      type="button"
-                      className="cds-btn is-sm is-primary"
-                      disabled={disabled || !note.trim()}
-                      onClick={() => void submit('resolved')}
-                    >
-                      {tr('确认解决并继续冻结', 'Resolve and continue')}
-                    </button>
                   </div>
-                </>
-              )}
-            </>
-          )}
-          {card.signoff && (
-            <button
-              type="button"
-              className="cds-btn is-sm is-primary"
-              disabled={disabled}
-              onClick={() => void submit('signoff')}
-            >
-              {tr('同意并确认冻结', 'Approve and freeze')}
-            </button>
-          )}
-        </>
+                </div>
+                {card ? (
+                  <div className="review-decision-detail" key={active?.key}>
+                    <div className="review-decision-row">
+                      <strong>{card.changeId}</strong>
+                      {item && (
+                        <button
+                          type="button"
+                          className="cds-btn is-sm"
+                          disabled={disabled}
+                          onClick={() => void submit('review')}
+                        >
+                          {disabled
+                            ? tr('处理中…', 'Working…')
+                            : tr('让 Bot 复审并继续冻结', 'Recheck and freeze')}
+                        </button>
+                      )}
+                    </div>
+                    {item && (
+                      <>
+                        <div className="review-decision-evidence" key={item.id}>
+                          <div>
+                            <small>
+                              {item.severity.toUpperCase()} · {item.filePath} #L
+                              {item.lineStart} · {item.raisedByName}
+                            </small>
+                            <div>{item.claim}</div>
+                          </div>
+                          {item.proposedFix && <div>{item.proposedFix}</div>}
+                          {item.votes.map(v => (
+                            <div key={v.role}>
+                              <strong>
+                                {v.actorName} · {labels[v.stance]}
+                              </strong>{' '}
+                              {v.note}{' '}
+                              {v.quote && (
+                                <details>
+                                  <summary>
+                                    {tr('查看原文', 'Show quote')}
+                                  </summary>
+                                  <small>「{v.quote}」</small>
+                                </details>
+                              )}
+                            </div>
+                          ))}
+                          {item.missingReviewers.length > 0 && (
+                            <small>
+                              {tr(
+                                '尚缺有效复审意见 · ',
+                                'Awaiting verified votes · ',
+                              )}
+                              {item.missingReviewers
+                                .map(
+                                  r =>
+                                    ({
+                                      pm: 'PM',
+                                      architect: tr('架构', 'Architecture'),
+                                      critic: tr('独立审校', 'Critic'),
+                                      qa: 'QA',
+                                      human: 'Human',
+                                      chief: 'Chief',
+                                    })[r],
+                                )
+                                .join(' / ')}
+                            </small>
+                          )}
+                          {!item.needsDecision && (
+                            <small>
+                              {item.votes.some(v => v.stance === 'revise')
+                                ? tr(
+                                    '仍需修订，修改后可重新复审。',
+                                    'Revise before rechecking.',
+                                  )
+                                : tr(
+                                    '评审 Bot 会逐条核查并登记意见，一致确认已解决后自动关闭。',
+                                    'Reviewers verify each annotation and close it on consensus.',
+                                  )}
+                            </small>
+                          )}
+                        </div>
+                        {item.needsDecision && (
+                          <>
+                            <input
+                              className="sd-input"
+                              aria-label={tr('决议说明', 'Decision note')}
+                              placeholder={tr(
+                                '填写拍板理由后可关闭批注，单独表态不会关闭',
+                                'Explain a final decision. Voting alone leaves the note open.',
+                              )}
+                              value={note}
+                              disabled={disabled}
+                              onChange={e => setNote(e.target.value)}
+                            />
+                            <div className="review-decision-row">
+                              {Object.entries(labels).map(([action, label]) => (
+                                <button
+                                  type="button"
+                                  className="cds-btn is-sm"
+                                  key={action}
+                                  disabled={disabled}
+                                  onClick={() => void submit(action)}
+                                >
+                                  {label}
+                                </button>
+                              ))}
+                              <button
+                                type="button"
+                                className="cds-btn is-sm"
+                                disabled={disabled || !note.trim()}
+                                onClick={() => void submit('rejected')}
+                              >
+                                {tr('驳回并关闭', 'Dismiss claim')}
+                              </button>
+                              <button
+                                type="button"
+                                className="cds-btn is-sm is-primary"
+                                disabled={disabled || !note.trim()}
+                                onClick={() => void submit('resolved')}
+                              >
+                                {tr(
+                                  '确认解决并继续冻结',
+                                  'Resolve and continue',
+                                )}
+                              </button>
+                            </div>
+                          </>
+                        )}
+                      </>
+                    )}
+                    {card.signoff && (
+                      <>
+                        <p>
+                          {tr(
+                            '评审已通过，等待你确认冻结这份规格。',
+                            'Review passed. Confirm to freeze this specification.',
+                          )}
+                        </p>
+                        <button
+                          type="button"
+                          className="cds-btn is-sm is-primary"
+                          disabled={disabled}
+                          onClick={() => void submit('signoff')}
+                        >
+                          {tr('同意并确认冻结', 'Approve and freeze')}
+                        </button>
+                      </>
+                    )}
+                  </div>
+                ) : (
+                  <p className="review-decision-empty">
+                    {tr('没有匹配的批注', 'No matching notes')}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        </dialog>,
+        document.body,
       )}
-    </section>
+    </>
   );
 }

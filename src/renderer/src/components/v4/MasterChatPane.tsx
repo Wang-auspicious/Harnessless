@@ -1487,23 +1487,14 @@ function MasterChatContent({
   const composerSeat = (
     <ComposerSeat
       prompt={
-        <>
-          {session?.workspacePath && (
-            <ReviewDecisionDock
-              key={session.id}
-              sessionId={session.id}
-              language={language}
-            />
-          )}
-          <ChatApprovalDock
-            approvals={chatApprovals}
-            decisions={chatDecisions}
-            onOpenDecision={onOpenDecision}
-            language={language}
-            busy={busy}
-            onResolve={onResolveCommandApproval}
-          />
-        </>
+        <ChatApprovalDock
+          approvals={chatApprovals}
+          decisions={chatDecisions}
+          onOpenDecision={onOpenDecision}
+          language={language}
+          busy={busy}
+          onResolve={onResolveCommandApproval}
+        />
       }
       ref={composerRef}
       onDragOver={e => {
@@ -2424,6 +2415,15 @@ function MasterChatContent({
       <header className="mpw-header" ref={headerRef}>
         <InteractiveBreadcrumbBar
           segments={breadcrumbSegments}
+          rightExtra={
+            session?.workspacePath ? (
+              <ReviewDecisionDock
+                key={session.id}
+                sessionId={session.id}
+                language={language}
+              />
+            ) : null
+          }
           projectName={session?.projectName || activeFolderLabel}
           currentTitle={
             session
