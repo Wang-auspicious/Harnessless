@@ -5,6 +5,7 @@ export type BotGroupOperationStatus =
   'queued' | 'running' | 'completed' | 'failed' | 'stopped' | 'interrupted';
 
 export interface BotGroupToolTrace {
+  readonly readPath?: string;
   readonly toolName: string;
   readonly summary: string;
   readonly command?: string;

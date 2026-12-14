@@ -6,7 +6,8 @@ import {
   realpathSync,
   statSync,
 } from 'node:fs';
-import {join, relative, resolve} from 'node:path';
+import {basename, isAbsolute, join, relative, resolve} from 'node:path';
+import type {BotGroupToolTrace} from '../../shared/bot-group.ts';
 import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
 import {ForgeError} from '../../shared/errors.ts';
 import {sha256Canonical} from '../core/canonical-json.ts';
@@ -105,4 +106,73 @@ export function currentSpecificationApproved(
     review.specDigest ===
     sha256Canonical(documents.filter(d => isSpecificationFile(d.file, prefix)))
   );
+}
+
+function reviewedFile(workspace: string, file: string) {
+  const root = realpathSync.native(workspace);
+  const path = resolve(root, file.replace(/\\/g, '/'));
+  const rel = relative(root, path);
+  if (
+    !rel ||
+    isAbsolute(rel) ||
+    rel.startsWith('..') ||
+    rel.includes(':') ||
+    rel.includes('\0')
+  )
+    return;
+  try {
+    if (relative(path, realpathSync.native(path)) || !lstatSync(path).isFile())
+      return;
+    return rel.replace(/\\/g, '/');
+  } catch {
+    return;
+  }
+}
+
+export function existingVerificationScripts(
+  workspace: string,
+  testDoc: string,
+) {
+  const files = new Set<string>();
+  const dirs = new Set(['.']);
+  for (const cd of testDoc.matchAll(
+    /(?:^|[\s`])(?:cd|Set-Location)\s+(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s&;|`]+))/gim,
+  )) {
+    const dir = cd[1] ?? cd[2] ?? cd[3];
+    if (dir && !isAbsolute(dir) && !dir.includes('..') && dirs.size < 16)
+      dirs.add(dir);
+  }
+  const commands =
+    /(?:^|[\s`])(?:python(?:3(?:\.\d+)?)?|py|node|tsx|bash|sh|pwsh|powershell)(?:\.exe)?(?:[ \t]+-[\w.-]+)*[ \t]+(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s;&|`]+))/gim;
+  for (const match of testDoc.matchAll(commands)) {
+    const script = (match[1] ?? match[2] ?? match[3] ?? '').replace(/\\/g, '/');
+    if (
+      !/\.(?:py|[cm]?[jt]s|sh|ps1)$/i.test(script) ||
+      !/(?:^|[._-])(?:qa|checks?|verify|verification|tests?|smoke|acceptance|e2e|probe)(?:[._-]|$)/i.test(
+        basename(script),
+      )
+    )
+      continue;
+    for (const dir of dirs) {
+      const path = reviewedFile(workspace, resolve(workspace, dir, script));
+      if (path) files.add(path);
+    }
+  }
+  return [...files].sort();
+}
+
+export function unreadVerificationScripts(
+  workspace: string,
+  scripts: readonly string[],
+  traces: readonly BotGroupToolTrace[],
+) {
+  if (!scripts.length) return [];
+  const read = new Set(
+    traces.flatMap(trace => {
+      if (!trace.ok || !trace.readPath) return [];
+      const path = reviewedFile(workspace, trace.readPath);
+      return path ? [path] : [];
+    }),
+  );
+  return scripts.filter(path => !read.has(path));
 }

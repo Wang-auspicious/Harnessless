@@ -193,6 +193,7 @@ export class BotGroupRuntime {
       readonly controller: AbortController;
       readonly routeFingerprint: string;
       activity: string;
+      lastProgressAt: number;
       readonly startedAt: number;
     }
   >();
@@ -752,7 +753,28 @@ export class BotGroupRuntime {
     }
     return new Promise((resolve, reject) => {
       const remove: Array<() => void> = [];
-      const timer = setTimeout(() => {
+      const started = Date.now();
+      const reviewing = !deferPending && pending.every(turn => turn.coldReview);
+      const onTimeout = () => {
+        // Queued reviewers can start well after their peers. Extend only for a still-active review.
+        if (reviewing) {
+          const now = Date.now();
+          const latest = Math.max(
+            started,
+            ...pending.map(t =>
+              settled.has(t.operationId)
+                ? 0
+                : (this.activeTurns.get(t.operationId)?.lastProgressAt ?? 0),
+            ),
+          );
+          const remaining =
+            Math.min(latest + timeoutMs, started + 2 * timeoutMs) - now;
+          if (remaining > 0) {
+            timer = setTimeout(onTimeout, remaining);
+            timer.unref?.();
+            return;
+          }
+        }
         for (const unsubscribe of remove) {
           unsubscribe();
         }
@@ -787,10 +809,11 @@ export class BotGroupRuntime {
         }
         reject(
           new Error(
-            `Timed out after ${timeoutMs}ms waiting for bot turns on ${messageId}`,
+            `Timed out after ${reviewing ? Date.now() - started : timeoutMs}ms waiting for bot turns on ${messageId}`,
           ),
         );
-      }, timeoutMs);
+      };
+      let timer = setTimeout(onTimeout, timeoutMs);
       timer.unref?.();
       for (const turn of pending) {
         const id = turn.operationId;
@@ -1771,6 +1794,7 @@ export class BotGroupRuntime {
         routeFingerprint: botRouteFingerprint(executionBot),
         activity: `在 ${group.name} 思考中…`,
         startedAt: startedMs,
+        lastProgressAt: Date.now(),
       };
       this.activeTurns.set(delivery.operationId, activeEntry);
       this.emit('v4.bot_group.turn_stream', {
@@ -2057,6 +2081,7 @@ export class BotGroupRuntime {
           const clean = activity.replace(/\s+/g, ' ').trim().slice(0, 120);
           if (!clean) return;
           activeEntry.activity = clean;
+          activeEntry.lastProgressAt = Date.now();
           this.emit('v4.bot_group.turn_stream', {
             groupId: delivery.groupId,
             messageId: delivery.messageId,
@@ -2072,6 +2097,8 @@ export class BotGroupRuntime {
           if (!isCurrentAttempt()) {
             return;
           }
+          if (patch.liveText || patch.liveThinking || patch.liveCommand)
+            activeEntry.lastProgressAt = Date.now();
           if (this.journalStore) {
             if (patch.liveThinking?.trim()) {
               activeThinkingText = patch.liveThinking;
@@ -2738,6 +2765,11 @@ export class BotGroupRuntime {
     const toolTraces: BotGroupToolTrace[] | undefined = res.toolTraces?.length
       ? res.toolTraces.map(trace => ({
           toolName: trace.toolName,
+          readPath:
+            trace.fileRead?.path ??
+            (trace.toolName === 'review_read_file' && trace.ok
+              ? trace.summary
+              : undefined),
           summary:
             trace.summary?.trim() ||
             trace.shell?.description?.trim() ||
