@@ -64,6 +64,10 @@ export function isTruncatedOrProtocolFailureText(text: string): boolean {
   );
 }
 
+export function codexThreadHasActiveWriter(message: string): boolean {
+  return /\balready has an active writer\b/i.test(message);
+}
+
 export function classifyTurnFailureText(input: {
   readonly rawText: string;
   readonly isEn?: boolean;
@@ -72,6 +76,19 @@ export function classifyTurnFailureText(input: {
 }): TurnNoticeRecord {
   const isEn = input.isEn === true;
   const raw = input.rawText.trim();
+  if (codexThreadHasActiveWriter(raw)) {
+    return {
+      kind: 'error',
+      errorType: 'active_writer',
+      label: isEn
+        ? 'Session in use. This request did not start.'
+        : '会话被占用，本次请求未启动',
+      details: raw,
+      modelId: input.modelLabel,
+      retryable: true,
+      settled: input.settled,
+    };
+  }
   const statusMatch =
     /\b(401|403|404|408|409|425|429|500|502|503|504|529)\b/.exec(raw);
   const statusCode = statusMatch ? Number(statusMatch[1]) : undefined;

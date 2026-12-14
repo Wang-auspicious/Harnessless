@@ -760,6 +760,7 @@ export class MasterAgentEngine {
       },
     });
     this.specWorkflows = new SpecWorkflowService({
+      getEngineeringTask: id => this.store.suite.getTask(id),
       db: this.store.db,
       botWorkspaces: this.botWorkspaces,
       botGroups: this.botGroups,

@@ -387,8 +387,7 @@ export function buildConversationBreadcrumbSegments(
   const buckets = buildProjectBuckets(sessions);
 
   // Determine the active project bucket from the current view
-  // Scheme A: Global Bot Home (opened from Sidebar Bots with no projectPath) stays in Global perspective
-  // rooted at clickable Chief (`管家`). Project-scoped Bot Home (with projectPath) stays in Project perspective.
+  // A global Bot Home must not inherit the last project's session.
   let targetPathKey = '';
   let targetSession: MasterSession | null = null;
   if (activeView.kind === 'master_chat') {
@@ -442,6 +441,36 @@ export function buildConversationBreadcrumbSegments(
     currentBucket =
       buckets.find(b => b.sessions.some(s => s.id === targetSession!.id)) ??
       null;
+  }
+
+  const otherBotHomes: BreadcrumbMenuEntry[] = [];
+  if (activeView.kind === 'bot_home') {
+    const {botId} = activeView;
+    const bot = botsById.get(botId);
+    const home = {
+      kind: 'bot_home' as const,
+      subtitle: bot?.name ?? botId,
+      botAvatar: bot ? toAvatarSpec(bot) : undefined,
+    };
+    if (currentBucket) {
+      otherBotHomes.push({
+        ...home,
+        id: `bot-global:${botId}`,
+        label: t(language, '跨项目主聊', 'Global chat'),
+        onSelect: () => input.onOpenBotHome(botId),
+      });
+    }
+    const opened = new Set(bot?.openedProjectPaths?.map(normalizePathKey));
+    for (const bucket of buckets) {
+      if (bucket.key === currentBucket?.key || !opened.has(bucket.key))
+        continue;
+      otherBotHomes.push({
+        ...home,
+        id: `bot-project:${bucket.key}`,
+        label: bucket.folderName,
+        onSelect: () => input.onOpenBotHome(botId, bucket.workspacePath),
+      });
+    }
   }
 
   // Compute per-project lamp and build Level 1 dropdown
@@ -573,7 +602,7 @@ export function buildConversationBreadcrumbSegments(
           activeView.hasFailed,
         ),
         isLeaf: true,
-        items: globalBotEntries.length > 0 ? globalBotEntries : undefined,
+        items: [...globalBotEntries, ...otherBotHomes],
       });
     } else if (activeView.kind === 'bot_group') {
       const groupSummary = groups.find(g => g.groupId === activeView.groupId);
@@ -955,7 +984,7 @@ export function buildConversationBreadcrumbSegments(
       botAvatar: botEntry?.botAvatar ?? (bot ? toAvatarSpec(bot) : undefined),
       lamp: botEntry?.lamp ?? 'idle',
       isLeaf: !activeLevel4ThreadId && !activeLevel4ForkId,
-      items: level3Entries,
+      items: [...level3Entries, ...otherBotHomes],
     });
 
     if (activeLevel4ThreadId || activeLevel4ForkId) {

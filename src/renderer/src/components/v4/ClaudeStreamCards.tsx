@@ -2345,29 +2345,36 @@ export function TurnInlineNoticeRow({
   ) : null;
 
   if (showWrappedCard) {
-    const retrySummaryText = activeModelLabel
-      ? hasIncompletePlan
+    const retrySummaryText =
+      notice.errorType === 'active_writer'
         ? t(
             language,
-            `当前请求未完成，未完成计划进度已保留。底部已选中「${activeModelLabel}」，点击右下角即可原地重试并继续推进。`,
-            `This turn paused with plan progress preserved. Ready to continue with ${activeModelLabel}.`,
+            '请重试。若原会话仍被占用，将从已保存的上下文继续。',
+            'Retry to continue from saved context if the session is still in use.',
           )
-        : t(
-            language,
-            `当前请求未能完成。可先在底部切换模型，当前已选「${activeModelLabel}」，点击右下角即可原地重试。`,
-            `This turn could not complete. Ready to retry in place with ${activeModelLabel}.`,
-          )
-      : hasIncompletePlan
-        ? t(
-            language,
-            '当前请求未完成且计划进度已保留，切换可用模型后点击右下角重试即可继续。',
-            'This turn paused with plan progress preserved. Switch models or retry to continue.',
-          )
-        : t(
-            language,
-            '切换底部模型或等待配额恢复后，点击右下角重试即可原地继续。',
-            'Switch models below or retry in place once ready.',
-          );
+        : activeModelLabel
+          ? hasIncompletePlan
+            ? t(
+                language,
+                `当前请求未完成，未完成计划进度已保留。底部已选中「${activeModelLabel}」，点击右下角即可原地重试并继续推进。`,
+                `This turn paused with plan progress preserved. Ready to continue with ${activeModelLabel}.`,
+              )
+            : t(
+                language,
+                `当前请求未能完成。可先在底部切换模型，当前已选「${activeModelLabel}」，点击右下角即可原地重试。`,
+                `This turn could not complete. Ready to retry in place with ${activeModelLabel}.`,
+              )
+          : hasIncompletePlan
+            ? t(
+                language,
+                '当前请求未完成且计划进度已保留，切换可用模型后点击右下角重试即可继续。',
+                'This turn paused with plan progress preserved. Switch models or retry to continue.',
+              )
+            : t(
+                language,
+                '切换底部模型或等待配额恢复后，点击右下角重试即可原地继续。',
+                'Switch models below or retry in place once ready.',
+              );
 
     return (
       <div

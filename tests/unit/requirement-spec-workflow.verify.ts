@@ -56,7 +56,7 @@ function createMemoryTaskAdapter(): TaskProjectionAdapter {
         linkedEntityLabel: input.linkedEntityLabel ?? '',
         repoLabel: input.repoLabel ?? '',
         dueLabel: input.dueLabel ?? '',
-        repoPath: null,
+        repoPath: input.workspacePath ?? null,
         verifyCommand: null,
         proposedPaths: [],
         authorizedPaths: [],
@@ -1034,7 +1034,14 @@ test('staged workflow skips stub dump, preserves specialist modular specs/tasks 
       }),
     });
 
-    const service = new SpecWorkflowService({db, botWorkspaces, botGroups});
+    const adapter = createMemoryTaskAdapter();
+    const service = new SpecWorkflowService({
+      db,
+      botWorkspaces,
+      botGroups,
+      getEngineeringTask: id =>
+        adapter.listTasks().find(t => t.id === id) ?? null,
+    });
     const wf = await service.startWorkflow({
       workspacePath: targetWs,
       changeId: 'chg-staged-modular',
@@ -1063,7 +1070,7 @@ test('staged workflow skips stub dump, preserves specialist modular specs/tasks 
     );
     writeFileSync(
       join(changeDir, 'tasks.md'),
-      `---\nid: tasks1\nproject: demo-app\ntype: tasks\nstatus: draft\nversion: 1.0.0\ndepends_on:\n  - spec@1.0.0\nupdated_at: ${now}\n---\n\n<!-- stage: P1 | name: Core -->\n- [ ] **T1** Implement add <!-- id:T1 deps:- owner:core-builder scope:src/math.ts req:REQ-01 spec:tasks/T1-add.md verify:node --test -->\n`,
+      `---\nid: tasks1\nproject: demo-app\ntype: tasks\nstatus: draft\nversion: 1.0.0\ndepends_on:\n  - spec@1.0.0\nupdated_at: ${now}\n---\n\n<!-- stage: P1 | name: Core -->\n- [ ] **T1** Implement add <!-- id:T1 deps:- owner:core-builder scope:src/math.ts;src/add.ts req:REQ-01 spec:tasks/T1-add.md verify:node --test -->\n`,
       'utf8',
     );
     writeFileSync(
@@ -1162,6 +1169,24 @@ test('staged workflow skips stub dump, preserves specialist modular specs/tasks 
     assert.ok(specAfterFreeze.includes('SPECIALIST_PROSE_MARKER_REQ-01'));
     assert.ok(specAfterFreeze.includes('status: frozen'));
 
+    const handoff = service.handoffToTasks(wf.id, adapter, {sessionId: 'calc'});
+    service.store.save({...handoff.workflow, taskBindings: undefined});
+    assert.deepEqual(
+      service.frozenThreadTasks(targetWs, 'calc').map(t => [t.taskId, t.scope]),
+      [['task-1', ['src/math.ts', 'src/add.ts']]],
+    );
+    assert.deepEqual(service.frozenThreadTasks(targetWs, 'other'), []);
+    assert.equal(
+      service.checkDispatchReadiness(targetWs, wf.changeId, 'task-1').ready,
+      true,
+    );
+    service.store.save({
+      ...handoff.workflow,
+      taskBindings: undefined,
+      handedOffAt: '2000-01-01T00:00:00.000Z',
+    });
+    assert.deepEqual(service.frozenThreadTasks(targetWs, 'calc'), []);
+    service.store.save(handoff.workflow);
     // Living revise bumps version cleanly on the same changeId!
     const revised = service.reviseWorkflow(wf.id, {bumpVersion: true});
     assert.equal(revised.changeId, 'chg-staged-modular');

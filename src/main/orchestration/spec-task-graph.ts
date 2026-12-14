@@ -272,7 +272,7 @@ export function parseTasksMarkdown(markdown: string): ParsedTasksMdResult {
     const scope =
       meta.scope && meta.scope !== '-' && meta.scope !== 'none'
         ? meta.scope
-            .split(',')
+            .split(/[,;]/)
             .map(s => s.trim())
             .filter(Boolean)
         : undefined;

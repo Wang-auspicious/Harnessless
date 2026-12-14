@@ -12,6 +12,7 @@ import type {
 import type {NativeProviderPrompt} from '../../../../shared/native-provider-prompt.ts';
 import {
   classifyTurnFailureText,
+  codexThreadHasActiveWriter,
   isTruncatedOrProtocolFailureText,
   readStoredTurnNotice,
 } from '../../../../shared/turn-notice-classifier.ts';
@@ -238,6 +239,7 @@ export type SessionTimelineBlock =
     }
   | {
       readonly kind: 'legacy_post';
+      readonly historical?: boolean;
       readonly key: string;
       readonly seq: number;
       readonly post: CollabPostRecord;
@@ -574,6 +576,16 @@ function mapNoticeEntry(
   modelLabel?: string | null,
 ): TurnNoticeRecord {
   const payload = entry.payload;
+  if (
+    entry.kind === 'turn_error' &&
+    codexThreadHasActiveWriter(asString(payload.reason))
+  ) {
+    return classifyTurnFailureText({
+      rawText: asString(payload.reason),
+      isEn: language === 'en',
+      modelLabel: modelLabel ?? undefined,
+    });
+  }
   const stored = readStoredTurnNotice(payload.notice);
   if (stored) return stored;
   const isEn = language === 'en';
@@ -1253,7 +1265,9 @@ export function projectSessionTimeline(input: {
         isActiveTurnState(activeTurn.state);
       const isTurnCompleted = latestTurn?.state === 'completed';
       const retryable =
-        payload.retryable !== false || isLegacyCodexTimeout(entry);
+        payload.retryable !== false ||
+        isLegacyCodexTimeout(entry) ||
+        notice.errorType === 'active_writer';
       const canRetry =
         !isTurnRunning &&
         !isTurnCompleted &&
@@ -1410,39 +1424,40 @@ export function projectSessionTimeline(input: {
     }
 
     if (legacyPosts.length > 0) {
-      if (blocks.length === 0) {
-        legacyPosts.forEach((post, idx) => {
-          blocks.push({
-            kind: 'legacy_post',
-            key: `post-${post.id}`,
-            seq: idx + 1,
-            post,
-          });
+      // Journal sequence is authoritative. Place unmatched receipts at their original time.
+      const times = new Map(
+        visibleEntries.map(e => [e.seq, Date.parse(e.createdAt)]),
+      );
+      const lastRequest = [...visibleEntries]
+        .reverse()
+        .find(e => e.kind === 'user_message');
+      const cutoff = lastRequest
+        ? Date.parse(lastRequest.createdAt)
+        : -Infinity;
+      const merged: SessionTimelineBlock[] = [];
+      let cursor = 0;
+      legacyPosts.sort(
+        (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt),
+      );
+      for (const [idx, post] of legacyPosts.entries()) {
+        const at = Date.parse(post.createdAt);
+        while (
+          cursor < blocks.length &&
+          (times.get(blocks[cursor]!.seq) ?? 0) <= at
+        )
+          merged.push(blocks[cursor++]!);
+        merged.push({
+          kind: 'legacy_post',
+          key: 'post-' + post.id,
+          seq: blocks.length ? -legacyPosts.length + idx : idx + 1,
+          historical: post.authorKind !== 'human' && at < cutoff,
+          post,
         });
-      } else {
-        // Place pre-journal historical posts before journal entries, and any post-journal
-        // rich posts after them based on createdAt without disturbing journal seq ordering.
-        const firstJournalTime = visibleEntries[0]?.createdAt ?? '';
-        const before: SessionTimelineBlock[] = [];
-        const after: SessionTimelineBlock[] = [];
-        legacyPosts.forEach((post, idx) => {
-          const block: SessionTimelineBlock = {
-            kind: 'legacy_post',
-            key: `post-${post.id}`,
-            seq: -100000 + idx,
-            post,
-          };
-          if (firstJournalTime && post.createdAt < firstJournalTime) {
-            before.push(block);
-          } else {
-            after.push({...block, seq: 1000000 + idx});
-          }
-        });
-        return finalizeTimelineBlocks(
-          [...before, ...blocks, ...after],
-          activeTurn,
-        );
       }
+      return finalizeTimelineBlocks(
+        [...merged, ...blocks.slice(cursor)],
+        activeTurn,
+      );
     }
   }
 
@@ -1802,6 +1817,7 @@ function threadEventFiles(event?: UnifiedThreadEventItem): PostAttachment[] {
  */
 export function projectThreadEventsToTimeline(input: {
   readonly thread: UnifiedThreadProjection;
+  readonly steerError?: string;
   readonly events: readonly UnifiedThreadEventItem[];
   readonly rootPost?: CollabPostRecord | null;
   readonly replies?: readonly CollabPostRecord[];
@@ -1822,10 +1838,43 @@ export function projectThreadEventsToTimeline(input: {
   const blocks: SessionTimelineBlock[] = [];
   const seenToolPos = new Map<string, {blockIdx: number; itemIdx: number}>();
   const seenMessageIds = new Set<string>();
-  const seenNoticeKeys = new Set<string>();
+  const noticeIndexes = new Map<string, number>();
+  let retryIndex: number | undefined;
   const decisionIdxById = new Map<string, number>();
   const pendingNativePromptsById = new Map<string, NativeProviderPrompt>();
   let seq = 0;
+
+  // One failed attempt can arrive via events, the thread snapshot and the steer request.
+  const pushNotice = (
+    key: string,
+    notice: TurnNoticeRecord,
+    createdAt: string,
+  ): void => {
+    const identity = notice.details?.trim() || notice.label;
+    const existing = noticeIndexes.get(identity);
+    if (existing !== undefined) {
+      const block = blocks[existing];
+      if (block?.kind !== 'turn_notice' || notice.settled) return;
+      if (block.notice.settled) {
+        blocks[existing] = {...block, notice};
+      }
+      retryIndex = existing;
+      return;
+    }
+    noticeIndexes.set(identity, blocks.length);
+    noticeIndexes.set(notice.label, blocks.length);
+    if (!notice.settled) retryIndex = blocks.length;
+    blocks.push({
+      kind: 'turn_notice',
+      key,
+      seq: ++seq,
+      turnId: thread.threadId,
+      attemptId: 1,
+      notice,
+      canRetry: false,
+      createdAt,
+    });
+  };
 
   const pushTool = (item: TimelineToolItem): void => {
     const key = item.callId || item.id;
@@ -1914,6 +1963,8 @@ export function projectThreadEventsToTimeline(input: {
     }
     seenMessageIds.add(id);
     if (role === 'user') {
+      noticeIndexes.clear();
+      retryIndex = undefined;
       blocks.push({
         kind: 'user_message',
         key: `thread-user-${id}`,
@@ -1969,20 +2020,7 @@ export function projectThreadEventsToTimeline(input: {
           modelLabel: thread.modelLabel || undefined,
           settled: ev.kind !== 'worker-failed' && !isRunning,
         });
-      const dedupeKey = `${notice.kind}:${notice.label}:${notice.details ?? ''}`;
-      if (!seenNoticeKeys.has(dedupeKey)) {
-        seenNoticeKeys.add(dedupeKey);
-        blocks.push({
-          kind: 'turn_notice',
-          key: `thread-notice-${id}`,
-          seq: ++seq,
-          turnId: thread.threadId,
-          attemptId: 1,
-          notice,
-          canRetry: !isRunning,
-          createdAt: ev.createdAt,
-        });
-      }
+      pushNotice('thread-notice-' + id, notice, ev.createdAt);
       continue;
     }
 
@@ -2115,34 +2153,20 @@ export function projectThreadEventsToTimeline(input: {
       const storedNotice = readStoredTurnNotice(ev.data.notice);
       const body = threadMessage(ev)?.content ?? '';
       if (storedNotice) {
-        blocks.push({
-          kind: 'turn_notice',
-          key: `thread-notice-${id}`,
-          seq: ++seq,
-          turnId: thread.threadId,
-          attemptId: 1,
-          notice: storedNotice,
-          canRetry: !isRunning,
-          createdAt: ev.createdAt,
-        });
+        pushNotice('thread-notice-' + id, storedNotice, ev.createdAt);
       } else if (
         body &&
         (ev.data.isError === true || isTruncatedOrProtocolFailureText(body))
       ) {
-        blocks.push({
-          kind: 'turn_notice',
-          key: `thread-notice-${id}`,
-          seq: ++seq,
-          turnId: thread.threadId,
-          attemptId: 1,
-          notice: classifyTurnFailureText({
+        pushNotice(
+          'thread-notice-' + id,
+          classifyTurnFailureText({
             rawText: body,
             isEn: language === 'en',
             modelLabel: thread.modelLabel || undefined,
           }),
-          canRetry: !isRunning,
-          createdAt: ev.createdAt,
-        });
+          ev.createdAt,
+        );
       } else if (body) {
         pushMessage(id, 'assistant', body, ev.createdAt, {
           intermediate: ev.data.phase === 'commentary',
@@ -2288,30 +2312,32 @@ export function projectThreadEventsToTimeline(input: {
     }
   }
 
-  // Append thread-level error notice if not already emitted in events.
-  if (
-    thread.error &&
-    !blocks.some(
-      block =>
-        block.kind === 'turn_notice' &&
-        (block.notice.details === thread.error ||
-          block.notice.label === thread.error),
-    )
-  ) {
-    blocks.push({
-      kind: 'turn_notice',
-      key: `thread-err-${thread.threadId}`,
-      seq: ++seq,
-      turnId: thread.threadId,
-      attemptId: 1,
-      notice: classifyTurnFailureText({
-        rawText: thread.error,
+  for (const [source, error] of [
+    ['err', thread.error],
+    ['steer', input.steerError],
+  ] as const) {
+    if (!error?.trim()) continue;
+    if (source === 'err' && noticeIndexes.has(error.trim())) continue;
+    pushNotice(
+      'thread-' + source + '-' + thread.threadId,
+      classifyTurnFailureText({
+        rawText: error,
         isEn: language === 'en',
         modelLabel: thread.modelLabel || undefined,
       }),
-      canRetry: !isRunning,
-      createdAt: thread.updatedAt,
-    });
+      thread.updatedAt,
+    );
+  }
+
+  if (
+    !isRunning &&
+    (thread.status !== 'done' || input.steerError) &&
+    retryIndex !== undefined
+  ) {
+    const block = blocks[retryIndex];
+    if (block?.kind === 'turn_notice') {
+      blocks[retryIndex] = {...block, canRetry: true};
+    }
   }
 
   const pendingNativePrompt = pendingNativePromptsById.values().next().value;

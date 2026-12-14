@@ -110,8 +110,8 @@ function makePrompt(
   };
 }
 
-test('#027 projectThreadEventsToTimeline clears resolved pendingNativePrompt while keeping other pending prompts', () => {
-  const thread: UnifiedThreadProjection = {
+function makeThread(): UnifiedThreadProjection {
+  return {
     threadId: 'th-1',
     source: 'chief',
     threadKind: 'engineering',
@@ -146,7 +146,50 @@ test('#027 projectThreadEventsToTimeline clears resolved pendingNativePrompt whi
     createdAt: '2026-12-06T10:00:00.000Z',
     updatedAt: '2026-12-06T10:00:05.000Z',
   };
+}
 
+test('A failed thread has one retry target across worker events, snapshot and steer errors', () => {
+  const thread = {
+    ...makeThread(),
+    status: 'failed' as const,
+    error: 'worker failed',
+  };
+  const events = [
+    'worker-failed',
+    'steer',
+    'turn-notice',
+    'worker-failed',
+    'worker-end',
+  ].map((kind, index) => ({
+    id: String(index),
+    threadId: thread.threadId,
+    kind,
+    summary: kind === 'steer' ? 'Continue' : 'worker failed',
+    data: {isError: kind === 'worker-end'},
+    createdAt: thread.updatedAt,
+  }));
+  const notices = (steerError: string) =>
+    projectThreadEventsToTimeline({
+      thread,
+      events,
+      steerError,
+      language: 'zh-CN',
+    })
+      .blocks.filter(b => b.kind === 'turn_notice')
+      .map(b => [b.notice.details, b.canRetry]);
+  assert.deepEqual(notices('worker failed'), [
+    ['worker failed', false],
+    ['worker failed', true],
+  ]);
+  assert.deepEqual(notices('request rejected'), [
+    ['worker failed', false],
+    ['worker failed', false],
+    ['request rejected', true],
+  ]);
+});
+
+test('#027 projectThreadEventsToTimeline clears resolved pendingNativePrompt while keeping other pending prompts', () => {
+  const thread = makeThread();
   const p1Pending = makePrompt({id: 'p1', status: 'pending'});
   const p1Resolved = makePrompt({
     id: 'p1',
@@ -209,6 +252,51 @@ test('#027 projectThreadEventsToTimeline clears resolved pendingNativePrompt whi
     language: 'en',
   });
   assert.equal(withSecondPending.pendingNativePrompt?.id, 'p2');
+});
+
+test('an unmatched historical receipt stays before the next failed request', () => {
+  const blocks = projectSessionTimeline({
+    entries: [
+      makeEntry({
+        seq: 1,
+        entryId: 'start',
+        kind: 'user_message',
+        payload: {content: 'dispatch'},
+      }),
+      makeEntry({
+        seq: 2,
+        entryId: 'request',
+        kind: 'user_message',
+        turnId: 'next',
+        createdAt: '2026-12-14T05:39:04.364Z',
+        payload: {content: 'continue'},
+      }),
+      makeEntry({
+        seq: 3,
+        entryId: 'fail',
+        kind: 'turn_error',
+        turnId: 'next',
+        createdAt: '2026-12-14T05:39:05.068Z',
+        payload: {reason: 'already has an active writer'},
+      }),
+    ],
+    posts: [
+      makePost({
+        id: 'receipt',
+        authorKind: 'agent',
+        content: 'Dispatched',
+        createdAt: '2026-12-12T06:30:55.849Z',
+      }),
+    ],
+    activeTurn: null,
+    latestTurn: null,
+    language: 'en',
+  });
+  assert.deepEqual(
+    blocks.map(b => b.kind),
+    ['user_message', 'legacy_post', 'user_message', 'turn_notice'],
+  );
+  assert.ok(blocks[1]?.kind === 'legacy_post' && blocks[1].historical);
 });
 
 test('#028 preserves repeated short legacy user posts and gates canRetry on completed turns and retryable:false', () => {

@@ -32,9 +32,7 @@ export function restrictedCodexLaunchArgs(readOnlyShell: boolean): string[] {
   ];
 }
 
-export function codexThreadHasActiveWriter(message: string): boolean {
-  return /\balready has an active writer\b/i.test(message);
-}
+export {codexThreadHasActiveWriter} from '../../shared/turn-notice-classifier.ts';
 
 export interface BuildCodexThreadConfigInput {
   readonly permissionMode?: CliPermissionMode;
