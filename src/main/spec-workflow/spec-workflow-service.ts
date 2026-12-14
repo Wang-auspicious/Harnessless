@@ -756,6 +756,13 @@ export class SpecWorkflowService {
         409,
       );
     }
+    const scripts =
+      reviewStage === 'spec'
+        ? []
+        : existingVerificationScripts(
+            existing.workspacePath,
+            documents.find(d => d.file === prefix + 'test.md')?.content ?? '',
+          );
     const compactReviewers =
       existing.triage?.tier === 'T1' && !existing.revisionDigest
         ? [
@@ -764,13 +771,11 @@ export class SpecWorkflowService {
             ...(existing.acceptancePlan ? ['qa-visual-verifier'] : []),
           ]
         : undefined;
-    const reuse = this.reusableReview(
-      existing,
-      documentDigest,
-      specDigest,
-      options,
-    );
+    const reuse = scripts.length
+      ? undefined
+      : this.reusableReview(existing, documentDigest, specDigest, options);
     const required = new Set(pending.flatMap(item => item.requiredRoles));
+    if (scripts.length) required.add('qa');
     const requested = options.botIds?.length
       ? options.botIds
       : compactReviewers;
@@ -785,6 +790,15 @@ export class SpecWorkflowService {
                 .map(([, id]) => id),
             ]
           : undefined,
+      );
+    if (
+      scripts.length &&
+      !participants.some(p => p.botId === reviewBotByRole.qa)
+    )
+      throw new ForgeError(
+        'CONFLICT',
+        '已有可执行验收脚本，需要启用 QA 复核检查内容。',
+        409,
       );
     if (
       existing.acceptancePlan !== undefined &&
@@ -854,13 +868,6 @@ export class SpecWorkflowService {
     }
 
     const nextRound = reuse?.round.round ?? existing.reviewRounds.length + 1;
-    const scripts =
-      reviewStage === 'spec'
-        ? []
-        : existingVerificationScripts(
-            existing.workspacePath,
-            documents.find(d => d.file === prefix + 'test.md')?.content ?? '',
-          );
     const {visibleText, protocolPrompt} = this.buildReviewPrompt(
       existing,
       participants,
