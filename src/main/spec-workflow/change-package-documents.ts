@@ -144,18 +144,28 @@ export function existingVerificationScripts(
   }
   const commands =
     /(?:^|[\s`])(?:python(?:3(?:\.\d+)?)?|py|node|tsx|bash|sh|pwsh|powershell)(?:\.exe)?(?:[ \t]+-[\w.-]+)*[ \t]+(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s;&|`]+))/gim;
-  for (const match of testDoc.matchAll(commands)) {
-    const script = (match[1] ?? match[2] ?? match[3] ?? '').replace(/\\/g, '/');
-    if (
-      !/\.(?:py|[cm]?[jt]s|sh|ps1)$/i.test(script) ||
-      !/(?:^|[._-])(?:qa|checks?|verify|verification|tests?|smoke|acceptance|e2e|probe)(?:[._-]|$)/i.test(
-        basename(script),
+  for (const line of testDoc.split(/\r?\n/)) {
+    const statesOutcome =
+      /\b(?:pass(?:ed)?|fail(?:ed)?|assert(?:ions?)?|expected result)\b|断言|全部?通过|验收条件|预期结果/i.test(
+        line,
+      );
+    for (const match of line.matchAll(commands)) {
+      const script = (match[1] ?? match[2] ?? match[3] ?? '').replace(
+        /\\/g,
+        '/',
+      );
+      if (
+        !/\.(?:py|[cm]?[jt]s|sh|ps1)$/i.test(script) ||
+        (!statesOutcome &&
+          !/(?:^|[._-])(?:qa|checks?|verify|verification|tests?|smoke|acceptance|e2e|probe)(?:[._-]|$)/i.test(
+            basename(script),
+          ))
       )
-    )
-      continue;
-    for (const dir of dirs) {
-      const path = reviewedFile(workspace, resolve(workspace, dir, script));
-      if (path) files.add(path);
+        continue;
+      for (const dir of dirs) {
+        const path = reviewedFile(workspace, resolve(workspace, dir, script));
+        if (path) files.add(path);
+      }
     }
   }
   return [...files].sort();

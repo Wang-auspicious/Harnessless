@@ -2718,7 +2718,7 @@ export class SpecWorkflowService {
       stageFocus,
       ...(scripts.length
         ? [
-            'QA must open each existing verification script below with read or review_read_file. Check the assertions against the user journey. What could be broken with every check still green? Report specific gaps against test.md. No execution during spec review.',
+            'QA must open each existing verification script below with read or review_read_file. Trace a user action to its assertion. Check thresholds, missing samples and whether a failed step can still exit successfully. What can still break on green? Report specific gaps against test.md. No execution during spec review.',
             JSON.stringify(scripts),
           ]
         : []),
