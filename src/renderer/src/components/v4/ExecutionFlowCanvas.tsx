@@ -955,8 +955,16 @@ export function ExecutionFlowCanvas({
                 )
               ) : inspectorTab === 'logs' ? (
                 (() => {
-                  const allStageLogs: readonly FlowNodeRunLogEntry[] =
-                    activeLevel.level === 'drilldown'
+                  const parent =
+                    activeLevel.level === 'overview'
+                      ? selectedNode
+                      : overview.nodes.find(
+                          n => n.id === activeLevel.parentNodeId,
+                        );
+                  const allStageLogs: readonly FlowNodeRunLogEntry[] = parent
+                    ?.runLogs?.length
+                    ? parent.runLogs
+                    : activeLevel.level === 'drilldown'
                       ? activeLevel.nodes.flatMap(n => n.runLogs ?? [])
                       : selectedNode
                         ? buildTaskDrilldownFlow(

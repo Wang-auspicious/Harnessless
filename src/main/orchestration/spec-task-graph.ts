@@ -1461,7 +1461,7 @@ export function buildOverviewExecutionFlow(
           ...node,
           subtitle: ledgerTask.executor,
           durationLabel: ledgerTask.durationLabel,
-          drilldownCount: ledgerTask.subNodes.length,
+          drilldownCount: node.drilldownCount || ledgerTask.subNodes.length,
           inputRows: [
             {
               key: lang === 'en' ? 'Designed By' : '设计来源',
@@ -1510,14 +1510,16 @@ export function buildTaskDrilldownFlow(
   const parent = overview.nodes.find(n => n.id === parentNodeId);
   const title = parent?.title ?? parentNodeId;
 
-  // Priority 1: Disk-first bespoke sub-nodes designed during Phase 2 (execution-ledger.json)
+  const children = parent?.linkedTaskId
+    ? input.parsedTasksMd?.tasks.filter(t => t.parentId === parent.linkedTaskId)
+    : undefined;
   const ledgerTask = findLedgerTask(
     input.executionLedger,
     parentNodeId,
     parent?.linkedTaskId,
     title,
   );
-  if (ledgerTask && ledgerTask.subNodes.length > 0) {
+  if (!children?.length && ledgerTask && ledgerTask.subNodes.length > 0) {
     const ledgerNodes: FlowCardNode[] = ledgerTask.subNodes.map(sn => ({
       id: `${parentNodeId}:${sn.id}`,
       title: sn.title,
@@ -1584,104 +1586,97 @@ export function buildTaskDrilldownFlow(
     };
   }
 
-  // If this came from tasks.md and has nested child tasks, render exact subtask DAG
-  if (parent?.linkedTaskId && input.parsedTasksMd) {
-    const children = input.parsedTasksMd.tasks.filter(
-      t => t.parentId === parent.linkedTaskId,
-    );
-    if (children.length > 0) {
-      const nodes: FlowCardNode[] = [];
-      const edges: FlowCardEdge[] = [];
-      const logs: FlowLogEntry[] = [];
-      children.forEach((child, idx) => {
-        const brand = normalizeBrand(child.owner);
-        const status: FlowNodeStatus =
-          child.status ?? (child.checked ? 'done' : 'pending');
-        const nodeId = `sub:${child.id}`;
-        nodes.push({
-          id: nodeId,
-          title: `${child.code ?? child.id} · ${child.title}`,
-          subtitle:
-            child.owner ||
-            child.reqIds.join(', ') ||
-            (lang === 'en' ? 'Unassigned' : '未分派'),
-          description:
-            child.description ||
-            child.scope?.join(', ') ||
-            (child.checkpointId
-              ? `Checkpoint ${child.checkpointId}`
-              : child.stageName),
-          stageLabel: `Step ${idx + 1}`,
-          stageTone: idx === children.length - 1 ? 'verify' : 'generate',
-          status,
-          metricLabel: child.checked
-            ? lang === 'en'
-              ? 'Passed'
-              : '已通过'
-            : lang === 'en'
-              ? 'Not run yet'
-              : '待执行',
-          durationLabel: '—',
-          brand,
-          col: idx,
-          row: 0,
-          checkpointId: child.checkpointId,
-          linkedThreadId: child.linkedThreadId ?? null,
-          linkedTaskId: child.id,
-          drilldownCount: 0,
-          inputRows: [
-            {
-              key: lang === 'en' ? 'Subtask' : '子任务',
-              value: child.code ?? child.id,
-              status: 'ok',
-            },
-            {key: 'Deps', value: child.deps.join(', ') || 'None'},
-          ],
-          outputRows: [
-            {
-              key: 'Status',
-              value: status,
-              status: child.checked ? 'ok' : 'muted',
-            },
-          ],
-          diffSummary: null,
-        });
-        for (const dep of child.deps) {
-          const source = children.find(t => t.id === dep);
-          if (source)
-            edges.push({
-              id: 'sub:' + dep + '->' + child.id,
-              source: 'sub:' + dep,
-              target: nodeId,
-              label: dep,
-              active: source.checked,
-            });
-        }
-        logs.push({
-          id: `log-${nodeId}`,
-          stageLabel: `Step ${idx + 1}`,
-          stageTone: 'generate',
-          nodeId,
-          title: `${child.code ?? child.id} · ${child.title}`,
-          brand,
-          durationLabel: '—',
-          status,
-        });
+  if (parent && children?.length) {
+    const nodes: FlowCardNode[] = [];
+    const edges: FlowCardEdge[] = [];
+    const logs: FlowLogEntry[] = [];
+    children.forEach((child, idx) => {
+      const brand = normalizeBrand(child.owner);
+      const status: FlowNodeStatus =
+        child.status ?? (child.checked ? 'done' : 'pending');
+      const nodeId = `sub:${child.id}`;
+      nodes.push({
+        id: nodeId,
+        title: `${child.code ?? child.id} · ${child.title}`,
+        subtitle:
+          child.owner ||
+          child.reqIds.join(', ') ||
+          (lang === 'en' ? 'Unassigned' : '未分派'),
+        description:
+          child.description ||
+          child.scope?.join(', ') ||
+          (child.checkpointId
+            ? `Checkpoint ${child.checkpointId}`
+            : child.title),
+        stageLabel: lang === 'en' ? `Step ${idx + 1}` : `第 ${idx + 1} 步`,
+        stageTone: idx === children.length - 1 ? 'verify' : 'generate',
+        status,
+        metricLabel: child.checked
+          ? lang === 'en'
+            ? 'Passed'
+            : '已通过'
+          : lang === 'en'
+            ? 'Not run yet'
+            : '待执行',
+        durationLabel: '—',
+        brand,
+        col: idx,
+        row: 0,
+        checkpointId: child.checkpointId,
+        linkedThreadId: child.linkedThreadId ?? null,
+        linkedTaskId: child.id,
+        drilldownCount: 0,
+        inputRows: [
+          {
+            key: lang === 'en' ? 'Subtask' : '子任务',
+            value: child.code ?? child.id,
+            status: 'ok',
+          },
+          {key: 'Deps', value: child.deps.join(', ') || 'None'},
+        ],
+        outputRows: [
+          {
+            key: 'Status',
+            value: status,
+            status: child.checked ? 'ok' : 'muted',
+          },
+        ],
+        diffSummary: null,
       });
+      for (const dep of child.deps) {
+        const source = children.find(t => t.id === dep);
+        if (source)
+          edges.push({
+            id: 'sub:' + dep + '->' + child.id,
+            source: 'sub:' + dep,
+            target: nodeId,
+            label: dep,
+            active: source.checked,
+          });
+      }
+      logs.push({
+        id: `log-${nodeId}`,
+        stageLabel: lang === 'en' ? `Step ${idx + 1}` : `第 ${idx + 1} 步`,
+        stageTone: 'generate',
+        nodeId,
+        title: `${child.code ?? child.id} · ${child.title}`,
+        brand,
+        durationLabel: '—',
+        status,
+      });
+    });
 
-      return {
-        level: 'drilldown',
-        parentNodeId,
-        breadcrumbRoot: overview.breadcrumbRoot,
-        breadcrumbCurrent: title,
-        nodes,
-        edges,
-        logs,
-        totalDurationLabel: parent.durationLabel,
-        needsHumanCount: nodes.filter(n => n.status === 'awaiting_human')
-          .length,
-      };
-    }
+    return {
+      level: 'drilldown',
+      parentNodeId,
+      breadcrumbRoot: overview.breadcrumbRoot,
+      breadcrumbCurrent: title,
+      nodes,
+      edges,
+      logs,
+      totalDurationLabel: parent.durationLabel,
+      needsHumanCount: nodes.filter(n => n.status === 'awaiting_human').length,
+    };
   }
 
   const members = parent?.id.startsWith('cp:stage-')
