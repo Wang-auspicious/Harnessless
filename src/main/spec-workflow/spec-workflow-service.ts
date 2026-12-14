@@ -165,6 +165,7 @@ export interface TaskProjectionAdapter {
 }
 
 export interface SpecWorkflowServiceOptions {
+  readonly getEngineeringTask?: (id: string) => EngineeringTaskRecord | null;
   readonly db: DatabaseSync;
   readonly botWorkspaces: BotWorkspaceStore;
   readonly botGroups: BotGroupRuntime;
@@ -358,12 +359,14 @@ function reconcileFindings(
 export class SpecWorkflowService {
   private readonly activeReviews = new Set<string>();
   readonly store: SpecWorkflowStore;
+  private readonly getEngineeringTask?: SpecWorkflowServiceOptions['getEngineeringTask'];
   private readonly botWorkspaces: BotWorkspaceStore;
   private readonly botGroups: BotGroupRuntime;
   private readonly publish?: (event: Record<string, unknown>) => void;
 
   constructor(options: SpecWorkflowServiceOptions) {
     this.store = new SpecWorkflowStore(options.db);
+    this.getEngineeringTask = options.getEngineeringTask;
     this.botWorkspaces = options.botWorkspaces;
     this.botGroups = options.botGroups;
     this.publish = options.publish;
@@ -2016,6 +2019,86 @@ export class SpecWorkflowService {
     );
   }
 
+  private frozenTaskRows(wf: RequirementSpecWorkflow) {
+    const manifest = wf.freezeManifest;
+    if (!manifest) return [];
+    const path = manifest.changeDir + '/tasks.md';
+    const digest = manifest.files.find(file => file.relPath === path);
+    if (!digest) return [];
+    const text = readFileSync(join(wf.workspacePath, path), 'utf8');
+    if (sha256Utf8(text) !== digest.sha256) return [];
+    const parsed = parseTasksMarkdown(parseDocFrontmatter(text).body);
+    return parsed.errors.length ? [] : parsed.tasks.filter(t => !t.parentId);
+  }
+
+  private recoverTaskBindings(wf: RequirementSpecWorkflow) {
+    const frozenAt = wf.freezeManifest?.frozenAt;
+    if (
+      !this.getEngineeringTask ||
+      !frozenAt ||
+      !wf.handedOffAt ||
+      !(Date.parse(wf.handedOffAt) >= Date.parse(frozenAt)) ||
+      !wf.handedOffTaskIds.length
+    )
+      return undefined;
+    const rows = this.frozenTaskRows(wf);
+    if (rows.length !== wf.handedOffTaskIds.length) return undefined;
+    const bindings: Array<{code: string; taskId: string; frozenAt: string}> =
+      [];
+    for (const taskId of wf.handedOffTaskIds) {
+      const task = this.getEngineeringTask(taskId);
+      if (
+        !task ||
+        task.linkedEntityType !== 'change_spec' ||
+        task.linkedEntityId !== wf.changeId ||
+        !task.repoPath ||
+        relative(wf.workspacePath, task.repoPath) ||
+        !(Date.parse(task.createdAt) >= Date.parse(frozenAt))
+      )
+        return undefined;
+      const row = rows.find(r => task.title === '[' + r.id + '] ' + r.title);
+      if (!row || bindings.some(b => b.code === row.id)) return undefined;
+      bindings.push({code: row.id, taskId, frozenAt});
+    }
+    return bindings;
+  }
+
+  frozenThreadTasks(workspacePath: string, sessionId: string) {
+    return this.listWorkflows(workspacePath).flatMap(wf => {
+      if (!wf.integrity?.ok || !wf.freezeManifest || !wf.taskBindings?.length)
+        return [];
+      const rows = this.frozenTaskRows(wf);
+      return wf.taskBindings.flatMap(binding => {
+        if (
+          binding.frozenAt !== wf.freezeManifest?.frozenAt ||
+          !wf.handedOffTaskIds.includes(binding.taskId)
+        )
+          return [];
+        const task = this.getEngineeringTask?.(binding.taskId);
+        const row = rows.find(r => r.id === binding.code);
+        if (
+          !row?.scope?.length ||
+          !task ||
+          task.linkedEntityType !== 'change_spec' ||
+          task.linkedEntityId !== wf.changeId ||
+          !task.repoPath ||
+          relative(workspacePath, task.repoPath) ||
+          (task.sessionId && task.sessionId !== sessionId)
+        )
+          return [];
+        return [
+          {
+            ...binding,
+            workflowId: wf.id,
+            owner: row.owner,
+            scope: row.scope,
+            hasAcceptancePlan: !!wf.acceptancePlan,
+          },
+        ];
+      });
+    });
+  }
+
   checkDispatchReadiness(
     workspacePath: string,
     changeId: string,
@@ -2477,6 +2560,8 @@ export class SpecWorkflowService {
       summary,
     };
 
+    const recovered =
+      ok && !wf.taskBindings ? this.recoverTaskBindings(wf) : undefined;
     const nextStatus: SpecWorkflowStatus = ok
       ? wf.handedOffTaskIds.length > 0
         ? 'handed_off'
@@ -2484,6 +2569,7 @@ export class SpecWorkflowService {
       : 'drifted';
 
     if (
+      !recovered &&
       wf.status === nextStatus &&
       wf.integrity?.ok === integrity.ok &&
       wf.integrity?.summary === integrity.summary
@@ -2498,6 +2584,7 @@ export class SpecWorkflowService {
     const updated: RequirementSpecWorkflow = {
       ...wf,
       status: nextStatus,
+      ...(recovered ? {taskBindings: recovered} : {}),
       integrity,
       consistencyReport: report ?? wf.consistencyReport,
       updatedAt: checkedAt,

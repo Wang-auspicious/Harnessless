@@ -671,7 +671,8 @@ export function resumeChiefThreadQueue(
         });
         const row = store.db
           .prepare(
-            `SELECT orca_task_id,
+            `SELECT COALESCE((SELECT json_extract(data_json,'$.taskId') FROM chief_thread_events
+               WHERE thread_id=t.id AND kind='frozen-task-binding' ORDER BY id DESC LIMIT 1),orca_task_id) orca_task_id,
               (SELECT json_extract(data_json,'$.autoStart') FROM chief_thread_events
                WHERE thread_id=t.id AND kind='capacity-queued' ORDER BY id DESC LIMIT 1) auto_start
              FROM v4_visible_chief_threads t WHERE id=? AND status='queued'`,
@@ -1568,13 +1569,17 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       ) {
         deny('规格写入需要同一可编辑工作流及明确的文档范围。');
       }
-      if (
-        workflows.length &&
-        !sql
-          .prepare('SELECT orca_task_id FROM chief_threads WHERE id=?')
-          .get(thread.id)?.orca_task_id
-      ) {
-        deny('正式开发需要绑定已冻结规格的任务。');
+      const linked = history(thread.id, 'frozen-task-binding').length > 0;
+      const orchestrationId = sql
+        .prepare('SELECT orca_task_id FROM chief_threads WHERE id=?')
+        .get(thread.id)?.orca_task_id;
+      if (linked || (workflows.length && !orchestrationId)) {
+        const handoff = verifyThreadHandoff(thread, thread.targetFiles);
+        if (
+          (handoff.hasAcceptancePlan && !orchestrationId) ||
+          writeScope.some(p => !handoff.scope.includes(p))
+        )
+          deny('当前写入范围未通过冻结任务准入校验。');
       }
     }
     const plannedTest =
@@ -2471,14 +2476,88 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     return source.authorizedRepoIds.includes(taskSession.repoId);
   }
 
+  function resolveHandoff(
+    workspacePath: string,
+    sessionId: string,
+    botId: string,
+    scope: readonly string[],
+    taskId?: string,
+  ) {
+    const candidates = master.specWorkflows
+      .frozenThreadTasks(workspacePath, sessionId)
+      .filter(
+        t =>
+          (!taskId || t.taskId === taskId) &&
+          (t.owner === botId ||
+            (botId === 'chief-supervisor' && t.owner === 'core-builder')) &&
+          scope.every(path => t.scope.includes(path)) &&
+          (!!taskId ||
+            (scope.length > 0 && t.scope.every(path => scope.includes(path)))),
+      );
+    if (candidates.length !== 1)
+      deny(
+        '无法唯一匹配当前项目的冻结任务。请核实交接 ID、负责 Bot 和文件范围。',
+      );
+    return candidates[0]!;
+  }
+
+  function verifyThreadHandoff(thread: Thread, scope: readonly string[]) {
+    const repo = store.getRepository(thread.repoId);
+    if (!repo) deny('未找到线程所属项目。');
+    const saved = history(thread.id, 'frozen-task-binding').at(-1)?.data;
+    const match = resolveHandoff(
+      repo.localPath,
+      thread.sessionId,
+      thread.botId,
+      scope,
+      saved ? String(saved.taskId) : undefined,
+    );
+    if (
+      saved
+        ? saved.workflowId !== match.workflowId ||
+          saved.frozenAt !== match.frozenAt
+        : !(Date.parse(thread.createdAt) >= Date.parse(match.frozenAt))
+    )
+      deny('任务对应的冻结版本已变更，请从当前规格重新派发。');
+    if (!saved) event(thread.id, 'frozen-task-binding', match);
+    return match;
+  }
+
   async function runBoundCoding<T>(thread: Thread, run: () => Promise<T>) {
     const row = sql
       .prepare('SELECT orca_task_id FROM chief_threads WHERE id=?')
       .get(thread.id);
-    const task =
+    let task =
       typeof row?.orca_task_id === 'string'
         ? master.orchestration.getTask(row.orca_task_id)
         : null;
+    if (row?.orca_task_id && !task) deny('原编排任务不存在。');
+    const repo = store.getRepository(thread.repoId);
+    if (
+      repo &&
+      thread.targetFiles.length &&
+      !benchmarkModelLocked() &&
+      !currentDraft(thread) &&
+      (history(thread.id, 'frozen-task-binding').length ||
+        (!task && master.specWorkflows.store.list(repo.localPath).length))
+    ) {
+      const handoff = verifyThreadHandoff(thread, thread.targetFiles);
+      if (!task && handoff.hasAcceptancePlan) {
+        const codingRun = master.orchestration.createRun({
+          sessionId: thread.sessionId,
+          objective: thread.title,
+        });
+        task = master.orchestration.createTask({
+          runId: codingRun.id,
+          title: thread.title,
+          spec: thread.goal,
+          quality: {stage: 'coding', workflowId: handoff.workflowId},
+        });
+        sql
+          .prepare('UPDATE chief_threads SET orca_task_id=? WHERE id=?')
+          .run(task.id, thread.id);
+      }
+    }
     if (!task) return run();
     const binding = master.orchestration.getTaskQuality(task.id);
     if (!binding)
@@ -3844,7 +3923,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           .get(source.sourcePostId, source.sourceSessionId);
       }
       if (!origin) deny('找不到可信的来源消息。');
-      const scope = input.targetFiles ?? [];
+      let scope: readonly string[] = input.targetFiles ?? [];
       validatePaths(scope);
       if (
         input.threadKind === 'engineering' &&
@@ -3872,7 +3951,13 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           scope,
         );
       const readOnlyReviewIntent =
-        !scopedDraft && isReadOnlyReviewThreadIntent(input);
+        !scopedDraft &&
+        !(
+          input.threadKind === 'engineering' &&
+          input.orchTaskId &&
+          !scope.length
+        ) &&
+        isReadOnlyReviewThreadIntent(input);
       if (
         input.discussionOnly &&
         (scope.length ||
@@ -4057,18 +4142,20 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       const sessions = benchmarkModelLocked()
         ? store.v4.listSessions('benchmark')
         : store.v4.listWorkspaceSessions();
-      const sess = sessions.find(s => s.repoId === repoId);
+      const sess =
+        sessions.find(
+          s =>
+            s.repoId === repoId &&
+            s.id === (input.sessionId ?? source.sourceSessionId),
+        ) ?? sessions.find(s => s.repoId === repoId);
       const repo = store.getRepository(repoId);
       if (!sess || !repo || sess.hubId !== repo.hubId)
         deny('仅允许已登记的真实工程。');
       const codingTask = input.orchTaskId
         ? master.orchestration.getTask(input.orchTaskId)
         : null;
-      if (input.orchTaskId) {
-        if (
-          !codingTask ||
-          !taskBelongsToAuthorizedProject(codingTask.runId, sess)
-        )
+      if (codingTask) {
+        if (!taskBelongsToAuthorizedProject(codingTask.runId, sess))
           deny('The implementation task must belong to the source project.');
         const binding = master.orchestration.getTaskQuality(codingTask.id);
         if (!binding)
@@ -4088,6 +4175,27 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         source.sourceSessionId.startsWith('home-') && source.botId
           ? source.botId
           : (bot?.botId ?? source.botId ?? 'chief-supervisor');
+      const handoff =
+        !codingTask &&
+        (input.orchTaskId ||
+          (!scopedDraft &&
+            scope.length &&
+            !benchmarkModelLocked() &&
+            master.specWorkflows.store
+              .list(repo.localPath)
+              .some(w => w.handedOffTaskIds.length)))
+          ? resolveHandoff(
+              repo.localPath,
+              sess.id,
+              botId,
+              scope,
+              input.orchTaskId,
+            )
+          : undefined;
+      if (handoff && !scope.length) {
+        scope = handoff.scope;
+        validatePaths(scope);
+      }
       const slot = input.slot?.trim() ?? '';
       const id = engineeringId(
         source.sourcePostId,
@@ -4098,7 +4206,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         effectiveMode,
         scope,
         slot,
-        codingTask?.id,
+        codingTask?.id ?? handoff?.taskId,
       );
       if (master.guestBackend?.accepts(repoId))
         master.guestBackend.bindThread(id);
@@ -4192,6 +4300,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             createdAt,
             createdAt,
           );
+        if (handoff) event(id, 'frozen-task-binding', handoff);
         if (codingTask)
           sql
             .prepare('UPDATE chief_threads SET orca_task_id=? WHERE id=?')

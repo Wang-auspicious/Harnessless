@@ -62,6 +62,62 @@ test('a retrying Codex writer remains leased until native interruption is confir
   }
 });
 
+test('Codex recovers a locked resume by forking its history before submitting a single turn', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'codex-resume-'));
+  const file = join(cwd, 'rpc.mjs');
+  writeFileSync(
+    file,
+    `
+    import {createInterface} from 'node:readline';
+    const send=frame=>console.log(JSON.stringify(frame));
+    const requests=[];
+    for await (const line of createInterface({input:process.stdin})) {
+      const {id,method,params}=JSON.parse(line);
+      if (method==='initialize'||method==='config/read') send({id,result:{config:{}}});
+      if (method.startsWith('thread/')||method==='turn/start')
+        requests.push([method,params.threadId,params.model,params.cwd,params.sandbox]);
+      if (method==='thread/resume') send({id,error:{message:'thread old already has an active writer'}});
+      if (method==='thread/fork' || method==='thread/start') send({id,result:{model:params.model,thread:{id:'fork'}}});
+      if (method==='turn/start'){
+        send({id,result:{turn:{id:'one'}}});
+        send({method:'item/completed',params:{threadId:'fork',turnId:'one',item:{type:'agentMessage',text:JSON.stringify(requests)}}});
+        send({method:'turn/completed',params:{threadId:'fork',turn:{id:'one',status:'completed'}}});
+      }
+    }`,
+  );
+  const session = new CodexAppServerSession({
+    key: 'recovery',
+    cliId: 'codex',
+    cwd,
+    model: 'gpt-6-luna',
+    readOnly: true,
+    resumeSessionId: 'old',
+    commandOverride: {executable: process.execPath, prefix: [file]},
+  });
+  try {
+    let bound = '';
+    const result = await session.runTurn({
+      prompt: 'Continue',
+      model: 'gpt-6-luna',
+      idleTimeoutMs: 5000,
+      signal: AbortSignal.timeout(9000),
+      onThreadStarted: id => {
+        bound = id;
+      },
+    });
+    assert.equal(result.providerSessionId, 'fork');
+    assert.equal(bound, 'fork');
+    assert.deepEqual(JSON.parse(result.text), [
+      ['thread/resume', 'old', 'gpt-6-luna', cwd, 'read-only'],
+      ['thread/fork', 'old', 'gpt-6-luna', cwd, 'read-only'],
+      ['turn/start', 'fork', 'gpt-6-luna', null, null],
+    ]);
+  } finally {
+    await session.close();
+    rmSync(cwd, {recursive: true, force: true, maxRetries: 4});
+  }
+});
+
 test('a read-only Codex review recovers a busy writer on a fresh thread in the same repository', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'spec-review-writer-'));
   const rpc = join(cwd, 'server.mjs');

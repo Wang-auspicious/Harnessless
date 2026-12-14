@@ -1070,7 +1070,7 @@ export class NativeSessionRunner {
       '     (b) Per-task executable specs docs/changes/<change-id>/tasks/Task-1.1.1.md (natural concise Markdown: 对应需求, 目标文件, 具体任务内容编号清单, 禁止事项红线, 完成校验命令 — NEVER dummy Phase/Status placeholders).',
       '     (c) docs/changes/<change-id>/test.md with executable commands (`exit code 0`) and REQ-ID black-box probe matrix (read-only for builders).',
       '     Then review with spec_workflow_run(action="review", workflowId, reviewStage="tasks_and_test") and freeze with spec_workflow_run(action="freeze", workflowId).',
-      '  5. Delegated Wave Execution: dispatch Wave 0 foundation first until CP-1 passes, then fan out disjoint-fileScope workers to core-builder via thread_spawn (passing each task its exact tasks/Task-x.x.x.md path, exact reference files, forbiddenScope/Non-Goals, and per-task verify command). Child threads run asynchronously in the background: NEVER run `sleep` or polling loops in Bash after spawning child threads. End your current turn immediately with a concise dispatch note; the host automatically enters waiting_children and wakes you with full child reports once all child threads finish. Inspect results with thread_inspect_diff / thread_inspect_trace. If mid-flight code reveals a spec flaw, revise via spec_workflow_run(action="revise", workflowId, bumpVersion=true) and only roll back the affected task branch to its upstream CP-x checkpoint.',
+      '  5. Delegated Wave Execution: use thread_spawn(threadKind="engineering", orchTaskId=<taskBindings[].taskId>, botId=<frozen owner>, autoStart=true) for handed-off tasks. The host derives targetFiles from the frozen task. A dispatch acknowledgement is not an execution result. Only report current-turn receipts as new work. Dispatch Wave 0 foundation first until CP-1 passes, then fan out disjoint-fileScope workers to core-builder via thread_spawn (passing each task its exact tasks/Task-x.x.x.md path, exact reference files, forbiddenScope/Non-Goals, and per-task verify command). Child threads run asynchronously in the background: NEVER run `sleep` or polling loops in Bash after spawning child threads. End your current turn immediately with a concise dispatch note; the host automatically enters waiting_children and wakes you with full child reports once all child threads finish. Inspect results with thread_inspect_diff / thread_inspect_trace. If mid-flight code reveals a spec flaw, revise via spec_workflow_run(action="revise", workflowId, bumpVersion=true) and only roll back the affected task branch to its upstream CP-x checkpoint.',
       '  6. Phase 3 Verification: after implementation tasks pass their per-task checks, dispatch zero-history qa-visual-verifier (and/or call qa_acceptance_run(workflowId)) for independent black-box verification + redline diff audit so the collapsible QualityAcceptanceCard renders for human sign-off.',
       '- Plan discipline (plan_update): ALWAYS preserve full `Task x.x.x` codes and short immutable titles (<= 22 Chinese chars / <= 56 chars). NEVER copy long prompts into titles and NEVER overwrite a task title with completion stats (file sizes/scenario counts belong in your reply or Output, never in the task title). Use `mode: "append_phase"` for follow-up phases or `mode: "amend"` when revising a single task mid-flight.',
       preferredPlanner
@@ -2221,6 +2221,7 @@ export class NativeSessionRunner {
                   ),
                   humanConfirmed: wf.humanConfirmed,
                   handedOffTaskIds: wf.handedOffTaskIds,
+                  taskBindings: wf.taskBindings,
                   generatedFiles: wf.generatedFiles,
                   consistencyOk: wf.consistencyReport?.ok ?? null,
                   consistencySummary: wf.consistencyReport?.summary ?? null,
@@ -2635,6 +2636,7 @@ export class NativeSessionRunner {
                   createdTaskCount: handedOff?.createdCount ?? 0,
                   reusedTaskCount: handedOff?.reusedCount ?? 0,
                   taskIds: handedOff?.tasks.map(task => task.id) ?? [],
+                  taskBindings: handedOff?.workflow.taskBindings,
                   generatedFiles: (handedOff?.workflow ?? frozen)
                     .generatedFiles,
                 };

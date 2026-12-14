@@ -778,7 +778,19 @@ export function SessionTurnView({
     }
 
     case 'legacy_post': {
-      return renderLegacyPost ? renderLegacyPost(block.post) : null;
+      const receipt = renderLegacyPost?.(block.post);
+      if (!receipt || !block.historical) return receipt ?? null;
+      return (
+        <div>
+          <div className="text-xs text-muted-foreground">
+            {t(language, '历史回执', 'Earlier receipt')} ·{' '}
+            <time dateTime={block.post.createdAt}>
+              {new Date(block.post.createdAt).toLocaleString(language)}
+            </time>
+          </div>
+          {receipt}
+        </div>
+      );
     }
   }
 }

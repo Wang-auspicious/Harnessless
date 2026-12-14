@@ -2795,6 +2795,30 @@ export function ForgeStudioApp(): ReactElement {
     setInspectorOpen(false);
     handleSelectNav('bot-group');
   };
+  const openBotInContext = (botId: string) => {
+    if (activeNav === 'bot-group' && activeBotGroupId) {
+      if (isBotHomeRoom(activeBotGroupId)) {
+        openBotHome(botId, activeBotProjectPath ?? undefined);
+        return;
+      }
+      const group = botSidebarSummary?.groups.find(
+        g => g.groupId === activeBotGroupId,
+      );
+      if (group) {
+        openBotHome(botId, group.projectPath || undefined);
+        return;
+      }
+    }
+    const session =
+      detail?.session ?? sessions.find(s => s.id === activeSessionId);
+    openBotHome(
+      botId,
+      session?.sessionKind === 'workspace' &&
+        session.id !== BOT_INBOX_SESSION_ID
+        ? session.workspacePath
+        : undefined,
+    );
+  };
   const groupNameLookup = useMemo<Readonly<Record<string, string>>>(() => {
     const out: Record<string, string> = {};
     for (const g of botSidebarSummary?.groups ?? []) {
@@ -2814,11 +2838,7 @@ export function ForgeStudioApp(): ReactElement {
       return;
     }
     if (target.botId) {
-      const scopedProject =
-        detail?.session.id && detail.session.id !== BOT_INBOX_SESSION_ID
-          ? detail.session.workspacePath?.trim() || undefined
-          : undefined;
-      openBotHome(target.botId, scopedProject);
+      openBotInContext(target.botId);
       return;
     }
     if (target.threadId) {
@@ -3052,12 +3072,8 @@ export function ForgeStudioApp(): ReactElement {
         botSidebarSummary={botSidebarSummary}
         activeBotId={activeBotId}
         activeBotGroupId={activeBotGroupId}
-        onOpenBot={openBotHome}
-        onOpenBotGroup={groupId => {
-          setActiveBotGroupId(groupId);
-          setInspectorOpen(false);
-          handleSelectNav('bot-group');
-        }}
+        onOpenBot={openBotInContext}
+        onOpenBotGroup={openBotGroupById}
         onOpenBotWorker={worker => {
           const matched = liveThreads.find(
             th => th.threadId === worker.threadId,
@@ -3406,7 +3422,7 @@ export function ForgeStudioApp(): ReactElement {
               />
             ) : activeNav === 'bots' || activeNav === 'bot-group' ? (
               <BotWorkspaceCenterView
-                onOpenBotHome={openBotHome}
+                onOpenBotHome={openBotInContext}
                 initialBotId={activeBotId}
                 liveThreads={liveThreads}
                 onOpenThread={openThreadInCenter}

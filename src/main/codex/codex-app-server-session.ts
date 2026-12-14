@@ -528,7 +528,10 @@ export class CodexAppServerSession implements PersistentCliHandle {
     });
   }
 
-  private async ensureInitialized(modelOverride?: string): Promise<void> {
+  private async ensureInitialized(
+    modelOverride?: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
     if (this.threadId) return;
     if (!this.initializedPromise) {
       this.initializedPromise = (async () => {
@@ -588,7 +591,7 @@ export class CodexAppServerSession implements PersistentCliHandle {
             resume,
           });
 
-          const openResult = await this.request(openMethod, {
+          const openParams = {
             ...(resume
               ? {threadId: this.spec.resumeSessionId}
               : {
@@ -612,7 +615,28 @@ export class CodexAppServerSession implements PersistentCliHandle {
             !this.spec.strictToolFree
               ? {dynamicTools: reviewFileTools}
               : {}),
-          });
+          };
+
+          let openResult: Record<string, unknown>;
+          try {
+            openResult = await this.request(openMethod, openParams);
+          } catch (error) {
+            if (
+              !resume ||
+              !(error instanceof Error) ||
+              !codexThreadHasActiveWriter(error.message)
+            )
+              throw error;
+            signal?.throwIfAborted();
+            // Fork the persisted history before turn/start. Never replay a submitted turn.
+            openResult = await this.request('thread/fork', {
+              ...openParams,
+              ephemeral: this.spec.persistSession === false,
+              deferGoalContinuation: true,
+            });
+            if (asObj(openResult.thread).id === this.spec.resumeSessionId)
+              throw error;
+          }
 
           const thread = asObj(openResult.thread);
           const openedId = typeof thread.id === 'string' ? thread.id : '';
@@ -688,7 +712,8 @@ export class CodexAppServerSession implements PersistentCliHandle {
     }
 
     const warm = Boolean(this.threadId) && this.completedTurns > 0;
-    await this.ensureInitialized(req.model);
+    await this.ensureInitialized(req.model, req.signal);
+    req.signal?.throwIfAborted();
     if (req.model?.trim() && req.model.trim() !== this.currentModel)
       throw new Error(
         `This Codex thread uses ${this.currentModel || 'an unconfirmed model'}. Reopen it with ${req.model.trim()}.`,

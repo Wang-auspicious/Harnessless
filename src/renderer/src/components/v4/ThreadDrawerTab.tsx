@@ -40,12 +40,11 @@ import {
   contextUsage,
 } from './ConversationComposer.tsx';
 import type {ConversationRunOptions} from '../../../../shared/v4-types.ts';
-import {classifyTurnFailureText} from '../../../../shared/turn-notice-classifier.ts';
 import type {DiscoveredLocalCli} from '../../../../main/providers/local-cli-discovery.ts';
 import type {ChatDrafts} from './chat-drafts.ts';
 import {BotCandidateReview} from './BotCandidateReview.tsx';
 import {CdsIcon} from './CdsIcon.tsx';
-import {TurnActivityBlocks, TurnInlineNoticeRow} from './ClaudeStreamCards.tsx';
+import {TurnActivityBlocks} from './ClaudeStreamCards.tsx';
 import {MpMarkdown} from './MpMarkdown.tsx';
 import {NativeProviderPromptCard} from './approval/NativeProviderPromptCard.tsx';
 import {InteractiveBreadcrumbBar} from './InteractiveBreadcrumbBar.tsx';
@@ -576,6 +575,7 @@ function ThreadConversation({
       projectThreadEventsToTimeline({
         thread: th,
         events: focusedThreadEvents,
+        steerError,
         rootPost,
         replies,
         language,
@@ -797,22 +797,6 @@ function ThreadConversation({
           scope={th.threadId}
         />
 
-        {steerError && (
-          <TurnInlineNoticeRow
-            notice={classifyTurnFailureText({
-              rawText: steerError,
-              isEn: language === 'en',
-              modelLabel: th.modelLabel || undefined,
-            })}
-            language={language}
-            canRetry={Boolean(onSteerLiveThread) && !isRunning}
-            busy={steering || busy}
-            activeModelLabel={th.modelLabel || undefined}
-            onRetryTurn={
-              onSteerLiveThread ? () => void sendSteer('retry') : undefined
-            }
-          />
-        )}
         {th.terminalId && (
           <NativeClaudeTerminal
             key={th.terminalId}
