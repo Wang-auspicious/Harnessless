@@ -3604,7 +3604,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       const traceForAudit = readThreadIntermediateTrace(sql, thread.id, {
         limit: 40,
       });
-      const inspectPathForAudit = resolveThreadInspectPath(thread);
+      const inspectPathForAudit =
+        thread.worktreePath && !isReadOnly && !review && !qualityEvidence
+          ? thread.worktreePath
+          : null;
       const diffForAudit = inspectPathForAudit
         ? inspectThreadWorktreeDiff({
             worktreePath: inspectPathForAudit,
@@ -3624,7 +3627,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         goal: thread.goal,
         replyText,
         expectCodeChanges:
-          thread.threadKind === 'engineering' && thread.targetFiles.length > 0,
+          Boolean(inspectPathForAudit) &&
+          thread.threadKind === 'engineering' &&
+          thread.targetFiles.length > 0,
+        targetFiles: thread.targetFiles,
         diff: diffForAudit,
         trace: traceForAudit,
         autoNudgeCount: Number(priorNudgeRow?.cnt ?? 0),
@@ -3657,7 +3663,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             ?.coordinatorHandle,
           type: 'worker_done',
           dispatchCapability: orchMeta.dispatchCapability,
-          subject: `${bot.botName} 完成：${thread.title}`,
+          subject: `${bot.botName} ${supervisionAudit.healthy ? '完成' : '待跟进'}：${thread.title}`,
           body: recorded
             ? `${recorded.decision} · ${recorded.id} · ${recorded.reason}\n\n${replyText}`
             : replyText,
@@ -3667,6 +3673,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             dispatchId: orchMeta.dispatchId,
             outcome: supervisionAudit.healthy ? 'succeeded' : 'needs_followup',
             supervisionAudit,
+            filesModified: diffForAudit?.changedFiles ?? [],
           },
         });
       }
@@ -5076,7 +5083,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         goal: thread.goal,
         replyText: lastReply ?? thread.lastSummary ?? '',
         expectCodeChanges:
-          thread.threadKind === 'engineering' && thread.targetFiles.length > 0,
+          Boolean(inspectPath) &&
+          thread.threadKind === 'engineering' &&
+          thread.targetFiles.length > 0,
+        targetFiles: thread.targetFiles,
         diff,
         trace,
         autoNudgeCount: Number(priorNudgeRow?.cnt ?? 0),
