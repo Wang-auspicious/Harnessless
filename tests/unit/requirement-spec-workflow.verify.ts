@@ -579,7 +579,7 @@ test('Live HTTP /api/v4/orchestration/req/* routes persist workflows across quer
   }
 });
 
-test('Task dispatch enforces spec freeze drift gate, preserves real errors, and writes verified receipts back to evidence.md & tasks.md', async () => {
+test('Task dispatch enforces spec freeze drift gate, preserves real errors, and records execution without accepting a task', async () => {
   const scratch = mkdtempSync(join(tmpdir(), 'harnessless-dispatch-gate-'));
   const targetWs = join(scratch, 'target-app');
   const dataDir = join(scratch, 'data');
@@ -686,8 +686,8 @@ test('Task dispatch enforces spec freeze drift gate, preserves real errors, and 
       fakeTaskBot as never,
       undefined,
       {
-        checkReadiness: (ws, cid) =>
-          specService.checkDispatchReadiness(ws, cid),
+        checkReadiness: (ws, cid, taskId) =>
+          specService.checkDispatchReadiness(ws, cid, taskId),
         recordExecutionReceipt: r => specService.recordExecutionReceipt(r),
       },
     );
@@ -739,7 +739,7 @@ test('Task dispatch enforces spec freeze drift gate, preserves real errors, and 
       `Expected preserved error message, got: ${failedTask.dispatchOutput}`,
     );
 
-    // 3. Successful dispatch -> writes receipt into evidence.md, checks T1 in tasks.md, keeps freeze intact!
+    // A renamed task still uses its frozen binding.
     shouldThrow = false;
     store.suite.updateTask(task.id, {title: 'Renamed without a task prefix'});
     store.db
@@ -773,7 +773,10 @@ test('Task dispatch enforces spec freeze drift gate, preserves real errors, and 
       join(targetWs, 'docs/changes/chg-receipt-loop/tasks.md'),
       'utf8',
     );
-    assert.ok(tasksText.includes('- [x] **T1**'), 'T1 should be checked off');
+    assert.ok(
+      tasksText.includes('- [ ] **T1**'),
+      'Execution alone cannot approve T1',
+    );
 
     // Legitimate receipt write-back must NOT break freeze integrity!
     const readinessAfterReceipt = specService.checkDispatchReadiness(

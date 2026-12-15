@@ -143,16 +143,20 @@ export const EXTRA_HOST_TOOLS: readonly HostControlToolDefinition[] = [
   {
     name: 'decision_ask',
     description:
-      'Consolidate a material business conflict, scope change or exhausted recovery budget into one Chief decision. Summarize the background and recommendation. Give each option a label and tradeoff, and mark the recommended option.',
+      'Only ask for a material user decision on scope, cost, permissions, conflicting product goals or irreversible publication. Never send implementation defects, QA findings or retry limits to the user for resolution. Summarize the background and recommendation. Give each option a label and tradeoff, and mark the recommended option.',
     inputSchema: {
       type: 'object',
       properties: {
         question: {type: 'string'},
+        kind: {
+          type: 'string',
+          enum: ['scope', 'cost', 'authorization', 'product', 'irreversible'],
+        },
         summary: {type: 'string'},
         options: {
           type: 'array',
           minItems: 2,
-          maxItems: 6,
+          maxItems: 3,
           items: {
             type: 'object',
             properties: {
@@ -166,7 +170,7 @@ export const EXTRA_HOST_TOOLS: readonly HostControlToolDefinition[] = [
           },
         },
       },
-      required: ['question'],
+      required: ['question', 'kind', 'options'],
     },
   },
   {
@@ -248,14 +252,16 @@ export const EXTRA_HOST_TOOLS: readonly HostControlToolDefinition[] = [
   {
     name: 'qa_acceptance_run',
     description:
-      'Execute the evidence-driven QA acceptance pipeline (TestPilot unit/integration/browser suites + screenshot capture + independent review receipt) for a frozen workflow. Use mode=measure for non-approving TSV checks, including an ordinary folder. Each check requires {id: AC-..., file: relative .tsv, operation: rows|nonempty|sum|columns|rowSumMismatches, column: required for nonempty/sum/rowSumMismatches, expected: integer or names for columns}. For rowSumMismatches include {column: total field, addends: field names to sum per row, expected: 0}. Freeze the same check without id as criterion.tableCheck. Use the returned rework list to route each defect. Pass its runId as retryRunId after repairs to recheck outstanding work and refresh stale evidence.',
+      'Execute the evidence-driven QA acceptance pipeline (TestPilot unit/integration/browser suites + screenshot capture + independent review receipt) for a frozen workflow. Use mode=node with taskId and the workspace-relative text outputs in artifacts to independently verify one available leaf. Use the exact ID returned by plan_update. Supply actual deliverables, never just test code. Repair a failed node before dependent work. Use mode=measure for non-approving TSV checks, including an ordinary folder. Each check requires {id: AC-..., file: relative .tsv, operation: rows|nonempty|sum|columns|rowSumMismatches, column: required for nonempty/sum/rowSumMismatches, expected: integer or names for columns}. For rowSumMismatches include {column: total field, addends: field names to sum per row, expected: 0}. Freeze the same check without id as criterion.tableCheck. Use the returned rework list to route each defect. Pass its runId as retryRunId after repairs to recheck outstanding work and refresh stale evidence.',
     inputSchema: {
       type: 'object',
       properties: {
         workflowId: {type: 'string'},
         runTitle: {type: 'string'},
         retryRunId: {type: 'string'},
-        mode: {type: 'string', enum: ['measure', 'run']},
+        mode: {type: 'string', enum: ['node', 'measure', 'run']},
+        taskId: {type: 'string'},
+        artifacts: {type: 'array', items: {type: 'string'}},
         checks: {
           type: 'array',
           items: {

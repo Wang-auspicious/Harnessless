@@ -23,6 +23,7 @@ import {
   type SessionPlanView,
 } from '../../shared/session-plan-types.ts';
 import type {ConversationPlanItem, V4SseEvent} from '../../shared/v4-types.ts';
+import {nodeAcceptancePlan} from '../verification/testing/node-acceptance.ts';
 import {SessionJournalStore} from './session-journal-store.ts';
 
 const DEFAULT_CHANNEL_ID = 'ch-req-room';
@@ -450,8 +451,11 @@ export function conversationPlanItems(
       .filter(
         task =>
           !actionableOnly ||
-          task.status === 'pending' ||
-          task.status === 'in_progress',
+          (task.acceptance
+            ? !!task.acceptance.basis && task.acceptance.state !== 'passed'
+            : task.status === 'pending' ||
+              task.status === 'in_progress' ||
+              task.status === 'failed'),
       )
       .map((task): ConversationPlanItem => ({
         content: `[${phase.title}] ${task.title ?? task.content ?? ''}`.slice(
@@ -1192,6 +1196,13 @@ export function projectSessionPlan(
     ),
   }));
 
+  if (activeChangeId && ws && source !== 'threads') {
+    phases = nodeAcceptancePlan(
+      store,
+      {sessionId, channelId, workspace: ws, changeId: activeChangeId},
+      phases,
+    );
+  }
   const previousPlans: SessionPlanHistoryEntry[] = [];
   for (const older of distinctSnapshots.slice(1)) {
     const olderRaw = parseSnapshotPhases(older.payload, older.updatedAt);

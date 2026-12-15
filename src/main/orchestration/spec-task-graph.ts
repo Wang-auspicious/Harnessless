@@ -11,6 +11,19 @@ import type {UnifiedThreadProjection} from '../../shared/v4-types.ts';
 
 import type {SessionPlanView} from '../../shared/session-plan-types.ts';
 
+function nodeLabel(item: ParsedTaskMdItem, language: string) {
+  if (!item.acceptance) return '';
+  const labels = {
+    ready: ['待执行', 'Ready'],
+    waiting: ['等待前置验收', 'Waiting for checks'],
+    held: ['暂缓', 'On hold'],
+    failed: ['需返工', 'Rework'],
+    review: ['待复验', 'Needs review'],
+    passed: ['已验收', 'Verified'],
+    group: ['逐步复核', 'Review steps'],
+  };
+  return labels[item.acceptance.state][language === 'en' ? 1 : 0];
+}
 export function sessionPlanToParsedTasksMd(
   plan?: SessionPlanView | null,
 ): ParsedTasksMdResult | null {
@@ -22,16 +35,19 @@ export function sessionPlanToParsedTasksMd(
         id: task.id,
         code: task.code,
         title: task.title,
-        description: task.description,
+        description: task.acceptance?.reason || task.description,
+        acceptance: task.acceptance,
         checked: task.status === 'completed',
         status:
           task.status === 'completed'
             ? 'done'
             : task.status === 'in_progress'
               ? 'running'
-              : task.status === 'blocked'
-                ? 'awaiting_human'
-                : task.status,
+              : task.acceptance?.state === 'held'
+                ? 'paused'
+                : task.status === 'blocked'
+                  ? 'awaiting_human'
+                  : task.status,
         stageId: phase.id,
         stageName: phase.title,
         parentId: task.parentId ?? null,
@@ -94,6 +110,7 @@ export interface ParsedTaskMdStage {
 }
 
 export interface ParsedTaskMdItem {
+  readonly acceptance?: import('../../shared/session-plan-types.ts').NodeAcceptance;
   readonly code?: string;
   readonly status?: FlowNodeStatus;
   readonly linkedThreadId?: string;
@@ -1012,6 +1029,7 @@ export function buildOverviewExecutionFlow(
             item.reqIds.join(', ') ||
             (lang === 'en' ? 'Unassigned' : '未分派'),
         description:
+          item.acceptance?.reason ||
           matchedThread?.lastSummary ||
           item.description ||
           (item.scope?.length
@@ -1022,31 +1040,33 @@ export function buildOverviewExecutionFlow(
         stageLabel: item.stageName,
         stageTone: tones[stageIdx % tones.length]!,
         status,
-        metricLabel: matchedThread
-          ? status === 'running'
-            ? lang === 'en'
-              ? 'Running...'
-              : '运行中...'
-            : `${Math.max(1, matchedThread.eventCount)} ${lang === 'en' ? 'events' : '步'} · ${durLabel}`
-          : status === 'running'
-            ? lang === 'en'
-              ? 'Running'
-              : '进行中'
-            : status === 'failed'
+        metricLabel:
+          nodeLabel(item, lang) ||
+          (matchedThread
+            ? status === 'running'
               ? lang === 'en'
-                ? 'Failed'
-                : '失败'
-              : status === 'awaiting_human'
+                ? 'Running...'
+                : '运行中...'
+              : `${Math.max(1, matchedThread.eventCount)} ${lang === 'en' ? 'events' : '步'} · ${durLabel}`
+            : status === 'running'
+              ? lang === 'en'
+                ? 'Running'
+                : '进行中'
+              : status === 'failed'
                 ? lang === 'en'
-                  ? 'Blocked'
-                  : '受阻'
-                : status === 'done'
+                  ? 'Failed'
+                  : '失败'
+                : status === 'awaiting_human'
                   ? lang === 'en'
-                    ? 'Completed'
-                    : '已完成'
-                  : lang === 'en'
-                    ? 'Ready'
-                    : '待执行',
+                    ? 'Blocked'
+                    : '受阻'
+                  : status === 'done'
+                    ? lang === 'en'
+                      ? 'Completed'
+                      : '已完成'
+                    : lang === 'en'
+                      ? 'Ready'
+                      : '待执行'),
         durationLabel: durLabel,
         brand,
         col,
@@ -1611,13 +1631,15 @@ export function buildTaskDrilldownFlow(
         stageLabel: lang === 'en' ? `Step ${idx + 1}` : `第 ${idx + 1} 步`,
         stageTone: idx === children.length - 1 ? 'verify' : 'generate',
         status,
-        metricLabel: child.checked
-          ? lang === 'en'
-            ? 'Passed'
-            : '已通过'
-          : lang === 'en'
-            ? 'Not run yet'
-            : '待执行',
+        metricLabel:
+          nodeLabel(child, lang) ||
+          (child.checked
+            ? lang === 'en'
+              ? 'Passed'
+              : '已通过'
+            : lang === 'en'
+              ? 'Not run yet'
+              : '待执行'),
         durationLabel: '—',
         brand,
         col: idx,

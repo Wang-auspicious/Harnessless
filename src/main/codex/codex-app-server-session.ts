@@ -1119,12 +1119,16 @@ export class CodexAppServerSession implements PersistentCliHandle {
       const tool = params.tool;
       const args = asObj(params.arguments);
       const callId = String(params.callId ?? rpcId);
+      const trace = {callId, toolName: tool, args};
+      turn.req.onToolEvent?.({...trace, phase: 'start'});
       const respond = (success: boolean, text: string) => {
         if (turn.settled || turn !== this.activeTurn) return;
+        const summary = success ? String(args.path) : text;
+        turn.req.onToolEvent?.({...trace, phase: 'end', ok: success, summary});
         turn.fileTraces.set(callId, {
           callId,
           toolName: tool,
-          summary: success ? String(args.path) : text,
+          summary,
           ok: success,
         });
         this.writeFrame({

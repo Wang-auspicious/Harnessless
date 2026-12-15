@@ -160,6 +160,14 @@ function routineOperation(
     Object.keys(args).every(k => keys.includes(k));
   const bot = args.botId;
   if (tool === 'bot_list') return only();
+  if (tool === 'qa_acceptance_run' && args.mode === 'node')
+    return (
+      only('mode', 'taskId', 'artifacts') &&
+      typeof args.taskId === 'string' &&
+      (args.artifacts === undefined ||
+        (Array.isArray(args.artifacts) &&
+          args.artifacts.every(f => typeof f === 'string')))
+    );
   if (tool === 'project_supervision_pulse') {
     try {
       const query = chiefToolSchemas.project_supervision_pulse.parse(args);
