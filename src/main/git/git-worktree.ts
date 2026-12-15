@@ -531,17 +531,35 @@ export class GitWorktreeManager implements IGitWorktreeManager {
         );
       }
 
-      await this.runGit(repoPath, ['add', '-A']);
+      const bootstrap = defaultBranch === 'harnessless/bootstrap';
+      if (bootstrap) {
+        const current = await this.runGit(repoPath, [
+          'symbolic-ref',
+          '--short',
+          'HEAD',
+        ]);
+        if (
+          current.exitCode !== 0 ||
+          (current.stdout.trim() !== defaultBranch &&
+            (await this.runGit(repoPath, ['checkout', '-b', defaultBranch]))
+              .exitCode !== 0)
+        )
+          throw new ForgeError(
+            'CONFLICT',
+            'Cannot establish an isolated bootstrap branch.',
+            409,
+          );
+      }
+      const added = await this.runGit(repoPath, ['add', '-A']);
+      if (added.exitCode !== 0)
+        throw new ForgeError('CONFLICT', added.stderr, 409);
 
       const commitRes = await this.runGit(repoPath, [
         '-c',
         'user.name=harnessless',
         '-c',
         'user.email=harnessless@local',
-        '-c',
-        'commit.gpgsign=false',
         'commit',
-        '--no-verify',
         '--allow-empty',
         '-m',
         'chore: initialize repository',
@@ -1497,11 +1515,13 @@ export class GitWorktreeManager implements IGitWorktreeManager {
         isDirty: false,
       };
     }
-    const inside = await this.runGit(dirPath, [
-      'rev-parse',
-      '--is-inside-work-tree',
-    ]);
-    if (inside.exitCode !== 0 || inside.stdout.trim() !== 'true') {
+    const prefix = await this.runGit(dirPath, ['rev-parse', '--show-prefix']);
+    if (
+      prefix.exitCode !== 0 ||
+      (prefix.stdout.trim() &&
+        (await this.runGit(dirPath, ['ls-files', '--error-unmatch', '--', '.']))
+          .exitCode !== 0)
+    ) {
       return {
         isGitRepo: false,
         repoRoot: null,

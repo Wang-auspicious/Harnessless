@@ -1,3 +1,4 @@
+import type {JournalDelegation} from '../../../../shared/session-journal-types.ts';
 import {isPublicTool} from '../../../../shared/tool-identifier.ts';
 import {
   ClaudeStandaloneCard,
@@ -341,6 +342,7 @@ export function ClaudeThinkingCard({
 /* --------- Native Tool Group + Single-Surface Expandable Rows ----------- */
 
 export interface StreamToolCallItem extends Partial<ShellToolTrace> {
+  readonly delegations?: readonly JournalDelegation[];
   readonly fileChange?: ConversationFileChange;
   readonly artifact?: FileReceipt;
   readonly publication?: PostAttachment;
@@ -535,8 +537,17 @@ export function parseMessageToolTrace(
     ) || undefined;
   const replyBody = readTraceString(out, 'reply') || undefined;
   const note =
-    readTraceString(out, 'error', 'note', 'summary') ||
-    (!out && item.output?.trim() ? item.output.trim() : undefined);
+    out?.status === 'reply_pending' &&
+    item.delegations?.some(
+      run => run.status === 'completed' || run.status === 'failed',
+    )
+      ? t(
+          language,
+          '等待超时，后续结果见下方。',
+          'Wait timed out. The later result is below.',
+        )
+      : readTraceString(out, 'error', 'note', 'summary') ||
+        (!out && item.output?.trim() ? item.output.trim() : undefined);
 
   const replies: MessageTraceReply[] = Array.isArray(out?.replies)
     ? out.replies.flatMap(entry => {
@@ -749,6 +760,76 @@ function hasToolDetail(item: StreamToolCallItem) {
     /^(?:bash|powershell|sh)\s+\S/i.test(item.name),
   );
 }
+function DelegatedWork({
+  item,
+  language,
+}: {
+  item: StreamToolCallItem;
+  language: StudioLang;
+}) {
+  const [open, setOpen] = useState<number | null>(null);
+  if (!item.delegations?.length) return null;
+  const sent = parseTraceOutputJson(item.output);
+  return (
+    <div className="code-delegated-work">
+      {item.delegations.map((run, index) => {
+        const show = open === index;
+        const status =
+          run.status === 'completed'
+            ? t(language, '已回复', 'Replied')
+            : run.status === 'failed'
+              ? t(language, '未完成', 'Failed')
+              : t(language, '处理中', 'In progress');
+        return (
+          <section key={index} className="code-mail-trace-section">
+            <button
+              type="button"
+              className="code-delegated-toggle"
+              aria-expanded={show}
+              onClick={e => {
+                e.stopPropagation();
+                setOpen(show ? null : index);
+              }}
+            >
+              <span>
+                {run.bot} · {status}{' '}
+                {run.actions.length
+                  ? t(
+                      language,
+                      ` · ${run.actions.length} 次操作`,
+                      ` · ${run.actions.length} actions`,
+                    )
+                  : ''}
+              </span>
+              <span aria-hidden="true">{show ? '−' : '+'}</span>
+            </button>
+            {show && (
+              <div className="code-mail-trace-body">
+                {run.actions.length > 0 && (
+                  <ol>
+                    {run.actions.map((step, i) => (
+                      <li key={i}>
+                        {step.status === 'failed'
+                          ? t(language, '失败 · ', 'Failed · ')
+                          : null}
+                        {step.label}
+                      </li>
+                    ))}
+                  </ol>
+                )}
+                {run.reply && run.reply !== sent?.reply && (
+                  <MpMarkdown text={run.reply} />
+                )}
+                {run.error && run.error !== sent?.error && <p>{run.error}</p>}
+              </div>
+            )}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
 export function ClaudeToolActivityStack({
   items,
   language,
@@ -2095,6 +2176,7 @@ export function ClaudeToolActivityStack({
         (singleItem ? (
           <ClaudeStandaloneCard>
             {renderToolDetail(singleItem, true)}
+            <DelegatedWork item={singleItem} language={language} />
           </ClaudeStandaloneCard>
         ) : (
           <ClaudeToolGroupFrame>
@@ -2208,6 +2290,7 @@ export function ClaudeToolActivityStack({
                   {open && expandable && (
                     <div className="code-tool-cell-detail">
                       {renderToolDetail(item, false)}
+                      <DelegatedWork item={item} language={language} />
                     </div>
                   )}
                 </div>,

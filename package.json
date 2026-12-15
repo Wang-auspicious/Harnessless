@@ -18,6 +18,7 @@
     "lint": "eslint --no-error-on-unmatched-pattern src tests scripts",
     "fix": "eslint --fix --no-error-on-unmatched-pattern src tests scripts",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
+    "assess:stages": "node --experimental-strip-types scripts/assess-stages.mjs",
     "verify:gates": "node --experimental-strip-types --test --test-concurrency=2 --test-reporter=tap \"tests/unit/**/*.verify.ts\"",
     "verify:native-cli-host": "node --experimental-strip-types tests/e2e/native-cli-host-smoke.mjs",
     "verify:core-experience": "node --experimental-strip-types scripts/verify-core-experience.mjs",

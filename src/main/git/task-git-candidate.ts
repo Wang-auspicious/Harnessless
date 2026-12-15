@@ -33,6 +33,7 @@ export class TaskGitCandidate {
         'core.hooksPath=/dev/null',
         '-c',
         'core.fsmonitor=false',
+        ...(process.platform === 'win32' ? ['-c', 'core.longpaths=true'] : []),
         ...args,
       ],
       cwd,
@@ -81,9 +82,9 @@ export class TaskGitCandidate {
     repo: string,
     worktreesRoot: string,
     base: string,
-    tree: string,
+    inputTree: string | {ancestor: string; candidate: string},
     run: (checkout: string) => Promise<T>,
-  ): Promise<{result: T; inputsChanged: boolean}> {
+  ): Promise<{result: T; inputsChanged: boolean; tree?: string}> {
     let storage = realpathSync(worktreesRoot);
     if (process.platform === 'win32') {
       const temp = realpathSync(tmpdir());
@@ -108,13 +109,29 @@ export class TaskGitCandidate {
     }
     const identity = lstatSync(checkout, {bigint: true});
     try {
-      await this.git(checkout, ['read-tree', '--reset', '-u', tree]);
+      if (typeof inputTree === 'string')
+        await this.git(checkout, ['read-tree', '--reset', '-u', inputTree]);
+      else
+        await this.git(checkout, [
+          'read-tree',
+          '-m',
+          '-u',
+          inputTree.ancestor,
+          base,
+          inputTree.candidate,
+        ]);
+      const tree =
+        typeof inputTree === 'string'
+          ? inputTree
+          : (await this.git(checkout, ['write-tree'])).trim();
       const result = await run(checkout);
       const inputsChanged =
         (await this.git(checkout, ['rev-parse', 'HEAD'])).trim() !== base ||
         (await this.git(checkout, ['write-tree'])).trim() !== tree ||
         (await this.git(checkout, ['diff', '--name-only', '-z'])).length > 0;
-      return {result, inputsChanged};
+      return typeof inputTree === 'string'
+        ? {result, inputsChanged}
+        : {result, inputsChanged, tree};
     } finally {
       await this.removeVerificationCheckout(repo, storage, checkout, identity);
     }
@@ -152,14 +169,7 @@ export class TaskGitCandidate {
       }
       await this.git(
         repo,
-        [
-          '-c',
-          'core.longpaths=true',
-          'worktree',
-          'remove',
-          '--force',
-          checkout,
-        ],
+        ['worktree', 'remove', '--force', checkout],
         undefined,
         300_000,
       );
@@ -184,6 +194,7 @@ export class TaskGitCandidate {
     readonly repositoryRoot: string;
     readonly tree: string;
     readonly parent: string;
+    readonly secondParent?: string;
     readonly ref: string;
     readonly message: string;
     readonly expectedPrevious?: string;
@@ -200,6 +211,7 @@ export class TaskGitCandidate {
         input.tree,
         '-p',
         input.parent,
+        ...(input.secondParent ? ['-p', input.secondParent] : []),
         '-m',
         input.message,
       ])

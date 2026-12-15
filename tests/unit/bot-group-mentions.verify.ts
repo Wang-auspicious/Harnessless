@@ -32,6 +32,18 @@ test('botGroupMentions masks code blocks, inline code, blockquotes, quotes, and 
   );
 });
 
+test('longer closing fences keep explicit group mentions outside code addressable', () => {
+  const text = ['````md', '```', '@PM', '`````', '@审校 Bot 请检查'].join('\n');
+  assert.deepEqual(botGroupOwnerTargets(text, members, 'all'), [
+    'independent-reviewer',
+  ]);
+
+  const reply = ['~~~ts', '@PM', '~~~~', '@审校 Bot 请检查'].join('\r\n');
+  assert.deepEqual(botGroupReplyMentions(reply, members, 'architect-lead'), [
+    {id: 'independent-reviewer', start: 18},
+  ]);
+});
+
 test('botGroupMentions handles Chinese no-space boundaries and longest-name precedence without ASCII gluing', () => {
   // Longest name wins over prefix "PM" AND ASCII-ending name immediately followed by CJK is valid
   const targets = botGroupOwnerTargets(

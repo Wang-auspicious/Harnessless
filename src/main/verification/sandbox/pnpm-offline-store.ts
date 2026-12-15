@@ -1,4 +1,4 @@
-import {realpathSync, statSync} from 'node:fs';
+import {realpathSync, statSync, lstatSync, readFileSync} from 'node:fs';
 import {dirname, isAbsolute, relative, resolve, sep} from 'node:path';
 
 type Probe = (
@@ -67,7 +67,9 @@ export async function pnpmOfflineStoreEnvironment(input: {
   if (
     process.platform !== 'win32' ||
     Object.keys(process.env).some(key =>
-      /^(?:npm_config_store_dir|pnpm_store_dir)$/i.test(key),
+      /^(?:npm_config_store_dir|pnpm_config_store_dir|pnpm_store_dir)$/i.test(
+        key,
+      ),
     )
   )
     return;
@@ -112,12 +114,28 @@ export async function pnpmOfflineStoreEnvironment(input: {
       setting(targetConfig)
     )
       return;
-    const configured = setting(originConfig);
+    // pnpm 11 can ignore store-dir in .npmrc. Never override a local selection.
+    const localStore = (cwd: string) => {
+      const file = resolve(cwd, '.npmrc');
+      const stat = lstatSync(file, {throwIfNoEntry: false});
+      if (!stat) return undefined;
+      if (!stat.isFile() || stat.size > 65536)
+        throw Error('Untrusted pnpm configuration');
+      const entries = [
+        ...readFileSync(file, 'utf8').matchAll(
+          /^\s*store[-_]?dir\s*=\s*([^\r\n]*)/gim,
+        ),
+      ];
+      if (entries.length > 1) throw Error('Ambiguous store configuration');
+      return entries[0]?.[1]?.trim();
+    };
+    if (localStore(targetCwd) !== undefined) return;
+    const configured = setting(originConfig) ?? localStore(originCwd);
     if (configured && !isAbsolute(configured)) return;
     const store = await probe(['store', 'path'], originCwd);
     if (!store || !isAbsolute(store)) return;
     const effective = realpathSync(store);
-    const storeParent = configured ?? dirname(store);
+    const storeParent = setting(originConfig) ?? dirname(store);
     if (
       isInside(repository, effective) ||
       isInside(repository, realpathSync(storeParent)) ||
@@ -125,7 +143,10 @@ export async function pnpmOfflineStoreEnvironment(input: {
     )
       return;
 
-    const extraEnv = {npm_config_store_dir: storeParent};
+    const extraEnv = {
+      npm_config_store_dir: storeParent,
+      pnpm_config_store_dir: storeParent,
+    };
     // Round-trip through the same pnpm launcher to validate its store layout and config precedence.
     const target = await probe(['store', 'path'], targetCwd, extraEnv);
     return target &&

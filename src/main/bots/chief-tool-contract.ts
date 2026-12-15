@@ -211,7 +211,7 @@ export const chiefToolSchemas = {
   thread_inspect_diff: dslObject(
     {
       threadId: dslIdentifier,
-      maxDiffChars: dslOptional(dslInteger(500, 32000)),
+      maxDiffChars: dslOptional(dslInteger(1, 32000)),
     },
     ['maxDiffChars'],
   ),
@@ -411,6 +411,11 @@ export interface ChiefToolContext {
   readonly callId?: string;
   readonly botId?: string;
   readonly signal?: AbortSignal;
+  readonly authorizationCurrent?: () => boolean;
+  readonly approvedResume?: string;
+  readonly pinnedGateOnly?: boolean;
+  readonly pinnedClaim?: {command: string; timeoutMs?: number};
+  readonly onDraftInferenceWait?: (workerId: string, waiting: boolean) => void;
   readonly publishModelApproval?: (
     prompt: import('../../shared/native-provider-prompt.ts').NativeProviderPrompt,
   ) => void;

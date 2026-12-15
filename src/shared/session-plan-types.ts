@@ -11,7 +11,20 @@ export type SessionPlanTaskStatus = (typeof SESSION_PLAN_TASK_STATUSES)[number];
 
 export type SessionPlanSource = 'journal_plan' | 'spec_tasks' | 'threads';
 
+export interface NodeAcceptance {
+  readonly state:
+    'ready' | 'waiting' | 'group' | 'review' | 'passed' | 'failed' | 'held';
+  readonly reason: string;
+  readonly problems?: readonly string[];
+  readonly basis?: string;
+  readonly reviewer?: string;
+  readonly receipt?: string;
+}
+
 export interface SessionPlanTaskItem {
+  readonly acceptance?: NodeAcceptance;
+  readonly reportedComplete?: boolean;
+  readonly integratedTree?: string;
   readonly id: string;
   readonly code: string;
   readonly parentId?: string;
@@ -79,6 +92,10 @@ export interface SessionPlanView {
   readonly previousPlans?: readonly SessionPlanHistoryEntry[];
   readonly totalCount: number;
   readonly completedCount: number;
+  readonly reviewCount?: number;
+  readonly stepCount?: number;
+  readonly readyCount?: number;
+  readonly waitingCount?: number;
   readonly inProgressCount: number;
   readonly blockedCount: number;
   readonly failedCount: number;
@@ -94,6 +111,7 @@ export interface SessionPlanUpdatedEvent {
 }
 
 export interface PlanUpdateTaskInput {
+  readonly acceptance?: NodeAcceptance;
   readonly id?: string;
   readonly code?: string;
   readonly title?: string;
@@ -178,6 +196,10 @@ export function normalizePlanTaskStatus(
   return null;
 }
 
+export function isSessionPlanStep(task: SessionPlanTaskItem) {
+  return !!task.parentId && /\/step-\d+$/.test(task.id);
+}
+
 export function summarizeSessionPlan(input: {
   readonly sessionId: string;
   readonly channelId: string;
@@ -192,6 +214,16 @@ export function summarizeSessionPlan(input: {
   readonly previousPlans?: readonly SessionPlanHistoryEntry[];
   readonly updatedAt: string;
 }): SessionPlanView {
+  const roots = input.phases.flatMap(phase =>
+    phase.tasks.filter(task => !isSessionPlanStep(task)),
+  );
+  const complete = new Set(
+    roots.filter(task => task.status === 'completed').map(task => task.id),
+  );
+  let stepCount = 0;
+  let reviewCount = 0;
+  let readyCount = 0;
+  let waitingCount = 0;
   let totalCount = 0;
   let completedCount = 0;
   let inProgressCount = 0;
@@ -201,6 +233,24 @@ export function summarizeSessionPlan(input: {
   const phases: SessionPlanPhase[] = input.phases.map(phase => {
     let phaseDone = 0;
     for (const task of phase.tasks) {
+      if (isSessionPlanStep(task)) {
+        stepCount++;
+        continue;
+      }
+      if (task.status === 'pending' || task.status === 'in_review') {
+        if (
+          task.acceptance?.state === 'waiting' ||
+          task.deps?.some(id => !complete.has(id))
+        )
+          waitingCount++;
+        else if (
+          task.status === 'in_review' ||
+          task.integratedTree ||
+          task.acceptance?.state === 'review'
+        )
+          reviewCount++;
+        else readyCount++;
+      }
       totalCount += 1;
       if (task.status === 'completed') {
         completedCount += 1;
@@ -216,7 +266,7 @@ export function summarizeSessionPlan(input: {
     return {
       ...phase,
       completedCount: phaseDone,
-      totalCount: phase.tasks.length,
+      totalCount: phase.tasks.filter(task => !isSessionPlanStep(task)).length,
     };
   });
 
@@ -238,6 +288,10 @@ export function summarizeSessionPlan(input: {
       : {}),
     totalCount,
     completedCount,
+    stepCount,
+    reviewCount,
+    readyCount,
+    waitingCount,
     inProgressCount,
     blockedCount,
     failedCount,

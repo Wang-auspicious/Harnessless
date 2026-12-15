@@ -5,6 +5,7 @@ import {readFileSync, realpathSync} from 'node:fs';
 import {runnableAcceptance} from '../spec-workflow/change-package-documents.ts';
 import type {ForgeStore} from '../persistence/database.ts';
 import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
+import {isSessionPlanStep} from '../../shared/session-plan-types.ts';
 import type {
   SessionPlanTaskStatus,
   SessionPlanView,
@@ -569,7 +570,8 @@ export function deliveryHold(
   } = {},
 ) {
   const {en, waiting, decision, paused} = flags;
-  const items = view.phases.flatMap(phase => phase.tasks);
+  const all = view.phases.flatMap(phase => phase.tasks);
+  const items = all.filter(t => !isSessionPlanStep(t));
   const byId = new Map(items.map(task => [task.id, task]));
   const changed =
     !items.length ||
@@ -586,7 +588,7 @@ export function deliveryHold(
       );
     });
   const missing = view.missingTaskCards?.length;
-  const open = items.filter(task => task.status !== 'completed');
+  const open = all.filter(task => task.status !== 'completed');
   if (
     !changed &&
     !missing &&

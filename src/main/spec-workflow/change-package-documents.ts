@@ -59,7 +59,9 @@ export function listChangePackageFiles(
   return results.sort();
 }
 
-export function reviewDocuments(workflow: RequirementSpecWorkflow) {
+export function reviewDocuments(
+  workflow: Pick<RequirementSpecWorkflow, 'workspacePath' | 'changeId'>,
+) {
   const prefix = `docs/changes/${workflow.changeId}/`;
   const files = listChangePackageFiles(
     workflow.workspacePath,

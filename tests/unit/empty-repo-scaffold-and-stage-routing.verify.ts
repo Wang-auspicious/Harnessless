@@ -89,6 +89,13 @@ test('onboardFolder bootstraps committed HEAD for both plain empty folders and u
     const unbornHead = git(unbornGit, 'rev-parse', '--verify', 'HEAD');
     assert.match(plainHead, /^[0-9a-f]{40,64}$/i);
     assert.match(unbornHead, /^[0-9a-f]{40,64}$/i);
+    for (const path of [plainEmpty, unbornGit]) {
+      assert.equal(
+        git(path, 'branch', '--show-current'),
+        'harnessless/bootstrap',
+      );
+      assert.equal(git(path, 'branch', '--list', 'main'), '');
+    }
     assert.equal(git(plainEmpty, 'status', '--porcelain'), '');
     assert.equal(git(unbornGit, 'status', '--porcelain'), '');
 

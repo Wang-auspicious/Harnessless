@@ -228,7 +228,11 @@ test('Requirement-to-Spec closed loop enforces BotGroup blocking review, freeze 
               })
             );
           });
-          return {text: [...lines, 'APPROVE'].join('\n'), ...receipt};
+          const extra =
+            incomplete && input.agentId === 'architect-lead'
+              ? '- [BLOCKING] [spec.md] Confirm the retry deadline against scanner.ts.'
+              : 'APPROVE';
+          return {text: [...lines, extra].join('\n'), ...receipt};
         },
       },
     });
@@ -371,6 +375,13 @@ test('Requirement-to-Spec closed loop enforces BotGroup blocking review, freeze 
       claim: 'Separate package',
     });
     const checked = await service.prepareFreeze(started.id);
+    assert.equal(checked.reviewRounds.at(-1)?.outcome, 'changes_requested');
+    assert.equal(
+      checked.critiqueFindings.filter(
+        f => f.severity === 'blocking' && f.status === 'open',
+      ).length,
+      1,
+    );
     assert.equal(
       checked.critiqueFindings.find(f => f.id === blocking.id)?.status,
       'resolved',
@@ -568,7 +579,7 @@ test('Live HTTP /api/v4/orchestration/req/* routes persist workflows across quer
   }
 });
 
-test('Task dispatch enforces spec freeze drift gate, preserves real errors, and writes verified receipts back to evidence.md & tasks.md', async () => {
+test('Task dispatch enforces spec freeze drift gate, preserves real errors, and records execution without accepting a task', async () => {
   const scratch = mkdtempSync(join(tmpdir(), 'harnessless-dispatch-gate-'));
   const targetWs = join(scratch, 'target-app');
   const dataDir = join(scratch, 'data');
@@ -675,8 +686,8 @@ test('Task dispatch enforces spec freeze drift gate, preserves real errors, and 
       fakeTaskBot as never,
       undefined,
       {
-        checkReadiness: (ws, cid) =>
-          specService.checkDispatchReadiness(ws, cid),
+        checkReadiness: (ws, cid, taskId) =>
+          specService.checkDispatchReadiness(ws, cid, taskId),
         recordExecutionReceipt: r => specService.recordExecutionReceipt(r),
       },
     );
@@ -728,7 +739,7 @@ test('Task dispatch enforces spec freeze drift gate, preserves real errors, and 
       `Expected preserved error message, got: ${failedTask.dispatchOutput}`,
     );
 
-    // 3. Successful dispatch -> writes receipt into evidence.md, checks T1 in tasks.md, keeps freeze intact!
+    // A renamed task still uses its frozen binding.
     shouldThrow = false;
     store.suite.updateTask(task.id, {title: 'Renamed without a task prefix'});
     store.db
@@ -762,7 +773,10 @@ test('Task dispatch enforces spec freeze drift gate, preserves real errors, and 
       join(targetWs, 'docs/changes/chg-receipt-loop/tasks.md'),
       'utf8',
     );
-    assert.ok(tasksText.includes('- [x] **T1**'), 'T1 should be checked off');
+    assert.ok(
+      tasksText.includes('- [ ] **T1**'),
+      'Execution alone cannot approve T1',
+    );
 
     // Legitimate receipt write-back must NOT break freeze integrity!
     const readinessAfterReceipt = specService.checkDispatchReadiness(
@@ -1125,6 +1139,10 @@ test('staged workflow skips stub dump, preserves specialist modular specs/tasks 
       prd,
       readFileSync(prd, 'utf8') + '\nZero plus zero SHALL return zero.\n',
     );
+    const claimed = service.submitDecision(wf.id, {
+      resolveFindings: {'CRIT-R1-1': 'Author says fixed.'},
+    });
+    assert.equal(claimed.critiqueFindings[0]?.status, 'open');
     const registered = service.reviseWorkflow(wf.id, {
       resolveFindings: {'CRIT-R1-1': 'Covered zero.'},
     });

@@ -22,8 +22,9 @@ const LEADING_GAP = /^[\s,:;!?，：；！？、]*$/u;
 const QUOTED_ROOM_HISTORY =
   /<quoted_room_history>[\s\S]*?(?:<\/quoted_room_history>|(?![\s\S]))/gu;
 const UNADDRESSED_PROSE = /^[ \t]*>.*$|\u201c[^\u201d]*\u201d|"[^"\n]*"/gmu;
+// A closing fence can extend the opening run (\1) with more of the same marker (\2).
 const CODE_FENCE =
-  /^[ \t]{0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^[ \t]{0,3}\1[ \t]*$|(?![\s\S]))/gmu;
+  /^[ \t]{0,3}(([`~])\2{2,})[^\n]*\n[\s\S]*?(?:^[ \t]{0,3}\1\2*[ \t]*$|(?![\s\S]))/gmu;
 const INLINE_CODE = /(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/gu;
 const FILE_REFERENCE =
   /@"[^"\n]+"|@(?:[\\/~]|[a-zA-Z]:[\\/])\S*|@[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+/gu;

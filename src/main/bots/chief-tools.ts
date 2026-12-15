@@ -1154,7 +1154,12 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
       [
         ctx.sourceSessionId,
         ctx.sourcePostId,
-        tool === 'bot_message' || tool === 'thread_spawn'
+        ['bot_message', 'bot_wake', 'thread_spawn'].includes(tool) &&
+        !(
+          tool === 'bot_wake' &&
+          ctx.callId &&
+          ('model' in args || 'cliId' in args)
+        )
           ? tool + (ctx.readOnlyReview ? '/batch-review/' : '') + argHash
           : ctx.callId || tool + argHash,
       ].join('/'),

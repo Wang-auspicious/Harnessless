@@ -939,6 +939,20 @@ export function ForgeStudioApp(): ReactElement {
     const unsubscribe = sessionStore.subscribeRawEvents(ev => {
       if (!ev.type.startsWith('v4.') && !ev.type.startsWith('session.')) return;
       if (ev.type === 'session.turn.state' && ev.turn) {
+        const turn = ev.turn;
+        if (
+          isTerminalTurnState(turn.state) ||
+          (turn.state === 'running' && turn.stepCount === 0)
+        ) {
+          setSessions(current => {
+            const index = current.findIndex(s => s.id === turn.sessionId);
+            const session = current[index];
+            if (!session || session.updatedAt >= turn.updatedAt) return current;
+            const next = [...current];
+            next[index] = {...session, updatedAt: turn.updatedAt};
+            return next;
+          });
+        }
         if (
           activeSessionId &&
           ev.turn.sessionId === activeSessionId &&
@@ -3814,7 +3828,22 @@ export function ForgeStudioApp(): ReactElement {
             data-testid="bg-tasks-drawer-toggle"
             onClick={() => setBgDrawerOpen(prev => !prev)}
           >
-            <strong>{combinedBgTasks.length}</strong>{' '}
+            <strong>
+              {
+                combinedBgTasks.filter(
+                  task =>
+                    task.status === 'running' &&
+                    (!task.threadId ||
+                      liveThreads.some(
+                        th =>
+                          th.threadId === task.threadId &&
+                          ['starting', 'running', 'monitoring'].includes(
+                            th.status,
+                          ),
+                      )),
+                ).length
+              }
+            </strong>{' '}
             {t(language, '后台任务', 'Background')}
           </button>
           <span className="hrd-statusbar-chip">

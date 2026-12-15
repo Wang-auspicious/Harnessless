@@ -1,3 +1,4 @@
+import {readTableCheck} from './table-check.ts';
 import {ForgeError} from '../../../shared/errors.ts';
 import {
   asRecord,
@@ -93,12 +94,19 @@ export function readAcceptancePlan(
     if (typeof item.required !== 'boolean')
       return fail(`${id} must declare required.`);
     ids.add(id);
+    const tableCheck =
+      item.tableCheck === undefined
+        ? undefined
+        : readTableCheck(item.tableCheck);
+    if (tableCheck && (!item.required || item.kind === 'human_visual'))
+      return fail('Table checks require a mandatory objective criterion.');
     return {
       id,
       requirementId,
       condition: reqString(item, 'condition', 1000),
       kind: reqEnum(item, 'kind', acceptanceKinds),
       required: item.required,
+      ...(tableCheck ? {tableCheck} : {}),
     };
   });
   const policyText = JSON.stringify(input.policy) ?? '';

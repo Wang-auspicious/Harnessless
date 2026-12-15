@@ -2,6 +2,8 @@ import {listWorkspaceChanges} from '../git/live-workspace-diff.ts';
 import {workspaceGit} from '../git/workspace-git.ts';
 import {validTestCounts} from '../../shared/acceptance-digest.ts';
 import type {ArtifactPin} from '../../shared/v4-types.ts';
+import {reviewDocuments} from '../spec-workflow/change-package-documents.ts';
+import {sha256Canonical} from '../core/canonical-json.ts';
 import {ForgeError} from '../../shared/errors.ts';
 import {execFile} from 'node:child_process';
 import {existsSync, readdirSync, readFileSync, realpathSync} from 'node:fs';
@@ -18,7 +20,7 @@ import type {
   LiveAcceptanceProbeEntry,
 } from '../../shared/acceptance-digest.ts';
 import {
-  checkDocAnnotationGate,
+  needsAnnotationDecision,
   listDocAnnotations,
 } from '../spec-workflow/doc-review-annotations.ts';
 import {loadWorkspaceExecutionLedger} from '../orchestration/execution-ledger-store.ts';
@@ -633,7 +635,7 @@ function buildOverviewSummary(
           ? 'passed'
           : 'pending',
       statusText: !annotationGate.ok
-        ? `${annotationGate.openBlockingCount + annotationGate.openVetoCount} 项阻断`
+        ? `${annotationGate.openBlockingCount + annotationGate.openVetoCount} 条评审意见待处理`
         : reviewApproved
           ? '通过'
           : '待审校',
@@ -684,23 +686,38 @@ export function acceptanceEvidence(
     throw new ForgeError('CONFLICT', '所选变更包已不存在，请重新选择。', 409);
   }
   const changeId = selection || (changeIds.length === 1 ? changeIds[0]! : null);
-  const annotationGate = checkDocAnnotationGate(workspacePath);
-  const allAnnotations = listDocAnnotations(workspacePath).annotations;
-  const openBlockers: AcceptanceBlockerItem[] = allAnnotations
-    .filter(
-      a =>
-        a.status === 'open' &&
-        (a.severity === 'blocking' || a.severity === 'veto'),
-    )
-    .map(a => ({
-      id: a.id,
-      severity: a.severity === 'veto' ? 'veto' : 'blocking',
-      title: a.claim,
-      author: a.raisedByName || a.raisedById,
-      filePath: a.filePath,
-      lineStart: a.lineStart,
-      lineEnd: a.lineEnd,
-    }));
+  const {gate: annotationGate, annotations} = listDocAnnotations(workspacePath);
+  const blockers = annotations.filter(
+    a => a.status === 'open' && a.severity !== 'advisory',
+  );
+  let digest: string | undefined;
+  if (changeId && blockers.some(a => a.votes.some(v => v.documentDigest))) {
+    try {
+      digest = sha256Canonical(reviewDocuments({workspacePath, changeId}));
+    } catch {
+      /* An unavailable revision cannot establish a match. */
+    }
+  }
+  const openBlockers: AcceptanceBlockerItem[] = blockers.map(a => ({
+    id: a.id,
+    severity: a.severity === 'veto' ? 'veto' : 'blocking',
+    title: a.claim,
+    annotation: {
+      proposedFix: a.proposedFix || '',
+      createdAt: a.createdAt,
+      needsDecision: needsAnnotationDecision(a),
+      priorVersion: Boolean(
+        digest &&
+        a.filePath.startsWith('docs/changes/' + changeId + '/') &&
+        a.votes.some(v => v.documentDigest) &&
+        !a.votes.some(v => v.documentDigest === digest),
+      ),
+    },
+    author: a.raisedByName || a.raisedById,
+    filePath: a.filePath,
+    lineStart: a.lineStart,
+    lineEnd: a.lineEnd,
+  }));
   const runnableProbes = discoverRunnableProbes(workspacePath);
   const docProbes = discoverEvidenceProbesFromDocs(workspacePath, changeId);
   const evidenceDocs = discoverEvidenceDocs(workspacePath, changeId);

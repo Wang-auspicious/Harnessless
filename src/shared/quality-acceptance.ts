@@ -8,7 +8,35 @@ export const acceptanceKinds = [
   'human_visual',
 ] as const;
 
+export type TableCheck = {readonly file: string} & (
+  | {readonly operation: 'columns'; readonly expected: readonly string[]}
+  | {readonly operation: 'rows'; readonly expected: number}
+  | {
+      readonly operation: 'rowSumMismatches';
+      readonly column: string;
+      readonly addends: readonly string[];
+      readonly expected: 0;
+    }
+  | {
+      readonly operation: 'sum' | 'nonempty';
+      readonly column: string;
+      readonly expected: number;
+    }
+);
+
+export interface TableMeasurement {
+  readonly criterionId: string;
+  readonly check: TableCheck;
+  readonly actual: number | readonly string[] | null;
+  readonly missingColumns?: readonly string[];
+  readonly mismatchedLines?: readonly number[];
+  readonly rows?: number;
+  readonly sha256?: string;
+  readonly decision: 'PASS' | 'FAIL' | 'BLOCKED';
+}
+
 export interface QualityCriterion {
+  readonly tableCheck?: TableCheck;
   readonly id: string;
   readonly requirementId: string;
   readonly condition: string;
@@ -23,7 +51,46 @@ export interface QualityTaskBinding {
   readonly candidateThreadId?: string;
 }
 
+export type RepairOwner =
+  | 'core-builder'
+  | 'qa-visual-verifier'
+  | 'architect-lead'
+  | 'independent-critic';
+
+export interface QualityFinding {
+  readonly id: string;
+  readonly requirementId?: string;
+  readonly affectedSuites?: readonly string[];
+  readonly measurementFile?: string;
+  readonly kind:
+    | 'implementation'
+    | 'verification'
+    | 'requirement'
+    | 'environment'
+    | 'investigate';
+  readonly owner: RepairOwner;
+  readonly summary: string;
+  readonly criterionId?: string;
+  readonly suite?: string;
+  readonly test?: {file: string; name: string};
+  readonly openedBy: string;
+  readonly openedRevision?: string;
+  readonly verification?: {evidenceId: string; note: string};
+}
+
+export interface AcceptanceStageResult {
+  readonly taskId: string;
+  readonly stage: QualityTaskBinding['stage'];
+  readonly suite?: string;
+  readonly evidenceId?: string;
+  readonly decision: QualityExecution['decision'];
+  readonly findings: readonly QualityFinding[];
+  readonly reason?: string;
+}
+
 export interface QualityExecution {
+  readonly measurements?: readonly TableMeasurement[];
+  readonly findings?: readonly QualityFinding[];
   readonly id: string;
   readonly taskId: string;
   readonly dispatchId: string;
@@ -36,6 +103,7 @@ export interface QualityExecution {
   readonly decision:
     'PASS' | 'FAIL' | 'BLOCKED' | 'NOT_RUN' | 'REVIEW_REQUIRED';
   readonly reason: string;
+  readonly testDigests?: Readonly<Record<string, string>>;
   readonly reports: readonly {
     readonly key: string;
     readonly testDigest: string;
@@ -59,6 +127,7 @@ export interface QualityHumanDecision {
 }
 
 export interface QualityAcceptanceCard {
+  readonly stages?: readonly AcceptanceStageResult[];
   readonly workflowId: string;
   readonly project: string;
   readonly changeId: string;

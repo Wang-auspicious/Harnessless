@@ -1,3 +1,4 @@
+import {setTimeout as waitForSpawn} from 'node:timers/promises';
 /**
  * Hardened OS Process Runner (`shell: false`, Windows `PATHEXT` resolution,
  * case-insensitive credential env scrubbing, and process-tree teardown).
@@ -562,7 +563,31 @@ export class SandboxProcessRunner implements ISandboxProcessRunner {
       options.extraEnv,
       options.inheritEnv,
     );
-    const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    let timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    if (options.executable === 'git') {
+      const deadline = startedAt + timeoutMs;
+      for (;;) {
+        const delay = sharedProcessGrowthBreaker.delayForHeadroom();
+        timeoutMs = deadline - Date.now();
+        if (options.signal?.aborted || delay >= timeoutMs) {
+          return {
+            exitCode: 124,
+            stdout: '',
+            stderr: options.signal?.aborted
+              ? 'Aborted before process spawn'
+              : 'Git spawn would exceed the remaining time budget',
+            timedOut: true,
+            durationMs: Math.max(1, Date.now() - startedAt),
+          };
+        }
+        if (!delay) break;
+        await waitForSpawn(delay, undefined, {signal: options.signal}).catch(
+          error => {
+            if (!options.signal?.aborted) throw error;
+          },
+        );
+      }
+    }
 
     return new Promise<ProcessRunResult>(resolvePromise => {
       let stdout = '';

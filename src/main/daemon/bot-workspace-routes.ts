@@ -1366,6 +1366,7 @@ export function buildBotSidebarSummary(
       finishedWorkers,
       primaryCli: bot.primaryCli,
       model: bot.model,
+      thinkingLevel: bot.thinkingLevel,
       apiModel: bot.providerRoute
         ? {
             providerId: bot.providerRoute.providerId,

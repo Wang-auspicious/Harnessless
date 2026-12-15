@@ -1,3 +1,5 @@
+import {resumeChiefThreadQueue} from './chief-thread-tools.ts';
+import {projectSessionPlan} from '../session/session-plan-projection.ts';
 import {acceptanceEvidence} from '../verification/change-digest-builder.ts';
 import type {CliPermissionMode} from '../../shared/cli-permission-mode.ts';
 import {
@@ -172,7 +174,7 @@ function requireLiveTaskVerification(command: string): void {
   if (!isConfiguredVerifyCommand(command)) {
     throw new ForgeError(
       'GATE_FAILED',
-      '请先在「验证与交付」登记实际的测试或构建命令，然后重新执行任务计划。',
+      '请先在「实机验收 → 工程验收命令」登记实际的测试或构建命令，然后重新执行任务计划。',
       422,
     );
   }
@@ -491,6 +493,15 @@ export class MasterAgentEngine {
         publish: event => this.publish(event),
         getSpecWorkflows: () => this.specWorkflows,
         getRunAcceptance: () => this.runAcceptance,
+        onNodePassed: () => {
+          void resumeChiefThreadQueue({
+            master: this,
+            store: this.store,
+            runner: options.runner,
+            worktrees: options.worktrees,
+            dataDir: this.dataDir,
+          }).catch(() => undefined);
+        },
         getOrchestration: () => this.orchestration,
         getTaskAdapter: () => ({
           listTasks: () => this.store.suite.listTasks(),
@@ -1376,12 +1387,15 @@ export class MasterAgentEngine {
     }
 
     absPath = realpathSync(absPath);
-    if (readdirSync(absPath).length > 0) {
-      try {
+    if (!existsSync(join(absPath, '.git')) && readdirSync(absPath).length > 0) {
+      const tracked = await this.runner.run({
+        executable: 'git',
+        args: ['ls-files', '--error-unmatch', '--', '.'],
+        cwd: absPath,
+        timeoutMs: 5000,
+      });
+      if (tracked.exitCode === 0 && tracked.stdout.trim())
         absPath = await this.taskGit.root(absPath);
-      } catch {
-        // Plain folders are initialized at the selected path below.
-      }
     }
     const folderName = basename(absPath) || 'workspace';
     const gitDir = join(absPath, '.git');
@@ -1419,7 +1433,10 @@ export class MasterAgentEngine {
           'utf8',
         );
       }
-      await this.worktrees.ensureGitRepoInitialized(absPath, 'main');
+      await this.worktrees.ensureGitRepoInitialized(
+        absPath,
+        'harnessless/bootstrap',
+      );
       gitAutoInitialized = true;
     } else {
       await this.worktrees.ensureGitRepoInitialized(absPath, 'main');
@@ -2553,6 +2570,27 @@ export class MasterAgentEngine {
       );
       if (!evidence.changeId && evidence.changeIds.length > 1) {
         throw new ForgeError('CONFLICT', '请先选择要验收的变更包。', 409);
+      }
+      const plan = projectSessionPlan(this.store, sessionId, {
+        workspacePath: root,
+        journalStore: this.sessionRunner.journalStore,
+      });
+      if (
+        plan.changeId === evidence.changeId &&
+        plan.phases.some(p =>
+          p.tasks.some(
+            t =>
+              t.acceptance &&
+              t.acceptance.state !== 'passed' &&
+              t.acceptance.state !== 'held',
+          ),
+        )
+      ) {
+        throw new ForgeError(
+          'CONFLICT',
+          '尚有节点未通过独立验收，不能交付。',
+          409,
+        );
       }
       if (evidence.openBlockers.length || !evidence.annotationGate.ok) {
         throw new ForgeError('CONFLICT', '仍有未解决的验收阻断项。', 409);

@@ -409,6 +409,7 @@ export type BotSettings = Partial<
     | 'name'
     | 'vendorBrand'
     | 'primaryCli'
+    | 'thinkingLevel'
     | 'providerRoute'
     | 'fallbackCli'
     | 'model'
@@ -668,6 +669,7 @@ export class BotWorkspaceStore {
       name: m.name,
       kind: m.kind,
       agent: m.primaryCli,
+      thinkingLevel: m.thinkingLevel,
       model: m.model,
       permissionMode: m.permissionMode ?? 'autonomous',
       avatar: m.avatar ?? null,

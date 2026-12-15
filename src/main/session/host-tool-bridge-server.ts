@@ -143,16 +143,20 @@ export const EXTRA_HOST_TOOLS: readonly HostControlToolDefinition[] = [
   {
     name: 'decision_ask',
     description:
-      'Consolidate a material business conflict, scope change or exhausted recovery budget into one Chief decision. Summarize the background and recommendation. Give each option a label and tradeoff, and mark the recommended option.',
+      'Only ask for a material user decision on scope, cost, permissions, conflicting product goals or irreversible publication. Never send implementation defects, QA findings or retry limits to the user for resolution. Summarize the background and recommendation. Give each option a label and tradeoff, and mark the recommended option.',
     inputSchema: {
       type: 'object',
       properties: {
         question: {type: 'string'},
+        kind: {
+          type: 'string',
+          enum: ['scope', 'cost', 'authorization', 'product', 'irreversible'],
+        },
         summary: {type: 'string'},
         options: {
           type: 'array',
           minItems: 2,
-          maxItems: 6,
+          maxItems: 3,
           items: {
             type: 'object',
             properties: {
@@ -171,7 +175,7 @@ export const EXTRA_HOST_TOOLS: readonly HostControlToolDefinition[] = [
           },
         },
       },
-      required: ['question'],
+      required: ['question', 'kind', 'options'],
     },
   },
   {
@@ -190,13 +194,26 @@ export const EXTRA_HOST_TOOLS: readonly HostControlToolDefinition[] = [
   {
     name: 'spec_workflow_run',
     description:
-      'Drive the staged OpenSpec workflow and fixed Multi-Bot Spec Review Group in the active workspace. Phased lifecycle: (1) action="ground" initializes baseline docs and change directories (docs/changes/<change-id>/specs/ & tasks/) WITHOUT dumping stub templates; (2) follow draftDispatch one document per call in dependency order: proposal, PRD, required design, then modular specs; read each published document before continuing; (3) action="review" with reviewStage="spec" runs evidence-based HAMA-Loop review in the fixed council group; (4) action="revise" records genuine finding resolutions after specialists patch files on disk (also supports living mid-flight spec/task version bumps); (5) only for requested implementation after spec approval, publish tasks.md, then each task card, then QA writes test.md with observable checks and visual evidence for UI, then reviewStage="tasks_and_test" verifies them; (6) action="freeze" validates consistency & zero open BLOCKING findings, promotes frontmatter to frozen without overwriting specialist Markdown, writes SHA-256 evidence.md, and hands off tasks.',
+      'Drive the staged OpenSpec workflow and fixed Multi-Bot Spec Review Group in the active workspace. Use status or start with a current workflowId to resume without creating a workflow. Follow draftDispatch directly from the last receipt. Phased lifecycle: (1) action="ground" initializes baseline docs and change directories (docs/changes/<change-id>/specs/ & tasks/) WITHOUT dumping stub templates; (2) follow draftDispatch one document per call in dependency order: proposal, PRD, required design, then modular specs; use the next draftDispatch from the verified publication receipt; (3) action="review" with reviewStage="spec" runs evidence-based HAMA-Loop review in the fixed council group; (4) action="revise" records genuine finding resolutions after specialists patch files on disk (also supports living mid-flight spec/task version bumps); (5) only for requested implementation after spec approval, publish tasks.md, use action=compile_cards with the returned digest for all eligible missing cards, then author only remaining cards, then QA writes test.md with observable checks and visual evidence for UI, then reviewStage="tasks_and_test" verifies them; (6) action="freeze" validates consistency & zero open BLOCKING findings, promotes frontmatter to frozen without overwriting specialist Markdown, writes SHA-256 evidence.md, and hands off tasks.',
     inputSchema: {
       type: 'object',
       properties: {
         action: {
           type: 'string',
-          enum: ['ground', 'start', 'review', 'revise', 'freeze', 'status'],
+          enum: [
+            'ground',
+            'start',
+            'review',
+            'revise',
+            'freeze',
+            'status',
+            'compile_cards',
+          ],
+        },
+        documentDigest: {
+          type: 'string',
+          description:
+            'Exact digest returned in draftDispatch for compile_cards.',
         },
         workflowId: {type: 'string'},
         changeId: {type: 'string'},
@@ -244,7 +261,7 @@ export const EXTRA_HOST_TOOLS: readonly HostControlToolDefinition[] = [
         acceptancePlan: {
           type: 'object',
           description:
-            'Optional QA acceptance plan. When provided, MUST include both `criteria` ([{id, requirementId, required: true, kind: "functional"|"nonfunctional"|"integration"|"ui"|"human_visual", condition}]) AND `policy` ({schemaVersion: 2, tasks: {"Suite/Name": {framework: "node", level: "unit"|"system"|"acceptance", files: ["tests/..."], acceptanceCases: {"AC-01": "exact test name"}}}, integrationGroups: [...]}).',
+            'Optional QA acceptance plan. When provided, MUST include both `criteria` ([{id, requirementId, required: true, kind: "functional"|"nonfunctional"|"integration"|"ui"|"human_visual", condition, tableCheck?}]) AND `policy` ({schemaVersion: 2, tasks: {"Suite/Name": {framework: "node", level: "unit"|"system"|"acceptance", files: ["tests/..."], acceptanceCases: {"AC-01": "exact test name"}}}, integrationGroups: [...]}).',
         },
       },
       required: ['action'],
@@ -253,14 +270,46 @@ export const EXTRA_HOST_TOOLS: readonly HostControlToolDefinition[] = [
   {
     name: 'qa_acceptance_run',
     description:
-      'Execute the evidence-driven QA acceptance pipeline (TestPilot unit/integration/browser suites + screenshot capture + independent review receipt) for a frozen OpenSpec workflow so the interactive QualityAcceptanceCard renders inside Project Chat for human approval.',
+      'Execute the evidence-driven QA acceptance pipeline (TestPilot unit/integration/browser suites + screenshot capture + independent review receipt) for a frozen workflow. Use mode=node with taskId and up to 16 distinct workspace-relative text outputs in artifacts (including declared targets) to independently verify one available leaf. Use the exact ID returned by plan_update. Supply actual deliverables, never just test code. Repair a failed node before dependent work. Use mode=measure for non-approving TSV checks, including an ordinary folder. Each check requires {id: AC-..., file: relative .tsv, operation: rows|nonempty|sum|columns|rowSumMismatches, column: required for nonempty/sum/rowSumMismatches, expected: integer or names for columns}. For rowSumMismatches include {column: total field, addends: field names to sum per row, expected: 0}. Freeze the same check without id as criterion.tableCheck. Use the returned rework list to route each defect. Pass its runId as retryRunId after repairs to recheck outstanding work and refresh stale evidence.',
     inputSchema: {
       type: 'object',
       properties: {
         workflowId: {type: 'string'},
         runTitle: {type: 'string'},
+        retryRunId: {type: 'string'},
+        mode: {type: 'string', enum: ['node', 'measure', 'run']},
+        taskId: {type: 'string'},
+        artifacts: {type: 'array', items: {type: 'string'}},
+        checks: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              id: {type: 'string'},
+              file: {type: 'string'},
+              operation: {
+                type: 'string',
+                enum: [
+                  'rows',
+                  'nonempty',
+                  'sum',
+                  'columns',
+                  'rowSumMismatches',
+                ],
+              },
+              column: {type: 'string'},
+              addends: {type: 'array', items: {type: 'string'}},
+              expected: {
+                oneOf: [
+                  {type: 'integer'},
+                  {type: 'array', items: {type: 'string'}},
+                ],
+              },
+            },
+            required: ['id', 'file', 'operation', 'expected'],
+          },
+        },
       },
-      required: ['workflowId'],
     },
   },
 ];

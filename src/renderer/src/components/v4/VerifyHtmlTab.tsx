@@ -7,6 +7,8 @@ import {ProjectAcceptanceCards} from './QualityAcceptanceCard.tsx';
 import type {StudioLang} from './studioLocale.ts';
 
 export interface VerifyHtmlTabProps {
+  readonly sessionPlan?:
+    import('../../../../shared/session-plan-types.ts').SessionPlanView | null;
   readonly sessionId?: string;
   readonly verificationSessionId?: string;
   readonly verifiedCandidate?: VerifiedTaskCandidate;
@@ -24,6 +26,7 @@ export interface VerifyHtmlTabProps {
 }
 
 export function VerifyHtmlTab({
+  sessionPlan,
   sessionId,
   verificationSessionId,
   verifiedCandidate,
@@ -40,8 +43,17 @@ export function VerifyHtmlTab({
 
   return (
     <div className="sd-pane" data-testid="v4-verify-tab">
+      {verificationSessionId && (
+        <ProjectVerificationEditor
+          key={verificationSessionId}
+          sessionId={verificationSessionId}
+          language={language}
+          candidate={verifiedCandidate}
+        />
+      )}
       {activeSessionId ? (
         <AcceptanceDigestSection
+          sessionPlan={sessionPlan}
           key={JSON.stringify([
             activeSessionId,
             verifiedCandidate?.commit,
@@ -75,15 +87,6 @@ export function VerifyHtmlTab({
               />
             </>
           ) : null}
-
-          {verificationSessionId && (
-            <ProjectVerificationEditor
-              key={verificationSessionId}
-              sessionId={verificationSessionId}
-              language={language}
-              candidate={verifiedCandidate}
-            />
-          )}
         </div>
       ) : null}
     </div>

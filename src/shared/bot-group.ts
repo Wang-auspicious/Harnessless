@@ -190,6 +190,7 @@ export function isBotHomeRoom(roomId: string): boolean {
 }
 
 export interface BotSidebarBotSummary {
+  readonly thinkingLevel?: ConversationRunOptions['thinkingLevel'];
   readonly primaryCli?: ConversationRunOptions['cliId'];
   readonly apiModel?: Pick<ConversationRunOptions, 'providerId' | 'model'>;
   readonly model?: string;

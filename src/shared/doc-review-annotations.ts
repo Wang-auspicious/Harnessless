@@ -59,6 +59,7 @@ export interface ReviewDecisionCard {
   readonly revision: string;
   readonly reviewing: boolean;
   readonly signoff: boolean;
+  readonly awaitingDecision?: boolean;
   readonly annotations: readonly (DocReviewAnnotation & {
     readonly needsDecision: boolean;
     readonly missingReviewers: readonly DocAnnotationRole[];

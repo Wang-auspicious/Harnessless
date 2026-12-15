@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import type {ArchivedProjectRun} from '../../shared/acceptance-digest.ts';
 import {applyWorkspaceCommentRequest} from './workspace-comment-route.ts';
 import {
   CLI_PERMISSION_MODES,
@@ -95,7 +96,13 @@ import {
  */
 
 import {execFile} from 'node:child_process';
-import {createReadStream, existsSync, readFileSync} from 'node:fs';
+import {
+  createReadStream,
+  existsSync,
+  readFileSync,
+  lstatSync,
+  realpathSync,
+} from 'node:fs';
 import {Readable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
 import type {IncomingMessage, ServerResponse} from 'node:http';
@@ -3180,7 +3187,7 @@ export async function handleV4Route(
   }
 
   const acceptanceDigestMatch =
-    /^\/api\/v4\/sessions\/([^/]+)\/acceptance-digest(?:\/(run-probe|image))?$/.exec(
+    /^\/api\/v4\/sessions\/([^/]+)\/acceptance-digest(?:\/(run-probe|image|history|continue))?$/.exec(
       path,
     );
   if (acceptanceDigestMatch) {
@@ -3194,13 +3201,65 @@ export async function handleV4Route(
       });
       return true;
     }
+    const archive = (changeId: string | null) => {
+      const digest = createHash('sha256')
+        .update(JSON.stringify([sessionId, ws, changeId]))
+        .digest('hex');
+      const file = join(
+        realpathSync(master.dataDir),
+        'acceptance-history',
+        digest + '.json',
+      );
+      if (!existsSync(file) || realpathSync(file) !== file) return;
+      const stat = lstatSync(file);
+      if (stat.isFile() && stat.size <= 4 * 1024 * 1024) return file;
+    };
+    if (method === 'POST' && subAction === 'continue') {
+      const body = asRecord(await helpers.readJsonBody(req));
+      const result = master.collab.continueVerification(
+        sessionId,
+        reqString(body, 'changeId', 200),
+        reqString(body, 'taskId', 200),
+        reqString(body, 'channelId', 200),
+      );
+      helpers.sendJson(res, 200, result);
+      return true;
+    }
+    if (method === 'GET' && subAction === 'history') {
+      const file = archive(url.searchParams.get('changeId'));
+      if (!file) {
+        helpers.sendJson(res, 404, {error: 'Run archive unavailable.'});
+        return true;
+      }
+      const runs: unknown = JSON.parse(readFileSync(file, 'utf8'));
+      if (
+        !Array.isArray(runs) ||
+        !runs.every(
+          (r: ArchivedProjectRun) =>
+            r &&
+            typeof r.title === 'string' &&
+            typeof r.text === 'string' &&
+            typeof r.source === 'string' &&
+            typeof r.startedAt === 'string' &&
+            Number.isFinite(Date.parse(r.startedAt)),
+        )
+      ) {
+        helpers.sendJson(res, 422, {error: 'Invalid run archive.'});
+        return true;
+      }
+      helpers.sendJson(res, 200, {runs});
+      return true;
+    }
     if (method === 'GET' && !subAction) {
       const digest = await buildAcceptanceDigest(
         ws,
         url.searchParams.get('changeId'),
         detail.pins,
       );
-      helpers.sendJson(res, 200, digest);
+      helpers.sendJson(res, 200, {
+        ...digest,
+        hasRunArchive: !!archive(digest.changeId),
+      });
       return true;
     }
     if (method === 'GET' && subAction === 'image') {

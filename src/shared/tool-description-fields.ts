@@ -106,6 +106,7 @@ const COMPACT_JOURNAL_INPUT_KEYS = [
   'instruction',
   'body',
   'memberBotIds',
+  'artifacts',
   'mode',
   'view',
   'run_in_background',
@@ -138,7 +139,10 @@ export function compactToolInputForJournal(
       }
     } else if (typeof val === 'boolean' || typeof val === 'number') {
       out[key] = val;
-    } else if (Array.isArray(val) && key === 'memberBotIds') {
+    } else if (
+      Array.isArray(val) &&
+      (key === 'memberBotIds' || key === 'artifacts')
+    ) {
       const members = val
         .filter(
           (item): item is string =>

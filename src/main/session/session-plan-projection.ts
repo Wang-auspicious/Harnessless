@@ -11,6 +11,7 @@ import {
   statSync,
 } from 'node:fs';
 import {dirname, join, relative, isAbsolute} from 'node:path';
+import {sha256Text} from '../core/canonical-json.ts';
 import {parseBotRoomSessionId} from '../../shared/bot-group.ts';
 import type {SessionJournalEntry} from '../../shared/session-journal-types.ts';
 import type {ForgeStore} from '../persistence/database.ts';
@@ -28,7 +29,9 @@ import {
   type SessionPlanView,
 } from '../../shared/session-plan-types.ts';
 import type {ConversationPlanItem, V4SseEvent} from '../../shared/v4-types.ts';
+import {nodeAcceptancePlan} from '../verification/testing/node-acceptance.ts';
 import {SessionJournalStore} from './session-journal-store.ts';
+import {SpecWorkflowStore} from '../spec-workflow/spec-workflow-store.ts';
 
 const DEFAULT_CHANNEL_ID = 'ch-req-room';
 const DEFAULT_PHASE_TITLE = 'Phase 1: 执行计划';
@@ -442,7 +445,13 @@ export function conversationPlanItems(
 ): ConversationPlanItem[] {
   return phases.flatMap(phase =>
     phase.tasks
-      .filter(task => !unfinishedOnly || task.status !== 'completed')
+      .filter(
+        task =>
+          !unfinishedOnly ||
+          (task.acceptance
+            ? !!task.acceptance.basis && task.acceptance.state !== 'passed'
+            : task.status !== 'completed'),
+      )
       .map((task): ConversationPlanItem => ({
         content: `[${phase.title}] ${task.title ?? task.content ?? ''}`.slice(
           0,
@@ -1111,6 +1120,36 @@ function enrichPhasesWithSpecTasks(
   }));
 }
 
+function coversDraftTasks(
+  phases: readonly Pick<SessionPlanPhase, 'tasks'>[],
+  disk: readonly RawPhaseSeed[],
+) {
+  const planned = new Map(
+    phases
+      .flatMap(p => p.tasks)
+      .filter(t => !t.parentId)
+      .map(task => [task.id.toLowerCase(), task]),
+  );
+  // Reused IDs alone cannot bind a drafting checklist to an execution plan.
+  return disk.every(phase => {
+    const roots = phase.tasks.filter(t => !t.parentId);
+    let anchored = !roots.length;
+    for (const t of roots) {
+      const plannedTask = planned.get(t.id.toLowerCase());
+      if (
+        !plannedTask ||
+        plannedTask.code.toLowerCase() !== t.code.toLowerCase()
+      )
+        return false;
+      const title = normalizeMatchText(t.title);
+      const label = normalizeMatchText(plannedTask.title);
+      anchored ||=
+        title === label || (title.length >= 4 && label.includes(title));
+    }
+    return anchored;
+  });
+}
+
 export function projectSessionPlan(
   store: ForgeStore,
   sessionId: string,
@@ -1171,8 +1210,42 @@ export function projectSessionPlan(
   let source: SessionPlanSource = 'threads';
   let phases: Omit<SessionPlanPhase, 'completedCount' | 'totalCount'>[] = [];
   let updatedAt = '';
-  let snapshotSeq = 0;
-
+  const draft =
+    frozen?.wf ??
+    (ws &&
+    activeChangeId &&
+    diskSpecPhases.length &&
+    activeTasksFile?.path ===
+      join(ws, 'docs', 'changes', activeChangeId, 'tasks.md') &&
+    tableExists(store, 'req_spec_workflows')
+      ? SpecWorkflowStore.readByChangeId(store.db, ws, activeChangeId)
+      : null);
+  // Authoring plans can reuse task numbers before implementation is authorized.
+  const managedDraft =
+    draft &&
+    !draft.importedPackage &&
+    !draft.freezeManifest &&
+    !draft.handedOffAt &&
+    !draft.handedOffTaskIds.length &&
+    draft.generatedFiles.includes(
+      'docs/changes/' + activeChangeId + '/tasks.md',
+    );
+  const parsed = snapshot
+    ? activeSnapshotPhases(snapshot, distinctSnapshots[1])
+    : [];
+  const separateDraft =
+    managedDraft &&
+    (!snapshot ||
+      snapshot.updatedAt < draft.createdAt ||
+      (typeof snapshot.payload.changeId === 'string' &&
+        snapshot.payload.changeId !== activeChangeId) ||
+      !coversDraftTasks(parsed, diskSpecPhases));
+  const snapshotSeq = snapshot?.seq ?? 0;
+  const handedOff =
+    !!frozen ||
+    (!!draft?.taskBindings?.length &&
+      !!draft.freezeManifest &&
+      diskSpecPhases.length > 0);
   if (frozen) {
     activeChangeId = frozen.wf.changeId;
     source = 'spec_tasks';
@@ -1206,16 +1279,16 @@ export function projectSessionPlan(
         })),
       });
     }
-    phases = bound.map(p => ({...p, tasks: p.tasks.map(progress)}));
-  } else if (snapshot) {
-    const parsed = activeSnapshotPhases(snapshot, distinctSnapshots[1]);
+    diskSpecPhases = bound.map(p => ({...p, tasks: p.tasks.map(progress)}));
+  } else if (snapshot && !separateDraft && !handedOff) {
     if (parsed.length > 0) {
       source = 'journal_plan';
       channelId = snapshot.channelId;
-      snapshotSeq = snapshot.seq;
       updatedAt = snapshot.updatedAt;
       phases = enrichPhasesWithSpecTasks(
-        overlayThreadsOnPhases(parsed, threads, snapshot.updatedAt),
+        managedDraft
+          ? parsed
+          : overlayThreadsOnPhases(parsed, threads, snapshot.updatedAt),
         diskSpecPhases,
       );
     }
@@ -1223,8 +1296,58 @@ export function projectSessionPlan(
 
   if (phases.length === 0 && diskSpecPhases.length > 0) {
     source = 'spec_tasks';
-    updatedAt = diskSpecUpdatedAt;
-    phases = overlayThreadsOnPhases(diskSpecPhases, threads, diskSpecUpdatedAt);
+    updatedAt = frozen?.frozenAt ?? diskSpecUpdatedAt;
+    phases =
+      handedOff && tableExists(store, 'chief_thread_events')
+        ? diskSpecPhases.map(phase => ({
+            ...phase,
+            tasks: phase.tasks.map(task => {
+              const binding = draft?.taskBindings?.find(
+                b =>
+                  b.code === task.id &&
+                  b.frozenAt === draft.freezeManifest?.frozenAt,
+              );
+              if (!binding) return task;
+              const row = store.db
+                .prepare(
+                  "SELECT t.id,t.status,t.repo_id,(SELECT data_json FROM chief_thread_events c WHERE c.thread_id=t.id AND c.kind='frozen-integration' ORDER BY c.id DESC LIMIT 1) cp FROM chief_threads t JOIN chief_thread_events e ON t.id=e.thread_id WHERE t.session_id=? AND e.kind='frozen-task-binding' AND json_extract(e.data_json,'$.taskId')=? AND json_extract(e.data_json,'$.frozenAt')=? ORDER BY e.id DESC LIMIT 1",
+                )
+                .get(sessionId, binding.taskId, binding.frozenAt);
+              const cp =
+                row?.cp && typeof row.cp === 'string'
+                  ? JSON.parse(row.cp)
+                  : null;
+              const repo =
+                cp && row ? store.getRepository(String(row.repo_id)) : null;
+              const integratedTree =
+                repo &&
+                cp.workflowId === draft?.id &&
+                cp.taskId === binding.taskId &&
+                cp.frozenAt === binding.frozenAt &&
+                cp.code === task.id &&
+                cp.revision === (repo.verifyCommandRevision ?? 0) &&
+                cp.commandHash === sha256Text(repo.verifyCommand) &&
+                cp.verification?.exitCode === 0 &&
+                /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(cp.tree)
+                  ? String(cp.tree)
+                  : undefined;
+              return row
+                ? {
+                    ...task,
+                    integratedTree,
+                    linkedThreadId: String(row.id),
+                    status: frozen
+                      ? task.status
+                      : integratedTree || task.status === 'completed'
+                        ? ('completed' as const)
+                        : mapThreadStatusToPlanStatus(String(row.status)),
+                  }
+                : task;
+            }),
+          }))
+        : frozen || managedDraft
+          ? diskSpecPhases
+          : overlayThreadsOnPhases(diskSpecPhases, threads, diskSpecUpdatedAt);
   }
 
   if (phases.length === 0 && threads.length > 0) {
@@ -1259,17 +1382,27 @@ export function projectSessionPlan(
   phases = phases.map(phase => ({
     ...phase,
     tasks: phase.tasks.flatMap(task =>
-      frozen || parents.has(task.id) ? [task] : [task, ...taskCardSteps(task)],
+      parents.has(task.id) ? [task] : [task, ...taskCardSteps(task)],
     ),
   }));
 
+  if (activeChangeId && ws && source !== 'threads') {
+    phases = nodeAcceptancePlan(
+      store,
+      {sessionId, channelId, workspace: ws, changeId: activeChangeId},
+      phases,
+    );
+  }
   const previousPlans: SessionPlanHistoryEntry[] = [];
-  for (const older of distinctSnapshots.slice(frozen ? 0 : 1)) {
+  for (const older of distinctSnapshots.slice(
+    frozen || separateDraft ? 0 : 1,
+  )) {
     const olderRaw = parseSnapshotPhases(older.payload, older.updatedAt);
     if (olderRaw.length === 0) continue;
-    const enrichedOlder = frozen
-      ? olderRaw
-      : enrichPhasesWithSpecTasks(olderRaw, diskSpecPhases, true);
+    const enrichedOlder =
+      frozen || managedDraft
+        ? olderRaw
+        : enrichPhasesWithSpecTasks(olderRaw, diskSpecPhases, true);
     const summarizedOlder = summarizeSessionPlan({
       sessionId,
       channelId: older.channelId,

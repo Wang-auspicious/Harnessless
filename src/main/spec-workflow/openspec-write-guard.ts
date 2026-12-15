@@ -172,6 +172,7 @@ export function validateOpenSpecDocumentContent(
 export function writeSpecDocumentWithCas(input: {
   readonly filePath: string;
   readonly content: string;
+  readonly createOnly?: boolean;
   readonly expectedVersion?: string;
   readonly expectedType?: string;
 }): {readonly version: string; readonly bytes: number} {
@@ -201,6 +202,16 @@ export function writeSpecDocumentWithCas(input: {
   }
 
   mkdirSync(dirname(input.filePath), {recursive: true});
+  if (input.createOnly) {
+    writeFileSync(input.filePath, input.content, {
+      encoding: 'utf8',
+      flag: 'wx',
+    });
+    return {
+      version: check.version ?? '1.0.0',
+      bytes: Buffer.byteLength(input.content),
+    };
+  }
   const tmpPath = `${input.filePath}.tmp-${randomUUID()}`;
   writeFileSync(tmpPath, input.content, {encoding: 'utf8', flag: 'wx'});
   renameSync(tmpPath, input.filePath);

@@ -287,6 +287,17 @@ export function CenterEdgeTaskDrawer({
             </span>
             <strong>{pct}%</strong>
           </div>
+          {plan.source === 'spec_tasks' && (
+            <div className="ced-progress-meta">
+              <span>
+                {t(
+                  language,
+                  `${plan.stepCount ?? 0} 步 · 待独验 ${plan.reviewCount ?? 0} · 就绪 ${plan.readyCount ?? 0} · 等依赖 ${plan.waitingCount ?? 0} · 执行 ${plan.inProgressCount} · 阻塞 ${plan.blockedCount + plan.failedCount}`,
+                  `${plan.stepCount ?? 0} steps · ${plan.reviewCount ?? 0} awaiting review · ${plan.readyCount ?? 0} ready · ${plan.waitingCount ?? 0} waiting · ${plan.inProgressCount} active · ${plan.blockedCount + plan.failedCount} blocked`,
+                )}
+              </span>
+            </div>
+          )}
           <div className="ced-hbar-track">
             <div className="ced-hbar-fill" style={{width: `${pct}%`}} />
           </div>
