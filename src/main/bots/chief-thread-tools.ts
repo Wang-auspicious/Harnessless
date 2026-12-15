@@ -12,6 +12,7 @@ import {
   frozenExecution,
   integrationState,
   independentRetryBase,
+  pinnedVerificationAllowed,
   type FrozenExecution,
 } from '../spec-workflow/frozen-execution.ts';
 import {sha256Text} from '../core/canonical-json.ts';
@@ -1551,6 +1552,13 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       repo.verifyCommandRevision ?? 0,
       repo.verifyCommand,
     );
+  }
+  function comparisonBase(thread: Thread) {
+    const cp = history(thread.id, 'frozen-integration').at(-1)?.data;
+    return typeof cp?.base === 'string' &&
+      /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(cp.base)
+      ? cp.base
+      : thread.baseCommit;
   }
   function checkpointReceipt(thread: Thread) {
     const integrationCheckpoint = history(thread.id, 'frozen-integration').at(
@@ -4144,7 +4152,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       const diffForAudit = inspectPathForAudit
         ? inspectThreadWorktreeDiff({
             worktreePath: inspectPathForAudit,
-            baseCommit: thread.baseCommit,
+            baseCommit: comparisonBase(thread),
             targetFiles: thread.targetFiles,
             maxDiffChars: 6000,
           })
@@ -5304,9 +5312,11 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
               ).trim())
           )
             conflict('冻结工作树已有变更，不能沿用原验证授权。');
-          const base = history(thread.id, 'checkpoint').find(
-            e => e.data.nodeId === 'base',
-          )?.data.commitSha;
+          const base = pinned
+            ? comparisonBase(thread)
+            : history(thread.id, 'checkpoint').find(
+                e => e.data.nodeId === 'base',
+              )?.data.commitSha;
           if (typeof base !== 'string') conflict('候选缺少初始 Git 检查点。');
           const compared = [
             '--no-ext-diff',
@@ -5408,11 +5418,12 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           };
           if (
             (source.pinnedGateOnly &&
-              (!plan?.initial ||
-                (!plan.initial.http && plan.initial.command !== command) ||
-                (source.pinnedClaim &&
-                  (plan.initial.http ||
-                    source.pinnedClaim.command !== command)))) ||
+              (!plan ||
+                !pinnedVerificationAllowed(
+                  plan,
+                  command,
+                  source.pinnedClaim?.command,
+                ))) ||
             !gateCurrent()
           )
             conflict('验收版本、冻结内容或授权已改变。');
@@ -5750,7 +5761,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         return {
           worktreePath: thread.worktreePath,
           headSha: null,
-          baseCommit: thread.baseCommit,
+          baseCommit: comparisonBase(thread),
           hasNewCommits: false,
           changedFiles: [],
           untrackedFiles: [],
@@ -5766,7 +5777,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         lastDraftPublication: publication,
         ...inspectThreadWorktreeDiff({
           worktreePath: inspectPath,
-          baseCommit: thread.baseCommit,
+          baseCommit: comparisonBase(thread),
           targetFiles: thread.targetFiles,
           maxDiffChars: input.maxDiffChars,
         }),
@@ -5779,7 +5790,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       const diff = inspectPath
         ? inspectThreadWorktreeDiff({
             worktreePath: inspectPath,
-            baseCommit: thread.baseCommit,
+            baseCommit: comparisonBase(thread),
             targetFiles: thread.targetFiles,
             maxDiffChars: 8000,
           })

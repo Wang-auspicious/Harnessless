@@ -146,6 +146,17 @@ export interface IntegrationCheckpoint {
   commandHash: string;
 }
 
+export function pinnedVerificationAllowed(
+  plan: FrozenExecution,
+  registered: string,
+  claim?: unknown,
+) {
+  if (!plan.entry || (!plan.entry.http && plan.entry.command !== registered))
+    return false;
+  if (plan.initial?.http) return claim === undefined;
+  return !!plan.taskTest && (claim === undefined || claim === plan.taskTest);
+}
+
 export function independentRetryBase(
   plan: Pick<FrozenExecution, 'task' | 'rows' | 'initial'>,
   checkpoints: readonly IntegrationCheckpoint[],

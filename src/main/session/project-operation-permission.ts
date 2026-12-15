@@ -2,6 +2,7 @@ import {
   frozenExecution,
   integrationState,
   independentRetryBase,
+  pinnedVerificationAllowed,
 } from '../spec-workflow/frozen-execution.ts';
 import {isSafeRelativeFilePath} from '../spec-workflow/scoped-file-path.ts';
 import {isConfiguredVerifyCommand} from '../../shared/repository-verification.ts';
@@ -287,10 +288,11 @@ function routineOperation(
         JSON.parse(String(row.scope_json)),
       );
       if (
-        !plan.initial ||
-        (!plan.initial.http && plan.initial.command !== repo.verifyCommand) ||
-        (claim &&
-          (plan.initial.http || args.command !== plan.initial.command)) ||
+        !pinnedVerificationAllowed(
+          plan,
+          repo.verifyCommand,
+          claim ? args.command : undefined,
+        ) ||
         plan.task.owner !== row.bot_id ||
         cp.verification?.exitCode !== 0
       )
