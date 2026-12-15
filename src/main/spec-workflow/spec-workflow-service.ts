@@ -333,6 +333,24 @@ function findingFile(changeId: string, finding: SpecCritiqueFinding) {
     : 'docs/changes/' + changeId + '/' + target;
 }
 
+function recordResolutions(
+  wf: RequirementSpecWorkflow,
+  res: Readonly<Record<string, string>> | undefined,
+) {
+  return wf.critiqueFindings.map(finding => {
+    const resolution = res?.[finding.id]?.trim();
+    if (!resolution || finding.status !== 'open') return finding;
+    return {
+      ...finding,
+      resolution,
+      status:
+        finding.severity === 'blocking'
+          ? ('open' as const)
+          : ('resolved' as const),
+    };
+  });
+}
+
 function reconcileFindings(
   wf: RequirementSpecWorkflow,
   closed: readonly DocReviewAnnotation[],
@@ -1267,11 +1285,7 @@ export class SpecWorkflowService {
       };
 
       // Older reviewers may return explicit finding IDs instead of annotation votes.
-      if (
-        outcome === 'approved' &&
-        existing.revisionDigest === documentDigest &&
-        approvals.size
-      ) {
+      if (existing.revisionDigest === documentDigest && approvals.size) {
         for (const finding of existing.critiqueFindings) {
           if (
             finding.status !== 'open' ||
@@ -1333,7 +1347,11 @@ export class SpecWorkflowService {
         existing.workspacePath,
         pending,
         ballots,
-        outcome === 'approved',
+        {
+          messageId,
+          documentDigest,
+          raisedAgain: new Set(linkedFindings.map(item => item.annotationId)),
+        },
       );
       let updated: RequirementSpecWorkflow = {
         ...reviewingWf,
@@ -1418,13 +1436,7 @@ export class SpecWorkflowService {
       return q;
     });
 
-    const nextFindings = existing.critiqueFindings.map(f => {
-      const res = resolveFindings[f.id]?.trim();
-      if (f.status === 'open' && res) {
-        return {...f, status: 'resolved' as const, resolution: res};
-      }
-      return f;
-    });
+    const nextFindings = recordResolutions(existing, resolveFindings);
 
     let updated: RequirementSpecWorkflow = {
       ...existing,
@@ -1488,6 +1500,77 @@ export class SpecWorkflowService {
           needsDecision: needsAnnotationDecision(a),
         };
       });
+  }
+
+  reviewAssignments(
+    wf: RequirementSpecWorkflow,
+    blockers = this.annotationBlockers(wf),
+  ) {
+    const pending = new Map(blockers.map(a => [a.id, a]));
+    const prefix = 'docs/changes/' + wf.changeId + '/';
+    const work = new Map<
+      string,
+      {
+        owner: string;
+        file: string;
+        findingIds: string[];
+        annotationIds: string[];
+      }
+    >();
+    const assign = (
+      file: string,
+      findingId?: string,
+      annotationId?: string,
+      recheck = false,
+    ) => {
+      const item = annotationId ? pending.get(annotationId) : undefined;
+      const rel = file.startsWith(prefix) ? file.slice(prefix.length) : '';
+      const owner = item?.needsDecision
+        ? 'human'
+        : recheck &&
+            !item?.votes.some(
+              v =>
+                v.stance === 'revise' &&
+                v.reviewMessageId ===
+                  wf.reviewRounds.at(-1)?.annotationMessageId,
+            )
+          ? 'independent-critic'
+          : /^(?:proposal|prd)\.md$/.test(rel)
+            ? 'pm-analyst'
+            : rel === 'test.md'
+              ? 'qa-visual-verifier'
+              : /^(?:design|spec|tasks|specs\/[\w-]+\/spec|tasks\/[\w.-]+)\.md$/.test(
+                    rel,
+                  )
+                ? 'architect-lead'
+                : 'independent-critic';
+      const key = owner + '|' + file;
+      const entry = work.get(key) ?? {
+        file,
+        owner,
+        findingIds: [],
+        annotationIds: [],
+      };
+      if (findingId) entry.findingIds.push(findingId);
+      if (annotationId && !entry.annotationIds.includes(annotationId))
+        entry.annotationIds.push(annotationId);
+      work.set(key, entry);
+    };
+    const referenced = new Set<string>();
+    for (const finding of wf.critiqueFindings) {
+      if (finding.status !== 'open' || finding.severity !== 'blocking')
+        continue;
+      if (finding.annotationId) referenced.add(finding.annotationId);
+      assign(
+        findingFile(wf.changeId, finding),
+        finding.id,
+        finding.annotationId,
+        !!finding.resolution,
+      );
+    }
+    for (const b of blockers)
+      if (!referenced.has(b.id)) assign(b.filePath, undefined, b.id);
+    return [...work.values()];
   }
 
   async prepareFreeze(id: string, retry = false) {
@@ -1890,16 +1973,7 @@ export class SpecWorkflowService {
       }
     }
 
-    const updatedFindings = existing.critiqueFindings.map(finding => {
-      const resolution = input.resolveFindings?.[finding.id]?.trim();
-      if (!resolution || finding.status !== 'open') return finding;
-      if (finding.severity === 'blocking') return {...finding, resolution};
-      return {
-        ...finding,
-        status: 'resolved' as const,
-        resolution,
-      };
-    });
+    const updatedFindings = recordResolutions(existing, input.resolveFindings);
 
     const nextAcceptancePlan =
       input.acceptancePlan !== undefined
