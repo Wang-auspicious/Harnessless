@@ -1022,19 +1022,37 @@ export function EngineeringTasksView({
                       aria-hidden
                     />
                     <small>{task.code}</small>
-                    <span>{task.title}</span>
+                    <span>
+                      {task.title}
+                      {task.acceptance && task.acceptance.state !== 'ready' && (
+                        <small className="eno-node-reason">
+                          {task.acceptance.reason}
+                        </small>
+                      )}
+                    </span>
                     <small>
-                      {task.status === 'completed'
-                        ? t(language, '已完成', 'Done')
-                        : task.status === 'in_progress'
-                          ? t(language, '进行中', 'Active')
-                          : task.status === 'failed'
-                            ? t(language, '失败', 'Failed')
-                            : task.status === 'blocked'
-                              ? t(language, '受阻', 'Blocked')
-                              : t(language, '待处理', 'Pending')}
+                      {task.acceptance?.state === 'held'
+                        ? t(language, '暂缓', 'On hold')
+                        : task.acceptance?.state === 'passed'
+                          ? t(language, '已验收', 'Verified')
+                          : task.acceptance?.state === 'failed'
+                            ? t(language, '返工', 'Rework')
+                            : task.acceptance?.state === 'waiting'
+                              ? t(language, '等前置', 'Waiting')
+                              : task.acceptance?.state === 'group' ||
+                                  task.acceptance?.state === 'review'
+                                ? t(language, '待复核', 'Review')
+                                : task.status === 'completed'
+                                  ? t(language, '已完成', 'Done')
+                                  : task.status === 'in_progress'
+                                    ? t(language, '进行中', 'Active')
+                                    : task.status === 'failed'
+                                      ? t(language, '失败', 'Failed')
+                                      : task.status === 'blocked'
+                                        ? t(language, '受阻', 'Blocked')
+                                        : t(language, '待处理', 'Pending')}
                     </small>
-                    <span className="eno-flow-link">Flow ›</span>
+                    <span className="eno-flow-link">Flow</span>
                   </button>
                 ))}
               </section>

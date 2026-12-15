@@ -110,6 +110,10 @@
   padding-block-start: 0.5rem;
 }
 .quality-acceptance-card summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  list-style: none;
   cursor: pointer;
 }
 .quality-acceptance-card code,

@@ -695,8 +695,8 @@ export function ExecutionFlowCanvas({
                         >
                           {t(
                             language,
-                            `展开层级 (${node.drilldownCount}) ›`,
-                            `Drill down (${node.drilldownCount}) ›`,
+                            `展开层级 (${node.drilldownCount})`,
+                            `Drill down (${node.drilldownCount})`,
                           )}
                         </button>
                       ) : activeLevel.level === 'drilldown' &&
@@ -804,7 +804,7 @@ export function ExecutionFlowCanvas({
                   className="eflow-io-link-btn"
                   onClick={() => handleOpenLinkedThread(selectedNode)}
                 >
-                  {t(language, '打开对话 ›', 'Open thread ›')}
+                  {t(language, '打开对话', 'Open thread')}
                 </button>
               ) : null}
               {selectedNode?.linkedTaskId && onRetryTask ? (

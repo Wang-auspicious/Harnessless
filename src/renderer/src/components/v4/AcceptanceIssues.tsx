@@ -203,8 +203,15 @@ export function AcceptanceIssues({
       {decisions.length > 0 && (
         <section>
           <h4>
-            {t(language, '需要你决定', 'Your decision')} · {decisions.length}
+            {t(language, '发布前检查', 'Before release')} · {decisions.length}
           </h4>
+          <div className="qa-note">
+            {t(
+              language,
+              '保留现有限制。管家可继续其他工作。',
+              'Restrictions remain in place. Other work can continue.',
+            )}
+          </div>
           {decisions.map(note)}
         </section>
       )}
@@ -228,7 +235,7 @@ export function AcceptanceIssues({
       {count > 0 && (
         <section>
           <h4>
-            {t(language, '待复核批注', 'Review notes')} · {count}
+            {t(language, 'Bot 复核记录', 'Bot review notes')} · {count}
           </h4>
           <div className="qa-note">
             {t(
