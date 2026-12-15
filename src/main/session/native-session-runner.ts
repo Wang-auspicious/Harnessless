@@ -20,6 +20,7 @@ import {
   draftAuthorScope,
   nextDraftDocument,
   draftDocumentWorkflow,
+  reviewBudgetExhausted,
 } from '../spec-workflow/draft-document-gate.ts';
 import {createHash, randomUUID} from 'node:crypto';
 import {
@@ -1782,6 +1783,60 @@ export class NativeSessionRunner {
         args: Record<string, unknown>,
       ) => {
         if (
+          [
+            'thread_spawn',
+            'thread_resume',
+            'thread_steer',
+            'bot_message',
+            'spec_workflow_run',
+          ].includes(toolName)
+        ) {
+          for (const entry of pendingDecisions()) {
+            if (!entry.payload.repairRound) continue;
+            const wf = this.getSpecWorkflows?.()
+              ?.store.list(cwd)
+              .find(w => w.id === entry.payload.workflowId);
+            if (
+              !wf ||
+              wf.reviewRounds.at(-1)?.round !== entry.payload.repairRound
+            )
+              continue;
+            const target = args.workflowId ?? activeWorkflowId;
+            const blocked =
+              toolName === 'spec_workflow_run'
+                ? ['review', 'revise', 'compile_cards', 'freeze'].includes(
+                    String(args.action),
+                  ) &&
+                  (!args.workflowId || args.workflowId === wf.id)
+                : toolName === 'thread_spawn'
+                  ? Array.isArray(args.targetFiles) &&
+                    args.targetFiles.some(
+                      f =>
+                        typeof f === 'string' &&
+                        f.startsWith('docs/changes/' + wf.changeId + '/'),
+                    )
+                  : toolName === 'bot_message'
+                    ? !target || target === wf.id
+                    : (toolName === 'thread_resume' ||
+                        args.action === 'continue') &&
+                      typeof args.threadId === 'string' &&
+                      !!this.store.db
+                        .prepare(
+                          'SELECT 1 FROM v4_visible_chief_threads t, json_each(t.scope_json) f WHERE t.id=? AND t.repo_id=? AND t.source_session_id=? AND instr(f.value,?)=1',
+                        )
+                        .get(
+                          args.threadId,
+                          session.repoId,
+                          session.id,
+                          'docs/changes/' + wf.changeId + '/',
+                        );
+            if (blocked)
+              throw Error(
+                'Repair budget exhausted. Wait for the existing project decision. Do not retry or edit the draft directly.',
+              );
+          }
+        }
+        if (
           toolName === 'group_message' &&
           typeof args.groupId === 'string' &&
           typeof args.message === 'string'
@@ -1877,6 +1932,112 @@ export class NativeSessionRunner {
       let activeWorkflowId: string | undefined;
       const pendingDecisions = () =>
         this.journalStore.pendingDecisions(session.id, post.channelId);
+      const recordDecision = (
+        args: Record<string, unknown>,
+        repairRound?: number,
+      ) => {
+        const question =
+          typeof args.question === 'string' ? args.question.trim() : '';
+        if (!question) {
+          throw new Error('decision_ask requires a non-empty question.');
+        }
+        const options = Array.isArray(args.options) ? args.options : [];
+        const decisionKey = buildJournalItemKey(
+          'decision_prompt',
+          turnId,
+          createHash('sha256')
+            .update(question.trim().normalize('NFKC'))
+            .digest('hex'),
+        );
+        const summary =
+          typeof args.summary === 'string' ? args.summary : undefined;
+        const previous = pendingDecisions().find(
+          e =>
+            (e.payload.repairRound &&
+              e.payload.workflowId === activeWorkflowId) ||
+            e.itemKey === decisionKey ||
+            (e.payload.question === question &&
+              e.payload.workflowId === activeWorkflowId),
+        );
+        if (isCurrent() && !previous) {
+          const decEntry = this.journalStore.upsertStreamItem({
+            sessionId: session.id,
+            channelId: post.channelId,
+            turnId,
+            attemptId,
+            kind: 'decision_prompt',
+            itemKey: decisionKey,
+            status: 'pending',
+            payload: {
+              question,
+              summary,
+              options,
+              workflowId: activeWorkflowId,
+              ...(repairRound ? {repairRound} : {}),
+            },
+          });
+          emitEntry(decEntry);
+        }
+        return {
+          ok: true,
+          recorded: true,
+          nextStep:
+            'Leave the decision to the user. Continue independent work. Do not freeze or publish while this decision is pending.',
+          question,
+          summary,
+          options,
+        };
+      };
+      const pauseForBudget = (reviewed: RequirementSpecWorkflow) => {
+        const receipt = reviewed.reviewRounds.at(-1);
+        const openBlocking = reviewed.critiqueFindings.filter(
+          f => f.severity === 'blocking' && f.status === 'open',
+        );
+        const budgetPause =
+          !reviewed.freezeManifest &&
+          !openBlocking.some(f => f.summary.startsWith('[VETO]')) &&
+          openBlocking.length > 0 &&
+          reviewBudgetExhausted(reviewed.reviewRounds);
+        if (budgetPause && receipt) {
+          activeWorkflowId = reviewed.id;
+          const zh = language === 'zh-CN';
+          recordDecision(
+            {
+              question: zh
+                ? reviewed.changeId +
+                  ' 的两轮修订已用完，是否再定向修订并复评一次？'
+                : 'Allow one additional targeted repair and review for ' +
+                  reviewed.changeId +
+                  ' after two repair rounds?',
+              summary: openBlocking
+                .map(f => f.id + ' · ' + f.targetDoc + ' · ' + f.summary)
+                .join('\n'),
+              options: [
+                {
+                  id: 'repair-once',
+                  label: zh
+                    ? '追加一次定向修订与复评'
+                    : 'Allow one targeted repair and review',
+                  tradeoff: zh
+                    ? '只处理当前阻断，不含签批。'
+                    : 'Only current blockers. No sign-off.',
+                },
+                {
+                  id: 'pause',
+                  label: zh ? '保留现场并暂停' : 'Pause and retain the draft',
+                  tradeoff: zh
+                    ? '保留全部异议，暂不交接。'
+                    : 'Keep all findings open and defer handoff.',
+                },
+              ],
+            },
+            receipt.round,
+          );
+          return true;
+        }
+
+        return false;
+      };
       let pendingHostCalls = 0;
       const requestedSignoffs = new Set<string>();
       let approvedSignoff: {revision: string; callId: string} | undefined;
@@ -2208,54 +2369,7 @@ export class NativeSessionRunner {
               items: planItems,
             };
           } else if (toolName === 'decision_ask') {
-            const question =
-              typeof args.question === 'string' ? args.question.trim() : '';
-            if (!question) {
-              throw new Error('decision_ask requires a non-empty question.');
-            }
-            const options = Array.isArray(args.options) ? args.options : [];
-            const decisionKey = buildJournalItemKey(
-              'decision_prompt',
-              turnId,
-              createHash('sha256')
-                .update(question.trim().normalize('NFKC'))
-                .digest('hex'),
-            );
-            const summary =
-              typeof args.summary === 'string' ? args.summary : undefined;
-            const previous = pendingDecisions().find(
-              e =>
-                e.itemKey === decisionKey ||
-                (e.payload.question === question &&
-                  e.payload.workflowId === activeWorkflowId),
-            );
-            if (isCurrent() && !previous) {
-              const decEntry = this.journalStore.upsertStreamItem({
-                sessionId: session.id,
-                channelId: post.channelId,
-                turnId,
-                attemptId,
-                kind: 'decision_prompt',
-                itemKey: decisionKey,
-                status: 'pending',
-                payload: {
-                  question,
-                  summary,
-                  options,
-                  workflowId: activeWorkflowId,
-                },
-              });
-              emitEntry(decEntry);
-            }
-            result = {
-              ok: true,
-              recorded: true,
-              nextStep:
-                'Leave the decision to the user. Continue independent work. Do not freeze or publish while this decision is pending.',
-              question,
-              summary,
-              options,
-            };
+            result = recordDecision(args);
           } else if (toolName === 'repo_inspect') {
             const repoId =
               typeof args.repoId === 'string' ? args.repoId.trim() : '';
@@ -2561,6 +2675,9 @@ export class NativeSessionRunner {
               const receipt = reviewReceipt(reviewed);
               const annotations = specWorkflows.annotationBlockers(reviewed);
               pendingReviewDecision = annotations.some(a => a.needsDecision);
+              const budgetPause =
+                !pendingReviewDecision && pauseForBudget(reviewed);
+              pendingReviewDecision ||= budgetPause;
               result = {
                 ok:
                   receipt?.outcome === 'approved' &&
@@ -2592,23 +2709,25 @@ export class NativeSessionRunner {
                   doc: f.targetDoc,
                   summary: f.summary,
                 })),
-                nextStep: reviewed.freezeManifest
-                  ? 'The pending freeze completed. Report the frozen specification.'
-                  : annotations.some(a => a.needsDecision)
-                    ? 'Use the project chat decision card to resolve disputes or vetoes. Do not request manual reviewer votes.'
-                    : annotations.length && !openBlocking.length
-                      ? 'Inspect revise votes and missing evidence. Fix real issues and repeat formal review, never request manual reviewer votes.'
-                      : openBlocking.some(f => f.summary.startsWith('[VETO]'))
-                        ? 'Bring the VETO to the user through the Chief with its evidence and alternatives.'
-                        : receipt?.outcome === 'partial' ||
-                            (!openBlocking.length &&
-                              receipt?.missingReviewers.length)
-                          ? 'Inspect missing or failed reviewer receipts. Repeat the formal review for this workflow and stage in fresh read-only sessions. Include the independent critic and an author Bot; they may use the same model.'
-                          : openBlocking.length > 0
-                            ? `There are ${openBlocking.length} open BLOCKING finding(s). Steer the specialist author to fix the affected files on disk, record concrete resolutions with spec_workflow_run(action="revise", workflowId="${reviewed.id}", resolveFindings={...}), and re-run review.`
-                            : reviewStage === 'spec'
-                              ? `Stop here for requirements-only work. For implementation, follow draftDispatch. Compile missing cards before delegating uncovered docs/changes/${reviewed.changeId}/tasks/T*.md to pm-analyst or architect-lead, and only after those files, test.md to qa-visual-verifier, then run reviewStage="tasks_and_test" and freeze.`
-                              : `Review converged cleanly. Call spec_workflow_run(action="freeze", workflowId="${reviewed.id}") to freeze frontmatter & SHA-256 evidence and hand off tasks.`,
+                nextStep: budgetPause
+                  ? 'Repair budget exhausted. The host recorded a project decision card. Stop here. Do not ask again, dispatch, edit, or run another review.'
+                  : reviewed.freezeManifest
+                    ? 'The pending freeze completed. Report the frozen specification.'
+                    : annotations.some(a => a.needsDecision)
+                      ? 'Use the project chat decision card to resolve disputes or vetoes. Do not request manual reviewer votes.'
+                      : annotations.length && !openBlocking.length
+                        ? 'Inspect revise votes and missing evidence. Fix real issues and repeat formal review, never request manual reviewer votes.'
+                        : openBlocking.some(f => f.summary.startsWith('[VETO]'))
+                          ? 'Bring the VETO to the user through the Chief with its evidence and alternatives.'
+                          : receipt?.outcome === 'partial' ||
+                              (!openBlocking.length &&
+                                receipt?.missingReviewers.length)
+                            ? 'Inspect missing or failed reviewer receipts. Repeat the formal review for this workflow and stage in fresh read-only sessions. Include the independent critic and an author Bot; they may use the same model.'
+                            : openBlocking.length > 0
+                              ? `There are ${openBlocking.length} open BLOCKING finding(s). Steer the specialist author to fix the affected files on disk, record concrete resolutions with spec_workflow_run(action="revise", workflowId="${reviewed.id}", resolveFindings={...}), and re-run review.`
+                              : reviewStage === 'spec'
+                                ? `Stop here for requirements-only work. For implementation, follow draftDispatch. Compile missing cards before delegating uncovered docs/changes/${reviewed.changeId}/tasks/T*.md to pm-analyst or architect-lead, and only after those files, test.md to qa-visual-verifier, then run reviewStage="tasks_and_test" and freeze.`
+                                : `Review converged cleanly. Call spec_workflow_run(action="freeze", workflowId="${reviewed.id}") to freeze frontmatter & SHA-256 evidence and hand off tasks.`,
               };
             } else if (action === 'revise') {
               const wfId =
@@ -3100,7 +3219,51 @@ export class NativeSessionRunner {
       let transcriptPath: string | null = null;
       let providerSessionId: string | null = null;
 
-      if (binding?.kind === 'provider') {
+      // A retry supersedes its old journal entries, but not a completed review on disk.
+      const restoreBudgetDecision = () => {
+        if (attemptId <= 1 || turn.readOnly || locked) return false;
+        const service = this.getSpecWorkflows?.();
+        if (!service) return false;
+        const prior = this.journalStore.listTurnEntries(turnId);
+        return service.store.list(cwd).some(w => {
+          const last = w.reviewRounds.at(-1);
+          if (
+            !last ||
+            w.status !== 'changes_requested' ||
+            !reviewBudgetExhausted(w.reviewRounds)
+          )
+            return false;
+          const sameReview = prior.some(e => {
+            if (
+              e.attemptId === attemptId ||
+              e.sessionId !== session.id ||
+              e.kind !== 'tool_call' ||
+              e.payload.tool !== 'spec_workflow_run'
+            )
+              return false;
+            const input = e.payload.input as
+              {action?: string; workflowId?: string} | undefined;
+            return (
+              input?.action === 'review' &&
+              input.workflowId === w.id &&
+              e.createdAt <= last.startedAt &&
+              e.updatedAt >= last.completedAt
+            );
+          });
+          return (
+            sameReview &&
+            !service.annotationBlockers(w).some(a => a.needsDecision) &&
+            pauseForBudget(w)
+          );
+        });
+      };
+      if (restoreBudgetDecision()) {
+        modelLabel = 'Harnessless';
+        finalText =
+          language === 'zh-CN'
+            ? '已恢复上一轮评审的决策卡。两轮修订已用完，等待你的决定。未重复派工或复评。'
+            : 'Restored the review decision after two repair rounds. Waiting for your decision without dispatching more work.';
+      } else if (binding?.kind === 'provider') {
         const userPrompt = this.buildTurnPrompt(
           turn,
           false,

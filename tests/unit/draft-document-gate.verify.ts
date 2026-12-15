@@ -4,6 +4,7 @@ import {
   draftDocumentWorkflow,
   checkDraftDocument,
   normalizeDraftHeader,
+  reviewBudgetExhausted,
 } from '../../src/main/spec-workflow/draft-document-gate.ts';
 test('only exact documents of the mutable change can use the Phase 1 gate', () => {
   const draft = {
@@ -45,6 +46,43 @@ test('only exact documents of the mutable change can use the Phase 1 gate', () =
     checkDraftDocument(paths[1]!, frozenHeader).some(e =>
       e.includes('status: draft'),
     ),
+  );
+});
+
+test('two distinct rejected repairs exhaust the same stage across partial receipts and intervening spec approval', () => {
+  const first = {
+    reviewStage: 'tasks_and_test',
+    outcome: 'changes_requested',
+    documentDigest: 'a',
+    round: 7,
+  } as const;
+  const history = [
+    first,
+    {...first, round: 8, reviewStage: 'spec', outcome: 'approved'},
+    {...first, round: 9, documentDigest: 'b'},
+    {...first, round: 10, documentDigest: 'c', outcome: 'partial'},
+  ] as const;
+  assert.equal(
+    reviewBudgetExhausted([
+      ...history,
+      {...first, round: 11, documentDigest: 'b'},
+    ]),
+    false,
+  );
+  assert.equal(
+    reviewBudgetExhausted([
+      ...history,
+      {...first, round: 11, documentDigest: 'c'},
+    ]),
+    true,
+  );
+  assert.equal(
+    reviewBudgetExhausted([
+      ...history,
+      {...first, round: 11, outcome: 'approved'},
+      {...first, round: 12, documentDigest: 'c'},
+    ]),
+    false,
   );
 });
 

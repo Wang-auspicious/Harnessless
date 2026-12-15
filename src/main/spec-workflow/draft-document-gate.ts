@@ -37,6 +37,28 @@ export function draftDocumentWorkflow<
   );
 }
 
+export function reviewBudgetExhausted(
+  rounds: readonly Pick<
+    RequirementSpecWorkflow['reviewRounds'][number],
+    'reviewStage' | 'outcome' | 'documentDigest' | 'specDigest' | 'round'
+  >[],
+) {
+  const last = rounds.at(-1);
+  if (last?.outcome !== 'changes_requested') return false;
+  const rejected = new Set<string | number>();
+  for (let i = rounds.length - 1; i >= 0; i--) {
+    const r = rounds[i]!;
+    if (r.reviewStage !== last.reviewStage || r.outcome === 'partial') continue;
+    if (r.outcome === 'approved') break;
+    const digest =
+      r.reviewStage === 'spec'
+        ? (r.specDigest ?? r.documentDigest)
+        : r.documentDigest;
+    rejected.add(digest ?? r.round);
+  }
+  return rejected.size >= 3;
+}
+
 export function draftInputs(workflow: RequirementSpecWorkflow, target: string) {
   const prefix = 'docs/changes/' + workflow.changeId + '/';
   const rel = target.slice(prefix.length);
