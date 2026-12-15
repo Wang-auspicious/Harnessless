@@ -30,7 +30,7 @@ export function guardCandidatePatch(
   ];
   // The repository command can delegate to these scripts. Keep its baseline definition intact.
   const executableScripts =
-    /^[-+][^\n]*["'](?:test(?::[^"']+)?|verify(?::[^"']+)?|typecheck|lint|build)["']\s*:/m;
+    /^[-+][^\n]*["'](?:(?:pre|post)?(?:start|test)(?::[^"']+)?|verify(?::[^"']+)?|typecheck|lint|build)["']\s*:/m;
   for (const part of patch.split(/(?=^diff --git )/m)) {
     if (
       /^diff --git a\/(?:.*\/)?package\.json b\//m.test(part) &&
@@ -40,7 +40,12 @@ export function guardCandidatePatch(
           part,
         )
       ) &&
-      executableScripts.test(part)
+      (executableScripts.test(
+        part.replace(/\\u([0-9a-f]{4})/gi, (_, hex) =>
+          String.fromCharCode(parseInt(hex, 16)),
+        ),
+      ) ||
+        /^[-+].*["']scripts["']\s*:/m.test(part))
     )
       findings.push(
         'Candidate changes the repository verification command definition.',

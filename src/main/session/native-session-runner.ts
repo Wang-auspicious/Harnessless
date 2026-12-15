@@ -24,6 +24,7 @@ import {
 } from '../spec-workflow/draft-document-gate.ts';
 import {createHash, randomUUID} from 'node:crypto';
 import {
+  checkThreadContinuation,
   projectDirectoryIdentity,
   turnHostPermission,
 } from './project-operation-permission.ts';
@@ -43,7 +44,10 @@ import {
   preferredPlanningBot,
 } from '../bots/chief-stage-routing.ts';
 import {listChiefThreads} from '../bots/chief-thread-tools.ts';
-import type {ChiefToolContext} from '../bots/chief-tool-contract.ts';
+import {
+  chiefToolSchemas,
+  type ChiefToolContext,
+} from '../bots/chief-tool-contract.ts';
 import {chiefToolOutput, chiefToolTarget} from '../bots/chief-tool-display.ts';
 import type {ChiefTools} from '../bots/chief-tools.ts';
 import type {ChiefWorkerEscalation} from '../bots/chief-worker-reports.ts';
@@ -262,6 +266,7 @@ export interface NativeSessionRunnerOptions {
   readonly turnMachine?: TurnStateMachine;
   readonly persistentPool?: PersistentCliPool;
   readonly getSpecWorkflows?: () => SpecWorkflowService | undefined;
+  readonly onNodePassed?: () => void;
   readonly getRunAcceptance?: () => RunAcceptance | undefined;
   readonly getOrchestration?: () => OrchestrationStore | undefined;
   readonly getTaskAdapter?: () => TaskProjectionAdapter | undefined;
@@ -431,6 +436,22 @@ export class NativeSessionRunner {
           return;
         revision = signoffRevision;
       } else revision = service.reviewSnapshot(wf.id);
+    } else if (tool === 'thread_resume' && typeof args.threadId === 'string') {
+      const row = this.store.db
+        .prepare(
+          `SELECT t.status,t.base_commit,t.branch,t.worktree_path,t.scope_json,t.bot_id,t.updated_at,
+        (SELECT MAX(id) FROM chief_thread_events WHERE thread_id=t.id) last_event
+        FROM v4_visible_chief_threads t WHERE t.id=? AND t.session_id=? AND t.source_session_id=?
+        AND t.repo_id=? AND t.operation IS NULL AND t.thread_kind='engineering' AND t.status IN ('failed','paused','ready')`,
+        )
+        .get(args.threadId, session.id, session.id, session.repoId);
+      const repo = this.store.getRepository(session.repoId);
+      if (!row || !repo) return;
+      revision = JSON.stringify([
+        row,
+        repo.verifyCommandRevision,
+        repo.verifyCommand,
+      ]);
     } else if (
       ![
         'repo_inspect',
@@ -604,6 +625,7 @@ export class NativeSessionRunner {
   readonly turnMachine: TurnStateMachine;
   readonly persistentPool: PersistentCliPool;
   private readonly getSpecWorkflows?: () => SpecWorkflowService | undefined;
+  private readonly onNodePassed?: () => void;
   private readonly getRunAcceptance?: () => RunAcceptance | undefined;
   private readonly getOrchestration?: () => OrchestrationStore | undefined;
   private readonly getTaskAdapter?: () => TaskProjectionAdapter | undefined;
@@ -626,6 +648,7 @@ export class NativeSessionRunner {
     this.publish = options.publish;
     this.getSpecWorkflows = options.getSpecWorkflows;
     this.getRunAcceptance = options.getRunAcceptance;
+    this.onNodePassed = options.onNodePassed;
     this.getOrchestration = options.getOrchestration;
     this.getTaskAdapter = options.getTaskAdapter;
     this.journalStore = options.journalStore ?? new SessionJournalStore(store);
@@ -1131,11 +1154,12 @@ export class NativeSessionRunner {
       '  2. For managed change packages always use draftDispatch, never direct Write, Edit or shell writes. Author one file per thread. The host includes upstream documents in the author input and checks them before publication. Follow the next draftDispatch returned by each publication, without another start or shell read. PM writes proposal.md first, then prd.md. Architect writes design.md when required, then one specs/<capability>/spec.md per capability. Requirements-only work stops after specification review.',
       '  3. Evidence-Based Spec Convergence: call spec_workflow_run(action="review", workflowId, reviewStage="spec") so PM/Architect/Critic/QA inspect actual files on disk in the fixed review council. Reviewers MUST respect locked Non-Goals and only raise evidence-backed hard defects. Run both review and re-review with this tool in fresh read-only reviewer sessions, including when a Bot Home thread reports an active writer. The independent critic can use the same model as the author. For mixed findings use rework by file and owner. Leave human decisions to the person. Recheck reported fixes through formal review. Send only unresolved author work to the named specialist, call spec_workflow_run(action="revise", workflowId, resolveFindings={...}), and re-run review within the two-round repair budget. Escalate an exhausted budget with the unresolved evidence. Historical annotations are rechecked automatically during formal review and freeze. Never ask the user to register Bot votes. Repair technical disagreements independently. Preserve restrictions on release and only request sign-off when the actual decision is due. Use decision_ask for other product tradeoffs.',
       '  4. Coding stage only, after current spec approval and only if implementation was requested. Publish in order, one file per dispatch: delegate to pm-analyst/architect-lead + qa-visual-verifier via thread_spawn to author:',
-      '     (a) docs/changes/<change-id>/tasks.md with Stage directives (<!-- stage: P1 | name: ... | gate: inner-loop -->), explicit checkpoints (cp:cp-1.1.1), and immutable concise task lines: `- [ ] **Task 1.1.1** 极简动宾标题 <!-- id:1.1.1 parent:- deps:- owner:core-builder scope:src/... req:REQ-01 cp:cp-1.1.1 -->` plus a Mermaid DAG mapping Task x.x.x nodes to CP-1/CP-2/CP-3 stage checkpoints. For a new tasks.md the host renders structured keys, dependencies, steps, limits and checks from the approved specs. For an empty Node project with no verification command, scope the first task to package.json, the smallest real module and its assertion-bearing test, with only scripts.test matching node --test <scoped-file>.test.mjs. Add start and other scripts in a later dependent integration task. Keep shared-entry wiring in a single serial merge task at CP-2 so parallel workers never collide on the same entry file.',
+      '     (a) docs/changes/<change-id>/tasks.md with Stage directives (<!-- stage: P1 | name: ... | gate: inner-loop -->), explicit checkpoints (cp:cp-1.1.1), and immutable concise task lines: `- [ ] **Task 1.1.1** 极简动宾标题 <!-- id:1.1.1 parent:- deps:- owner:core-builder scope:src/... req:REQ-01 cp:cp-1.1.1 -->` plus a Mermaid DAG mapping Task x.x.x nodes to CP-1/CP-2/CP-3 stage checkpoints. For a new tasks.md the host renders structured keys, dependencies, steps, limits and checks from the approved specs. For an empty Node project with no verification command, scope the first task to package.json, the smallest real module and its assertion-bearing test, with scripts.test matching node --test <scoped-file>.test.mjs. Declare scripts.start with its exact backtick-quoted node entry command in that same task if needed. Never plan subsequent package.json edits. Include the exact scoped command in test.md. Use the registered requirement IDs in tasks and map them to PRD clauses and tests. Keep shared-entry wiring in a single serial merge task at CP-2 so parallel workers never collide on the same entry file.',
       '     (b) Use spec_workflow_run(action="compile_cards", workflowId, documentDigest) when offered. Never regenerate existing cards. Delegate only missing semantic content for per-task executable specs docs/changes/<change-id>/tasks/Task-1.1.1.md (natural concise Markdown: 对应需求, 目标文件, a ## 具体任务内容 or ## Implementation steps section with ordered steps specific to this task (include the actual data, transformation or interaction and observable result, no repeated generic checklist), 禁止事项红线, 完成校验命令 — NEVER dummy Phase/Status placeholders).',
       '     (c) docs/changes/<change-id>/test.md only after task cards. Map each REQ-ID to setup, concrete inputs, expected observable output, negative cases and evidence. For visible changes include screenshots at target widths and an independent visual inspection (read-only for builders).',
       '     Then review with spec_workflow_run(action="review", workflowId, reviewStage="tasks_and_test") and freeze with spec_workflow_run(action="freeze", workflowId).',
-      '  5. Delegated Wave Execution: use thread_spawn(threadKind="engineering", orchTaskId=<taskBindings[].taskId>, botId=<frozen owner>, autoStart=true) for handed-off tasks. The host derives targetFiles from the frozen task. A dispatch acknowledgement is not an execution result. Only report current-turn receipts as new work. Dispatch Wave 0 foundation first until CP-1 passes, then fan out disjoint-fileScope workers to core-builder via thread_spawn (passing each task its exact tasks/Task-x.x.x.md path, exact reference files, forbiddenScope/Non-Goals, and per-task verify command). Child threads run asynchronously in the background: NEVER run `sleep` or polling loops in Bash after spawning child threads. End your current turn immediately with a concise dispatch note; the host automatically enters waiting_children and wakes you with full child reports once all child threads finish. Inspect results with thread_inspect_diff / thread_inspect_trace. If mid-flight code reveals a spec flaw, revise via spec_workflow_run(action="revise", workflowId, bumpVersion=true) and only roll back the affected task branch to its upstream CP-x checkpoint.',
+      '  5. Delegated Wave Execution: use thread_spawn(repoId=<current repo>, threadKind="engineering", orchTaskId=<taskBindings[].taskId>, botId=<frozen owner>, autoStart=true) for handed-off tasks. The host derives targetFiles from the frozen task. A dispatch acknowledgement is not an execution result. Only report current-turn receipts as new work. Dispatch Wave 0 foundation first until CP-1 passes, then fan out disjoint-fileScope workers to core-builder via thread_spawn (passing each task its exact tasks/Task-x.x.x.md path, exact reference files, forbiddenScope/Non-Goals, and per-task verify command). Child threads run asynchronously in the background: NEVER run `sleep` or polling loops in Bash after spawning child threads. End your current turn immediately with a concise dispatch note; the host automatically enters waiting_children and wakes you with full child reports once all child threads finish. Inspect results with thread_inspect_diff / thread_inspect_trace. If mid-flight code reveals a spec flaw, revise via spec_workflow_run(action="revise", workflowId, bumpVersion=true) and only roll back the affected task branch to its upstream CP-x checkpoint.',
+      '  For frozen engineering tasks, inspect the existing thread before any retry. The host supplies read-only frozen inputs, checks initial scripts, runs isolated verification and publishes a shared checkpoint. Never ask the user to create package.json, register a command or commit a baseline when this is supported. Resume a failed thread in place. Consume frozen-integration receipts. Use qa_acceptance_run mode=node for each pendingCheck before dependent dispatch. Do not repeat a passed check. A completed checkpoint is not final QA.',
       '  6. Phase 3 Verification: For TSV claims compare the final data to the original criteria with qa_acceptance_run(mode="measure",checks) even without a frozen plan. Do not estimate counts from search snippets. A measurement preview cannot approve delivery. After implementation tasks pass their per-task checks, dispatch zero-history qa-visual-verifier (and/or call qa_acceptance_run(workflowId)) for independent verification. For rework, send each open finding only to its owner with the criterion and reproduction. Check ambiguous failures before assigning a fix. Reuse retryRunId for the same workflow. Keep passing work intact. Only claim acceptance after the current evidence and human sign-off.',
       '- For browser checks, isolate the profile, use a dynamically assigned port and close only the process launched by the test. Never terminate applications by name. Capture each requested view while it is visible. Repeated copies of one frame cannot verify distinct views.',
       '- A plan checkbox records a claim, never acceptance. Read the next node id and reason. Use qa_acceptance_run(mode="node",taskId,artifacts) on that leaf before advancing. Investigate discrepancies yourself and send corrections to the owner. Cross-check actual outputs against original inputs including omitted records, negative cases and interactions. Do not ask for confirmation of a technical fix. Keep deferred publishing separate. Never release without approval.',
@@ -1817,6 +1841,10 @@ export class NativeSessionRunner {
         permissionMode === 'auto' && !turn.readOnly
           ? {
               workflows: () => this.getSpecWorkflows?.()?.store.list(cwd) ?? [],
+              ownsFrozenTask: id =>
+                this.getSpecWorkflows?.()
+                  ?.frozenThreadTasks(cwd, session.id)
+                  .some(t => t.taskId === id) ?? false,
               sameRoute: (id, cli, model) =>
                 this.bots
                   .list()
@@ -1933,19 +1961,7 @@ export class NativeSessionRunner {
             );
           }
         }
-        if (
-          (toolName === 'thread_resume' ||
-            (toolName === 'thread_steer' && args.action === 'continue')) &&
-          typeof args.threadId === 'string' &&
-          this.store.db
-            .prepare(
-              "SELECT 1 FROM v4_visible_chief_threads WHERE id=? AND repo_id=? AND source_session_id=? AND (status='queued' OR (thread_kind='engineering' AND (operation IS NOT NULL OR status IN ('running','starting'))))",
-            )
-            .get(args.threadId, session.repoId, session.id)
-        )
-          throw Error(
-            'This thread is already scheduled. No additional work started. Use thread_list_status to inspect it.',
-          );
+        checkThreadContinuation(this.store, session, toolName, args);
         if (
           toolName === 'thread_spawn' ||
           toolName === 'thread_fanout_subagents'
@@ -2170,6 +2186,11 @@ export class NativeSessionRunner {
             'Publish this file. Follow draftDispatch from its receipt directly. The host supplies versioned read-only sources. Stop at spec for a requirements-only request.',
         };
       };
+      const executionReceipts = new Map<
+        string,
+        {key: string; result: Promise<unknown>}
+      >();
+      const pendingResumes = new Set<string>();
       const repairDispatch = (workflow: RequirementSpecWorkflow) => {
         const service = this.getSpecWorkflows?.();
         if (
@@ -2229,11 +2250,54 @@ export class NativeSessionRunner {
         };
       };
       const executeHostTool = async (
+        name: string,
+        args: Record<string, unknown>,
+        callId?: string,
+      ) => {
+        const resume =
+          name === 'thread_resume' ||
+          (name === 'thread_steer' && args.action === 'continue');
+        if (!resume || typeof args.threadId !== 'string')
+          return runHostTool(name, args, callId);
+        const id = args.threadId;
+        const key = JSON.stringify([
+          name,
+          args,
+          hostPermission.approvalContext(),
+        ]);
+        const prior = callId && executionReceipts.get(callId);
+        if (prior) {
+          if (prior.key !== key)
+            throw Error('Resume request identity changed.');
+          return prior.result;
+        }
+        if (pendingResumes.has(id))
+          throw Error(
+            'This thread already has a pending continuation. Wait for its receipt.',
+          );
+        pendingResumes.add(id);
+        const result = runHostTool(name, args, callId).finally(() =>
+          pendingResumes.delete(id),
+        );
+        if (callId) executionReceipts.set(callId, {key, result});
+        return result;
+      };
+      const runHostTool = async (
         toolName: string,
         args: Record<string, unknown>,
         callId?: string,
       ): Promise<unknown> => {
         signal?.throwIfAborted();
+        if (
+          toolName === 'thread_spawn' &&
+          args.repoId === undefined &&
+          args.threadKind === 'engineering' &&
+          typeof args.orchTaskId === 'string' &&
+          repoIds.length === 1 &&
+          repoIds[0] === session.repoId &&
+          (args.sessionId === undefined || args.sessionId === session.id)
+        )
+          args = {...args, repoId: session.repoId};
         const effectiveCallId =
           callId ||
           `host-${toolName}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -2311,8 +2375,19 @@ export class NativeSessionRunner {
             throw Error('Host tool unavailable in this turn');
           checkDispatchStage(toolName, args);
           if (
+            toolName === 'thread_inspect_diff' ||
+            toolName === 'thread_inspect_trace' ||
+            toolName === 'thread_audit_turn'
+          ) {
+            const query = {...args};
+            delete query.description;
+            chiefToolSchemas[toolName].parse(query);
+          }
+          if (
             permissionMode !== 'full-access' &&
-            !hostPermission.consume(toolName, args)
+            !hostPermission.consume(toolName, args, () => {
+              permission = 'manual';
+            })
           ) {
             stage = 'authorization';
             permission = 'manual';
@@ -2645,6 +2720,10 @@ export class NativeSessionRunner {
                 workflows: list.map(wf => ({
                   id: wf.id,
                   changeId: wf.changeId,
+                  requirements: wf.requirements.map(({reqId, title}) => ({
+                    reqId,
+                    title,
+                  })),
                   status: wf.status,
                   reviewGroupId: wf.reviewGroupId,
                   ...(wf.status === 'drafting'
@@ -3146,6 +3225,19 @@ export class NativeSessionRunner {
               workspacePathKey(cwd) !== workspacePathKey(session.workspacePath)
             )
               throw Error('请选择当前项目中的任务。');
+            if (
+              args.workflowId !== undefined &&
+              !this.getSpecWorkflows?.()
+                ?.listWorkflows(cwd)
+                .some(
+                  w =>
+                    w.id === args.workflowId &&
+                    w.changeId === plan.changeId &&
+                    w.status === 'handed_off' &&
+                    w.integrity?.ok,
+                )
+            )
+              throw Error('验收工作流与当前冻结项目不匹配。');
             const qa = ['qa-visual-verifier', 'independent-critic']
               .map(id => this.bots.get(id))
               .find(
@@ -3194,6 +3286,7 @@ export class NativeSessionRunner {
               },
             });
             const next = nextNode(currentPlan(true).phases);
+            if (receipt.ok) this.onNodePassed?.();
             result = {
               ...receipt,
               next: next && {
@@ -3313,16 +3406,50 @@ export class NativeSessionRunner {
               },
             });
           } else {
-            result = await this.tools.execute(toolName, args, {
-              ...toolContextBase,
-              callId: effectiveCallId,
-              publishModelApproval: handleNativePrompt,
-              onDraftInferenceWait: (workerId, waiting) =>
-                hostPermission.setWaiting(
-                  'draft-' + effectiveCallId + '-' + workerId,
-                  waiting,
-                ),
-            });
+            const policyGate =
+              permission === 'policy_allowed' &&
+              permissionMode !== 'full-access';
+            const claim =
+              policyGate && toolName === 'thread_verify_claim'
+                ? chiefToolSchemas.thread_verify_claim.parse({
+                    threadId: args.threadId,
+                    command: args.command,
+                    ...(args.timeoutMs === undefined
+                      ? {}
+                      : {timeoutMs: args.timeoutMs}),
+                  })
+                : undefined;
+            result = await this.tools.execute(
+              claim ? 'verify_run_gates' : toolName,
+              claim ? {threadId: claim.threadId, gateSuite: 'fast'} : args,
+              {
+                ...toolContextBase,
+                callId: effectiveCallId,
+                publishModelApproval: handleNativePrompt,
+                pinnedGateOnly:
+                  policyGate && (toolName === 'verify_run_gates' || !!claim),
+                pinnedClaim: claim,
+                approvedResume:
+                  permission === 'approved' &&
+                  toolName === 'thread_resume' &&
+                  typeof args.threadId === 'string'
+                    ? args.threadId
+                    : undefined,
+                authorizationCurrent: (() => {
+                  const context = hostPermission.approvalContext();
+                  return () =>
+                    isCurrent() &&
+                    context === hostPermission.approvalContext() &&
+                    this.store.v4.getSessionOrThrow(session.id)
+                      .permissionMode === session.permissionMode;
+                })(),
+                onDraftInferenceWait: (workerId, waiting) =>
+                  hostPermission.setWaiting(
+                    'draft-' + effectiveCallId + '-' + workerId,
+                    waiting,
+                  ),
+              },
+            );
           }
 
           if (
@@ -3343,6 +3470,35 @@ export class NativeSessionRunner {
                 : undefined;
             if (wf?.status === 'drafting')
               result = {...result, draftDispatch: draftDispatch(wf)};
+          }
+          if (
+            result &&
+            typeof result === 'object' &&
+            'integrationCheckpoint' in result &&
+            'pendingCheck' in result &&
+            typeof result.pendingCheck === 'string'
+          ) {
+            pendingPublication = {
+              completed: true,
+              action:
+                'Call qa_acceptance_run mode=node for ' +
+                result.pendingCheck +
+                ' against the integrated tree. Continue independent checks before dependent dispatch.',
+            };
+          } else if (
+            result &&
+            typeof result === 'object' &&
+            'integrationCheckpoint' in result &&
+            'ready' in result &&
+            Array.isArray(result.ready) &&
+            result.ready.length
+          ) {
+            pendingPublication = {
+              completed: true,
+              ready: result.ready,
+              action:
+                'Continue the ready frozen tasks in scope. Keep final QA independent.',
+            };
           }
           const displayOutput = chiefToolOutput(result);
           const blocked =
@@ -4124,7 +4280,7 @@ export class NativeSessionRunner {
           const before = progress.size;
           if (node)
             progress.add(
-              [node.id, node.acceptance?.state, node.acceptance?.reason].join(
+              [node.id, node.acceptance?.state, node.acceptance?.basis].join(
                 ' ',
               ),
             );
@@ -4132,7 +4288,13 @@ export class NativeSessionRunner {
             if (
               n.ok &&
               n.tool !== 'plan_update' &&
-              n.tool !== 'qa_acceptance_run'
+              n.tool !== 'qa_acceptance_run' &&
+              !(
+                node?.acceptance?.state === 'failed' &&
+                /^(?:review_read_file|review_list_directory|thread_inspect_trace|thread_inspect_diff|thread_mailbox_check|thread_list_status|repo_inspect|spec_workflow_run)$/.test(
+                  n.tool,
+                )
+              )
             )
               progress.add(
                 JSON.stringify([n.tool, n.target, n.result.slice(0, 320)]),

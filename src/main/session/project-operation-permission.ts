@@ -1,3 +1,12 @@
+import {
+  frozenExecution,
+  integrationState,
+  independentRetryBase,
+  pinnedVerificationAllowed,
+} from '../spec-workflow/frozen-execution.ts';
+import {isSafeRelativeFilePath} from '../spec-workflow/scoped-file-path.ts';
+import {isConfiguredVerifyCommand} from '../../shared/repository-verification.ts';
+import {scopesOverlap} from '../core/glob-scope.ts';
 import {chiefToolSchemas} from '../bots/chief-tool-contract.ts';
 import {randomUUID} from 'node:crypto';
 import {realpathSync, statSync} from 'node:fs';
@@ -69,6 +78,38 @@ export function projectPermission(
     grant.expiresAt > Date.now()
     ? grant
     : null;
+}
+
+export function checkThreadContinuation(
+  store: ForgeStore,
+  session: MasterSession,
+  toolName: string,
+  args: Args,
+) {
+  if (
+    (toolName === 'thread_resume' ||
+      (toolName === 'thread_steer' && args.action === 'continue')) &&
+    typeof args.threadId === 'string'
+  ) {
+    const prior = store.db
+      .prepare(
+        `SELECT t.status='queued' OR (t.thread_kind='engineering' AND
+        (t.operation IS NOT NULL OR t.status IN ('running','starting'))) AS scheduled,
+        EXISTS (SELECT 1 FROM chief_thread_events e WHERE e.thread_id=t.id
+          AND e.kind='frozen-integration') AS integrated
+      FROM v4_visible_chief_threads t
+      WHERE t.id=? AND t.repo_id=? AND t.source_session_id=?`,
+      )
+      .get(args.threadId, session.repoId, session.id);
+    if (prior?.scheduled)
+      throw Error(
+        'This thread is already scheduled. No additional work started. Use thread_list_status to inspect it.',
+      );
+    if (prior?.integrated)
+      throw Error(
+        'This frozen task is already integrated. Resume and continue cannot change its tree. Read the original integrationCheckpoint via thread_list_status. Preserve any failed independent check and report the missing evidence. Do not repeat this request.',
+      );
+  }
 }
 
 export function projectControlOperation(
@@ -147,6 +188,7 @@ export function projectControlOperation(
 interface AutoScope {
   workflows(): readonly RequirementSpecWorkflow[];
   enabled(botId: string): boolean;
+  ownsFrozenTask?(id: string): boolean;
   sameRoute?(botId: string, cli: unknown, model: unknown): boolean;
 }
 
@@ -161,9 +203,46 @@ function routineOperation(
     Object.keys(args).every(k => keys.includes(k));
   const bot = args.botId;
   if (tool === 'bot_list' || tool === 'workspace_list_projects') return only();
+  if (tool === 'review_read_file') {
+    const {path, start} = args;
+    return (
+      only('path', 'start') &&
+      typeof path === 'string' &&
+      isSafeRelativeFilePath(path) &&
+      path.endsWith('.md') &&
+      (start === undefined ||
+        (typeof start === 'number' &&
+          Number.isSafeInteger(start) &&
+          start > 0)) &&
+      scope
+        .workflows()
+        .some(
+          w =>
+            w.status === 'handed_off' &&
+            w.integrity?.ok &&
+            !relative(session.workspacePath, w.workspacePath) &&
+            w.freezeManifest &&
+            path.startsWith(w.freezeManifest.changeDir + '/') &&
+            w.freezeManifest.files.some(f => f.relPath === path),
+        )
+    );
+  }
   if (tool === 'qa_acceptance_run' && args.mode === 'node')
     return (
-      only('mode', 'taskId', 'artifacts') &&
+      only('mode', 'taskId', 'artifacts', 'workflowId', 'runTitle') &&
+      (args.runTitle === undefined ||
+        (typeof args.runTitle === 'string' &&
+          args.runTitle.length <= 240 &&
+          !/[\0\r\n]/.test(args.runTitle))) &&
+      (args.workflowId === undefined ||
+        scope
+          .workflows()
+          .some(
+            w =>
+              w.id === args.workflowId &&
+              w.status === 'handed_off' &&
+              w.integrity?.ok,
+          )) &&
       typeof args.taskId === 'string' &&
       (args.artifacts === undefined ||
         (Array.isArray(args.artifacts) &&
@@ -209,6 +288,64 @@ function routineOperation(
       return false;
     }
   }
+  if (tool === 'verify_run_gates' || tool === 'thread_verify_claim') {
+    try {
+      const claim = tool === 'thread_verify_claim';
+      if (
+        claim
+          ? !only('threadId', 'command', 'timeoutMs')
+          : !only('threadId', 'gateSuite') || args.gateSuite !== 'fast'
+      )
+        return false;
+      const {threadId} = chiefToolSchemas[tool].parse(args);
+      const row = store.db
+        .prepare(
+          "SELECT t.bot_id,t.scope_json,e.data_json FROM chief_threads t JOIN chief_thread_events e ON e.thread_id=t.id WHERE t.id=? AND t.repo_id=? AND t.session_id=? AND t.source_session_id=? AND t.operation IS NULL AND t.status='ready' AND t.thread_kind='engineering' AND e.kind='frozen-integration' AND NOT EXISTS (SELECT 1 FROM chief_thread_events o WHERE o.thread_id=t.id AND o.kind='runtime-override') ORDER BY e.id DESC LIMIT 1",
+        )
+        .get(threadId, session.repoId, session.id, session.id);
+      if (!row || row.bot_id !== 'core-builder' || !scope.enabled(row.bot_id))
+        return false;
+      const cp = JSON.parse(String(row.data_json));
+      const repo = store.getRepository(session.repoId);
+      const wf = scope.workflows().find(w => w.id === cp.workflowId);
+      if (
+        !repo ||
+        wf?.status !== 'handed_off' ||
+        !scope.ownsFrozenTask?.(cp.taskId)
+      )
+        return false;
+      const plan = frozenExecution(
+        wf,
+        cp.taskId,
+        JSON.parse(String(row.scope_json)),
+      );
+      if (
+        !pinnedVerificationAllowed(
+          plan,
+          repo.verifyCommand,
+          claim ? args.command : undefined,
+        ) ||
+        plan.task.owner !== row.bot_id ||
+        cp.verification?.exitCode !== 0
+      )
+        return false;
+      return integrationState(
+        store,
+        repo.id,
+        session.id,
+        plan,
+        repo.verifyCommandRevision ?? 0,
+        repo.verifyCommand,
+      ).checkpoints.some(
+        c =>
+          c.commit === cp.commit &&
+          c.tree === cp.tree &&
+          c.taskId === plan.taskId,
+      );
+    } catch {
+      return false;
+    }
+  }
   if (tool === 'thread_resume' || tool === 'thread_steer') {
     if (
       !only(
@@ -225,17 +362,153 @@ function routineOperation(
       const {threadId} = chiefToolSchemas[tool].parse(args);
       const row = store.db
         .prepare(
-          `SELECT bot_id,scope_json FROM v4_visible_chief_threads WHERE id=? AND repo_id=? AND source_session_id=?
-      AND status IN ('ready','failed') AND operation IS NULL AND thread_kind='engineering' AND orca_task_id IS NULL
-      AND worktree_path<>'' AND NOT EXISTS(SELECT 1 FROM chief_thread_events WHERE thread_id=? AND kind='runtime-override')`,
+          `SELECT bot_id,scope_json,session_id,base_commit,dispatch_id,orca_task_id,mode,worktree_path FROM v4_visible_chief_threads WHERE id=? AND repo_id=? AND source_session_id=?
+      AND status IN ('ready','failed') AND operation IS NULL AND thread_kind='engineering'
+      AND NOT EXISTS(SELECT 1 FROM chief_thread_events WHERE thread_id=? AND kind='runtime-override')`,
         )
         .get(threadId, session.repoId, session.id, threadId);
       if (!row || !scope.enabled(String(row.bot_id))) return false;
       const paths = JSON.parse(String(row.scope_json));
       if (!Array.isArray(paths) || !paths.every(p => typeof p === 'string'))
         return false;
-      const wf = draftDocumentWorkflow(scope.workflows(), paths);
-      return !!wf && draftAuthorScope(wf, row.bot_id, paths);
+      const draft = draftDocumentWorkflow(scope.workflows(), paths);
+      if (draft)
+        return (
+          !!row.worktree_path &&
+          !row.orca_task_id &&
+          draftAuthorScope(draft, row.bot_id, paths)
+        );
+      if (
+        row.bot_id !== 'core-builder' ||
+        row.session_id !== session.id ||
+        row.mode !== 'single_worker' ||
+        !row.base_commit ||
+        (!row.worktree_path && tool !== 'thread_resume')
+      )
+        return false;
+      const saved = store.db
+        .prepare(
+          "SELECT data_json FROM chief_thread_events WHERE thread_id=? AND kind='frozen-task-binding' ORDER BY id DESC LIMIT 1",
+        )
+        .get(threadId);
+      if (!saved) return false;
+      const binding = JSON.parse(String(saved.data_json));
+      if (row.orca_task_id || row.dispatch_id) {
+        if (
+          !row.orca_task_id ||
+          !row.dispatch_id ||
+          !row.worktree_path ||
+          !store.db
+            .prepare(
+              `SELECT 1 FROM orch_tasks t JOIN orch_runs r ON r.id=t.run_id
+           JOIN orch_task_quality q ON q.task_id=t.id
+           JOIN orch_dispatches d ON d.task_id=t.id AND d.run_id=t.run_id
+           WHERE t.id=? AND r.session_id=? AND r.status='active' AND t.status='failed'
+           AND d.id=? AND d.status='failed' AND d.failure_count<3 AND d.worktree_path=?
+           AND json_extract(q.binding_json,'$.stage')='coding'
+           AND json_extract(q.binding_json,'$.workflowId')=?
+           AND NOT EXISTS(SELECT 1 FROM orch_dispatches x WHERE x.task_id=t.id AND x.attempt_number>d.attempt_number)`,
+            )
+            .get(
+              row.orca_task_id,
+              session.id,
+              row.dispatch_id,
+              row.worktree_path,
+              binding.workflowId,
+            )
+        )
+          return false;
+      }
+      const wf = scope.workflows().find(w => w.id === binding.workflowId);
+      const repo = store.getRepository(session.repoId);
+      if (
+        !repo ||
+        !wf ||
+        wf.status !== 'handed_off' ||
+        wf.freezeManifest?.frozenAt !== binding.frozenAt ||
+        !scope.ownsFrozenTask?.(binding.taskId)
+      )
+        return false;
+      const plan = frozenExecution(wf, binding.taskId, paths);
+      if (
+        !plan.entry ||
+        plan.task.owner !== row.bot_id ||
+        plan.task.id !== binding.code
+      )
+        return false;
+      const state = integrationState(
+        store,
+        repo.id,
+        session.id,
+        plan,
+        repo.verifyCommandRevision ?? 0,
+        repo.verifyCommand,
+      );
+      if (
+        state.done.has(plan.task.id) ||
+        (state.latest &&
+          state.latest.commit !== row.base_commit &&
+          !independentRetryBase(
+            plan,
+            state.checkpoints,
+            String(row.base_commit),
+          ))
+      )
+        return false;
+      const attempts = store.db
+        .prepare(
+          `SELECT kind, json_extract(data_json,'$.workerId') worker FROM chief_thread_events
+           WHERE thread_id=? AND kind IN ('worker-failed','worker-end') ORDER BY id DESC LIMIT 3`,
+        )
+        .all(threadId);
+      if (state.latest && state.latest.commit !== row.base_commit) {
+        const last = attempts[0];
+        const saved =
+          last?.kind === 'worker-failed' && last.worker
+            ? store.v4.getScopedEditReceipt(String(last.worker))
+            : undefined;
+        if (
+          !saved ||
+          saved.baseCommit !== row.base_commit ||
+          saved.sessionId !== session.id ||
+          saved.repoId !== repo.id ||
+          saved.verifyCommand !== repo.verifyCommand ||
+          saved.verifyCommandRevision !== repo.verifyCommandRevision ||
+          saved.authorizedPaths.length !== paths.length ||
+          !saved.authorizedPaths.every(p => paths.includes(p))
+        )
+          return false;
+      }
+      if (
+        attempts.length === 3 &&
+        attempts.every(
+          a =>
+            a.kind === 'worker-failed' &&
+            (!a.worker || !store.v4.getScopedEditReceipt(String(a.worker))),
+        )
+      )
+        return false;
+      if (
+        store.db
+          .prepare(
+            'SELECT 1 FROM chief_heartbeat_threads WHERE id=? AND consecutive>=2',
+          )
+          .get(threadId)
+      )
+        return false;
+      const active = store.db
+        .prepare(
+          "SELECT scope_json FROM chief_threads WHERE repo_id=? AND id<>? AND (operation IS NOT NULL OR status IN ('running','starting','queued'))",
+        )
+        .all(repo.id, threadId);
+      return (
+        !active.some(t =>
+          scopesOverlap(paths, JSON.parse(String(t.scope_json))),
+        ) &&
+        (isConfiguredVerifyCommand(repo.verifyCommand)
+          ? (repo.verifyCommandRevision ?? 0) > 0
+          : !!plan.initial)
+      );
     } catch {
       return false;
     }
@@ -372,7 +645,11 @@ function routineOperation(
     return false;
   if (args.action === 'ground')
     return (
-      only('action', 'changeId', 'rawRequest', 'nonGoals') &&
+      only('action', 'changeId', 'rawRequest', 'nonGoals', 'extraGuidance') &&
+      (args.extraGuidance === undefined ||
+        (typeof args.extraGuidance === 'string' &&
+          args.extraGuidance.length <= 4000 &&
+          !args.extraGuidance.includes('\0'))) &&
       (args.nonGoals === undefined ||
         (Array.isArray(args.nonGoals) &&
           args.nonGoals.length <= 40 &&
@@ -587,7 +864,7 @@ export function turnHostPermission(
         expires: Date.now() + 90_000,
       });
     },
-    consume(tool: string, args: Args) {
+    consume(tool: string, args: Args, onConfirmed?: () => void) {
       if (autonomous(tool, args)) return true;
       const target = key(tool, args);
       const revision = approvalContext();
@@ -597,6 +874,7 @@ export function turnHostPermission(
       );
       if (index < 0) return false;
       receipts.splice(index, 1);
+      onConfirmed?.();
       return true;
     },
   };

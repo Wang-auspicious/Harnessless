@@ -163,6 +163,8 @@ export function buildCliHostBridgeArgs(
       '-c',
       'mcp_servers.harnessless.command="node"',
       '-c',
+      'mcp_servers.harnessless.tool_timeout_sec=1200',
+      '-c',
       `mcp_servers.harnessless.args=${JSON.stringify(bridgeArgs)}`,
     ];
   }

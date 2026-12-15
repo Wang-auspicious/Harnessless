@@ -40,6 +40,15 @@ export class ProcessGrowthCircuitBreaker {
     this.cooldownMs = Math.max(500, options.cooldownMs ?? 10_000);
   }
 
+  delayForHeadroom(nowMs = Date.now()): number {
+    if (this.openUntilMs !== null) return 0;
+    const budget = Math.floor(this.maxSpawnsInWindow * 0.9);
+    const oldest = this.spawnTimestamps[this.spawnTimestamps.length - budget];
+    return oldest === undefined
+      ? 0
+      : Math.max(0, oldest + this.windowMs + 1 - nowMs);
+  }
+
   recordSpawn(label: string, nowMs = Date.now()): void {
     if (this.openUntilMs !== null) {
       if (nowMs < this.openUntilMs) {

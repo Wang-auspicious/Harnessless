@@ -377,10 +377,7 @@ export function inspectThreadWorktreeDiff(input: {
   readonly targetFiles?: readonly string[];
   readonly maxDiffChars?: number;
 }): WorktreeDiffInspection {
-  const maxDiffChars = Math.max(
-    500,
-    Math.min(input.maxDiffChars ?? 8000, 32000),
-  );
+  const maxDiffChars = Math.max(1, Math.min(input.maxDiffChars ?? 8000, 32000));
   const headSha =
     runGitSafe(input.worktreePath, ['rev-parse', 'HEAD']).trim() || null;
   const baseCommit = input.baseCommit?.trim() || null;

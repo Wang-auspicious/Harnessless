@@ -43,6 +43,14 @@ export function VerifyHtmlTab({
 
   return (
     <div className="sd-pane" data-testid="v4-verify-tab">
+      {verificationSessionId && (
+        <ProjectVerificationEditor
+          key={verificationSessionId}
+          sessionId={verificationSessionId}
+          language={language}
+          candidate={verifiedCandidate}
+        />
+      )}
       {activeSessionId ? (
         <AcceptanceDigestSection
           sessionPlan={sessionPlan}
@@ -79,15 +87,6 @@ export function VerifyHtmlTab({
               />
             </>
           ) : null}
-
-          {verificationSessionId && (
-            <ProjectVerificationEditor
-              key={verificationSessionId}
-              sessionId={verificationSessionId}
-              language={language}
-              candidate={verifiedCandidate}
-            />
-          )}
         </div>
       ) : null}
     </div>

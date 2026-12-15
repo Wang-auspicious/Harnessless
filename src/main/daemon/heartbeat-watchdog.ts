@@ -287,6 +287,11 @@ export class HeartbeatWatchdog {
       const managedDraft = t.targetFiles.some(file =>
         file.startsWith('docs/changes/'),
       );
+      const frozenTask = db
+        .prepare(
+          "SELECT 1 FROM chief_thread_events WHERE thread_id=? AND kind='frozen-task-binding'",
+        )
+        .get(t.id);
       const settledDispatch =
         failed &&
         db
@@ -298,6 +303,7 @@ export class HeartbeatWatchdog {
           .get(t.id);
       if (
         !managedDraft &&
+        !frozenTask &&
         !settledDispatch &&
         !h.retries &&
         !stalledWorker(Number(h.consecutive), null, false) &&
@@ -334,6 +340,7 @@ export class HeartbeatWatchdog {
       }
       if (
         !managedDraft &&
+        !frozenTask &&
         !settledDispatch &&
         h.checkpoint_id &&
         !t.operation

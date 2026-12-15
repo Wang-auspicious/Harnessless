@@ -160,6 +160,14 @@ export function renderTaskPlan(
     planned.some(task => task.scope.includes('package.json'))
   ) {
     const first = planned[0]!;
+    if (planned.slice(1).some(t => t.scope.includes('package.json')))
+      throw Error(
+        'Declare all scripts in the initial package.json task, including start if needed. Later tasks cannot replace verification scripts. Use explicit test file commands.',
+      );
+    if (planned.slice(1).some(t => !t.deps.length))
+      throw Error(
+        'Every later task must depend directly or transitively on the initial Node task.',
+      );
     if (first.deps.length || !plannedInitialTest(text, first.scope))
       throw Error(
         'First Node task must have no deps and include package.json and the actual test file. Set verify to the exact node --test <scoped-file>.test.mjs command used by scripts.test, not npm test.',

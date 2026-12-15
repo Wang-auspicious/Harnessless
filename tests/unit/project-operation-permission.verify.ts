@@ -54,6 +54,20 @@ test('project authority survives reopening and each dispatch observes revocation
         },
       );
     const auto = autoScope();
+    const check = {
+      mode: 'node',
+      taskId: '1.1.1/step-1',
+      runTitle: 'review scripts',
+      artifacts: ['package.json'],
+    };
+    assert.ok(auto.consume('qa_acceptance_run', check));
+    assert.ok(
+      !auto.consume('qa_acceptance_run', {...check, workflowId: 'foreign'}),
+    );
+    assert.ok(!auto.consume('qa_acceptance_run', {...check, mode: 'run'}));
+    assert.ok(
+      !auto.consume('qa_acceptance_run', {...check, command: 'npm test'}),
+    );
     const review = {
       action: 'review',
       workflowId: draft.id,

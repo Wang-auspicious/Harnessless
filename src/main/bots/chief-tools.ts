@@ -1117,7 +1117,12 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
       [
         ctx.sourceSessionId,
         ctx.sourcePostId,
-        ['bot_message', 'bot_wake', 'thread_spawn'].includes(tool)
+        ['bot_message', 'bot_wake', 'thread_spawn'].includes(tool) &&
+        !(
+          tool === 'bot_wake' &&
+          ctx.callId &&
+          ('model' in args || 'cliId' in args)
+        )
           ? tool + argHash
           : ctx.callId || tool + argHash,
       ].join('/'),
