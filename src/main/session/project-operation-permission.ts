@@ -2,6 +2,7 @@ import {
   frozenExecution,
   integrationState,
 } from '../spec-workflow/frozen-execution.ts';
+import {isSafeRelativeFilePath} from '../spec-workflow/scoped-file-path.ts';
 import {isConfiguredVerifyCommand} from '../../shared/repository-verification.ts';
 import {scopesOverlap} from '../core/glob-scope.ts';
 import {chiefToolSchemas} from '../bots/chief-tool-contract.ts';
@@ -168,6 +169,30 @@ function routineOperation(
     Object.keys(args).every(k => keys.includes(k));
   const bot = args.botId;
   if (tool === 'bot_list' || tool === 'workspace_list_projects') return only();
+  if (tool === 'review_read_file') {
+    const {path, start} = args;
+    return (
+      only('path', 'start') &&
+      typeof path === 'string' &&
+      isSafeRelativeFilePath(path) &&
+      path.endsWith('.md') &&
+      (start === undefined ||
+        (typeof start === 'number' &&
+          Number.isSafeInteger(start) &&
+          start > 0)) &&
+      scope
+        .workflows()
+        .some(
+          w =>
+            w.status === 'handed_off' &&
+            w.integrity?.ok &&
+            !relative(session.workspacePath, w.workspacePath) &&
+            w.freezeManifest &&
+            path.startsWith(w.freezeManifest.changeDir + '/') &&
+            w.freezeManifest.files.some(f => f.relPath === path),
+        )
+    );
+  }
   if (tool === 'qa_acceptance_run' && args.mode === 'node')
     return (
       only('mode', 'taskId', 'artifacts', 'workflowId', 'runTitle') &&
@@ -229,11 +254,16 @@ function routineOperation(
       return false;
     }
   }
-  if (tool === 'verify_run_gates') {
+  if (tool === 'verify_run_gates' || tool === 'thread_verify_claim') {
     try {
-      if (!only('threadId', 'gateSuite') || args.gateSuite !== 'fast')
+      const claim = tool === 'thread_verify_claim';
+      if (
+        claim
+          ? !only('threadId', 'command', 'timeoutMs')
+          : !only('threadId', 'gateSuite') || args.gateSuite !== 'fast'
+      )
         return false;
-      const {threadId} = chiefToolSchemas.verify_run_gates.parse(args);
+      const {threadId} = chiefToolSchemas[tool].parse(args);
       const row = store.db
         .prepare(
           "SELECT t.bot_id,t.scope_json,e.data_json FROM chief_threads t JOIN chief_thread_events e ON e.thread_id=t.id WHERE t.id=? AND t.repo_id=? AND t.session_id=? AND t.source_session_id=? AND t.operation IS NULL AND t.status='ready' AND t.thread_kind='engineering' AND e.kind='frozen-integration' AND NOT EXISTS (SELECT 1 FROM chief_thread_events o WHERE o.thread_id=t.id AND o.kind='runtime-override') ORDER BY e.id DESC LIMIT 1",
@@ -256,7 +286,10 @@ function routineOperation(
         JSON.parse(String(row.scope_json)),
       );
       if (
-        !plan.initial?.http ||
+        !plan.initial ||
+        (!plan.initial.http && plan.initial.command !== repo.verifyCommand) ||
+        (claim &&
+          (plan.initial.http || args.command !== plan.initial.command)) ||
         plan.task.owner !== row.bot_id ||
         cp.verification?.exitCode !== 0
       )

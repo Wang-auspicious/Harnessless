@@ -30,11 +30,14 @@ test('ProcessGrowthCircuitBreaker trips on spawn burst and recovers after cooldo
   for (let i = 0; i < 4; i += 1) {
     breaker.recordSpawn('git', 10_000 + i * 10);
   }
+  assert.equal(breaker.delayForHeadroom(10_050), 961);
+  assert.equal(breaker.delayForHeadroom(11_011), 0);
   assert.throws(
     () => breaker.recordSpawn('git', 10_050),
     /Process growth circuit breaker tripped/,
   );
   assert.equal(breaker.snapshot(10_500).state, 'open');
+  assert.equal(breaker.delayForHeadroom(10_500), 0);
 
   // Cooldown active: rejects immediately.
   assert.throws(

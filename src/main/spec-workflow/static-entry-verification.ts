@@ -1,5 +1,88 @@
 import type {ISandboxProcessRunner} from '../verification/sandbox/contracts.ts';
 
+export function fixedLoopbackPort(card: string, qa: string) {
+  const ports = new Set(
+    Array.from(
+      card.matchAll(/固定监听\s*\x60127\.0\.0\.1:([1-9]\d{3,4})\x60/g),
+      m => Number(m[1]),
+    ),
+  );
+  const [port] = ports;
+  if (
+    ports.size !== 1 ||
+    !port ||
+    port < 1024 ||
+    port > 65535 ||
+    !card.includes('端口占用时中文报错并非零退出') ||
+    !qa.includes('http://127.0.0.1:' + port + '`') ||
+    !qa.includes('`node server.mjs`') ||
+    !qa.includes('冲突实例中文报错、非零退出')
+  )
+    return undefined;
+  return port;
+}
+
+export function verifyLoopbackConflict(
+  runner: ISandboxProcessRunner,
+  cwd: string,
+  port: number,
+  signal?: AbortSignal,
+) {
+  return runner.run({
+    executable: 'node',
+    cwd,
+    timeoutMs: 20000,
+    signal,
+    args: ['--input-type=module', '-', String(port)],
+    stdinText: String.raw`
+import assert from 'node:assert/strict';
+import {spawn,spawnSync} from 'node:child_process';
+import {createServer} from 'node:net';
+import {once} from 'node:events';
+import {setTimeout as pause} from 'node:timers/promises';
+const port=Number(process.argv[2]), host='127.0.0.1';
+const url='http://'+host+':'+port;
+async function available(){
+ const check=createServer(s=>s.destroy());
+ check.listen({host,port,exclusive:true});
+ await once(check,'listening');
+ await new Promise(resolve=>check.close(resolve));
+}
+const imported=spawnSync(process.execPath,['--input-type=module','-e',"await import('./server.mjs')"],{timeout:2500,windowsHide:true});
+assert.ifError(imported.error);
+assert.equal(imported.status,0);
+await available();
+const primary=spawn(process.execPath,['server.mjs'],{stdio:'ignore',windowsHide:true});
+const closed=once(primary,'close');
+async function probe(){
+ const res=await fetch(url,{redirect:'manual',signal:AbortSignal.timeout(1200)});
+ await res.body?.cancel();
+ return res.status;
+}
+try{
+ let status;
+ for(let n=0;n<40 && primary.exitCode===null;n++){
+  try {status=await probe();break} catch {await pause(75)}
+ }
+ assert.ok(status===200 || status===404);
+ assert.equal(primary.exitCode,null);
+ const duplicate=spawnSync(process.execPath,['server.mjs'],{encoding:'utf8',timeout:5000,windowsHide:true});
+ assert.ifError(duplicate.error);
+ assert.ok(duplicate.status!==null && duplicate.status!==0);
+ assert.match(duplicate.stderr,/[\u4e00-\u9fff]/);
+ assert.equal(await probe(),status);
+ assert.equal(primary.exitCode,null);
+ console.log('import exit 0; node server.mjs',url,'PID',primary.pid,'HTTP before/after',status,'conflict exit',duplicate.status,duplicate.stderr.trim().slice(0,240));
+}finally{
+ primary.kill();
+ await closed;
+}
+await available();
+console.log('Primary closed and address reusable.');
+`,
+  });
+}
+
 export function verifyStaticEntry(
   runner: ISandboxProcessRunner,
   cwd: string,

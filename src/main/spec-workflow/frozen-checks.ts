@@ -3,7 +3,10 @@ import type {
   ProcessRunResult,
 } from '../verification/sandbox/contracts.ts';
 import type {FrozenExecution} from './frozen-execution.ts';
-import {verifyStaticEntry} from './static-entry-verification.ts';
+import {
+  verifyStaticEntry,
+  verifyLoopbackConflict,
+} from './static-entry-verification.ts';
 import {nodeTestFiles} from './initial-verification.ts';
 
 export async function runFrozenChecks(
@@ -15,6 +18,7 @@ export async function runFrozenChecks(
   plan?: Pick<FrozenExecution, 'entry' | 'entryCard' | 'taskTest'>,
   priorTests: readonly string[] = [],
   signal?: AbortSignal,
+  conflictPort?: number,
 ) {
   const run = (cmd: string) =>
     runner.runCommandString(cmd, cwd, timeoutMs, [], signal, {
@@ -59,5 +63,10 @@ export async function runFrozenChecks(
     )
       throw Error('Incomplete Node test run: ' + cmd);
   }
+  if (conflictPort)
+    return combine(
+      'Loopback startup and conflict',
+      await verifyLoopbackConflict(runner, cwd, conflictPort, signal),
+    );
   return result;
 }

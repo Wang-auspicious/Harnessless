@@ -672,9 +672,10 @@ export async function executeScopedBotEdit(input: {
       '已请求实时模型为授权文件生成修改。',
     );
     const initialization = input.initialize && input.frozen?.initial;
-    const testGuidance =
-      input.frozen?.taskTest || (initialization && !initialization.http)
-        ? 'Use node:test with assert methods. Include an actual negative case: mutate an output to violate a frozen invariant and use assert.throws to prove your independent validator catches the defect. Do not invent error semantics.\n'
+    const testGuidance = input.frozen?.inheritedSuite
+      ? 'The host reruns the frozen regression suite from dependency commits. Do not modify tests or report unobserved results.\n'
+      : input.frozen?.taskTest || (initialization && !initialization.http)
+        ? 'Use node:test with assert methods. Include an actual negative case: mutate an output to violate a frozen invariant and use assert.throws to prove your independent validator catches the defect. Match AssertionError by code or predicate. Node may append a diff to the message. Do not invent error semantics.\n'
         : '';
     const userPrompt = `${testGuidance}${initialization ? 'Initialize package.json with exactly these scripts: ' + JSON.stringify(initialization.scripts) + (initialization.http ? '. The host verifies HTTP. Do not create future tests.' : '. Implement real assertion-bearing tests.') + '\n' : ''}Goal: ${goal}\nProject artifacts: ${context}${input.draftStillCurrent && !input.newTaskPlan ? '\nUse OpenSpec YAML frontmatter: id, project, description, type, version (semver), status, depends_on, updated_at. PRDs include EARS and GIVEN WHEN THEN. Label proposal premises [user_fact], [code_fact: path:line] or [assumption].' : ''}\n${previous ? 'Authorized files after replaying the saved failed proposal' : 'Authorized source files'}: ${JSON.stringify([...proposedSources].map(([path, content]) => ({path, content})))}`;
     const isTransientProposalGlitch = (reason: string): boolean =>
@@ -938,7 +939,7 @@ export async function executeScopedBotEdit(input: {
     );
   if (
     (input.initialize && !input.frozen?.initial?.http) ||
-    input.frozen?.taskTest
+    (input.frozen?.taskTest && !input.frozen.inheritedSuite)
   ) {
     const quality = analyzeTestQualityInDiff(patch);
     if (!quality.testCaseCount || !quality.assertionCount || !quality.passed)
@@ -962,11 +963,28 @@ export async function executeScopedBotEdit(input: {
   const branchRef = `refs/heads/${worktree.branchName}`;
   const verifiedCandidateIntact = async () => {
     try {
+      const identity = (
+        await git.git(path, [
+          'rev-parse',
+          '--show-toplevel',
+          '--path-format=absolute',
+          '--git-common-dir',
+          'HEAD',
+          '--symbolic-full-name',
+          'HEAD',
+        ])
+      )
+        .trimEnd()
+        .split(/\r?\n/);
+      const [root, common, head, ref] = identity;
       return (
-        samePath(await git.root(path), realpathSync(path)) &&
-        samePath(await git.commonDirectory(path), gitCommonDirectory) &&
-        (await git.git(path, ['rev-parse', 'HEAD'])).trim() === baseCommit &&
-        (await git.git(path, ['symbolic-ref', 'HEAD'])).trim() === branchRef &&
+        identity.length === 4 &&
+        !!root &&
+        !!common &&
+        samePath(realpathSync(root), realpathSync(path)) &&
+        samePath(realpathSync(common), gitCommonDirectory) &&
+        head === baseCommit &&
+        ref === branchRef &&
         proposalStillIntact() &&
         (await scopedChanges()) &&
         (await git.git(path, ['write-tree'])).trim() === verifiedTree
@@ -1136,7 +1154,10 @@ export async function executeScopedBotEdit(input: {
   if (verification.exitCode !== 0 || verification.timedOut) {
     return verifyFailed(verification);
   }
-  if (verifyTouchedFiles || !(await verifiedCandidateIntact())) {
+  if (
+    canPrepare &&
+    (verifyTouchedFiles || !(await verifiedCandidateIntact()))
+  ) {
     return failure(
       `The worktree differs from the proposed changeset after verification on ${worktree.branchName}.`,
       `验证后的工作树与候选改动不一致，未生成提交。分支 ${worktree.branchName}。`,

@@ -3310,34 +3310,50 @@ export class NativeSessionRunner {
               },
             });
           } else {
-            result = await this.tools.execute(toolName, args, {
-              ...toolContextBase,
-              callId: effectiveCallId,
-              publishModelApproval: handleNativePrompt,
-              pinnedGateOnly:
-                toolName === 'verify_run_gates' &&
-                permission === 'policy_allowed' &&
-                permissionMode !== 'full-access',
-              approvedResume:
-                permission === 'approved' &&
-                toolName === 'thread_resume' &&
-                typeof args.threadId === 'string'
-                  ? args.threadId
-                  : undefined,
-              authorizationCurrent: (() => {
-                const context = hostPermission.approvalContext();
-                return () =>
-                  isCurrent() &&
-                  context === hostPermission.approvalContext() &&
-                  this.store.v4.getSessionOrThrow(session.id).permissionMode ===
-                    session.permissionMode;
-              })(),
-              onDraftInferenceWait: (workerId, waiting) =>
-                hostPermission.setWaiting(
-                  'draft-' + effectiveCallId + '-' + workerId,
-                  waiting,
-                ),
-            });
+            const policyGate =
+              permission === 'policy_allowed' &&
+              permissionMode !== 'full-access';
+            const claim =
+              policyGate && toolName === 'thread_verify_claim'
+                ? chiefToolSchemas.thread_verify_claim.parse({
+                    threadId: args.threadId,
+                    command: args.command,
+                    ...(args.timeoutMs === undefined
+                      ? {}
+                      : {timeoutMs: args.timeoutMs}),
+                  })
+                : undefined;
+            result = await this.tools.execute(
+              claim ? 'verify_run_gates' : toolName,
+              claim ? {threadId: claim.threadId, gateSuite: 'fast'} : args,
+              {
+                ...toolContextBase,
+                callId: effectiveCallId,
+                publishModelApproval: handleNativePrompt,
+                pinnedGateOnly:
+                  policyGate && (toolName === 'verify_run_gates' || !!claim),
+                pinnedClaim: claim,
+                approvedResume:
+                  permission === 'approved' &&
+                  toolName === 'thread_resume' &&
+                  typeof args.threadId === 'string'
+                    ? args.threadId
+                    : undefined,
+                authorizationCurrent: (() => {
+                  const context = hostPermission.approvalContext();
+                  return () =>
+                    isCurrent() &&
+                    context === hostPermission.approvalContext() &&
+                    this.store.v4.getSessionOrThrow(session.id)
+                      .permissionMode === session.permissionMode;
+                })(),
+                onDraftInferenceWait: (workerId, waiting) =>
+                  hostPermission.setWaiting(
+                    'draft-' + effectiveCallId + '-' + workerId,
+                    waiting,
+                  ),
+              },
+            );
           }
 
           if (
@@ -4163,7 +4179,7 @@ export class NativeSessionRunner {
           const before = progress.size;
           if (node)
             progress.add(
-              [node.id, node.acceptance?.state, node.acceptance?.reason].join(
+              [node.id, node.acceptance?.state, node.acceptance?.basis].join(
                 ' ',
               ),
             );
@@ -4171,7 +4187,13 @@ export class NativeSessionRunner {
             if (
               n.ok &&
               n.tool !== 'plan_update' &&
-              n.tool !== 'qa_acceptance_run'
+              n.tool !== 'qa_acceptance_run' &&
+              !(
+                node?.acceptance?.state === 'failed' &&
+                /^(?:review_read_file|review_list_directory|thread_inspect_trace|thread_inspect_diff|thread_mailbox_check|thread_list_status|repo_inspect|spec_workflow_run)$/.test(
+                  n.tool,
+                )
+              )
             )
               progress.add(
                 JSON.stringify([n.tool, n.target, n.result.slice(0, 320)]),

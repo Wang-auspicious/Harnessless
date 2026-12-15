@@ -5388,7 +5388,15 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                   )))
             );
           };
-          if ((source.pinnedGateOnly && !plan?.initial?.http) || !gateCurrent())
+          if (
+            (source.pinnedGateOnly &&
+              (!plan?.initial ||
+                (!plan.initial.http && plan.initial.command !== command) ||
+                (source.pinnedClaim &&
+                  (plan.initial.http ||
+                    source.pinnedClaim.command !== command)))) ||
+            !gateCurrent()
+          )
             conflict('验收版本、冻结内容或授权已改变。');
           const checked = await withResource(thread, () =>
             git.verifyTree(thread.worktreePath, root, sha, tree, cwd =>
@@ -5397,10 +5405,15 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                 cwd,
                 repo.localPath,
                 command,
-                300000,
+                source.pinnedClaim
+                  ? (source.pinnedClaim.timeoutMs ?? 30000)
+                  : 300000,
                 plan,
                 [],
                 source.signal,
+                pinned && !source.pinnedClaim && input.gateSuite === 'fast'
+                  ? plan?.conflictPort
+                  : undefined,
               ),
             ),
           );

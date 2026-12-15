@@ -4,6 +4,7 @@ import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
 import type {ForgeStore} from '../persistence/database.ts';
 import {sha256Text, sha256Canonical} from '../core/canonical-json.ts';
 import {parseTasksMarkdown} from '../orchestration/spec-task-graph.ts';
+import {fixedLoopbackPort} from './static-entry-verification.ts';
 import {initialVerification, nodeTestFiles} from './initial-verification.ts';
 import {isSafeRelativeFilePath} from './scoped-file-path.ts';
 
@@ -60,8 +61,29 @@ export function frozenExecution(
     : undefined;
   const command = task.verifyCommand ?? '';
   const tests = nodeTestFiles(command);
+  const dependencies = new Set(task.deps);
+  for (const id of dependencies) {
+    for (const dep of rows.find(t => t.id === id)?.deps ?? [])
+      dependencies.add(dep);
+  }
+  const inheritedSuite =
+    !!entry &&
+    tests.length > 0 &&
+    scope.length > 0 &&
+    scope.every(file => file.endsWith('.md')) &&
+    card.split(/\r?\n/).some(line => line.trim() === command) &&
+    qa.includes('`' + command + '`') &&
+    tests.every(file => {
+      const owners = rows.filter(t => t.scope?.includes(file));
+      return (
+        owners.length === 1 &&
+        dependencies.has(owners[0]!.id) &&
+        nodeTestFiles(owners[0]!.verifyCommand ?? '').includes(file)
+      );
+    });
   const taskTest =
-    tests.length && tests.every(file => scope.includes(file))
+    inheritedSuite ||
+    (tests.length && tests.every(file => scope.includes(file)))
       ? command
       : /^npm(?:\.cmd)? test$/.test(command) &&
           entry &&
@@ -98,6 +120,11 @@ export function frozenExecution(
     entry,
     entryCard,
     taskTest,
+    inheritedSuite,
+    conflictPort:
+      initial && !initial.http && initial.scripts.start === 'node server.mjs'
+        ? fixedLoopbackPort(card, qa)
+        : undefined,
     card,
     context: JSON.stringify({card, documents}),
   };
