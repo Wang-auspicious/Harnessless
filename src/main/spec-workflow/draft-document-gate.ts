@@ -142,6 +142,16 @@ export function nextDraftDocument(workflow: RequirementSpecWorkflow) {
   return {reviewStage: 'tasks_and_test'} as const;
 }
 
+export function draftDocumentAuthor(relative: string) {
+  if (/^(?:proposal|prd)\.md$/.test(relative)) return 'pm-analyst';
+  if (relative === 'test.md') return 'qa-visual-verifier';
+  if (
+    /^(?:design|tasks|specs\/[\w-]+\/spec|tasks\/[\w.-]+)\.md$/.test(relative)
+  )
+    return 'architect-lead';
+  return undefined;
+}
+
 export function draftAuthorScope(
   workflow: RequirementSpecWorkflow,
   bot: unknown,

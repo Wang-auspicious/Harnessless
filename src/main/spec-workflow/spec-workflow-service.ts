@@ -60,7 +60,11 @@ import {
   type ParsedTaskMdItem,
 } from '../orchestration/spec-task-graph.ts';
 import {runParallelCodebaseGrounding} from './codebase-grounding.ts';
-import {cardCompilation, checkDraftDocument} from './draft-document-gate.ts';
+import {
+  cardCompilation,
+  checkDraftDocument,
+  draftDocumentAuthor,
+} from './draft-document-gate.ts';
 import {writeSpecDocumentWithCas} from './openspec-write-guard.ts';
 import {classifyBlastRadius} from './blast-radius-triage.ts';
 import {isNewRequirementOrGreenfieldRequest} from '../bots/chief-stage-routing.ts';
@@ -1548,6 +1552,8 @@ export class SpecWorkflowService {
       string,
       {
         owner: string;
+        author?: string;
+        action: 'signoff' | 'recheck' | 'revise' | 'investigate';
         file: string;
         findingIds: string[];
         annotationIds: string[];
@@ -1561,30 +1567,34 @@ export class SpecWorkflowService {
     ) => {
       const item = annotationId ? pending.get(annotationId) : undefined;
       const rel = file.startsWith(prefix) ? file.slice(prefix.length) : '';
-      const owner =
+      const author = draftDocumentAuthor(rel);
+      const needsReview =
+        recheck &&
+        !item?.votes.some(
+          v =>
+            v.stance === 'revise' &&
+            v.reviewMessageId === wf.reviewRounds.at(-1)?.annotationMessageId,
+        );
+      const action =
         wf.pendingAnnotationFreeze && item?.needsDecision
+          ? 'signoff'
+          : needsReview
+            ? 'recheck'
+            : author
+              ? 'revise'
+              : 'investigate';
+      const owner =
+        action === 'signoff'
           ? 'human'
-          : recheck &&
-              !item?.votes.some(
-                v =>
-                  v.stance === 'revise' &&
-                  v.reviewMessageId ===
-                    wf.reviewRounds.at(-1)?.annotationMessageId,
-              )
-            ? 'independent-critic'
-            : /^(?:proposal|prd)\.md$/.test(rel)
-              ? 'pm-analyst'
-              : rel === 'test.md'
-                ? 'qa-visual-verifier'
-                : /^(?:design|spec|tasks|specs\/[\w-]+\/spec|tasks\/[\w.-]+)\.md$/.test(
-                      rel,
-                    )
-                  ? 'architect-lead'
-                  : 'independent-critic';
-      const key = owner + '|' + file;
+          : action === 'revise' && author
+            ? author
+            : 'independent-critic';
+      const key = action + '|' + file;
       const entry = work.get(key) ?? {
         file,
         owner,
+        action,
+        author,
         findingIds: [],
         annotationIds: [],
       };

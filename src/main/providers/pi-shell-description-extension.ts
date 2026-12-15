@@ -22,8 +22,18 @@ export function resolvePiPackageSpecifier(
 }
 
 export function buildPiShellDescriptionSnippet(): string {
-  return `function registerShellDescriptionOverrides(pi, piPkg) {
+  return String.raw`function registerShellDescriptionOverrides(pi, piPkg) {
   if (!pi || !piPkg || typeof pi.on !== 'function') return;
+  pi.on('tool_call', event => {
+    if (!['bash','powershell','pwsh'].includes(event.toolName)) return;
+    const cmd = event.input?.command;
+    if (typeof cmd !== 'string') return;
+    const bulk = /\btaskkill(?:\.exe)?\b[^;&|\r\n]*?(?:\/+|-)im\b|\b(?:pkill|killall)(?:\.exe)?\b|\bstop-process\b[^;&|\r\n]*?(?:-name\b|\b(?:msedge|chrome|firefox|chromium|electron|node)\b)|\b(?:gps|get-process)\b[^;\r\n]*\|\s*(?:kill|stop-process)\b/i;
+    if (bulk.test(cmd)) return {
+      block:true,
+      reason:'Do not stop processes by name. Close only your own test browser using its automation handle. Use a fresh temporary profile and a dynamically assigned port.'
+    };
+  });
   pi.on('session_start', (_ev, ctx) => {
     const active = new Set(
       typeof pi.getActiveTools === 'function' ? pi.getActiveTools() : [],

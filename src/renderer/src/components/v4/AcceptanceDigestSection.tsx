@@ -524,7 +524,26 @@ export function AcceptanceDigestSection({
               key={phases.changeId}
               plan={phases}
               language={language}
-              busy={busy}
+              busy={unavailable}
+              onContinue={taskId =>
+                void saveAction(async () => {
+                  await v4Fetch(apiBase + '/continue', {
+                    method: 'POST',
+                    body: {
+                      taskId,
+                      changeId: phases.changeId,
+                      channelId: phases.channelId,
+                    },
+                  });
+                  setActionMsg(
+                    t(
+                      language,
+                      '管家已在主聊天继续。',
+                      'Continued in project chat.',
+                    ),
+                  );
+                })
+              }
             />
           )}
           <details className="qa-details" open={!phases}>
