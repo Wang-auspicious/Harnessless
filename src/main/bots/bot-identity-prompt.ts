@@ -8,6 +8,7 @@ export interface BotIdentityPromptInput {
   readonly bot: BotManifest;
   readonly roomName: string;
   readonly isHomeRoom: boolean;
+  readonly includeGlobalWork: boolean;
   readonly peerNames?: readonly string[];
   readonly language?: 'en' | 'zh-CN';
 }
@@ -56,7 +57,9 @@ export function buildBotIdentitySystemPrompt(
   } = input;
   const soul = clipSection(botWorkspaces.readDocument(bot.id, 'SOUL.md'), 3000);
   const memory = clipSection(botWorkspaces.readPromptMemory(bot.id), 2400);
-  const activeItems = formatActiveBotItems(botWorkspaces, bot.id);
+  const activeItems = input.includeGlobalWork
+    ? formatActiveBotItems(botWorkspaces, bot.id)
+    : '';
 
   return [
     isHomeRoom

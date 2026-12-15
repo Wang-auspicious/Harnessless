@@ -18,6 +18,12 @@ export function workspacePathKey(path: string): string {
   return process.platform === 'win32' ? canonical.toLowerCase() : canonical;
 }
 
+export function sameWorkspacePath(left: string, right: string): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return workspacePathKey(left) === workspacePathKey(right);
+}
+
 export function isDemoWorkspacePath(path: string): boolean {
   const demo = /demo-workspaces|sdlc-v4-demo-/i;
   return demo.test(path) || demo.test(canonicalWorkspacePath(path));

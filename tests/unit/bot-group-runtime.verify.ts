@@ -881,6 +881,66 @@ test('BotGroup keeps out-of-band protocolPrompt out of visible message text and 
   }
 });
 
+test('project chats inherit only their own history and exclude global work', async () => {
+  const {root, db, botWorkspaces} = makeEnv('bot-group-scope-');
+  try {
+    const projectA = join(root, 'a');
+    const projectB = join(root, 'b');
+    mkdirSync(projectA);
+    mkdirSync(projectB);
+    const prompts = new Map<string, string>();
+    const runtime = new BotGroupRuntime({
+      db,
+      botWorkspaces,
+      getBotActiveWorkSummary: () => 'global-work',
+      gateway: {
+        invokeAgentModel: async () => {
+          throw Error('unexpected model invocation');
+        },
+      },
+      invokeMember: async input => {
+        prompts.set(input.group.id, input.systemPrompt);
+        return {text: 'Ready', modelLabel: 'fixture'};
+      },
+    });
+    const pm = 'pm-analyst';
+    botWorkspaces.getBridge().createItem({botId: pm, title: 'global-item'});
+    const globalHome = runtime.openHome(pm);
+    const scoped = runtime.openHome(pm, projectA);
+    await runtime.sendMessage({groupId: globalHome.id, text: 'global-only'});
+    await runtime.sendMessage({groupId: scoped.id, text: 'project-A-only'});
+    await runtime.waitForIdle();
+    assert.match(prompts.get(globalHome.id)!, /global-work/);
+    assert.match(prompts.get(globalHome.id)!, /global-item/);
+    assert.doesNotMatch(prompts.get(scoped.id)!, /global-work|global-item/);
+
+    const group = {name: 'Planning', memberBotIds: [pm, 'architect-lead']};
+    const fresh = runtime.createGroup({...group, projectPath: projectB});
+    const same = runtime.createGroup({...group, projectPath: projectA});
+    const unbound = runtime.createGroup(group);
+    for (const room of [fresh, same, unbound]) {
+      await runtime.sendMessage({groupId: room.id, text: '@pm-analyst review'});
+    }
+    await runtime.waitForIdle();
+    assert.doesNotMatch(
+      prompts.get(fresh.id)!,
+      /global-item|global-only|project-A-only/,
+    );
+    assert.match(prompts.get(same.id)!, /project-A-only/);
+    assert.doesNotMatch(prompts.get(same.id)!, /global-item|global-only/);
+    assert.match(prompts.get(unbound.id)!, /global-only/);
+    assert.throws(
+      () => runtime.updateGroup(fresh.id, {projectPath: projectA}),
+      {code: 'CONFLICT'},
+    );
+    assert.equal(runtime.getGroup(fresh.id).projectPath, projectB);
+  } finally {
+    botWorkspaces.close();
+    db.close();
+    rmSync(root, {recursive: true, force: true});
+  }
+});
+
 test('BotGroup forks each member from its project-home native Pi session without mutating the home transcript', async () => {
   const {root, db, botWorkspaces} = makeEnv('bot-group-home-fork-');
   const projectDir = join(root, 'repo-demo');
@@ -966,6 +1026,9 @@ test('BotGroup forks each member from its project-home native Pi session without
     assert.equal(existsSync(pmMember!.sessionFile!), true);
     assert.ok(pmMember?.providerSessionId);
     assert.notEqual(pmMember?.providerSessionId, 'pm-home-native-orig');
+    assert.throws(() => runtime.updateGroup(group.id, {projectPath: ''}), {
+      code: 'CONFLICT',
+    });
 
     const forkedLines = readFileSync(pmMember!.sessionFile!, 'utf8')
       .trim()
