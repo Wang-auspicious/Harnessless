@@ -1,0 +1,224 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {guardCandidatePatch} from '../../src/main/daemon/runtime-watchdog.ts';
+import {
+  initialPackageMatches,
+  initialVerification,
+  nodeTestFiles,
+} from '../../src/main/spec-workflow/initial-verification.ts';
+import {summarizeSessionPlan} from '../../src/shared/session-plan-types.ts';
+
+test('only an exact new root manifest can bootstrap future QA scripts', () => {
+  const scope = ['package.json', 'server.mjs', 'public/index.html'];
+  const tasks = [
+    '<!-- stage: S1 | name: Entry -->',
+    '- [ ] **Task 1.1.1** Serve <!-- id:1.1.1 parent:- deps:- owner:core-builder scope:package.json,server.mjs,public/index.html req:REQ-1 cp:cp1 verify:npm start -->',
+    '- [ ] **Task 1.2.1** Test <!-- id:1.2.1 parent:- deps:1.1.1 owner:core-builder scope:tests/http.test.mjs,tests/browser.test.mjs req:REQ-1 cp:cp2 verify:npm test -->',
+  ].join('\n');
+  const card =
+    '`start` `node server.mjs` PORT=0 127.0.0.1 `test` `test:browser`';
+  const qa =
+    '`node --test tests/http.test.mjs` and `node --test tests/browser.test.mjs`';
+  const plan = initialVerification(tasks, scope, card, qa);
+  assert.ok(plan?.http);
+  const scripts = {
+    start: 'node server.mjs',
+    test: 'node --test tests/http.test.mjs',
+    'test:browser': 'node --test tests/browser.test.mjs',
+  };
+  assert.deepEqual(plan.scripts, scripts);
+  assert.ok(initialPackageMatches(JSON.stringify({scripts}), plan));
+  for (const bad of [
+    {...scripts, posttest: 'echo hi'},
+    {...scripts, test: 'node --test'},
+    {...scripts, start: 'npm install'},
+    {...scripts, 'test:browser': scripts.test},
+  ]) {
+    assert.equal(
+      initialPackageMatches(JSON.stringify({scripts: bad}), plan),
+      false,
+    );
+  }
+  assert.equal(
+    initialVerification(tasks, scope, card, qa.replace('http', 'missing')),
+    undefined,
+  );
+  assert.equal(
+    initialVerification(tasks, scope, card, qa.replace('http', '../http')),
+    undefined,
+  );
+  assert.equal(initialVerification(tasks, scope, card, ''), undefined);
+  assert.deepEqual(nodeTestFiles('node --test a.test.mjs && echo OK'), []);
+  const patch =
+    'diff --git a/package.json b/package.json\nnew file mode 100644\n+' +
+    JSON.stringify({scripts});
+  assert.deepEqual(
+    guardCandidatePatch(patch, ['package.json'], scope, 'engineer', true),
+    [],
+  );
+  assert.ok(guardCandidatePatch(patch, ['package.json'], scope).length);
+  assert.ok(
+    guardCandidatePatch(
+      patch.replace('new file mode 100644', 'index 123..456'),
+      ['package.json'],
+      scope,
+      'engineer',
+      true,
+    ).length,
+  );
+  assert.ok(
+    guardCandidatePatch(
+      patch.replaceAll('/package.json', '/nested/package.json'),
+      ['nested/package.json'],
+      ['nested/package.json'],
+      'engineer',
+      true,
+    ).length,
+  );
+});
+
+test('steps never count as dispatches and pending dependencies are not ready', () => {
+  const task = {
+    id: 'build',
+    code: 'build',
+    phaseId: 'p',
+    phaseTitle: 'phase',
+    title: 'build',
+    status: 'pending' as const,
+    updatedAt: 'now',
+  };
+  const view = summarizeSessionPlan({
+    sessionId: 's',
+    channelId: 'c',
+    updatedAt: 'now',
+    source: 'spec_tasks',
+    revision: 1,
+    phases: [
+      {
+        id: 'p',
+        title: 'phase',
+        order: 1,
+        tasks: [
+          task,
+          {...task, id: 'build/step-1', parentId: 'build'},
+          {...task, id: 'ship', deps: ['build']},
+        ],
+      },
+    ],
+  });
+  assert.deepEqual(
+    [
+      view.totalCount,
+      view.phases[0]?.totalCount,
+      view.readyCount,
+      view.waitingCount,
+      view.stepCount,
+    ],
+    [2, 2, 1, 1, 1],
+  );
+});
+
+test(
+  'a concurrent handoff tests both parents on an isolated tree and refuses shared scope',
+  {timeout: 60000},
+  async t => {
+    const {mkdtempSync, writeFileSync, mkdirSync, rmSync} =
+      await import('node:fs');
+    const {join} = await import('node:path');
+    const {tmpdir} = await import('node:os');
+    const {TaskGitCandidate} =
+      await import('../../src/main/git/task-git-candidate.ts');
+    const {SandboxProcessRunner} =
+      await import('../../src/main/verification/sandbox/process-runner.ts');
+    const {integrateConcurrentTask} =
+      await import('../../src/main/spec-workflow/frozen-integration.ts');
+    const root = mkdtempSync(join(tmpdir(), 'handoff-'));
+    t.after(() => rmSync(root, {recursive: true, force: true, maxRetries: 4}));
+    const path = join(root, 'repo');
+    mkdirSync(path);
+    const runner = new SandboxProcessRunner();
+    const git = new TaskGitCandidate(runner);
+    const run = async (...args: string[]) => (await git.git(path, args)).trim();
+    await run('init', '-b', 'harnessless/bootstrap');
+    await run(
+      '-c',
+      'user.name=Fixture',
+      '-c',
+      'user.email=test@example.invalid',
+      'commit',
+      '--allow-empty',
+      '-m',
+      'base',
+    );
+    const candidateBase = await run('rev-parse', 'HEAD');
+    const make = async (file: string, contents: string) => {
+      writeFileSync(join(path, file), contents);
+      await run('add', file);
+      const tree = await run('write-tree');
+      await run('read-tree', '--reset', '-u', candidateBase);
+      return git.commitTask({
+        repositoryRoot: path,
+        tree,
+        parent: candidateBase,
+        ref: 'refs/harnessless/' + file,
+        message: file,
+      });
+    };
+    const current = await make(
+      'a.test.mjs',
+      "import {test} from 'node:test';import {accessSync} from 'node:fs';test('first',()=>accessSync('b.test.mjs'));",
+    );
+    const commit = await make(
+      'b.test.mjs',
+      "import {test} from 'node:test';import {accessSync} from 'node:fs';test('second',()=>accessSync('a.test.mjs'));",
+    );
+    const command = 'node --test b.test.mjs';
+    const input = {
+      git,
+      runner,
+      root,
+      path,
+      repoPath: path,
+      command,
+      candidateBase,
+      commit,
+      completed: new Set(['a']),
+      current: {
+        commit: current,
+      },
+      plan: {
+        task: {scope: ['b.test.mjs'], id: 'b'},
+        entry: undefined,
+        entryCard: '',
+        taskTest: command,
+        fingerprint: 'test',
+        rows: [
+          {
+            id: 'a',
+            verifyCommand: 'node --test a.test.mjs',
+            scope: ['a.test.mjs'],
+          },
+        ],
+      },
+    };
+    const merged = await integrateConcurrentTask(input);
+    assert.equal(
+      await run('show', '-s', '--format=%P', merged.commit),
+      current + ' ' + commit,
+    );
+    assert.match(merged.verification.output, /first/);
+    assert.match(merged.verification.output, /second/);
+    assert.equal(await run('rev-parse', 'HEAD'), candidateBase);
+    assert.equal(await run('status', '--porcelain'), '');
+    await assert.rejects(
+      integrateConcurrentTask({
+        ...input,
+        plan: {
+          ...input.plan,
+          task: {...input.plan.task, scope: ['a.test.mjs']},
+        },
+      }),
+      /共享文件/,
+    );
+  },
+);

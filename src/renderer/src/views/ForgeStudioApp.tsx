@@ -3825,7 +3825,22 @@ export function ForgeStudioApp(): ReactElement {
             data-testid="bg-tasks-drawer-toggle"
             onClick={() => setBgDrawerOpen(prev => !prev)}
           >
-            <strong>{combinedBgTasks.length}</strong>{' '}
+            <strong>
+              {
+                combinedBgTasks.filter(
+                  task =>
+                    task.status === 'running' &&
+                    (!task.threadId ||
+                      liveThreads.some(
+                        th =>
+                          th.threadId === task.threadId &&
+                          ['starting', 'running', 'monitoring'].includes(
+                            th.status,
+                          ),
+                      )),
+                ).length
+              }
+            </strong>{' '}
             {t(language, '后台任务', 'Background')}
           </button>
           <span className="hrd-statusbar-chip">

@@ -1,5 +1,7 @@
 import {isSafeRelativeFilePath} from '../spec-workflow/scoped-file-path.ts';
 import {taskPlanSchema, renderTaskPlan} from '../spec-workflow/task-plan.ts';
+import {runFrozenChecks} from '../spec-workflow/frozen-checks.ts';
+import type {FrozenExecution} from '../spec-workflow/frozen-execution.ts';
 import {initialPackageMatches} from '../spec-workflow/initial-verification.ts';
 import {analyzeTestQualityInDiff} from '../core/static-gates.ts';
 import {
@@ -223,7 +225,8 @@ export async function executeScopedBotEdit(input: {
   readonly runner: ISandboxProcessRunner;
   readonly worktreesRoot: string;
   readonly repo: RepositoryEntry;
-  readonly plannedTest?: string;
+  readonly frozen?: FrozenExecution;
+  readonly initialize?: boolean;
   readonly initialTestStillCurrent?: () => boolean;
   readonly newTaskPlan?: Parameters<typeof renderTaskPlan>[1];
   readonly draftSources?: ReadonlyMap<string, string | null>;
@@ -321,7 +324,11 @@ export async function executeScopedBotEdit(input: {
       : a === b;
   const verifyCommand = input.draftStillCurrent
     ? 'OpenSpec document validation'
-    : (input.plannedTest ?? repo.verifyCommand.trim());
+    : isConfiguredVerifyCommand(repo.verifyCommand)
+      ? repo.verifyCommand.trim()
+      : input.initialize
+        ? (input.frozen?.initial?.command ?? '')
+        : '';
   const verifyCommandRevision = repo.verifyCommandRevision ?? 0;
   const verificationStillCurrent = () => {
     if (input.draftStillCurrent) return input.draftStillCurrent();
@@ -329,7 +336,7 @@ export async function executeScopedBotEdit(input: {
     return (
       current !== null &&
       current.verifyCommand.trim() === repo.verifyCommand.trim() &&
-      (!input.plannedTest || input.initialTestStillCurrent?.() === true) &&
+      (!input.frozen || input.initialTestStillCurrent?.() === true) &&
       (current.verifyCommandRevision ?? 0) === verifyCommandRevision
     );
   };
@@ -356,7 +363,7 @@ export async function executeScopedBotEdit(input: {
   if (!isConfiguredVerifyCommand(verifyCommand)) {
     return failure(
       'Set a test or build command in Verification before dispatching this edit.',
-      '请先在「验证与交付」登记实际的测试或构建命令，然后重新派工。',
+      '未发现适用的冻结验证方案。请检查当前项目的「实机验收 → 工程验收命令」和任务范围。',
     );
   }
   reportStage(0);
@@ -512,7 +519,10 @@ export async function executeScopedBotEdit(input: {
     }
 
     const useNativeWorktreeTools = Boolean(
-      allowCli && !input.draftSources && !benchmarkModelLocked(),
+      allowCli &&
+      !input.draftSources &&
+      !input.frozen &&
+      !benchmarkModelLocked(),
     );
     if (useNativeWorktreeTools) {
       for (const [file, content] of proposedSources) {
@@ -531,7 +541,7 @@ export async function executeScopedBotEdit(input: {
       'Author the requested OpenSpec documents. Use the supplied project requirements and grounding facts. Return a JSON object keyed by every authorized relative path. Each value is the full Markdown with an eight-field YAML header. Put every key at column 1. Use status: draft. Use type: proposal for proposal.md, prd for prd.md, design for design.md, spec for modular spec.md, tasks for task cards or tasks.md, and test for test.md. Use plain semver such as 1.0.0. Include the document-specific EARS, evidence labels, and acceptance examples requested in the brief. The host validates and writes your text.';
     const activeSystemPrompt = input.newTaskPlan
       ? (input.newTaskPlan.needsBootstrap
-          ? 'If using Node, start with package.json (scripts.test only), a real module and its test. The first verify field MUST be the literal node --test <relative-file>.test.mjs command from scripts.test. Add other scripts later. '
+          ? 'If using Node, start with package.json, a real module and its assertion-bearing test. Use the exact node --test <relative-file>.test.mjs as scripts.test and first verify. If a start script is needed include its entry file and literal node <entry>.mjs in this first task. Declare all scripts once. Include exact test commands in the QA plan. Downstream tasks must depend on initialization. '
           : '') +
         'Plan implementation from the read-only approved specifications. Return ONLY JSON conforming to the supplied schema. Use unique task keys, deps referencing keys, at most ' +
         DEFAULT_MAX_SCOPED_FILES +
@@ -566,7 +576,9 @@ export async function executeScopedBotEdit(input: {
             }
           : {
               toolFree: true,
-              ...(input.draftSources ? {cwd: worktree.worktreePath} : {}),
+              ...(input.draftSources || input.frozen
+                ? {cwd: worktree.worktreePath}
+                : {}),
             }),
         cliTimeoutMs: 900_000,
         ...(input.draftSources
@@ -659,7 +671,12 @@ export async function executeScopedBotEdit(input: {
       'Requested a live edit proposal for the authorized files.',
       '已请求实时模型为授权文件生成修改。',
     );
-    const userPrompt = `${input.plannedTest ? 'Implement the frozen initialization scope. Set package.json scripts.test to exactly ' + input.plannedTest + ' and write real assertion-bearing tests.\\n' : ''}Goal: ${goal}\nProject artifacts: ${context}${input.draftStillCurrent && !input.newTaskPlan ? '\nUse OpenSpec YAML frontmatter: id, project, description, type, version (semver), status, depends_on, updated_at. PRDs include EARS and GIVEN WHEN THEN. Label proposal premises [user_fact], [code_fact: path:line] or [assumption].' : ''}\n${previous ? 'Authorized files after replaying the saved failed proposal' : 'Authorized source files'}: ${JSON.stringify([...proposedSources].map(([path, content]) => ({path, content})))}`;
+    const initialization = input.initialize && input.frozen?.initial;
+    const testGuidance =
+      input.frozen?.taskTest || (initialization && !initialization.http)
+        ? 'Use node:test with assert methods. Include an actual negative case: mutate an output to violate a frozen invariant and use assert.throws to prove your independent validator catches the defect. Do not invent error semantics.\n'
+        : '';
+    const userPrompt = `${testGuidance}${initialization ? 'Initialize package.json with exactly these scripts: ' + JSON.stringify(initialization.scripts) + (initialization.http ? '. The host verifies HTTP. Do not create future tests.' : '. Implement real assertion-bearing tests.') + '\n' : ''}Goal: ${goal}\nProject artifacts: ${context}${input.draftStillCurrent && !input.newTaskPlan ? '\nUse OpenSpec YAML frontmatter: id, project, description, type, version (semver), status, depends_on, updated_at. PRDs include EARS and GIVEN WHEN THEN. Label proposal premises [user_fact], [code_fact: path:line] or [assumption].' : ''}\n${previous ? 'Authorized files after replaying the saved failed proposal' : 'Authorized source files'}: ${JSON.stringify([...proposedSources].map(([path, content]) => ({path, content})))}`;
     const isTransientProposalGlitch = (reason: string): boolean =>
       /(empty response|timed out|timeout|econnreset|etimedout|502|503|504|429|rate limit|overloaded|socket hang up)/i.test(
         reason,
@@ -734,7 +751,10 @@ export async function executeScopedBotEdit(input: {
         : candidate.retryable
           ? [candidate.reason]
           : [];
-    if (errors.length && (useNativeWorktreeTools || input.draftSources)) {
+    if (
+      errors.length &&
+      (useNativeWorktreeTools || input.draftSources || input.frozen)
+    ) {
       if (!verificationStillCurrent()) return staleVerification();
       const prompt =
         userPrompt +
@@ -900,21 +920,32 @@ export async function executeScopedBotEdit(input: {
     verifiedTree,
   ]);
   const testPolicy = await candidateTestPolicy(git, path, baseCommit);
+  if (input.frozen && paths.some(p => !staged.includes(p)))
+    return failure(
+      'Missing frozen deliverables: ' +
+        paths.filter(p => !staged.includes(p)).join(', '),
+      '缺少冻结交付物：' + paths.filter(p => !staged.includes(p)).join(', '),
+    );
   const initialPackage =
-    !!input.plannedTest &&
+    !!input.initialize &&
+    !!input.frozen?.initial &&
     sources.get('package.json') === null &&
-    initialPackageMatches(edits.get('package.json'), input.plannedTest);
-  if (input.plannedTest) {
+    initialPackageMatches(edits.get('package.json'), input.frozen.initial);
+  if (input.initialize && !initialPackage)
+    return failure(
+      'Initial scripts must match the frozen plan.',
+      '首次创建的脚本与冻结任务和 QA 方案不符。',
+    );
+  if (
+    (input.initialize && !input.frozen?.initial?.http) ||
+    input.frozen?.taskTest
+  ) {
     const quality = analyzeTestQualityInDiff(patch);
-    if (
-      !initialPackage ||
-      !quality.testCaseCount ||
-      !quality.assertionCount ||
-      !quality.passed
-    )
+    if (!quality.testCaseCount || !quality.assertionCount || !quality.passed)
       return failure(
-        'The initialization candidate needs the planned test script and tests with assertions.',
-        '初始化候选需要与冻结计划一致的测试脚本和带断言的测试用例。',
+        quality.findings.join(' / ') ||
+          'The candidate needs tests with assertions.',
+        quality.findings.join(' / ') || '候选须交付带实际断言的测试。',
       );
   }
   const violations = [
@@ -975,13 +1006,13 @@ export async function executeScopedBotEdit(input: {
       };
     }
     const observed = await observeScopedFiles(checkout, paths, () =>
-      runner.runCommandString(
-        verifyCommand,
+      runFrozenChecks(
+        runner,
         checkout,
+        repositoryRoot,
+        verifyCommand,
         timeoutMs,
-        [],
-        undefined,
-        {repositoryRoot},
+        input.frozen,
       ),
     );
     verifyTouchedFiles ||= observed.touched;
@@ -1102,14 +1133,6 @@ export async function executeScopedBotEdit(input: {
       );
     }
   }
-  if (
-    input.plannedTest &&
-    !/^(?:#|ℹ) pass [1-9]\d*\s*$/m.test(verification.stdout)
-  )
-    return failure(
-      'Initialization executed no passing tests.',
-      '初始化验证未提供通过用例的证据。',
-    );
   if (verification.exitCode !== 0 || verification.timedOut) {
     return verifyFailed(verification);
   }
@@ -1155,7 +1178,7 @@ export async function executeScopedBotEdit(input: {
         output: [verification.stdout, verification.stderr]
           .filter(Boolean)
           .join('\n')
-          .slice(0, 2_000),
+          .slice(input.frozen ? -2_000 : 0, input.frozen ? undefined : 2_000),
       },
     },
     content: isEn

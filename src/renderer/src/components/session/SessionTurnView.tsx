@@ -130,7 +130,9 @@ function InlineDecisionPromptCard({
   busy,
   language,
   onResolveDecision,
+  onOpenTab,
 }: {
+  readonly onOpenTab?: SessionTurnViewProps['onOpenTab'];
   readonly prompt: TimelineDecisionPrompt;
   readonly seq: number;
   readonly busy: boolean;
@@ -145,11 +147,11 @@ function InlineDecisionPromptCard({
   const locked = busy || resolvingOptionId !== null;
 
   const handleChoose = async (opt: {
-    readonly id: string;
+    readonly id?: string;
     readonly label: string;
   }): Promise<void> => {
     if (!onResolveDecision || locked) return;
-    setResolvingOptionId(opt.id);
+    setResolvingOptionId(opt.id ?? 'detect');
     setDecisionError(null);
     try {
       await onResolveDecision({
@@ -214,6 +216,52 @@ function InlineDecisionPromptCard({
           )}
         </div>
       ) : null}
+      {!isResolved &&
+        onOpenTab &&
+        /验收命令|验证命令|package\.json|verification command/i.test(
+          prompt.question,
+        ) && (
+          <div className="session-decision-inline-options">
+            {onResolveDecision && (
+              <button
+                type="button"
+                className="session-decision-chip is-interactive"
+                disabled={locked}
+                onClick={() =>
+                  void handleChoose({
+                    label: t(
+                      language,
+                      '自动检测并重试。按原冻结范围恢复原线程，仅运行可信验收，未确认任何人工操作或签批。',
+                      'Detect and retry the same frozen task with trusted checks. No manual action or sign-off confirmed.',
+                    ),
+                  })
+                }
+              >
+                {t(language, '自动检测并重试', 'Detect and retry')}
+              </button>
+            )}
+            <button
+              type="button"
+              className="session-decision-chip is-interactive"
+              onClick={() => onOpenTab('verify')}
+            >
+              {t(
+                language,
+                '实机验收 → 工程验收命令',
+                'Verification → Project command',
+              )}
+            </button>
+            <details>
+              <summary>
+                {t(language, '查看阻塞详情', 'View blocker details')}
+              </summary>
+              {prompt.summary || prompt.question}
+              {prompt.options.map(o => (
+                <p key={o.id}>{o.description || o.label}</p>
+              ))}
+            </details>
+          </div>
+        )}
       {decisionError ? (
         <div
           role="alert"
@@ -717,6 +765,7 @@ export function SessionTurnView({
           seq={block.seq}
           busy={busy}
           language={language}
+          onOpenTab={onOpenTab}
           onResolveDecision={onResolveDecision}
         />
       );
