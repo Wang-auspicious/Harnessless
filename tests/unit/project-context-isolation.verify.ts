@@ -222,7 +222,7 @@ second paragraph ${legacyMarker} [${legacy.id}]
     await send(b, question);
     assert.equal(captured.at(-1)!.resumeSessionId, bNative);
     assert.equal(captured.at(-1)!.systemPrompt.includes(marker), false);
-    await send(a, question);
+    await send(a, 'Proceed.');
     assert.equal(captured.at(-1)!.resumeSessionId, aNative);
     assert.ok(captured.at(-1)!.systemPrompt.includes(marker));
     assert.ok(captured.at(-1)!.systemPrompt.includes(legacyMarker));

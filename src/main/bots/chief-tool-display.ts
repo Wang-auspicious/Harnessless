@@ -26,7 +26,10 @@ export function chiefToolReceipt(
         label: note.tool,
         status: note.ok ? 'done' : 'failed',
         target: note.target,
-        detail: note.ok ? note.displayOutput : note.result,
+        detail:
+          note.ok || note.tool === 'qa_acceptance_run'
+            ? (note.displayOutput ?? note.result)
+            : note.result,
       })),
     },
   ];
@@ -56,6 +59,8 @@ const PRIMITIVE_OUTPUT_KEYS = [
   'workflowId',
   'consistencySummary',
   'openBlockingCount',
+  'taskId',
+  'reviewer',
   'compiledCount',
   'mode',
   'title',
@@ -166,6 +171,38 @@ export function chiefToolOutput(result: unknown): string | undefined {
   }
   if (!result || typeof result !== 'object') return undefined;
   const record = result as Record<string, unknown>;
+  if (record.mode === 'measure' && Array.isArray(record.measurements)) {
+    const lines = record.measurements.slice(0, 100).flatMap(item => {
+      const check = item?.check;
+      if (typeof check?.file !== 'string') return [];
+      const field = check.column
+        ? ' · ' + String(check.column).slice(0, 80)
+        : '';
+      const name = check.file.split(/[\\/]/).at(-1).slice(0, 120);
+      const value = (x: unknown) =>
+        Array.isArray(x)
+          ? x
+              .filter(v => typeof v === 'string')
+              .join(', ')
+              .slice(0, 150)
+          : typeof x === 'number'
+            ? String(x)
+            : '—';
+      const measure =
+        item.decision === 'BLOCKED' ? '未能读取' : '实测 ' + value(item.actual);
+      return [
+        (item.decision === 'PASS' ? '通过' : '需核对') +
+          ' · ' +
+          name +
+          field +
+          ' · 要求 ' +
+          value(check.expected) +
+          '，' +
+          measure,
+      ];
+    });
+    if (lines.length) return lines.join('\n').slice(0, 8000);
+  }
   const selected: Record<string, unknown> = {};
   const publication = publicationSummary(record.lastDraftPublication);
   if (publication) selected.lastDraftPublication = publication;

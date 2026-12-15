@@ -230,6 +230,7 @@ export interface NativeSessionTurnInput {
     | NativeSessionProviderHook;
   readonly thinkingLevel?: LocalCliInvokeRequest['thinkingLevel'];
   readonly inputImages?: readonly ResolvedInputImage[];
+  readonly verificationTaskId?: string;
   readonly workerReports?: readonly Record<string, unknown>[];
   readonly workerEscalations?: readonly ChiefWorkerEscalation[];
   readonly inFlightWorkers?: number;
@@ -998,9 +999,13 @@ export class NativeSessionRunner {
       try {
         return this.store.db
           .prepare(
-            'SELECT title, summary FROM v4_workspace_memories WHERE session_id=? ORDER BY pinned DESC, updated_at DESC LIMIT 8',
+            'SELECT title, summary, pinned FROM v4_workspace_memories WHERE session_id=? ORDER BY pinned DESC, updated_at DESC LIMIT 8',
           )
-          .all(input.session.id) as Array<{title?: string; summary?: string}>;
+          .all(input.session.id) as Array<{
+          title?: string;
+          summary?: string;
+          pinned: number;
+        }>;
       } catch {
         return [];
       }
@@ -1008,6 +1013,7 @@ export class NativeSessionRunner {
     const memories = memoryRows
       .filter(
         row =>
+          row.pinned === 1 ||
           keywords.length === 0 ||
           keywords.some(k =>
             `${row.title ?? ''} ${row.summary ?? ''}`.toLowerCase().includes(k),
@@ -1131,6 +1137,7 @@ export class NativeSessionRunner {
       '     Then review with spec_workflow_run(action="review", workflowId, reviewStage="tasks_and_test") and freeze with spec_workflow_run(action="freeze", workflowId).',
       '  5. Delegated Wave Execution: use thread_spawn(threadKind="engineering", orchTaskId=<taskBindings[].taskId>, botId=<frozen owner>, autoStart=true) for handed-off tasks. The host derives targetFiles from the frozen task. A dispatch acknowledgement is not an execution result. Only report current-turn receipts as new work. Dispatch Wave 0 foundation first until CP-1 passes, then fan out disjoint-fileScope workers to core-builder via thread_spawn (passing each task its exact tasks/Task-x.x.x.md path, exact reference files, forbiddenScope/Non-Goals, and per-task verify command). Child threads run asynchronously in the background: NEVER run `sleep` or polling loops in Bash after spawning child threads. End your current turn immediately with a concise dispatch note; the host automatically enters waiting_children and wakes you with full child reports once all child threads finish. Inspect results with thread_inspect_diff / thread_inspect_trace. If mid-flight code reveals a spec flaw, revise via spec_workflow_run(action="revise", workflowId, bumpVersion=true) and only roll back the affected task branch to its upstream CP-x checkpoint.',
       '  6. Phase 3 Verification: For TSV claims compare the final data to the original criteria with qa_acceptance_run(mode="measure",checks) even without a frozen plan. Do not estimate counts from search snippets. A measurement preview cannot approve delivery. After implementation tasks pass their per-task checks, dispatch zero-history qa-visual-verifier (and/or call qa_acceptance_run(workflowId)) for independent verification. For rework, send each open finding only to its owner with the criterion and reproduction. Check ambiguous failures before assigning a fix. Reuse retryRunId for the same workflow. Keep passing work intact. Only claim acceptance after the current evidence and human sign-off.',
+      '- For browser checks, isolate the profile, use a dynamically assigned port and close only the process launched by the test. Never terminate applications by name. Capture each requested view while it is visible. Repeated copies of one frame cannot verify distinct views.',
       '- A plan checkbox records a claim, never acceptance. Read the next node id and reason. Use qa_acceptance_run(mode="node",taskId,artifacts) on that leaf before advancing. Investigate discrepancies yourself and send corrections to the owner. Cross-check actual outputs against original inputs including omitted records, negative cases and interactions. Do not ask for confirmation of a technical fix. Keep deferred publishing separate. Never release without approval.',
       '- Plan discipline (plan_update): ALWAYS preserve full `Task x.x.x` codes and short immutable titles (<= 22 Chinese chars / <= 56 chars). NEVER copy long prompts into titles and NEVER overwrite a task title with completion stats (file sizes/scenario counts belong in your reply or Output, never in the task title). Use `mode: "append_phase"` for follow-up phases or `mode: "amend"` when revising a single task mid-flight.',
       preferredPlanner
@@ -1148,7 +1155,9 @@ export class NativeSessionRunner {
       openThreads ? `Active/recent child threads:\n${openThreads}` : '',
       openDecisions ? `Open formal decisions:\n${openDecisions}` : '',
       pendingApprovals ? `Pending approvals:\n${pendingApprovals}` : '',
-      memories ? `Relevant pinned memories:\n${memories}` : '',
+      memories
+        ? `Project notes (reference only, current instructions take precedence):\n${memories}`
+        : '',
       docs ? `Persona & workspace instructions:\n${docs}` : '',
     ]
       .filter(Boolean)
@@ -1278,6 +1287,12 @@ export class NativeSessionRunner {
       sections.push(`Message attachments:\n${attSummary}`);
     }
 
+    if (turn.verificationTaskId) {
+      sections.push(
+        'Resume only the unfinished verification of the current project and its authorized repairs. Preserve prior evidence. Check the latest workflow, validate the actual deliverables and drive the next available step. Use thread_spawn with one author and file for managed corrections. Do not resend failed instructions to a reviewer. No new permission to freeze, publish, spend or change scope. Task ' +
+          turn.verificationTaskId,
+      );
+    }
     sections.push(`Current user request:\n${turn.post.content}`);
 
     if (turn.workerEscalations?.length) {
@@ -1880,6 +1895,19 @@ export class NativeSessionRunner {
           }
         }
         if (
+          toolName === 'bot_message' &&
+          typeof args.message === 'string' &&
+          /\bdraftDispatch\b/i.test(args.message) &&
+          /修订|修改|改写|重写|发布|write|publish|revise|edit/i.test(
+            args.message,
+          ) &&
+          !/只读|勿修改|不要修改|read.only/i.test(args.message)
+        ) {
+          throw Error(
+            '普通消息无法发布受管文档。管家先查 spec_workflow_run(action="status")。用 thread_spawn 按 author 和 targetFiles 派单份修订，已登记的修复走 recheckDispatch。不要让审校 Bot 查找工作流或代写。',
+          );
+        }
+        if (
           toolName === 'group_message' &&
           typeof args.groupId === 'string' &&
           typeof args.message === 'string'
@@ -2084,7 +2112,24 @@ export class NativeSessionRunner {
 
         return false;
       };
-      let pendingHostCalls = 0;
+      const pendingHostCalls = new Set<Promise<unknown>>();
+      const settleHostCalls = async () => {
+        if (!pendingHostCalls.size || signal?.aborted || blockedByPrompt)
+          return;
+        let stop: () => void;
+        const interrupted = new Promise<void>(resolve => {
+          stop = resolve;
+        });
+        signal?.addEventListener('abort', stop!, {once: true});
+        try {
+          await Promise.race([
+            Promise.allSettled([...pendingHostCalls]),
+            interrupted,
+          ]);
+        } finally {
+          signal?.removeEventListener('abort', stop!);
+        }
+      };
       const requestedSignoffs = new Set<string>();
       let approvedSignoff: {revision: string; callId: string} | undefined;
       const draftDispatch = (workflow: RequirementSpecWorkflow) => {
@@ -2123,6 +2168,64 @@ export class NativeSessionRunner {
           authors: [{botId: next.botId, targetFiles: [dir + next.file]}],
           instruction:
             'Publish this file. Follow draftDispatch from its receipt directly. The host supplies versioned read-only sources. Stop at spec for a requirements-only request.',
+        };
+      };
+      const repairDispatch = (workflow: RequirementSpecWorkflow) => {
+        const service = this.getSpecWorkflows?.();
+        if (
+          !service ||
+          workflow.status !== 'changes_requested' ||
+          workflow.freezeManifest
+        )
+          return {};
+        const jobs = service.reviewAssignments(workflow);
+        const repoId = repoIds.find(
+          id =>
+            workspacePathKey(this.store.getRepository(id)?.localPath ?? '') ===
+            workspacePathKey(cwd),
+        );
+        const writable = jobs.filter(
+          job =>
+            job.action === 'revise' &&
+            job.author &&
+            draftAuthorScope(workflow, job.author, [job.file]),
+        );
+        const awaiting = jobs.filter(job => job.action === 'recheck');
+        const next = nextDraftDocument(workflow);
+        return {
+          repairInstructions:
+            'The chief dispatches exactly one document per thread_spawn. A Bot message cannot publish a managed draft or run a formal review. Never ask a worker to locate a workflow in a user profile. An author fixes a document, the critic rechecks independently. Respect pending decisions and repair limits.',
+          ...(repoId && writable.length
+            ? {
+                draftDispatch: {
+                  tool: 'thread_spawn',
+                  requiredArguments: {
+                    repoId,
+                    threadKind: 'engineering',
+                    autoStart: true,
+                  },
+                  authors: writable.map(job => ({
+                    botId: job.author,
+                    targetFiles: [job.file],
+                    findingIds: job.findingIds,
+                  })),
+                },
+              }
+            : {}),
+          ...(awaiting.length &&
+          !writable.length &&
+          !reviewBudgetExhausted(workflow.reviewRounds)
+            ? {
+                recheckDispatch: {
+                  tool: 'spec_workflow_run',
+                  action: 'review',
+                  workflowId: workflow.id,
+                  reviewStage: next.reviewStage ?? 'spec',
+                  instruction:
+                    'Recheck registered resolutions. If new evidence contradicts a resolution, request a targeted correction from the indicated author first. Do not reassign writing to the reviewer.',
+                },
+              }
+            : {}),
         };
       };
       const executeHostTool = async (
@@ -2549,6 +2652,7 @@ export class NativeSessionRunner {
                     : {}),
                   latestReview: reviewReceipt(wf),
                   rework: specWorkflows.reviewAssignments(wf),
+                  ...repairDispatch(wf),
                   pendingAnnotations: specWorkflows
                     .annotationBlockers(wf)
                     .map(({id, needsDecision, claim}) => ({
@@ -2611,6 +2715,7 @@ export class NativeSessionRunner {
                   status: existingSame.status,
                   generatedFiles: existingSame.generatedFiles,
                   rework: specWorkflows.reviewAssignments(existingSame),
+                  ...repairDispatch(existingSame),
                   ...(existingSame.status === 'drafting'
                     ? {draftDispatch: draftDispatch(existingSame)}
                     : {}),
@@ -2770,6 +2875,7 @@ export class NativeSessionRunner {
                   : {}),
                 pendingAnnotations: annotations,
                 rework: specWorkflows.reviewAssignments(reviewed, annotations),
+                ...(!budgetPause ? repairDispatch(reviewed) : {}),
                 workflowId: reviewed.id,
                 changeId: reviewed.changeId,
                 reviewStage,
@@ -2869,6 +2975,7 @@ export class NativeSessionRunner {
                     fixHint: i.fixHint,
                   })),
                 rework: specWorkflows.reviewAssignments(revised),
+                ...repairDispatch(revised),
                 openBlockingCount: revised.critiqueFindings.filter(
                   f => f.severity === 'blocking' && f.status === 'open',
                 ).length,
@@ -3607,7 +3714,7 @@ export class NativeSessionRunner {
           isCurrent() &&
           !blockedByPrompt &&
           (!pendingReviewDecision || !!nextNode(currentPlan().phases)) &&
-          !pendingHostCalls &&
+          !pendingHostCalls.size &&
           !activeCallStarts.size &&
           !this.queryActiveBatch(post.id) &&
           !this.journalStore
@@ -3678,11 +3785,12 @@ export class NativeSessionRunner {
                 sessionId: session.id,
                 hostTools: recheck ? [] : hostTools,
                 onToolCall: async (name, args, callId) => {
-                  pendingHostCalls++;
+                  const call = executeHostTool(name, args, callId);
+                  pendingHostCalls.add(call);
                   try {
-                    return await executeHostTool(name, args, callId);
+                    return await call;
                   } finally {
-                    pendingHostCalls--;
+                    pendingHostCalls.delete(call);
                   }
                 },
               });
@@ -3751,6 +3859,8 @@ export class NativeSessionRunner {
                     receipt => this.journalStore.attestModelReceipt(receipt),
                   );
                 reply = await runStep(prompt, step);
+                // An MCP caller may give up before the host settles its review.
+                await settleHostCalls();
                 const continuation =
                   reply.providerInterruption && cliId === 'codex'
                     ? recoveryContext()
@@ -3773,6 +3883,7 @@ export class NativeSessionRunner {
                   sealActiveStreamingSegments();
                   streamedText = '';
                   reply = await runStep(continuation, ++modelStep);
+                  await settleHostCalls();
                 }
               } finally {
                 if (!acquired.handle.isAlive) {
@@ -3931,6 +4042,7 @@ export class NativeSessionRunner {
           cursor = notes.length;
           const supervising =
             ownsPlan ||
+            turn.verificationTaskId ||
             checkingProject ||
             continuing ||
             pendingPublication ||

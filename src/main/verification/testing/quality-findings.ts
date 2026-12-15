@@ -41,6 +41,31 @@ function finding(
   return {...item, id, owner: owners[item.kind], openedBy: evidenceId};
 }
 
+export function screenshotGaps(
+  suites: readonly string[],
+  files: QualityExecution['files'],
+) {
+  const seen = new Map<string, string>();
+  const gaps = new Map<string, string>();
+  for (const suite of suites) {
+    const screenshots = files.filter(
+      f => f.suite === suite && f.mediaType === 'image/png',
+    );
+    if (!screenshots.length)
+      gaps.set(suite, 'Required Playwright screenshot missing.');
+    for (const screen of screenshots) {
+      const prior = seen.get(screen.sha256);
+      if (prior !== undefined) {
+        const reason =
+          'Identical screenshots submitted for separate captures. Reopen each state and capture it while visible.';
+        gaps.set(prior, reason);
+        gaps.set(suite, reason);
+      } else seen.set(screen.sha256, suite);
+    }
+  }
+  return gaps;
+}
+
 export function testFindings(
   id: string,
   reports: QualityExecution['reports'],
@@ -49,7 +74,7 @@ export function testFindings(
     string,
     {acceptanceCases: Readonly<Record<string, string>>}
   >,
-  missingScreens: readonly string[],
+  missingScreens: ReadonlyMap<string, string>,
   measurements: readonly TableMeasurement[],
 ) {
   const current = new Map<string, QualityFinding>();
@@ -110,12 +135,12 @@ export function testFindings(
       );
     }
   }
-  for (const suite of missingScreens)
+  for (const [suite, summary] of missingScreens)
     add(
       finding(id, {
         suite,
         kind: 'verification',
-        summary: 'Required Playwright screenshot missing.',
+        summary,
       }),
     );
   for (const {
