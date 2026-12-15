@@ -14,6 +14,7 @@ import {
   type BotGroupTurn,
 } from '../../shared/bot-group.ts';
 import {ForgeError} from '../../shared/errors.ts';
+import {sameWorkspacePath} from '../persistence/workspace-path.ts';
 
 interface StoredGroupRecord {
   readonly projectPath?: string;
@@ -275,11 +276,27 @@ export class BotGroupStore {
   ): BotGroup {
     const scopedProject = (projectPath ?? '').trim();
     const id = botHomeRoomId(botId, scopedProject || undefined);
-    return this.transaction(
-      () =>
-        this.getGroup(id) ??
-        this.insertRoom(id, name, [botId], 'all', scopedProject || homePath),
-    );
+    return this.transaction(() => {
+      const existing = this.getGroup(id);
+      if (!existing)
+        return this.insertRoom(
+          id,
+          name,
+          [botId],
+          'all',
+          scopedProject || homePath,
+        );
+      if (
+        scopedProject &&
+        !sameWorkspacePath(existing.projectPath, scopedProject)
+      )
+        throw new ForgeError(
+          'CONFLICT',
+          'The saved bot chat belongs to a different project.',
+          409,
+        );
+      return existing;
+    });
   }
 
   listHomeRoomsForBot(botId: string): readonly BotGroup[] {
@@ -374,6 +391,21 @@ export class BotGroupStore {
         patch.projectPath !== undefined
           ? patch.projectPath.trim()
           : current.projectPath;
+      // A native session may already be forked before the first group message.
+      if (
+        !sameWorkspacePath(nextProjectPath, current.projectPath) &&
+        (isBotHomeRoom(groupId) ||
+          this.maxSequence(groupId) > 0 ||
+          current.members.some(
+            m => m.providerSessionId || m.sessionFile || m.nativeSessions,
+          ))
+      ) {
+        throw new ForgeError(
+          'CONFLICT',
+          'This chat already has a project context. Open a new chat for a different project.',
+          409,
+        );
+      }
       const nextOrder =
         patch.sidebarOrder !== undefined
           ? patch.sidebarOrder

@@ -35,7 +35,10 @@ import {listOpenFormalDecisions} from '../orchestration/formal-decisions.ts';
 import {isBotInboxConversation} from '../../shared/bot-chat.ts';
 import {isBotHomeRoom, parseBotHomeRoomId} from '../../shared/bot-group.ts';
 import type {BotTurnRequester} from './bot-group-runtime.ts';
-import {isDemoWorkspacePath} from '../persistence/workspace-path.ts';
+import {
+  isDemoWorkspacePath,
+  sameWorkspacePath,
+} from '../persistence/workspace-path.ts';
 import {
   EMPTY_REPO_SCAFFOLD_MAX_FILES,
   isBootstrapEmptyRepoFiles,
@@ -319,7 +322,7 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
         const repo = store.getRepository(sourceSession.repoId);
         if (repo?.localPath) return repo.localPath;
       }
-      if (isBotHomeRoom(ctx.sourceSessionId)) {
+      if (parseBotHomeRoomId(ctx.sourceSessionId)?.projectHash) {
         const homeGroup = master.botGroups.store.getGroup(ctx.sourceSessionId);
         if (homeGroup?.projectPath) return homeGroup.projectPath;
       }
@@ -539,7 +542,7 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
             g =>
               !isBotHomeRoom(g.id) &&
               g.name.trim() === a.name.trim() &&
-              (!projectPath || g.projectPath === projectPath),
+              sameWorkspacePath(g.projectPath, projectPath ?? ''),
           );
         const group = existing
           ? master.botGroups.updateGroup(existing.id, {
