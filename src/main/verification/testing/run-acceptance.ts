@@ -25,6 +25,7 @@ import type {
 } from '../../../shared/quality-acceptance.ts';
 import {
   testFindings,
+  screenshotGaps,
   reviewFindings,
   redactEvidence as redact,
 } from './quality-findings.ts';
@@ -457,16 +458,12 @@ export class RunAcceptance {
           },
           bytes,
         );
-      const missingScreens =
+      const missingScreens = screenshotGaps(
         binding.stage === 'system'
-          ? keys.filter(
-              key =>
-                plan.suites.get(key)?.framework === 'playwright' &&
-                !files.some(
-                  f => f.suite === key && f.mediaType === 'image/png',
-                ),
-            )
-          : [];
+          ? keys.filter(key => plan.suites.get(key)?.framework === 'playwright')
+          : [],
+        files,
+      );
       findings = testFindings(
         id,
         reports,
@@ -481,7 +478,7 @@ export class RunAcceptance {
         const states = failures.map(({report}) => report.decision);
         decision =
           states.some(s => s === 'BLOCKED' || s === 'SKIPPED') ||
-          missingScreens.length ||
+          missingScreens.size ||
           measurements.some(m => m.decision === 'BLOCKED')
             ? 'BLOCKED'
             : states.includes('NOT_RUN')

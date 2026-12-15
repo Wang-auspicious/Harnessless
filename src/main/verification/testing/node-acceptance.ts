@@ -347,7 +347,6 @@ export async function verifyPlanNode(input: {
   const targets = declaredOutputs(task, parent);
   const supplied = input.artifacts ?? [];
   if (
-    supplied.length > 12 ||
     supplied.some(
       f => typeof f !== 'string' || !textArtifact.test(f) || selfReport.test(f),
     )
@@ -357,7 +356,11 @@ export async function verifyPlanNode(input: {
   if (!outputs.length)
     throw Error('缺少可核对的产物。用 artifacts 提供项目相对路径。');
   if (outputs.length > 16)
-    throw Error('一次核验最多读取 16 个产物，请拆小任务。');
+    throw Error(
+      '本次共 ' +
+        outputs.length +
+        ' 个不同产物，单步最多 16 个。请按验收目标拆开复核。',
+    );
   const files: Record<string, string> = {};
   let remaining = 64 * 1024 * 1024;
   const read = (file: string) => {
