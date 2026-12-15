@@ -24,6 +24,7 @@ import {
 } from '../spec-workflow/draft-document-gate.ts';
 import {createHash, randomUUID} from 'node:crypto';
 import {
+  checkThreadContinuation,
   projectDirectoryIdentity,
   turnHostPermission,
 } from './project-operation-permission.ts';
@@ -1960,19 +1961,7 @@ export class NativeSessionRunner {
             );
           }
         }
-        if (
-          (toolName === 'thread_resume' ||
-            (toolName === 'thread_steer' && args.action === 'continue')) &&
-          typeof args.threadId === 'string' &&
-          this.store.db
-            .prepare(
-              "SELECT 1 FROM v4_visible_chief_threads WHERE id=? AND repo_id=? AND source_session_id=? AND (status='queued' OR (thread_kind='engineering' AND (operation IS NOT NULL OR status IN ('running','starting'))))",
-            )
-            .get(args.threadId, session.repoId, session.id)
-        )
-          throw Error(
-            'This thread is already scheduled. No additional work started. Use thread_list_status to inspect it.',
-          );
+        checkThreadContinuation(this.store, session, toolName, args);
         if (
           toolName === 'thread_spawn' ||
           toolName === 'thread_fanout_subagents'

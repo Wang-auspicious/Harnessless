@@ -127,7 +127,10 @@ export function frozenExecution(
         ? fixedLoopbackPort(card, qa)
         : undefined,
     card,
-    context: JSON.stringify({card, documents}),
+    context: JSON.stringify({
+      card,
+      documents: [{name: 'test.md', content: qa}, ...documents],
+    }),
   };
 }
 

@@ -80,6 +80,38 @@ export function projectPermission(
     : null;
 }
 
+export function checkThreadContinuation(
+  store: ForgeStore,
+  session: MasterSession,
+  toolName: string,
+  args: Args,
+) {
+  if (
+    (toolName === 'thread_resume' ||
+      (toolName === 'thread_steer' && args.action === 'continue')) &&
+    typeof args.threadId === 'string'
+  ) {
+    const prior = store.db
+      .prepare(
+        `SELECT t.status='queued' OR (t.thread_kind='engineering' AND
+        (t.operation IS NOT NULL OR t.status IN ('running','starting'))) AS scheduled,
+        EXISTS (SELECT 1 FROM chief_thread_events e WHERE e.thread_id=t.id
+          AND e.kind='frozen-integration') AS integrated
+      FROM v4_visible_chief_threads t
+      WHERE t.id=? AND t.repo_id=? AND t.source_session_id=?`,
+      )
+      .get(args.threadId, session.repoId, session.id);
+    if (prior?.scheduled)
+      throw Error(
+        'This thread is already scheduled. No additional work started. Use thread_list_status to inspect it.',
+      );
+    if (prior?.integrated)
+      throw Error(
+        'This frozen task is already integrated. Resume and continue cannot change its tree. Read the original integrationCheckpoint via thread_list_status. Preserve any failed independent check and report the missing evidence. Do not repeat this request.',
+      );
+  }
+}
+
 export function projectControlOperation(
   tool: string,
   args: Args,
