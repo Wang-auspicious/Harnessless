@@ -58,6 +58,12 @@ export interface AcceptanceBlockerItem {
   readonly id: string;
   readonly severity: 'veto' | 'blocking';
   readonly revisionPinId?: string;
+  readonly annotation?: {
+    readonly createdAt: string;
+    readonly proposedFix: string;
+    readonly needsDecision: boolean;
+    readonly priorVersion: boolean;
+  };
   readonly title: string;
   readonly author: string;
   readonly filePath?: string;
@@ -65,7 +71,15 @@ export interface AcceptanceBlockerItem {
   readonly lineEnd?: number;
 }
 
+export interface ArchivedProjectRun {
+  readonly title: string;
+  readonly startedAt: string;
+  readonly source: string;
+  readonly text: string;
+}
+
 export interface AcceptanceDigestPayload {
+  readonly hasRunArchive?: boolean;
   readonly projectName: string;
   readonly changeId: string | null;
   readonly changeIds: readonly string[];

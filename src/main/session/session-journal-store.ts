@@ -241,6 +241,11 @@ export class SessionJournalStore {
 
       CREATE INDEX IF NOT EXISTS idx_session_model_receipts_turn
         ON session_model_receipts(turn_id);
+
+      UPDATE v4_master_sessions AS session
+      SET updated_at = activity.latest
+      FROM (SELECT session_id, MAX(updated_at) AS latest FROM session_turns GROUP BY session_id) AS activity
+      WHERE session.id = activity.session_id AND session.updated_at < activity.latest;
     `);
   }
 
@@ -752,6 +757,18 @@ export class SessionJournalStore {
         snapshot.stepCount,
         snapshot.errorCount,
       );
+    if (
+      snapshot.completedAt ||
+      (snapshot.state === 'running' &&
+        snapshot.stepCount === 0 &&
+        !snapshot.activeToolCount)
+    ) {
+      this.db
+        .prepare(
+          'UPDATE v4_master_sessions SET updated_at = ? WHERE id = ? AND updated_at < ?',
+        )
+        .run(snapshot.updatedAt, snapshot.sessionId, snapshot.updatedAt);
+    }
     return this.getTurn(snapshot.turnId)!;
   }
 

@@ -1,6 +1,5 @@
-/* QA Acceptance 4-Tab Card — aligned with Studio neutral tokens (light & dark) */
-
 .qa-shell {
+  min-width: 0;
   background: var(--cds-surface-2, #ffffff);
   border: 1px solid var(--cds-hairline, rgba(0, 0, 0, 0.09));
   border-radius: 14px;
@@ -85,16 +84,14 @@
 .qa-tab-btn {
   border: none;
   background: transparent;
-  color: var(--cds-ink-muted, #71717a);
-  font-size: 13px;
-  font-weight: 500;
-  padding: 6px 14px;
-  border-radius: 999px;
+  color: var(--cds-ink-secondary);
+  font-size: var(--cds-font-size-body);
+  padding: 5px 8px;
+  border-radius: var(--cds-radius--sm);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  transition: background 120ms ease, color 120ms ease;
+  gap: 5px;
 }
 
 .qa-tab-btn:hover {
@@ -109,12 +106,9 @@
 }
 
 .qa-tab-count {
-  font-size: 11px;
-  font-weight: 600;
-  padding: 0 6px;
-  border-radius: 999px;
-  background: var(--yj-red-soft, rgba(220, 38, 38, 0.12));
-  color: var(--yj-red, #dc2626);
+  font-size: var(--cds-font-size-footnote);
+  color: var(--cds-ink-secondary);
+  font-variant-numeric: tabular-nums;
 }
 
 .qa-kpi-grid {
@@ -366,7 +360,9 @@
   padding: 0;
   cursor: pointer;
   text-align: left;
-  transition: border-color 120ms ease, transform 120ms ease;
+  transition:
+    border-color 120ms ease,
+    transform 120ms ease;
 }
 
 .qa-visual-tile:hover {
@@ -413,29 +409,109 @@
   padding: 4px 0;
 }
 
-.qa-blocker-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+.qa-records {
+  color: var(--mp-text);
+  font-size: var(--cds-font-size-body);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
 
-.qa-blocker-item {
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: var(--yj-red-soft, rgba(220, 38, 38, 0.06));
-  border: 1px solid rgba(220, 38, 38, 0.2);
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 12.5px;
+.qa-records section + section {
+  margin-top: 16px;
+}
+.qa-records h4 {
+  margin: 0 0 6px;
+  font-size: inherit;
+}
+.qa-records .qa-note,
+.qa-records .qa-origin,
+.qa-records time {
+  color: var(--cds-ink-secondary);
+  font-size: var(--cds-font-size-footnote);
 }
 
-.qa-blocker-meta {
-  display: flex;
+.qa-records .qa-note {
+  margin-bottom: 10px;
+}
+.qa-records details {
+  border-top: 1px solid var(--mp-rule);
+}
+.qa-records summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 10px;
+  padding: 10px 4px;
   align-items: center;
-  gap: 6px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.qa-records summary:hover {
+  background: var(--cds-hover);
+}
+.qa-records summary::after {
+  content: '';
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  width: 6px;
+  height: 6px;
+  margin: 0 6px;
+  border-right: 1.5px solid var(--cds-ink-secondary);
+  border-bottom: 1.5px solid var(--cds-ink-secondary);
+  transform: rotate(-45deg);
+}
+.qa-records details[open] > summary::after {
+  transform: rotate(45deg);
+}
+.qa-file-group > summary {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  font-weight: 500;
+}
+.qa-file-group > summary::after {
+  grid-column: 3;
+  grid-row: 1;
+}
+.qa-file-group > summary > span:last-child {
+  color: var(--cds-ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.qa-file-group > .qa-record {
+  margin-inline-start: 12px;
+}
+.qa-records .qa-headline {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.qa-record[open] > summary .qa-headline {
+  display: none;
+}
+.qa-record-body,
+.qa-archived-text {
+  padding: 0 6px 14px;
+}
+.qa-record-body .qa-origin {
+  display: flex;
   flex-wrap: wrap;
-  font-size: 11px;
+  gap: 6px;
+  align-items: baseline;
+}
+.qa-record-body strong {
+  font-weight: 600;
+}
+.qa-records pre,
+.qa-archived-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.qa-records pre {
+  max-width: 100%;
+  overflow: auto;
+}
+.qa-archived-text {
+  line-height: 1.75;
 }
 
 .qa-confirm-section {
@@ -476,7 +552,9 @@
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-  transition: background 120ms ease, border-color 120ms ease;
+  transition:
+    background 120ms ease,
+    border-color 120ms ease;
 }
 
 .qa-btn:hover:not(:disabled) {
