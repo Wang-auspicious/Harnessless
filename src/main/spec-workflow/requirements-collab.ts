@@ -2,6 +2,7 @@ import {workspaceCommentContext} from '../session/workspace-comment-context.ts';
 import {chiefToolReceipt} from '../bots/chief-tool-display.ts';
 import {isPublicTool} from '../../shared/tool-identifier.ts';
 import {
+  hasNewWorkerReport,
   loadChiefWorkerEscalations,
   loadChiefWorkerReports,
   markEscalationsDelivered,
@@ -2409,7 +2410,7 @@ export class RequirementsCollabEngine {
         (b.phase='waiting' AND (
           NOT EXISTS (
             SELECT 1 FROM orch_dispatches d WHERE d.run_id=b.run_id AND d.status IN ('pending','dispatched')
-          ) OR EXISTS (
+          ) OR ${hasNewWorkerReport} OR EXISTS (
             SELECT 1 FROM orch_messages m
             WHERE m.run_id=b.run_id AND m.type='escalation' AND m.priority='high' AND m.delivered_at IS NULL
           )
@@ -2572,7 +2573,7 @@ export class RequirementsCollabEngine {
           '当前选择的 CLI 无可用模型适配器。',
         );
       const reports = resuming
-        ? loadChiefWorkerReports(this.db, post.id)
+        ? loadChiefWorkerReports(this.db, post.id, turnId)
         : undefined;
       const escalationBatch = resuming
         ? loadChiefWorkerEscalations(this.db, String(resuming.run_id))

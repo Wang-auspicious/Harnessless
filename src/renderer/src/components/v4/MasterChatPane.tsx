@@ -1,3 +1,8 @@
+import {
+  InlineDecisionPromptCard,
+  type SessionTurnViewProps,
+} from '../session/SessionTurnView.tsx';
+import {needsSignatureSupplement} from '../session/session-timeline-projection.ts';
 import './workspace-line-comments.css';
 import {inferCliHistoryCapabilitiesFromLabel} from '../../../../shared/cli-history-capabilities.ts';
 import {ProjectPermissionMenu} from './approval/ProjectPermissionMenu.tsx';
@@ -177,6 +182,7 @@ export interface MasterChatPaneProps {
   readonly pendingApprovalsCount: number;
   readonly inspectorOpen: boolean;
   readonly activeTab: WorkspaceTabId;
+  readonly hasFrozenPlan?: boolean;
   readonly activeChannel: string;
   readonly theme: 'light' | 'dark';
   readonly language?: StudioLang;
@@ -356,6 +362,7 @@ function MasterChatContent({
   inspectorOpen,
   activeTab,
   activeChannel,
+  hasFrozenPlan,
   theme,
   language = 'zh-CN',
   prefillMention,
@@ -721,10 +728,11 @@ function MasterChatContent({
     () =>
       journalEntries.filter(
         entry =>
+          (!hasFrozenPlan || entry.kind !== 'plan_snapshot') &&
           (!session || entry.sessionId === session.id) &&
           (channelIdsMatch.size === 0 || channelIdsMatch.has(entry.channelId)),
       ),
-    [journalEntries, session, channelIdsMatch],
+    [journalEntries, session, channelIdsMatch, hasFrozenPlan],
   );
 
   const scopedActiveTurn =
@@ -1483,18 +1491,68 @@ function MasterChatContent({
       item.decision?.status === 'open' &&
       item.decision.source?.channelId === currentChannel?.id,
   );
-  const waitingCount = chatApprovals.length + chatDecisions.length;
+  const resolveDecision: SessionTurnViewProps['onResolveDecision'] =
+    async input => {
+      const activeId = session?.id;
+      if (!activeId) return;
+      const nextRun: ConversationRunOptions = {
+        ...displayRun,
+        mode: displayRun.mode ?? session?.executionMode ?? 'auto',
+        permissionMode:
+          session?.permissionMode ??
+          displayRun.permissionMode ??
+          DEFAULT_CLI_PERMISSION_MODE,
+        thinkingLevel: canSetEffort ? thinkingLevel : undefined,
+      };
+      await sessionStore.resolveDecision({
+        sessionId: activeId,
+        entryId: input.entryId,
+        optionId: input.optionId,
+        rationale: input.rationale,
+        label: input.label,
+        composerRun: nextRun,
+        thinkingLevel: canSetEffort ? thinkingLevel : undefined,
+      });
+    };
+  const decisionsToShow = timelineBlocks.flatMap(block =>
+    block.kind === 'decision_prompt' &&
+    (block.prompt.status === 'pending' ||
+      needsSignatureSupplement(block.prompt))
+      ? [block]
+      : [],
+  );
+  const waitingCount =
+    chatApprovals.length + chatDecisions.length + decisionsToShow.length;
   const composerSeat = (
     <ComposerSeat
       prompt={
-        <ChatApprovalDock
-          approvals={chatApprovals}
-          decisions={chatDecisions}
-          onOpenDecision={onOpenDecision}
-          language={language}
-          busy={busy}
-          onResolve={onResolveCommandApproval}
-        />
+        <>
+          {decisionsToShow.length > 0 && (
+            <div
+              className="session-review-queue"
+              data-testid="chat-review-queue"
+            >
+              {decisionsToShow.map(block => (
+                <InlineDecisionPromptCard
+                  key={block.prompt.decisionId}
+                  prompt={block.prompt}
+                  language={language}
+                  busy={busy}
+                  seq={block.seq}
+                  onResolveDecision={resolveDecision}
+                />
+              ))}
+            </div>
+          )}
+          <ChatApprovalDock
+            approvals={chatApprovals}
+            decisions={chatDecisions}
+            onOpenDecision={onOpenDecision}
+            language={language}
+            busy={busy}
+            onResolve={onResolveCommandApproval}
+          />
+        </>
       }
       ref={composerRef}
       onDragOver={e => {
@@ -3098,7 +3156,15 @@ function MasterChatContent({
 
                 return (
                   <SessionTimeline
-                    blocks={timelineBlocks}
+                    blocks={
+                      decisionsToShow.length
+                        ? timelineBlocks.filter(
+                            block =>
+                              block.kind !== 'decision_prompt' ||
+                              !decisionsToShow.includes(block),
+                          )
+                        : timelineBlocks
+                    }
                     activeTurn={scopedActiveTurn}
                     language={language}
                     busy={busy}
@@ -3110,28 +3176,7 @@ function MasterChatContent({
                     groupNameLookup={groupNameLookup}
                     onOpenPlanDrawer={onOpenPlanDrawer}
                     onRetryTurn={input => handleRetryTimelineTurn(input)}
-                    onResolveDecision={async input => {
-                      const activeId = session?.id;
-                      if (!activeId) return;
-                      const nextRun: ConversationRunOptions = {
-                        ...displayRun,
-                        mode:
-                          displayRun.mode ?? session?.executionMode ?? 'auto',
-                        permissionMode:
-                          session?.permissionMode ??
-                          displayRun.permissionMode ??
-                          DEFAULT_CLI_PERMISSION_MODE,
-                        thinkingLevel: canSetEffort ? thinkingLevel : undefined,
-                      };
-                      await sessionStore.resolveDecision({
-                        sessionId: activeId,
-                        entryId: input.entryId,
-                        optionId: input.optionId,
-                        label: input.label,
-                        composerRun: nextRun,
-                        thinkingLevel: canSetEffort ? thinkingLevel : undefined,
-                      });
-                    }}
+                    onResolveDecision={resolveDecision}
                     onOpenLightbox={openGalleryLightbox}
                     onImageClick={openSingleLightbox}
                     onMentionClick={handle => {

@@ -386,6 +386,7 @@
   color: #2563eb;
 }
 
+.eflow-status-chip.is-blocked,
 .eflow-status-chip.is-failed,
 .eflow-status-chip.is-paused,
 .eflow-status-chip.is-awaiting_human {

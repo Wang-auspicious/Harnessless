@@ -28,7 +28,8 @@ export interface BotMailboxWakeupOptions {
     BotGroupRuntime,
     'isGroupBusy' | 'deliverMailboxWake' | 'onTurnSettled'
   >;
-  readonly hasActiveWorkersForBot: (botId: string) => boolean;
+  readonly hasActiveWorkersForBot: (botId: string, groupId: string) => boolean;
+  readonly onDelegationSettled?: (req: BotTurnRequester) => void;
   readonly onWakeProjectRun: (runId: string) => void;
   readonly burstWindowMs?: number;
   readonly onWakeRecorded?: (receipt: WakeLatencyReceipt) => void;
@@ -64,13 +65,17 @@ function parseBotHandle(handle: string | null | undefined): string | null {
 export class BotMailboxWakeup {
   private readonly orchestration: OrchestrationStore;
   private readonly botGroups: BotMailboxWakeupOptions['botGroups'];
-  private readonly hasActiveWorkersForBot: (botId: string) => boolean;
+  private readonly hasActiveWorkersForBot: (
+    botId: string,
+    groupId: string,
+  ) => boolean;
+  private readonly onDelegationSettled: BotMailboxWakeupOptions['onDelegationSettled'];
   private readonly onWakeProjectRun: (runId: string) => void;
   private readonly burstWindowMs: number;
   private readonly onWakeRecorded?: (receipt: WakeLatencyReceipt) => void;
 
   private readonly buckets = new Map<string, PendingMailBucket>();
-  private readonly parkedDelegationsByBot = new Map<
+  private readonly parkedDelegationsByHome = new Map<
     string,
     BotTurnRequester[]
   >();
@@ -83,6 +88,7 @@ export class BotMailboxWakeup {
     this.orchestration = options.orchestration;
     this.botGroups = options.botGroups;
     this.hasActiveWorkersForBot = options.hasActiveWorkersForBot;
+    this.onDelegationSettled = options.onDelegationSettled;
     this.onWakeProjectRun = options.onWakeProjectRun;
     this.burstWindowMs = Math.max(0, options.burstWindowMs ?? 50);
     this.onWakeRecorded = options.onWakeRecorded;
@@ -109,7 +115,7 @@ export class BotMailboxWakeup {
       if (bucket.timer) clearTimeout(bucket.timer);
     }
     this.buckets.clear();
-    this.parkedDelegationsByBot.clear();
+    this.parkedDelegationsByHome.clear();
   }
 
   getRecentReceipts(): readonly WakeLatencyReceipt[] {
@@ -194,18 +200,24 @@ export class BotMailboxWakeup {
     if (ev.requester) {
       requesters.push(ev.requester);
     }
-    const parked = this.parkedDelegationsByBot.get(ev.botId);
+    const parked = ev.requester
+      ? undefined
+      : this.parkedDelegationsByHome.get(ev.groupId);
     if (parked?.length) {
       requesters.push(...parked);
-      this.parkedDelegationsByBot.delete(ev.botId);
+      this.parkedDelegationsByHome.delete(ev.groupId);
     }
 
     if (requesters.length > 0) {
       const stillWaitingWorkers =
-        ev.status === 'completed' && this.hasActiveWorkersForBot(ev.botId);
+        ev.status === 'completed' &&
+        this.hasActiveWorkersForBot(ev.botId, ev.groupId);
       if (stillWaitingWorkers) {
         // Keep delegation open until this specialist Bot synthesizes its spawned worker threads.
-        this.parkedDelegationsByBot.set(ev.botId, requesters);
+        this.parkedDelegationsByHome.set(ev.groupId, [
+          ...(this.parkedDelegationsByHome.get(ev.groupId) ?? []),
+          ...requesters,
+        ]);
       } else {
         for (const req of requesters) {
           this.deliverDelegationReply(ev, req);
@@ -259,11 +271,22 @@ export class BotMailboxWakeup {
           durationMs: ev.durationMs,
           settledAtMs: ev.settledAtMs,
           outcome: ev.status === 'completed' ? 'succeeded' : 'failed',
+          ...(ev.status === 'stopped'
+            ? {
+                supervisionAudit: {
+                  canAutoContinue: false,
+                  escalationSummary:
+                    'The Bot turn was stopped. Do not resume it without a new user request.',
+                },
+              }
+            : {}),
         },
       });
     } catch {
       // Ignore duplicate settlement.
+      return;
     }
+    this.onDelegationSettled?.(req);
   }
 
   private async flushBucket(bucketKey: string): Promise<void> {

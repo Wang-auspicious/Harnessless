@@ -458,6 +458,7 @@ export interface RetryChannelTurnInput {
 }
 
 export interface ResolveChannelDecisionInput {
+  readonly rationale?: string;
   readonly sessionId: string;
   readonly entryId: string;
   readonly optionId?: string;
@@ -853,6 +854,7 @@ export class SessionStore {
   ): Promise<void> {
     await resolveApi(input.sessionId, input.entryId, {
       optionId: input.optionId,
+      rationale: input.rationale,
       label: input.label,
       composerRun: input.composerRun,
       thinkingLevel: input.thinkingLevel,

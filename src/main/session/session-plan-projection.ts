@@ -1,4 +1,9 @@
 import {
+  frozenPlan,
+  frozenProgress,
+  type ThreadFact,
+} from './frozen-task-progress.ts';
+import {
   existsSync,
   readdirSync,
   readFileSync,
@@ -28,16 +33,6 @@ import {SessionJournalStore} from './session-journal-store.ts';
 const DEFAULT_CHANNEL_ID = 'ch-req-room';
 const DEFAULT_PHASE_TITLE = 'Phase 1: 执行计划';
 const DEFAULT_THREADS_PHASE_TITLE = 'Phase 1: 执行线程';
-
-interface ThreadFact {
-  readonly id: string;
-  readonly title: string;
-  readonly goal: string;
-  readonly status: SessionPlanTaskStatus;
-  readonly ownerLabel?: string;
-  readonly createdAt: string;
-  readonly updatedAt: string;
-}
 
 interface RawPhaseSeed {
   readonly id: string;
@@ -443,16 +438,11 @@ export function activeSnapshotPhases(
 
 export function conversationPlanItems(
   phases: readonly PlanUpdatePhaseInput[],
-  actionableOnly = false,
+  unfinishedOnly = false,
 ): ConversationPlanItem[] {
   return phases.flatMap(phase =>
     phase.tasks
-      .filter(
-        task =>
-          !actionableOnly ||
-          task.status === 'pending' ||
-          task.status === 'in_progress',
-      )
+      .filter(task => !unfinishedOnly || task.status !== 'completed')
       .map((task): ConversationPlanItem => ({
         content: `[${phase.title}] ${task.title ?? task.content ?? ''}`.slice(
           0,
@@ -702,6 +692,7 @@ function parseSpecTasksMarkdown(
 function collectSessionThreadFacts(
   store: ForgeStore,
   sessionId: string,
+  frozenWorkspace?: string,
 ): {readonly threads: ThreadFact[]; readonly latestThreadEventId: number} {
   const threads: ThreadFact[] = [];
   const seen = new Set<string>();
@@ -710,7 +701,10 @@ function collectSessionThreadFacts(
   if (tableExists(store, 'chief_threads')) {
     const rows = store.db
       .prepare(
-        `SELECT id, title, goal, status, bot_id, model_label, created_at, updated_at
+        `SELECT id, title, goal, status, bot_id, model_label, created_at, updated_at,
+         (SELECT json_extract(data_json,'$.taskId') FROM chief_thread_events e WHERE e.thread_id=chief_threads.id AND e.kind='frozen-task-binding' AND json_valid(data_json) ORDER BY e.id DESC LIMIT 1) binding_id,
+         (SELECT CASE WHEN e.kind='worker-end' AND json_valid(e.data_json) THEN substr(json_extract(e.data_json,'$.summary'),1,12000) END
+          FROM chief_thread_events e WHERE e.thread_id=chief_threads.id AND e.kind IN ('worker-start','worker-end','worker-failed') ORDER BY e.id DESC LIMIT 1) receipt
          FROM chief_threads WHERE session_id = ? ORDER BY created_at ASC, id ASC`,
       )
       .all(sessionId) as Array<Record<string, unknown>>;
@@ -722,6 +716,8 @@ function collectSessionThreadFacts(
         trimStr(r.bot_id) || trimStr(r.model_label) || undefined;
       threads.push({
         id,
+        bindingId: trimStr(r.binding_id) || undefined,
+        receipt: r.binding_id ? trimStr(r.receipt) : undefined,
         title: normalizePlanTaskTitle(String(r.title ?? id)),
         goal: String(r.goal ?? ''),
         status: mapThreadStatusToPlanStatus(String(r.status ?? 'ready')),
@@ -751,6 +747,8 @@ function collectSessionThreadFacts(
       .prepare(
         `SELECT t.id, t.title, t.spec, t.status AS task_status, t.assigned_provider,
                 t.created_at, t.completed_at, d.status AS dispatch_status,
+                CASE WHEN json_valid(t.result_json) THEN substr(json_extract(t.result_json,'$.body'),1,12000) END receipt,
+                ${tableExists(store, 'orch_chief_batches') ? '(SELECT post_id FROM orch_chief_batches b WHERE b.run_id=r.id)' : 'NULL'} post_id,
                 d.assignee_handle, d.completed_at AS dispatch_completed_at
          FROM orch_tasks t
          JOIN orch_runs r ON t.run_id = r.id
@@ -781,6 +779,8 @@ function collectSessionThreadFacts(
         id,
         title: normalizePlanTaskTitle(String(r.title ?? id)),
         goal: String(r.spec ?? ''),
+        postId: trimStr(r.post_id) || undefined,
+        receipt: trimStr(r.receipt),
         status: mapThreadStatusToPlanStatus(effective),
         ownerLabel:
           trimStr(r.assignee_handle) ||
@@ -794,6 +794,38 @@ function collectSessionThreadFacts(
     }
   }
 
+  if (
+    frozenWorkspace &&
+    tableExists(store, 'v4_chief_tool_calls') &&
+    tableExists(store, 'bot_group_messages')
+  ) {
+    const replies = store.db
+      .prepare(
+        `SELECT c.id,c.post_id,c.created_at, m.created_at started_at,
+      json_extract(c.result_json,'$.botId') bot, json_extract(c.result_json,'$.cwd') cwd,
+      json_extract(m.record_json,'$.text') goal, json_extract(c.result_json,'$.reply') reply,
+      json_extract(c.result_json,'$.ok') ok
+      FROM v4_chief_tool_calls c JOIN v4_collab_posts p ON c.post_id=p.id
+      JOIN bot_group_messages m ON m.id=json_extract(c.result_json,'$.messageId')
+      WHERE p.session_id=? AND c.name='bot_message' AND c.state='done' AND json_valid(c.result_json)
+      AND json_extract(c.result_json,'$.mode')='sync'`,
+      )
+      .all(sessionId);
+    for (const row of replies) {
+      if (!row.cwd || relative(frozenWorkspace, String(row.cwd))) continue;
+      threads.push({
+        id: String(row.id),
+        title: '',
+        goal: trimStr(row.goal),
+        receipt: trimStr(row.reply),
+        ownerLabel: 'bot:' + trimStr(row.bot),
+        status: row.ok ? 'completed' : 'failed',
+        postId: String(row.post_id),
+        createdAt: String(row.started_at),
+        updatedAt: String(row.created_at),
+      });
+    }
+  }
   return {threads, latestThreadEventId};
 }
 
@@ -1098,17 +1130,22 @@ export function projectSessionPlan(
   const snapshot =
     distinctSnapshots[0] ??
     journalStore.getLatestPlanSnapshot(sessionId, resolvedChannelId);
-  const {threads, latestThreadEventId} = collectSessionThreadFacts(
-    store,
-    sessionId,
-  );
-
   const ws = resolveSessionWorkspacePath(
     store,
     sessionId,
     options?.workspacePath,
   );
-  const activeTasksFile = ws ? findActiveTasksMarkdownFile(ws) : null;
+  const frozen =
+    ws && tableExists(store, 'req_spec_workflows')
+      ? frozenPlan(store, sessionId, ws)
+      : undefined;
+  const {threads, latestThreadEventId} = collectSessionThreadFacts(
+    store,
+    sessionId,
+    frozen?.wf.workspacePath,
+  );
+  const activeTasksFile =
+    !frozen && ws ? findActiveTasksMarkdownFile(ws) : null;
   let activeChangeId: string | undefined;
   let diskSpecPhases: RawPhaseSeed[] = [];
   let diskSpecUpdatedAt = '';
@@ -1136,7 +1173,41 @@ export function projectSessionPlan(
   let updatedAt = '';
   let snapshotSeq = 0;
 
-  if (snapshot) {
+  if (frozen) {
+    activeChangeId = frozen.wf.changeId;
+    source = 'spec_tasks';
+    updatedAt = frozen.frozenAt;
+    const progress = frozenProgress(frozen, threads);
+    diskSpecPhases = parseSpecTasksMarkdown(
+      frozen.markdown,
+      updatedAt,
+      frozen.file,
+    );
+    const bound = diskSpecPhases
+      .map(p => ({...p, tasks: p.tasks.filter(t => frozen.expected.has(t.id))}))
+      .filter(p => p.tasks.length);
+    const visible = new Set(bound.flatMap(p => p.tasks.map(t => t.id)));
+    const missing = [...frozen.expected.keys()].filter(
+      code => !visible.has(code),
+    );
+    if (missing.length) {
+      bound.push({
+        id: 'handed-off',
+        title: '冻结任务 · 请核对规格文件',
+        order: bound.length + 1,
+        tasks: missing.map(code => ({
+          id: code,
+          code: 'Task ' + code,
+          title: frozen.bindings.get(code)?.title ?? code,
+          phaseId: 'handed-off',
+          phaseTitle: '冻结任务',
+          status: 'blocked',
+          updatedAt,
+        })),
+      });
+    }
+    phases = bound.map(p => ({...p, tasks: p.tasks.map(progress)}));
+  } else if (snapshot) {
     const parsed = activeSnapshotPhases(snapshot, distinctSnapshots[1]);
     if (parsed.length > 0) {
       source = 'journal_plan';
@@ -1188,19 +1259,17 @@ export function projectSessionPlan(
   phases = phases.map(phase => ({
     ...phase,
     tasks: phase.tasks.flatMap(task =>
-      parents.has(task.id) ? [task] : [task, ...taskCardSteps(task)],
+      frozen || parents.has(task.id) ? [task] : [task, ...taskCardSteps(task)],
     ),
   }));
 
   const previousPlans: SessionPlanHistoryEntry[] = [];
-  for (const older of distinctSnapshots.slice(1)) {
+  for (const older of distinctSnapshots.slice(frozen ? 0 : 1)) {
     const olderRaw = parseSnapshotPhases(older.payload, older.updatedAt);
     if (olderRaw.length === 0) continue;
-    const enrichedOlder = enrichPhasesWithSpecTasks(
-      olderRaw,
-      diskSpecPhases,
-      true,
-    );
+    const enrichedOlder = frozen
+      ? olderRaw
+      : enrichPhasesWithSpecTasks(olderRaw, diskSpecPhases, true);
     const summarizedOlder = summarizeSessionPlan({
       sessionId,
       channelId: older.channelId,
@@ -1239,15 +1308,17 @@ export function projectSessionPlan(
   const failedThreads = threads.filter(
     t => t.status === 'failed' || t.status === 'blocked',
   ).length;
-  const revision = Math.max(
-    1,
-    snapshotSeq * 1000 +
-      latestThreadEventId * 10 +
-      completedThreads * 3 +
-      activeThreads * 2 +
-      failedThreads +
-      phases.reduce((acc, p) => acc + p.tasks.length, 0),
-  );
+  const revision = frozen
+    ? Math.max(Date.parse(updatedAt) || 0, Date.parse(frozen.wf.updatedAt) || 0)
+    : Math.max(
+        1,
+        snapshotSeq * 1000 +
+          latestThreadEventId * 10 +
+          completedThreads * 3 +
+          activeThreads * 2 +
+          failedThreads +
+          phases.reduce((acc, p) => acc + p.tasks.length, 0),
+      );
 
   return summarizeSessionPlan({
     sessionId,

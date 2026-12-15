@@ -1,3 +1,16 @@
+import {
+  runnableEvidence,
+  stageFollowUp,
+} from '../../src/main/session/stage-follow-up.ts';
+import {runnableAcceptance} from '../../src/main/spec-workflow/change-package-documents.ts';
+import {OrchestrationStore} from '../../src/main/orchestration/store.ts';
+import {createHash} from 'node:crypto';
+import {SpecWorkflowStore} from '../../src/main/spec-workflow/spec-workflow-store.ts';
+import {
+  batchFollowUp,
+  batchReviews,
+  deliveryHold,
+} from '../../src/main/session/frozen-task-progress.ts';
 import assert from 'node:assert/strict';
 import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -12,6 +25,7 @@ import {
   parseTasksMarkdown,
 } from '../../src/main/orchestration/spec-task-graph.ts';
 import {
+  conversationPlanItems,
   mapThreadStatusToPlanStatus,
   normalizePlanUpdatePayload,
   projectSessionPlan,
@@ -684,6 +698,310 @@ test('a grouped status update cannot erase tasks or complete a displaced decisio
       env.journal.getLatestPlanSnapshot(env.session.id)?.payload.phases,
       invalid,
     );
+  } finally {
+    env.cleanup();
+  }
+});
+
+test('a frozen handoff isolates task ids and repeated negative worker reports never certify a task', () => {
+  const env = createTempStore();
+  try {
+    const {workspaceDir, store, session, journal} = env;
+    const frozenAt = '2026-01-01T00:00:00.000Z';
+    const changeDir = 'docs/changes/a';
+    const markdown =
+      '- [ ] **Task 1.1.1** Verify output <!-- id:1.1.1 owner:qa -->\n';
+    mkdirSync(join(workspaceDir, changeDir), {recursive: true});
+    writeFileSync(join(workspaceDir, changeDir, 'tasks.md'), markdown);
+    const task = store.suite.createTask({
+      sessionId: session.id,
+      title: '[1.1.1] Verify output',
+      linkedEntityType: 'change_spec',
+      linkedEntityId: 'a',
+      assigneeName: 'qa',
+      context: {
+        repoPath: workspaceDir,
+        verifyCommand: null,
+        proposedPaths: [],
+        authorizedPaths: [],
+      },
+    });
+    const workflows = new SpecWorkflowStore(store.db);
+    const hash = (text: string) =>
+      createHash('sha256').update(text).digest('hex');
+    const wf = {
+      status: 'handed_off',
+      integrity: {ok: true},
+      id: 'reqwf-a',
+      workspacePath: workspaceDir,
+      changeId: 'a',
+      handedOffAt: frozenAt,
+      taskBindings: [{taskId: task.id, code: '1.1.1', frozenAt}],
+      handedOffTaskIds: [task.id],
+      freezeManifest: {
+        changeDir,
+        frozenAt,
+        files: [
+          ...['prd.md', 'test.md'].map(file => {
+            writeFileSync(join(workspaceDir, changeDir, file), file);
+            return {relPath: changeDir + '/' + file, sha256: hash(file)};
+          }),
+          {
+            relPath: changeDir + '/tasks.md',
+            sha256: createHash('sha256').update(markdown).digest('hex'),
+          },
+        ],
+      },
+    };
+    store.db
+      .prepare(
+        "INSERT INTO req_spec_workflows(id,change_id,workspace_path,status,record_json,created_at,updated_at) VALUES('reqwf-a','a',?,'handed_off',?,?,?)",
+      )
+      .run(workspaceDir, JSON.stringify(wf), frozenAt, frozenAt);
+    const readStage = () => runnableAcceptance(workflows.get(wf.id));
+    assert.equal(readStage(), undefined);
+    const stageDir = join(workspaceDir, 'docs', 'acceptance', 'a');
+    mkdirSync(stageDir, {recursive: true});
+    writeFileSync(join(stageDir, 'runnable.md'), 'preview');
+    writeFileSync(
+      join(stageDir, 'stages.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        stage: 'runnable',
+        changeId: 'a',
+        frozenAt,
+        prdSha256: hash('prd.md'),
+        testSha256: hash('test.md'),
+        amendmentSha256: hash('preview'),
+        backlogTasks: ['1.1.1'],
+        acceptanceTasks: ['1.1.1'],
+      }),
+    );
+    const stage = readStage();
+    assert.ok(stage);
+    const proofRoot = join(workspaceDir, 'build', 'acceptance');
+    mkdirSync(join(proofRoot, 'probes'), {recursive: true});
+    mkdirSync(join(workspaceDir, 'dist'), {recursive: true});
+    const manifest = join(workspaceDir, 'dist', 'manifest.json');
+    const ledger = JSON.stringify({
+      pending: 1,
+      complete: false,
+      batches: [{count: 1, members: [17]}],
+    });
+    const probe = join(proofRoot, 'probes', 'backlog.json');
+    writeFileSync(probe, ledger);
+    writeFileSync(
+      join(proofRoot, 'runnable.json'),
+      JSON.stringify({
+        stage: 'runnable',
+        exitCode: 0,
+        policySha256: stage.policyDigest,
+        inputSha256: hash('input'),
+        candidate: hash('current'),
+        manual: 'unverified',
+        coverageComplete: false,
+        pending: 1,
+        probes: {'backlog.json': hash(ledger)},
+        suites: {api: {tests: 2, failed: 0, unexpected: 0, skipped: 0}},
+      }),
+    );
+    writeFileSync(manifest, JSON.stringify({version: hash('old')}));
+    assert.equal(runnableEvidence(workspaceDir, stage), undefined);
+    writeFileSync(manifest, JSON.stringify({version: hash('current')}));
+    const proof = runnableEvidence(workspaceDir, stage);
+    assert.ok(proof);
+    writeFileSync(probe, '{}');
+    assert.equal(runnableEvidence(workspaceDir, stage), undefined);
+    writeFileSync(join(stageDir, 'runnable.md'), 'replaced');
+    assert.equal(readStage(), undefined);
+    journal.upsertStreamItem({
+      sessionId: session.id,
+      channelId: 'ch-req-room',
+      turnId: 'old',
+      attemptId: 1,
+      kind: 'plan_snapshot',
+      itemKey: 'old-plan',
+      status: 'completed',
+      payload: {
+        items: [
+          {content: 'Task 1.1.1 Draft', status: 'completed'},
+          {content: 'Task 2.1.1 Legacy', status: 'pending'},
+        ],
+      },
+    });
+    const view = () =>
+      projectSessionPlan(store, session.id, {
+        journalStore: journal,
+        channelId: 'ch-req-room',
+      });
+    assert.equal(view().totalCount, 1);
+    assert.equal(view().previousPlans?.[0]?.totalCount, 2);
+    const decision = journal.upsertStreamItem({
+      sessionId: session.id,
+      channelId: 'ch-req-room',
+      turnId: 'new',
+      attemptId: 1,
+      kind: 'decision_prompt',
+      itemKey: 'd',
+      status: 'pending',
+      payload: {
+        question: 'Sign?',
+        options: [
+          {id: 'yes', label: 'Sign', requiresSignature: true},
+          {id: 'no', label: 'Decline'},
+        ],
+      },
+    });
+    assert.throws(
+      () =>
+        journal.resolveDecisionEntry(session.id, decision.entryId, {
+          optionId: 'yes',
+          decidedBy: 'user',
+        }),
+      /署名/,
+    );
+    const approved = journal.resolveDecisionEntry(
+      session.id,
+      decision.entryId,
+      {optionId: 'yes', decidedBy: 'user', rationale: 'Reviewer A'},
+    );
+    assert.equal(approved?.payload.reviewerSignature, 'Reviewer A');
+    assert.equal(view().completedCount, 0);
+    new OrchestrationStore(store.db);
+    const db = store.db;
+    db.prepare(
+      "INSERT INTO orch_runs(id,session_id,objective,coordinator_bot_id,coordinator_handle,status,created_at,updated_at) VALUES('run',?,'test','chief','bot:chief','active',?,?)",
+    ).run(session.id, frozenAt, frozenAt);
+    db.exec(
+      "INSERT INTO orch_chief_batches(post_id,run_id,phase,language) VALUES('post','run','resuming','en')",
+    );
+    const scoped = 'Task 1.1.1 reqwf-a 仅独立复跑 PROBE-03，不跑全量验收';
+    for (const i of [1, 2, 3, 4]) {
+      const time = '2026-01-02T00:00:0' + i + '.000Z';
+      const result =
+        i === 4
+          ? 'TASK_RESULT 1.1.1 completed | verify passed 12/12'
+          : i === 3
+            ? 'STAGE_RESULT runnable 1.1.1 passed | runnable automation passed\nTASK_RESULT 1.1.1 completed | PROBE-03 passed 1/1\n| 指标 | 原基线 | 旧行为 | 修复后 |\n|---|---|---|---|\n| 待处置原段 | 96 | 95 | 98 |'
+            : 'CP-3 仍失败，不放行。\nBATCH_PROGRESS 1.1.1 | remaining ' +
+              (i === 1 ? '100 -> 98' : '98 -> 96');
+      db.prepare(
+        "INSERT INTO orch_tasks(id,run_id,title,spec,status,result_json,created_at,completed_at) VALUES(?,'run','Verify',?,'completed',?,?,?)",
+      ).run(
+        'task' + i,
+        i === 3 ? scoped : 'Task 1.1.1 reqwf-a',
+        JSON.stringify({body: result}),
+        time,
+        time,
+      );
+      db.prepare(
+        "INSERT INTO orch_dispatches(id,run_id,task_id,attempt_number,provider_key,assignee_handle,status,created_at,completed_at) VALUES(?,'run',?,1,'codex','bot:qa','completed',?,?)",
+      ).run('dispatch' + i, 'task' + i, time, time);
+      const plan = view();
+      assert.equal(plan.completedCount, i === 4 ? 1 : 0);
+      assert.equal(plan.blockedCount, i === 4 ? 0 : 1);
+      const tasks = plan.phases.flatMap(p => p.tasks);
+      assert.equal(
+        conversationPlanItems(plan.phases, true).length,
+        i === 4 ? 0 : 1,
+      );
+      assert.ok(deliveryHold(plan, tasks));
+      if (i === 4) {
+        assert.deepEqual(plan.missingTaskCards, ['1.1.1']);
+        mkdirSync(join(workspaceDir, changeDir, 'tasks'), {recursive: true});
+        writeFileSync(
+          join(workspaceDir, changeDir, 'tasks', '1.1.1.md'),
+          '# Verify output',
+        );
+        const complete = view();
+        assert.equal(deliveryHold(complete, tasks), undefined);
+        assert.ok(deliveryHold(complete, tasks, {decision: true}));
+        assert.ok(deliveryHold(complete, tasks, {waiting: true}));
+        db.prepare(
+          'UPDATE v4_engineering_tasks SET linked_entity_id=? WHERE id=?',
+        ).run('other', task.id);
+        assert.ok(deliveryHold(view(), tasks));
+        db.prepare(
+          'UPDATE v4_engineering_tasks SET linked_entity_id=? WHERE id=?',
+        ).run('a', task.id);
+      }
+      const batch = batchFollowUp(tasks, 'post');
+      assert.equal(
+        !!batch?.defer('bot_message', {
+          botId: 'qa',
+          message: 'Task 1.1.1 reqwf-a',
+        }),
+        i === 2 || i === 3,
+      );
+      if (i === 2 || i === 3) {
+        assert.equal(
+          batch?.defer('bot_message', {botId: 'qa', message: scoped}),
+          i === 3,
+        );
+        assert.equal(
+          batch?.defer('bot_message', {
+            botId: 'qa',
+            message: 'Task 1.1.1 reqwf-a 重跑全量并核对 PROBE-03',
+          }),
+          true,
+        );
+        assert.equal(
+          batch?.defer('thread_spawn', {
+            orchTaskId: tasks[0]!.bindingId,
+            goal: '修复剩余的引文边界批次',
+          }),
+          false,
+        );
+      }
+      if (i === 1 || i === 4) assert.equal(tasks[0]?.batchRecovery, undefined);
+      else {
+        assert.equal(tasks[0]?.batchRecovery?.remaining, i === 3 ? 98 : 96);
+        const next = stageFollowUp(
+          db,
+          session.id,
+          stage,
+          proof,
+          tasks,
+          new Set(['qa']),
+        );
+        assert.equal(next.work.length, 1);
+        assert.equal(next.work[0]?.botId, 'qa');
+        assert.equal(next.work[0]?.readOnly, false);
+        const trial = batchFollowUp(tasks, 'post', stage);
+        assert.equal(trial?.slow.length, 0);
+        assert.equal(
+          trial?.defer('bot_message', {
+            botId: 'qa',
+            message: 'Task 1.1.1 reqwf-a verify --all',
+          }),
+          true,
+        );
+        assert.equal(
+          trial?.defer('bot_message', {
+            botId: 'qa',
+            message: 'Task 1.1.1 reqwf-a verify --runnable',
+          }),
+          false,
+        );
+        const available = new Set([
+          'architect-lead',
+          'pm-analyst',
+          'independent-critic',
+        ]);
+        const reviews = batchReviews(tasks, available);
+        assert.deepEqual(
+          reviews.map(r => r.botId),
+          ['architect-lead', 'pm-analyst', 'independent-critic'],
+        );
+        assert.equal(
+          batchFollowUp(tasks, 'another')?.defer('bot_message', {
+            botId: 'qa',
+            message: 'Task 1.1.1 reqwf-a',
+          }),
+          false,
+        );
+      }
+    }
   } finally {
     env.cleanup();
   }

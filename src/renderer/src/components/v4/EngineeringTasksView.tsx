@@ -343,9 +343,38 @@ export function EngineeringTasksView({
   sessionPlan,
   projectTitle,
 }: EngineeringTasksViewProps): ReactElement {
-  const [tasks, setTasks] = useState<EngineeringTaskRecord[]>(() =>
+  const [records, setTasks] = useState<EngineeringTaskRecord[]>(() =>
     initialTasks ? [...initialTasks] : [],
   );
+  const tasks = useMemo(() => {
+    const progress = new Map(
+      sessionPlan?.phases.flatMap(phase =>
+        phase.tasks
+          .filter(t => t.bindingId)
+          .map(t => [t.bindingId, t] as const),
+      ),
+    );
+    return records.map((task): EngineeringTaskRecord => {
+      const item = progress.get(task.id);
+      if (
+        !item ||
+        task.sessionId !== sessionPlan?.sessionId ||
+        task.linkedEntityType !== 'change_spec' ||
+        task.linkedEntityId !== sessionPlan?.changeId ||
+        task.dispatchRun ||
+        task.status === 'blocked' ||
+        task.status === 'done'
+      )
+        return task;
+      if (item.status === 'completed') return {...task, status: 'done'};
+      if (item.status === 'blocked' || item.status === 'in_review')
+        return {...task, status: item.status};
+      if (item.status === 'failed') return {...task, dispatchStatus: 'failed'};
+      if (item.status === 'in_progress')
+        return {...task, dispatchStatus: 'running'};
+      return task;
+    });
+  }, [records, sessionPlan]);
   const [projects, setProjects] = useState<EngineeringTaskProject[]>([]);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(
     taskId ?? null,
@@ -1028,11 +1057,13 @@ export function EngineeringTasksView({
                         ? t(language, '已完成', 'Done')
                         : task.status === 'in_progress'
                           ? t(language, '进行中', 'Active')
-                          : task.status === 'failed'
-                            ? t(language, '失败', 'Failed')
-                            : task.status === 'blocked'
-                              ? t(language, '受阻', 'Blocked')
-                              : t(language, '待处理', 'Pending')}
+                          : task.status === 'in_review'
+                            ? t(language, '待复核', 'In review')
+                            : task.status === 'failed'
+                              ? t(language, '失败', 'Failed')
+                              : task.status === 'blocked'
+                                ? t(language, '受阻', 'Blocked')
+                                : t(language, '待处理', 'Pending')}
                     </small>
                     <span className="eno-flow-link">Flow ›</span>
                   </button>

@@ -661,7 +661,8 @@ export function ExecutionFlowCanvas({
                           <CdsIcon name="Check" size="xs" />
                         ) : node.status === 'running' ? (
                           <span className="eflow-spinner" />
-                        ) : node.status === 'failed' ||
+                        ) : node.status === 'blocked' ||
+                          node.status === 'failed' ||
                           node.status === 'awaiting_human' ||
                           node.status === 'paused' ? (
                           <CdsIcon name="Warning" size="xs" />
@@ -937,6 +938,27 @@ export function ExecutionFlowCanvas({
                     data-word-wrap="true"
                     data-testid="flow-task-md-summary"
                   >
+                    {selectedTask?.bindingId &&
+                      selectedTask.markdown &&
+                      activeLevel.level === 'overview' && (
+                        <div className="eflow-frontmatter-strip">
+                          <span className="eflow-fm-chip">
+                            <span className="eflow-fm-key">
+                              {t(language, '当前进度', 'Current progress')}
+                            </span>
+                            <span className="eflow-fm-val">
+                              {selectedNode?.metricLabel}
+                            </span>
+                          </span>
+                          <span className="eflow-fm-chip">
+                            {t(
+                              language,
+                              '以下为冻结时的任务原文',
+                              'Original task at freeze time',
+                            )}
+                          </span>
+                        </div>
+                      )}
                     {parsedSummary.fields.length > 0 ? (
                       <div
                         className="eflow-frontmatter-strip"

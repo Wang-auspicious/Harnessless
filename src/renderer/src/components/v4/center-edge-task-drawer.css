@@ -325,6 +325,7 @@
   background: var(--yj-green, var(--green));
 }
 
+.ced-task-dot.is-in_review,
 .ced-task-dot.is-in_progress {
   background: var(--yj-blue, var(--accent));
 }

@@ -159,6 +159,11 @@ export const EXTRA_HOST_TOOLS: readonly HostControlToolDefinition[] = [
               id: {type: 'string'},
               label: {type: 'string'},
               prompt: {type: 'string'},
+              requiresSignature: {
+                type: 'boolean',
+                description:
+                  'Require the user to supply a reviewer name for this option only.',
+              },
               tradeoff: {type: 'string'},
               recommended: {type: 'boolean'},
             },

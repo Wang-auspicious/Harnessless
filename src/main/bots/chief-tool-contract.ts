@@ -399,6 +399,8 @@ export type ChiefToolInput<K extends ChiefToolName> = Validated<
 >;
 
 export interface ChiefToolContext {
+  readonly readOnlyReview?: {readonly evidenceId?: string};
+  readonly batchInstructions?: string;
   readonly composerRun?: import('../../shared/v4-types.ts').ConversationRunOptions;
   readonly sourceSessionId: string;
   readonly sourcePostId: string;

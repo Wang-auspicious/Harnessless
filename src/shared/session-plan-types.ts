@@ -1,6 +1,7 @@
 export const SESSION_PLAN_TASK_STATUSES = [
   'pending',
   'in_progress',
+  'in_review',
   'completed',
   'blocked',
   'failed',
@@ -28,6 +29,20 @@ export interface SessionPlanTaskItem {
   readonly phaseId: string;
   readonly phaseTitle: string;
   readonly status: SessionPlanTaskStatus;
+  readonly bindingId?: string;
+  readonly workflowId?: string;
+  readonly batchRecovery?: {
+    readonly key: string;
+    readonly before: number;
+    readonly remaining: number;
+    readonly evidenceId: string;
+    readonly causes: readonly string[];
+    readonly causesAt?: number;
+    readonly assigned: readonly string[];
+  };
+  readonly writerBusy?: boolean;
+  readonly stalledPostId?: string;
+  readonly stalledRequests?: readonly string[];
   readonly linkedThreadId?: string;
   readonly ownerLabel?: string;
   readonly updatedAt: string;
@@ -151,6 +166,7 @@ export function normalizePlanTaskStatus(
   if (
     value === 'pending' ||
     value === 'in_progress' ||
+    value === 'in_review' ||
     value === 'completed' ||
     value === 'blocked' ||
     value === 'failed'

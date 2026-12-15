@@ -4,7 +4,7 @@ import {ForgeError} from '../../shared/errors.ts';
 // Keep the combined handoff bounded. SQLite length/substr count Unicode code points.
 const handoffChars = 48_000;
 const pageChars = 2_000;
-const settled = `SELECT d.id AS dispatchId, d.status, d.created_at, t.title,
+const settled = `SELECT d.id AS dispatchId, d.status, d.created_at, d.assignee_handle AS assignee, t.title,
   (SELECT th.id FROM chief_threads th WHERE th.dispatch_id=d.id LIMIT 1) AS threadId,
   CASE WHEN d.status='failed' AND json_valid(d.last_failure)
     AND NOT EXISTS (SELECT 1 FROM orch_dispatches newer WHERE newer.task_id=d.task_id AND newer.rowid>d.rowid)
@@ -20,19 +20,95 @@ const settled = `SELECT d.id AS dispatchId, d.status, d.created_at, t.title,
   JOIN orch_tasks t ON t.id=d.task_id WHERE b.post_id=? AND b.phase='resuming'
   AND d.status NOT IN ('pending','dispatched')`;
 
-export function loadChiefWorkerReports(db: DatabaseSync, postId: string) {
+// A dispatch notice acknowledges the receipts of that attempt, except on interruption.
+function consumedDispatches(turn: 'b.post_id' | '?') {
+  return `SELECT json_extract(j.payload_json,'$.report.dispatchId')
+    FROM session_journal_entries j
+    WHERE j.turn_id=${turn} AND j.kind='child_result' AND j.status='completed'
+      AND j.superseded_by_attempt_id IS NULL AND json_valid(j.payload_json)
+      AND json_extract(j.payload_json,'$.report.dispatchId') IS NOT NULL
+      AND j.attempt_id IN (
+        SELECT attempt_id FROM session_journal_entries WHERE turn_id=${turn}
+        AND kind IN ('dispatch_notice','turn_error','turn_interrupted')
+        GROUP BY attempt_id HAVING max(kind='dispatch_notice' AND status='completed')=1
+          AND max(kind IN ('turn_error','turn_interrupted'))=0
+      )`;
+}
+
+export const hasNewWorkerReport = `EXISTS (
+  SELECT d.id FROM orch_dispatches d WHERE d.run_id=b.run_id
+  AND d.status NOT IN ('pending','dispatched')
+  EXCEPT ${consumedDispatches('b.post_id')}
+)`;
+
+export function activeChiefAssignments(db: DatabaseSync, sessionId: string) {
   return db
     .prepare(
-      `WITH settled AS (${settled}), sizes AS (
+      `SELECT d.id AS dispatchId, d.assignee_handle AS assignee, t.id AS taskId, substr(t.spec,1,600) AS goal
+       FROM orch_runs r JOIN orch_dispatches d ON d.run_id=r.id
+       JOIN orch_tasks t ON t.id=d.task_id JOIN orch_chief_batches b ON b.run_id=r.id
+       WHERE r.session_id=? AND d.status IN ('pending','dispatched') AND b.phase!='finished'
+       ORDER BY d.created_at, d.id`,
+    )
+    .all(sessionId) as Array<{
+    dispatchId: string;
+    assignee: string;
+    taskId: string;
+    goal: string;
+  }>;
+}
+
+export function batchFindings(
+  db: DatabaseSync,
+  sessionId: string,
+  key: string,
+  code: string,
+) {
+  const rows = db
+    .prepare(
+      `SELECT d.assignee_handle, json_extract(t.result_json,'$.body') AS body
+       FROM orch_runs r JOIN orch_tasks t ON t.run_id=r.id
+       JOIN orch_dispatches d ON d.task_id=t.id AND d.run_id=r.id
+       WHERE r.session_id=? AND instr(t.spec,?)>0 AND d.status='completed'
+       AND d.assignee_handle IN ('bot:architect-lead','bot:pm-analyst','bot:independent-critic')
+       AND json_valid(t.result_json) ORDER BY d.created_at DESC LIMIT 3`,
+    )
+    .all(sessionId, '[batch-review ' + key + ']');
+  return rows.flatMap(row => {
+    const finding = String(row.body ?? '')
+      .split('\n')
+      .find(l => l.startsWith('BATCH_FIX ' + code + ' | '));
+    return finding
+      ? [{source: row.assignee_handle, evidence: finding.slice(0, 650)}]
+      : [];
+  });
+}
+
+export function loadChiefWorkerReports(
+  db: DatabaseSync,
+  postId: string,
+  turnId?: string,
+) {
+  const unseen = turnId
+    ? 'AND d.id NOT IN (' + consumedDispatches('?') + ')'
+    : '';
+  return db
+    .prepare(
+      `WITH settled AS (${settled} ${unseen}), sizes AS (
     SELECT *, length(body) AS totalChars, sum(length(body)) OVER () AS total,
       count(*) OVER () AS members FROM settled
   ), limits AS (
     SELECT *, CASE WHEN total<=? THEN totalChars ELSE min(totalChars,?/members) END AS chars FROM sizes
-  ) SELECT dispatchId,threadId,status,title,totalChars,followUp,canAutoContinue,
+  ) SELECT dispatchId,threadId,status,assignee,title,totalChars,followUp,canAutoContinue,
       CASE WHEN chars<totalChars THEN chars END AS nextOffset,substr(body,1,chars) AS result
     FROM limits ORDER BY created_at,dispatchId`,
     )
-    .all(postId, handoffChars, handoffChars);
+    .all(
+      postId,
+      ...(turnId ? [turnId, turnId] : []),
+      handoffChars,
+      handoffChars,
+    );
 }
 
 export function readChiefWorkerReport(

@@ -146,3 +146,12 @@ export function canTransitionTurnState(
 ): boolean {
   return ALLOWED_TURN_TRANSITIONS[from].includes(to);
 }
+
+export function needsReviewerSignature(option: Record<string, unknown>) {
+  return (
+    option.requiresSignature === true ||
+    (option.requiresSignature === undefined &&
+      typeof option.prompt === 'string' &&
+      /(?:请|需).{0,15}(?:提供|填写).{0,12}署名/.test(option.prompt))
+  );
+}
