@@ -239,7 +239,7 @@ export const EXTRA_HOST_TOOLS: readonly HostControlToolDefinition[] = [
         acceptancePlan: {
           type: 'object',
           description:
-            'Optional QA acceptance plan. When provided, MUST include both `criteria` ([{id, requirementId, required: true, kind: "functional"|"nonfunctional"|"integration"|"ui"|"human_visual", condition}]) AND `policy` ({schemaVersion: 2, tasks: {"Suite/Name": {framework: "node", level: "unit"|"system"|"acceptance", files: ["tests/..."], acceptanceCases: {"AC-01": "exact test name"}}}, integrationGroups: [...]}).',
+            'Optional QA acceptance plan. When provided, MUST include both `criteria` ([{id, requirementId, required: true, kind: "functional"|"nonfunctional"|"integration"|"ui"|"human_visual", condition, tableCheck?}]) AND `policy` ({schemaVersion: 2, tasks: {"Suite/Name": {framework: "node", level: "unit"|"system"|"acceptance", files: ["tests/..."], acceptanceCases: {"AC-01": "exact test name"}}}, integrationGroups: [...]}).',
         },
       },
       required: ['action'],
@@ -248,14 +248,44 @@ export const EXTRA_HOST_TOOLS: readonly HostControlToolDefinition[] = [
   {
     name: 'qa_acceptance_run',
     description:
-      'Execute the evidence-driven QA acceptance pipeline (TestPilot unit/integration/browser suites + screenshot capture + independent review receipt) for a frozen OpenSpec workflow so the interactive QualityAcceptanceCard renders inside Project Chat for human approval.',
+      'Execute the evidence-driven QA acceptance pipeline (TestPilot unit/integration/browser suites + screenshot capture + independent review receipt) for a frozen workflow. Use mode=measure for non-approving TSV checks, including an ordinary folder. Each check requires {id: AC-..., file: relative .tsv, operation: rows|nonempty|sum|columns|rowSumMismatches, column: required for nonempty/sum/rowSumMismatches, expected: integer or names for columns}. For rowSumMismatches include {column: total field, addends: field names to sum per row, expected: 0}. Freeze the same check without id as criterion.tableCheck. Use the returned rework list to route each defect. Pass its runId as retryRunId after repairs to recheck outstanding work and refresh stale evidence.',
     inputSchema: {
       type: 'object',
       properties: {
         workflowId: {type: 'string'},
         runTitle: {type: 'string'},
+        retryRunId: {type: 'string'},
+        mode: {type: 'string', enum: ['measure', 'run']},
+        checks: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              id: {type: 'string'},
+              file: {type: 'string'},
+              operation: {
+                type: 'string',
+                enum: [
+                  'rows',
+                  'nonempty',
+                  'sum',
+                  'columns',
+                  'rowSumMismatches',
+                ],
+              },
+              column: {type: 'string'},
+              addends: {type: 'array', items: {type: 'string'}},
+              expected: {
+                oneOf: [
+                  {type: 'integer'},
+                  {type: 'array', items: {type: 'string'}},
+                ],
+              },
+            },
+            required: ['id', 'file', 'operation', 'expected'],
+          },
+        },
       },
-      required: ['workflowId'],
     },
   },
 ];

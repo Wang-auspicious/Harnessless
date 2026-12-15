@@ -21,7 +21,14 @@ import type {
   QualityExecution,
   QualityHumanDecision,
   QualityTaskBinding,
+  TableMeasurement,
 } from '../../../shared/quality-acceptance.ts';
+import {
+  testFindings,
+  reviewFindings,
+  redactEvidence as redact,
+} from './quality-findings.ts';
+import {measureTables} from './table-check.ts';
 import {readAcceptancePlan} from './acceptance-plan.ts';
 
 const conflict = (message: string): never => {
@@ -32,17 +39,6 @@ const rootKey = (path: string) => {
   const resolved = realpathSync(path);
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 };
-
-const redact = (value: string) =>
-  value
-    .replace(
-      /\b(?:Bearer\s+\S+|(?:sk|ghp|github_pat)[_-][A-Za-z0-9_-]{10,})/gi,
-      '[redacted]',
-    )
-    .replace(
-      /\b((?:api[_ -]?key|authorization|token|password|secret)\s*[:=]\s*)[^\s,;]+/gi,
-      '$1[redacted]',
-    );
 
 export class RunAcceptance {
   private readonly git: TaskGitCandidate;
@@ -157,6 +153,25 @@ export class RunAcceptance {
     };
   }
 
+  async baseline(sessionId: string, workflowId: string) {
+    const workflow = this.specs.getWorkflow(workflowId);
+    const session = this.store.v4.getSession(sessionId);
+    if (
+      !workflow.freezeManifest ||
+      !workflow.integrity?.ok ||
+      session?.sessionKind !== 'workspace' ||
+      !session.workspacePath ||
+      rootKey(session.workspacePath) !== rootKey(workflow.workspacePath)
+    )
+      return conflict('An intact frozen plan in this workspace is required.');
+    return (
+      await this.identity(workflow.workspacePath, sessionId, {
+        workflowId,
+        stage: 'coding',
+      })
+    ).revision;
+  }
+
   private async identity(
     root: string,
     sessionId: string,
@@ -250,6 +265,37 @@ export class RunAcceptance {
       );
   }
 
+  private previousEvidence(
+    sessionId: string,
+    binding: QualityTaskBinding,
+    specDigest: string,
+  ): QualityExecution | undefined {
+    const row = this.store.db
+      .prepare(
+        `
+      SELECT a.report_json FROM orch_quality_attempts a
+      JOIN orch_tasks t ON t.id=a.task_id JOIN orch_runs r ON r.id=t.run_id
+      JOIN orch_task_quality q ON q.task_id=t.id
+      WHERE r.session_id=? AND json_extract(q.binding_json,'$.workflowId')=?
+      AND json_extract(q.binding_json,'$.stage')=?
+      AND json_extract(q.binding_json,'$.suite') IS ?
+      AND json_extract(q.binding_json,'$.candidateThreadId') IS ?
+      AND json_extract(a.report_json,'$.specDigest')=?
+      ORDER BY a.rowid DESC LIMIT 1`,
+      )
+      .get(
+        sessionId,
+        binding.workflowId,
+        binding.stage,
+        binding.suite ?? null,
+        binding.candidateThreadId ?? null,
+        specDigest,
+      );
+    return row
+      ? (JSON.parse(String(row.report_json)) as QualityExecution)
+      : undefined;
+  }
+
   async execute(taskId: string, dispatchId: string, signal?: AbortSignal) {
     const task = this.orch.getTask(taskId);
     const binding = this.orch.getTaskQuality(taskId);
@@ -262,10 +308,14 @@ export class RunAcceptance {
       return null;
     const {workflow, specDigest, plan, session} = this.admit(task, binding);
     const startedAt = new Date().toISOString();
-    const previous = this.attempts(taskId).find(
-      item => item.specDigest === specDigest && item.reports.length,
-    );
+    const previous = this.previousEvidence(session.id, binding, specDigest);
+    const testDigests = new Map(Object.entries(previous?.testDigests ?? {}));
+    for (const prior of previous?.reports ?? [])
+      testDigests.set(prior.key, prior.testDigest);
+    let findings =
+      previous?.findings?.filter(issue => !issue.verification) ?? [];
     const id = `qa-${randomUUID()}`;
+    let measurements: QualityExecution['measurements'] = [];
     const reports: Array<QualityExecution['reports'][number]> = [];
     const files: Array<QualityExecution['files'][number]> = [];
     const bytes: Buffer[] = [];
@@ -308,6 +358,17 @@ export class RunAcceptance {
         revision,
         tree,
         async checkout => {
+          measurements = measureTables(
+            checkout,
+            plan.criteria.flatMap(c =>
+              c.tableCheck &&
+              keys.some(key =>
+                Object.hasOwn(plan.suites.get(key)!.acceptanceCases, c.id),
+              )
+                ? [{criterionId: c.id, check: c.tableCheck}]
+                : [],
+            ),
+          );
           for (const key of keys) {
             signal?.throwIfAborted();
             const suite = plan.suites.get(key);
@@ -320,13 +381,12 @@ export class RunAcceptance {
               return conflict(
                 `Test suite ${key} must contain tracked regular files.`,
               );
-            const previousDigest = previous?.reports.find(
-              item => item.key === key,
-            )?.testDigest;
+            const previousDigest = testDigests.get(key);
             if (previousDigest && previousDigest !== digest)
               return conflict(
                 `Independent test files changed for ${key}. Review and freeze the revised plan before retrying.`,
               );
+            testDigests.set(key, digest);
             const {artifacts, ...report} = await runCandidateTestSuite({
               runner: this.runner,
               cwd: checkout,
@@ -389,31 +449,51 @@ export class RunAcceptance {
             specDigest,
             startedAt,
             decision: 'BLOCKED',
+            findings,
+            testDigests: Object.fromEntries(testDigests),
             reason: 'Candidate or frozen plan changed during execution.',
             reports,
             files,
           },
           bytes,
         );
-      const failure = reports.find(({report}) => !report.passed);
-      if (failure) {
+      const missingScreens =
+        binding.stage === 'system'
+          ? keys.filter(
+              key =>
+                plan.suites.get(key)?.framework === 'playwright' &&
+                !files.some(
+                  f => f.suite === key && f.mediaType === 'image/png',
+                ),
+            )
+          : [];
+      findings = testFindings(
+        id,
+        reports,
+        findings,
+        plan.suites,
+        missingScreens,
+        measurements,
+      );
+      const pending = findings.filter(item => !item.verification);
+      const failures = reports.filter(({report}) => !report.passed);
+      if (failures.length || pending.length) {
+        const states = failures.map(({report}) => report.decision);
         decision =
-          failure.report.decision === 'SKIPPED'
+          states.some(s => s === 'BLOCKED' || s === 'SKIPPED') ||
+          missingScreens.length ||
+          measurements.some(m => m.decision === 'BLOCKED')
             ? 'BLOCKED'
-            : failure.report.decision;
+            : states.includes('NOT_RUN')
+              ? 'NOT_RUN'
+              : states.includes('FAIL') ||
+                  measurements.some(m => m.decision === 'FAIL')
+                ? 'FAIL'
+                : 'REVIEW_REQUIRED';
         reason =
-          failure.report.defect?.summary ?? 'A required suite did not pass.';
-      } else if (
-        binding.stage === 'system' &&
-        keys.some(
-          key =>
-            plan.suites.get(key)?.framework === 'playwright' &&
-            !files.some(
-              file => file.suite === key && file.mediaType === 'image/png',
-            ),
-        )
-      ) {
-        reason = 'Required Playwright screenshots are missing.';
+          pending.length === 1
+            ? pending[0]!.summary
+            : `${pending.length} unresolved checks in ${new Set(pending.map(f => f.suite)).size} suites.`;
       } else {
         decision = 'PASS';
         reason = 'Required suites and mapped objective criteria passed.';
@@ -432,6 +512,9 @@ export class RunAcceptance {
         startedAt,
         decision,
         reason,
+        findings,
+        measurements,
+        testDigests: Object.fromEntries(testDigests),
         reports,
         files,
       },
@@ -471,7 +554,44 @@ export class RunAcceptance {
       return conflict(
         'The candidate requires a nonempty, bounded independent review diff.',
       );
+    const previous = this.previousEvidence(session.id, binding, specDigest);
+    const openFindings = previous?.findings?.filter(f => !f.verification) ?? [];
+    const repairs: Record<string, string> = {};
+    let remaining = 30_000;
+    for (const from of new Set(openFindings.map(f => f.openedRevision))) {
+      if (!from || !/^[a-f0-9]{40,64}$/i.test(from) || from === revision)
+        continue;
+      const changes = await this.git.git(workflow.workspacePath, [
+        'diff',
+        '--no-ext-diff',
+        '--no-textconv',
+        '--unified=0',
+        from,
+        revision,
+        '--',
+      ]);
+      remaining -= changes.length;
+      if (remaining < 0 || /output truncated/i.test(changes))
+        return conflict('Repair diff exceeds the independent review limit.');
+      repairs[from] = redact(changes);
+    }
+    const measurements = new Map<string, TableMeasurement>();
+    for (const dep of task.deps) {
+      const proof = this.latest(dep);
+      if (
+        proof?.revision !== revision ||
+        proof.tree !== tree ||
+        proof.specDigest !== specDigest
+      )
+        continue;
+      for (const result of proof.measurements ?? [])
+        measurements.set(result.criterionId, result);
+    }
     return {
+      measurements: [...measurements.values()],
+      previousEvidenceId: previous?.id,
+      openFindings,
+      repairs,
       revision,
       tree,
       specDigest,
@@ -488,27 +608,22 @@ export class RunAcceptance {
     startedAt: string,
   ) {
     const current = await this.reviewInput(taskId);
-    let result: {
-      approved?: unknown;
-      revision?: unknown;
-      findings?: unknown;
-    } | null = null;
-    try {
-      result = JSON.parse(response.trim());
-    } catch {
-      /* An invalid response is review-required. */
-    }
-    const approved =
+    const id = `qa-${randomUUID()}`;
+    const matches =
       current?.revision === input.revision &&
-      current?.tree === input.tree &&
-      current?.specDigest === input.specDigest &&
-      result?.approved === true &&
-      result.revision === input.revision &&
-      Array.isArray(result.findings) &&
-      !result.findings.length;
+      current.tree === input.tree &&
+      current.specDigest === input.specDigest &&
+      current.previousEvidenceId === input.previousEvidenceId;
+    const {approved, valid, findings} = reviewFindings(
+      id,
+      current ?? input,
+      matches ? response : '',
+    );
+    const open = findings.filter(f => !f.verification);
     return this.save(
       {
-        id: `qa-${randomUUID()}`,
+        id,
+        findings,
         taskId,
         dispatchId,
         revision: input.revision,
@@ -518,10 +633,13 @@ export class RunAcceptance {
         decision: approved ? 'PASS' : 'REVIEW_REQUIRED',
         reason: approved
           ? 'Independent reviewer approved the candidate diff.'
-          : Array.isArray(result?.findings) && result.findings.length
-            ? 'Independent review finding: ' +
-              redact(JSON.stringify(result.findings).slice(0, 1600))
-            : 'Independent review requires follow-up.',
+          : !matches
+            ? 'Candidate, plan or previous review changed while reviewing.'
+            : !valid
+              ? 'Review response or resolution evidence could not be verified.'
+              : open.length
+                ? `${open.length} independent review findings remain open.`
+                : 'Independent review requires follow-up.',
         reports: [],
         files: [],
       },
@@ -565,6 +683,17 @@ export class RunAcceptance {
       .map(row => JSON.parse(String(row.report_json)) as QualityExecution);
   }
 
+  latest(taskId: string): QualityExecution | undefined {
+    const row = this.store.db
+      .prepare(
+        'SELECT report_json FROM orch_quality_attempts WHERE task_id=? ORDER BY rowid DESC LIMIT 1',
+      )
+      .get(taskId);
+    return row
+      ? (JSON.parse(String(row.report_json)) as QualityExecution)
+      : undefined;
+  }
+
   async card(
     sessionId: string,
     taskId: string,
@@ -583,6 +712,36 @@ export class RunAcceptance {
       );
     const {workflow, plan} = this.plan(task, binding);
     const attempts = this.attempts(taskId);
+    const stages = this.orch.listTasks(task.runId).flatMap(item => {
+      const q = item.quality;
+      if (!q || q.workflowId !== binding.workflowId || q.stage === 'coding')
+        return [];
+      const entry = this.latest(item.id);
+      return [
+        {
+          taskId: item.id,
+          stage: q.stage,
+          suite: q.suite,
+          decision: entry?.decision ?? ('NOT_RUN' as const),
+          reason: entry?.reason,
+          evidenceId: entry?.id,
+          findings: (entry?.findings ?? []).map(f => {
+            const criterion = plan.criteria.find(c => c.id === f.criterionId);
+            if (!criterion) return f;
+            const suites = [...plan.suites]
+              .filter(([, suite]) =>
+                Object.hasOwn(suite.acceptanceCases, criterion.id),
+              )
+              .map(([key]) => key);
+            return {
+              ...f,
+              requirementId: criterion.requirementId,
+              affectedSuites: f.suite ? [f.suite] : suites,
+            };
+          }),
+        },
+      ];
+    });
     const history = attempts.flatMap(item => {
       const row = this.store.db
         .prepare(
@@ -602,6 +761,11 @@ export class RunAcceptance {
           ? 'FAIL'
           : 'BLOCKED'
         : (evidence?.decision ?? 'NOT_RUN');
+    if (
+      !evidence &&
+      stages.some(stage => stage.evidenceId && stage.decision !== 'PASS')
+    )
+      status = 'BLOCKED';
     if (evidence?.decision === 'PASS') {
       try {
         const spec = this.admit(task, binding);
@@ -637,6 +801,7 @@ export class RunAcceptance {
       changeId: workflow.changeId,
       taskId,
       runId: task.runId,
+      stages,
       criteria: plan.criteria,
       visualNotApplicable: plan.visualNotApplicable,
       status,
