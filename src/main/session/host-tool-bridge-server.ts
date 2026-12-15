@@ -185,13 +185,26 @@ export const EXTRA_HOST_TOOLS: readonly HostControlToolDefinition[] = [
   {
     name: 'spec_workflow_run',
     description:
-      'Drive the staged OpenSpec workflow and fixed Multi-Bot Spec Review Group in the active workspace. Phased lifecycle: (1) action="ground" initializes baseline docs and change directories (docs/changes/<change-id>/specs/ & tasks/) WITHOUT dumping stub templates; (2) follow draftDispatch one document per call in dependency order: proposal, PRD, required design, then modular specs; read each published document before continuing; (3) action="review" with reviewStage="spec" runs evidence-based HAMA-Loop review in the fixed council group; (4) action="revise" records genuine finding resolutions after specialists patch files on disk (also supports living mid-flight spec/task version bumps); (5) only for requested implementation after spec approval, publish tasks.md, then each task card, then QA writes test.md with observable checks and visual evidence for UI, then reviewStage="tasks_and_test" verifies them; (6) action="freeze" validates consistency & zero open BLOCKING findings, promotes frontmatter to frozen without overwriting specialist Markdown, writes SHA-256 evidence.md, and hands off tasks.',
+      'Drive the staged OpenSpec workflow and fixed Multi-Bot Spec Review Group in the active workspace. Use status or start with a current workflowId to resume without creating a workflow. Follow draftDispatch directly from the last receipt. Phased lifecycle: (1) action="ground" initializes baseline docs and change directories (docs/changes/<change-id>/specs/ & tasks/) WITHOUT dumping stub templates; (2) follow draftDispatch one document per call in dependency order: proposal, PRD, required design, then modular specs; use the next draftDispatch from the verified publication receipt; (3) action="review" with reviewStage="spec" runs evidence-based HAMA-Loop review in the fixed council group; (4) action="revise" records genuine finding resolutions after specialists patch files on disk (also supports living mid-flight spec/task version bumps); (5) only for requested implementation after spec approval, publish tasks.md, use action=compile_cards with the returned digest for all eligible missing cards, then author only remaining cards, then QA writes test.md with observable checks and visual evidence for UI, then reviewStage="tasks_and_test" verifies them; (6) action="freeze" validates consistency & zero open BLOCKING findings, promotes frontmatter to frozen without overwriting specialist Markdown, writes SHA-256 evidence.md, and hands off tasks.',
     inputSchema: {
       type: 'object',
       properties: {
         action: {
           type: 'string',
-          enum: ['ground', 'start', 'review', 'revise', 'freeze', 'status'],
+          enum: [
+            'ground',
+            'start',
+            'review',
+            'revise',
+            'freeze',
+            'status',
+            'compile_cards',
+          ],
+        },
+        documentDigest: {
+          type: 'string',
+          description:
+            'Exact digest returned in draftDispatch for compile_cards.',
         },
         workflowId: {type: 'string'},
         changeId: {type: 'string'},

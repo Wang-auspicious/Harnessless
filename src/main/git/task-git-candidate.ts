@@ -33,6 +33,7 @@ export class TaskGitCandidate {
         'core.hooksPath=/dev/null',
         '-c',
         'core.fsmonitor=false',
+        ...(process.platform === 'win32' ? ['-c', 'core.longpaths=true'] : []),
         ...args,
       ],
       cwd,
@@ -152,14 +153,7 @@ export class TaskGitCandidate {
       }
       await this.git(
         repo,
-        [
-          '-c',
-          'core.longpaths=true',
-          'worktree',
-          'remove',
-          '--force',
-          checkout,
-        ],
+        ['worktree', 'remove', '--force', checkout],
         undefined,
         300_000,
       );

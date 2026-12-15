@@ -194,9 +194,19 @@ function collectMarkdownFiles(dir: string, rootDir: string): string[] {
   return results.sort();
 }
 
-function extractReqIds(text: string): string[] {
-  const matches = text.match(/\bREQ-[A-Z0-9_-]+\b/g) ?? [];
-  return [...new Set(matches)].sort();
+function extractReqIds(text: string, specification = false): string[] {
+  const ids = new Set(text.match(/\bREQ-[A-Za-z0-9_-]+\b/g) ?? []);
+  // REQ-ID is also the column label used in the authoring protocol.
+  if (
+    specification &&
+    ids.size > 1 &&
+    ids.has('REQ-ID') &&
+    !/^\s*(?:#{1,6}\s+|[-*+]\s+|\|\s*)?(?:Requirement[:：]\s*)?[`*]*REQ-ID\b/im.test(
+      text,
+    )
+  )
+    ids.delete('REQ-ID');
+  return [...ids].sort();
 }
 
 /**
@@ -328,12 +338,14 @@ export function runConsistencyGate(
   const testDocs = docs.filter(d => d.type === 'test');
 
   const specReqIds = [
-    ...new Set(specDocs.flatMap(d => extractReqIds(d.body))),
+    ...new Set(specDocs.flatMap(d => extractReqIds(d.body, true))),
   ].sort();
   const taskText = [...taskDocs, ...taskSpecDocs].map(d => d.raw).join('\n');
   const testText = testDocs.map(d => d.raw).join('\n');
-  const coveredInTasks = specReqIds.filter(req => taskText.includes(req));
-  const coveredInTests = specReqIds.filter(req => testText.includes(req));
+  const taskRefs = new Set(extractReqIds(taskText));
+  const testRefs = new Set(extractReqIds(testText));
+  const coveredInTasks = specReqIds.filter(req => taskRefs.has(req));
+  const coveredInTests = specReqIds.filter(req => testRefs.has(req));
 
   if (specReqIds.length > 0 && taskDocs.length > 0) {
     for (const req of specReqIds) {

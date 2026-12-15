@@ -51,6 +51,12 @@ export function chiefToolTarget(args: Record<string, unknown>) {
 
 const PRIMITIVE_OUTPUT_KEYS = [
   'ok',
+  'stage',
+  'gateOutcome',
+  'workflowId',
+  'consistencySummary',
+  'openBlockingCount',
+  'compiledCount',
   'mode',
   'title',
   'name',

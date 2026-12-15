@@ -1,4 +1,7 @@
+import {taskPlanErrors, missingTaskCards} from './task-plan.ts';
+import {sha256Canonical} from '../core/canonical-json.ts';
 import {
+  reviewDocuments,
   currentSpecificationApproved,
   listChangePackageFiles,
 } from './change-package-documents.ts';
@@ -34,6 +37,45 @@ export function draftDocumentWorkflow<
   );
 }
 
+export function draftInputs(workflow: RequirementSpecWorkflow, target: string) {
+  const prefix = 'docs/changes/' + workflow.changeId + '/';
+  const rel = target.slice(prefix.length);
+  if (rel === 'proposal.md') return [];
+  return reviewDocuments(workflow).filter(({file}) => {
+    const name = file.slice(prefix.length);
+    if (file === target) return false;
+    if (name === 'test.md') return false;
+    if (rel === 'test.md') return true;
+    if (name.startsWith('tasks/')) return false;
+    if (name === 'tasks.md') return rel.startsWith('tasks/');
+    if (rel === 'prd.md') return name === 'proposal.md';
+    if (rel === 'design.md') return ['proposal.md', 'prd.md'].includes(name);
+    return true;
+  });
+}
+
+export function cardCompilation(workflow: RequirementSpecWorkflow) {
+  if (
+    workflow.status !== 'drafting' ||
+    workflow.freezeManifest ||
+    workflow.humanConfirmed ||
+    workflow.handedOffTaskIds.length
+  )
+    return;
+  const prefix = 'docs/changes/' + workflow.changeId + '/';
+  const existing = listChangePackageFiles(
+    workflow.workspacePath,
+    workflow.changeId,
+  ).map(f => f.slice(prefix.length));
+  if (!existing.includes('tasks.md') || existing.includes('test.md')) return;
+  const docs = reviewDocuments(workflow);
+  if (!currentSpecificationApproved(workflow, docs)) return;
+  const plan = docs.find(d => d.file === prefix + 'tasks.md')!;
+  const cards = missingTaskCards(plan.content, existing, workflow.changeId);
+  if (!cards.length) return;
+  return {cards, digest: sha256Canonical(docs)};
+}
+
 export function nextDraftDocument(workflow: RequirementSpecWorkflow) {
   const prefix = 'docs/changes/' + workflow.changeId + '/';
   const files = listChangePackageFiles(
@@ -67,7 +109,7 @@ export function nextDraftDocument(workflow: RequirementSpecWorkflow) {
   if (!tasks.tasks.length || tasks.errors.length)
     return {botId: 'architect-lead', file: 'tasks.md'};
   for (const task of tasks.tasks) {
-    if (task.parentId && !task.specFile) continue;
+    if (task.checked || (task.parentId && !task.specFile)) continue;
     const file =
       task.specFile ??
       'tasks/' + (/^T/i.test(task.id) ? task.id : 'Task-' + task.id) + '.md';
@@ -115,7 +157,7 @@ export function draftAuthorScope(
   return path === 'tasks.md' || (path.startsWith('tasks/') && has('tasks.md'));
 }
 
-export function normalizeDraftHeader(text: string): string {
+export function normalizeDraftHeader(text: string, file?: string): string {
   const match = /^(---\r?\n)([\s\S]*?)(\r?\n---(?:\r?\n|$))/.exec(text);
   if (!match) return text;
   const keys = new Set<string>();
@@ -132,7 +174,18 @@ export function normalizeDraftHeader(text: string): string {
     if (!dependencyList && (!field[2] || /^[|>]/.test(field[2]))) return text;
     keys.add(field[1]!);
   }
-  const header = match[2]!.replace(/^[ \t]+(?=[a-z_]+:)/gm, '');
+  let header = match[2]!.replace(/^[ \t]+(?=[a-z_]+:)/gm, '');
+  const root = file?.match(/^docs\/changes\/[\w-]+\//)?.[0];
+  if (root && file) {
+    const modular = /^specs\/[\w-]+\/spec\.md$/.test(file.slice(root.length));
+    header = header.replace(/^depends_on:\s*\[[^\r\n]*\]$/gm, list =>
+      list.replace(
+        /([[,][ \t]*['"]?)(\.\.\/\.\.\/|docs\/changes\/[\w-]+\/)(?=(?:proposal|prd|design)\.md(?:@\d+\.\d+\.\d+)?['"]?\s*[,\]])/g,
+        (match, start, prefix) =>
+          prefix === root || (modular && prefix === '../../') ? start : match,
+      ),
+    );
+  }
   return match[1] + header + match[3] + text.slice(match[0].length);
 }
 
@@ -142,6 +195,7 @@ export function checkDraftDocument(path: string, text: string) {
   const status = extractFrontmatterMap(text)?.fields.status;
   return [
     ...errors,
+    ...(path.endsWith('/tasks.md') ? taskPlanErrors(text) : []),
     ...(status && status !== 'draft' ? ['草稿写入要求 status: draft。'] : []),
   ].map(message => path + ' · ' + message);
 }
