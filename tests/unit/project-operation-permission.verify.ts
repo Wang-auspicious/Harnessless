@@ -49,6 +49,8 @@ test('project authority survives reopening and each dispatch observes revocation
         {
           workflows: () => [draft],
           enabled: id => id === 'pm-analyst',
+          sameRoute: (id, cli, model) =>
+            id === 'pm-analyst' && cli === 'codex' && model === 'configured',
         },
       );
     const auto = autoScope();
@@ -60,6 +62,59 @@ test('project authority survives reopening and each dispatch observes revocation
       description: 'Follow-up review',
     };
     assert.ok(auto.consume('spec_workflow_run', review));
+    assert.ok(
+      auto.consume('spec_workflow_run', {
+        ...review,
+        action: 'revise',
+        reviewStage: 'tasks_and_test',
+      }),
+    );
+    assert.ok(
+      !auto.consume('spec_workflow_run', {
+        ...review,
+        action: 'revise',
+        extraGuidance: '\0',
+      }),
+    );
+    const resume = {action: 'start', workflowId: draft.id, changeId: 'demo'};
+    assert.ok(
+      auto.consume('spec_workflow_run', {
+        ...resume,
+        reviewStage: 'tasks_and_test',
+        extraGuidance: 'read current assignments',
+      }),
+    );
+    for (const action of ['start', 'revise']) {
+      assert.ok(auto.consume('spec_workflow_run', {...resume, action}));
+      assert.ok(
+        !auto.consume('spec_workflow_run', {
+          ...resume,
+          action,
+          changeId: 'other',
+        }),
+      );
+      assert.ok(
+        !auto.consume('spec_workflow_run', {
+          ...resume,
+          action,
+          confirmSpec: true,
+        }),
+      );
+    }
+    assert.ok(
+      !auto.consume('spec_workflow_run', {
+        ...resume,
+        rawRequest: 'create another',
+      }),
+    );
+    assert.throws(
+      () =>
+        runtime.master.specWorkflows.reviseWorkflow(draft.id, {
+          resolveFindings: {'CRIT-R3-1': 'stale'},
+          bumpVersion: true,
+        }),
+      /Unknown findings/,
+    );
     assert.ok(
       !auto.consume('spec_workflow_run', {...review, confirmSpec: true}),
     );
@@ -78,6 +133,15 @@ test('project authority survives reopening and each dispatch observes revocation
     const wake = {repoId: repo.id, botId: 'pm-analyst', description: 'wake'};
     assert.ok(auto.consume('bot_wake', wake));
     assert.ok(auto.consume('bot_message', {...wake, message: 'draft'}));
+    const routed = {
+      ...wake,
+      message: 'draft',
+      cliId: 'codex',
+      model: 'configured',
+    };
+    assert.ok(auto.consume('bot_message', routed));
+    assert.ok(!auto.consume('bot_message', {...routed, model: 'another'}));
+    assert.ok(!auto.consume('bot_message', {...routed, projectPath: root}));
     assert.ok(
       auto.consume('bot_message', {
         ...wake,

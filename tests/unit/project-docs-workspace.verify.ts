@@ -52,6 +52,19 @@ test('ConsistencyGate enforces version lineage, REQ traceability, real-env tests
     assert.equal(passReport.canDispatch, true);
     assert.deepEqual(passReport.traceability.reqIds, ['REQ-01']);
 
+    const specPath = `${chg}/spec.md`;
+    const spec = readProjectDoc(ws, specPath).content;
+    writeProjectDoc(
+      ws,
+      specPath,
+      spec + '\n保留原 REQ-ID 和前次修复。\n- **REQ-0** Additional case.\n',
+    );
+    const uncovered = runConsistencyGate(join(ws, chg));
+    assert.deepEqual(uncovered.traceability.reqIds, ['REQ-0', 'REQ-01']);
+    assert.equal(uncovered.canDispatch, false);
+    assert.ok(uncovered.issues.some(i => i.code === 'UNTRACED_REQUIREMENT'));
+    writeProjectDoc(ws, specPath, spec);
+
     // Now simulate a requirement change bumping prd.md to 1.1.0 without syncing spec.md!
     writeProjectDoc(
       ws,

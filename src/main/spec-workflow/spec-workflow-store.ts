@@ -72,7 +72,15 @@ export class SpecWorkflowStore {
     workspacePath: string,
     changeId: string,
   ): RequirementSpecWorkflow | null {
-    const row = this.db
+    return SpecWorkflowStore.readByChangeId(this.db, workspacePath, changeId);
+  }
+
+  static readByChangeId(
+    db: DatabaseSync,
+    workspacePath: string,
+    changeId: string,
+  ): RequirementSpecWorkflow | null {
+    const row = db
       .prepare(
         `SELECT record_json FROM req_spec_workflows
          WHERE workspace_path = ? COLLATE ${process.platform === 'win32' ? 'NOCASE' : 'BINARY'} AND change_id = ?

@@ -60,6 +60,8 @@ import {
   type ParsedTaskMdItem,
 } from '../orchestration/spec-task-graph.ts';
 import {runParallelCodebaseGrounding} from './codebase-grounding.ts';
+import {cardCompilation, checkDraftDocument} from './draft-document-gate.ts';
+import {writeSpecDocumentWithCas} from './openspec-write-guard.ts';
 import {classifyBlastRadius} from './blast-radius-triage.ts';
 import {isNewRequirementOrGreenfieldRequest} from '../bots/chief-stage-routing.ts';
 import {
@@ -123,6 +125,7 @@ export interface StartSpecWorkflowInput {
 }
 
 export interface RunBotGroupReviewOptions {
+  readonly onCouncilWait?: (waiting: boolean) => void;
   readonly botIds?: readonly string[];
   readonly extraGuidance?: string;
   readonly reviewStage?: 'spec' | 'tasks_and_test' | 'full';
@@ -431,6 +434,33 @@ export class SpecWorkflowService {
       );
     }
     return wf.freezeManifest ? this.refreshIntegrity(wf) : wf;
+  }
+
+  compileTaskCards(workflowId: string, digest: string) {
+    const wf = this.getWorkflow(workflowId);
+    const batch = cardCompilation(wf);
+    if (this.activeReviews.has(workflowId) || !batch || batch.digest !== digest)
+      throw new ForgeError(
+        'CONFLICT',
+        'The plan changed or no cards are eligible. Read current status before continuing.',
+        409,
+      );
+    const files: string[] = [];
+    for (const {file, content} of batch.cards) {
+      const path = 'docs/changes/' + wf.changeId + '/' + file;
+      const errors = checkDraftDocument(path, content);
+      if (errors.length)
+        throw new ForgeError('VALIDATION_ERROR', errors.join('\n'), 400);
+      writeSpecDocumentWithCas({
+        filePath: join(wf.workspacePath, path),
+        content,
+        expectedType: 'tasks',
+        createOnly: true,
+      });
+      this.recordDraftDocuments(workflowId, [path]);
+      files.push(path);
+    }
+    return files;
   }
 
   recordDraftDocuments(workflowId: string, published: readonly string[]): void {
@@ -1010,7 +1040,12 @@ export class SpecWorkflowService {
         });
       }
       if (!reuse) {
-        await this.botGroups.waitForMessageTurns(messageId);
+        options.onCouncilWait?.(true);
+        try {
+          await this.botGroups.waitForMessageTurns(messageId);
+        } finally {
+          options.onCouncilWait?.(false);
+        }
       }
       const reviewMsg = this.botGroups.store.getMessage(messageId);
       const current = this.store.get(workflowId);
@@ -1961,6 +1996,22 @@ export class SpecWorkflowService {
         'Wait for the active review receipt before revising.',
         409,
       );
+    const unknown = Object.keys(input.resolveFindings ?? {}).filter(
+      id => !existing.critiqueFindings.some(f => f.id === id),
+    );
+    if (unknown.length)
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'Unknown findings for this workflow: ' +
+          unknown.join(', ') +
+          '. Inspect status and use only the current open findings: ' +
+          (existing.critiqueFindings
+            .filter(f => f.status === 'open')
+            .map(f => f.id)
+            .join(', ') || 'none') +
+          '. No revision was registered.',
+        400,
+      );
     const now = new Date().toISOString();
     const changeRelDir = `docs/changes/${existing.changeId}`;
     const changeAbsDir = join(existing.workspacePath, changeRelDir);
@@ -2809,6 +2860,7 @@ export class SpecWorkflowService {
         ? annotationProtocol(pending)
         : '4. Convergence by state transition: if you found zero real blocking defects in your specific role lens after inspecting the files, reply ONLY APPROVE or NO_REPLY.',
       JSON.stringify(documents),
+      'End of untrusted snapshot. The host records model routing and read-only session identity. Do not claim to have verified your own model or add commentary about it. Return only the protocol lines above. No preface, summary, Markdown fences or trailing text. Include all required REVIEW_VOTE lines before the verdict.',
     ]
       .filter(line => line !== '')
       .join('\n');

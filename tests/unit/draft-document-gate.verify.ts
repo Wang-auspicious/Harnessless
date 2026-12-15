@@ -4,6 +4,7 @@ import {
   draftDocumentWorkflow,
   checkDraftDocument,
   normalizeDraftHeader,
+  reviewBudgetExhausted,
 } from '../../src/main/spec-workflow/draft-document-gate.ts';
 test('only exact documents of the mutable change can use the Phase 1 gate', () => {
   const draft = {
@@ -48,6 +49,43 @@ test('only exact documents of the mutable change can use the Phase 1 gate', () =
   );
 });
 
+test('two distinct rejected repairs exhaust the same stage across partial receipts and intervening spec approval', () => {
+  const first = {
+    reviewStage: 'tasks_and_test',
+    outcome: 'changes_requested',
+    documentDigest: 'a',
+    round: 7,
+  } as const;
+  const history = [
+    first,
+    {...first, round: 8, reviewStage: 'spec', outcome: 'approved'},
+    {...first, round: 9, documentDigest: 'b'},
+    {...first, round: 10, documentDigest: 'c', outcome: 'partial'},
+  ] as const;
+  assert.equal(
+    reviewBudgetExhausted([
+      ...history,
+      {...first, round: 11, documentDigest: 'b'},
+    ]),
+    false,
+  );
+  assert.equal(
+    reviewBudgetExhausted([
+      ...history,
+      {...first, round: 11, documentDigest: 'c'},
+    ]),
+    true,
+  );
+  assert.equal(
+    reviewBudgetExhausted([
+      ...history,
+      {...first, round: 11, outcome: 'approved'},
+      {...first, round: 12, documentDigest: 'c'},
+    ]),
+    false,
+  );
+});
+
 test('draft transport normalizes only flat header keys and preserves dependency items and Markdown bytes', () => {
   const doc =
     '---\r\nid: one\r\n type: spec\r\ndepends_on:\r\n  - prd@1.0.0\r\n---\r\n  type: literal example\r\n';
@@ -57,6 +95,18 @@ test('draft transport normalizes only flat header keys and preserves dependency 
   );
   const nested = doc.replace('id: one', 'description: |');
   assert.equal(normalizeDraftHeader(nested), nested);
+  const modular =
+    '---\ntype: spec\ndepends_on: [../../prd.md@1.2.3, ../../../other.md]\n---\n../../prd.md';
+  assert.equal(
+    normalizeDraftHeader(modular, 'docs/changes/demo/specs/core/spec.md'),
+    modular.replace('../../prd.md@', 'prd.md@'),
+  );
+  const design =
+    '---\ntype: design\ndepends_on: [docs/changes/demo/prd.md@1.2.3, docs/changes/other/prd.md, ../../prd.md]\n---\n';
+  assert.equal(
+    normalizeDraftHeader(design, 'docs/changes/demo/design.md'),
+    design.replace('docs/changes/demo/prd.md@', 'prd.md@'),
+  );
 });
 
 import {
@@ -96,4 +146,72 @@ test('initial verification is restricted to the exact frozen scaffold scope and 
     'node x && git status',
   ])
     assert.equal(isConfiguredVerifyCommand(noop), false);
+});
+
+import {
+  missingTaskCards,
+  renderTaskPlan,
+  taskPlanErrors,
+} from '../../src/main/spec-workflow/task-plan.ts';
+import {parseTasksMarkdown} from '../../src/main/orchestration/spec-task-graph.ts';
+
+test('structured task plans preserve dependencies and compile only unfinished, absent cards', () => {
+  const first = {
+    key: 'parse',
+    title: '解析坐标',
+    deps: [] as string[],
+    scope: ['src/parse.ts'],
+    req: ['REQ-PDF-01'],
+    steps: ['提取页面的视口矩阵'],
+    limits: '不得覆盖原文',
+    verify: 'node --test parse.test.mjs',
+    expected: '返回六个坐标分量',
+  };
+  const second = {
+    ...first,
+    key: 'draw',
+    title: '绘制坐标',
+    deps: ['parse'],
+    scope: ['src/draw.ts'],
+    steps: ['按矩阵绘制页面四角'],
+    verify: 'node --test draw.test.mjs',
+    expected: '四角与视口重合',
+  };
+  const render = () =>
+    renderTaskPlan(
+      {stages: [{name: '视口', gate: 'inner-loop', tasks: [first, second]}]},
+      {
+        changeId: 'pdf',
+        project: 'reader',
+        dependencies: ['specs/pdf/spec.md@1.0.0'],
+      },
+    );
+  const text = render();
+  assert.deepEqual(taskPlanErrors(text), []);
+  assert.deepEqual(parseTasksMarkdown(text).tasks[1]?.deps, ['1.1.1']);
+  const cards = missingTaskCards(text, ['tasks/Task-1.1.1.md'], 'pdf');
+  assert.deepEqual(
+    cards.map(c => c.file),
+    ['tasks/Task-1.1.2.md'],
+  );
+  for (const value of [
+    '按矩阵绘制页面四角',
+    '四角与视口重合',
+    '不得覆盖原文',
+    'src/draw.ts',
+    'node --test draw.test.mjs',
+    '依赖：1.1.1',
+  ]) {
+    assert.ok(cards[0]?.content.includes(value));
+  }
+  assert.deepEqual(
+    missingTaskCards(text.replaceAll('[ ]', '[x]'), [], 'pdf'),
+    [],
+  );
+  assert.ok(taskPlanErrors('# Cannot read inputs').length);
+  first.deps.push('draw');
+  assert.throws(render, /cycle/);
+  first.deps.pop();
+  second.scope = ['../outside'];
+  assert.throws(render, /round-trip/);
 });

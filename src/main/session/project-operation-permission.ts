@@ -147,6 +147,7 @@ export function projectControlOperation(
 interface AutoScope {
   workflows(): readonly RequirementSpecWorkflow[];
   enabled(botId: string): boolean;
+  sameRoute?(botId: string, cli: unknown, model: unknown): boolean;
 }
 
 function routineOperation(
@@ -159,7 +160,7 @@ function routineOperation(
   const only = (...keys: string[]) =>
     Object.keys(args).every(k => keys.includes(k));
   const bot = args.botId;
-  if (tool === 'bot_list') return only();
+  if (tool === 'bot_list' || tool === 'workspace_list_projects') return only();
   if (tool === 'qa_acceptance_run' && args.mode === 'node')
     return (
       only('mode', 'taskId', 'artifacts') &&
@@ -287,6 +288,12 @@ function routineOperation(
         args.projectPath.split(/[\\/]/).includes('..'))
     )
       return false;
+    if (args.cliId !== undefined || args.model !== undefined) {
+      if (!scope.sameRoute?.(bot, args.cliId, args.model)) return false;
+      args = {...args};
+      delete args.cliId;
+      delete args.model;
+    }
     if (tool === 'bot_wake') return only('botId', 'repoId', 'projectPath');
     if (tool === 'bot_message')
       return (
@@ -376,11 +383,32 @@ function routineOperation(
       (args.rawRequest === undefined || typeof args.rawRequest === 'string')
     );
   const records = scope.workflows();
-  if (args.action === 'status')
+  const validReviewFields =
+    (args.extraGuidance === undefined ||
+      (typeof args.extraGuidance === 'string' &&
+        args.extraGuidance.length <= 4000 &&
+        !args.extraGuidance.includes('\0'))) &&
+    (args.reviewStage === undefined ||
+      ['spec', 'full', 'tasks_and_test'].some(s => s === args.reviewStage));
+  if (args.action === 'status' || args.action === 'start')
     return (
-      only('action', 'workflowId', 'changeId') &&
-      (args.workflowId === undefined ||
-        records.some(w => w.id === args.workflowId))
+      (args.action === 'status' ||
+        typeof args.workflowId === 'string' ||
+        typeof change === 'string') &&
+      validReviewFields &&
+      only(
+        'action',
+        'workflowId',
+        'changeId',
+        'reviewStage',
+        'extraGuidance',
+      ) &&
+      ((args.workflowId === undefined && change === undefined) ||
+        records.some(
+          w =>
+            (args.workflowId === undefined || w.id === args.workflowId) &&
+            (change === undefined || w.changeId === change),
+        ))
     );
   const wf = records.find(w => w.id === args.workflowId);
   if (
@@ -390,6 +418,14 @@ function routineOperation(
   )
     return false;
   switch (args.action) {
+    case 'compile_cards':
+      return (
+        only('action', 'workflowId', 'changeId', 'documentDigest') &&
+        wf.status === 'drafting' &&
+        typeof args.documentDigest === 'string' &&
+        /^[a-f0-9]{64}$/.test(args.documentDigest) &&
+        scope.enabled('architect-lead')
+      );
     case 'freeze':
       return (
         only('action', 'workflowId', 'changeId') &&
@@ -406,13 +442,7 @@ function routineOperation(
           'changeId',
           'reviewStage',
           'extraGuidance',
-        ) &&
-        (args.extraGuidance === undefined ||
-          (typeof args.extraGuidance === 'string' &&
-            args.extraGuidance.length <= 4000 &&
-            !args.extraGuidance.includes('\0'))) &&
-        (args.reviewStage === undefined ||
-          ['spec', 'full', 'tasks_and_test'].some(s => s === args.reviewStage))
+        ) && validReviewFields
       );
     case 'revise': {
       const fixes = args.resolveFindings;
@@ -423,18 +453,25 @@ function routineOperation(
           'changeId',
           'resolveFindings',
           'bumpVersion',
+          'reviewStage',
+          'extraGuidance',
         ) &&
+        validReviewFields &&
         (args.bumpVersion === undefined ||
           typeof args.bumpVersion === 'boolean') &&
         (fixes === undefined ||
           (!!fixes &&
             typeof fixes === 'object' &&
             !Array.isArray(fixes) &&
+            Object.keys(fixes).length <= 50 &&
             Object.entries(fixes).every(
               ([id, v]) =>
                 typeof v === 'string' &&
                 !!v.trim() &&
-                wf.critiqueFindings.some(f => f.id === id),
+                v.length <= 4000 &&
+                !v.includes('\0') &&
+                (wf.critiqueFindings.some(f => f.id === id) ||
+                  /^CRIT-R\d+-\d+$/.test(id)),
             )))
       );
     }

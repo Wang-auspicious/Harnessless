@@ -25,6 +25,7 @@ import {
 import type {ConversationPlanItem, V4SseEvent} from '../../shared/v4-types.ts';
 import {nodeAcceptancePlan} from '../verification/testing/node-acceptance.ts';
 import {SessionJournalStore} from './session-journal-store.ts';
+import {SpecWorkflowStore} from '../spec-workflow/spec-workflow-store.ts';
 
 const DEFAULT_CHANNEL_ID = 'ch-req-room';
 const DEFAULT_PHASE_TITLE = 'Phase 1: 执行计划';
@@ -1083,6 +1084,36 @@ function enrichPhasesWithSpecTasks(
   }));
 }
 
+function coversDraftTasks(
+  phases: readonly Pick<SessionPlanPhase, 'tasks'>[],
+  disk: readonly RawPhaseSeed[],
+) {
+  const planned = new Map(
+    phases
+      .flatMap(p => p.tasks)
+      .filter(t => !t.parentId)
+      .map(task => [task.id.toLowerCase(), task]),
+  );
+  // Reused IDs alone cannot bind a drafting checklist to an execution plan.
+  return disk.every(phase => {
+    const roots = phase.tasks.filter(t => !t.parentId);
+    let anchored = !roots.length;
+    for (const t of roots) {
+      const plannedTask = planned.get(t.id.toLowerCase());
+      if (
+        !plannedTask ||
+        plannedTask.code.toLowerCase() !== t.code.toLowerCase()
+      )
+        return false;
+      const title = normalizeMatchText(t.title);
+      const label = normalizeMatchText(plannedTask.title);
+      anchored ||=
+        title === label || (title.length >= 4 && label.includes(title));
+    }
+    return anchored;
+  });
+}
+
 export function projectSessionPlan(
   store: ForgeStore,
   sessionId: string,
@@ -1138,17 +1169,45 @@ export function projectSessionPlan(
   let source: SessionPlanSource = 'threads';
   let phases: Omit<SessionPlanPhase, 'completedCount' | 'totalCount'>[] = [];
   let updatedAt = '';
-  let snapshotSeq = 0;
-
-  if (snapshot) {
-    const parsed = activeSnapshotPhases(snapshot, distinctSnapshots[1]);
+  const draft =
+    ws &&
+    activeChangeId &&
+    diskSpecPhases.length &&
+    activeTasksFile?.path ===
+      join(ws, 'docs', 'changes', activeChangeId, 'tasks.md') &&
+    tableExists(store, 'req_spec_workflows')
+      ? SpecWorkflowStore.readByChangeId(store.db, ws, activeChangeId)
+      : null;
+  // Authoring plans can reuse task numbers before implementation is authorized.
+  const managedDraft =
+    draft &&
+    !draft.importedPackage &&
+    !draft.freezeManifest &&
+    !draft.handedOffAt &&
+    !draft.handedOffTaskIds.length &&
+    draft.generatedFiles.includes(
+      'docs/changes/' + activeChangeId + '/tasks.md',
+    );
+  const parsed = snapshot
+    ? activeSnapshotPhases(snapshot, distinctSnapshots[1])
+    : [];
+  const separateDraft =
+    managedDraft &&
+    (!snapshot ||
+      snapshot.updatedAt < draft.createdAt ||
+      (typeof snapshot.payload.changeId === 'string' &&
+        snapshot.payload.changeId !== activeChangeId) ||
+      !coversDraftTasks(parsed, diskSpecPhases));
+  const snapshotSeq = snapshot?.seq ?? 0;
+  if (snapshot && !separateDraft) {
     if (parsed.length > 0) {
       source = 'journal_plan';
       channelId = snapshot.channelId;
-      snapshotSeq = snapshot.seq;
       updatedAt = snapshot.updatedAt;
       phases = enrichPhasesWithSpecTasks(
-        overlayThreadsOnPhases(parsed, threads, snapshot.updatedAt),
+        managedDraft
+          ? parsed
+          : overlayThreadsOnPhases(parsed, threads, snapshot.updatedAt),
         diskSpecPhases,
       );
     }
@@ -1157,7 +1216,9 @@ export function projectSessionPlan(
   if (phases.length === 0 && diskSpecPhases.length > 0) {
     source = 'spec_tasks';
     updatedAt = diskSpecUpdatedAt;
-    phases = overlayThreadsOnPhases(diskSpecPhases, threads, diskSpecUpdatedAt);
+    phases = managedDraft
+      ? diskSpecPhases
+      : overlayThreadsOnPhases(diskSpecPhases, threads, diskSpecUpdatedAt);
   }
 
   if (phases.length === 0 && threads.length > 0) {
@@ -1204,14 +1265,12 @@ export function projectSessionPlan(
     );
   }
   const previousPlans: SessionPlanHistoryEntry[] = [];
-  for (const older of distinctSnapshots.slice(1)) {
+  for (const older of distinctSnapshots.slice(separateDraft ? 0 : 1)) {
     const olderRaw = parseSnapshotPhases(older.payload, older.updatedAt);
     if (olderRaw.length === 0) continue;
-    const enrichedOlder = enrichPhasesWithSpecTasks(
-      olderRaw,
-      diskSpecPhases,
-      true,
-    );
+    const enrichedOlder = managedDraft
+      ? olderRaw
+      : enrichPhasesWithSpecTasks(olderRaw, diskSpecPhases, true);
     const summarizedOlder = summarizeSessionPlan({
       sessionId,
       channelId: older.channelId,

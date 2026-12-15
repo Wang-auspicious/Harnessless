@@ -409,6 +409,7 @@ export interface ChiefToolContext {
   readonly callId?: string;
   readonly botId?: string;
   readonly signal?: AbortSignal;
+  readonly onDraftInferenceWait?: (workerId: string, waiting: boolean) => void;
   readonly publishModelApproval?: (
     prompt: import('../../shared/native-provider-prompt.ts').NativeProviderPrompt,
   ) => void;

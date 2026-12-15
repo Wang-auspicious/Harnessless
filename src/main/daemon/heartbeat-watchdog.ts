@@ -283,6 +283,10 @@ export class HeartbeatWatchdog {
         'UPDATE chief_heartbeat_threads SET acted_on=? WHERE id=?',
       ).run(token, t.id);
       actions++;
+      // Draft writers already retry provider faults and repair invalid candidates in their scoped edit.
+      const managedDraft = t.targetFiles.some(file =>
+        file.startsWith('docs/changes/'),
+      );
       const settledDispatch =
         failed &&
         db
@@ -293,6 +297,7 @@ export class HeartbeatWatchdog {
           )
           .get(t.id);
       if (
+        !managedDraft &&
         !settledDispatch &&
         !h.retries &&
         !stalledWorker(Number(h.consecutive), null, false) &&
@@ -327,7 +332,12 @@ export class HeartbeatWatchdog {
           );
         }
       }
-      if (!settledDispatch && h.checkpoint_id && !t.operation) {
+      if (
+        !managedDraft &&
+        !settledDispatch &&
+        h.checkpoint_id &&
+        !t.operation
+      ) {
         try {
           await this.master.chiefTools.execute(
             'thread_steer',

@@ -1,0 +1,292 @@
+import {isSafeRelativeFilePath} from './scoped-file-path.ts';
+import {plannedInitialTest} from './initial-verification.ts';
+import {
+  dslArray,
+  dslIdentifier,
+  dslObject,
+  dslString,
+} from '../core/schema-dsl.ts';
+import {parseTasksMarkdown} from '../orchestration/spec-task-graph.ts';
+import {extractFrontmatterMap} from './openspec-write-guard.ts';
+
+const line = dslString(1200, 1, /^[^\r\n]+$/);
+export const taskPlanSchema = dslObject({
+  stages: dslArray(
+    dslObject({
+      name: dslString(80, 1, /^[^|\r\n]+$/),
+      gate: dslIdentifier,
+      tasks: dslArray(
+        dslObject({
+          key: dslIdentifier,
+          title: dslString(56, 1, /^[^\r\n]+$/),
+          deps: dslArray(dslIdentifier),
+          scope: dslArray(dslString(240, 1, /^[^\s,;|:<>]+$/), 1),
+          req: dslArray(dslString(80, 1, /^REQ-[A-Za-z0-9_-]+$/), 1),
+          steps: dslArray(line, 1),
+          limits: line,
+          verify: dslString(500, 1, /^[^|\r\n]+$/),
+          expected: line,
+        }),
+        1,
+      ),
+    }),
+    1,
+  ),
+});
+
+function header(
+  id: string,
+  project: string,
+  dependencies: string[],
+  description: string,
+) {
+  return [
+    '---',
+    'id: ' + id,
+    'project: ' + project,
+    'description: ' + description,
+    'type: tasks',
+    'version: 1.0.0',
+    'status: draft',
+    'depends_on: [' + dependencies.join(', ') + ']',
+    'updated_at: ' + new Date().toISOString(),
+    '---',
+    '',
+  ];
+}
+
+export function renderTaskPlan(
+  raw: unknown,
+  input: {
+    changeId: string;
+    project: string;
+    dependencies: string[];
+    needsBootstrap?: boolean;
+    maxFiles?: number;
+  },
+) {
+  const {stages} = taskPlanSchema.parse(raw);
+  const ids = new Map<string, string>();
+  stages.forEach((stage, i) =>
+    stage.tasks.forEach((task, j) => {
+      if (ids.has(task.key)) throw Error('Duplicate task key ' + task.key);
+      ids.set(task.key, '1.' + (i + 1) + '.' + (j + 1));
+    }),
+  );
+  const lines = header(
+    input.changeId + '-tasks',
+    input.project,
+    input.dependencies,
+    '实施清单',
+  );
+  const graph = ['```mermaid', 'flowchart TD'];
+  for (const [i, stage] of stages.entries()) {
+    const checkpoint = 'CP-' + (i + 1);
+    lines.push(
+      '<!-- stage: S' +
+        (i + 1) +
+        ' | name: ' +
+        stage.name +
+        ' | gate: ' +
+        stage.gate +
+        ' -->',
+      '## ' + checkpoint + ' ' + stage.name,
+      '',
+    );
+    for (const task of stage.tasks) {
+      if (input.maxFiles && task.scope.length > input.maxFiles)
+        throw Error(
+          task.key +
+            ' exceeds the per-task limit of ' +
+            input.maxFiles +
+            ' files. Split it and preserve dependencies.',
+        );
+      const id = ids.get(task.key)!;
+      const deps = task.deps.map(key => {
+        const dep = ids.get(key);
+        if (!dep) throw Error(task.key + ' has unknown dependency ' + key);
+        if (Number(dep.split('.')[1]) > i + 1)
+          throw Error(task.key + ' depends on later stage ' + key);
+        return dep;
+      });
+      const node = (code: string) => 'T' + code.replaceAll('.', '_');
+      graph.push('  ' + node(id) + '[Task ' + id + '] --> ' + checkpoint);
+      for (const dep of deps) graph.push('  ' + node(dep) + ' --> ' + node(id));
+      lines.push(
+        '- [ ] **Task ' +
+          id +
+          '** ' +
+          task.title +
+          ' <!-- id:' +
+          id +
+          ' parent:- deps:' +
+          (deps.join(',') || '-') +
+          ' owner:core-builder scope:' +
+          task.scope.join(',') +
+          ' req:' +
+          task.req.join(',') +
+          ' cp:cp-' +
+          id +
+          ' verify:' +
+          task.verify +
+          ' -->',
+        ...task.steps.map(step => '  - ' + step),
+        '  - 限制：' + task.limits,
+        '  - 验收：' + task.expected,
+        '',
+      );
+    }
+  }
+  const body = lines.join('\n');
+  if (
+    body.split('<!--').length !== ids.size + stages.length + 1 ||
+    body.split('-->').length !== ids.size + stages.length + 1
+  )
+    throw Error('Unexpected Markdown metadata in task fields');
+  const text = [body, ...graph, '```', ''].join('\n');
+  const parsed = parseTasksMarkdown(text);
+  if (parsed.errors.length) throw Error(parsed.errors.join('\n'));
+  if (
+    parsed.stages.length !== stages.length ||
+    parsed.stages.some(
+      (stage, i) =>
+        stage.name !== stages[i]?.name || stage.gate !== stages[i]?.gate,
+    )
+  )
+    throw Error('Stage names and gates must survive Markdown parsing.');
+  const planned = stages.flatMap(stage => stage.tasks);
+  if (
+    input.needsBootstrap &&
+    planned.some(task => task.scope.includes('package.json'))
+  ) {
+    const first = planned[0]!;
+    if (first.deps.length || !plannedInitialTest(text, first.scope))
+      throw Error(
+        'First Node task must have no deps and include package.json and the actual test file. Set verify to the exact node --test <scoped-file>.test.mjs command used by scripts.test, not npm test.',
+      );
+  }
+  if (
+    parsed.tasks.length !== planned.length ||
+    parsed.tasks.some((task, i) => {
+      const source = planned[i]!;
+      return (
+        task.id !== ids.get(source.key) ||
+        task.title !== source.title ||
+        task.owner !== 'core-builder' ||
+        task.parentId !== null ||
+        task.specFile ||
+        task.checkpointId !== 'cp-' + task.id ||
+        task.scope?.some(path => !isSafeRelativeFilePath(path)) ||
+        task.verifyCommand !== source.verify ||
+        task.scope?.join(',') !== source.scope.join(',') ||
+        task.reqIds.join(',') !== source.req.join(',') ||
+        task.deps.join(',') !== source.deps.map(k => ids.get(k)).join(',')
+      );
+    })
+  )
+    throw Error(
+      'Task fields must round-trip through the Markdown parser without changing metadata.',
+    );
+  return text;
+}
+
+export function taskPlanErrors(text: string) {
+  const parsed = parseTasksMarkdown(text);
+  const errors = [...parsed.errors];
+  if (!parsed.tasks.length)
+    errors.push(
+      'No executable tasks. Supply a task list, never a blocker report.',
+    );
+  for (const task of parsed.tasks) {
+    if (task.parentId) continue;
+    const missing = ['owner', 'scope', 'req', 'cp', 'verify'].filter(
+      (_, i) =>
+        ![
+          task.owner,
+          task.scope?.length,
+          task.reqIds.length,
+          task.checkpointId,
+          task.verifyCommand,
+        ][i],
+    );
+    if (missing.length)
+      errors.push('Line ' + task.lineNumber + ' missing ' + missing.join(', '));
+    if (!task.checked && task.owner && task.owner !== 'core-builder')
+      errors.push(
+        'Line ' +
+          task.lineNumber +
+          ' must use the engineering owner core-builder. QA independently verifies.',
+      );
+    if (task.scope?.some(p => !isSafeRelativeFilePath(p)))
+      errors.push('Invalid relative scope on line ' + task.lineNumber);
+  }
+  return errors;
+}
+
+export function missingTaskCards(
+  text: string,
+  existing: readonly string[],
+  changeId: string,
+) {
+  const fields = extractFrontmatterMap(text)?.fields;
+  if (
+    !fields?.version ||
+    !/^\d+\.\d+\.\d+$/.test(fields.version) ||
+    !fields.project ||
+    taskPlanErrors(text).length
+  )
+    return [];
+  const {project, version} = fields;
+  const lines = text.split(/\r?\n/);
+  return parseTasksMarkdown(text).tasks.flatMap(task => {
+    if (task.parentId || task.checked || !/^\d+\.\d+\.\d+$/.test(task.id))
+      return [];
+    const file = 'tasks/Task-' + task.id + '.md';
+    if ((task.specFile && task.specFile !== file) || existing.includes(file))
+      return [];
+    const steps: string[] = [];
+    for (let n = task.lineNumber; n < lines.length; n++) {
+      const match = /^ {2}- (.+)$/.exec(lines[n]!);
+      if (!match) break;
+      steps.push(match[1]!);
+    }
+    if (
+      steps.length < 2 ||
+      !steps.some(s => /^(?:(?:流程|计时|界面)?验收|Acceptance)[:：]/i.test(s))
+    )
+      return [];
+    const limits = steps.filter(step => step.startsWith('限制：'));
+    const content = [
+      ...header(
+        changeId + '-task-' + task.id,
+        project,
+        ['tasks@' + version],
+        'Task ' + task.id,
+      ),
+      '# Task ' + task.id + ' ' + task.title,
+      '',
+      '对应需求：' + task.reqIds.join(', '),
+      '目标文件：' + task.scope!.join(', '),
+      '依赖：' + (task.deps.join(', ') || '-'),
+      '检查点：' + task.checkpointId,
+      '',
+      '## 具体任务内容',
+      '',
+      ...steps
+        .filter(step => !limits.includes(step))
+        .map((step, i) => i + 1 + '. ' + step),
+      '',
+      '## 禁止事项',
+      ...limits,
+      '仅修改目标文件，遵守已审规格及其 Non-Goals。禁止修改验收契约。',
+      '',
+      '## 完成校验命令',
+      '',
+      '~~~sh',
+      task.verifyCommand,
+      '~~~',
+      '',
+    ].join('\n');
+    return [{file, content}];
+  });
+}

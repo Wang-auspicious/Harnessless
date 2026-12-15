@@ -496,11 +496,11 @@ function mapToolEntry(entry: SessionJournalEntry): TimelineToolItem {
     asString(inputObj?.toolSummary).trim() ||
     undefined;
   const batchLabel = asString(payload.batchLabel).trim() || undefined;
+  const busy = entry.status === 'running' || entry.status === 'streaming';
   const failed =
     entry.status === 'failed' ||
     entry.status === 'interrupted' ||
-    payload.ok === false;
-  const busy = entry.status === 'running' || entry.status === 'streaming';
+    (!busy && payload.ok === false);
   const fileChange =
     failed || busy ? undefined : readFileChange(payload.fileChange);
 
