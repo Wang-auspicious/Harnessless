@@ -370,7 +370,11 @@ export function CenterEdgeTaskDrawer({
                           <span className="ced-task-name">
                             {`${formatFullTaskCode(task.code)} ${task.title}`}
                           </span>
-                          {task.checkpointId ? (
+                          {task.status === 'in_review' ? (
+                            <span className="ced-task-code">
+                              {t(language, '待复核', 'In review')}
+                            </span>
+                          ) : task.checkpointId ? (
                             <span className="ced-task-code">
                               {task.checkpointId}
                             </span>

@@ -764,6 +764,7 @@ export function BotGroupRoomView({
                             sessionId: roomSessionId,
                             entryId: input.entryId,
                             optionId: input.optionId,
+                            rationale: input.rationale,
                             label: input.label,
                             composerRun: buildHomeComposerRun(),
                             thinkingLevel: homeBotId

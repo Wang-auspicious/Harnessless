@@ -3229,6 +3229,9 @@ export function ForgeStudioApp(): ReactElement {
               (() => {
                 const primaryChatNode = (
                   <MasterChatPane
+                    hasFrozenPlan={sessionPlan?.phases.some(p =>
+                      p.tasks.some(t => t.bindingId),
+                    )}
                     onRenameSession={handleRenameSession}
                     draftBuffer={currentDraftBuffer}
                     session={detail?.session ?? null}

@@ -1,3 +1,4 @@
+import {publishSessionPlanUpdate} from '../session/session-plan-projection.ts';
 import {mkdirSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import type {DatabaseSync} from 'node:sqlite';
@@ -149,13 +150,19 @@ export class ForgeRuntime {
     this.botMailboxWakeup = new BotMailboxWakeup({
       orchestration: this.orchestration,
       botGroups: this.master.botGroups,
-      hasActiveWorkersForBot: botId => {
-        const homeId = `home-${botId}`;
+      hasActiveWorkersForBot: (_botId, homeId) => {
         return listChiefThreads(this.store).some(
           t =>
             t.sourceSessionId === homeId &&
             ['starting', 'running', 'queued'].includes(t.status),
         );
+      },
+      onDelegationSettled: req => {
+        if (req.sessionId && !this.shuttingDown)
+          publishSessionPlanUpdate(this.store, publishV4, req.sessionId, {
+            channelId: req.channelId,
+            journalStore: this.master.sessionRunner.journalStore,
+          });
       },
       onWakeProjectRun: runId => this.wakeChief(runId),
     });

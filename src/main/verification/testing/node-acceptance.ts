@@ -150,7 +150,22 @@ export function nodeAcceptancePlan(
     if (visiting.has(t.id))
       return {state: 'waiting', reason: '依赖形成循环，需要先修正任务关系。'};
     visiting.add(t.id);
-    const result = check(t);
+    let result = check(t);
+    // A prior proof must not unlock dependants of a newly blocked frozen task.
+    if (t.workflowId && result.state === 'passed') {
+      if (t.status === 'blocked' || t.status === 'failed')
+        result = {
+          state: 'failed',
+          basis: result.basis,
+          reason: '执行仍有阻断，需先处理并重新核验。',
+        };
+      else if (t.status === 'in_progress')
+        result = {
+          state: 'ready',
+          basis: result.basis,
+          reason: '等待当前执行回执。',
+        };
+    }
     visiting.delete(t.id);
     assigned.set(t, result);
     return result;
@@ -250,16 +265,7 @@ export function nodeAcceptancePlan(
     ...phase,
     tasks: phase.tasks.map((t): SessionPlanTaskItem => {
       const acceptance = assess(t);
-      const status =
-        acceptance.state === 'passed'
-          ? 'completed'
-          : acceptance.state === 'held'
-            ? 'blocked'
-            : acceptance.state === 'failed'
-              ? 'failed'
-              : t.status === 'in_progress'
-                ? 'in_progress'
-                : 'pending';
+      const status = projectedStatus(t, acceptance);
       return {
         ...t,
         reportedComplete: t.status === 'completed',
@@ -268,6 +274,30 @@ export function nodeAcceptancePlan(
       };
     }),
   }));
+}
+
+function projectedStatus(
+  task: SessionPlanTaskItem,
+  acceptance: NodeAcceptance,
+): SessionPlanTaskItem['status'] {
+  if (
+    task.workflowId &&
+    (task.status === 'blocked' ||
+      task.status === 'failed' ||
+      task.status === 'in_progress')
+  )
+    return task.status;
+  if (acceptance.state === 'passed') return 'completed';
+  if (acceptance.state === 'held') return 'blocked';
+  if (acceptance.state === 'failed') return 'failed';
+  if (task.status === 'in_progress') return 'in_progress';
+  if (
+    task.workflowId &&
+    acceptance.state !== 'waiting' &&
+    (task.status === 'completed' || task.status === 'in_review')
+  )
+    return 'in_review';
+  return 'pending';
 }
 
 export function nodeDispatchBlock(phases: readonly Phase[], code: string) {

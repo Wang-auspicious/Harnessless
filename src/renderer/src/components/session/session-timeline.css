@@ -175,6 +175,31 @@
   color: var(--cds-ink, var(--mp-text));
 }
 
+.session-review-queue {
+  display: grid;
+  gap: 8px;
+  max-height: 32vh;
+  overflow: auto;
+}
+
+.session-decision-signature {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-block: 8px;
+}
+
+.session-decision-signature input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  font: inherit;
+  background: var(--mp-panel);
+  color: inherit;
+  border: 1px solid var(--mp-rule);
+  border-radius: 6px;
+}
+
 .session-decision-inline {
   border: 1px solid var(--cds-hairline, var(--mp-rule));
   border-radius: 10px;

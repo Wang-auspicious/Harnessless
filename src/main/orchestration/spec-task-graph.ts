@@ -48,7 +48,7 @@ export function sessionPlanToParsedTasksMd(
               ? 'running'
               : task.acceptance?.state === 'held'
                 ? 'paused'
-                : task.status === 'blocked'
+                : task.status === 'blocked' && !task.bindingId
                   ? 'awaiting_human'
                   : task.status,
         stageId: phase.id,
@@ -88,6 +88,8 @@ export type FlowStageTone =
   'ingest' | 'generate' | 'followup' | 'verify' | 'review' | 'schedule';
 
 export type FlowNodeStatus =
+  | 'in_review'
+  | 'blocked'
   | 'done'
   | 'running'
   | 'failed'
@@ -1038,32 +1040,41 @@ export function buildOverviewExecutionFlow(
         stageTone: tones[stageIdx % tones.length]!,
         status,
         metricLabel:
-          nodeAcceptanceLabel(item, lang) ||
-          (matchedThread
-            ? status === 'running'
+          (item.acceptance?.state !== 'ready' &&
+            nodeAcceptanceLabel(item, lang)) ||
+          status === 'in_review'
+            ? lang === 'en'
+              ? 'In review'
+              : '待复核'
+            : status === 'blocked'
               ? lang === 'en'
-                ? 'Running...'
-                : '运行中...'
-              : `${Math.max(1, matchedThread.eventCount)} ${lang === 'en' ? 'events' : '步'} · ${durLabel}`
-            : status === 'running'
-              ? lang === 'en'
-                ? 'Running'
-                : '进行中'
-              : status === 'failed'
-                ? lang === 'en'
-                  ? 'Failed'
-                  : '失败'
-                : status === 'awaiting_human'
+                ? 'Blocked'
+                : '受阻'
+              : matchedThread
+                ? status === 'running'
                   ? lang === 'en'
-                    ? 'Blocked'
-                    : '受阻'
-                  : status === 'done'
+                    ? 'Running...'
+                    : '运行中...'
+                  : `${Math.max(1, matchedThread.eventCount)} ${lang === 'en' ? 'events' : '步'} · ${durLabel}`
+                : status === 'running'
+                  ? lang === 'en'
+                    ? 'Running'
+                    : '进行中'
+                  : status === 'failed'
                     ? lang === 'en'
-                      ? 'Completed'
-                      : '已完成'
-                    : lang === 'en'
-                      ? 'Ready'
-                      : '待执行'),
+                      ? 'Failed'
+                      : '失败'
+                    : status === 'awaiting_human'
+                      ? lang === 'en'
+                        ? 'Blocked'
+                        : '受阻'
+                      : status === 'done'
+                        ? lang === 'en'
+                          ? 'Completed'
+                          : '已完成'
+                        : lang === 'en'
+                          ? 'Ready'
+                          : '待执行',
         durationLabel: durLabel,
         brand,
         col,
@@ -1176,7 +1187,9 @@ export function buildOverviewExecutionFlow(
       const cpCode = `CP-${sIdx + 1}`;
       const cpNodeId = `cp:stage-${sIdx + 1}`;
       const allDone = stageTasks.every(n => n.status === 'done');
-      const anyFailed = stageTasks.some(n => n.status === 'failed');
+      const anyFailed = stageTasks.some(
+        n => n.status === 'failed' || n.status === 'blocked',
+      );
       const anyRunning = stageTasks.some(n => n.status === 'running');
       const cpStatus: FlowNodeStatus = anyFailed
         ? 'failed'

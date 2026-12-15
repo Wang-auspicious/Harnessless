@@ -6,6 +6,7 @@ import {
   realpathSync,
   statSync,
 } from 'node:fs';
+import {createHash} from 'node:crypto';
 import {basename, isAbsolute, join, relative, resolve} from 'node:path';
 import type {BotGroupToolTrace} from '../../shared/bot-group.ts';
 import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
@@ -88,6 +89,97 @@ export function reviewDocuments(
       );
     return {file, content: readFileSync(path, 'utf8')};
   });
+}
+
+// An optional intermediate milestone can schedule work, never authorize release.
+export function runnableAcceptance(
+  wf: RequirementSpecWorkflow | null | undefined,
+) {
+  const freeze = wf?.freezeManifest;
+  if (
+    !wf ||
+    !freeze ||
+    wf.status !== 'handed_off' ||
+    !wf.integrity?.ok ||
+    !/^[\w-][\w.-]*$/.test(wf.changeId)
+  )
+    return;
+  const dir = 'docs/acceptance/' + wf.changeId;
+  const path = join(wf.workspacePath, dir, 'stages.json');
+  if (!existsSync(path)) return;
+  try {
+    const root = realpathSync.native(wf.workspacePath);
+    const read = (name: string) => {
+      const file = join(root, name);
+      const st = lstatSync(file);
+      if (
+        !st.isFile() ||
+        st.size > 192000 ||
+        relative(root, realpathSync.native(file)) !== join(name)
+      )
+        throw new Error('Invalid stage document');
+      return readFileSync(file, 'utf8');
+    };
+    const digest = (name: string) =>
+      createHash('sha256').update(read(name)).digest('hex');
+    const policy = read(dir + '/stages.json');
+    const config = JSON.parse(policy);
+    const supplement = read(dir + '/runnable.md');
+    const match = (file: string, hash: unknown) => {
+      const rel = 'docs/changes/' + wf.changeId + '/' + file;
+      return (
+        typeof hash === 'string' &&
+        freeze.files.some(f => f.relPath === rel && f.sha256 === hash) &&
+        digest(rel) === hash
+      );
+    };
+    const bound = new Set(
+      wf.taskBindings
+        ?.filter(
+          t =>
+            t.frozenAt === freeze.frozenAt &&
+            wf.handedOffTaskIds.includes(t.taskId),
+        )
+        .map(t => t.code),
+    );
+    const valid = (tasks: unknown): tasks is string[] =>
+      Array.isArray(tasks) &&
+      tasks.length <= bound.size &&
+      tasks.every(
+        code =>
+          typeof code === 'string' && /^[\w.-]+$/.test(code) && bound.has(code),
+      );
+    if (
+      config.schemaVersion !== 1 ||
+      config.stage !== 'runnable' ||
+      config.changeId !== wf.changeId ||
+      config.frozenAt !== freeze.frozenAt ||
+      !valid(config.backlogTasks) ||
+      !valid(config.acceptanceTasks) ||
+      !config.acceptanceTasks.length ||
+      !match('prd.md', config.prdSha256) ||
+      !match('test.md', config.testSha256) ||
+      createHash('sha256').update(supplement).digest('hex') !==
+        config.amendmentSha256
+    )
+      return;
+    return {
+      path: dir + '/runnable.md',
+      materials:
+        /素材|权利核|权利审|许可凭据|版权|asset rights|licen[sc]ing/i.test(
+          supplement,
+        ),
+      interactive:
+        /交互|可访问性|无障碍|读屏|实机|accessibility|touchscreen/i.test(
+          supplement,
+        ),
+      policyDigest: createHash('sha256').update(policy).digest('hex'),
+      backlogTasks: config.backlogTasks as string[],
+      acceptanceTasks: config.acceptanceTasks as string[],
+    };
+  } catch {
+    return;
+  }
 }
 
 export function captureAcceptanceCriteria(workflow: RequirementSpecWorkflow) {

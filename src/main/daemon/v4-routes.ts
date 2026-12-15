@@ -1481,7 +1481,11 @@ export async function handleV4Route(
     const decisionText = [
       `决策确认：${resolvedLabel}`,
       question ? `问题：${question}` : '',
-      rationale ? `补充说明：${rationale}` : '',
+      resolvedEntry.payload.reviewerSignature
+        ? '审阅署名：' + String(resolvedEntry.payload.reviewerSignature)
+        : rationale
+          ? `补充说明：${rationale}`
+          : '',
     ]
       .filter(Boolean)
       .join('\n');

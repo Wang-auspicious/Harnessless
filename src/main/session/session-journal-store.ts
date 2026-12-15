@@ -1,3 +1,5 @@
+import {ForgeError} from '../../shared/errors.ts';
+import {needsReviewerSignature} from '../../shared/session-journal-types.ts';
 import {randomUUID} from 'node:crypto';
 import type {DatabaseSync} from 'node:sqlite';
 import type {ForgeStore} from '../persistence/database.ts';
@@ -824,10 +826,47 @@ export class SessionJournalStore {
       ) {
         return null;
       }
-      if (existing.status === 'resolved') {
+      const options = Array.isArray(existing.payload.options)
+        ? existing.payload.options
+        : [];
+      const selected = options.find(
+        o =>
+          o &&
+          typeof o === 'object' &&
+          resolution.optionId &&
+          o.id === resolution.optionId,
+      );
+      const signed = selected && needsReviewerSignature(selected);
+      const supplement =
+        existing.status === 'resolved' &&
+        signed &&
+        !existing.payload.rationale &&
+        existing.payload.chosenOptionId === resolution.optionId &&
+        existing.payload.decidedBy === 'user' &&
+        resolution.decidedBy === 'user' &&
+        resolution.rationale?.trim();
+      if (existing.status === 'resolved' && !supplement)
         return {...existing, alreadyResolved: true};
+      if (
+        options.some(
+          o => o && typeof o === 'object' && needsReviewerSignature(o),
+        ) &&
+        !selected
+      )
+        throw new ForgeError('VALIDATION_ERROR', '请选择有效的审阅选项。', 400);
+      if (
+        signed &&
+        (resolution.decidedBy !== 'user' ||
+          !resolution.rationale?.trim() ||
+          resolution.rationale.length > 120 ||
+          /[\r\n]/.test(resolution.rationale))
+      ) {
+        throw new ForgeError('VALIDATION_ERROR', '请填写本次审阅署名。', 400);
       }
-      let resolvedLabel = resolution.label?.trim() || '';
+      let resolvedLabel =
+        (typeof selected?.label === 'string' ? selected.label.trim() : '') ||
+        resolution.label?.trim() ||
+        '';
       if (!resolvedLabel && resolution.optionId) {
         const rawOptions = Array.isArray(existing.payload['options'])
           ? existing.payload['options']
@@ -875,7 +914,10 @@ export class SessionJournalStore {
         chosenLabel: resolvedLabel,
         rationale: resolution.rationale ?? existing.payload['rationale'],
         decidedBy: resolution.decidedBy ?? 'user',
-        resolvedAt: ts,
+        resolvedAt: supplement ? existing.payload.resolvedAt : ts,
+        ...(signed
+          ? {reviewerSignature: resolution.rationale?.trim(), signedAt: ts}
+          : {}),
       };
       this.db
         .prepare(

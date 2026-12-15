@@ -1,3 +1,4 @@
+import {needsReviewerSignature} from '../../../../shared/session-journal-types.ts';
 import type {
   SessionJournalEntry,
   SessionJournalSupersededEvent,
@@ -67,6 +68,7 @@ export interface TimelineToolItem extends Partial<ShellToolTrace> {
 }
 
 export interface TimelineDecisionOption {
+  readonly requiresSignature?: boolean;
   readonly id: string;
   readonly label: string;
   readonly description?: string;
@@ -651,6 +653,17 @@ function mapNoticeEntry(
   };
 }
 
+export function needsSignatureSupplement(prompt: TimelineDecisionPrompt) {
+  return (
+    prompt.status === 'resolved' &&
+    !prompt.rationale &&
+    prompt.decidedBy === 'user' &&
+    prompt.options.some(
+      o => o.requiresSignature && o.id === prompt.chosenOptionId,
+    )
+  );
+}
+
 function parseDecisionPromptFromPayload(
   entryId: string,
   payload: Record<string, unknown>,
@@ -676,6 +689,7 @@ function parseDecisionPromptFromPayload(
       description:
         asString(obj.description || obj.tradeoff || obj.rationale).trim() ||
         undefined,
+      ...(needsReviewerSignature(obj) ? {requiresSignature: true} : {}),
       recommended: obj.recommended === true,
     });
   });

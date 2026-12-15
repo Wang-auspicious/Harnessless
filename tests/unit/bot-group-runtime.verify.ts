@@ -30,6 +30,76 @@ function makeEnv(prefix: string) {
   return {root, db, botWorkspaces};
 }
 
+test(
+  'delegations to one native writer wait for its receipt while another bot runs',
+  {timeout: 10000},
+  async () => {
+    const {root, db, botWorkspaces} = makeEnv('bot-home-fifo-');
+    let release!: () => void;
+    let started!: () => void;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const active = new Promise<void>(resolve => {
+      started = resolve;
+    });
+    const seen: string[] = [];
+    const runtime = new BotGroupRuntime({
+      db,
+      botWorkspaces,
+      gateway: {
+        invokeAgentModel: async () => {
+          throw Error('Unexpected model invocation');
+        },
+      },
+      invokeMember: async input => {
+        seen.push(
+          input.bot.id + '/' + (input.member.providerSessionId ?? 'new'),
+        );
+        if (seen.length === 1) {
+          started();
+          await gate;
+        }
+        return {
+          text: 'done',
+          modelLabel: 'fixture',
+          providerSessionId: 'native-' + input.bot.id,
+        };
+      },
+    });
+    try {
+      const home = runtime.openHome('pm-analyst');
+      const other = runtime.openHome('architect-lead');
+      await runtime.sendMessage({
+        groupId: home.id,
+        text: 'first',
+        senderKind: 'bot',
+      });
+      await active;
+      await runtime.sendMessage({
+        groupId: home.id,
+        text: 'second',
+        senderKind: 'bot',
+      });
+      const independent = await runtime.sendMessage({
+        groupId: other.id,
+        text: 'inspect',
+        senderKind: 'bot',
+      });
+      await runtime.waitForIdle(independent.message.id);
+      assert.deepEqual(seen, ['pm-analyst/new', 'architect-lead/new']);
+      release();
+      await runtime.waitForIdle();
+      assert.equal(seen[2], 'pm-analyst/native-pm-analyst');
+    } finally {
+      release();
+      await runtime.waitForIdle();
+      db.close();
+      rmSync(root, {recursive: true, force: true});
+    }
+  },
+);
+
 test('each bot home reopens its own native session without joining group membership or handing off mentions', async () => {
   const {root, db, botWorkspaces} = makeEnv('bot-home-chat-');
   try {

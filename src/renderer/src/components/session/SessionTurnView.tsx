@@ -1,3 +1,4 @@
+import {needsSignatureSupplement} from './session-timeline-projection.ts';
 import {useState, type ReactElement, type ReactNode} from 'react';
 import type {
   CollabPostRecord,
@@ -57,6 +58,7 @@ export interface SessionTurnViewProps {
     readonly sourcePostId?: string;
   }) => Promise<boolean> | boolean | void;
   readonly onResolveDecision?: (input: {
+    readonly rationale?: string;
     readonly entryId: string;
     readonly optionId?: string;
     readonly label: string;
@@ -124,7 +126,7 @@ function buildActionPostForBlock(
   };
 }
 
-function InlineDecisionPromptCard({
+export function InlineDecisionPromptCard({
   prompt,
   seq,
   busy,
@@ -143,7 +145,13 @@ function InlineDecisionPromptCard({
     null,
   );
   const [decisionError, setDecisionError] = useState<string | null>(null);
-  const isResolved = prompt.status === 'resolved';
+  const [signature, setSignature] = useState('');
+  const supplement = needsSignatureSupplement(prompt);
+  const isResolved = prompt.status === 'resolved' && !supplement;
+  const options = supplement
+    ? prompt.options.filter(o => o.id === prompt.chosenOptionId)
+    : prompt.options;
+  const needsSignature = options.some(o => o.requiresSignature);
   const locked = busy || resolvingOptionId !== null;
 
   const handleChoose = async (opt: {
@@ -158,6 +166,9 @@ function InlineDecisionPromptCard({
         entryId: prompt.decisionId,
         optionId: opt.id,
         label: opt.label,
+        rationale: options.find(o => o.id === opt.id)?.requiresSignature
+          ? signature.trim()
+          : undefined,
       });
     } catch (err) {
       setDecisionError(err instanceof Error ? err.message : String(err));
@@ -177,6 +188,21 @@ function InlineDecisionPromptCard({
       {prompt.summary ? (
         <div className="session-decision-inline-summary">{prompt.summary}</div>
       ) : null}
+      {needsSignature && !isResolved && onResolveDecision && (
+        <label className="session-decision-signature">
+          {t(language, '审阅署名', 'Reviewer name')}
+          <input
+            maxLength={120}
+            value={signature}
+            placeholder={t(
+              language,
+              '填写你希望登记的署名',
+              'Enter your name for the record',
+            )}
+            onChange={e => setSignature(e.target.value)}
+          />
+        </label>
+      )}
       {isResolved && prompt.chosenLabel ? (
         <div className="session-decision-resolved">
           <CdsIcon name="Check" size="xs" />
@@ -187,15 +213,20 @@ function InlineDecisionPromptCard({
               `Selected: ${prompt.chosenLabel}`,
             )}
           </span>
+          {needsSignature && prompt.rationale && (
+            <span>{prompt.rationale}</span>
+          )}
         </div>
-      ) : prompt.options.length > 0 ? (
+      ) : options.length > 0 ? (
         <div className="session-decision-inline-options">
-          {prompt.options.map(opt =>
+          {options.map(opt =>
             onResolveDecision ? (
               <button
                 key={opt.id}
                 type="button"
-                disabled={locked}
+                disabled={
+                  locked || (opt.requiresSignature && !signature.trim())
+                }
                 aria-busy={resolvingOptionId === opt.id ? 'true' : undefined}
                 data-testid={`session-decision-option-${opt.id}`}
                 className={`session-decision-chip is-interactive${opt.recommended ? ' is-recommended' : ''}${resolvingOptionId === opt.id ? ' is-submitting' : ''}`}
@@ -205,7 +236,9 @@ function InlineDecisionPromptCard({
                 <span>
                   {resolvingOptionId === opt.id
                     ? t(language, '提交中…', 'Submitting…')
-                    : opt.label}
+                    : supplement
+                      ? t(language, '补充署名', 'Add signature')
+                      : opt.label}
                 </span>
               </button>
             ) : (

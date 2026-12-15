@@ -1,3 +1,4 @@
+import {SessionJournalStore} from '../../src/main/session/session-journal-store.ts';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {ForgeStore} from '../../src/main/persistence/database.ts';
@@ -106,7 +107,7 @@ test('the resumed chief receives complete reports or an explicit, source-scoped 
       return dispatch.id;
     };
     const normal = '审查结果🪨'.repeat(1200) + '结尾的验收标准';
-    settle(normal);
+    const previous = settle(normal);
     const first = loadChiefWorkerReports(store.db, 'source')[0]!;
     assert.equal(first.result, normal);
     assert.equal(first.nextOffset, null);
@@ -129,6 +130,37 @@ test('the resumed chief receives complete reports or an explicit, source-scoped 
       cursor = page.nextOffset;
     }
     assert.equal(text, large);
+    const journal = new SessionJournalStore(store);
+    const entry = {
+      sessionId: 'session',
+      channelId: 'channel',
+      turnId: 'source',
+      attemptId: 1,
+      status: 'completed' as const,
+    };
+    journal.upsertStreamItem({
+      ...entry,
+      kind: 'child_result',
+      itemKey: 'prior',
+      payload: {kind: 'worker_report', report: first},
+    });
+    const fresh = () =>
+      loadChiefWorkerReports(store.db, 'source', 'source').map(
+        r => r.dispatchId,
+      );
+    assert.ok(fresh().includes(previous));
+    journal.upsertStreamItem({
+      ...entry,
+      kind: 'dispatch_notice',
+      itemKey: 'next',
+      payload: {runId: run.id},
+    });
+    assert.ok(!fresh().includes(previous));
+    assert.ok(fresh().includes(id));
+    assert.equal(
+      readChiefWorkerReport(store.db, 'source', previous, 0).result,
+      [...normal].slice(0, 2000).join(''),
+    );
     assert.throws(
       () => readChiefWorkerReport(store.db, 'unrelated', id, 0),
       /回执/,
