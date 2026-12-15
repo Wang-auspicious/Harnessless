@@ -12,9 +12,10 @@ import {
 } from './ImageCarouselLightbox.tsx';
 import {UiMockPrototypeCard} from './UiMockPrototypeCard.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
+import {AcceptanceIssues, AcceptanceHistory} from './AcceptanceIssues.tsx';
 import './qa-acceptance-panel.css';
 
-type QaTabId = 'overview' | 'text' | 'visual' | 'issues';
+type QaTabId = 'overview' | 'text' | 'visual' | 'issues' | 'history';
 
 export interface AcceptanceDigestSectionProps {
   readonly sessionId: string;
@@ -186,6 +187,8 @@ export function AcceptanceDigestSection({
           (selection ? '?changeId=' + encodeURIComponent(selection) : ''),
       );
       setDigest(data);
+      if (!data.hasRunArchive)
+        setActiveTab(tab => (tab === 'history' ? 'overview' : tab));
       setError('');
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -317,6 +320,15 @@ export function AcceptanceDigestSection({
     r => r.status === 'failed',
   );
   const totalBlockers = digest.openBlockers.length + failedLiveProbes.length;
+  const noteCount = digest.openBlockers.filter(i => i.annotation).length;
+  const pendingLabel =
+    noteCount === totalBlockers
+      ? t(language, '评审意见', 'Review notes')
+      : t(language, '待处理', 'Pending');
+  const historyPath =
+    apiBase +
+    '/history' +
+    (digest.changeId ? '?changeId=' + encodeURIComponent(digest.changeId) : '');
 
   // Dynamic test count from live `npm test` if run, else server summary
   const counts = parseTestCountsFromOutput(
@@ -334,10 +346,16 @@ export function AcceptanceDigestSection({
   const objectiveTotalCount = objectiveRows.length;
 
   const statusTone =
-    totalBlockers > 0 ? 'is-blocked' : humanConfirmed ? 'is-ok' : 'is-pending';
+    totalBlockers > 0
+      ? totalBlockers === noteCount
+        ? 'is-pending'
+        : 'is-blocked'
+      : humanConfirmed
+        ? 'is-ok'
+        : 'is-pending';
   const statusLabel =
     totalBlockers > 0
-      ? t(language, `存在 ${totalBlockers} 项阻断`, `${totalBlockers} Blocking`)
+      ? pendingLabel + ' · ' + totalBlockers
       : humanConfirmed
         ? t(language, '已确认交付', 'Approved')
         : t(language, '待人工确认', 'Awaiting Confirmation');
@@ -473,6 +491,7 @@ export function AcceptanceDigestSection({
           value={digest.changeId ?? ''}
           disabled={unavailable || !!returnNote}
           onChange={e => {
+            setActiveTab('overview');
             setSelection(e.target.value);
             setDigest(null);
             setLoading(true);
@@ -499,24 +518,27 @@ export function AcceptanceDigestSection({
             ['overview', '验收总览', 'Overview'],
             ['text', '文本证据', 'Text Evidence'],
             ['visual', '视觉证据', 'Visual Evidence'],
-            ['issues', '未解决问题', 'Open Issues'],
+            ['issues', '待处理', 'Pending'],
+            ['history', '运行记录', 'History'],
           ] as const
-        ).map(([id, zh, en]) => (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            data-testid={`qa-tab-${id}`}
-            aria-selected={activeTab === id}
-            className={`qa-tab-btn ${activeTab === id ? 'is-active' : ''}`}
-            onClick={() => setActiveTab(id)}
-          >
-            <span>{t(language, zh, en)}</span>
-            {id === 'issues' && totalBlockers > 0 ? (
-              <span className="qa-tab-count">{totalBlockers}</span>
-            ) : null}
-          </button>
-        ))}
+        )
+          .filter(([id]) => id !== 'history' || digest.hasRunArchive)
+          .map(([id, zh, en]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              data-testid={`qa-tab-${id}`}
+              aria-selected={activeTab === id}
+              className={`qa-tab-btn ${activeTab === id ? 'is-active' : ''}`}
+              onClick={() => setActiveTab(id)}
+            >
+              <span>{t(language, zh, en)}</span>
+              {id === 'issues' && totalBlockers > 0 ? (
+                <span className="qa-tab-count">{totalBlockers}</span>
+              ) : null}
+            </button>
+          ))}
       </nav>
 
       {/* TAB 1: 验收总览 */}
@@ -547,11 +569,9 @@ export function AcceptanceDigestSection({
               </span>
             </div>
             <div className="qa-kpi-item">
-              <span className="qa-kpi-label">
-                {t(language, '阻断缺陷', 'Blocking Defects')}
-              </span>
+              <span className="qa-kpi-label">{pendingLabel}</span>
               <span
-                className={`qa-kpi-value ${totalBlockers > 0 ? 'is-danger' : ''}`}
+                className={`qa-kpi-value ${totalBlockers > noteCount ? 'is-danger' : ''}`}
               >
                 {totalBlockers}
               </span>
@@ -937,7 +957,13 @@ export function AcceptanceDigestSection({
         </div>
       ) : null}
 
-      {/* TAB 4: 未解决问题 */}
+      {activeTab === 'history' && digest.hasRunArchive && (
+        <AcceptanceHistory
+          key={historyPath}
+          path={historyPath}
+          language={language}
+        />
+      )}
       {activeTab === 'issues' ? (
         <div
           style={{display: 'flex', flexDirection: 'column', gap: 14}}
@@ -955,84 +981,38 @@ export function AcceptanceDigestSection({
               </span>
             </div>
           ) : (
-            <div className="qa-blocker-list">
-              {digest.openBlockers.map(b => {
-                const anchor =
-                  b.filePath && b.lineStart
-                    ? `${b.filePath}#L${b.lineStart}${b.lineEnd && b.lineEnd > b.lineStart ? `-L${b.lineEnd}` : ''}`
-                    : b.filePath;
-                return (
-                  <div key={b.id} className="qa-blocker-item">
-                    <div className="qa-blocker-meta">
-                      <span className="qa-status-badge is-blocked">
-                        {b.severity.toUpperCase()}
-                      </span>
-                      <strong>{b.author}</strong>
-                      {anchor && b.filePath ? (
-                        <button
-                          type="button"
-                          className="qa-file-anchor"
-                          onClick={() =>
-                            onOpenFile?.(b.filePath!, b.lineStart, b.lineEnd)
-                          }
-                        >
-                          {anchor}
-                        </button>
-                      ) : null}
-                    </div>
-                    <div>{b.title}</div>
-                    {b.revisionPinId && (
-                      <button
-                        className="qa-btn"
-                        type="button"
-                        disabled={unavailable}
-                        onClick={() =>
-                          void saveAction(async () => {
-                            await v4Api.updatePin(sessionId, b.id, {
-                              status: 'resolved',
-                            });
-                            await load();
-                          })
-                        }
-                      >
-                        {t(language, '标记已解决', 'Mark resolved')}
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-              {failedLiveProbes.map(fp => (
-                <div key={fp.id} className="qa-blocker-item">
-                  <div className="qa-blocker-meta">
-                    <span className="qa-status-badge is-blocked">
-                      PROBE FAIL
-                    </span>
-                    <strong>{fp.title}</strong>
-                    <code>exit {fp.exitCode ?? 1}</code>
-                  </div>
-                  <div>{fp.outputExcerpt?.split('\n').slice(-2).join(' ')}</div>
-                </div>
+            <AcceptanceIssues
+              language={language}
+              issues={digest.openBlockers}
+              failures={failedLiveProbes}
+              openFile={onOpenFile}
+              disabled={unavailable}
+              resolve={id => {
+                void saveAction(async () => {
+                  await v4Api.updatePin(sessionId, id, {status: 'resolved'});
+                  await load();
+                });
+              }}
+            />
+          )}
+
+          {totalBlockers === 0 && (
+            <div className="qa-confirm-section">
+              <div className="qa-confirm-heading">
+                {t(language, '需要用户确认', 'Requires User Confirmation')}
+              </div>
+              {digest.humanConfirmItems.map(item => (
+                <p key={item} className="qa-confirm-text">
+                  {item}
+                </p>
               ))}
             </div>
           )}
-
-          <hr className="qa-divider" />
-
-          <div className="qa-confirm-section">
-            <div className="qa-confirm-heading">
-              {t(language, '需要用户确认', 'Requires User Confirmation')}
-            </div>
-            {digest.humanConfirmItems.map(item => (
-              <p key={item} className="qa-confirm-text">
-                {item}
-              </p>
-            ))}
-          </div>
         </div>
       ) : null}
 
       {/* Inline Return Note Input */}
-      {showReturnBox ? (
+      {activeTab !== 'history' && showReturnBox ? (
         <div className="qa-return-box">
           <textarea
             className="qa-return-input"
@@ -1072,57 +1052,59 @@ export function AcceptanceDigestSection({
         </div>
       ) : null}
 
-      <hr className="qa-divider" />
-
-      {/* Footer Actions — matches reference screenshots */}
-      <footer className="qa-footer">
-        {onToggleFullReport ? (
-          <button
-            type="button"
-            className="qa-btn"
-            data-testid="qa-toggle-full-report-btn"
-            onClick={onToggleFullReport}
-          >
-            {showFullReport
-              ? t(language, '收起完整报告', 'Hide Full Report')
-              : t(language, '查看完整报告', 'View Full Report')}
-          </button>
-        ) : null}
-        <button
-          type="button"
-          className="qa-btn"
-          disabled={unavailable || needsChange}
-          onClick={() => setShowReturnBox(v => !v)}
-        >
-          {t(language, '退回修改', 'Return for Revision')}
-        </button>
-        <button
-          type="button"
-          className="qa-btn is-primary"
-          data-testid="qa-confirm-delivery-btn"
-          disabled={!canConfirm}
-          title={
-            !deliveryReady
-              ? t(
-                  language,
-                  '请先生成交付分支',
-                  'Generate the delivery branch first',
-                )
-              : totalBlockers > 0
-                ? t(
-                    language,
-                    '存在未解决的阻断项，请先在「未解决问题」中清零后再确认交付',
-                    'Resolve all blocking items before confirming delivery',
-                  )
-                : undefined
-          }
-          onClick={() => void handleConfirmClick()}
-        >
-          {humanConfirmed
-            ? t(language, '已确认交付', 'Delivered')
-            : t(language, '确认交付', 'Confirm Delivery')}
-        </button>
-      </footer>
+      {activeTab !== 'history' && (
+        <>
+          <hr className="qa-divider" />
+          <footer className="qa-footer">
+            {onToggleFullReport ? (
+              <button
+                type="button"
+                className="qa-btn"
+                data-testid="qa-toggle-full-report-btn"
+                onClick={onToggleFullReport}
+              >
+                {showFullReport
+                  ? t(language, '收起完整报告', 'Hide Full Report')
+                  : t(language, '查看完整报告', 'View Full Report')}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="qa-btn"
+              disabled={unavailable || needsChange}
+              onClick={() => setShowReturnBox(v => !v)}
+            >
+              {t(language, '退回修改', 'Return for Revision')}
+            </button>
+            <button
+              type="button"
+              className="qa-btn is-primary"
+              data-testid="qa-confirm-delivery-btn"
+              disabled={!canConfirm}
+              title={
+                !deliveryReady
+                  ? t(
+                      language,
+                      '请先生成交付分支',
+                      'Generate the delivery branch first',
+                    )
+                  : totalBlockers > 0
+                    ? t(
+                        language,
+                        '存在未解决的阻断项，请先在「未解决问题」中清零后再确认交付',
+                        'Resolve all blocking items before confirming delivery',
+                      )
+                    : undefined
+              }
+              onClick={() => void handleConfirmClick()}
+            >
+              {humanConfirmed
+                ? t(language, '已确认交付', 'Delivered')
+                : t(language, '确认交付', 'Confirm Delivery')}
+            </button>
+          </footer>
+        </>
+      )}
 
       {lightbox ? (
         <ImageCarouselLightbox
