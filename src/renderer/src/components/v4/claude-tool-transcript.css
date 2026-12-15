@@ -2379,6 +2379,27 @@ details.code-tool-transcript > .code-tool-trigger,
   gap: 6px;
 }
 
+.code-delegated-work {
+  border-top: 1px solid var(--code-tool-rule);
+}
+.code-delegated-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font: inherit;
+  color: var(--code-tool-primary);
+  background: transparent;
+  border: 0;
+  text-align: start;
+  padding: 0;
+  cursor: pointer;
+}
+.code-delegated-work ol {
+  margin: 0;
+  padding-inline-start: 2em;
+}
+
 .code-mail-trace-section {
   display: flex;
   flex-direction: column;

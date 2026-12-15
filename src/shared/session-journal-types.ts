@@ -54,7 +54,19 @@ export const SESSION_JOURNAL_ENTRY_STATUSES = [
 export type SessionJournalEntryStatus =
   (typeof SESSION_JOURNAL_ENTRY_STATUSES)[number];
 
+export interface JournalDelegation {
+  readonly bot: string;
+  readonly status: string;
+  readonly reply?: string;
+  readonly error?: string;
+  readonly actions: readonly {
+    readonly label: string;
+    readonly status: string;
+  }[];
+}
+
 export interface SessionJournalEntry {
+  readonly delegations?: readonly JournalDelegation[];
   readonly seq: number;
   readonly entryId: string;
   readonly sessionId: string;

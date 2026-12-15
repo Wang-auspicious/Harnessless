@@ -37,6 +37,7 @@ import {
 import type {StudioLang} from '../v4/studioLocale.ts';
 
 export interface TimelineToolItem extends Partial<ShellToolTrace> {
+  readonly delegations?: SessionJournalEntry['delegations'];
   readonly id: string;
   readonly callId?: string;
   readonly name: string;
@@ -543,6 +544,7 @@ function mapToolEntry(entry: SessionJournalEntry): TimelineToolItem {
 
   return {
     id: entry.entryId,
+    delegations: entry.delegations,
     callId,
     name: tool,
     target:

@@ -3183,7 +3183,7 @@ export async function handleV4Route(
   }
 
   const acceptanceDigestMatch =
-    /^\/api\/v4\/sessions\/([^/]+)\/acceptance-digest(?:\/(run-probe|image|history))?$/.exec(
+    /^\/api\/v4\/sessions\/([^/]+)\/acceptance-digest(?:\/(run-probe|image|history|continue))?$/.exec(
       path,
     );
   if (acceptanceDigestMatch) {
@@ -3210,6 +3210,17 @@ export async function handleV4Route(
       const stat = lstatSync(file);
       if (stat.isFile() && stat.size <= 4 * 1024 * 1024) return file;
     };
+    if (method === 'POST' && subAction === 'continue') {
+      const body = asRecord(await helpers.readJsonBody(req));
+      const result = master.collab.continueVerification(
+        sessionId,
+        reqString(body, 'changeId', 200),
+        reqString(body, 'taskId', 200),
+        reqString(body, 'channelId', 200),
+      );
+      helpers.sendJson(res, 200, result);
+      return true;
+    }
     if (method === 'GET' && subAction === 'history') {
       const file = archive(url.searchParams.get('changeId'));
       if (!file) {

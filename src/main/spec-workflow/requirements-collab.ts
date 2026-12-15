@@ -1,3 +1,5 @@
+import type {BotGroupMessage} from '../../shared/bot-group.ts';
+import {workspacePathKey} from '../persistence/workspace-path.ts';
 import {workspaceCommentContext} from '../session/workspace-comment-context.ts';
 import {chiefToolReceipt} from '../bots/chief-tool-display.ts';
 import {isPublicTool} from '../../shared/tool-identifier.ts';
@@ -108,7 +110,11 @@ import {
   type NativeSessionRunner,
 } from '../session/native-session-runner.ts';
 import type {ListJournalTimelineOptions} from '../session/session-journal-store.ts';
-import {normalizeSessionChannelId} from '../session/session-plan-projection.ts';
+import {
+  normalizeSessionChannelId,
+  projectSessionPlan,
+} from '../session/session-plan-projection.ts';
+import {nextNode} from '../verification/testing/node-acceptance.ts';
 import {extractTurnAbortReason} from '../session/turn-state-machine.ts';
 import {
   describeWorkspaceProjects,
@@ -519,6 +525,76 @@ export class RequirementsCollabEngine {
     return channels[0]?.id ?? `ch-${sessionId}-requirements`;
   }
 
+  private delegatedWork(entry: SessionJournalEntry, workspacePath: string) {
+    const {tool, output, input} = entry.payload;
+    if (entry.kind !== 'tool_call') return;
+    let row: SqlRow | undefined;
+    if (tool === 'bot_message') {
+      const sent = parseJson<{messageId?: string} | null>(String(output), null);
+      if (!sent?.messageId) return;
+      row = this.db
+        .prepare(
+          `SELECT g.group_id, g.record_json FROM v4_chief_tool_calls c
+        JOIN bot_group_messages g ON g.id=json_extract(c.result_json,'$.messageId')
+          AND g.group_id=json_extract(c.result_json,'$.homeGroupId')
+        WHERE c.post_id=? AND c.name='bot_message' AND c.state='done' AND g.id=? LIMIT 1`,
+        )
+        .get(entry.turnId, sent.messageId) as SqlRow | undefined;
+    } else if (
+      tool === 'spec_workflow_run' &&
+      input &&
+      typeof input === 'object' &&
+      'action' in input &&
+      input.action === 'review' &&
+      'workflowId' in input &&
+      typeof input.workflowId === 'string'
+    ) {
+      row = this.db
+        .prepare(
+          `SELECT g.group_id, g.record_json, w.workspace_path FROM req_spec_workflows w
+        JOIN bot_group_messages g ON g.group_id=w.review_group_id
+        WHERE w.id=? AND instr(g.id,'spec-review-'||w.id||'-r')=1
+          AND g.created_at BETWEEN ? AND ? ORDER BY g.created_at LIMIT 1`,
+        )
+        .get(input.workflowId, entry.createdAt, entry.updatedAt) as
+        SqlRow | undefined;
+      if (
+        !row ||
+        workspacePathKey(String(row.workspace_path)) !==
+          workspacePathKey(workspacePath)
+      )
+        return;
+    }
+    if (!row) return;
+    const message = parseJson<BotGroupMessage | null>(
+      String(row.record_json),
+      null,
+    );
+    if (!message?.turns?.length) return;
+    const steps = this.db
+      .prepare(`SELECT status, json_extract(payload_json, '$.name') AS name,
+        json_extract(payload_json,'$.description') AS description,
+        json_extract(payload_json,'$.input.path') AS path
+        FROM session_journal_entries WHERE session_id=? AND turn_id=? AND kind='tool_call'
+        AND superseded_by_attempt_id IS NULL ORDER BY seq`);
+    return message.turns.map(turn => ({
+      bot: turn.botName || turn.botId,
+      status: turn.status,
+      reply: turn.reply || undefined,
+      error: turn.error,
+      actions: steps
+        .all('bot-room:' + String(row.group_id), turn.operationId)
+        .map(step => ({
+          label: String(
+            step.description ||
+              [step.name, step.path].filter(Boolean).join(' ') ||
+              'Tool',
+          ),
+          status: String(step.status),
+        })),
+    }));
+  }
+
   listJournal(
     sessionId: string,
     channelId?: string,
@@ -529,11 +605,17 @@ export class RequirementsCollabEngine {
       sessionId,
       channelId,
     );
-    return this.chief.journalStore.listTimeline(
+    const entries = this.chief.journalStore.listTimeline(
       sessionId,
       resolvedChannelId,
       options,
     );
+    const workspacePath = this.store.v4.getSession(sessionId)?.workspacePath;
+    if (!workspacePath) return entries;
+    return entries.map(entry => {
+      const delegations = this.delegatedWork(entry, workspacePath);
+      return delegations ? {...entry, delegations} : entry;
+    });
   }
 
   getActiveTurn(
@@ -584,6 +666,149 @@ export class RequirementsCollabEngine {
   async waitForPendingRetries(): Promise<void> {
     if (this.pendingRetryRuns.size === 0) return;
     await Promise.allSettled(Array.from(this.pendingRetryRuns));
+  }
+
+  private scheduleContinuation(
+    session: MasterSession,
+    post: CollabPostRecord,
+    queueId: string,
+    isEn: boolean,
+    turn: SessionTurnSnapshot,
+    controller: AbortController,
+    thinkingLevel?: ChannelPostRequest['thinkingLevel'],
+    verificationTaskId?: string,
+  ) {
+    // Let the response reach the socket and the next I/O poll run before CLI setup.
+    const runPromise = new Promise<void>(resolve => {
+      setImmediate(() => setImmediate(resolve));
+    })
+      .then(() =>
+        this.deliverChiefReply(
+          session,
+          post,
+          queueId,
+          isEn,
+          true,
+          thinkingLevel,
+          {
+            turnId: turn.turnId,
+            attemptId: turn.attemptId,
+            controller,
+            verificationTaskId,
+          },
+        ),
+      )
+      .then(() => {
+        this.onChiefBatchReady?.();
+      })
+      .catch(() => {
+        // Error state is persisted and broadcast inside deliverChiefReply.
+      });
+    this.pendingRetryRuns.add(runPromise);
+    void runPromise.finally(() => {
+      this.pendingRetryRuns.delete(runPromise);
+    });
+  }
+
+  continueVerification(
+    sessionId: string,
+    changeId: string,
+    taskId: string,
+    channelId: string,
+  ) {
+    const session = this.store.v4.getSessionOrThrow(sessionId);
+    const plan = projectSessionPlan(this.store, sessionId, {
+      workspacePath: session.workspacePath,
+      channelId,
+      journalStore: this.chief.journalStore,
+    });
+    const node = nextNode(plan.phases);
+    if (
+      !node ||
+      node.id !== taskId ||
+      plan.changeId !== changeId ||
+      plan.channelId !== channelId ||
+      this.chief.turnMachine.getActiveTurn(sessionId, channelId)
+    ) {
+      throw new ForgeError(
+        'CONFLICT',
+        '验收步骤已变化或管家仍在执行，请刷新当前进度。',
+        409,
+      );
+    }
+    const row = this.db
+      .prepare(
+        "SELECT * FROM v4_visible_channel_posts WHERE session_id=? AND channel_id=? AND parent_post_id IS NULL AND author_kind='human' ORDER BY created_at DESC, id DESC LIMIT 1",
+      )
+      .get(sessionId, channelId) as SqlRow | undefined;
+    if (!row)
+      throw new ForgeError('NOT_FOUND', '没有能继续的主聊天请求。', 404);
+    const post = this.mapPostRow(row);
+    const prior = this.chief.turnMachine.getTurn(post.id);
+    if (
+      !prior ||
+      prior.state !== 'completed' ||
+      prior.sessionId !== sessionId ||
+      prior.channelId !== channelId ||
+      prior.sourcePostId !== post.id
+    )
+      throw new ForgeError(
+        'CONFLICT',
+        '当前请求尚未结束或需先处理原会话。',
+        409,
+      );
+    const previous = this.db
+      .prepare('SELECT options_json FROM v4_post_run_options WHERE post_id=?')
+      .get(post.id);
+    const options = parseJson<ConversationRunOptions>(
+      String(previous?.options_json ?? '{}'),
+      {},
+    );
+    if (
+      (options.mode ?? session.executionMode) === 'local' ||
+      (options.permissionMode &&
+        options.permissionMode !== session.permissionMode)
+    )
+      throw new ForgeError(
+        'CONFLICT',
+        '运行方式或权限已变化，请在主聊天中继续。',
+        409,
+      );
+    const queueId = 'queue-continuation-' + randomUUID();
+    const started = this.store.atomic(() => {
+      this.db
+        .prepare(
+          "INSERT INTO v4_collab_unread_queue (id,session_id,channel_id,post_id,target_agent_id,target_agent_name,from_author,summary,status,created_at,processed_at) VALUES (?, ?, ?, ?, 'chief-supervisor', 'Coordinator', ?, ?, 'processing', ?, NULL)",
+        )
+        .run(
+          queueId,
+          sessionId,
+          post.channelId,
+          post.id,
+          post.authorName,
+          post.content.slice(0, 200),
+          nowIso(),
+        );
+      return this.chief.turnMachine.startTurn({
+        sessionId,
+        channelId,
+        turnId: post.id,
+        sourcePostId: post.id,
+        modelLabel: prior.modelLabel,
+        provider: prior.provider,
+      });
+    });
+    this.scheduleContinuation(
+      session,
+      post,
+      queueId,
+      this.isSessionEnglish(sessionId),
+      started.turn,
+      started.controller,
+      options.thinkingLevel,
+      taskId,
+    );
+    return {turn: started.turn};
   }
 
   retrySessionTurn(
@@ -750,35 +975,15 @@ export class RequirementsCollabEngine {
       };
     }
 
-    // Let the response reach the socket and the next I/O poll run before CLI setup.
-    const runPromise = new Promise<void>(resolve => {
-      setImmediate(() => setImmediate(resolve));
-    })
-      .then(() =>
-        this.deliverChiefReply(
-          session,
-          resolved.sourcePost,
-          resolved.queueId,
-          isEn,
-          true,
-          input.composerRun?.thinkingLevel ?? input.thinkingLevel,
-          {
-            turnId: resolved.turnId,
-            attemptId: retried.nextAttemptId,
-            controller: retried.controller,
-          },
-        ),
-      )
-      .then(() => {
-        this.onChiefBatchReady?.();
-      })
-      .catch(() => {
-        // Error state is persisted and broadcast inside deliverChiefReply.
-      });
-    this.pendingRetryRuns.add(runPromise);
-    void runPromise.finally(() => {
-      this.pendingRetryRuns.delete(runPromise);
-    });
+    this.scheduleContinuation(
+      session,
+      resolved.sourcePost,
+      resolved.queueId,
+      isEn,
+      retried.turn,
+      retried.controller,
+      input.composerRun?.thinkingLevel ?? input.thinkingLevel,
+    );
 
     return {
       retried: true,
@@ -2460,6 +2665,7 @@ export class RequirementsCollabEngine {
       readonly turnId: string;
       readonly attemptId: number;
       readonly controller: AbortController;
+      readonly verificationTaskId?: string;
     },
   ) {
     const language = isEn ? 'en' : 'zh-CN';
@@ -2582,6 +2788,7 @@ export class RequirementsCollabEngine {
         turnId,
         attemptId,
         workerReports: reports,
+        verificationTaskId: prestarted?.verificationTaskId,
         workerEscalations: escalationBatch?.escalations,
         inFlightWorkers: escalationBatch?.inFlightWorkers,
         session,

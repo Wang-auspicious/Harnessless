@@ -14,10 +14,12 @@ export function AcceptanceProgress({
   plan,
   language,
   busy,
+  onContinue,
 }: {
   plan: SessionPlanView;
   language: StudioLang;
   busy: boolean;
+  onContinue: (taskId: string) => void;
 }) {
   const phases = plan.phases
     .map(phase => ({
@@ -89,6 +91,16 @@ export function AcceptanceProgress({
           )}
         </div>
       </div>
+      {current && !busy && (
+        <button
+          type="button"
+          className="qa-btn-subtle"
+          data-testid="resume-node-review"
+          onClick={() => onContinue(current.id)}
+        >
+          {t(language, '继续验收', 'Continue verification')}
+        </button>
+      )}
       {claimed > passed && (
         <div className="qa-origin">
           {t(
