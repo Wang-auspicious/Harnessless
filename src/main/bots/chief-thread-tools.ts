@@ -11,6 +11,7 @@ import {
 import {
   frozenExecution,
   integrationState,
+  independentRetryBase,
   type FrozenExecution,
 } from '../spec-workflow/frozen-execution.ts';
 import {sha256Text} from '../core/canonical-json.ts';
@@ -1789,8 +1790,25 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         thread.branch === repo.defaultBranch
       )
         deny('必须在原冻结任务的独立工程工作树中执行。');
-      if ((await dependencyHead(repo.localPath, frozen, state)) !== head)
-        conflict('工作树未继承已验证的最新基线。');
+      const latestBase = await dependencyHead(repo.localPath, frozen, state);
+      if (latestBase !== head) {
+        const prior = independentRetryBase(frozen, state.checkpoints, head);
+        if (
+          !prior ||
+          !previous ||
+          head !== thread.baseCommit ||
+          (
+            await git.git(thread.worktreePath, ['rev-parse', 'HEAD^{tree}'])
+          ).trim() !== prior.tree
+        )
+          conflict('工作树未继承已验证的最新基线。');
+        await git.git(thread.worktreePath, [
+          'merge-base',
+          '--is-ancestor',
+          head,
+          latestBase,
+        ]);
+      }
       for (const file of files) {
         if (
           !/^(?:public\/|src\/|server\.|package\.json)/.test(file) ||

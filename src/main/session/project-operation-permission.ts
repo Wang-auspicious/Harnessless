@@ -1,6 +1,7 @@
 import {
   frozenExecution,
   integrationState,
+  independentRetryBase,
 } from '../spec-workflow/frozen-execution.ts';
 import {isSafeRelativeFilePath} from '../spec-workflow/scoped-file-path.ts';
 import {isConfiguredVerifyCommand} from '../../shared/repository-verification.ts';
@@ -411,7 +412,13 @@ function routineOperation(
       );
       if (
         state.done.has(plan.task.id) ||
-        (state.latest && state.latest.commit !== row.base_commit)
+        (state.latest &&
+          state.latest.commit !== row.base_commit &&
+          !independentRetryBase(
+            plan,
+            state.checkpoints,
+            String(row.base_commit),
+          ))
       )
         return false;
       const attempts = store.db
@@ -420,6 +427,24 @@ function routineOperation(
            WHERE thread_id=? AND kind IN ('worker-failed','worker-end') ORDER BY id DESC LIMIT 3`,
         )
         .all(threadId);
+      if (state.latest && state.latest.commit !== row.base_commit) {
+        const last = attempts[0];
+        const saved =
+          last?.kind === 'worker-failed' && last.worker
+            ? store.v4.getScopedEditReceipt(String(last.worker))
+            : undefined;
+        if (
+          !saved ||
+          saved.baseCommit !== row.base_commit ||
+          saved.sessionId !== session.id ||
+          saved.repoId !== repo.id ||
+          saved.verifyCommand !== repo.verifyCommand ||
+          saved.verifyCommandRevision !== repo.verifyCommandRevision ||
+          saved.authorizedPaths.length !== paths.length ||
+          !saved.authorizedPaths.every(p => paths.includes(p))
+        )
+          return false;
+      }
       if (
         attempts.length === 3 &&
         attempts.every(

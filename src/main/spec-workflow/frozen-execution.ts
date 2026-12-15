@@ -3,6 +3,7 @@ import {join, relative} from 'node:path';
 import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
 import type {ForgeStore} from '../persistence/database.ts';
 import {sha256Text, sha256Canonical} from '../core/canonical-json.ts';
+import {scopesOverlap} from '../core/glob-scope.ts';
 import {parseTasksMarkdown} from '../orchestration/spec-task-graph.ts';
 import {fixedLoopbackPort} from './static-entry-verification.ts';
 import {initialVerification, nodeTestFiles} from './initial-verification.ts';
@@ -143,6 +144,24 @@ export interface IntegrationCheckpoint {
   tree: string;
   revision: number;
   commandHash: string;
+}
+
+export function independentRetryBase(
+  plan: Pick<FrozenExecution, 'task' | 'rows' | 'initial'>,
+  checkpoints: readonly IntegrationCheckpoint[],
+  base: string,
+) {
+  if (plan.initial || !plan.task.scope?.length) return;
+  const at = checkpoints.findIndex(c => c.commit === base);
+  if (at < 0 || at === checkpoints.length - 1) return;
+  const before = new Set(checkpoints.slice(0, at + 1).map(cp => cp.code));
+  if (!plan.task.deps.every(d => before.has(d))) return;
+  for (const cp of checkpoints.slice(at + 1)) {
+    const other = plan.rows.find(t => t.id === cp.code);
+    if (!other?.scope?.length || scopesOverlap(plan.task.scope, other.scope))
+      return;
+  }
+  return checkpoints[at];
 }
 
 export function integrationState(
