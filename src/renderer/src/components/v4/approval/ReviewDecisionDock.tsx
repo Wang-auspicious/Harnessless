@@ -48,19 +48,21 @@ export function ReviewDecisionDock({
       unsubscribe();
     };
   }, [load]);
-  const entries = cards.flatMap<{
-    card: ReviewDecisionCard;
-    item?: ReviewDecisionCard['annotations'][number];
-    key: string;
-  }>(card =>
-    card.annotations.length
-      ? card.annotations.map(item => ({
-          card,
-          item,
-          key: card.workflowId + '/' + item.id,
-        }))
-      : [{card, item: undefined, key: card.workflowId}],
-  );
+  const entries = cards
+    .filter(c => c.signoff || c.awaitingDecision)
+    .flatMap<{
+      card: ReviewDecisionCard;
+      item?: ReviewDecisionCard['annotations'][number];
+      key: string;
+    }>(card =>
+      card.annotations.length
+        ? card.annotations.map(item => ({
+            card,
+            item,
+            key: card.workflowId + '/' + item.id,
+          }))
+        : [{card, item: undefined, key: card.workflowId}],
+    );
   const needsAction = (entry: (typeof entries)[number]) =>
     entry.card.signoff || Boolean(entry.item?.needsDecision);
   const decisions = entries.filter(needsAction).length;

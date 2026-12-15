@@ -11,6 +11,22 @@ import type {UnifiedThreadProjection} from '../../shared/v4-types.ts';
 
 import type {SessionPlanView} from '../../shared/session-plan-types.ts';
 
+export function nodeAcceptanceLabel(
+  item: Pick<ParsedTaskMdItem, 'acceptance'>,
+  language: string,
+) {
+  if (!item.acceptance) return '';
+  const labels = {
+    ready: ['待执行', 'Ready'],
+    waiting: ['等前置', 'Waiting'],
+    held: ['暂缓', 'On hold'],
+    failed: ['需返工', 'Rework'],
+    review: ['待复验', 'Needs review'],
+    passed: ['已验收', 'Verified'],
+    group: ['逐步复核', 'Review steps'],
+  } as const;
+  return labels[item.acceptance.state][language === 'en' ? 1 : 0];
+}
 export function sessionPlanToParsedTasksMd(
   plan?: SessionPlanView | null,
 ): ParsedTasksMdResult | null {
@@ -22,16 +38,19 @@ export function sessionPlanToParsedTasksMd(
         id: task.id,
         code: task.code,
         title: task.title,
-        description: task.description,
+        description: task.acceptance?.reason || task.description,
+        acceptance: task.acceptance,
         checked: task.status === 'completed',
         status:
           task.status === 'completed'
             ? 'done'
             : task.status === 'in_progress'
               ? 'running'
-              : task.status === 'blocked'
-                ? 'awaiting_human'
-                : task.status,
+              : task.acceptance?.state === 'held'
+                ? 'paused'
+                : task.status === 'blocked'
+                  ? 'awaiting_human'
+                  : task.status,
         stageId: phase.id,
         stageName: phase.title,
         parentId: task.parentId ?? null,
@@ -94,6 +113,7 @@ export interface ParsedTaskMdStage {
 }
 
 export interface ParsedTaskMdItem {
+  readonly acceptance?: import('../../shared/session-plan-types.ts').NodeAcceptance;
   readonly code?: string;
   readonly status?: FlowNodeStatus;
   readonly linkedThreadId?: string;
@@ -459,10 +479,17 @@ function brandSubtitle(brand: FlowNodeBrand, modelLabel?: string): string {
   }
 }
 
-function mapThreadStatus(
-  status: UnifiedThreadProjection['status'],
-): FlowNodeStatus {
-  switch (status) {
+function mapThreadStatus(thread: UnifiedThreadProjection): FlowNodeStatus {
+  // Older reviews recorded an explicit sign-off wait as a paused thread.
+  if (
+    thread.status === 'paused' &&
+    thread.mode === 'review' &&
+    /^(?:awaiting human sign-off|等待人工签字|等待人工确认)/i.test(
+      thread.lastSummary?.trim() ?? '',
+    )
+  )
+    return 'awaiting_human';
+  switch (thread.status) {
     case 'done':
       return 'done';
     case 'running':
@@ -473,9 +500,9 @@ function mapThreadStatus(
     case 'interrupted':
       return 'failed';
     case 'paused':
+    case 'stalled':
       return 'paused';
     case 'awaiting_human':
-    case 'stalled':
       return 'awaiting_human';
     default:
       return 'pending';
@@ -578,7 +605,7 @@ export function buildOverviewExecutionFlow(
       stageTone: 'ingest',
       status: 'done',
       metricLabel: `${input.liveThreads.length} ${lang === 'en' ? 'threads' : '条线程'}`,
-      durationLabel: '0.4s',
+      durationLabel: '—',
       brand: 'master',
       col: 0,
       row: 0,
@@ -617,7 +644,7 @@ export function buildOverviewExecutionFlow(
       nodeId: orchestratorId,
       title: lang === 'en' ? 'Chief Dispatch' : '管家分发',
       brand: 'master',
-      durationLabel: '0.4s',
+      durationLabel: '—',
       status: 'done',
     });
 
@@ -634,7 +661,7 @@ export function buildOverviewExecutionFlow(
       const brand = normalizeBrand(
         th.modelLabel || `${th.vendorBrand} ${th.botId}`,
       );
-      const status = mapThreadStatus(th.status);
+      const status = mapThreadStatus(th);
       const durMs = computeThreadDurationMs(th);
       totalMs += durMs;
       const durLabel =
@@ -744,7 +771,7 @@ export function buildOverviewExecutionFlow(
       const brand = normalizeBrand(
         th.modelLabel || `${th.vendorBrand} ${th.botId}`,
       );
-      const status = mapThreadStatus(th.status);
+      const status = mapThreadStatus(th);
       const durMs = computeThreadDurationMs(th);
       totalMs += durMs;
       const durLabel =
@@ -846,15 +873,24 @@ export function buildOverviewExecutionFlow(
       });
     });
 
-    // If any branch was skipped or has pending human follow-up, add clean terminal gate node
-    const allImplDone =
-      implThreads.length > 0 && implThreads.every(t => t.status === 'done');
-    const anyPausedOrFailed = input.liveThreads.some(
-      t =>
-        t.status === 'paused' ||
-        t.status === 'failed' ||
-        t.status === 'awaiting_human',
-    );
+    const statuses = input.liveThreads.map(mapThreadStatus);
+    const stopped = statuses.some(s => s === 'paused' || s === 'failed');
+    const gateStatus: FlowNodeStatus = stopped ? 'paused' : 'pending';
+    const gateMessage = stopped
+      ? lang === 'en'
+        ? 'Rework pending'
+        : '等待内部处理'
+      : statuses.includes('awaiting_human')
+        ? lang === 'en'
+          ? 'Awaiting sign-off'
+          : '等待签字'
+        : statuses.every(s => s === 'done')
+          ? lang === 'en'
+            ? 'Independent check pending'
+            : '等待独立验收'
+          : lang === 'en'
+            ? 'Waiting for workers'
+            : '等待执行完成';
     const gateId = 'delivery-gate';
     nodes.push({
       id: gateId,
@@ -866,24 +902,8 @@ export function buildOverviewExecutionFlow(
           : '真实环境验收回执校验与基线归档',
       stageLabel: lang === 'en' ? 'Schedule' : '终局归档',
       stageTone: 'schedule',
-      status:
-        allImplDone && !anyPausedOrFailed
-          ? 'done'
-          : anyPausedOrFailed
-            ? 'awaiting_human'
-            : 'pending',
-      metricLabel:
-        allImplDone && !anyPausedOrFailed
-          ? lang === 'en'
-            ? 'Verified'
-            : '已通过'
-          : anyPausedOrFailed
-            ? lang === 'en'
-              ? 'Needs sign-off'
-              : '等待人工拍板'
-            : lang === 'en'
-              ? 'Not run yet'
-              : '尚未触发',
+      status: gateStatus,
+      metricLabel: gateMessage,
       durationLabel: '—',
       brand: 'code',
       col: auditThreads.length > 0 ? 3 : 2,
@@ -896,20 +916,14 @@ export function buildOverviewExecutionFlow(
         {
           key: lang === 'en' ? 'Threads' : '汇总线程数',
           value: `${input.liveThreads.filter(t => t.status === 'done').length}/${input.liveThreads.length} done`,
-          status: allImplDone ? 'ok' : 'warn',
+          status: statuses.every(s => s === 'done') ? 'ok' : 'warn',
         },
       ],
       outputRows: [
         {
           key: lang === 'en' ? 'Gate State' : '门禁结论',
-          value: anyPausedOrFailed
-            ? lang === 'en'
-              ? 'Blocked pending human review'
-              : '存在已停止/待拍板节点，暂缓合入'
-            : lang === 'en'
-              ? 'Ready for archive'
-              : '可归档交付',
-          status: anyPausedOrFailed ? 'warn' : 'ok',
+          value: gateMessage,
+          status: stopped ? 'warn' : 'muted',
         },
       ],
       diffSummary: null,
@@ -991,7 +1005,7 @@ export function buildOverviewExecutionFlow(
       const status: FlowNodeStatus =
         item.status ??
         (matchedThread
-          ? mapThreadStatus(matchedThread.status)
+          ? mapThreadStatus(matchedThread)
           : item.checked
             ? 'done'
             : 'pending');
@@ -1012,6 +1026,7 @@ export function buildOverviewExecutionFlow(
             item.reqIds.join(', ') ||
             (lang === 'en' ? 'Unassigned' : '未分派'),
         description:
+          item.acceptance?.reason ||
           matchedThread?.lastSummary ||
           item.description ||
           (item.scope?.length
@@ -1022,31 +1037,33 @@ export function buildOverviewExecutionFlow(
         stageLabel: item.stageName,
         stageTone: tones[stageIdx % tones.length]!,
         status,
-        metricLabel: matchedThread
-          ? status === 'running'
-            ? lang === 'en'
-              ? 'Running...'
-              : '运行中...'
-            : `${Math.max(1, matchedThread.eventCount)} ${lang === 'en' ? 'events' : '步'} · ${durLabel}`
-          : status === 'running'
-            ? lang === 'en'
-              ? 'Running'
-              : '进行中'
-            : status === 'failed'
+        metricLabel:
+          nodeAcceptanceLabel(item, lang) ||
+          (matchedThread
+            ? status === 'running'
               ? lang === 'en'
-                ? 'Failed'
-                : '失败'
-              : status === 'awaiting_human'
+                ? 'Running...'
+                : '运行中...'
+              : `${Math.max(1, matchedThread.eventCount)} ${lang === 'en' ? 'events' : '步'} · ${durLabel}`
+            : status === 'running'
+              ? lang === 'en'
+                ? 'Running'
+                : '进行中'
+              : status === 'failed'
                 ? lang === 'en'
-                  ? 'Blocked'
-                  : '受阻'
-                : status === 'done'
+                  ? 'Failed'
+                  : '失败'
+                : status === 'awaiting_human'
                   ? lang === 'en'
-                    ? 'Completed'
-                    : '已完成'
-                  : lang === 'en'
-                    ? 'Ready'
-                    : '待执行',
+                    ? 'Blocked'
+                    : '受阻'
+                  : status === 'done'
+                    ? lang === 'en'
+                      ? 'Completed'
+                      : '已完成'
+                    : lang === 'en'
+                      ? 'Ready'
+                      : '待执行'),
         durationLabel: durLabel,
         brand,
         col,
@@ -1480,7 +1497,7 @@ export function buildOverviewExecutionFlow(
     : nodes;
 
   const needsHumanCount = enrichedNodes.filter(
-    n => n.status === 'awaiting_human' || n.status === 'paused',
+    n => n.status === 'awaiting_human',
   ).length;
 
   return {
@@ -1580,9 +1597,8 @@ export function buildTaskDrilldownFlow(
       edges: ledgerEdges,
       logs: ledgerLogs,
       totalDurationLabel: ledgerTask.durationLabel,
-      needsHumanCount: ledgerNodes.filter(
-        n => n.status === 'awaiting_human' || n.status === 'failed',
-      ).length,
+      needsHumanCount: ledgerNodes.filter(n => n.status === 'awaiting_human')
+        .length,
     };
   }
 
@@ -1611,13 +1627,15 @@ export function buildTaskDrilldownFlow(
         stageLabel: lang === 'en' ? `Step ${idx + 1}` : `第 ${idx + 1} 步`,
         stageTone: idx === children.length - 1 ? 'verify' : 'generate',
         status,
-        metricLabel: child.checked
-          ? lang === 'en'
-            ? 'Passed'
-            : '已通过'
-          : lang === 'en'
-            ? 'Not run yet'
-            : '待执行',
+        metricLabel:
+          nodeAcceptanceLabel(child, lang) ||
+          (child.checked
+            ? lang === 'en'
+              ? 'Passed'
+              : '已通过'
+            : lang === 'en'
+              ? 'Not run yet'
+              : '待执行'),
         durationLabel: '—',
         brand,
         col: idx,
@@ -1692,8 +1710,6 @@ export function buildTaskDrilldownFlow(
     edges: overview.edges.filter(e => ids.has(e.source) && ids.has(e.target)),
     logs: overview.logs.filter(l => ids.has(l.nodeId)),
     totalDurationLabel: parent?.durationLabel ?? '—',
-    needsHumanCount: members.filter(
-      n => n.status === 'failed' || n.status === 'awaiting_human',
-    ).length,
+    needsHumanCount: members.filter(n => n.status === 'awaiting_human').length,
   };
 }

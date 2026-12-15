@@ -685,6 +685,7 @@ export function RightWorkspacePane({
 
             {activeTab === 'verify' ? (
               <VerifyHtmlTab
+                sessionPlan={sessionPlan}
                 sessionId={detail?.session.id}
                 verificationSessionId={
                   detail?.session.repoId ? detail.session.id : undefined

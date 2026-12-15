@@ -23,6 +23,7 @@ import {
   type SessionPlanView,
 } from '../../shared/session-plan-types.ts';
 import type {ConversationPlanItem, V4SseEvent} from '../../shared/v4-types.ts';
+import {nodeAcceptancePlan} from '../verification/testing/node-acceptance.ts';
 import {SessionJournalStore} from './session-journal-store.ts';
 import {SpecWorkflowStore} from '../spec-workflow/spec-workflow-store.ts';
 
@@ -451,8 +452,11 @@ export function conversationPlanItems(
       .filter(
         task =>
           !actionableOnly ||
-          task.status === 'pending' ||
-          task.status === 'in_progress',
+          (task.acceptance
+            ? !!task.acceptance.basis && task.acceptance.state !== 'passed'
+            : task.status === 'pending' ||
+              task.status === 'in_progress' ||
+              task.status === 'failed'),
       )
       .map((task): ConversationPlanItem => ({
         content: `[${phase.title}] ${task.title ?? task.content ?? ''}`.slice(
@@ -1080,6 +1084,36 @@ function enrichPhasesWithSpecTasks(
   }));
 }
 
+function coversDraftTasks(
+  phases: readonly Pick<SessionPlanPhase, 'tasks'>[],
+  disk: readonly RawPhaseSeed[],
+) {
+  const planned = new Map(
+    phases
+      .flatMap(p => p.tasks)
+      .filter(t => !t.parentId)
+      .map(task => [task.id.toLowerCase(), task]),
+  );
+  // Reused IDs alone cannot bind a drafting checklist to an execution plan.
+  return disk.every(phase => {
+    const roots = phase.tasks.filter(t => !t.parentId);
+    let anchored = !roots.length;
+    for (const t of roots) {
+      const plannedTask = planned.get(t.id.toLowerCase());
+      if (
+        !plannedTask ||
+        plannedTask.code.toLowerCase() !== t.code.toLowerCase()
+      )
+        return false;
+      const title = normalizeMatchText(t.title);
+      const label = normalizeMatchText(plannedTask.title);
+      anchored ||=
+        title === label || (title.length >= 4 && label.includes(title));
+    }
+    return anchored;
+  });
+}
+
 export function projectSessionPlan(
   store: ForgeStore,
   sessionId: string,
@@ -1154,17 +1188,26 @@ export function projectSessionPlan(
     draft.generatedFiles.includes(
       'docs/changes/' + activeChangeId + '/tasks.md',
     );
-  let snapshotSeq = managedDraft ? (snapshot?.seq ?? 0) : 0;
-
-  if (snapshot && !managedDraft) {
-    const parsed = activeSnapshotPhases(snapshot, distinctSnapshots[1]);
+  const parsed = snapshot
+    ? activeSnapshotPhases(snapshot, distinctSnapshots[1])
+    : [];
+  const separateDraft =
+    managedDraft &&
+    (!snapshot ||
+      snapshot.updatedAt < draft.createdAt ||
+      (typeof snapshot.payload.changeId === 'string' &&
+        snapshot.payload.changeId !== activeChangeId) ||
+      !coversDraftTasks(parsed, diskSpecPhases));
+  const snapshotSeq = snapshot?.seq ?? 0;
+  if (snapshot && !separateDraft) {
     if (parsed.length > 0) {
       source = 'journal_plan';
       channelId = snapshot.channelId;
-      snapshotSeq = snapshot.seq;
       updatedAt = snapshot.updatedAt;
       phases = enrichPhasesWithSpecTasks(
-        overlayThreadsOnPhases(parsed, threads, snapshot.updatedAt),
+        managedDraft
+          ? parsed
+          : overlayThreadsOnPhases(parsed, threads, snapshot.updatedAt),
         diskSpecPhases,
       );
     }
@@ -1214,8 +1257,15 @@ export function projectSessionPlan(
     ),
   }));
 
+  if (activeChangeId && ws && source !== 'threads') {
+    phases = nodeAcceptancePlan(
+      store,
+      {sessionId, channelId, workspace: ws, changeId: activeChangeId},
+      phases,
+    );
+  }
   const previousPlans: SessionPlanHistoryEntry[] = [];
-  for (const older of distinctSnapshots.slice(managedDraft ? 0 : 1)) {
+  for (const older of distinctSnapshots.slice(separateDraft ? 0 : 1)) {
     const olderRaw = parseSnapshotPhases(older.payload, older.updatedAt);
     if (olderRaw.length === 0) continue;
     const enrichedOlder = managedDraft

@@ -1,3 +1,4 @@
+import {nodeDispatchBlock} from '../verification/testing/node-acceptance.ts';
 import {reviewInstructions} from '../verification/testing/quality-findings.ts';
 import {plannedInitialTest} from '../spec-workflow/initial-verification.ts';
 import {writeSpecDocumentWithCas} from '../spec-workflow/openspec-write-guard.ts';
@@ -2567,7 +2568,13 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       deny(
         '无法唯一匹配当前项目的冻结任务。请核实交接 ID、负责 Bot 和文件范围。',
       );
-    return candidates[0]!;
+    const candidate = candidates[0]!;
+    const plan = projectSessionPlan(store, sessionId, {workspacePath});
+    if (plan.changeId) {
+      const block = nodeDispatchBlock(plan.phases, candidate.code);
+      if (block) deny(block);
+    }
+    return candidate;
   }
 
   function verifyThreadHandoff(thread: Thread, scope: readonly string[]) {

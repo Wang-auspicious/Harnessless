@@ -170,7 +170,7 @@ export interface MasterChatPaneProps {
   readonly onOpenDecision?: (item: SuperAgentAttentionItem) => void;
   readonly chiefDefault?: Pick<
     import('../../../../shared/bot-group.ts').BotSidebarBotSummary,
-    'primaryCli' | 'model' | 'apiModel'
+    'primaryCli' | 'model' | 'apiModel' | 'thinkingLevel'
   >;
   readonly pendingCommandApprovals?: readonly PendingApprovalRecord[];
   readonly sessionCount: number;
@@ -483,12 +483,21 @@ function MasterChatContent({
     [draftBuffer],
   );
   const [branchFilter, setBranchFilter] = useState('');
-  const [runOptions, setRunOptions] = useComposerRun(
-    'chat:' + (session?.id ?? 'new') + ':' + activeChannel,
-  );
   const chiefHome =
-    session?.id === BOT_INBOX_SESSION_ID ? chiefDefault : undefined;
-  const displayRun =
+    session?.id === BOT_INBOX_SESSION_ID || chiefDefault?.thinkingLevel
+      ? chiefDefault
+      : undefined;
+  const profileKey = chiefHome?.thinkingLevel
+    ? [chiefHome.primaryCli, chiefHome.model, chiefHome.thinkingLevel].join('/')
+    : '';
+  const [runOptions, setRunOptions] = useComposerRun(
+    'chat:' +
+      (session?.id ?? 'new') +
+      ':' +
+      activeChannel +
+      (profileKey ? ':' + profileKey : ''),
+  );
+  const displayRun: ConversationRunOptions =
     chiefHome && !runOptions.cliId && !runOptions.providerId
       ? {
           ...runOptions,
@@ -496,6 +505,7 @@ function MasterChatContent({
             cliId: chiefHome.primaryCli,
             model: chiefHome.model || undefined,
           }),
+          thinkingLevel: runOptions.thinkingLevel ?? chiefHome.thinkingLevel,
         }
       : runOptions;
   const unavailableModel = isUnavailableCliModel(
@@ -503,7 +513,7 @@ function MasterChatContent({
     displayRun.cliId,
     displayRun.model,
   );
-  const thinkingLevel = runOptions.thinkingLevel ?? 'high';
+  const thinkingLevel = displayRun.thinkingLevel ?? 'high';
   const [threadMenuOpen, setThreadMenuOpen] = useState(false);
   const [sessionSubmenu, setSessionSubmenu] = useState<
     'open-in' | 'transcript' | 'output-style' | null
@@ -1271,7 +1281,7 @@ function MasterChatContent({
     const combinedAttachments = [...attachmentsToSend, ...extraLinkAttachments];
     sendIntent.payload = {
       composerRun: {
-        ...runOptions,
+        ...displayRun,
         mode: session?.executionMode ?? runOptions.mode ?? 'auto',
         permissionMode:
           session?.permissionMode ??

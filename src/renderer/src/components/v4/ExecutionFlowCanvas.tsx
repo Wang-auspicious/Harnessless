@@ -8,6 +8,7 @@ import {
 } from 'react';
 import {
   buildOverviewExecutionFlow,
+  nodeAcceptanceLabel,
   sessionPlanToParsedTasksMd,
   buildTaskDrilldownFlow,
   type FlowCardNode,
@@ -400,10 +401,18 @@ export function ExecutionFlowCanvas({
     node?.scrollIntoView({block: 'nearest', inline: 'nearest'});
   }, [effectiveSelectedId]);
 
-  const parsedSummary = useMemo(
-    () => parseFrontmatter(summaryMarkdown),
-    [summaryMarkdown],
-  );
+  const parsedSummary = useMemo(() => {
+    const parsed = parseFrontmatter(summaryMarkdown);
+    if (!selectedTask?.acceptance || !parsed.fields.length) return parsed;
+    const fields = parsed.fields.filter(
+      field => field.key.toLowerCase() !== 'status',
+    );
+    fields.unshift({
+      key: t(language, '验收', 'Checks'),
+      value: nodeAcceptanceLabel(selectedTask, language),
+    });
+    return {...parsed, fields};
+  }, [summaryMarkdown, selectedTask, language]);
 
   const taskVirtualPath = useMemo(() => {
     const slug = (selectedTask?.code || selectedNode?.id || 'task')
@@ -695,8 +704,8 @@ export function ExecutionFlowCanvas({
                         >
                           {t(
                             language,
-                            `展开层级 (${node.drilldownCount}) ›`,
-                            `Drill down (${node.drilldownCount}) ›`,
+                            `展开层级 (${node.drilldownCount})`,
+                            `Drill down (${node.drilldownCount})`,
                           )}
                         </button>
                       ) : activeLevel.level === 'drilldown' &&
@@ -804,7 +813,7 @@ export function ExecutionFlowCanvas({
                   className="eflow-io-link-btn"
                   onClick={() => handleOpenLinkedThread(selectedNode)}
                 >
-                  {t(language, '打开对话 ›', 'Open thread ›')}
+                  {t(language, '打开对话', 'Open thread')}
                 </button>
               ) : null}
               {selectedNode?.linkedTaskId && onRetryTask ? (

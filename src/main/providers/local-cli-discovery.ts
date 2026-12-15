@@ -1714,6 +1714,7 @@ function sanitizeAssistantText(raw: string): string {
  * optional thinking trace, and structured tool execution traces.
  */
 export function parsePiJsonlOutput(stdout: string): {
+  readonly attestedModel?: string;
   readonly usage: PiTokenUsage | null;
   readonly text: string;
   readonly failure?: string;
@@ -1721,6 +1722,7 @@ export function parsePiJsonlOutput(stdout: string): {
   readonly toolTraces: readonly CliToolTraceItem[];
 } {
   const messageUsage: PiTokenUsage[] = [];
+  const reported = new Set<string>();
   const turnUsage: PiTokenUsage[] = [];
   const measured = (v: unknown) =>
     typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : null;
@@ -1770,6 +1772,13 @@ export function parsePiJsonlOutput(stdout: string): {
           : providerFailureCategory(String(msg.stopReason));
       }
       if (msg && msg['role'] === 'assistant' && Array.isArray(msg['content'])) {
+        if (typeof msg.model === 'string' && msg.model) {
+          reported.add(
+            typeof msg.provider === 'string' && msg.provider
+              ? msg.provider + '/' + msg.model
+              : msg.model,
+          );
+        }
         const raw = msg.usage;
         if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
           const u = raw as Record<string, unknown>;
@@ -1929,6 +1938,9 @@ export function parsePiJsonlOutput(stdout: string): {
   return {
     usage,
     text: sanitizeAssistantText(finalRaw),
+    ...(reported.size === 1 && !failure
+      ? {attestedModel: [...reported][0]}
+      : {}),
     ...(failure ? {failure} : {}),
     thinking: streamedThinking.trim(),
     toolTraces: traces,
@@ -2841,6 +2853,7 @@ async function invokeLocalCliUnchecked(
         : outputFile
           ? ''
           : stdout.trim();
+      let observedModel: string | undefined;
       let usage: PiTokenUsage | null = null;
       let thinking: string | undefined;
       let toolTraces: readonly CliToolTraceItem[] | undefined = shellCalls.calls
@@ -2855,6 +2868,7 @@ async function invokeLocalCliUnchecked(
 
       if (req.cliId === 'pi' && stdout.includes('"type"')) {
         const parsed = parsePiJsonlOutput(stdout);
+        observedModel = parsed.attestedModel;
         let cleaned = parsed.failure ? '' : parsed.text;
         if (!req.enableTools && cleaned) {
           cleaned = cleaned.replace(/<[｜|]+DSML[｜|]+[\s\S]*$/g, '').trim();
@@ -3020,7 +3034,6 @@ async function invokeLocalCliUnchecked(
         }
       }
 
-      let observedModel: string | undefined;
       if (
         req.requireProviderEvidence &&
         (req.cliId === 'claude' || req.cliId === 'gemini')

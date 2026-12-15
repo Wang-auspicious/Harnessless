@@ -1,3 +1,4 @@
+import {projectSessionPlan} from '../session/session-plan-projection.ts';
 import {acceptanceEvidence} from '../verification/change-digest-builder.ts';
 import type {CliPermissionMode} from '../../shared/cli-permission-mode.ts';
 import {
@@ -2553,6 +2554,27 @@ export class MasterAgentEngine {
       );
       if (!evidence.changeId && evidence.changeIds.length > 1) {
         throw new ForgeError('CONFLICT', '请先选择要验收的变更包。', 409);
+      }
+      const plan = projectSessionPlan(this.store, sessionId, {
+        workspacePath: root,
+        journalStore: this.sessionRunner.journalStore,
+      });
+      if (
+        plan.changeId === evidence.changeId &&
+        plan.phases.some(p =>
+          p.tasks.some(
+            t =>
+              t.acceptance &&
+              t.acceptance.state !== 'passed' &&
+              t.acceptance.state !== 'held',
+          ),
+        )
+      ) {
+        throw new ForgeError(
+          'CONFLICT',
+          '尚有节点未通过独立验收，不能交付。',
+          409,
+        );
       }
       if (evidence.openBlockers.length || !evidence.annotationGate.ok) {
         throw new ForgeError('CONFLICT', '仍有未解决的验收阻断项。', 409);

@@ -232,6 +232,15 @@ export class SessionJournalStore {
     this.migrateNativePromptKindIfNeeded();
     this.db.exec(`
 
+      CREATE TABLE IF NOT EXISTS session_node_checks (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        scope TEXT NOT NULL,
+        task_id TEXT NOT NULL,
+        proof TEXT NOT NULL,
+        checked_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_node_checks_scope ON session_node_checks(scope,task_id,seq DESC);
+
       CREATE TABLE IF NOT EXISTS session_model_receipts (
         id TEXT PRIMARY KEY,
         turn_id TEXT NOT NULL,

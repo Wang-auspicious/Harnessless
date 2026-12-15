@@ -34,6 +34,7 @@ import {
   toDrawerTaskItem,
   type DrawerTaskItem,
 } from './CenterEdgeTaskDrawer.tsx';
+import {nodeAcceptanceLabel} from '../../../../main/orchestration/spec-task-graph.ts';
 import type {SessionPlanView} from '../../../../shared/session-plan-types.ts';
 import './engineering-tasks.css';
 
@@ -1022,19 +1023,28 @@ export function EngineeringTasksView({
                       aria-hidden
                     />
                     <small>{task.code}</small>
-                    <span>{task.title}</span>
+                    <span>
+                      {task.title}
+                      {task.acceptance && task.acceptance.state !== 'ready' && (
+                        <small className="eno-node-reason">
+                          {task.acceptance.reason}
+                        </small>
+                      )}
+                    </span>
                     <small>
-                      {task.status === 'completed'
-                        ? t(language, '已完成', 'Done')
-                        : task.status === 'in_progress'
-                          ? t(language, '进行中', 'Active')
-                          : task.status === 'failed'
-                            ? t(language, '失败', 'Failed')
-                            : task.status === 'blocked'
-                              ? t(language, '受阻', 'Blocked')
-                              : t(language, '待处理', 'Pending')}
+                      {task.acceptance && task.acceptance.state !== 'ready'
+                        ? nodeAcceptanceLabel(task, language)
+                        : task.status === 'completed'
+                          ? t(language, '已完成', 'Done')
+                          : task.status === 'in_progress'
+                            ? t(language, '进行中', 'Active')
+                            : task.status === 'failed'
+                              ? t(language, '失败', 'Failed')
+                              : task.status === 'blocked'
+                                ? t(language, '受阻', 'Blocked')
+                                : t(language, '待处理', 'Pending')}
                     </small>
-                    <span className="eno-flow-link">Flow ›</span>
+                    <span className="eno-flow-link">Flow</span>
                   </button>
                 ))}
               </section>

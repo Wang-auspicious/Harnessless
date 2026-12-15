@@ -5,6 +5,8 @@
  * Accordee-inspired SE view executes genuine closed-loop engineering actions.
  */
 
+import {projectSessionPlan} from '../session/session-plan-projection.ts';
+import {nodeDispatchBlock} from '../verification/testing/node-acceptance.ts';
 import {randomUUID} from 'node:crypto';
 import {
   benchmarkModelLocked,
@@ -71,7 +73,11 @@ export interface SpecExecutionGateHooks {
     workspacePath: string,
     changeId: string,
     taskId: string,
-  ) => {readonly ready: boolean; readonly reason: string};
+  ) => {
+    readonly ready: boolean;
+    readonly reason: string;
+    readonly taskCode?: string;
+  };
   readonly recordExecutionReceipt: (input: {
     readonly workspacePath: string;
     readonly changeId: string;
@@ -714,6 +720,17 @@ export class WorkspaceSuiteEngine {
           409,
         );
       }
+      const plan = projectSessionPlan(this.store, project.session.id, {
+        workspacePath: project.repo.localPath,
+      });
+      if (plan.changeId) {
+        const code = readiness.taskCode;
+        const reason =
+          code && plan.changeId === task.linkedEntityId
+            ? nodeDispatchBlock(plan.phases, code)
+            : '无法匹配当前变更包的任务。';
+        if (reason) throw new ForgeError('CONFLICT', reason, 409);
+      }
     }
     let run: EngineeringTaskDispatchRun = {
       id: 'task-run-' + randomUUID(),
@@ -787,7 +804,7 @@ export class WorkspaceSuiteEngine {
           agentName: result.modelLabel,
           vendorBrand: taskReceiptVendor(result.modelLabel),
           kind: 'checkpoint',
-          title: 'Task verified: ' + task.title,
+          title: 'Execution finished: ' + task.title,
           summary: result.content.slice(0, 260),
           pinned: false,
         });

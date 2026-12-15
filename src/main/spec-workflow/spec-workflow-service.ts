@@ -181,6 +181,7 @@ export interface SpecWorkflowServiceOptions {
 }
 
 export interface DispatchReadinessResult {
+  readonly taskCode?: string;
   readonly ready: boolean;
   readonly reason: string;
   readonly workflowId: string | null;
@@ -1560,25 +1561,26 @@ export class SpecWorkflowService {
     ) => {
       const item = annotationId ? pending.get(annotationId) : undefined;
       const rel = file.startsWith(prefix) ? file.slice(prefix.length) : '';
-      const owner = item?.needsDecision
-        ? 'human'
-        : recheck &&
-            !item?.votes.some(
-              v =>
-                v.stance === 'revise' &&
-                v.reviewMessageId ===
-                  wf.reviewRounds.at(-1)?.annotationMessageId,
-            )
-          ? 'independent-critic'
-          : /^(?:proposal|prd)\.md$/.test(rel)
-            ? 'pm-analyst'
-            : rel === 'test.md'
-              ? 'qa-visual-verifier'
-              : /^(?:design|spec|tasks|specs\/[\w-]+\/spec|tasks\/[\w.-]+)\.md$/.test(
-                    rel,
-                  )
-                ? 'architect-lead'
-                : 'independent-critic';
+      const owner =
+        wf.pendingAnnotationFreeze && item?.needsDecision
+          ? 'human'
+          : recheck &&
+              !item?.votes.some(
+                v =>
+                  v.stance === 'revise' &&
+                  v.reviewMessageId ===
+                    wf.reviewRounds.at(-1)?.annotationMessageId,
+              )
+            ? 'independent-critic'
+            : /^(?:proposal|prd)\.md$/.test(rel)
+              ? 'pm-analyst'
+              : rel === 'test.md'
+                ? 'qa-visual-verifier'
+                : /^(?:design|spec|tasks|specs\/[\w-]+\/spec|tasks\/[\w.-]+)\.md$/.test(
+                      rel,
+                    )
+                  ? 'architect-lead'
+                  : 'independent-critic';
       const key = owner + '|' + file;
       const entry = work.get(key) ?? {
         file,
@@ -1663,6 +1665,12 @@ export class SpecWorkflowService {
           changeId: wf.changeId,
           annotations,
           signoff,
+          awaitingDecision:
+            !!wf.pendingAnnotationFreeze &&
+            annotations.length > 0 &&
+            annotations.every(
+              a => a.needsDecision && !a.missingReviewers.length,
+            ),
           reviewing,
           revision,
         },
@@ -2281,6 +2289,11 @@ export class SpecWorkflowService {
     }
     return {
       ready: true,
+      taskCode: refreshed.taskBindings?.find(
+        binding =>
+          binding.taskId === taskId &&
+          binding.frozenAt === freezeManifest.frozenAt,
+      )?.code,
       reason: `Change ${safeChangeId} is frozen and intact (${freezeManifest.files.length} files verified).`,
       workflowId: refreshed.id,
       integrity: refreshed.integrity,
@@ -2467,9 +2480,7 @@ export class SpecWorkflowService {
     const safeChangeId = validateChangeId(input.changeId);
     const baseDir = `docs/changes/${safeChangeId}`;
     const evidenceRel = `${baseDir}/evidence.md`;
-    const tasksRel = `${baseDir}/tasks.md`;
     const evidenceAbs = join(root, evidenceRel);
-    const tasksAbs = join(root, tasksRel);
 
     const prior = this.store.findByChangeId(root, safeChangeId);
     if (!prior?.freezeManifest) {
@@ -2554,22 +2565,8 @@ export class SpecWorkflowService {
       ].join('\n');
     }
     const updates = [{relPath: evidenceRel, content: nextEvidence}];
-    let taskChecked: string | null = null;
-    const taskCodeMatch = /^\[([A-Za-z0-9._-]+)\]/.exec(input.taskTitle.trim());
-    const taskCode = binding?.code ?? taskCodeMatch?.[1];
-    if (input.status === 'verified' && taskCode) {
-      const rawTasks = readFrozen(tasksAbs, tasksRel);
-      const escaped = taskCode.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const lineRe = new RegExp(
-        `^(\\s*-\\s+)\\[ \\](\\s+\\*\\*${escaped}\\*\\*(?=\\s|$))`,
-        'm',
-      );
-      if (lineRe.test(rawTasks)) {
-        const nextTasks = rawTasks.replace(lineRe, '$1[x]$2');
-        updates.push({relPath: tasksRel, content: nextTasks});
-        taskChecked = taskCode;
-      }
-    }
+    // A worker receipt records execution only. Verified progress comes from independent node checks.
+    const taskChecked = null;
 
     // Persist the intended file versions first so a restart can finish a partial write.
     const staged = this.store.save({

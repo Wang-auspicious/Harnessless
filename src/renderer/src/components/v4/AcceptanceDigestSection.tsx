@@ -4,6 +4,7 @@ import type {
   AcceptanceDigestPayload,
   LiveAcceptanceProbeEntry,
 } from '../../../../shared/acceptance-digest.ts';
+import {AcceptanceProgress} from './AcceptanceProgress.tsx';
 import {validTestCounts} from '../../../../shared/acceptance-digest.ts';
 import {v4Api, v4Fetch} from '../../api/v4-client.ts';
 import {
@@ -18,6 +19,8 @@ import './qa-acceptance-panel.css';
 type QaTabId = 'overview' | 'text' | 'visual' | 'issues' | 'history';
 
 export interface AcceptanceDigestSectionProps {
+  readonly sessionPlan?:
+    import('../../../../shared/session-plan-types.ts').SessionPlanView | null;
   readonly sessionId: string;
   readonly language: StudioLang;
   readonly deliveryReady?: boolean;
@@ -143,6 +146,7 @@ function CheckStatusGlyph({
 }
 
 export function AcceptanceDigestSection({
+  sessionPlan,
   sessionId,
   language,
   deliveryReady = false,
@@ -321,10 +325,22 @@ export function AcceptanceDigestSection({
   );
   const totalBlockers = digest.openBlockers.length + failedLiveProbes.length;
   const noteCount = digest.openBlockers.filter(i => i.annotation).length;
-  const pendingLabel =
-    noteCount === totalBlockers
-      ? t(language, '评审意见', 'Review notes')
-      : t(language, '待处理', 'Pending');
+  const phases =
+    sessionPlan?.changeId === digest.changeId &&
+    sessionPlan?.phases.some(p => p.tasks.some(t => t.acceptance))
+      ? sessionPlan
+      : undefined;
+  const nodePending = phases?.phases.some(p =>
+    p.tasks.some(
+      t =>
+        t.acceptance &&
+        t.acceptance.state !== 'passed' &&
+        t.acceptance.state !== 'held',
+    ),
+  );
+  const hasRework = phases?.phases.some(p =>
+    p.tasks.some(t => t.acceptance?.state === 'failed'),
+  );
   const historyPath =
     apiBase +
     '/history' +
@@ -345,25 +361,21 @@ export function AcceptanceDigestSection({
   ).length;
   const objectiveTotalCount = objectiveRows.length;
 
-  const statusTone =
-    totalBlockers > 0
-      ? totalBlockers === noteCount
-        ? 'is-pending'
-        : 'is-blocked'
-      : humanConfirmed
-        ? 'is-ok'
-        : 'is-pending';
-  const statusLabel =
-    totalBlockers > 0
-      ? pendingLabel + ' · ' + totalBlockers
-      : humanConfirmed
-        ? t(language, '已确认交付', 'Approved')
-        : t(language, '待人工确认', 'Awaiting Confirmation');
-
+  const statusTone = humanConfirmed ? 'is-ok' : 'is-pending';
+  const statusLabel = humanConfirmed
+    ? t(language, '已确认交付', 'Approved')
+    : hasRework || totalBlockers > noteCount
+      ? t(language, '需返工', 'Rework')
+      : totalBlockers || nodePending
+        ? t(language, '待复验', 'Pending verification')
+        : deliveryReady
+          ? t(language, '可确认交付', 'Ready for sign-off')
+          : t(language, '待验证', 'Pending');
   const needsChange = !digest.changeId && digest.changeIds.length > 1;
   const unavailable = busy || saving || loading || !!runningProbeId;
   const canConfirm =
     deliveryReady &&
+    !nodePending &&
     !humanConfirmed &&
     !unavailable &&
     !totalBlockers &&
@@ -438,52 +450,15 @@ export function AcceptanceDigestSection({
 
   return (
     <section className="qa-shell" data-testid="acceptance-digest-section">
-      {/* Header */}
       <header className="qa-header">
-        <div className="qa-header-left">
-          <span className="qa-header-icon" aria-hidden="true">
-            <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
-              <rect
-                x="4"
-                y="3.5"
-                width="12"
-                height="14"
-                rx="2.2"
-                stroke="currentColor"
-                strokeWidth="1.5"
-              />
-              <path
-                d="M7.5 3.5V2.8A1.3 1.3 0 0 1 8.8 1.5h2.4a1.3 1.3 0 0 1 1.3 1.3v.7"
-                stroke="currentColor"
-                strokeWidth="1.5"
-              />
-              <path
-                d="m7.2 10.7 1.8 1.8 3.8-4"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-          </span>
-          <div>
-            <h3 className="qa-header-title">
-              QA验收Bot · {digest.projectName}
-            </h3>
-            <div className="qa-header-sub">
-              {t(language, '交付候选版本', 'Release Candidate')} ·{' '}
-              {digest.changeId ?? `${digest.branch} · ${digest.headSha}`}
-            </div>
-          </div>
-        </div>
+        <h3 className="qa-header-title">{digest.projectName}</h3>
         <span
-          className={`qa-status-badge ${statusTone}`}
+          className={'qa-status-badge ' + statusTone}
           data-testid="acceptance-doc-gate-pill"
         >
           {statusLabel}
         </span>
       </header>
-
       {digest.changeIds.length > 1 && (
         <select
           className="qa-btn"
@@ -515,10 +490,10 @@ export function AcceptanceDigestSection({
       <nav className="qa-tabs" role="tablist" aria-label="QA 验收视图">
         {(
           [
-            ['overview', '验收总览', 'Overview'],
-            ['text', '文本证据', 'Text Evidence'],
-            ['visual', '视觉证据', 'Visual Evidence'],
-            ['issues', '待处理', 'Pending'],
+            ['overview', '进度', 'Progress'],
+            ['text', '实测', 'Checks'],
+            ['visual', '画面', 'Visuals'],
+            ['issues', '内部复核', 'Reviews'],
             ['history', '运行记录', 'History'],
           ] as const
         )
@@ -534,9 +509,6 @@ export function AcceptanceDigestSection({
               onClick={() => setActiveTab(id)}
             >
               <span>{t(language, zh, en)}</span>
-              {id === 'issues' && totalBlockers > 0 ? (
-                <span className="qa-tab-count">{totalBlockers}</span>
-              ) : null}
             </button>
           ))}
       </nav>
@@ -547,66 +519,55 @@ export function AcceptanceDigestSection({
           style={{display: 'flex', flexDirection: 'column', gap: 14}}
           data-testid="qa-panel-overview"
         >
-          <div className="qa-kpi-grid">
-            <div className="qa-kpi-item">
-              <span className="qa-kpi-label">
-                {t(language, '自动化测试', 'Automated Tests')}
-              </span>
-              <span
-                className={`qa-kpi-value ${autoTotal > 0 && autoPassed === autoTotal ? 'is-green' : ''}`}
-              >
-                {autoTotal > 0 ? `${autoPassed}/${autoTotal}` : '待实跑'}
-              </span>
+          {phases && (
+            <AcceptanceProgress
+              key={phases.changeId}
+              plan={phases}
+              language={language}
+              busy={busy}
+            />
+          )}
+          <details className="qa-details" open={!phases}>
+            <summary>
+              {t(language, '项目检查', 'Project checks')} ·{' '}
+              {objectivePassedCount}/{objectiveTotalCount}
+              {!phases && autoTotal > 0
+                ? '  ·  ' +
+                  t(language, '自测记录', 'Reported checks') +
+                  ' ' +
+                  autoPassed +
+                  '/' +
+                  autoTotal
+                : ''}
+            </summary>
+            <div className="qa-check-list">
+              {effectiveChecks.map(row => {
+                const isRunning =
+                  Boolean(row.probeId) && runningProbeId === row.probeId;
+                return (
+                  <div key={row.id} className="qa-check-row">
+                    <span className="qa-check-left">
+                      <CheckStatusGlyph status={row.status} />
+                      <span>{row.label}</span>
+                    </span>
+                    <span className="qa-check-right">
+                      {row.probeId && row.status === 'pending' ? (
+                        <button
+                          type="button"
+                          className="qa-btn-subtle"
+                          disabled={unavailable}
+                          onClick={() => void runProbe(row.probeId!)}
+                        >
+                          {isRunning ? '运行中…' : '运行'}
+                        </button>
+                      ) : null}
+                      <span>{row.statusText}</span>
+                    </span>
+                  </div>
+                );
+              })}
             </div>
-            <div className="qa-kpi-item">
-              <span className="qa-kpi-label">
-                {t(language, '客观验收标准', 'Objective Criteria')}
-              </span>
-              <span
-                className={`qa-kpi-value ${objectivePassedCount > 0 ? 'is-green' : ''}`}
-              >
-                {objectivePassedCount}/{objectiveTotalCount}
-              </span>
-            </div>
-            <div className="qa-kpi-item">
-              <span className="qa-kpi-label">{pendingLabel}</span>
-              <span
-                className={`qa-kpi-value ${totalBlockers > noteCount ? 'is-danger' : ''}`}
-              >
-                {totalBlockers}
-              </span>
-            </div>
-          </div>
-
-          <hr className="qa-divider" />
-
-          <div className="qa-check-list">
-            {effectiveChecks.map(row => {
-              const isRunning =
-                Boolean(row.probeId) && runningProbeId === row.probeId;
-              return (
-                <div key={row.id} className="qa-check-row">
-                  <span className="qa-check-left">
-                    <CheckStatusGlyph status={row.status} />
-                    <span>{row.label}</span>
-                  </span>
-                  <span className="qa-check-right">
-                    {row.probeId && row.status === 'pending' ? (
-                      <button
-                        type="button"
-                        className="qa-btn-subtle"
-                        disabled={unavailable}
-                        onClick={() => void runProbe(row.probeId!)}
-                      >
-                        {isRunning ? '运行中…' : '▶ 实跑'}
-                      </button>
-                    ) : null}
-                    <span>{row.statusText}</span>
-                  </span>
-                </div>
-              );
-            })}
-          </div>
+          </details>
         </div>
       ) : null}
 
@@ -720,7 +681,7 @@ export function AcceptanceDigestSection({
                 >
                   {runningProbeId
                     ? t(language, '实跑中…', 'Running…')
-                    : t(language, '▶ 全部实跑验证', '▶ Run All Probes')}
+                    : t(language, '运行全部检查', 'Run checks')}
                 </button>
               ) : null}
             </div>
@@ -798,7 +759,7 @@ export function AcceptanceDigestSection({
                         disabled={unavailable}
                         onClick={() => void runProbe(probe.id)}
                       >
-                        {isRunning ? '运行中…' : res ? '重跑' : '▶ 运行'}
+                        {isRunning ? '运行中…' : res ? '重跑' : '运行'}
                       </button>
                     </div>
                     {res?.outputExcerpt ? (
@@ -969,7 +930,15 @@ export function AcceptanceDigestSection({
           style={{display: 'flex', flexDirection: 'column', gap: 14}}
           data-testid="qa-panel-issues"
         >
-          {totalBlockers === 0 ? (
+          {totalBlockers === 0 && nodePending ? (
+            <p className="qa-note">
+              {t(
+                language,
+                '节点还在复核，具体进度见「进度」。',
+                'See Progress for pending node checks.',
+              )}
+            </p>
+          ) : totalBlockers === 0 ? (
             <div className="qa-issue-ok">
               <CheckStatusGlyph status="passed" />
               <span>
@@ -996,7 +965,7 @@ export function AcceptanceDigestSection({
             />
           )}
 
-          {totalBlockers === 0 && (
+          {canConfirm && (
             <div className="qa-confirm-section">
               <div className="qa-confirm-heading">
                 {t(language, '需要用户确认', 'Requires User Confirmation')}
@@ -1052,7 +1021,8 @@ export function AcceptanceDigestSection({
         </div>
       ) : null}
 
-      {activeTab !== 'history' && (
+      {(activeTab === 'text' ||
+        (activeTab === 'overview' && (canConfirm || humanConfirmed))) && (
         <>
           <hr className="qa-divider" />
           <footer className="qa-footer">
@@ -1068,40 +1038,44 @@ export function AcceptanceDigestSection({
                   : t(language, '查看完整报告', 'View Full Report')}
               </button>
             ) : null}
-            <button
-              type="button"
-              className="qa-btn"
-              disabled={unavailable || needsChange}
-              onClick={() => setShowReturnBox(v => !v)}
-            >
-              {t(language, '退回修改', 'Return for Revision')}
-            </button>
-            <button
-              type="button"
-              className="qa-btn is-primary"
-              data-testid="qa-confirm-delivery-btn"
-              disabled={!canConfirm}
-              title={
-                !deliveryReady
-                  ? t(
-                      language,
-                      '请先生成交付分支',
-                      'Generate the delivery branch first',
-                    )
-                  : totalBlockers > 0
-                    ? t(
-                        language,
-                        '存在未解决的阻断项，请先在「未解决问题」中清零后再确认交付',
-                        'Resolve all blocking items before confirming delivery',
-                      )
-                    : undefined
-              }
-              onClick={() => void handleConfirmClick()}
-            >
-              {humanConfirmed
-                ? t(language, '已确认交付', 'Delivered')
-                : t(language, '确认交付', 'Confirm Delivery')}
-            </button>
+            {deliveryReady && !nodePending && !totalBlockers && (
+              <>
+                <button
+                  type="button"
+                  className="qa-btn"
+                  disabled={unavailable || needsChange}
+                  onClick={() => setShowReturnBox(v => !v)}
+                >
+                  {t(language, '退回修改', 'Return for Revision')}
+                </button>
+                <button
+                  type="button"
+                  className="qa-btn is-primary"
+                  data-testid="qa-confirm-delivery-btn"
+                  disabled={!canConfirm}
+                  title={
+                    !deliveryReady
+                      ? t(
+                          language,
+                          '请先生成交付分支',
+                          'Generate the delivery branch first',
+                        )
+                      : totalBlockers > 0
+                        ? t(
+                            language,
+                            '内部复核还未通过。',
+                            'Resolve all blocking items before confirming delivery',
+                          )
+                        : undefined
+                  }
+                  onClick={() => void handleConfirmClick()}
+                >
+                  {humanConfirmed
+                    ? t(language, '已确认交付', 'Delivered')
+                    : t(language, '确认交付', 'Confirm Delivery')}
+                </button>
+              </>
+            )}
           </footer>
         </>
       )}

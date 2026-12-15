@@ -3,6 +3,10 @@ import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
+import {
+  nodeDispatchBlock,
+  verifyPlanNode,
+} from '../../src/main/verification/testing/node-acceptance.ts';
 import {ForgeStore} from '../../src/main/persistence/database.ts';
 import {SessionJournalStore} from '../../src/main/session/session-journal-store.ts';
 import {
@@ -310,9 +314,10 @@ test('falls back to active change tasks.md, overlays thread statuses, and guards
     assert.equal(view.source, 'spec_tasks');
     assert.equal(view.phases.length, 2);
     assert.equal(view.totalCount, 3);
-    assert.equal(view.completedCount, 1);
+    assert.equal(view.completedCount, 0);
+    assert.equal(view.phases[0]?.tasks[0]?.acceptance?.state, 'review');
     assert.equal(view.inProgressCount, 1);
-    assert.equal(view.percent, 33);
+    assert.equal(view.percent, 0);
     assert.equal(view.phases[0]!.tasks[1]!.status, 'in_progress');
     assert.equal(view.phases[0]!.tasks[1]!.linkedThreadId, 'thr-t2');
     assert.equal(view.phases[1]!.tasks[0]!.status, 'pending');
@@ -586,7 +591,8 @@ test('retry retains phases and binds checked markdown and nested tasks by exact 
         ['Task 10', 'Task 10 · 1', 'Task 10 · 2', 'Task 11'],
       ],
     );
-    assert.equal(view.completedCount, 3);
+    assert.equal(view.completedCount, 0);
+    assert.equal(view.phases[1]?.tasks[1]?.acceptance?.state, 'waiting');
     assert.equal(
       view.phases[1]?.tasks[1]?.parentId,
       view.phases[1]?.tasks[0]?.id,
@@ -684,6 +690,74 @@ test('a grouped status update cannot erase tasks or complete a displaced decisio
       env.journal.getLatestPlanSnapshot(env.session.id)?.payload.phases,
       invalid,
     );
+  } finally {
+    env.cleanup();
+  }
+});
+
+test('a claimed step needs independent evidence and a changed input revokes dependency access', async () => {
+  const env = createTempStore();
+  try {
+    const workspace = env.workspaceDir;
+    const changeId = 'catalog';
+    const dir = join(workspace, 'docs', 'changes', changeId);
+    mkdirSync(join(dir, 'tasks'), {recursive: true});
+    writeFileSync(
+      join(dir, 'tasks.md'),
+      [
+        '## Import',
+        '- [x] **T1** Prepare catalog',
+        '## Publish',
+        '- [x] **T2** Ship catalog',
+      ].join('\n'),
+    );
+    writeFileSync(
+      join(dir, 'tasks', 'T1.md'),
+      '## Target files\n- ' +
+        String.fromCharCode(96) +
+        'catalog.tsv' +
+        String.fromCharCode(96) +
+        '\n## Steps\n1. Check rows\n2. Check fields',
+    );
+    const source = 'Catalog contains 2 rows';
+    writeFileSync(join(dir, 'test.md'), source);
+    const table = join(workspace, 'catalog.tsv');
+    writeFileSync(table, 'id\tname\n1\tLandscape\n2\tFlowers\n');
+    const sessionId = env.session.id;
+    const view = () =>
+      projectSessionPlan(env.store, sessionId, {journalStore: env.journal});
+    const first = view();
+    const scope = {sessionId, channelId: first.channelId, workspace, changeId};
+    const phases = () => view().phases;
+    const steps = first.phases[0]!.tasks.filter(t => t.parentId);
+    const check = (taskId: string, rows: number) =>
+      verifyPlanNode({
+        store: env.store,
+        scope,
+        taskId,
+        reviewer: 'independent',
+        readPlan: phases,
+        inspect: async () =>
+          JSON.stringify({
+            pass: true,
+            reason: 'Reviewed both records',
+            source: {file: 'docs/changes/catalog/test.md', quote: source},
+            output: {file: 'catalog.tsv', quote: 'Landscape'},
+            checks: [{file: 'catalog.tsv', operation: 'rows', expected: rows}],
+          }),
+      });
+    assert.equal(first.completedCount, 0);
+    assert.equal(steps.length, 2);
+    await assert.rejects(check(steps[1]!.id, 2), /等待/);
+    assert.equal((await check(steps[0]!.id, 3)).ok, false);
+    assert.ok(nodeDispatchBlock(phases(), 'T2'));
+    assert.equal((await check(steps[0]!.id, 2)).ok, true);
+    assert.ok(nodeDispatchBlock(phases(), 'T2'));
+    assert.equal((await check(steps[1]!.id, 2)).ok, true);
+    assert.equal(nodeDispatchBlock(phases(), 'T2'), undefined);
+    writeFileSync(table, 'id\tname\n1\tLandscape\n');
+    assert.equal(view().completedCount, 0);
+    assert.ok(nodeDispatchBlock(phases(), 'T2'));
   } finally {
     env.cleanup();
   }

@@ -10,7 +10,19 @@ export type SessionPlanTaskStatus = (typeof SESSION_PLAN_TASK_STATUSES)[number];
 
 export type SessionPlanSource = 'journal_plan' | 'spec_tasks' | 'threads';
 
+export interface NodeAcceptance {
+  readonly state:
+    'ready' | 'waiting' | 'group' | 'review' | 'passed' | 'failed' | 'held';
+  readonly reason: string;
+  readonly problems?: readonly string[];
+  readonly basis?: string;
+  readonly reviewer?: string;
+  readonly receipt?: string;
+}
+
 export interface SessionPlanTaskItem {
+  readonly acceptance?: NodeAcceptance;
+  readonly reportedComplete?: boolean;
   readonly id: string;
   readonly code: string;
   readonly parentId?: string;
@@ -79,6 +91,7 @@ export interface SessionPlanUpdatedEvent {
 }
 
 export interface PlanUpdateTaskInput {
+  readonly acceptance?: NodeAcceptance;
   readonly id?: string;
   readonly code?: string;
   readonly title?: string;

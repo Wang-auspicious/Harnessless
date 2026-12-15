@@ -50,6 +50,7 @@ export interface BotManifest {
   primaryCli: LocalCliId;
   fallbackCli: LocalCliId | null;
   model: string;
+  thinkingLevel?: import('./v4-types.ts').ConversationRunOptions['thinkingLevel'];
   providerRoute?: BotProviderRoute | null;
   maxConcurrency: number;
   status: 'enabled' | 'paused';
