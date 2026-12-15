@@ -131,6 +131,18 @@ test('TurnStateMachine blocks illegal state transitions and atomically resets/su
       InvalidTurnTransitionError,
     );
 
+    store.v4.createSession({
+      id: 'sess-2',
+      title: 'History',
+      mode: 'solo',
+      executionMode: 'auto',
+      workspacePath: '',
+      repoId: '',
+      hubId: '',
+    });
+    store.db
+      .prepare('UPDATE v4_master_sessions SET updated_at=? WHERE id=?')
+      .run('2000-01-01T00:00:00.000Z', 'sess-2');
     const started = machine.startTurn({
       sessionId: 'sess-2',
       channelId: 'ch-2',
@@ -149,6 +161,10 @@ test('TurnStateMachine blocks illegal state transitions and atomically resets/su
       retryable: true,
     });
     assert.equal(failed?.turn.state, 'failed');
+    assert.equal(
+      store.v4.getSessionOrThrow('sess-2').updatedAt,
+      failed?.turn.updatedAt,
+    );
     assert.equal(failed?.turn.errorKind, 'idle_timeout');
     assert.equal(failed?.turn.errorCount, 2);
     assert.equal(failed?.turn.stepCount, 1);
