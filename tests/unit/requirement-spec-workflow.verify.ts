@@ -228,7 +228,11 @@ test('Requirement-to-Spec closed loop enforces BotGroup blocking review, freeze 
               })
             );
           });
-          return {text: [...lines, 'APPROVE'].join('\n'), ...receipt};
+          const extra =
+            incomplete && input.agentId === 'architect-lead'
+              ? '- [BLOCKING] [spec.md] Confirm the retry deadline against scanner.ts.'
+              : 'APPROVE';
+          return {text: [...lines, extra].join('\n'), ...receipt};
         },
       },
     });
@@ -371,6 +375,13 @@ test('Requirement-to-Spec closed loop enforces BotGroup blocking review, freeze 
       claim: 'Separate package',
     });
     const checked = await service.prepareFreeze(started.id);
+    assert.equal(checked.reviewRounds.at(-1)?.outcome, 'changes_requested');
+    assert.equal(
+      checked.critiqueFindings.filter(
+        f => f.severity === 'blocking' && f.status === 'open',
+      ).length,
+      1,
+    );
     assert.equal(
       checked.critiqueFindings.find(f => f.id === blocking.id)?.status,
       'resolved',
@@ -1125,6 +1136,10 @@ test('staged workflow skips stub dump, preserves specialist modular specs/tasks 
       prd,
       readFileSync(prd, 'utf8') + '\nZero plus zero SHALL return zero.\n',
     );
+    const claimed = service.submitDecision(wf.id, {
+      resolveFindings: {'CRIT-R1-1': 'Author says fixed.'},
+    });
+    assert.equal(claimed.critiqueFindings[0]?.status, 'open');
     const registered = service.reviseWorkflow(wf.id, {
       resolveFindings: {'CRIT-R1-1': 'Covered zero.'},
     });

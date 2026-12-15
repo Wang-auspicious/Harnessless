@@ -476,7 +476,11 @@ export function recordAnnotationReview(
   workspacePath: string,
   pending: readonly DocReviewAnnotation[],
   ballots: ReadonlyMap<string, DocAnnotationVote[]>,
-  approved: boolean,
+  review: {
+    messageId: string;
+    documentDigest: string;
+    raisedAgain: ReadonlySet<string>;
+  },
 ) {
   const closed: DocReviewAnnotation[] = [];
   if (!pending.length) return closed;
@@ -487,14 +491,18 @@ export function recordAnnotationReview(
     if (!original) return item;
     if (JSON.stringify(original) !== JSON.stringify(item))
       throw new ForgeError('CONFLICT', '复审期间批注已变更，请重新复审。', 409);
-    const fresh = ballots.get(item.id) ?? [];
+    const fresh = (ballots.get(item.id) ?? []).filter(
+      v =>
+        v.reviewMessageId === review.messageId &&
+        v.documentDigest === review.documentDigest,
+    );
     const votes = [
       ...item.votes.filter(old => !fresh.some(v => v.role === old.role)),
       ...fresh,
     ];
     const reviewed = {...item, votes, updatedAt: now};
     if (
-      !approved ||
+      review.raisedAgain.has(item.id) ||
       item.severity === 'veto' ||
       !item.requiredRoles.length ||
       !item.requiredRoles.every(role =>

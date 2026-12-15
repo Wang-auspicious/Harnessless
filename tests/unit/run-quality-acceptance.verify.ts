@@ -21,6 +21,12 @@ const criteria = [
     required: true,
     kind: 'functional',
     condition: '2 + 3 returns 5.',
+    tableCheck: {
+      operation: 'sum',
+      column: 'amount',
+      file: 'result.tsv',
+      expected: 5,
+    },
   },
   {
     id: 'AC-TOTAL',
@@ -120,6 +126,7 @@ import {add} from '../math.mjs';
 test('combines real operations', () => assert.equal(add(add(2, 3), add(1, 4)), 10));
 `,
     );
+    writeFileSync(join(workspace, 'result.tsv'), 'amount\n2\n2\n');
     git('add', '.');
     git('commit', '-m', 'Arithmetic baseline');
 
@@ -278,9 +285,27 @@ test('combines real operations', () => assert.equal(add(add(2, 3), add(1, 4)), 1
     );
     git('add', 'math.mjs');
     git('commit', '-m', 'Repair implementation');
+    const stillWrong = dispatch(module.id);
+    const inconsistent = await quality.execute(
+      module.id,
+      stillWrong.dispatch.id,
+    );
+    done(stillWrong);
+    assert.equal(inconsistent?.reports[0]?.report.passed, true);
+    assert.equal(inconsistent?.measurements?.[0]?.actual, 4);
+    assert.equal(inconsistent?.decision, 'FAIL');
+    assert.equal(orch.getTask(integration.id)?.status, 'pending');
+    writeFileSync(join(workspace, 'result.tsv'), 'amount\n2\n3\n');
+    git('add', 'result.tsv');
+    git('commit', '-m', 'Reconcile totals');
     const retried = dispatch(module.id);
     const passed = await quality.execute(module.id, retried.dispatch.id);
     assert.equal(passed?.decision, 'PASS', passed?.reason ?? 'Missing report');
+    assert.equal(
+      passed?.findings?.find(f => f.measurementFile === 'result.tsv')
+        ?.verification?.evidenceId,
+      passed?.id,
+    );
     done(retried);
     const integrating = dispatch(integration.id);
     const integrated = await quality.execute(
@@ -298,6 +323,71 @@ test('combines real operations', () => assert.equal(add(add(2, 3), add(1, 4)), 1
     );
     done(integrating);
     assert.equal(orch.getTask(review.id)?.status, 'ready');
+    const firstReview = dispatch(review.id);
+    const original = await quality.reviewInput(review.id);
+    assert.ok(original);
+    assert.deepEqual(
+      original.measurements.map(m => m.actual),
+      [5],
+    );
+    const disputed = await quality.recordReview(
+      review.id,
+      firstReview.dispatch.id,
+      original,
+      JSON.stringify({
+        approved: false,
+        revision: original.revision,
+        rechecks: [{id: 'AC-ADD', evidence: 'The total is 5.'}],
+        findings: [
+          'Missing numeric conversion',
+          'Missing signed value handling',
+        ],
+      }),
+      new Date().toISOString(),
+    );
+    assert.equal(disputed.decision, 'REVIEW_REQUIRED');
+    done(firstReview);
+    const [conversion, sign] = disputed.findings!;
+    assert.ok(conversion && sign);
+    const blank = dispatch(review.id);
+    const open = await quality.reviewInput(review.id);
+    assert.ok(open);
+    await quality.recordReview(
+      review.id,
+      blank.dispatch.id,
+      open,
+      JSON.stringify({approved: true, revision: open.revision, findings: []}),
+      new Date().toISOString(),
+    );
+    done(blank);
+    assert.equal(orch.getTask(acceptance.id)?.status, 'pending');
+    writeFileSync(
+      join(workspace, 'math.mjs'),
+      'export function add(a,b){\n const value=Number(a);\n return value+Number(b);\n}\n',
+    );
+    git('add', 'math.mjs');
+    git('commit', '-m', 'Handle signed numeric inputs');
+    const partial = dispatch(review.id);
+    const fixes = await quality.reviewInput(review.id);
+    assert.ok(fixes);
+    const one = await quality.recordReview(
+      review.id,
+      partial.dispatch.id,
+      fixes,
+      JSON.stringify({
+        approved: true,
+        revision: fixes.revision,
+        findings: [],
+        rechecks: [{id: conversion.id, evidence: '+ const value=Number(a);'}],
+      }),
+      new Date().toISOString(),
+    );
+    done(partial);
+    assert.deepEqual(
+      one.findings?.filter(f => !f.verification).map(f => f.id),
+      [sign.id],
+    );
+    assert.equal(orch.getTask(acceptance.id)?.status, 'pending');
     const reviewing = dispatch(review.id);
     const reviewInput = await quality.reviewInput(review.id);
     assert.ok(reviewInput);
@@ -308,6 +398,7 @@ test('combines real operations', () => assert.equal(add(add(2, 3), add(1, 4)), 1
       JSON.stringify({
         approved: true,
         revision: reviewInput.revision,
+        rechecks: [{id: sign.id, evidence: '+ return value+Number(b);'}],
         findings: [],
       }),
       new Date().toISOString(),
