@@ -2947,6 +2947,11 @@ export class NativeSessionRunner {
               ...toolContextBase,
               callId: effectiveCallId,
               publishModelApproval: handleNativePrompt,
+              onDraftInferenceWait: (workerId, waiting) =>
+                hostPermission.setWaiting(
+                  'draft-' + effectiveCallId + '-' + workerId,
+                  waiting,
+                ),
             });
           }
 

@@ -1694,14 +1694,24 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                 });
               }, persistentAsk)
             : {
-                invokeAgentModel: (
+                invokeAgentModel: async (
                   input: Parameters<ModelGatewayEngine['invokeAgentModel']>[0],
-                ) =>
-                  master.gateway.invokeAgentModel({
-                    ...input,
-                    composerRun: workerRun,
-                    permissionMode: workerPermission,
-                  }),
+                ) => {
+                  const wait =
+                    draft && !spec.readOnly && input.cliTimeoutMs
+                      ? source.onDraftInferenceWait
+                      : undefined;
+                  wait?.(workerId, true);
+                  try {
+                    return await master.gateway.invokeAgentModel({
+                      ...input,
+                      composerRun: workerRun,
+                      permissionMode: workerPermission,
+                    });
+                  } finally {
+                    wait?.(workerId, false);
+                  }
+                },
               };
           const workerAgentId = bot.gatewayAgentId;
           const info = {
