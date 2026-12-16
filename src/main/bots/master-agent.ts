@@ -1,3 +1,4 @@
+import {currentRepository} from '../persistence/project-identity.ts';
 import {resumeChiefThreadQueue} from './chief-thread-tools.ts';
 import {projectSessionPlan} from '../session/session-plan-projection.ts';
 import {acceptanceEvidence} from '../verification/change-digest-builder.ts';
@@ -1456,7 +1457,11 @@ export class MasterAgentEngine {
     const normalizedRoot = workspacePathKey(absPath);
     const existingRepo = this.store
       .listRepositories()
-      .find(r => workspacePathKey(r.localPath) === normalizedRoot);
+      .find(
+        r =>
+          workspacePathKey(r.localPath) === normalizedRoot &&
+          currentRepository(this.store, r),
+      );
 
     let hubId: string;
     let repoId: string;
@@ -1625,7 +1630,13 @@ export class MasterAgentEngine {
     const root = workspacePathKey(repository.localPath);
     const repoIds = this.store
       .listRepositories()
-      .filter(repo => workspacePathKey(repo.localPath) === root)
+      .filter(
+        repo =>
+          workspacePathKey(repo.localPath) === root &&
+          (repo.id === repoId ||
+            (currentRepository(this.store, repository) &&
+              currentRepository(this.store, repo))),
+      )
       .map(repo => repo.id);
     const removed = this.store.atomic(() => {
       if (title !== undefined) {
@@ -1701,7 +1712,11 @@ export class MasterAgentEngine {
     language: 'en' | 'zh-CN',
   ): V4SessionDetail {
     const repo = this.store.getRepository(repoId);
-    if (!repo || isDemoWorkspacePath(repo.localPath)) {
+    if (
+      !repo ||
+      isDemoWorkspacePath(repo.localPath) ||
+      !currentRepository(this.store, repo)
+    ) {
       throw new ForgeError('NOT_FOUND', 'Project not found.', 404);
     }
     const session = this.store.atomic(() => {

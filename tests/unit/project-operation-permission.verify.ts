@@ -1,6 +1,23 @@
+import {
+  CodexApprovals,
+  MCP_ELICITATION,
+} from '../../src/main/codex/codex-approvals.ts';
+import {readReviewPage} from '../../src/main/codex/codex-review-files.ts';
+import {
+  beginWorkflowScope,
+  bindWorkflowScope,
+  inWorkflowScope,
+} from '../../src/main/session/workflow-scope.ts';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {mkdirSync, mkdtempSync, renameSync, rmSync} from 'node:fs';
+import {
+  linkSync,
+  writeFileSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
@@ -265,5 +282,141 @@ test('project authority survives reopening and each dispatch observes revocation
   } finally {
     await runtime.stop();
     rmSync(root, {recursive: true, force: true});
+  }
+});
+
+test('managed MCP reads and independent requests cannot revive a displaced change or grant', async () => {
+  const base = mkdtempSync(join(tmpdir(), 'hl-rejoin-'));
+  const project = join(base, '算术');
+  mkdirSync(project);
+  const runtime = new ForgeRuntime({
+    dataDir: join(base, 'state'),
+    seedDemoOnEmpty: false,
+  });
+  try {
+    const {store, master} = runtime;
+    const {session} = await master.onboardFolder({folderPath: project});
+    const service = master.specWorkflows;
+    const request = {
+      workspacePath: project,
+      changeId: 'practice',
+      repoId: session.repoId,
+      rawRequest: 'Prepare practice',
+    };
+    const original = await service.startWorkflow(request);
+    const path = 'docs/changes/practice/proposal.md';
+    writeFileSync(join(project, path), 'Only this proposal');
+    const grant = projectPermission(store, session, 'grant');
+    assert.ok(grant);
+    const permission = turnHostPermission(
+      store,
+      session,
+      true,
+      undefined,
+      undefined,
+      undefined,
+      {workflows: () => service.store.list(project), enabled: () => false},
+    );
+    const tool = 'review_read_file';
+    const approvals = new CodexApprovals(
+      () => assert.fail('unexpected approval'),
+      () => {},
+    );
+    const replies: object[] = [];
+    function requestRead(path: string) {
+      approvals.receive(
+        replies.length + 1,
+        MCP_ELICITATION,
+        {
+          threadId: 'thread',
+          turnId: 'turn',
+          serverName: 'harnessless',
+          mode: 'form',
+          message: 'read',
+          requestedSchema: {type: 'object', properties: {}},
+          _meta: {
+            codex_approval_kind: 'mcp_tool_call',
+            tool_name: tool,
+            tool_params: {path},
+          },
+        },
+        {
+          threadId: 'thread',
+          turnId: 'turn',
+          cwd: project,
+          mountedHost: true,
+          permissionMode: 'auto',
+          hostPermission: permission,
+        },
+        r => replies.push(r),
+      );
+    }
+    requestRead(path);
+    assert.deepEqual(replies, [{action: 'accept', content: {}}]);
+    assert.ok(permission.consume(tool, {path}));
+    assert.match(
+      await readReviewPage(project, tool, {path}),
+      /Only this proposal/,
+    );
+    assert.ok(
+      permission.consume('review_list_directory', {
+        path: 'docs/changes/practice',
+      }),
+    );
+    for (const status of [
+      'reviewing',
+      'changes_requested',
+      'awaiting_human',
+      'ready_to_freeze',
+    ] as const) {
+      service.store.save({...original, status, generatedFiles: [path]});
+      assert.ok(permission.consume(tool, {path}));
+    }
+    renameSync(join(project, path), join(base, 'saved-proposal'));
+    assert.equal(service.store.list(project).length, 0);
+    assert.throws(() => service.getWorkflow(original.id), /Restore/);
+    renameSync(join(base, 'saved-proposal'), join(project, path));
+    assert.equal(service.getWorkflow(original.id).id, original.id);
+    const missing = 'docs/changes/practice/design.md';
+    requestRead(missing);
+    assert.ok(permission.blockedReview(tool, {path: missing}));
+    assert.ok(!permission.consume(tool, {path: missing}));
+    assert.ok(!permission.consume(tool, {path, start: 0}));
+    assert.ok(
+      !permission.consume(tool, {path: 'docs/changes/practice/../proposal.md'}),
+    );
+    linkSync(join(project, path), join(base, 'hard'));
+    assert.ok(permission.blockedReview(tool, {path}));
+    approvals.close();
+    rmSync(join(base, 'hard'));
+    assert.equal(service.store.list(project).length, 1);
+    const scope = beginWorkflowScope(store, session.id, 'new', '从零开始')!;
+    const fresh = await service.startWorkflow({...request, independent: true});
+    bindWorkflowScope(store, session.id, scope, fresh);
+    assert.notEqual(fresh.changeId, original.changeId);
+    assert.deepEqual(
+      service.store
+        .list(project)
+        .filter(inWorkflowScope(store, session.id, session.repoId))
+        .map(w => w.id),
+      [fresh.id],
+    );
+    renameSync(project, join(base, 'saved'));
+    mkdirSync(project);
+    const replacement = (await master.onboardFolder({folderPath: project}))
+      .session;
+    assert.notEqual(replacement.repoId, session.repoId);
+    assert.equal(projectPermission(store, session), null);
+    assert.deepEqual(service.listWorkflows(project), []);
+    assert.equal(service.store.history(original.id)?.id, original.id);
+    const next = await service.startWorkflow({
+      ...request,
+      repoId: replacement.repoId,
+    });
+    assert.notEqual(next.changeId, original.changeId);
+    assert.deepEqual(next.critiqueFindings, []);
+  } finally {
+    await runtime.stop();
+    rmSync(base, {recursive: true, force: true});
   }
 });

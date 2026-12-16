@@ -1,4 +1,9 @@
 import {
+  availableWorkflow,
+  packageEntry,
+} from '../spec-workflow/spec-workflow-store.ts';
+import {inWorkflowScope} from './workflow-scope.ts';
+import {
   frozenExecution,
   integrationState,
   independentRetryBase,
@@ -9,10 +14,14 @@ import {isConfiguredVerifyCommand} from '../../shared/repository-verification.ts
 import {scopesOverlap} from '../core/glob-scope.ts';
 import {chiefToolSchemas} from '../bots/chief-tool-contract.ts';
 import {randomUUID} from 'node:crypto';
-import {realpathSync, statSync} from 'node:fs';
+import {
+  directoryIdentity,
+  currentRepository,
+} from '../persistence/project-identity.ts';
 import {isAbsolute, relative} from 'node:path';
 import {isBotInboxConversation} from '../../shared/bot-chat.ts';
 import {
+  isDraftDocumentPath,
   draftAuthorScope,
   draftDocumentWorkflow,
 } from '../spec-workflow/draft-document-gate.ts';
@@ -22,6 +31,7 @@ import type {MasterSession} from '../../shared/v4-types.ts';
 
 type Args = Record<string, unknown>;
 export interface ProjectHostPermission {
+  blockedReview?(tool: string, args: Args): boolean;
   approvalContext?(): string;
   observeWait?(listener: (waiting: boolean) => void): void;
   autonomous(tool: string, args: Args): boolean;
@@ -41,18 +51,13 @@ export function projectDirectoryIdentity(
 ) {
   if (session.sessionKind !== 'workspace' || isBotInboxConversation(session.id))
     return null;
-  const path = store.getRepository(session.repoId)?.localPath;
-  if (!path || !isAbsolute(path) || !isAbsolute(session.workspacePath))
-    return null;
-  try {
-    const root = realpathSync.native(path);
-    if (relative(root, realpathSync.native(session.workspacePath))) return null;
-    const st = statSync(root, {bigint: true});
-    if (!st.isDirectory() || !st.ino) return null;
-    return {root, directoryId: st.dev + '/' + st.ino};
-  } catch {
-    return null;
-  }
+  const repo = store.getRepository(session.repoId);
+  if (!repo || !currentRepository(store, repo)) return null;
+  const identity = directoryIdentity(repo.localPath);
+  const workspace = directoryIdentity(session.workspacePath);
+  return identity && workspace && !relative(identity.root, workspace.root)
+    ? identity
+    : null;
 }
 
 export function projectPermission(
@@ -186,6 +191,7 @@ export function projectControlOperation(
 }
 
 interface AutoScope {
+  verifyFrozen?(workflowId: string): boolean;
   workflows(): readonly RequirementSpecWorkflow[];
   enabled(botId: string): boolean;
   ownsFrozenTask?(id: string): boolean;
@@ -203,30 +209,6 @@ function routineOperation(
     Object.keys(args).every(k => keys.includes(k));
   const bot = args.botId;
   if (tool === 'bot_list' || tool === 'workspace_list_projects') return only();
-  if (tool === 'review_read_file') {
-    const {path, start} = args;
-    return (
-      only('path', 'start') &&
-      typeof path === 'string' &&
-      isSafeRelativeFilePath(path) &&
-      path.endsWith('.md') &&
-      (start === undefined ||
-        (typeof start === 'number' &&
-          Number.isSafeInteger(start) &&
-          start > 0)) &&
-      scope
-        .workflows()
-        .some(
-          w =>
-            w.status === 'handed_off' &&
-            w.integrity?.ok &&
-            !relative(session.workspacePath, w.workspacePath) &&
-            w.freezeManifest &&
-            path.startsWith(w.freezeManifest.changeDir + '/') &&
-            w.freezeManifest.files.some(f => f.relPath === path),
-        )
-    );
-  }
   if (tool === 'qa_acceptance_run' && args.mode === 'node')
     return (
       only('mode', 'taskId', 'artifacts', 'workflowId', 'runTitle') &&
@@ -805,7 +787,85 @@ export function turnHostPermission(
       (!store.getMeta('project-host-control-v1:' + session.repoId) || !!grant())
     );
   };
+  const rejected = new Set<string>();
+  function review(tool: string, raw: Args) {
+    if (
+      !auto ||
+      (tool !== 'review_read_file' && tool !== 'review_list_directory')
+    )
+      return;
+    const {path, start} = raw;
+    if (typeof path !== 'string' || !/^docs\/changes\//i.test(path)) return;
+    if (
+      !canUseAuto() ||
+      !isSafeRelativeFilePath(path) ||
+      Object.keys(raw).some(
+        k => !['path', 'start', 'description'].includes(k),
+      ) ||
+      (raw.description !== undefined && typeof raw.description !== 'string') ||
+      (start !== undefined &&
+        (typeof start !== 'number' ||
+          !Number.isSafeInteger(start) ||
+          start < 1))
+    )
+      return 'blocked';
+    const directory = tool === 'review_list_directory';
+    const [, , change, ...rest] = path.split('/');
+    const file = rest.join('/');
+    if (
+      directory
+        ? !/^(?:specs(?:\/[\w-]+)?|tasks)?$/.test(file)
+        : !/^(?:(?:proposal|prd|design|spec|tasks|test|evidence|constraints|context|decisions|handoff)\.md|specs\/[\w-]+\/spec\.md|tasks\/T[\w.-]+\.md)$/.test(
+            file,
+          )
+    )
+      return 'blocked';
+    const target = tool + ':' + path;
+    if (rejected.has(target)) return 'blocked';
+    const w = auto
+      .workflows()
+      .filter(inWorkflowScope(store, session.id, session.repoId))
+      .find(
+        w =>
+          w.changeId === change &&
+          !relative(session.workspacePath, w.workspacePath),
+      );
+    if (
+      !w ||
+      !availableWorkflow(w) ||
+      !packageEntry(w.workspacePath, path, directory) ||
+      (w.freezeManifest
+        ? !(
+            ['frozen', 'handed_off'].includes(w.status) &&
+            w.integrity?.ok &&
+            w.freezeManifest.files.some(f =>
+              directory ? f.relPath.startsWith(path + '/') : f.relPath === path,
+            ) &&
+            auto.verifyFrozen?.(w.id)
+          )
+        : !(
+            [
+              'drafting',
+              'reviewing',
+              'changes_requested',
+              'awaiting_human',
+              'ready_to_freeze',
+            ].includes(w.status) &&
+            (directory ||
+              w.generatedFiles.includes(path) ||
+              isDraftDocumentPath(w.changeId, path))
+          ))
+    ) {
+      rejected.add(target);
+      return 'blocked';
+    }
+    return 'allowed';
+  }
+  const blockedReview = (tool: string, args: Args) =>
+    review(tool, args) === 'blocked';
   const autonomous = (tool: string, raw: Args) => {
+    const decision = review(tool, raw);
+    if (decision) return decision === 'allowed';
     const args = {...raw};
     if (typeof args.description === 'string') delete args.description;
     return (
@@ -856,6 +916,7 @@ export function turnHostPermission(
       notify?.(waiting.size > 0);
     },
     autonomous,
+    blockedReview,
     approvalContext,
     confirmed(tool: string, args: Args) {
       receipts.push({
@@ -866,6 +927,7 @@ export function turnHostPermission(
     },
     consume(tool: string, args: Args, onConfirmed?: () => void) {
       if (autonomous(tool, args)) return true;
+      if (blockedReview(tool, args)) return false;
       const target = key(tool, args);
       const revision = approvalContext();
       const index = receipts.findIndex(

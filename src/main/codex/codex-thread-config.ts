@@ -94,6 +94,16 @@ export function buildCodexThreadOpenConfig(
   }
 
   const config: Record<string, unknown> = {};
+  // Native memories are shared across repositories. The host supplies scoped recall.
+  if (
+    input.hostTools ||
+    input.hostToolsOnly ||
+    input.strictToolFree ||
+    input.scopedWorktree
+  ) {
+    config['memories.use_memories'] = false;
+    config['memories.generate_memories'] = false;
+  }
   if (input.hostToolsOnly || input.strictToolFree || input.scopedWorktree) {
     config['web_search'] = 'disabled';
     config['project_doc_max_bytes'] = 0;

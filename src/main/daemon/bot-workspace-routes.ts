@@ -1,3 +1,4 @@
+import {currentRepository} from '../persistence/project-identity.ts';
 import {isCliPermissionMode} from '../../shared/cli-permission-mode.ts';
 import {parseComposerRun} from './composer-run-options.ts';
 import type {IncomingMessage, ServerResponse} from 'node:http';
@@ -1034,6 +1035,17 @@ export async function handleBotWorkspaceRoute(
           "SELECT id, channel_id FROM v4_collab_posts WHERE session_id=? AND author_kind='human' ORDER BY rowid DESC LIMIT 1",
         )
         .get(session.id);
+    const registered = session && hostStore.getRepository(session.repoId);
+    if (
+      start &&
+      session &&
+      (!registered || !currentRepository(hostStore, registered))
+    )
+      throw new ForgeError(
+        'SETUP_REQUIRED',
+        'Reopen the current project before starting a worker.',
+        409,
+      );
     if (start && (repoId || sessionId) && !session) {
       throw new ForgeError(
         'SETUP_REQUIRED',

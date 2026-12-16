@@ -14,6 +14,15 @@ import {
   validateOpenSpecDocumentContent,
 } from './openspec-write-guard.ts';
 
+export function isDraftDocumentPath(changeId: string, path: string) {
+  const prefix = 'docs/changes/' + changeId + '/';
+  return (
+    path.startsWith(prefix) &&
+    /^(?:(?:proposal|prd|design|tasks|test)\.md|specs\/[a-zA-Z0-9_-]+\/spec\.md|tasks\/T(?!.*\.\.)[a-zA-Z0-9_.-]+\.md)$/.test(
+      path.slice(prefix.length),
+    )
+  );
+}
 export function draftDocumentWorkflow<
   W extends Pick<
     RequirementSpecWorkflow,
@@ -25,15 +34,7 @@ export function draftDocumentWorkflow<
     workflow =>
       !workflow.freezeManifest &&
       ['drafting', 'changes_requested'].includes(workflow.status) &&
-      paths.every(path => {
-        const prefix = 'docs/changes/' + workflow.changeId + '/';
-        return (
-          path.startsWith(prefix) &&
-          /^(?:(?:proposal|prd|design|tasks|test)\.md|specs\/[a-zA-Z0-9_-]+\/spec\.md|tasks\/T(?!.*\.\.)[a-zA-Z0-9_.-]+\.md)$/.test(
-            path.slice(prefix.length),
-          )
-        );
-      }),
+      paths.every(path => isDraftDocumentPath(workflow.changeId, path)),
   );
 }
 

@@ -1,3 +1,7 @@
+import {
+  directoryIdentity,
+  matchesProject,
+} from '../persistence/project-identity.ts';
 import {createHash, randomUUID} from 'node:crypto';
 import {
   existsSync,
@@ -86,7 +90,11 @@ import type {
   ReqOpenQuestion,
   ReqRequirementSpec,
 } from './req-lead-orchestrator.ts';
-import {SpecWorkflowStore} from './spec-workflow-store.ts';
+import {
+  SpecWorkflowStore,
+  availableWorkflow,
+  packageEntry,
+} from './spec-workflow-store.ts';
 import {readAcceptancePlan} from '../verification/testing/acceptance-plan.ts';
 import {
   isSpecificationFile,
@@ -106,6 +114,8 @@ const DEFAULT_REVIEW_BOT_PRIORITY = [
 ] as const;
 
 export interface StartSpecWorkflowInput {
+  readonly independent?: boolean;
+  readonly repoId?: string;
   readonly workspacePath: string;
   readonly changeId?: string;
   readonly rawRequest: string;
@@ -437,6 +447,12 @@ export class SpecWorkflowService {
         404,
       );
     }
+    if (!wf.freezeManifest && !availableWorkflow(wf))
+      throw new ForgeError(
+        'CONFLICT',
+        'Workflow package unavailable. Restore the registered files and recheck status.',
+        409,
+      );
     return wf.freezeManifest ? this.refreshIntegrity(wf) : wf;
   }
 
@@ -503,13 +519,40 @@ export class SpecWorkflowService {
       throw new ForgeError('VALIDATION_ERROR', 'rawRequest is required', 400);
     }
 
-    const changeId = input.changeId?.trim()
+    const projectIdentity = directoryIdentity(root);
+    if (!projectIdentity) throw Error('Project identity unavailable');
+    let changeId = input.changeId?.trim()
       ? validateChangeId(input.changeId)
       : validateChangeId(slugifyWorkflowChangeId(rawRequest));
 
     const grounding = await runParallelCodebaseGrounding(root);
+    const groundedIdentity = directoryIdentity(root);
+    if (
+      !groundedIdentity ||
+      !matchesProject(groundedIdentity, projectIdentity, '')
+    )
+      throw Error('Project changed during grounding.');
     const prior = this.store.findByChangeId(root, changeId);
-    if (prior) return prior;
+    if (
+      prior &&
+      !input.independent &&
+      (!input.repoId || !prior.repoId || input.repoId === prior.repoId)
+    )
+      return prior;
+    const reserved = new Set(
+      this.store.historyList(root).map(w => w.changeId.toLowerCase()),
+    );
+    while (
+      reserved.has(changeId.toLowerCase()) ||
+      (input.independent &&
+        lstatSync(join(root, 'docs', 'changes', changeId), {
+          throwIfNoEntry: false,
+        }))
+    ) {
+      changeId = validateChangeId(
+        changeId.slice(0, 48) + '-' + randomUUID().slice(0, 8),
+      );
+    }
     const docs = join(root, 'docs');
     const changes = join(docs, 'changes');
     const dir = join(changes, changeId);
@@ -612,7 +655,18 @@ export class SpecWorkflowService {
         (isNewRequirementOrGreenfieldRequest(rawRequest) ||
           isNewRequirementOrGreenfieldRequest(input.sourceInstruction ?? '')),
     });
+    const current = directoryIdentity(root);
+    if (
+      !current ||
+      !matchesProject(current, projectIdentity, now) ||
+      (input.independent && existsSync(dir))
+    )
+      throw Error(
+        'Project or change directory changed during grounding. Check project status.',
+      );
     let workflow: RequirementSpecWorkflow = {
+      projectIdentity,
+      repoId: input.repoId,
       triage,
       id,
       changeId,
@@ -2607,6 +2661,8 @@ export class SpecWorkflowService {
         return entry;
       }
       const path = join(wf.workspacePath, entry.relPath);
+      if (!packageEntry(wf.workspacePath, entry.relPath))
+        throw Error('Receipt target unavailable. Restore the frozen package.');
       const disk = sha256Utf8(readFileSync(path, 'utf8'));
       const target = sha256Utf8(content);
       if (disk !== target) {
@@ -2644,7 +2700,7 @@ export class SpecWorkflowService {
 
     for (const digest of wf.freezeManifest.files) {
       const absPath = join(wf.workspacePath, digest.relPath);
-      if (!existsSync(absPath)) {
+      if (!packageEntry(wf.workspacePath, digest.relPath)) {
         missingFiles.push(digest.relPath);
         continue;
       }
@@ -2655,9 +2711,11 @@ export class SpecWorkflowService {
     }
 
     const changeAbsDir = join(wf.workspacePath, wf.freezeManifest.changeDir);
-    const report = existsSync(changeAbsDir)
-      ? runConsistencyGate(changeAbsDir)
-      : null;
+    const report =
+      !missingFiles.length &&
+      packageEntry(wf.workspacePath, wf.freezeManifest.changeDir, true)
+        ? runConsistencyGate(changeAbsDir)
+        : null;
     const consistencyOk = report?.ok === true;
     const ok =
       missingFiles.length === 0 && modifiedFiles.length === 0 && consistencyOk;
