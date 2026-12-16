@@ -1,3 +1,10 @@
+import {currentRepository} from '../persistence/project-identity.ts';
+import {
+  beginWorkflowScope,
+  bindWorkflowScope,
+  inWorkflowScope,
+  sessionWorkflowScope,
+} from './workflow-scope.ts';
 import {
   assignedCodes,
   batchFollowUp,
@@ -834,7 +841,11 @@ export class NativeSessionRunner {
     ];
     const valid = new Set(sessions.map(s => s.repoId));
     const repos = this.store.listRepositories().filter(repo => {
-      if (isDemoWorkspacePath(repo.localPath) || !valid.has(repo.id)) {
+      if (
+        isDemoWorkspacePath(repo.localPath) ||
+        !valid.has(repo.id) ||
+        !currentRepository(this.store, repo)
+      ) {
         return false;
       }
       if (!isBotInboxConversation(session.id) && session.repoId !== repo.id) {
@@ -888,53 +899,6 @@ export class NativeSessionRunner {
     }));
   }
 
-  private listRecentSpecWorkflows(repoIds: readonly string[]): readonly {
-    readonly changeId: string;
-    readonly status: string;
-    readonly frozen: boolean;
-  }[] {
-    const repoPathKeys = new Set(
-      this.store
-        .listRepositories()
-        .filter(r => repoIds.includes(r.id))
-        .map(r => workspacePathKey(r.localPath)),
-    );
-    if (repoPathKeys.size === 0) return [];
-    try {
-      const service = this.getSpecWorkflows?.();
-      if (service) {
-        return service
-          .listWorkflows()
-          .filter(wf => repoPathKeys.has(workspacePathKey(wf.workspacePath)))
-          .slice(0, 6)
-          .map(wf => ({
-            changeId: wf.changeId,
-            status: wf.status,
-            frozen: wf.status === 'frozen' || wf.status === 'handed_off',
-          }));
-      }
-      const rows = this.store.db
-        .prepare(
-          'SELECT change_id, workspace_path, status FROM req_spec_workflows ORDER BY updated_at DESC LIMIT 12',
-        )
-        .all() as Array<{
-        change_id: string;
-        workspace_path: string;
-        status: string;
-      }>;
-      return rows
-        .filter(row => repoPathKeys.has(workspacePathKey(row.workspace_path)))
-        .slice(0, 6)
-        .map(row => ({
-          changeId: row.change_id,
-          status: row.status,
-          frozen: row.status === 'frozen' || row.status === 'handed_off',
-        }));
-    } catch {
-      return [];
-    }
-  }
-
   private hasSpecAlignmentEvidence(
     session: MasterSession,
     repoIds: readonly string[],
@@ -965,6 +929,14 @@ export class NativeSessionRunner {
         }
       }
     }
+    const context = sessionWorkflowScope(this.store, session.id);
+    if (context)
+      return (
+        !!context.workflowId &&
+        !!this.getSpecWorkflows?.()
+          ?.store.list(session.workspacePath)
+          .some(w => w.id === context.workflowId && w.generatedFiles.length > 0)
+      );
     const relatedSessions = [
       ...new Set([
         session.id,
@@ -1018,7 +990,9 @@ export class NativeSessionRunner {
     readonly repoIds: readonly string[];
     readonly cwd: string;
   }): string {
+    const context = sessionWorkflowScope(this.store, input.session.id);
     const docs = DOCUMENT_ORDER.map(name => {
+      if (context && name === 'MEMORY.md') return '';
       const content = (
         name === 'MEMORY.md'
           ? this.bots.readPromptMemory(COORDINATOR_BOT_ID)
@@ -1034,9 +1008,9 @@ export class NativeSessionRunner {
       try {
         return this.store.db
           .prepare(
-            'SELECT title, summary, pinned FROM v4_workspace_memories WHERE session_id=? ORDER BY pinned DESC, updated_at DESC LIMIT 8',
+            'SELECT title, summary, pinned FROM v4_workspace_memories WHERE session_id=? AND updated_at>=? ORDER BY pinned DESC, updated_at DESC LIMIT 8',
           )
-          .all(input.session.id) as Array<{
+          .all(input.session.id, context?.startedAt ?? '') as Array<{
           title?: string;
           summary?: string;
           pinned: number;
@@ -1070,6 +1044,9 @@ export class NativeSessionRunner {
     const openThreads = listChiefThreads(this.store)
       .filter(
         t =>
+          (!context ||
+            (t.sessionId === input.session.id &&
+              t.createdAt >= context.startedAt)) &&
           (t.repoId
             ? input.repoIds.includes(t.repoId)
             : t.sessionId === input.session.id) &&
@@ -1086,6 +1063,7 @@ export class NativeSessionRunner {
     const openDecisions = listOpenFormalDecisions(this.store.db, [
       input.session.id,
     ])
+      .filter(d => !context || d.updatedAt >= context.startedAt)
       .slice(0, 6)
       .map(d => `- ${d.id}: ${clipText(d.question, 160)}`)
       .join('\n');
@@ -1102,9 +1080,12 @@ export class NativeSessionRunner {
         const rows = this.store.db
           .prepare(
             `SELECT summary, risk_tier FROM v4_command_approvals
-             WHERE session_id IN (SELECT value FROM json_each(?)) AND status='pending' ORDER BY created_at DESC LIMIT 8`,
+             WHERE session_id IN (SELECT value FROM json_each(?)) AND status='pending' AND created_at>=? ORDER BY created_at DESC LIMIT 8`,
           )
-          .all(JSON.stringify(approvalSessions)) as Array<{
+          .all(
+            JSON.stringify(approvalSessions),
+            context?.startedAt ?? '',
+          ) as Array<{
           summary?: string;
           risk_tier?: string;
         }>;
@@ -1217,10 +1198,13 @@ export class NativeSessionRunner {
     ) {
       const workflows = this.getSpecWorkflows?.()
         ?.store.list(project.localPath)
+        .filter(
+          inWorkflowScope(this.store, turn.session.id, turn.session.repoId),
+        )
         .slice(0, 6);
       if (workflows?.length)
         sections.push(
-          'Existing changes in this project (last recorded state). Reuse the matching workflow ID and inspect its status before continuing:\n' +
+          'Validated changes. Resume only an explicitly requested change after inspecting status. Ground independent requests separately:\n' +
             JSON.stringify(
               workflows.map(w => ({
                 workflowId: w.id,
@@ -1234,16 +1218,20 @@ export class NativeSessionRunner {
             ),
         );
     }
+    const context = sessionWorkflowScope(this.store, turn.session.id);
+    if (context && !context.workflowId)
+      sections.push(
+        'Independent request. Ground a new change. Do not consult prior changes, tasks or other projects.',
+      );
     if (missingCards?.length) {
       sections.push(
         'No task card was found on disk for these tasks. Check the requested deliverables before marking card preparation complete. Keep the existing stage boundaries.\n' +
           JSON.stringify(missingCards),
       );
     }
-    const decisions = this.journalStore.pendingDecisions(
-      turn.session.id,
-      turn.post.channelId,
-    );
+    const decisions = this.journalStore
+      .pendingDecisions(turn.session.id, turn.post.channelId)
+      .filter(entry => !context || entry.createdAt >= context.startedAt);
     if (decisions.length) {
       sections.push(
         'Open questions. Do not resubmit or answer these yourself. Continue independent work without freezing or publishing the affected change.\n' +
@@ -1280,7 +1268,7 @@ export class NativeSessionRunner {
             .join('\n'),
       );
     }
-    if (!continuingNativeSession) {
+    if (!continuingNativeSession && !context) {
       const historyRows = this.store.db
         .prepare(
           "SELECT author_kind AS role, content FROM v4_visible_channel_posts WHERE session_id=? AND channel_id=? AND (parent_post_id IS ? OR id=?) AND model_label<>'Local Workspace Records' AND rowid<(SELECT rowid FROM v4_collab_posts WHERE id=?) ORDER BY rowid DESC LIMIT 6",
@@ -1376,6 +1364,48 @@ export class NativeSessionRunner {
     if (post.authorKind !== 'human' || post.sessionId !== session.id) {
       throw new Error('源消息与会话不匹配。');
     }
+    const registered = this.store.getRepository(session.repoId);
+    if (
+      session.sessionKind === 'workspace' &&
+      !isBotInboxConversation(session.id) &&
+      registered &&
+      !currentRepository(this.store, registered)
+    )
+      throw Error(
+        'Project identity changed. Reopen the project before continuing.',
+      );
+    const requestedResume = post.content
+      .trim()
+      .match(
+        /^(?:请)?(?:恢复|继续|resume)\s*(?:工作流|workflow)?\s*(reqwf-[\w-]+)[。.!！]?$/i,
+      )?.[1];
+    const restored =
+      requestedResume && registered && !turn.readOnly
+        ? this.getSpecWorkflows?.()
+            ?.listWorkflows(registered.localPath)
+            .find(
+              w =>
+                w.id === requestedResume &&
+                (!w.repoId || w.repoId === registered.id) &&
+                (!w.freezeManifest || w.integrity?.ok),
+            )
+        : undefined;
+    if (requestedResume && registered && !turn.readOnly && !restored)
+      throw Error(
+        'Cannot resume this workflow. Verify its project and restore its registered package.',
+      );
+    const scope =
+      registered && !turn.readOnly && !isBotInboxConversation(session.id)
+        ? beginWorkflowScope(
+            this.store,
+            session.id,
+            post.id,
+            post.content,
+            restored,
+          )
+        : null;
+    const scoped = () =>
+      inWorkflowScope(this.store, session.id, session.repoId);
     const manifest = this.bots.get(COORDINATOR_BOT_ID);
     if (manifest.status !== 'enabled') {
       throw new Error('管家已暂停。');
@@ -1975,6 +2005,7 @@ export class NativeSessionRunner {
         )
           ? this.getSpecWorkflows?.()
               ?.store.list(cwd)
+              .filter(scoped())
               .filter(wf => !wf.freezeManifest)
           : undefined;
 
@@ -1991,16 +2022,20 @@ export class NativeSessionRunner {
           );
           return (
             !!prior &&
+            scoped()(prior) &&
             prior.workspacePath === cwd &&
             prior.status === 'drafting' &&
             !this.getSpecWorkflows?.()
               ?.store.list(cwd)
+              .filter(scoped())
               .some(wf => wf.freezeManifest) &&
             !prior.freezeManifest
           );
         },
         (workflowId, changeId) => {
-          const records = this.getSpecWorkflows?.()?.store.list(cwd);
+          const records = this.getSpecWorkflows?.()
+            ?.store.list(cwd)
+            .filter(scoped());
           if (!records) return false;
           const selected = records.filter(
             wf =>
@@ -2016,11 +2051,23 @@ export class NativeSessionRunner {
         freezeTargets?.length === 1 ? freezeTargets[0]?.id : undefined,
         permissionMode === 'auto' && !turn.readOnly
           ? {
-              workflows: () => this.getSpecWorkflows?.()?.store.list(cwd) ?? [],
+              verifyFrozen: id =>
+                this.getSpecWorkflows?.()?.verifyFreezeIntegrity(id).ok ===
+                true,
+              workflows: () =>
+                this.getSpecWorkflows?.()?.store.list(cwd).filter(scoped()) ??
+                [],
               ownsFrozenTask: id =>
                 this.getSpecWorkflows?.()
                   ?.frozenThreadTasks(cwd, session.id)
-                  .some(t => t.taskId === id) ?? false,
+                  .some(
+                    t =>
+                      t.taskId === id &&
+                      (!scope ||
+                        t.workflowId ===
+                          sessionWorkflowScope(this.store, session.id)
+                            ?.workflowId),
+                  ) ?? false,
               sameRoute: (id, cli, model) =>
                 this.bots
                   .list()
@@ -2057,6 +2104,7 @@ export class NativeSessionRunner {
             if (!entry.payload.repairRound) continue;
             const wf = this.getSpecWorkflows?.()
               ?.store.list(cwd)
+              .filter(scoped())
               .find(w => w.id === entry.payload.workflowId);
             if (
               !wf ||
@@ -2119,6 +2167,7 @@ export class NativeSessionRunner {
           const service = this.getSpecWorkflows?.();
           const wf = service?.store
             .list(cwd)
+            .filter(scoped())
             .find(w => w.reviewGroupId === args.groupId && !w.freezeManifest);
           const ids = new Set(args.message.match(/\bANN-[a-f0-9]{8}\b/g));
           if (
@@ -2155,7 +2204,7 @@ export class NativeSessionRunner {
             args.targetFiles.every(f => typeof f === 'string')
           ) {
             const draft = draftDocumentWorkflow(
-              this.getSpecWorkflows?.()?.store.list(cwd) ?? [],
+              this.getSpecWorkflows?.()?.store.list(cwd).filter(scoped()) ?? [],
               args.targetFiles,
             );
             if (draft) {
@@ -2175,9 +2224,10 @@ export class NativeSessionRunner {
               .list()
               .filter(b => b.status === 'enabled')
               .map(b => b.id),
-            hasFrozenSpec: this.listRecentSpecWorkflows(repoIds).some(
-              wf => wf.frozen,
-            ),
+            hasFrozenSpec: !!this.getSpecWorkflows?.()
+              ?.store.list(cwd)
+              .filter(scoped())
+              .some(w => w.status === 'frozen' || w.status === 'handed_off'),
             hasSpecAlignmentEvidence: this.hasSpecAlignmentEvidence(
               session,
               repoIds,
@@ -2194,7 +2244,9 @@ export class NativeSessionRunner {
       let pendingReviewDecision = false;
       let activeWorkflowId: string | undefined;
       const pendingDecisions = () =>
-        this.journalStore.pendingDecisions(session.id, post.channelId);
+        this.journalStore
+          .pendingDecisions(session.id, post.channelId)
+          .filter(row => !scope || row.createdAt >= scope.startedAt);
       const recordDecision = (
         args: Record<string, unknown>,
         repairRound?: number,
@@ -2551,6 +2603,26 @@ export class NativeSessionRunner {
         try {
           if (!hostToolNames.has(toolName) || !isCurrent())
             throw Error('Host tool unavailable in this turn');
+          const assertToolScope = () => {
+            if (hostPermission.blockedReview(toolName, args))
+              throw Error(
+                JSON.stringify({
+                  code: 'MANAGED_DOCUMENT_UNAVAILABLE',
+                  retryable: false,
+                  next: 'Check current project and workflow status. Restore registered documents before retrying.',
+                }),
+              );
+
+            if (registered && !currentRepository(this.store, registered))
+              throw Error('Project identity changed.');
+            if (
+              scope &&
+              sessionWorkflowScope(this.store, session.id)?.postId !==
+                scope.postId
+            )
+              throw Error('Workflow request superseded.');
+          };
+          assertToolScope();
           checkDispatchStage(toolName, args);
           if (
             toolName === 'thread_inspect_diff' ||
@@ -2613,6 +2685,7 @@ export class NativeSessionRunner {
               throw Error(
                 'The approved turn or project permission has changed',
               );
+            assertToolScope();
             checkDispatchStage(toolName, args);
           }
           permission = permission === 'manual' ? 'approved' : 'policy_allowed';
@@ -2645,12 +2718,9 @@ export class NativeSessionRunner {
               args.mode === 'append_phase' || args.mode === 'amend'
                 ? args.mode
                 : 'replace';
-            const [priorSnapshot, previous] =
-              this.journalStore.listDistinctTurnPlanSnapshots(
-                session.id,
-                post.channelId,
-                2,
-              );
+            const [priorSnapshot, previous] = this.journalStore
+              .listDistinctTurnPlanSnapshots(session.id, post.channelId, 2)
+              .filter(row => !scope || row.createdAt >= scope.startedAt);
             const priorPhases: typeof normalized.phases = priorSnapshot
               ? activeSnapshotPhases(priorSnapshot, previous)
               : [];
@@ -2810,7 +2880,18 @@ export class NativeSessionRunner {
             projectReader &&
             reviewFileTools.some(tool => tool.name === toolName)
           ) {
-            result = await readReviewPage(cwd, toolName, args);
+            assertToolScope();
+            result = await readReviewPage(
+              cwd,
+              toolName,
+              args,
+              (path, directory) =>
+                !hostPermission.blockedReview(
+                  directory ? 'review_list_directory' : 'review_read_file',
+                  {path},
+                ),
+            );
+            assertToolScope();
           } else if (toolName === 'repo_inspect') {
             const repoId =
               typeof args.repoId === 'string' ? args.repoId.trim() : '';
@@ -2868,10 +2949,11 @@ export class NativeSessionRunner {
               throw new Error(
                 'Human sign-off must be recorded by the workbench.',
               );
-            const records = specWorkflows.store.list(cwd);
+            const records = specWorkflows.store.list(cwd).filter(scoped());
             if (
               ['review', 'revise', 'freeze'].includes(action) &&
               !args.workflowId &&
+              !args.changeId &&
               records.length > 1
             ) {
               throw new Error(
@@ -2969,9 +3051,7 @@ export class NativeSessionRunner {
                   ? w.id === args.workflowId
                   : requestedChangeId
                     ? w.changeId === requestedChangeId
-                    : w.status === 'drafting' ||
-                      w.status === 'reviewing' ||
-                      w.status === 'changes_requested',
+                    : false,
               );
               if (action === 'start' && !existingSame)
                 throw Error(
@@ -3016,7 +3096,11 @@ export class NativeSessionRunner {
                         SpecWorkflowService['startWorkflow']
                       >[0]['acceptancePlan'])
                     : undefined;
+                if (scope && records.length)
+                  throw Error('Use the current independent workflow ID.');
                 const wf = await specWorkflows.startWorkflow({
+                  repoId: session.repoId,
+                  independent: !!scope || !requestedChangeId,
                   workspacePath: cwd,
                   changeId: requestedChangeId,
                   sourceInstruction: post.content,
@@ -3031,6 +3115,8 @@ export class NativeSessionRunner {
                       ? args.runtimeEnvSetup
                       : undefined,
                 });
+                if (scope) bindWorkflowScope(this.store, session.id, scope, wf);
+                activeWorkflowId = wf.id;
                 if (this.publish) {
                   publishSessionPlanUpdate(
                     this.store,
@@ -3093,7 +3179,11 @@ export class NativeSessionRunner {
               const wfId =
                 typeof args.workflowId === 'string'
                   ? args.workflowId
-                  : specWorkflows.listWorkflows(cwd)[0]?.id;
+                  : records.find(
+                      w =>
+                        args.changeId === undefined ||
+                        args.changeId === w.changeId,
+                    )?.id;
               if (!wfId) {
                 throw new Error('No OpenSpec workflow found to review.');
               }
@@ -3185,7 +3275,11 @@ export class NativeSessionRunner {
               const wfId =
                 typeof args.workflowId === 'string'
                   ? args.workflowId
-                  : specWorkflows.listWorkflows(cwd)[0]?.id;
+                  : records.find(
+                      w =>
+                        args.changeId === undefined ||
+                        args.changeId === w.changeId,
+                    )?.id;
               if (!wfId) {
                 throw new Error('No OpenSpec workflow found to revise.');
               }
@@ -3255,7 +3349,11 @@ export class NativeSessionRunner {
               const wfId =
                 typeof args.workflowId === 'string'
                   ? args.workflowId
-                  : specWorkflows.listWorkflows(cwd)[0]?.id;
+                  : records.find(
+                      w =>
+                        args.changeId === undefined ||
+                        args.changeId === w.changeId,
+                    )?.id;
               if (!wfId) {
                 throw new Error('No OpenSpec workflow found to freeze.');
               }
@@ -3425,6 +3523,7 @@ export class NativeSessionRunner {
               args.workflowId !== undefined &&
               !this.getSpecWorkflows?.()
                 ?.listWorkflows(cwd)
+                .filter(scoped())
                 .some(
                   w =>
                     w.id === args.workflowId &&
@@ -3509,15 +3608,20 @@ export class NativeSessionRunner {
                 'QA acceptance services are not wired in this runtime.',
               );
             }
+            const planWorkflowId = () => {
+              const candidates = specWorkflows.store.list(cwd).filter(scoped());
+              return candidates.length === 1 ? candidates[0]?.id : undefined;
+            };
             const wfId =
               typeof args.workflowId === 'string' && args.workflowId.trim()
                 ? args.workflowId.trim()
-                : specWorkflows.listWorkflows(cwd)[0]?.id;
+                : planWorkflowId();
             if (!wfId) {
               throw new Error('workflowId is required for qa_acceptance_run.');
             }
             const wf = specWorkflows
               .listWorkflows(cwd)
+              .filter(scoped())
               .find(item => item.id === wfId);
             if (!wf)
               throw new Error(
@@ -3690,6 +3794,7 @@ export class NativeSessionRunner {
               'workflowId' in publication
                 ? this.getSpecWorkflows?.()
                     ?.store.list(cwd)
+                    .filter(scoped())
                     .find(w => w.id === publication.workflowId)
                 : undefined;
             if (wf?.status === 'drafting')
@@ -4100,37 +4205,40 @@ export class NativeSessionRunner {
         const service = this.getSpecWorkflows?.();
         if (!service) return false;
         const prior = this.journalStore.listTurnEntries(turnId);
-        return service.store.list(cwd).some(w => {
-          const last = w.reviewRounds.at(-1);
-          if (
-            !last ||
-            w.status !== 'changes_requested' ||
-            !reviewBudgetExhausted(w.reviewRounds)
-          )
-            return false;
-          const sameReview = prior.some(e => {
+        return service.store
+          .list(cwd)
+          .filter(scoped())
+          .some(w => {
+            const last = w.reviewRounds.at(-1);
             if (
-              e.attemptId === attemptId ||
-              e.sessionId !== session.id ||
-              e.kind !== 'tool_call' ||
-              e.payload.tool !== 'spec_workflow_run'
+              !last ||
+              w.status !== 'changes_requested' ||
+              !reviewBudgetExhausted(w.reviewRounds)
             )
               return false;
-            const input = e.payload.input as
-              {action?: string; workflowId?: string} | undefined;
+            const sameReview = prior.some(e => {
+              if (
+                e.attemptId === attemptId ||
+                e.sessionId !== session.id ||
+                e.kind !== 'tool_call' ||
+                e.payload.tool !== 'spec_workflow_run'
+              )
+                return false;
+              const input = e.payload.input as
+                {action?: string; workflowId?: string} | undefined;
+              return (
+                input?.action === 'review' &&
+                input.workflowId === w.id &&
+                e.createdAt <= last.startedAt &&
+                e.updatedAt >= last.completedAt
+              );
+            });
             return (
-              input?.action === 'review' &&
-              input.workflowId === w.id &&
-              e.createdAt <= last.startedAt &&
-              e.updatedAt >= last.completedAt
+              sameReview &&
+              !service.annotationBlockers(w).some(a => a.needsDecision) &&
+              pauseForBudget(w)
             );
           });
-          return (
-            sameReview &&
-            !service.annotationBlockers(w).some(a => a.needsDecision) &&
-            pauseForBudget(w)
-          );
-        });
       };
       if (restoreBudgetDecision()) {
         modelLabel = 'Harnessless';
@@ -4184,6 +4292,7 @@ export class NativeSessionRunner {
           .update(
             JSON.stringify([
               session.repoId,
+              ...(scope ? [scope.postId] : []),
               workspacePathKey(session.workspacePath),
               workspacePathKey(cwd),
               ...(hostToolsOnly ? ['chief-host-tools-v1'] : []),

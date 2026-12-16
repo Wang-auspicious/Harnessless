@@ -38,6 +38,7 @@ export async function readReviewPage(
   cwd: string,
   tool: string,
   args: Record<string, unknown>,
+  visible?: (path: string, directory: boolean) => boolean,
 ): Promise<string> {
   const path = args.path;
   const start = args.start ?? 1;
@@ -49,9 +50,11 @@ export async function readReviewPage(
     start < 1
   )
     throw new Error('A project path and a positive start index are required.');
-  const scope = {root: await realpath(cwd)};
+  const scope = {root: await realpath(cwd), singleLink: true};
   if (tool === 'review_list_directory') {
-    const entries = await directoryEntries(scope, path);
+    const entries = (await directoryEntries(scope, path)).filter(
+      e => !visible || visible(e.path, e.kind === 'directory'),
+    );
     const page = entries
       .slice(start - 1, start + 99)
       .map(entry => entry.path + (entry.kind === 'directory' ? '/' : ''));

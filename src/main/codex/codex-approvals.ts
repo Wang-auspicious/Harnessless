@@ -113,6 +113,8 @@ export class CodexApprovals {
       scope.mountedHost &&
       server === 'harnessless' &&
       (fullAccess ||
+        // Let the host return its non-retryable scope error without a user prompt.
+        scope.hostPermission?.blockedReview?.(tool, args) ||
         (scope.hostPermission?.autonomous(tool, args) ??
           tool === 'plan_update'))
     ) {

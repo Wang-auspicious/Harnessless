@@ -42,7 +42,7 @@ export function listChangePackageFiles(
       } catch {
         continue;
       }
-      if (st.isSymbolicLink()) {
+      if (st.isSymbolicLink() || (st.isFile() && st.nlink !== 1)) {
         throw new ForgeError(
           'POLICY_DENIED',
           'The change package contains a linked path.',

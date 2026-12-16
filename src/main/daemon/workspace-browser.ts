@@ -48,6 +48,7 @@ const nativeMimes: Record<string, string> = {
 const missing = () =>
   new ForgeError('NOT_FOUND', '找不到当前工作区中的文件。', 404);
 type Scope = {
+  singleLink?: boolean;
   root: string;
   commit?: string;
   base?: string;
@@ -631,6 +632,7 @@ async function* byteRange(
       const [actual, opened] = await Promise.all([stat(fresh), handle.stat()]);
       if (
         !opened.isFile() ||
+        (scope.singleLink && opened.nlink !== 1) ||
         actual.dev !== opened.dev ||
         actual.ino !== opened.ino
       )

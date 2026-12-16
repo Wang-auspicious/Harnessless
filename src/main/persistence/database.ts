@@ -1,3 +1,4 @@
+import {directoryIdentity} from './project-identity.ts';
 /**
  * Single-writer SQLite WAL + FTS5 Store (`node:sqlite`) with nested transaction
  * savepoints and `afterCommit` durable effect hooks.
@@ -610,6 +611,8 @@ export class ForgeStore {
         now,
         now,
       );
+    const identity = directoryIdentity(input.localPath);
+    if (identity) this.setMeta('repository-identity:' + id, identity);
     return this.getRepository(id)!;
   }
 
