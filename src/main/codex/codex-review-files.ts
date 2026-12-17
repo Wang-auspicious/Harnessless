@@ -26,7 +26,7 @@ export const reviewFileTools = [
         type: 'integer',
         minimum: 1,
         description:
-          'Page cursor from the preceding response. Omit to start at the beginning.',
+          'Omit for the first page. Use only the one-based nextStart returned by the previous page. Stop at end or null. Do not estimate offsets from byte counts.',
       },
     },
     required: ['path'],
@@ -69,10 +69,21 @@ export async function readReviewPage(
   if (file.kind !== 'text')
     throw new Error(`Cannot review ${file.kind} file as text: ${path}`);
   const offset = start - 1;
-  const end = Math.min(offset + 16000, file.content.length);
+  if (offset >= file.content.length) return file.path + ' (nextStart: end)';
+  let end = Math.min(offset + 16000, file.content.length);
+  if (end < file.content.length) {
+    const newline = file.content.lastIndexOf('\n', end - 1);
+    if (newline >= offset) end = newline + 1;
+    else if (
+      /[\uD800-\uDBFF]/.test(file.content.charAt(end - 1)) ||
+      file.content.slice(end - 1, end + 1) === '\r\n'
+    )
+      end--;
+  }
   const firstLine = file.content.slice(0, offset).split('\n').length;
   const lines = file.content
     .slice(offset, end)
+    .replace(/\r?\n$/, '')
     .split(/\r?\n/)
     .map((line, i) => `${firstLine + i}: ${line}`);
   return [
