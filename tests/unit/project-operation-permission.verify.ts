@@ -26,6 +26,37 @@ import {
   projectPermission,
 } from '../../src/main/session/project-operation-permission.ts';
 
+test('review cursors keep numbered TSV rows intact across page boundaries', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'review-pages-'));
+  try {
+    const path = 'records.tsv';
+    const rows = [
+      'id\ttext',
+      'A\t' + '甲'.repeat(15980),
+      'B\t' + '乙'.repeat(40),
+      'C\tlast',
+    ];
+    writeFileSync(join(root, path), rows.join('\r\n'));
+    const first = await readReviewPage(root, 'review_read_file', {path});
+    const start = Number(first.match(/nextStart: (\d+)/)?.[1]);
+    const second = await readReviewPage(root, 'review_read_file', {
+      path,
+      start,
+    });
+    assert.deepEqual(second.split('\n'), [
+      'records.tsv (nextStart: end)',
+      '3: ' + rows[2],
+      '4: C\tlast',
+    ]);
+    assert.deepEqual(first.split('\n').slice(1), [
+      '1: id\ttext',
+      '2: ' + rows[1],
+    ]);
+  } finally {
+    rmSync(root, {recursive: true, force: true});
+  }
+});
+
 test('project authority survives reopening and each dispatch observes revocation, directory identity and exact one-use parameters', async () => {
   const root = mkdtempSync(join(tmpdir(), 'hl-authority-'));
   const dataDir = join(root, 'data');
