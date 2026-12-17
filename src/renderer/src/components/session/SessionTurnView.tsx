@@ -126,7 +126,71 @@ function buildActionPostForBlock(
   };
 }
 
-export function InlineDecisionPromptCard({
+function decisionText(text: string, language: StudioLang) {
+  return text
+    .replace(/\[VETO\]|\bVETO\b/g, t(language, '否决意见', 'Objection'))
+    .replace(/\[BLOCKING\]/g, t(language, '需要修正', 'Needs revision'))
+    .replace(/\[ADVISORY\]/g, t(language, '建议', 'Suggestion'));
+}
+
+export function PendingDecisions({
+  blocks,
+  language,
+  busy,
+  onResolveDecision,
+}: Pick<SessionTurnViewProps, 'language' | 'busy' | 'onResolveDecision'> & {
+  readonly blocks: readonly Extract<
+    SessionTimelineBlock,
+    {kind: 'decision_prompt'}
+  >[];
+}) {
+  const first = blocks[0];
+  if (!first) return null;
+  return (
+    <details
+      className="session-review-queue"
+      data-testid="chat-review-queue"
+      onKeyDown={event => {
+        const queue = event.currentTarget;
+        if (
+          event.key !== 'Escape' ||
+          !queue.open ||
+          event.nativeEvent.isComposing
+        )
+          return;
+        event.preventDefault();
+        event.stopPropagation();
+        queue.open = false;
+        queue.querySelector('summary')?.focus();
+      }}
+    >
+      <summary>
+        <CdsIcon name="Help" size="xs" />
+        <span className="session-review-count">
+          {t(language, `${blocks.length} 项待确认`, `${blocks.length} pending`)}
+        </span>
+        <span className="session-review-preview">
+          {decisionText(first.prompt.question, language)}
+        </span>
+        <CdsIcon name="CaretDown" size="xs" className="session-review-toggle" />
+      </summary>
+      <div className="session-review-choices">
+        {blocks.map(({prompt, seq}) => (
+          <InlineDecisionPromptCard
+            key={prompt.decisionId}
+            prompt={prompt}
+            language={language}
+            busy={busy}
+            seq={seq}
+            onResolveDecision={onResolveDecision}
+          />
+        ))}
+      </div>
+    </details>
+  );
+}
+
+function InlineDecisionPromptCard({
   prompt,
   seq,
   busy,
@@ -153,6 +217,14 @@ export function InlineDecisionPromptCard({
     : prompt.options;
   const needsSignature = options.some(o => o.requiresSignature);
   const locked = busy || resolvingOptionId !== null;
+  const summary = prompt.summary && (
+    <div className="session-decision-inline-summary">
+      {decisionText(prompt.summary, language)}
+    </div>
+  );
+  const longSummary =
+    prompt.summary &&
+    (prompt.summary.length > 96 || prompt.summary.includes('\n'));
 
   const handleChoose = async (opt: {
     readonly id?: string;
@@ -184,10 +256,20 @@ export function InlineDecisionPromptCard({
       data-decision-status={prompt.status}
       data-seq={seq}
     >
-      <div className="session-decision-inline-q">{prompt.question}</div>
-      {prompt.summary ? (
-        <div className="session-decision-inline-summary">{prompt.summary}</div>
-      ) : null}
+      <div className="session-decision-inline-q">
+        {decisionText(prompt.question, language)}
+      </div>
+      {longSummary && !isResolved ? (
+        <details className="session-decision-context">
+          <summary>
+            {t(language, '查看依据', 'Review context')}
+            <CdsIcon name="CaretDown" size="xs" />
+          </summary>
+          {summary}
+        </details>
+      ) : (
+        summary
+      )}
       {needsSignature && !isResolved && onResolveDecision && (
         <label className="session-decision-signature">
           {t(language, '审阅署名', 'Reviewer name')}
@@ -288,7 +370,7 @@ export function InlineDecisionPromptCard({
               <summary>
                 {t(language, '查看阻塞详情', 'View blocker details')}
               </summary>
-              {prompt.summary || prompt.question}
+              {decisionText(prompt.summary || prompt.question, language)}
               {prompt.options.map(o => (
                 <p key={o.id}>{o.description || o.label}</p>
               ))}
