@@ -660,6 +660,7 @@ export class NativeSessionRunner {
   readonly journalStore: SessionJournalStore;
   readonly turnMachine: TurnStateMachine;
   readonly persistentPool: PersistentCliPool;
+  private readonly channelWriters = new Map<string, Promise<void>>();
   private readonly getSpecWorkflows?: () => SpecWorkflowService | undefined;
   private readonly onNodePassed?: () => void;
   private readonly getRunAcceptance?: () => RunAcceptance | undefined;
@@ -1378,6 +1379,30 @@ export class NativeSessionRunner {
   }
 
   async respond(turn: NativeSessionTurnInput): Promise<NativeSessionTurnReply> {
+    const key = NativeSessionRunner.persistentKey(
+      turn.session.id,
+      turn.post.channelId,
+    );
+    const previous = this.channelWriters.get(key);
+    let release!: () => void;
+    const current = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    this.channelWriters.set(key, current);
+    try {
+      if (previous) await previous;
+      turn.signal?.throwIfAborted();
+      return await this.runTurn(turn);
+    } finally {
+      release();
+      if (this.channelWriters.get(key) === current)
+        this.channelWriters.delete(key);
+    }
+  }
+
+  private async runTurn(
+    turn: NativeSessionTurnInput,
+  ): Promise<NativeSessionTurnReply> {
     const {post, session, language} = turn;
     if (post.authorKind !== 'human' || post.sessionId !== session.id) {
       throw new Error('源消息与会话不匹配。');
