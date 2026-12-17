@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
+import {createHash, randomUUID} from 'node:crypto';
 import {
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -18,6 +19,71 @@ import type {
   ProjectVerificationConfig,
   V4SessionDetail,
 } from '../../src/shared/v4-types.ts';
+
+test('Archived run discovery isolates projects and rejects linked files', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'hl-history-'));
+  const dataDir = join(root, 'state');
+  const app = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
+  try {
+    await app.start();
+    const openProject = async (title: string) => {
+      const folderPath = join(root, title);
+      for (const change of ['first', 'second'])
+        mkdirSync(join(folderPath, 'docs', 'changes', change), {
+          recursive: true,
+        });
+      return (await app.master.onboardFolder({folderPath, title})).session;
+    };
+    const east = await openProject('east');
+    const west = await openProject('west');
+    const archive = join(dataDir, 'acceptance-history');
+    mkdirSync(archive, {recursive: true});
+    const file = (change: string) =>
+      join(
+        archive,
+        createHash('sha256')
+          .update(JSON.stringify([east.id, east.workspacePath, change]))
+          .digest('hex') + '.json',
+      );
+    const runs = [
+      {
+        title: 'Inspection',
+        startedAt: '2026-01-01T08:00:00Z',
+        source: 'QA',
+        text: 'Private notes',
+      },
+    ];
+    writeFileSync(file('first'), JSON.stringify(runs));
+    const unrelated = join(root, 'outside.json');
+    writeFileSync(unrelated, JSON.stringify(runs));
+    linkSync(unrelated, file('second'));
+    const history = (sessionId: string, query: string) =>
+      fetch(
+        app.httpServer.apiBaseUrl +
+          '/api/v4/sessions/' +
+          sessionId +
+          '/acceptance-digest/history?' +
+          query,
+        {
+          headers: {Authorization: 'Bearer ' + app.httpServer.sessionToken},
+        },
+      );
+    assert.deepEqual(await (await history(east.id, 'index=1')).json(), {
+      changes: ['first'],
+    });
+    assert.deepEqual(await (await history(west.id, 'index=1')).json(), {
+      changes: [],
+    });
+    assert.deepEqual(await (await history(east.id, 'changeId=first')).json(), {
+      runs,
+    });
+    assert.equal((await history(east.id, 'changeId=second')).status, 404);
+    assert.equal((await history(west.id, 'changeId=first')).status, 404);
+  } finally {
+    await app.stop();
+    rmSync(root, {recursive: true, force: true});
+  }
+});
 
 test('selected repository configuration uses CAS and binds real hybrid verification to its revision', async t => {
   const root = mkdtempSync(join(tmpdir(), 'forge-project-verification-'));
