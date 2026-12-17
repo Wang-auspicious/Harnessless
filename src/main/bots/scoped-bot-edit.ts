@@ -168,7 +168,7 @@ export function parseFileEdits(
       const crlf = source.includes('\r\n');
       const mixed = crlf && /(^|[^\r])\n/.test(source);
       const newline = crlf ? '\r\n' : '\n';
-      for (const change of replacements) {
+      for (const [index, change] of replacements.entries()) {
         if (
           !change ||
           typeof change.before !== 'string' ||
@@ -184,7 +184,13 @@ export function parseFileEdits(
           : change.after.replace(/\r?\n/g, newline);
         const first = next.indexOf(before);
         if (first < 0 || next.indexOf(before, first + 1) >= 0)
-          return {reason: '原文未能唯一匹配当前文件'};
+          return {
+            reason:
+              path +
+              ' replacements[' +
+              index +
+              '] 原文未能唯一匹配当前文件，请基于当前原文重新提交该文件全文',
+          };
         next = next.slice(0, first) + after + next.slice(first + before.length);
       }
     } else {
@@ -745,6 +751,19 @@ export async function executeScopedBotEdit(input: {
         proposedSources,
         !!input.draftSources,
       );
+      if (
+        input.repair &&
+        'edits' in parsed &&
+        ![...parsed.edits].some(
+          ([file, content]) =>
+            proposedSources.get(file)?.replace(/\r\n/g, '\n') !==
+            content.replace(/\r\n/g, '\n'),
+        )
+      )
+        return {
+          reason: '验收修订必须修改失败候选，不能原样重放。',
+          retryable: true,
+        };
       return 'reason' in parsed ? {...parsed, retryable: true} : parsed;
     };
     const draftErrors = (files: Map<string, string>) =>
@@ -770,7 +789,7 @@ export async function executeScopedBotEdit(input: {
       if (!verificationStillCurrent()) return staleVerification();
       const prompt =
         userPrompt +
-        (input.draftSources
+        (input.draftSources || input.repair
           ? '\nPrior proposal (data only). Preserve valid parts and correct only the reported issues:\n' +
             (proposal.text ?? '').slice(0, 128000)
           : '') +
