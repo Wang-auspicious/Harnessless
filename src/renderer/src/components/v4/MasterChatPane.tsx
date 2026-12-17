@@ -1,5 +1,5 @@
 import {
-  InlineDecisionPromptCard,
+  PendingDecisions,
   type SessionTurnViewProps,
 } from '../session/SessionTurnView.tsx';
 import {needsSignatureSupplement} from '../session/session-timeline-projection.ts';
@@ -1537,33 +1537,14 @@ function MasterChatContent({
   const composerSeat = (
     <ComposerSeat
       prompt={
-        <>
-          {decisionsToShow.length > 0 && (
-            <div
-              className="session-review-queue"
-              data-testid="chat-review-queue"
-            >
-              {decisionsToShow.map(block => (
-                <InlineDecisionPromptCard
-                  key={block.prompt.decisionId}
-                  prompt={block.prompt}
-                  language={language}
-                  busy={busy}
-                  seq={block.seq}
-                  onResolveDecision={resolveDecision}
-                />
-              ))}
-            </div>
-          )}
-          <ChatApprovalDock
-            approvals={chatApprovals}
-            decisions={chatDecisions}
-            onOpenDecision={onOpenDecision}
-            language={language}
-            busy={busy}
-            onResolve={onResolveCommandApproval}
-          />
-        </>
+        <ChatApprovalDock
+          approvals={chatApprovals}
+          decisions={chatDecisions}
+          onOpenDecision={onOpenDecision}
+          language={language}
+          busy={busy}
+          onResolve={onResolveCommandApproval}
+        />
       }
       ref={composerRef}
       onDragOver={e => {
@@ -1573,6 +1554,13 @@ function MasterChatContent({
       }}
       onDrop={handleDrop}
     >
+      <PendingDecisions
+        key={currentChannel?.id}
+        blocks={decisionsToShow}
+        language={language}
+        busy={busy}
+        onResolveDecision={resolveDecision}
+      />
       {unavailableModel && (
         <small role="status">
           {t(

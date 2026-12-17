@@ -176,10 +176,94 @@
 }
 
 .session-review-queue {
-  display: grid;
+  min-width: 0;
+  color: var(--mp-text-secondary);
+  font-size: var(--mp-text-footnote);
+  line-height: 1.5;
+}
+
+.session-review-queue > summary {
+  display: flex;
+  align-items: center;
   gap: 8px;
-  max-height: 32vh;
+  padding: 6px 8px;
+  cursor: pointer;
+  list-style: none;
+  border-radius: var(--mp-r6);
+}
+
+.session-review-queue > summary::-webkit-details-marker,
+.session-decision-context > summary::-webkit-details-marker {
+  display: none;
+}
+
+.session-decision-context > summary {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  color: var(--mp-text-secondary);
+  font-size: var(--mp-text-footnote);
+  list-style: none;
+  cursor: pointer;
+}
+
+.session-decision-context > summary:hover {
+  color: var(--mp-text);
+}
+
+.session-review-queue > summary:hover {
+  background: var(--cds-hover);
+}
+
+.session-review-queue > summary:focus-visible,
+.session-decision-context > summary:focus-visible {
+  outline: 2px solid var(--mp-focus);
+  outline-offset: -2px;
+}
+
+.session-review-count {
+  flex: none;
+  color: var(--mp-text);
+  font-weight: 500;
+}
+
+.session-review-preview {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.session-review-toggle {
+  margin-inline-start: auto;
+}
+
+.session-review-queue[open] .session-review-preview {
+  display: none;
+}
+
+.session-review-queue[open] .session-review-toggle,
+.session-decision-context[open] > summary > :last-child {
+  transform: rotate(180deg);
+}
+
+.session-review-choices {
+  max-height: 28vh;
   overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.session-review-choices > .session-decision-inline {
+  border: 0;
+  border-radius: 0;
+  padding: 4px 8px 10px;
+  background: transparent;
+  overflow-wrap: anywhere;
+}
+
+.session-review-choices > .session-decision-inline + .session-decision-inline {
+  border-top: 1px solid var(--mp-rule);
+  padding-top: 10px;
 }
 
 .session-decision-signature {
@@ -206,7 +290,7 @@
   background: var(--cds-surface-2, var(--mp-panel));
   color: var(--cds-ink, var(--mp-text));
   padding: 10px 12px;
-  font-size: 13px;
+  font-size: var(--mp-text-body);
   line-height: 20px;
 }
 
@@ -217,7 +301,8 @@
 
 .session-decision-inline-summary {
   margin-top: 4px;
-  font-size: 12px;
+  white-space: pre-line;
+  font-size: var(--mp-text-footnote);
   color: var(--cds-ink-secondary, var(--mp-text-secondary));
 }
 
@@ -241,7 +326,9 @@
 .session-decision-chip.is-interactive {
   cursor: pointer;
   padding: 5px 11px;
-  transition: background 0.14s ease, border-color 0.14s ease;
+  transition:
+    background 0.14s ease,
+    border-color 0.14s ease;
 }
 
 .session-decision-chip.is-interactive:hover:not(:disabled) {
