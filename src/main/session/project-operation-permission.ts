@@ -1,3 +1,4 @@
+import {validReviewFilter} from '../codex/codex-review-files.ts';
 import {failedIntegratedNode} from './session-plan-projection.ts';
 import {validDraft} from '../spec-workflow/acceptance-draft.ts';
 import {
@@ -872,8 +873,9 @@ export function turnHostPermission(
     if (
       !canUseAuto() ||
       !isSafeRelativeFilePath(path) ||
+      !validReviewFilter(tool, raw) ||
       Object.keys(raw).some(
-        k => !['path', 'start', 'description'].includes(k),
+        k => !['path', 'start', 'description', 'lines', 'contains'].includes(k),
       ) ||
       (raw.description !== undefined && typeof raw.description !== 'string') ||
       (start !== undefined &&

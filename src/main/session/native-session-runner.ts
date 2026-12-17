@@ -4397,7 +4397,7 @@ export class NativeSessionRunner {
           cwd,
         }) +
         (projectReader
-          ? '\nFor direct project evidence prefer review_list_directory and review_read_file. Read the current files before forming a conclusion. A failed command never proves a file is missing.'
+          ? '\nFor direct project evidence prefer review_list_directory and review_read_file. Request known line numbers together with lines or find literal identifiers with contains. Never guess character offsets. For full-file checks follow nextStart until end. A failed command never proves a file is missing.'
           : '');
 
       let followUpPaused = false;

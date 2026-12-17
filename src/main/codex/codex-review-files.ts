@@ -4,11 +4,66 @@ import {
   directoryEntries,
 } from '../daemon/workspace-browser.ts';
 
+const maxLines = 64;
+const maxTerms = 16;
+const maxTermLength = 160;
+const pageSize = 16000;
+
+const filters = {
+  lines: {
+    type: 'array',
+    items: {type: 'integer', minimum: 1},
+    minItems: 1,
+    maxItems: maxLines,
+    description:
+      'Read specific one-based line numbers together. Omit contains.',
+  },
+  contains: {
+    type: 'array',
+    items: {type: 'string', minLength: 1, maxLength: maxTermLength},
+    minItems: 1,
+    maxItems: maxTerms,
+    description:
+      'Return lines containing any of these literal strings. Case sensitive. Omit lines.',
+  },
+};
+
+type ReviewFilter = {lines?: number[]; contains?: string[]};
+
+export function validReviewFilter(
+  tool: string,
+  args: Readonly<Record<string, unknown>>,
+): args is Readonly<Record<string, unknown>> & ReviewFilter {
+  const {lines, contains} = args;
+  if (lines === undefined && contains === undefined) return true;
+  if (tool !== 'review_read_file') return false;
+  if (lines !== undefined)
+    return (
+      contains === undefined &&
+      Array.isArray(lines) &&
+      lines.length > 0 &&
+      lines.length <= maxLines &&
+      lines.every(n => Number.isSafeInteger(n) && n > 0)
+    );
+  return (
+    Array.isArray(contains) &&
+    contains.length > 0 &&
+    contains.length <= maxTerms &&
+    contains.every(
+      term =>
+        typeof term === 'string' &&
+        term.trim() &&
+        term.length <= maxTermLength &&
+        !/[\r\n]/.test(term),
+    )
+  );
+}
+
 export const reviewFileTools = [
   {
     name: 'review_read_file',
     description:
-      'Read a page of numbered lines from a UTF-8 text file in the current review repository.',
+      'Read numbered file lines in the review project. Use lines for known line numbers or contains for literal matches. Follow nextStart with the same filter.',
   },
   {
     name: 'review_list_directory',
@@ -22,6 +77,7 @@ export const reviewFileTools = [
     type: 'object',
     properties: {
       path: {type: 'string', description: 'Project-relative path.'},
+      ...(tool.name === 'review_read_file' ? filters : {}),
       start: {
         type: 'integer',
         minimum: 1,
@@ -33,6 +89,46 @@ export const reviewFileTools = [
     additionalProperties: false,
   },
 }));
+
+function numberedPage(
+  path: string,
+  text: string,
+  offset: number,
+  filter: ReviewFilter,
+): string {
+  const selected = filter.lines && new Set(filter.lines);
+  const rows: string[] = [];
+  let remaining = pageSize;
+  let cursor = 0;
+  for (let line = 1; cursor < text.length; line++) {
+    const begin = cursor;
+    const newline = text.indexOf('\n', begin);
+    cursor = newline < 0 ? text.length : newline + 1;
+    if (cursor <= offset || (selected && !selected.has(line))) continue;
+    if (filter.contains) {
+      const row = text.slice(begin, cursor);
+      if (!filter.contains.some(term => row.includes(term))) continue;
+    }
+    const from = Math.max(begin, offset);
+    if (cursor - from > remaining) {
+      if (rows.length) {
+        cursor = from;
+        break;
+      }
+      cursor = from + remaining;
+      if (
+        /[\uD800-\uDBFF]/.test(text.charAt(cursor - 1)) ||
+        text.slice(cursor - 1, cursor + 1) === '\r\n'
+      )
+        cursor--;
+    }
+    rows.push(line + ': ' + text.slice(from, cursor).replace(/\r?\n$/, ''));
+    remaining -= cursor - from;
+    if (newline < 0 || cursor <= newline) break;
+  }
+  const next = cursor < text.length ? cursor + 1 : 'end';
+  return [path + ' (nextStart: ' + next + ')', ...rows].join('\n');
+}
 
 export async function readReviewPage(
   cwd: string,
@@ -50,6 +146,10 @@ export async function readReviewPage(
     start < 1
   )
     throw new Error('A project path and a positive start index are required.');
+  if (!validReviewFilter(tool, args))
+    throw new Error(
+      'Use either positive line numbers or nonempty literal terms on a file.',
+    );
   const scope = {root: await realpath(cwd), singleLink: true};
   if (tool === 'review_list_directory') {
     const entries = (await directoryEntries(scope, path)).filter(
@@ -68,26 +168,5 @@ export async function readReviewPage(
   const file = await browserFilePreview(scope, path, 4 * 1024 * 1024);
   if (file.kind !== 'text')
     throw new Error(`Cannot review ${file.kind} file as text: ${path}`);
-  const offset = start - 1;
-  if (offset >= file.content.length) return file.path + ' (nextStart: end)';
-  let end = Math.min(offset + 16000, file.content.length);
-  if (end < file.content.length) {
-    const newline = file.content.lastIndexOf('\n', end - 1);
-    if (newline >= offset) end = newline + 1;
-    else if (
-      /[\uD800-\uDBFF]/.test(file.content.charAt(end - 1)) ||
-      file.content.slice(end - 1, end + 1) === '\r\n'
-    )
-      end--;
-  }
-  const firstLine = file.content.slice(0, offset).split('\n').length;
-  const lines = file.content
-    .slice(offset, end)
-    .replace(/\r?\n$/, '')
-    .split(/\r?\n/)
-    .map((line, i) => `${firstLine + i}: ${line}`);
-  return [
-    `${file.path} (nextStart: ${end < file.content.length ? end + 1 : 'end'})`,
-    ...lines,
-  ].join('\n');
+  return numberedPage(file.path, file.content, start - 1, args);
 }
