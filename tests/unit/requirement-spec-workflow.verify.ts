@@ -1,4 +1,5 @@
 import {
+  cardCompilation,
   draftAuthorScope,
   nextDraftDocument,
 } from '../../src/main/spec-workflow/draft-document-gate.ts';
@@ -1353,7 +1354,33 @@ test('staged workflow skips stub dump, preserves specialist modular specs/tasks 
       true,
     );
     const approvedText = readFileSync(prd, 'utf8');
+    writeFileSync(
+      join(changeDir, 'tasks.md'),
+      [
+        '---',
+        'project: demo-app',
+        'version: 1.0.0',
+        '---',
+        '- [ ] **Task 1.1.1** Add numbers <!-- id:1.1.1 deps:- owner:core-builder scope:src/add.ts req:REQ-01 cp:cp-1.1.1 verify:node --test -->',
+        '  - Add the two operands.',
+        '  - Acceptance: zero plus zero returns zero.',
+      ].join('\n'),
+    );
+    assert.equal(reviewed.triage?.requiresHumanSignOff, false);
+    assert.equal(reviewed.humanConfirmed, true);
+    assert.deepEqual(
+      cardCompilation(reviewed)?.cards.map(c => c.file),
+      ['tasks/Task-1.1.1.md'],
+    );
+    assert.equal(
+      cardCompilation({
+        ...reviewed,
+        triage: {...reviewed.triage!, requiresHumanSignOff: true},
+      }),
+      undefined,
+    );
     writeFileSync(prd, approvedText + 'Changed after review');
+    assert.equal(cardCompilation(reviewed), undefined);
     assert.equal(
       draftAuthorScope(reviewed, 'architect-lead', [base + 'tasks.md']),
       false,
