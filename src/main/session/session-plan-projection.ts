@@ -1525,10 +1525,34 @@ export function projectSessionPlan(
   }));
 
   if (activeChangeId && ws && source !== 'threads') {
+    const reviewRound =
+      managedDraft && draft.status === 'changes_requested'
+        ? draft.reviewRounds?.at(-1)?.round
+        : undefined;
+    const awaitingRepair =
+      reviewRound !== undefined &&
+      journalStore
+        .pendingDecisions(
+          sessionId,
+          channelId === DEFAULT_CHANNEL_ID
+            ? (normalizeSessionChannelId(store, sessionId, 'main') ?? channelId)
+            : channelId,
+        )
+        .some(
+          entry =>
+            (!scope || entry.createdAt >= scope.startedAt) &&
+            entry.payload.workflowId === draft?.id &&
+            entry.payload.repairRound === reviewRound,
+        );
     phases = nodeAcceptancePlan(
       store,
       {sessionId, channelId, workspace: ws, changeId: activeChangeId},
       phases,
+      awaitingRepair
+        ? 'awaiting_repair'
+        : reviewRound !== undefined
+          ? 'changes_requested'
+          : undefined,
     );
   }
   const previousPlans: SessionPlanHistoryEntry[] = [];
