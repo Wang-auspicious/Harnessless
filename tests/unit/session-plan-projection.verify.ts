@@ -12,7 +12,13 @@ import {
   deliveryHold,
 } from '../../src/main/session/frozen-task-progress.ts';
 import assert from 'node:assert/strict';
-import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
@@ -355,7 +361,16 @@ test('only the current published draft counts for an idle writer and never compl
         "INSERT INTO req_spec_workflows(id,change_id,workspace_path,status,record_json,created_at,updated_at) VALUES(?,'demo',?,'drafting',?,?,?)",
       )
       .run(workflowId, workspaceDir, JSON.stringify(wf), time, time);
+    utimesSync(join(workspaceDir, file), 1, 1);
+    const other = join(workspaceDir, 'docs/changes/other');
+    mkdirSync(other, {recursive: true});
+    writeFileSync(
+      join(other, 'tasks.md'),
+      '## Export\n- [x] **Task 1.1.1** Export records <!-- id:1.1.1 -->\n',
+    );
     const plan = view();
+    assert.equal(plan.changeId, 'demo');
+    assert.equal(plan.phases[0]!.tasks[0]!.title, 'Implement timer');
     assert.equal(plan.source, 'spec_tasks');
     assert.equal(plan.completedCount, 0);
     assert.equal(plan.developmentCount, 0);
@@ -372,6 +387,26 @@ test('only the current published draft counts for an idle writer and never compl
       .prepare("UPDATE chief_threads SET status='ready' WHERE id=?")
       .run(thread);
     assert.equal(displayedPlanProgress(view()).doneCount, 0);
+    const tracked = (turnId: string, changeId: string) =>
+      env.journal.upsertStreamItem({
+        sessionId: session.id,
+        channelId: 'changes',
+        turnId,
+        attemptId: 1,
+        kind: 'plan_snapshot',
+        itemKey: 'plan_snapshot:' + turnId,
+        status: 'completed',
+        payload: {
+          changeId,
+          items: [{content: 'Review results', status: 'pending'}],
+        },
+      });
+    tracked('second', 'other');
+    const fromHistory = () =>
+      projectSessionPlan(store, session.id, {channelId: 'changes'});
+    assert.equal(fromHistory().changeId, 'other');
+    tracked('missing', 'deleted');
+    assert.equal(fromHistory().changeId, undefined);
   } finally {
     env.cleanup();
   }
