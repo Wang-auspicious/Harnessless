@@ -100,6 +100,55 @@ test(
   },
 );
 
+test('a copied Bot home continues its local transcript without writing to the original', async () => {
+  const {root, db, botWorkspaces} = makeEnv('bot-home-move-');
+  const botId = 'pm-analyst';
+  try {
+    const copy = new BotWorkspaceStore(join(root, 'copy'));
+    const open = (workspaces: BotWorkspaceStore) =>
+      new BotGroupRuntime({
+        db,
+        botWorkspaces: workspaces,
+        gateway: {
+          invokeAgentModel: async () => {
+            throw Error('unexpected model invocation');
+          },
+        },
+        invokeMember: async input => {
+          mkdirSync(dirname(input.sessionFile), {recursive: true});
+          writeFileSync(input.sessionFile, 'turn\n', {flag: 'a'});
+          return {
+            text: 'Done',
+            modelLabel: 'fixture',
+            transcriptPath: input.sessionFile,
+          };
+        },
+      });
+    const original = open(botWorkspaces);
+    const home = original.openHome(botId);
+    await original.sendMessage({groupId: home.id, text: 'First turn'});
+    await original.waitForIdle();
+    const source = original.openHome(botId).members[0]!.sessionFile!;
+    const local = join(
+      copy.botDirectory(botId),
+      'sessions',
+      'home',
+      'bot-home-session-pm-analyst.jsonl',
+    );
+    mkdirSync(dirname(local), {recursive: true});
+    writeFileSync(local, readFileSync(source));
+    const moved = open(copy);
+    await moved.sendMessage({groupId: home.id, text: 'Second turn'});
+    await moved.waitForIdle();
+    assert.equal(readFileSync(source, 'utf8'), 'turn\n');
+    assert.equal(readFileSync(local, 'utf8'), 'turn\nturn\n');
+    assert.equal(moved.openHome(botId).members[0]!.sessionFile, local);
+  } finally {
+    db.close();
+    rmSync(root, {recursive: true, force: true});
+  }
+});
+
 test('each bot home reopens its own native session without joining group membership or handing off mentions', async () => {
   const {root, db, botWorkspaces} = makeEnv('bot-home-chat-');
   try {
