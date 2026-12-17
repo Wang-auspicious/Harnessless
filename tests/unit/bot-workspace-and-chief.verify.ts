@@ -186,14 +186,24 @@ test('A direct review only reads the source project in a fresh native session', 
         code: 'POLICY_DENIED',
       });
     }
-    await send(review);
-    assert.equal(request?.cwd, source.workspacePath);
-    assert.equal(request?.readOnly, true);
-    assert.equal(request?.scopedWorktree, true);
-    assert.equal(request?.persistSession, false);
-    assert.equal(request?.resumeSessionId, undefined);
-    assert.equal(request?.sessionFile, undefined);
-    assert.equal(request?.inheritExternalMcp, false);
+    const direct = {
+      botId,
+      message: 'Check the project record independently',
+      repoId: source.repoId,
+      waitForReply: true,
+    };
+    for (const input of [direct, review]) {
+      await send(input);
+      assert.equal(request?.cwd, source.workspacePath);
+      assert.equal(request?.readOnly, true);
+      assert.equal(request?.scopedWorktree, true);
+      assert.equal(request?.persistSession, false);
+      assert.equal(request?.resumeSessionId, undefined);
+      assert.equal(request?.sessionFile, undefined);
+      assert.equal(request?.inheritExternalMcp, false);
+    }
+    await send({...direct, botId: 'core-builder'});
+    assert.equal(request?.persistSession, true);
   } finally {
     await runtime.stop();
     rmSync(root, {recursive: true, force: true});

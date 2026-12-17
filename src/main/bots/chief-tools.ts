@@ -59,7 +59,7 @@ const description: Record<ChiefToolName, string> = {
   bot_wake:
     '唤醒指定专职 Bot 的主聊并读取其模型配置。省略 cliId 和 model 即使用已保存配置。指定不同模型须给出 modelChangeReason 并经用户批准，批准后会修改默认配置。',
   bot_message:
-    '向专职 Bot 主聊发送任务消息。默认异步投递并使用目标 Bot 的模型。仅核对项目文件时，传当前 repoId 和 readOnly=true，使用独立只读会话，不指定目录或模型。按任务难度提出不同模型时填写 modelChangeReason，只有用户批准后才会投递。',
+    '向专职 Bot 主聊发送任务消息。默认异步投递并使用目标 Bot 的模型。项目核查传当前 repoId 和 readOnly=true，使用独立只读会话，不指定目录或模型。独立审校 Bot 在这种项目范围内默认只读。按任务难度提出不同模型时填写 modelChangeReason，只有用户批准后才会投递。',
   group_convene:
     '创建或复用绑定真实项目目录的多 Bot 讨论组，让多位专职 Bot 以全权限原生 CLI 真实读码并展开多视角讨论。',
   group_message:
@@ -406,26 +406,27 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
       },
       bot_message: async a => {
         const targetBot = master.botWorkspaces.get(a.botId);
-        const review = ctx.readOnlyReview || a.readOnly;
         const projectPath = resolveProjectPathForOrchestration(
           a.repoId,
           a.projectPath,
         );
-        if (
-          review &&
-          (!projectPath ||
-            !a.repoId ||
-            a.projectPath ||
-            !ctx.authorizedRepoIds.includes(a.repoId) ||
-            a.repoId !== sourceSession?.repoId ||
-            targetBot.status !== 'enabled' ||
-            targetBot.providerRoute ||
-            !['codex', 'pi'].includes(targetBot.primaryCli) ||
-            a.cliId ||
-            a.model ||
-            a.modelChangeReason ||
-            a.thinkingLevel)
-        )
+        const canReview =
+          !!projectPath &&
+          !!a.repoId &&
+          !a.projectPath &&
+          ctx.authorizedRepoIds.includes(a.repoId) &&
+          a.repoId === sourceSession?.repoId &&
+          targetBot.status === 'enabled' &&
+          !targetBot.providerRoute &&
+          ['codex', 'pi'].includes(targetBot.primaryCli) &&
+          !a.cliId &&
+          !a.model &&
+          !a.modelChangeReason &&
+          !a.thinkingLevel;
+        const review =
+          ctx.readOnlyReview ||
+          (a.readOnly ?? (canReview && targetBot.id === 'independent-critic'));
+        if (review && !canReview)
           throw new ForgeError(
             'POLICY_DENIED',
             'Review requires the current project and the assigned native model.',
