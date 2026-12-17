@@ -74,6 +74,9 @@ const COMPACT_JOURNAL_INPUT_KEYS = [
   'file_path',
   'filePath',
   'path',
+  'start',
+  'lines',
+  'contains',
   'pattern',
   'query',
   'url',
@@ -139,9 +142,14 @@ export function compactToolInputForJournal(
       }
     } else if (typeof val === 'boolean' || typeof val === 'number') {
       out[key] = val;
+    } else if (Array.isArray(val) && key === 'lines') {
+      const lines = val
+        .filter(n => Number.isSafeInteger(n) && n > 0)
+        .slice(0, 64);
+      if (lines.length) out[key] = lines;
     } else if (
       Array.isArray(val) &&
-      (key === 'memberBotIds' || key === 'artifacts')
+      (key === 'memberBotIds' || key === 'artifacts' || key === 'contains')
     ) {
       const members = val
         .filter(
