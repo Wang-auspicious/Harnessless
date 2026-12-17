@@ -280,6 +280,7 @@ export class ForgeRuntime {
       this.orchestration.failDispatch(
         String(row.id),
         'Worker interrupted by host restart.',
+        'interrupted',
       );
     }
     this.wakeChief(undefined, true);

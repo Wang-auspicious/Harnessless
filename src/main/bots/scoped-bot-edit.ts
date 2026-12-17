@@ -176,14 +176,14 @@ export function parseFileEdits(
           typeof change.after !== 'string'
         )
           return {reason: '缺少替换所需的原文和新文'};
-        const before = mixed
-          ? change.before
-          : change.before.replace(/\r?\n/g, newline);
-        const after = mixed
-          ? change.after
-          : change.after.replace(/\r?\n/g, newline);
+        const lf = change.before.replace(/\r\n/g, '\n');
+        const normalized = next.replace(/\r\n/g, '\n');
+        const match = normalized.indexOf(lf);
+        const localNewline = mixed && next.includes(lf) ? '\n' : newline;
+        const before = lf.replace(/\n/g, localNewline);
+        const after = change.after.replace(/\r?\n/g, localNewline);
         const first = next.indexOf(before);
-        if (first < 0 || next.indexOf(before, first + 1) >= 0)
+        if (first < 0 || match < 0 || normalized.indexOf(lf, match + 1) >= 0)
           return {
             reason:
               path +
@@ -1158,7 +1158,7 @@ export async function executeScopedBotEdit(input: {
       : detail.slice(-1800);
     return failure(
       `Verification failed on ${worktree.branchName}: ${verifyCommand} (exit ${result.exitCode}, timeout ${result.timedOut}).\n${log}`.trim(),
-      `验证失败。分支 ${worktree.branchName}，命令 ${verifyCommand}，退出码 ${result.exitCode}，超时：${result.timedOut ? '是' : '否'}。\n${log}`.trim(),
+      `验证失败。分支 ${worktree.branchName}，验证入口 ${verifyCommand}，整体验证退出码 ${result.exitCode}，超时：${result.timedOut ? '是' : '否'}。\n${log}`.trim(),
     );
   };
   if (!verificationStillCurrent()) return staleVerification();

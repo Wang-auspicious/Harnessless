@@ -47,6 +47,10 @@ HARNESSLESS orchestration worker-start --task <task_id> --worktree new-child --a
 
 静默、超时或 `unverifiable` 存活性永远不能证明进程已退出。所有重试必须通过 `--retry-of <dispatch_id>` 挂在原 Task 上，连续 3 次启动失败触发 `circuit_broken` 自动熔断，禁止靠新建 Run 或同名 Task 绕过。
 
+即时编码派工以当前派工内同一 Worker 的启动和模型回复或完成事件识别有效执行。提案无法应用、测试失败按失败结论结算，独立验收拒绝只允许针对当前检查点原任务修订。启动失败次数只继承同任务上一派工，正常结算清零，重复终态通知不计数。Outbox 只对尚未启动的队列项记录启动失败。
+
+人工复位请求须在当前会话提供 `taskId` 和 `expectedDispatchId`。即时派工只给最新熔断记录写入一次 `breaker_reset_at`，保留原终态与失败次数。后续准入和重试上限从此边界计算，新派工以 `retry_of_dispatch_id` 连接前次记录，继续执行冻结范围、存活性和独立验收检查。
+
 ## References
 
 | Situation | Reference |

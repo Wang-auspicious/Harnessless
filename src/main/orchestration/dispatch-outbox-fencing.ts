@@ -161,18 +161,25 @@ export class DispatchOutboxFencing {
         }
       }
 
-      const prevStrikes = input.retryOfDispatchId
-        ? Number(
-            (
-              this.db
-                .prepare(
-                  'SELECT launch_strike_count FROM orch_dispatch_outbox WHERE dispatch_id=?',
-                )
-                .get(input.retryOfDispatchId) as
-                {readonly launch_strike_count?: number} | undefined
-            )?.launch_strike_count ?? 0,
-          )
-        : 0;
+      const latest = this.db
+        .prepare(
+          'SELECT * FROM orch_dispatch_outbox WHERE task_id=? ORDER BY dispatch_epoch DESC LIMIT 1',
+        )
+        .get(input.taskId);
+      const prior = latest && this.mapRow(latest);
+      if (
+        (input.retryOfDispatchId &&
+          input.retryOfDispatchId !== prior?.dispatchId) ||
+        (prior &&
+          (prior.processState !== 'destroyed' || prior.outboxState !== 'ended'))
+      ) {
+        throw new ForgeError(
+          'CONFLICT',
+          'Retry requires the latest stopped dispatch of the same task.',
+          409,
+        );
+      }
+      const prevStrikes = prior?.launchStrikeCount ?? 0;
       const nextEpoch = this.currentEpoch(input.taskId) + 1;
 
       this.db
@@ -188,7 +195,7 @@ export class DispatchOutboxFencing {
           dispatchId,
           input.taskId,
           input.parentDispatchId ?? null,
-          input.retryOfDispatchId ?? null,
+          prior?.dispatchId ?? null,
           nextEpoch,
           input.specVersion,
           JSON.stringify(input.fileScope),
@@ -211,7 +218,7 @@ export class DispatchOutboxFencing {
     const now = new Date().toISOString();
     this.db
       .prepare(
-        "UPDATE orch_dispatch_outbox SET outbox_state='running', last_heartbeat_at=?, updated_at=? WHERE dispatch_id=?",
+        "UPDATE orch_dispatch_outbox SET outbox_state='running', launch_strike_count=0,last_heartbeat_at=?, updated_at=? WHERE dispatch_id=? AND outbox_state='queued'",
       )
       .run(now, now, dispatchId);
     return this.getOrThrow(dispatchId);
@@ -262,7 +269,11 @@ export class DispatchOutboxFencing {
         409,
       );
     }
-    if (rec.settledOutcome === 'failed' && outcome === 'succeeded') {
+    if (rec.settledOutcome === outcome) return rec;
+    if (
+      rec.settledOutcome !== 'pending' ||
+      !['running', 'queued'].includes(rec.outboxState)
+    ) {
       throw new ForgeError(
         'CONFLICT',
         'Settled failed outcome cannot be rewritten to succeeded.',
@@ -272,7 +283,7 @@ export class DispatchOutboxFencing {
     const now = new Date().toISOString();
     this.db
       .prepare(
-        "UPDATE orch_dispatch_outbox SET settled_outcome=?, outbox_state='ended', updated_at=? WHERE dispatch_id=?",
+        "UPDATE orch_dispatch_outbox SET settled_outcome=?, launch_strike_count=0,outbox_state='ended', updated_at=? WHERE dispatch_id=?",
       )
       .run(outcome, now, dispatchId);
     return this.getOrThrow(dispatchId);
@@ -306,23 +317,31 @@ export class DispatchOutboxFencing {
    */
   recordLaunchFailure(dispatchId: string): FencedDispatchRecord {
     const rec = this.getOrThrow(dispatchId);
+    if (
+      rec.outboxState !== 'queued' ||
+      rec.dispatchEpoch !== this.currentEpoch(rec.taskId)
+    )
+      return rec;
     const strikes = rec.launchStrikeCount + 1;
     const broken = strikes >= MAX_LAUNCH_STRIKES ? 1 : 0;
     const now = new Date().toISOString();
     this.db
       .prepare(
-        "UPDATE orch_dispatch_outbox SET launch_strike_count=?, circuit_broken=?, outbox_state='ended', process_state='destroyed', updated_at=? WHERE dispatch_id=?",
+        "UPDATE orch_dispatch_outbox SET launch_strike_count=?, circuit_broken=?, outbox_state='ended', process_state='destroyed', updated_at=? WHERE dispatch_id=? AND outbox_state='queued'",
       )
       .run(strikes, broken, now, dispatchId);
     return this.getOrThrow(dispatchId);
   }
 
-  resetCircuitBreakerByHuman(taskId: string): number {
+  resetCircuitBreakerByHuman(
+    taskId: string,
+    expectedDispatchId: string,
+  ): number {
     const res = this.db
       .prepare(
-        'UPDATE orch_dispatch_outbox SET circuit_broken=0, launch_strike_count=0 WHERE task_id=?',
+        'UPDATE orch_dispatch_outbox SET circuit_broken=0, launch_strike_count=0 WHERE task_id=? AND dispatch_id=? AND circuit_broken=1 AND dispatch_epoch=(SELECT MAX(dispatch_epoch) FROM orch_dispatch_outbox WHERE task_id=?)',
       )
-      .run(taskId);
+      .run(taskId, expectedDispatchId, taskId);
     return Number(res.changes ?? 0);
   }
 

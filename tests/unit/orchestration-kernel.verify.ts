@@ -148,7 +148,10 @@ test('task vs dispatch fencing rejects stale worker completions/heartbeats, prom
   try {
     const store = new ForgeStore(join(dir, 'harnessless.sqlite'));
     const orch = new OrchestrationStore(store.db);
-    const run = orch.createRun({objective: 'Fencing and DAG promotion'});
+    const run = orch.createRun({
+      objective: 'Fencing and DAG promotion',
+      sessionId: 's',
+    });
 
     const taskA = orch.createTask({
       runId: run.id,
@@ -275,10 +278,57 @@ test('task vs dispatch fencing rejects stale worker completions/heartbeats, prom
         immediateStart: true,
       });
       const res = orch.failDispatch(d.dispatch.id, `fail #${i}`);
+      assert.equal(
+        orch.failDispatch(d.dispatch.id, 'duplicate').dispatch.failureCount,
+        i,
+      );
       assert.equal(res.circuitBroken, i === 3);
       assert.equal(res.dispatch.status, i === 3 ? 'circuit_broken' : 'failed');
       assert.equal(res.task.status, i === 3 ? 'failed' : 'ready');
     }
+    const broken = orch.getLatestDispatchForTask(taskB.id)!;
+    const retry = () =>
+      orch.dispatchTask({
+        runId: run.id,
+        taskId: taskB.id,
+        providerKey: 'codex',
+        assigneeHandle: 'worker',
+        retryFailed: true,
+        immediateStart: true,
+      });
+    assert.throws(retry, /cannot be dispatched/);
+    assert.equal(
+      orch.resetCircuitBreakerByHuman('other', taskB.id, broken.id),
+      0,
+    );
+    assert.equal(orch.resetCircuitBreakerByHuman('s', taskB.id, broken.id), 1);
+    const reopened = new OrchestrationStore(store.db);
+    assert.equal(reopened.lastBreakerReset(taskB.id), 3);
+    assert.equal(
+      reopened.resetCircuitBreakerByHuman('s', taskB.id, broken.id),
+      0,
+    );
+    const fourth = retry();
+    assert.equal(fourth.dispatch.failureCount, 0);
+    assert.equal(orch.getDispatch(broken.id)?.failureCount, 3);
+    orch.failDispatch(fourth.dispatch.id, 'launch');
+    const fifth = retry();
+    assert.equal(fifth.dispatch.failureCount, 1);
+    assert.equal(
+      orch.settleWorkerReport({
+        taskId: taskB.id,
+        dispatchId: fifth.dispatch.id,
+        dispatchCapability: fifth.dispatchCapability,
+        outcome: 'failed',
+        result: {reason: 'test failure'},
+      }).action,
+      'settled',
+    );
+    assert.equal(
+      orch.failDispatch(fifth.dispatch.id, 'late').dispatch.failureCount,
+      0,
+    );
+    assert.equal(retry().dispatch.failureCount, 0);
 
     store.close();
   } finally {

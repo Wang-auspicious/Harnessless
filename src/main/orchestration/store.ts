@@ -680,6 +680,36 @@ export class OrchestrationStore {
 
   // ── Transactional Outbox Dispatch & Fencing ──────────────────────────────────
 
+  resetCircuitBreakerByHuman(
+    sessionId: string,
+    taskId: string,
+    dispatchId: string,
+  ) {
+    return Number(
+      this.db
+        .prepare(
+          `UPDATE orch_dispatches SET breaker_reset_at=?
+      WHERE id=? AND task_id=? AND status='circuit_broken' AND breaker_reset_at IS NULL
+      AND completed_at IS NOT NULL AND capability_revoked_at IS NOT NULL
+      AND EXISTS (SELECT 1 FROM orch_tasks t JOIN orch_runs r ON r.id=t.run_id
+        WHERE t.id=orch_dispatches.task_id AND t.status='failed' AND r.id=orch_dispatches.run_id
+        AND r.status='active' AND r.session_id=?)
+      AND id=(SELECT id FROM orch_dispatches WHERE task_id=? ORDER BY attempt_number DESC,rowid DESC LIMIT 1)`,
+        )
+        .run(nowIso(), dispatchId, taskId, sessionId, taskId).changes,
+    );
+  }
+
+  lastBreakerReset(taskId: string) {
+    return Number(
+      this.db
+        .prepare(
+          'SELECT MAX(attempt_number) AS n FROM orch_dispatches WHERE task_id=? AND breaker_reset_at IS NOT NULL',
+        )
+        .get(taskId)?.n ?? 0,
+    );
+  }
+
   dispatchTask(params: {
     readonly runId: string;
     readonly taskId: string;
@@ -691,6 +721,7 @@ export class OrchestrationStore {
     readonly immediateStart?: boolean;
     readonly enqueueOutbox?: boolean;
     readonly retryFailed?: boolean;
+    readonly repairCompletedDispatch?: string;
   }): {
     readonly dispatch: OrchDispatchRecord;
     readonly dispatchCapability: string;
@@ -721,30 +752,34 @@ export class OrchestrationStore {
         )
       )
         throw new Error(`Task ${task.id} has incomplete dependencies.`);
-      const previous =
-        params.retryFailed && task.status === 'failed'
-          ? this.getLatestDispatchForTask(task.id)
-          : null;
+      const previous = this.getLatestDispatchForTask(task.id);
+      const reset =
+        previous?.status === 'circuit_broken' &&
+        this.lastBreakerReset(task.id) === previous.attemptNumber;
+      const retry =
+        params.retryFailed &&
+        task.status === 'failed' &&
+        previous?.completedAt &&
+        (reset ||
+          previous.status === 'failed' ||
+          (quality && previous.status === 'completed'));
+      const repair =
+        quality?.stage === 'coding' &&
+        task.status === 'completed' &&
+        previous?.status === 'completed' &&
+        previous.id === params.repairCompletedDispatch &&
+        previous.worktreePath === params.worktreePath;
       if (
-        task.status !== 'ready' &&
-        !(
-          previous?.completedAt &&
-          (previous.status === 'failed' ||
-            (quality && previous.status === 'completed'))
-        )
+        (previous?.status === 'circuit_broken' && !reset) ||
+        (task.status !== 'ready' && !retry && !repair)
       ) {
         throw new Error(
           `Task ${params.taskId} cannot be dispatched from status "${task.status}" (must be "ready").`,
         );
       }
-
-      const prevRow = this.db
-        .prepare(
-          'SELECT COUNT(*) AS cnt, COALESCE(SUM(failure_count), 0) AS fails FROM orch_dispatches WHERE task_id = ?',
-        )
-        .get(params.taskId) as {cnt: number; fails: number};
-      const attemptNumber = Number(prevRow.cnt) + 1;
-      const priorFailures = Number(prevRow.fails);
+      const attemptNumber = (previous?.attemptNumber ?? 0) + 1;
+      const priorFailures =
+        previous?.status === 'failed' ? previous.failureCount : 0;
 
       const dispatchId = makeId('dsp');
       const dispatchCapability = randomBytes(24).toString('hex');
@@ -785,16 +820,17 @@ export class OrchestrationStore {
       this.db
         .prepare(
           `INSERT INTO orch_dispatches
-            (id, run_id, task_id, creator_dispatch_id, attempt_number, provider_key, assignee_handle, worktree_path,
+            (id, run_id, task_id, creator_dispatch_id, retry_of_dispatch_id, attempt_number, provider_key, assignee_handle, worktree_path,
              capability_hash, capability_revoked_at, status, failure_count, last_failure,
              dispatched_at, last_heartbeat_at, completed_at, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, NULL, ?, NULL, NULL, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, NULL, ?, NULL, NULL, ?)`,
         )
         .run(
           dispatchId,
           params.runId,
           params.taskId,
           params.creatorDispatchId ?? null,
+          previous?.id ?? null,
           attemptNumber,
           params.providerKey,
           params.assigneeHandle,
@@ -808,7 +844,7 @@ export class OrchestrationStore {
 
       this.db
         .prepare(
-          "UPDATE orch_tasks SET status = 'dispatched', assigned_provider = ? WHERE id = ?",
+          "UPDATE orch_tasks SET status = 'dispatched', completed_at=NULL,result_json=NULL, assigned_provider = ? WHERE id = ?",
         )
         .run(params.providerKey, params.taskId);
 
@@ -830,6 +866,7 @@ export class OrchestrationStore {
           JSON.stringify({
             taskId: params.taskId,
             dispatchId,
+            retryOfDispatchId: previous?.id ?? null,
             attemptNumber,
             providerKey: params.providerKey,
           }),
@@ -998,6 +1035,7 @@ export class OrchestrationStore {
   failDispatch(
     dispatchId: string,
     error: string,
+    kind: 'launch' | 'interrupted' = 'launch',
   ): {
     readonly dispatch: OrchDispatchRecord;
     readonly task: OrchTaskRecord;
@@ -1008,7 +1046,19 @@ export class OrchestrationStore {
       if (!dispatch) {
         throw new Error(`Unknown dispatch ${dispatchId}.`);
       }
-      const nextFailureCount = dispatch.failureCount + 1;
+      const task = this.getTask(dispatch.taskId)!;
+      if (
+        !['pending', 'dispatched'].includes(dispatch.status) ||
+        task.status !== 'dispatched' ||
+        this.getLatestDispatchForTask(task.id)?.id !== dispatch.id
+      )
+        return {
+          dispatch,
+          task,
+          circuitBroken: dispatch.status === 'circuit_broken',
+        };
+      const nextFailureCount =
+        kind === 'launch' ? dispatch.failureCount + 1 : 0;
       const circuitBroken = nextFailureCount >= CIRCUIT_BREAKER_LIMIT;
       const nextDispatchStatus: OrchDispatchStatus = circuitBroken
         ? 'circuit_broken'
@@ -1165,7 +1215,7 @@ export class OrchestrationStore {
     const dispatchUpdate = this.db
       .prepare(
         `UPDATE orch_dispatches
-         SET status = ?,
+         SET status = ?, failure_count=0,
              completed_at = ?,
              last_failure = CASE WHEN ? = 'failed' THEN ? ELSE last_failure END,
              capability_revoked_at = COALESCE(capability_revoked_at, ?)

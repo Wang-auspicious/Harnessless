@@ -3017,9 +3017,21 @@ export async function handleV4Route(
     }
     if (method === 'POST' && op === 'reset-breaker') {
       const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
-      const cleared = master.dispatchOutbox.resetCircuitBreakerByHuman(
-        String(body.taskId ?? ''),
-      );
+      const taskId = String(body.taskId ?? '');
+      const expected = String(body.expectedDispatchId ?? '');
+      const task = master.orchestration.getTask(taskId);
+      const cleared =
+        task &&
+        master.orchestration.getRun(task.runId)?.sessionId === sessionId &&
+        expected
+          ? expected.startsWith('DSP-')
+            ? master.dispatchOutbox.resetCircuitBreakerByHuman(taskId, expected)
+            : master.orchestration.resetCircuitBreakerByHuman(
+                sessionId,
+                taskId,
+                expected,
+              )
+          : 0;
       helpers.sendJson(res, 200, {cleared});
       return true;
     }

@@ -415,7 +415,9 @@ function routineOperation(
            JOIN orch_task_quality q ON q.task_id=t.id
            JOIN orch_dispatches d ON d.task_id=t.id AND d.run_id=t.run_id
            WHERE t.id=? AND r.session_id=? AND r.status='active' AND d.id=? AND d.worktree_path=?
-           AND ((t.status IN ('ready','failed') AND d.status='failed' AND d.failure_count<3 AND d.attempt_number<3)
+           AND ((t.status IN ('ready','failed') AND ((d.status='failed' AND d.failure_count<3 AND d.attempt_number<3+COALESCE(
+              (SELECT MAX(x.attempt_number) FROM orch_dispatches x WHERE x.task_id=t.id AND x.breaker_reset_at IS NOT NULL),0))
+              OR (d.status='circuit_broken' AND d.breaker_reset_at IS NOT NULL)))
              OR (?=1 AND t.status='completed' AND d.status='completed'))
            AND d.completed_at IS NOT NULL AND d.capability_revoked_at IS NOT NULL
            AND json_extract(q.binding_json,'$.stage')='coding'

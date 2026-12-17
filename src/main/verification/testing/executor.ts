@@ -69,21 +69,21 @@ function readJson(file: string): unknown {
 function browserArtifacts(root: string): TestArtifact[] {
   const artifacts: TestArtifact[] = [];
   let remainingBytes = 8 * 1024 * 1024;
-  const visit = (dir: string, prefix: string, depth: number) => {
+  const visit = (dir: string, prefix: string, depth: number, png: boolean) => {
     if (depth > 3 || !lstatSync(dir, {throwIfNoEntry: false})?.isDirectory())
       return;
     for (const entry of readdirSync(dir, {withFileTypes: true})) {
       if (artifacts.length >= 8 || remainingBytes <= 0) break;
       const path = join(dir, entry.name);
       const name = prefix + entry.name;
-      if (entry.isDirectory()) visit(path, `${name}/`, depth + 1);
+      if (entry.isDirectory()) visit(path, `${name}/`, depth + 1, png);
       if (!entry.isFile()) continue;
       const mediaType = entry.name.endsWith('.png')
         ? 'image/png'
         : entry.name === 'trace.zip'
           ? 'application/zip'
           : null;
-      if (!mediaType) continue;
+      if (!mediaType || (mediaType === 'image/png') !== png) continue;
       const info = lstatSync(path);
       if (!info.isFile() || info.size > remainingBytes) continue;
       const bytes = readFileSync(path);
@@ -103,7 +103,9 @@ function browserArtifacts(root: string): TestArtifact[] {
       });
     }
   };
-  visit(root, '', 0);
+  // Trace archives must not crowd out the screenshots needed by independent review.
+  visit(root, '', 0, true);
+  visit(root, '', 0, false);
   return artifacts;
 }
 

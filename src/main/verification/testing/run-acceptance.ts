@@ -307,6 +307,8 @@ export class RunAcceptance {
     const group = plan.policy.groups.find(
       item => `@integration/${item.id}` === binding.suite,
     );
+    // A completed coding dispatch can only reopen via the separately bounded failed-checkpoint repair.
+    if (binding.stage === 'coding' && task.status === 'completed') return;
     const latestPass = this.attempts(task.id).find(
       item => item.decision === 'PASS',
     );
@@ -314,7 +316,10 @@ export class RunAcceptance {
       latestPass && this.orch.getDispatch(latestPass.dispatchId)?.attemptNumber;
     const last =
       this.orch.getLatestDispatchForTask(task.id)?.attemptNumber ?? 0;
-    if (last - (accepted || 0) >= (group?.maxAttempts ?? 3))
+    if (
+      last - Math.max(accepted || 0, this.orch.lastBreakerReset(task.id)) >=
+      (group?.maxAttempts ?? 3)
+    )
       return conflict(
         'The retry budget has been reached. Review the retained failure evidence before starting a new attempt.',
       );
