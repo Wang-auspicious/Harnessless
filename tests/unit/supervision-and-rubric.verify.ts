@@ -17,6 +17,57 @@ import {
   isTruncatedOrProtocolFailureText,
 } from '../../src/shared/turn-notice-classifier.ts';
 
+test('an interactive check needs evidence from its own worker turn', t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  db.exec(
+    'CREATE TABLE chief_thread_events (id INTEGER PRIMARY KEY, thread_id TEXT, kind TEXT, data_json TEXT, created_at TEXT)',
+  );
+  const add = (kind: string, data: object = {}) =>
+    db
+      .prepare(
+        "INSERT INTO chief_thread_events(thread_id,kind,data_json,created_at) VALUES('review',?,?,datetime('now'))",
+      )
+      .run(kind, JSON.stringify(data));
+  const check = (goal: string) =>
+    evaluateWorkerTurnCompleteness({
+      threadId: 'review',
+      threadKind: 'research',
+      goal,
+      replyText: 'Reviewed the current files.',
+      status: 'done',
+      expectCodeChanges: false,
+      trace: readThreadIntermediateTrace(db, 'review', {currentTurnOnly: true}),
+    });
+  const visit = '打开隔离副本，在浏览器里实际点击图上的城市并截图。';
+  add('worker-start');
+  add('tool-result', {
+    toolName: 'PowerShell',
+    command: 'npx playwright test',
+    status: 'completed',
+  });
+  assert.equal(check(visit).verdict, 'complete');
+  add('worker-start');
+  assert.equal(check(visit).verdict, 'unverified');
+  add('tool-result', {
+    toolName: 'PowerShell',
+    command: 'npx playwright test',
+    status: 'failed',
+  });
+  add('tool-result', {
+    toolName: 'review_read_file',
+    output: 'playwright test',
+    status: 'completed',
+  });
+  assert.equal(check(visit).verdict, 'unverified');
+  assert.equal(
+    check('核实文件里的城市名称，禁止启动浏览器。').verdict,
+    'complete',
+  );
+  add('tool-result', {toolName: 'browser_click', status: 'completed'});
+  assert.equal(check(visit).verdict, 'complete');
+});
+
 function initTempGitRepo(): string {
   const dir = mkdtempSync(join(tmpdir(), 'harnessless-sup-'));
   const git = (args: string[]) =>
