@@ -1108,7 +1108,7 @@ body.studio .mp-chat-flow {
   width: 100%;
   max-width: 760px;
   margin-inline: auto;
-  padding: 24px clamp(24px, 4vw, 40px) 160px;
+  padding: 24px clamp(24px, 4vw, 40px) var(--transcript-end-padding, 160px);
   display: flex;
   flex-direction: column;
   gap: 20px;

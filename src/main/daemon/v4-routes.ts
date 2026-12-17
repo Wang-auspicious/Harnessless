@@ -31,6 +31,7 @@ import {
 import {runDeployedRuntimeVerification} from '../verification/e2e-runtime-verifier.ts';
 import {loadWorkspaceExecutionLedger} from '../orchestration/execution-ledger-store.ts';
 import {
+  availableChanges,
   buildAcceptanceDigest,
   resolveWorkspaceVisualArtifactPath,
   runLiveAcceptanceProbe,
@@ -3205,26 +3206,23 @@ export async function handleV4Route(
   if (acceptanceDigestMatch) {
     const sessionId = decodeURIComponent(acceptanceDigestMatch[1]!);
     const subAction = acceptanceDigestMatch[2] ?? '';
-    const detail = master.getSessionDetail(sessionId);
-    const ws = detail.session.workspacePath;
+    const ws = master.getStore().v4.getSessionOrThrow(sessionId).workspacePath;
     if (!ws) {
       helpers.sendJson(res, 404, {
         error: 'Workspace path is unavailable for this session.',
       });
       return true;
     }
+    const archiveDir = join(realpathSync(master.dataDir), 'acceptance-history');
     const archive = (changeId: string | null) => {
       const digest = createHash('sha256')
         .update(JSON.stringify([sessionId, ws, changeId]))
         .digest('hex');
-      const file = join(
-        realpathSync(master.dataDir),
-        'acceptance-history',
-        digest + '.json',
-      );
+      const file = join(archiveDir, digest + '.json');
       if (!existsSync(file) || realpathSync(file) !== file) return;
       const stat = lstatSync(file);
-      if (stat.isFile() && stat.size <= 4 * 1024 * 1024) return file;
+      if (stat.isFile() && stat.nlink === 1 && stat.size <= 4 * 1024 * 1024)
+        return file;
     };
     if (method === 'POST' && subAction === 'continue') {
       const body = asRecord(await helpers.readJsonBody(req));
@@ -3238,6 +3236,13 @@ export async function handleV4Route(
       return true;
     }
     if (method === 'GET' && subAction === 'history') {
+      if (url.searchParams.get('index') === '1') {
+        const changes = existsSync(archiveDir)
+          ? [null, ...availableChanges(ws)].filter(id => archive(id))
+          : [];
+        helpers.sendJson(res, 200, {changes});
+        return true;
+      }
       const file = archive(url.searchParams.get('changeId'));
       if (!file) {
         helpers.sendJson(res, 404, {error: 'Run archive unavailable.'});
@@ -3266,7 +3271,7 @@ export async function handleV4Route(
       const digest = await buildAcceptanceDigest(
         ws,
         url.searchParams.get('changeId'),
-        detail.pins,
+        master.getSessionDetail(sessionId).pins,
       );
       helpers.sendJson(res, 200, {
         ...digest,

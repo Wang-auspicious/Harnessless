@@ -543,6 +543,32 @@
   padding: 4px 0;
 }
 
+.mpw-stream:has(> .mp-chat-flow > .qa-chat-history[open]) {
+  container-type: size;
+}
+.qa-chat-runs {
+  height: min(48vh, max(8rem, 100cqh - 4rem));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.qa-chat-runs > select {
+  max-width: 100%;
+  margin-bottom: 8px;
+  background: var(--ac-app-bg);
+  color: var(--ac-text-primary);
+  font: inherit;
+}
+.qa-archived-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.qa-record[open] > summary .qa-archived-title {
+  white-space: normal;
+}
+
 .qa-records {
   color: var(--mp-text);
   font-size: var(--cds-font-size-body);

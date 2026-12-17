@@ -1,4 +1,4 @@
-import {useEffect, useState} from 'react';
+import {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import type {
   AcceptanceBlockerItem,
   ArchivedProjectRun,
@@ -7,6 +7,7 @@ import type {
 import {v4Fetch} from '../../api/v4-client.ts';
 import {MpMarkdown} from './MpMarkdown.tsx';
 import {reviewSummary} from './approval/review-summary.ts';
+import './qa-acceptance-panel.css';
 import {t, type StudioLang} from './studioLocale.ts';
 
 function when(value: string, language: StudioLang) {
@@ -22,12 +23,101 @@ function when(value: string, language: StudioLang) {
       });
 }
 
+export function acceptanceHistoryPath(
+  apiBase: string,
+  changeId: string | null,
+) {
+  return (
+    apiBase +
+    '/history' +
+    (changeId ? '?changeId=' + encodeURIComponent(changeId) : '')
+  );
+}
+
+export function ChatRunHistory({
+  sessionId,
+  language,
+}: {
+  sessionId: string;
+  language: StudioLang;
+}) {
+  const apiBase =
+    '/api/v4/sessions/' + encodeURIComponent(sessionId) + '/acceptance-digest';
+  const [changes, setChanges] = useState<(string | null)[] | null>([]);
+  const [selection, setSelection] = useState(0);
+  const [open, setOpen] = useState(false);
+  const container = useRef<HTMLDetailsElement>(null);
+  useLayoutEffect(() => {
+    if (open) container.current?.scrollIntoView({block: 'nearest'});
+  }, [open]);
+  useEffect(() => {
+    let current = true;
+    void v4Fetch<{changes: (string | null)[]}>(apiBase + '/history?index=1')
+      .then(result => {
+        if (current) setChanges(result.changes);
+      })
+      .catch(() => {
+        if (current) setChanges(null);
+      });
+    return () => {
+      current = false;
+    };
+  }, [apiBase]);
+  if (!changes)
+    return (
+      <p className="qa-note">
+        {t(language, '读取本机记录失败', 'Could not read local history.')}
+      </p>
+    );
+  if (!changes.length) return null;
+  const path = acceptanceHistoryPath(apiBase, changes[selection] ?? null);
+  return (
+    <details
+      ref={container}
+      className="qa-details qa-chat-history"
+      data-testid="chat-run-history"
+      onToggle={event => setOpen(event.currentTarget.open)}
+    >
+      <summary>
+        {t(language, '本机验收记录', 'Local verification history')}
+      </summary>
+      {open && (
+        <div className="qa-chat-runs">
+          {changes.length > 1 && (
+            <select
+              aria-label={t(language, '选择记录范围', 'Select history scope')}
+              value={selection}
+              onChange={event =>
+                setSelection(Number(event.currentTarget.value))
+              }
+            >
+              {changes.map((change, index) => (
+                <option key={change ?? ''} value={index}>
+                  {change ?? t(language, '项目记录', 'Project records')}
+                </option>
+              ))}
+            </select>
+          )}
+          <AcceptanceHistory
+            key={path}
+            path={path}
+            language={language}
+            inline
+          />
+        </div>
+      )}
+    </details>
+  );
+}
+
 export function AcceptanceHistory({
   path,
   language,
+  inline = false,
 }: {
   path: string;
   language: StudioLang;
+  inline?: boolean;
 }) {
   const [runs, setRuns] = useState<ArchivedProjectRun[]>();
   const [error, setError] = useState(false);
@@ -56,7 +146,10 @@ export function AcceptanceHistory({
     groups.set(run.source, items);
   }
   return (
-    <div data-testid="qa-panel-history" className="qa-records">
+    <div
+      data-testid={inline ? undefined : 'qa-panel-history'}
+      className="qa-records"
+    >
       <div className="qa-note">
         {t(
           language,
@@ -80,7 +173,9 @@ export function AcceptanceHistory({
                 <time dateTime={r.startedAt}>
                   {when(r.startedAt, language)}
                 </time>
-                <span>{r.title}</span>
+                <span className="qa-archived-title" title={r.title}>
+                  {r.title}
+                </span>
               </summary>
               <div className="qa-archived-text">{r.text}</div>
             </details>
