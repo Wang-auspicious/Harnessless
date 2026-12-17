@@ -382,11 +382,12 @@ export async function searchWorkspaceFiles(
   if (query.startsWith('?')) {
     return searchFileContents(scope, query.slice(1).trim());
   }
+  const matches = (path: string) => path.toLowerCase().includes(query);
   const paths = await indexedPaths(scope);
   if (paths) {
     const found: WorkspaceTreeEntry[] = [];
     for (const path of paths) {
-      if (!path.toLowerCase().includes(query)) {
+      if (!matches(path)) {
         continue;
       }
       if (
@@ -404,19 +405,29 @@ export async function searchWorkspaceFiles(
     }
     return found;
   }
+  return scanWorkspaceFiles(scope, matches);
+}
+
+export async function scanWorkspaceFiles(
+  scope: Scope,
+  matches: (path: string) => boolean,
+  descend = (name: string) => name !== 'node_modules',
+  maxDirectories = 4096,
+): Promise<WorkspaceTreeEntry[]> {
   const hits: WorkspaceTreeEntry[] = [];
   const queue = [''];
   for (
     let pos = 0;
-    pos < queue.length && pos < 4096 && hits.length < 100;
+    pos < queue.length && pos < maxDirectories && hits.length < 100;
     pos++
   ) {
-    for (const node of await workspaceEntries(scope, queue[pos]!).catch(
+    for (const node of await directoryEntries(scope, queue[pos]!).catch(
       () => [],
     )) {
       if (node.kind === 'directory') {
-        if (node.name !== 'node_modules') queue.push(node.path);
-      } else if (node.path.toLowerCase().includes(query)) {
+        if (queue.length < maxDirectories && descend(node.name))
+          queue.push(node.path);
+      } else if (matches(node.path)) {
         hits.push(node);
         if (hits.length === 100) break;
       }

@@ -5,6 +5,7 @@ import {
   recoveryPrompt,
   parseRecovery,
 } from './frozen-recovery.ts';
+import {planningFiles} from '../spec-workflow/codebase-grounding.ts';
 import {planInstructions, planIds} from '../spec-workflow/acceptance-draft.ts';
 import {isProjectSessionId} from '../../shared/session-id-prefixes.ts';
 import {nodeDispatchBlock} from '../verification/testing/node-acceptance.ts';
@@ -2077,6 +2078,11 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     );
     const constraints = draft ? readDraft('docs/CONSTRAINTS.md') : null;
     const inputs = draft ? draftInputs(draft, writeScope[0]!) : [];
+    const sourcePaths =
+      draft &&
+      ['tasks', 'test'].includes(draftDocumentType(writeScope[0]!) ?? '')
+        ? await planningFiles(draftRoot)
+        : undefined;
     const baseline = JSON.stringify(inputs);
     const stillCurrent = () => {
       const live = currentDraft(thread);
@@ -2211,6 +2217,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                 initialize,
                 initialTestStillCurrent: currentPlan,
                 draftSources: draft ? draftSources : undefined,
+                sourcePaths,
                 draftStillCurrent: draft ? stillCurrent : undefined,
                 newTaskPlan:
                   draft &&

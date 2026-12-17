@@ -21,7 +21,10 @@ import {BotWorkspaceStore} from '../../src/main/bots/bot-workspace.ts';
 import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
 import {WorkspaceSuiteEngine} from '../../src/main/orchestration/workspace-suite-engine.ts';
 import {ForgeStore} from '../../src/main/persistence/database.ts';
-import {runParallelCodebaseGrounding} from '../../src/main/spec-workflow/codebase-grounding.ts';
+import {
+  planningFiles,
+  runParallelCodebaseGrounding,
+} from '../../src/main/spec-workflow/codebase-grounding.ts';
 import {
   parseAnnotationVotes,
   listDocAnnotations,
@@ -94,6 +97,17 @@ test('Parallel codebase grounding handles non-Git workspace safely and rejects p
     );
     writeFileSync(join(ws, 'tests', 'smoke.test.ts'), 'export {};\n', 'utf8');
 
+    mkdirSync(join(ws, '.private'));
+    writeFileSync(join(ws, '.private', 'hidden.ts'), '');
+    writeFileSync(join(ws, 'src', 'credentials.py'), '');
+    writeFileSync(join(ws, 'src', 'reader.py'), 'print("private contents")');
+    writeFileSync(join(ws, '展厅.html'), '');
+    assert.deepEqual((await planningFiles(ws)).sort(), [
+      'package.json',
+      'src/reader.py',
+      'tests/smoke.test.ts',
+      '展厅.html',
+    ]);
     const report = await runParallelCodebaseGrounding(ws);
     assert.equal(report.probes.testsAndVcs.isGitRepo, false);
     assert.equal(report.probes.testsAndVcs.testFileCount, 1);

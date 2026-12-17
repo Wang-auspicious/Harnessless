@@ -1,3 +1,4 @@
+import {isConfiguredVerifyCommand} from '../../shared/repository-verification.ts';
 import {isSafeRelativeFilePath} from './scoped-file-path.ts';
 import {plannedInitialTest} from './initial-verification.ts';
 import {
@@ -12,6 +13,7 @@ import {
 } from '../orchestration/spec-task-graph.ts';
 import {extractFrontmatterMap} from './openspec-write-guard.ts';
 
+const MAX_VERIFY_LENGTH = 500;
 const line = dslString(1200, 1, /^[^\r\n]+$/);
 export const taskPlanSchema = dslObject({
   stages: dslArray(
@@ -27,7 +29,7 @@ export const taskPlanSchema = dslObject({
           req: dslArray(dslString(80, 1, /^REQ-[A-Za-z0-9_-]+$/), 1),
           steps: dslArray(line, 1),
           limits: line,
-          verify: dslString(500, 1, /^[^|\r\n]+$/),
+          verify: dslString(MAX_VERIFY_LENGTH, 1, /^[^|\r\n]+$/),
           expected: line,
         }),
         1,
@@ -157,7 +159,8 @@ export function renderTaskPlan(
     );
   const text = [body, ...graph, '```', ''].join('\n');
   const parsed = parseTasksMarkdown(text, input.changeId);
-  if (parsed.errors.length) throw Error(parsed.errors.join('\n'));
+  const errors = taskPlanErrors(parsed);
+  if (errors.length) throw Error(errors.join('\n'));
   if (
     parsed.stages.length !== stages.length ||
     parsed.stages.some(
@@ -211,7 +214,11 @@ export function renderTaskPlan(
   return text;
 }
 
-export function taskPlanErrors(parsed: ParsedTasksMdResult) {
+export function taskPlanErrors(
+  parsed: ParsedTasksMdResult,
+  sourcePaths: readonly string[] = [],
+) {
+  const existing = new Set(sourcePaths);
   const errors = [...parsed.errors];
   if (!parsed.tasks.length)
     errors.push(
@@ -236,6 +243,25 @@ export function taskPlanErrors(parsed: ParsedTasksMdResult) {
         'Line ' +
           task.lineNumber +
           ' must use the engineering owner core-builder. QA independently verifies.',
+      );
+    if (
+      !task.checked &&
+      task.verifyCommand &&
+      (task.verifyCommand.length > MAX_VERIFY_LENGTH ||
+        !isConfiguredVerifyCommand(task.verifyCommand))
+    )
+      errors.push(
+        `Line ${task.lineNumber} needs a real verify command of at most ${MAX_VERIFY_LENGTH} characters. Put manual checks and expected results in the steps. Run longer checks from a project script.`,
+      );
+    const joined = task.scope?.find(
+      path =>
+        !existing.has(path) &&
+        path.includes('+') &&
+        path.split('+').filter(part => existing.has(part)).length > 1,
+    );
+    if (joined)
+      errors.push(
+        `Line ${task.lineNumber} combines existing files in one scope: ${joined}. Separate project paths with commas.`,
       );
     const unsafe = task.scope?.filter(p => !isSafeRelativeFilePath(p));
     if (unsafe?.length)
