@@ -307,6 +307,8 @@ export class RunAcceptance {
     const group = plan.policy.groups.find(
       item => `@integration/${item.id}` === binding.suite,
     );
+    // A completed coding dispatch can only reopen via the separately bounded failed-checkpoint repair.
+    if (binding.stage === 'coding' && task.status === 'completed') return;
     const latestPass = this.attempts(task.id).find(
       item => item.decision === 'PASS',
     );

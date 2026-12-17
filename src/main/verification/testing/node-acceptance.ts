@@ -724,7 +724,18 @@ export async function verifyPlanNode(input: {
       }),
     });
   }
+  const claim = (task: SessionPlanTaskItem) =>
+    tree && owner.fileScope?.includes('package.json')
+      ? task.title.replace(/浏览器测试入口|后续(?:集成|接线)时由浏览器/g, '')
+      : task.title;
+  const needsVisualEvidence = (task: SessionPlanTaskItem) =>
+    /视觉验收|截图|交互|浏览器|页面|界面|弹窗|visual (?:check|acceptance)|screenshot|browser interaction|\bUI\b/i.test(
+      claim(task),
+    );
   let packet = JSON.stringify({
+    screenshotCitationRequiredFor: pending
+      .filter(needsVisualEvidence)
+      .map(step => step.id),
     taskId,
     title: selected.title,
     steps: batch
@@ -865,7 +876,7 @@ export async function verifyPlanNode(input: {
           packet,
           instructions +
             (images.length
-              ? ' Inspect the attached TestPilot screenshots in order. For each visual step include the exact relevant screenshot filename (including .png) and describe the observed evidence in reason. Reject unproven visual claims.'
+              ? ' Inspect the attached TestPilot screenshots in order. For every step in screenshotCitationRequiredFor (including browser tests and checkpoint summaries), independently cite a relevant exact screenshot filename including .png in that step’s reason and describe the visible evidence. Use the browser cases and test source for behavior a screenshot cannot show. Fail if evidence is insufficient. Reject unproven visual claims.'
               : ''),
           executor,
           binding,
@@ -1005,16 +1016,8 @@ export async function verifyPlanNode(input: {
       passed = false;
       reason = '表格缺少针对原要求的实测，不能靠抽取的片段通过。';
     }
-    const visualClaim =
-      tree && owner.fileScope?.includes('package.json')
-        ? task.title.replace(/浏览器测试入口|后续(?:集成|接线)时由浏览器/g, '')
-        : task.title;
-    if (
-      passed &&
-      /视觉验收|截图|交互|浏览器|页面|界面|弹窗|visual (?:check|acceptance)|screenshot|browser interaction|\bUI\b/i.test(
-        visualClaim,
-      )
-    ) {
+    const visualClaim = claim(task);
+    if (passed && needsVisualEvidence(task)) {
       const intermediate =
         visualEvidence.length > 0 &&
         screenshotNames.some(name => reason.includes(name)) &&
