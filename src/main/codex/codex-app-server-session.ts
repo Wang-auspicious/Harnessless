@@ -85,6 +85,7 @@ interface ActiveCodexTurn {
   readonly toolStarts: Map<string, number>;
   providerRetry?: LocalCliInvokeResult['providerInterruption'];
   turnId: string;
+  tokenCounts?: PersistentTurnContextUsage;
   finalText: string;
   streamedText: string;
   commentary: boolean;
@@ -1368,7 +1369,8 @@ export class CodexAppServerSession implements PersistentCliHandle {
     }
 
     if (method === 'thread/tokenUsage/updated') {
-      const total = asObj(params.tokenUsage ?? params.usage);
+      const envelope = asObj(params.tokenUsage ?? params.usage);
+      const total = asObj(envelope.total ?? envelope);
       const usage: PersistentTurnContextUsage = {
         inputTokens:
           typeof total.inputTokens === 'number'
@@ -1387,10 +1389,11 @@ export class CodexAppServerSession implements PersistentCliHandle {
             ? total.cachedInputTokens
             : undefined,
         contextWindow:
-          typeof total.modelContextWindow === 'number'
-            ? total.modelContextWindow
+          typeof envelope.modelContextWindow === 'number'
+            ? envelope.modelContextWindow
             : undefined,
       };
+      turn.tokenCounts = usage;
       turn.req.onContextUsage?.(usage);
       return;
     }
@@ -1591,6 +1594,19 @@ export class CodexAppServerSession implements PersistentCliHandle {
         cliId: 'codex',
         model: this.currentModel || done.req.model || '',
         text: finalOutput,
+        ...(this.spec.strictToolFree
+          ? {
+              diagnostics: {
+                finalHash: sha256Text(finalOutput),
+                source: done.finalText
+                  ? ('item' as const)
+                  : done.streamedText
+                    ? ('stream' as const)
+                    : ('empty' as const),
+                ...done.tokenCounts,
+              },
+            }
+          : {}),
         stderr:
           providerInterruption === 'server_overloaded'
             ? 'Codex server overloaded'
