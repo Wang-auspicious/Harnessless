@@ -156,6 +156,7 @@ function reviewReceipt(workflow: RequirementSpecWorkflow) {
   if (!round) return null;
   return {
     round: round.round,
+    diagnostics: round.diagnostics,
     stage: round.reviewStage ?? null,
     outcome: round.outcome,
     crossVendor: round.crossVendor,
@@ -2331,12 +2332,30 @@ export class NativeSessionRunner {
                 : 'Allow one additional targeted repair and review for ' +
                   reviewed.changeId +
                   ' after two repair rounds?',
-              summary: zh
-                ? '还剩 ' +
-                  openBlocking.length +
-                  ' 项未通过。追加一轮只复查这些项，冻结和外发仍需单独授权。'
-                : openBlocking.length +
-                  ' unresolved. One extra review covers only these items and does not authorize release.',
+              summary: [
+                receipt.reviewStage === 'spec'
+                  ? 'Requirement + Spec'
+                  : 'Task + Test',
+                ...openBlocking.map(
+                  f =>
+                    f.id +
+                    ' ' +
+                    (f.contract?.counterexample ?? f.summary) +
+                    ' → ' +
+                    (f.resolution ?? f.contract?.fix ?? '—'),
+                ),
+                ...(receipt.diagnostics?.missing ?? []),
+                ...(receipt.diagnostics?.invalid ?? []),
+                ...receipt.replies
+                  .filter(r => r.status === 'failed')
+                  .map(r => r.botName + ' ' + r.error),
+                receipt.diagnostics?.recovery,
+                zh
+                  ? '建议先按原关闭条件核对反例与回执。追加一次仅允许定向修订，暂停会保留草稿。冻结和外发仍需单独授权。'
+                  : 'Check the original counterexamples and receipts. One targeted repair does not authorize release.',
+              ]
+                .filter(Boolean)
+                .join('\n'),
               options: [
                 {
                   id: 'repair-once',
@@ -2386,6 +2405,16 @@ export class NativeSessionRunner {
       const draftDispatch = (workflow: RequirementSpecWorkflow) => {
         const dir = 'docs/changes/' + workflow.changeId + '/';
         const next = nextDraftDocument(workflow);
+        const obligations = workflow.critiqueFindings
+          .filter(f => f.severity === 'required')
+          .map(f => ({id: f.id, ...f.contract}));
+        const handoff = obligations.length
+          ? {
+              obligations,
+              trace:
+                'Include each CRIT ID as a separate token in an implementation step so card compilation preserves it. Keep implementation owner core-builder and QA verification separate. In test.md include a row AC-ID CRIT-ID REQ-ID task-id assertion for each. Before tasks_and_test use revise with acceptancePlan mapping each AC-ID to the same registered requirement and real suite acceptanceCases.',
+            }
+          : {};
         if (next.file?.startsWith('tasks/')) {
           const batch = cardCompilation(workflow);
           if (batch)
@@ -2402,6 +2431,7 @@ export class NativeSessionRunner {
             tool: 'spec_workflow_run',
             action: 'review',
             reviewStage: next.reviewStage,
+            ...handoff,
             workflowId: workflow.id,
           };
         const repoId = repoIds.find(
@@ -2416,6 +2446,7 @@ export class NativeSessionRunner {
             threadKind: 'engineering',
             autoStart: true,
           },
+          ...handoff,
           authors: [{botId: next.botId, targetFiles: [dir + next.file]}],
           instruction:
             'Publish this file. Follow draftDispatch from its receipt directly. The host supplies versioned read-only sources. Stop at spec for a requirements-only request.',
@@ -3268,7 +3299,7 @@ export class NativeSessionRunner {
                   .filter(
                     f =>
                       reviewed.triage?.tier !== 'T1' ||
-                      (f.status === 'open' && f.severity === 'blocking'),
+                      (f.status === 'open' && f.severity !== 'advisory'),
                   )
                   .map(f => ({
                     id: f.id,
@@ -3276,6 +3307,10 @@ export class NativeSessionRunner {
                     severity: f.severity,
                     status: f.status,
                     doc: f.targetDoc,
+                    handoff:
+                      f.severity === 'required'
+                        ? 'Use core-builder for implementation, retain QA responsibility for verification. Put this finding ID as standalone token in task card and test.md row AC-ID <finding-id> <REQ-ID> <task-id> <assertion>. Register AC-ID as a required TestPilot criterion for the same REQ-ID and map to a real suite acceptanceCases entry.'
+                        : undefined,
                     summary: f.summary,
                   })),
                 nextStep: budgetPause

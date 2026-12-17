@@ -101,6 +101,13 @@ export function renderTaskPlan(
             input.maxFiles +
             ' files. Split it and preserve dependencies.',
         );
+      const unsafe = task.scope.find(path => !isSafeRelativeFilePath(path));
+      if (unsafe)
+        throw Error(
+          task.key +
+            ' scope must name exact relative files, not a directory: ' +
+            unsafe,
+        );
       const id = ids.get(task.key)!;
       const deps = task.deps.map(key => {
         const dep = ids.get(key);
@@ -142,7 +149,9 @@ export function renderTaskPlan(
     body.split('<!--').length !== ids.size + stages.length + 1 ||
     body.split('-->').length !== ids.size + stages.length + 1
   )
-    throw Error('Unexpected Markdown metadata in task fields');
+    throw Error(
+      'Unexpected Markdown metadata in task fields. Return plain steps only. Remove HTML comments, task rows and Mermaid arrows. The host renders them.',
+    );
   const text = [body, ...graph, '```', ''].join('\n');
   const parsed = parseTasksMarkdown(text);
   if (parsed.errors.length) throw Error(parsed.errors.join('\n'));

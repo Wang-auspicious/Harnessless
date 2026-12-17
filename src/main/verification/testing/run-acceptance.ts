@@ -893,6 +893,8 @@ export class RunAcceptance {
         this.orch.getTask(taskId)?.status !== 'completed'
       )
         return conflict('The acceptance attempt was superseded.');
+      if (action === 'approve')
+        this.specs.recordRequiredAcceptance(card.workflowId, card.evidence!);
       const inserted = this.store.db
         .prepare('INSERT OR IGNORE INTO orch_quality_decisions VALUES (?, ?)')
         .run(evidenceId, JSON.stringify(decision));

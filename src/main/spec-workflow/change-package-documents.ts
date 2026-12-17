@@ -232,6 +232,26 @@ export function isSpecificationFile(file: string, prefix: string) {
   return rel !== 'tasks.md' && rel !== 'test.md' && !rel.startsWith('tasks/');
 }
 
+export function requirementDigest(w: RequirementSpecWorkflow) {
+  return sha256Canonical({
+    request: w.rawRequest,
+    requirements: w.requirements,
+    nonGoals: w.nonGoals,
+    decisions: w.openQuestions,
+    grounding: w.grounding,
+    constraints: ['CONSTRAINTS.md', 'DECISIONS.md'].map(name => {
+      const path = join(w.workspacePath, 'docs', name);
+      if (!existsSync(path)) return null;
+      if (
+        !reviewedFile(w.workspacePath, 'docs/' + name) ||
+        lstatSync(path).nlink > 1
+      )
+        throw new ForgeError('CONFLICT', 'Unsafe constraint path', 409);
+      return createHash('sha256').update(readFileSync(path)).digest('hex');
+    }),
+  });
+}
+
 export function currentSpecificationApproved(
   wf: RequirementSpecWorkflow,
   documents = reviewDocuments(wf),
@@ -239,7 +259,14 @@ export function currentSpecificationApproved(
   const review = wf.reviewRounds
     .filter(r => r.reviewStage === 'spec' || r.reviewStage === 'full')
     .at(-1);
-  if (review?.outcome !== 'approved') return false;
+  if (
+    review?.outcome !== 'approved' ||
+    review.requirementDigest !== requirementDigest(wf) ||
+    wf.reviewRounds.some(
+      r => r.round > review.round && r.diagnostics?.upstream.length,
+    )
+  )
+    return false;
   const prefix = 'docs/changes/' + wf.changeId + '/';
   return (
     review.specDigest ===

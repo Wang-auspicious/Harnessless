@@ -213,5 +213,8 @@ test('structured task plans preserve dependencies and compile only unfinished, a
   assert.throws(render, /cycle/);
   first.deps.pop();
   second.scope = ['../outside'];
-  assert.throws(render, /round-trip/);
+  assert.throws(
+    render,
+    /draw scope must name exact relative files.*\.\.\/outside/,
+  );
 });

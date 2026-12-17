@@ -23,6 +23,7 @@ import {WorkspaceSuiteEngine} from '../../src/main/orchestration/workspace-suite
 import {ForgeStore} from '../../src/main/persistence/database.ts';
 import {runParallelCodebaseGrounding} from '../../src/main/spec-workflow/codebase-grounding.ts';
 import {
+  parseAnnotationVotes,
   listDocAnnotations,
   createDocAnnotation,
   voteOnDocAnnotation,
@@ -471,6 +472,9 @@ test('Requirement-to-Spec closed loop enforces BotGroup blocking review, freeze 
     assert.throws(() => service.freezeWorkflow(started.id), /drifted/);
     service.reviseWorkflow(started.id, {bumpVersion: true});
     await service.runBotGroupReview(started.id);
+    await service.runBotGroupReview(started.id, {
+      reviewStage: 'tasks_and_test',
+    });
     assert.throws(() => service.freezeWorkflow(started.id), /human sign-off/);
     service.submitDecision(started.id, {confirmSpec: true});
     service.freezeWorkflow(started.id);
@@ -628,6 +632,7 @@ test('Task dispatch enforces spec freeze drift gate, preserves real errors, and 
       changeId: 'chg-receipt-loop',
       rawRequest: 'Implement deterministic receipt loop',
     });
+    await specService.runBotGroupReview(wf.id, {reviewStage: 'spec'});
     await specService.runBotGroupReview(wf.id);
     specService.freezeWorkflow(wf.id);
 
@@ -894,6 +899,7 @@ test('T1 merges one repair, requires fresh votes and retires an older optional Q
         status: 'enabled',
       });
     }
+    let reviewingTasks = false;
     let annotationId = '';
     let quote = '';
     const botGroups = new BotGroupRuntime({
@@ -901,6 +907,11 @@ test('T1 merges one repair, requires fresh votes and retires an older optional Q
       botWorkspaces,
       gateway: {} as never,
       invokeMember: async ({bot}) => {
+        if (!reviewingTasks)
+          return {
+            text: 'APPROVE',
+            modelLabel: 'pi · opencode-go/glm-5.3-flash',
+          };
         const text = !annotationId
           ? '[BLOCKING] [test.md#L13] 已有用户会话时直接打开默认浏览器可能复用个人配置并修改历史，' +
             (bot.id === 'pm-analyst' ? '影响用户' : '无法隔离') +
@@ -923,19 +934,21 @@ test('T1 merges one repair, requires fresh votes and retires an older optional Q
       rawRequest: 'Show the remaining time',
     });
     assert.equal(wf.triage?.tier, 'T1');
+    await service.runBotGroupReview(wf.id, {reviewStage: 'spec'});
+    reviewingTasks = true;
     const first = await service.runBotGroupReview(wf.id);
-    assert.equal(first.reviewRounds[0]?.blockingCount, 1);
+    assert.equal(first.reviewRounds[1]?.blockingCount, 1);
     assert.equal(first.critiqueFindings.length, 1);
     const unchanged = await service.runBotGroupReview(wf.id, {
       skipUnchangedRejection: true,
     });
-    assert.equal(unchanged.reviewRounds.length, 1);
+    assert.equal(unchanged.reviewRounds.length, 2);
     assert.equal(unchanged.status, 'changes_requested');
     annotationId = first.critiqueFindings[0]!.annotationId!;
     quote = 'Isolate browser storage';
     writeFileSync(path, readFileSync(path, 'utf8') + quote);
     service.reviseWorkflow(wf.id, {
-      resolveFindings: {'CRIT-R1-1': 'Use temporary storage.'},
+      resolveFindings: {'CRIT-R2-1': 'Use temporary storage.'},
     });
     const rejected = await service.runBotGroupReview(wf.id, {
       botIds: ['pm-analyst', 'independent-critic', 'qa-visual-verifier'],
@@ -1081,7 +1094,11 @@ test('Partial review round with any failed reviewer cannot mark approved, claim 
     });
     assert.equal(sameVendor.reviewRounds.at(-1)?.outcome, 'approved');
     assert.equal(sameVendor.reviewRounds.at(-1)?.crossVendor, false);
-    assert.equal(sameVendor.status, 'ready_to_freeze');
+    assert.equal(sameVendor.status, 'drafting');
+    assert.throws(
+      () => service.freezeWorkflow(wf.id),
+      /no complete BotGroup review/,
+    );
     const authorAlone = await service.runBotGroupReview(wf.id, {
       botIds: ['architect-lead'],
     });
@@ -1258,6 +1275,42 @@ test('staged workflow skips stub dump, preserves specialist modular specs/tasks 
     });
     assert.equal(reviewed.critiqueFindings[0]?.status, 'resolved');
     assert.equal(nextDraftDocument(reviewed).file, 'tasks.md');
+    assert.equal(reviewed.reviewRounds.at(-1)?.diagnostics?.mode, 'focused');
+    assert.equal(
+      nextDraftDocument({...reviewed, rawRequest: 'changed input'}).reviewStage,
+      'spec',
+    );
+    assert.equal(
+      nextDraftDocument({...reviewed, nonGoals: ['scope change']}).reviewStage,
+      'spec',
+    );
+    const item = listDocAnnotations(reviewed.workspacePath).annotations.find(
+      a => a.id === reviewed.critiqueFindings[0]?.annotationId,
+    )!;
+    const quote = 'unchanged literal clause';
+    const line =
+      'REVIEW_VOTE ' +
+      JSON.stringify({
+        id: 'CRIT-R1-1',
+        stance: 'agree',
+        note: 'checked',
+        quote,
+      });
+    const aliases = new Map([['CRIT-R1-1', item.id]]);
+    const parse = (text: string, content = quote) =>
+      parseAnnotationVotes(
+        text,
+        [item],
+        [{file: item.filePath, content}],
+        aliases,
+      );
+    assert.equal(parse(line).votes.get(item.id)?.stance, 'agree');
+    assert.equal(parse(line, 'different').votes.size, 0);
+    assert.equal(parse('REVIEW_VOTE {').invalid[0], 'json');
+    assert.equal(
+      parse(line + '\n' + line.replace('CRIT-R1-1', item.id)).votes.size,
+      0,
+    );
     assert.equal(
       draftAuthorScope(reviewed, 'architect-lead', [base + 'tasks.md']),
       true,
