@@ -1361,6 +1361,16 @@ test('a claimed step needs independent evidence and a changed input revokes depe
     assert.equal((await check(steps[0]!.id, 3)).ok, false);
     assert.ok(nodeDispatchBlock(phases(), 'T2'));
     assert.equal((await check(steps[0]!.id, 2)).ok, true);
+    const requestIndependentReview = () =>
+      verifyPlanNode({
+        store: env.store,
+        scope,
+        taskId: steps[0]!.id,
+        reviewer: 'independent',
+        readPlan: phases,
+        independently: async () => [],
+      });
+    await assert.rejects(requestIndependentReview(), /未绑定/);
     assert.ok(nodeDispatchBlock(phases(), 'T2'));
     assert.equal((await check(steps[1]!.id, 2)).ok, true);
     assert.equal(nodeDispatchBlock(phases(), 'T2'), undefined);

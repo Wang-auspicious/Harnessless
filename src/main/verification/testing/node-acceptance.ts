@@ -436,6 +436,19 @@ export function nodeDispatchBlock(phases: readonly Phase[], code: string) {
     return node.acceptance.reason;
   return undefined;
 }
+function reviewAction(
+  owner: SessionPlanTaskItem,
+): 'inspect' | 'execute' | 'verify' {
+  if (!owner.workflowId || !owner.bindingId) return 'inspect';
+  if (
+    owner.stepReview === 'awaiting_execution' ||
+    !owner.integratedTree ||
+    !owner.linkedThreadId
+  )
+    return 'execute';
+  return 'verify';
+}
+
 export function nextNode(
   phases: readonly Phase[],
   mode: 'task' | 'step' = 'task',
@@ -453,15 +466,7 @@ export function nextNode(
     ? (tasks.find(t => t.id === next.parentId) ?? next)
     : next;
   const selected = mode === 'task' && owner.stepReview ? owner : next;
-  const action =
-    !owner.workflowId || !owner.bindingId
-      ? 'inspect'
-      : owner.stepReview === 'awaiting_execution' ||
-          !owner.integratedTree ||
-          !owner.linkedThreadId
-        ? 'execute'
-        : 'verify';
-  return {...selected, action};
+  return {...selected, action: reviewAction(owner)};
 }
 
 const textArtifact =
@@ -508,6 +513,31 @@ const taskReviewInstructions =
   'Independently evaluate every entry in steps against its original intent in one pass. Return only {"results":[{taskId:string,pass:boolean,reason:string,source:{file,quote},output:{file,quote},checks:[{file,operation,column?,expected}]}]}. Use the exact taskId once for each listed step. Give separate evidence and verdicts even if one fails. Do not repeat steps absent from steps. Apply these rules per step. ' +
   evidenceInstructions;
 
+function reviewTarget(phases: readonly Phase[], taskId: string) {
+  const tasks = phases.flatMap(p => p.tasks);
+  const requested = tasks.find(t => t.id === taskId);
+  if (!requested) throw Error('请选择当前可执行的具体步骤。');
+  const group = tasks.find(t => t.id === requested.parentId);
+  const selected = group?.stepReview === 'batch' ? group : requested;
+  const parent = tasks.find(t => t.id === selected.parentId);
+  return {tasks, selected, parent, owner: parent ?? selected};
+}
+
+export function independentReviewTarget(
+  phases: readonly Phase[],
+  taskId: string,
+) {
+  const target = reviewTarget(phases, taskId);
+  const action = reviewAction(target.owner);
+  if (action === 'inspect')
+    throw Error(
+      '这项未绑定已交接的任务。先核对实际产物，表格可用 measure 核算。交接前不要重复申请节点验收。',
+    );
+  if (action === 'execute')
+    throw Error('当前任务尚未完成集成，先取得执行与集成回执。');
+  return target;
+}
+
 export async function verifyPlanNode(input: {
   store: ForgeStore;
   scope: NodeScope;
@@ -526,18 +556,10 @@ export async function verifyPlanNode(input: {
   acceptance?: () => Promise<readonly QualityAcceptanceCard[]>;
 }) {
   const {store, scope, reviewer} = input;
-  let taskId = input.taskId;
-  const tasks = input.readPlan().flatMap(p => p.tasks);
-  const stepParent = tasks.find(t => t.id === input.taskId)?.parentId;
-  if (
-    stepParent &&
-    tasks.some(t => t.id === stepParent && t.stepReview === 'batch')
-  )
-    taskId = stepParent;
-  const selected = tasks.find(t => t.id === taskId);
-  if (!selected) throw Error('请选择当前可执行的具体步骤。');
-  const parent = tasks.find(t => t.id === selected.parentId);
-  const owner = parent ?? selected;
+  const {tasks, selected, parent, owner} = input.independently
+    ? independentReviewTarget(input.readPlan(), input.taskId)
+    : reviewTarget(input.readPlan(), input.taskId);
+  const taskId = selected.id;
   const children = tasks.filter(t => t.parentId === taskId);
   if (owner.stepReview === 'awaiting_execution')
     throw Error('请先完成该任务并取得验证通过的执行回执。');
