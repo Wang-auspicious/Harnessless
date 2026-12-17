@@ -63,6 +63,63 @@ test('document IDs resolve within the package and its baseline, with ambiguity a
   }
 });
 
+test('package paths resolve locally and only dependency pins change on repair', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'hl-doc-paths-'));
+  try {
+    const change = 'docs/changes/clock';
+    const dir = join(root, change);
+    const proposal =
+      '---\nid: clock-proposal\ntype: proposal\nversion: 1.0.2\n---\n';
+    writeProjectDoc(root, change + '/proposal.md', proposal);
+    const header = (version: string) =>
+      [
+        '---',
+        'id: clock-plan',
+        'type: prd',
+        'version: 1.0.0',
+        'description: proposal@1.0.0',
+        'depends_on: # input',
+        "  - './docs\\changes\\clock\\proposal.md@" +
+          version +
+          "' # proposal@1.0.0",
+        '  - docs/changes/other/proposal.md@1.0.0',
+        'updated_at: stamp',
+        '---',
+        'proposal@1.0.0',
+      ].join('\r\n');
+    writeProjectDoc(root, change + '/prd.md', header('1.0.0'));
+    writeProjectDoc(
+      root,
+      change + '/review.md',
+      '---\nid: review\nversion: 1.0.0\ndepends_on: [docs/changes/clock/proposal.md@1.0.2, "proposal@1.0.0"]\n---\n',
+    );
+    assert.deepEqual(
+      runConsistencyGate(dir).issues.map(i => [i.file, i.code]),
+      [
+        ['prd.md', 'STALE_DEPENDENCY'],
+        ['prd.md', 'MISSING_DEPENDENCY'],
+        ['review.md', 'STALE_DEPENDENCY'],
+      ],
+    );
+    const {report, repairsApplied} = healConsistencyGate(dir);
+    assert.equal(repairsApplied.length, 2);
+    assert.deepEqual(
+      report.issues.map(i => i.code),
+      ['MISSING_DEPENDENCY'],
+    );
+    assert.match(report.issues[0]!.message, /other\/proposal\.md/);
+    assert.equal(
+      readProjectDoc(root, change + '/prd.md').content.replace(
+        /^updated_at: .*$/m,
+        'updated_at: stamp',
+      ),
+      header('1.0.2'),
+    );
+  } finally {
+    await rm(root, {recursive: true, force: true});
+  }
+});
+
 test('ConsistencyGate enforces version lineage, REQ traceability, real-env tests, and blocks STALE downstream docs', async () => {
   const ws = mkdtempSync(join(tmpdir(), 'forge-docs-gate-'));
   try {
