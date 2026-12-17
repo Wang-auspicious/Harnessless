@@ -1194,6 +1194,7 @@ test('a finished T1 task retains independent step receipts across a partial revi
       projectSessionPlan(store, session.id, {channelId: 'main'});
     const readPlan = () => view().phases;
     assert.equal(nextNode(readPlan())?.stepReview, 'awaiting_execution');
+    assert.equal(nextNode(readPlan())?.action, 'execute');
     store.db
       .prepare(
         "UPDATE v4_engineering_tasks SET dispatch_status='verified', dispatch_run_id='clock-run', dispatch_run_json=? WHERE id=?",
@@ -1208,6 +1209,20 @@ test('a finished T1 task retains independent step receipts across a partial revi
         bindings[0]!.taskId,
       );
     assert.equal(nextNode(readPlan())?.id, 'T1');
+    assert.equal(nextNode(readPlan())?.action, 'execute');
+    const integrated = readPlan().map(phase => ({
+      ...phase,
+      tasks: phase.tasks.map(task =>
+        task.id === 'T1'
+          ? {
+              ...task,
+              linkedThreadId: 'clock-thread',
+              integratedTree: 'a'.repeat(40),
+            }
+          : task,
+      ),
+    }));
+    assert.equal(nextNode(integrated)?.action, 'verify');
     const scope = {
       workspace,
       sessionId: session.id,
@@ -1322,6 +1337,7 @@ test('a claimed step needs independent evidence and a changed input revokes depe
     const first = view();
     const scope = {sessionId, channelId: first.channelId, workspace, changeId};
     const phases = () => view().phases;
+    assert.equal(nextNode(first.phases)?.action, 'inspect');
     const steps = first.phases[0]!.tasks.filter(t => t.parentId);
     const check = (taskId: string, rows: number) =>
       verifyPlanNode({

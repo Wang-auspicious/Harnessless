@@ -182,7 +182,9 @@ function reviewReceipt(workflow: RequirementSpecWorkflow) {
   };
 }
 function nodeAction(node: NonNullable<ReturnType<typeof nextNode>>) {
-  if (node.stepReview === 'awaiting_execution')
+  if (node.action === 'inspect')
+    return 'No frozen execution is bound to this item. Check project evidence or measure TSV data. Repair in-scope defects without requesting node acceptance or changing the baseline.';
+  if (node.action === 'execute')
     return 'Inspect existing work first. Complete the frozen engineering task and obtain a verified execution receipt before requesting QA.';
   if (node.stepReview === 'batch')
     return 'Use qa_acceptance_run mode=node once with this task ID for all remaining steps. Keep valid receipts.';
@@ -1174,7 +1176,7 @@ export class NativeSessionRunner {
       '  For frozen engineering tasks, inspect the existing thread before any retry. The host supplies read-only frozen inputs, runs the frozen Node test directly even without package.json, and registers a missing project command after successful isolated verification. Never ask the user to create package.json, register a command or commit a baseline when this is supported. For an existing Python baseline with a paired verify.py and run_tests.py --module suite in the first frozen task, use verify_run_gates with gateSuite fast and registerDiscovered true if unconfigured. A baseline receipt is not a candidate patch or independent approval. For read-only engineering review pass readOnly true. Resume a failed thread in place. Consume frozen-integration receipts. Use qa_acceptance_run mode=node with the exact pendingCheck ID before dependent dispatch. For integrated tasks the parent ID covers all pending steps in one call. The host invokes QA and critic in separate fresh read-only sessions. The same authorized CLI and model are valid. Do not request a provider switch for independence. Repair only the failed steps and recheck with that parent ID. Do not repeat a passed check. A completed checkpoint is not final QA.',
       '  6. Phase 3 Verification: For TSV claims compare the final data to the original criteria with qa_acceptance_run(mode="measure",checks) even without a frozen plan. Do not estimate counts from search snippets. A measurement preview cannot approve delivery. After implementation tasks pass their per-task checks, dispatch zero-history qa-visual-verifier (and/or call qa_acceptance_run(workflowId)) for independent verification. For rework, send each open finding only to its owner with the criterion and reproduction. Check ambiguous failures before assigning a fix. Reuse retryRunId for the same workflow. Keep passing work intact. Only claim acceptance after the current evidence and human sign-off.',
       '- For browser checks, isolate the profile, use a dynamically assigned port and close only the process launched by the test. Never terminate applications by name. Capture each requested view while it is visible. Repeated copies of one frame cannot verify distinct views.',
-      '- A plan checkbox records a claim, never acceptance. Read the next node id and reason. Use qa_acceptance_run(mode="node",taskId,artifacts) on the returned ID before advancing. Use a single step ID only when the user specifically limits verification to that step. Investigate discrepancies yourself and send corrections to the owner. Cross-check actual outputs against original inputs including omitted records, negative cases and interactions. Do not ask for confirmation of a technical fix. Keep deferred publishing separate. Never release without approval.',
+      '- A plan checkbox records a claim, never acceptance. Read the next node id and reason. Use qa_acceptance_run(mode="node",taskId,artifacts) only when the host requests independent review of an integrated task. Do not submit draft or unbound plan items. Use a single step ID only when the user specifically limits verification to that step. Investigate discrepancies yourself and send corrections to the owner. Cross-check actual outputs against original inputs including omitted records, negative cases and interactions. Do not ask for confirmation of a technical fix. Keep deferred publishing separate. Never release without approval.',
       '- Plan discipline (plan_update): ALWAYS preserve full `Task x.x.x` codes and short immutable titles (<= 22 Chinese chars / <= 56 chars). NEVER copy long prompts into titles and NEVER overwrite a task title with completion stats (file sizes/scenario counts belong in your reply or Output, never in the task title). Use `mode: "append_phase"` for follow-up phases or `mode: "amend"` when revising a single task mid-flight.',
       preferredPlanner
         ? `- For greenfield 0-to-1 requirements without an existing spec, align requirements first (e.g. dispatch ${preferredPlanner} or draft a spec) before dispatching core-builder.`
@@ -2995,13 +2997,15 @@ export class NativeSessionRunner {
               projectedPlan = currentPlan(true);
               planItems = conversationPlanItems(projectedPlan.phases);
             }
+            const next = projectedPlan && nextNode(projectedPlan.phases);
             result = {
               ok: true,
               mode: updateMode,
               phases: projectedPlan?.phases.length ?? effectivePhases.length,
               count: planItems.length,
               completedCount: projectedPlan?.completedCount ?? 0,
-              next: projectedPlan && nextNode(projectedPlan.phases)?.id,
+              next: next?.id,
+              required: next && nodeAction(next),
               totalCount: planItems.length,
               ...(projectedPlan?.missingTaskCards?.length
                 ? {
@@ -5192,13 +5196,15 @@ export class NativeSessionRunner {
                         '。' +
                         node.acceptance?.reason
                       : next?.content,
-                    node?.stepReview === 'awaiting_execution'
-                      ? '先核对已有执行线程，完成当前任务并取得验证回执后再整体验收。'
-                      : node
-                        ? '先处理这一步。用 qa_acceptance_run 的 node 模式复核 ' +
-                          node.id +
-                          '，没过就修，别让用户处理过程问题。'
-                        : undefined,
+                    node?.action === 'inspect'
+                      ? '这项没有绑定冻结任务。核对当前需求涉及的实际产物，表格可用 measure 核算。不要重复申请节点验收或自行冻结。'
+                      : node?.action === 'execute'
+                        ? '先核对已有执行线程，完成当前任务并取得验证回执后再整体验收。'
+                        : node
+                          ? '先处理这一步。用 qa_acceptance_run 的 node 模式复核 ' +
+                            node.id +
+                            '，没过就修，别让用户处理过程问题。'
+                          : undefined,
                     remaining.length
                       ? '当前未完成任务（任务号、状态、负责人、依赖）' +
                         JSON.stringify(remaining) +
