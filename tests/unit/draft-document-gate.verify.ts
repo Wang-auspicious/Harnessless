@@ -211,7 +211,12 @@ test('structured task plans preserve dependencies and compile only unfinished, a
   assert.ok(taskPlanErrors(parseTasksMarkdown('# Cannot read inputs')).length);
   const planFile = 'docs/changes/pdf/tasks.md';
   const command = second.verify;
-  for (const invalid of ['git status --short', 'node ' + 'a'.repeat(496)]) {
+  for (const invalid of [
+    'git status --short',
+    'node ' + 'a'.repeat(496),
+    'PYTHONDONTWRITEBYTECODE=1 python verify.py',
+    'node --test &&',
+  ]) {
     second.verify = invalid;
     const revised = text.replace(command, invalid);
     assert.throws(render, /verify/i);

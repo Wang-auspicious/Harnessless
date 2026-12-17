@@ -1379,6 +1379,17 @@ test('staged workflow skips stub dump, preserves specialist modular specs/tasks 
       }),
       undefined,
     );
+    const path = join(changeDir, 'tasks.md');
+    const plan = readFileSync(path, 'utf8');
+    writeFileSync(path, plan.replace('node --test', 'MODE=test node --test'));
+    assert.equal(nextDraftDocument(reviewed).file, 'tasks.md');
+    assert.equal(
+      draftAuthorScope(reviewed, 'architect-lead', [
+        base + 'tasks/Task-1.1.1.md',
+      ]),
+      false,
+    );
+    writeFileSync(path, plan);
     writeFileSync(prd, approvedText + 'Changed after review');
     assert.equal(cardCompilation(reviewed), undefined);
     assert.equal(

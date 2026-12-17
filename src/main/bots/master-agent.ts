@@ -82,10 +82,7 @@ import {
   scanRepositoriesForProbe,
   suggestRepositoryVerificationCommands,
 } from '../git/repo-scanner.ts';
-import {
-  splitChainedCommands,
-  tokenizeCommandArgv,
-} from '../verification/sandbox/process-runner.ts';
+import {parseCommandChain} from '../verification/sandbox/command-chain.ts';
 import {ForgeError} from '../../shared/errors.ts';
 import {isConfiguredVerifyCommand} from '../../shared/repository-verification.ts';
 import {benchmarkModelLocked} from '../providers/benchmark-model-lock.ts';
@@ -2258,8 +2255,7 @@ export class MasterAgentEngine {
       input.expectedRevision < 0 ||
       !command ||
       command.length > 512 ||
-      /[\r\n\0]/.test(command) ||
-      /^(?:&&)|(?:&&)$/.test(command)
+      /[\r\n\0]/.test(command)
     ) {
       throw new ForgeError(
         'VALIDATION_ERROR',
@@ -2267,17 +2263,7 @@ export class MasterAgentEngine {
         400,
       );
     }
-    if (
-      splitChainedCommands(command).some(
-        segment => !tokenizeCommandArgv(segment)[0],
-      )
-    ) {
-      throw new ForgeError(
-        'VALIDATION_ERROR',
-        'Each verification step needs an executable',
-        400,
-      );
-    }
+    parseCommandChain(command);
     if (this.mergingRepositoryRegistrations.has(repository.id)) {
       throw new ForgeError(
         'CONFLICT',

@@ -12,6 +12,7 @@ import {
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
+import {SandboxProcessRunner} from '../../src/main/verification/sandbox/process-runner.ts';
 import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
 import type {
   UnifiedThreadListing,
@@ -81,6 +82,36 @@ test('Archived run discovery isolates projects and rejects linked files', async 
     assert.equal((await history(west.id, 'changeId=first')).status, 404);
   } finally {
     await app.stop();
+    rmSync(root, {recursive: true, force: true});
+  }
+});
+
+test('malformed command chains fail before any step runs', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'verify-chain-'));
+  const runner = new SandboxProcessRunner();
+  const first = "node -e \"require('node:fs').writeFileSync('ran', 'yes')\"";
+  try {
+    for (const invalid of [
+      'node "incomplete',
+      'MODE=test node --version',
+      '&& node --version',
+      '',
+    ]) {
+      await assert.rejects(
+        runner.runCommandString(first + ' && ' + invalid, root),
+        {code: 'VALIDATION_ERROR'},
+      );
+      assert.equal(existsSync(join(root, 'ran')), false);
+    }
+    const result = await runner.runCommandString(
+      first +
+        ' && node -e "console.log(JSON.stringify(process.argv.slice(1)))" "a&&b" "" "MODE=test"',
+      root,
+    );
+    assert.equal(result.exitCode, 0);
+    assert.deepEqual(JSON.parse(result.stdout), ['a&&b', '', 'MODE=test']);
+    assert.equal(readFileSync(join(root, 'ran'), 'utf8'), 'yes');
+  } finally {
     rmSync(root, {recursive: true, force: true});
   }
 });

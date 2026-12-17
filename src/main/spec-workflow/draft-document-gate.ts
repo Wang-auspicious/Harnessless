@@ -1,5 +1,9 @@
 import {draftScope} from './acceptance-draft.ts';
-import {taskPlanErrors, missingTaskCards} from './task-plan.ts';
+import {
+  taskDispatchErrors,
+  taskPlanErrors,
+  missingTaskCards,
+} from './task-plan.ts';
 import {sha256Canonical} from '../core/canonical-json.ts';
 import {
   reviewDocuments,
@@ -98,6 +102,21 @@ export function cardCompilation(workflow: RequirementSpecWorkflow) {
   return {cards, digest: sha256Canonical(docs)};
 }
 
+function draftTaskPlan(workflow: RequirementSpecWorkflow) {
+  const path = join(
+    workflow.workspacePath,
+    'docs',
+    'changes',
+    workflow.changeId,
+    'tasks.md',
+  );
+  const parsed = parseTasksMarkdown(
+    readFileSync(path, 'utf8'),
+    workflow.changeId,
+  );
+  return {tasks: parsed.tasks, issues: taskDispatchErrors(parsed)};
+}
+
 export function nextDraftDocument(workflow: RequirementSpecWorkflow) {
   const prefix = 'docs/changes/' + workflow.changeId + '/';
   const files = listChangePackageFiles(
@@ -125,13 +144,14 @@ export function nextDraftDocument(workflow: RequirementSpecWorkflow) {
     return {reviewStage: 'spec'} as const;
   if (!files.includes('tasks.md'))
     return {botId: 'architect-lead', file: 'tasks.md'};
-  const tasks = parseTasksMarkdown(
-    readFileSync(join(workflow.workspacePath, prefix, 'tasks.md'), 'utf8'),
-    workflow.changeId,
-  );
-  if (!tasks.tasks.length || tasks.errors.length)
-    return {botId: 'architect-lead', file: 'tasks.md'};
-  for (const task of tasks.tasks) {
+  const {tasks, issues} = draftTaskPlan(workflow);
+  if (issues.length)
+    return {
+      botId: 'architect-lead',
+      file: 'tasks.md',
+      issues: issues.slice(0, 8),
+    };
+  for (const task of tasks) {
     if (task.checked || (task.parentId && !task.specFile)) continue;
     const file =
       task.specFile ??
@@ -187,7 +207,12 @@ export function draftAuthorScope(
     );
   }
   if (bot !== 'architect-lead' && bot !== 'pm-analyst') return false;
-  return path === 'tasks.md' || (path.startsWith('tasks/') && has('tasks.md'));
+  return (
+    path === 'tasks.md' ||
+    (path.startsWith('tasks/') &&
+      has('tasks.md') &&
+      !draftTaskPlan(workflow).issues.length)
+  );
 }
 
 export function normalizeDraftHeader(text: string, file?: string): string {
