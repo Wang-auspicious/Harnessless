@@ -424,7 +424,14 @@ test('an async worker owns its stream and completion after its caller finishes',
     const settled = new Promise<void>(resolve => {
       master.collab.onChiefBatchReady = () => resolve();
     });
+    master.botWorkspaces.update('qa-visual-verifier', {
+      primaryCli: 'codex',
+      model: 'gpt-6-luna',
+    });
+    let review:
+      Parameters<typeof master.gateway.invokeAgentModel>[0] | undefined;
     master.gateway.invokeAgentModel = async input => {
+      review = input;
       await dispatched;
       emit = input.onResponseText!;
       emit('Inspect');
@@ -447,6 +454,12 @@ test('an async worker owns its stream and completion after its caller finishes',
     caller.abort();
     start();
     await settled;
+    assert.equal(review?.cwd, session.workspacePath);
+    assert.equal(review?.readOnly, true);
+    assert.equal(review?.scopedWorktree, true);
+    assert.equal(review?.inheritExternalMcp, false);
+    assert.equal(review?.resumeSessionId, undefined);
+    assert.equal(review?.extraEnv, undefined);
     assert.equal(
       store.db
         .prepare('SELECT status FROM chief_threads WHERE id=?')
