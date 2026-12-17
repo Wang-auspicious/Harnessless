@@ -229,6 +229,7 @@ export interface PiTokenUsage {
 }
 
 export interface LocalCliInvokeResult {
+  readonly isolatedSessionHash?: string;
   readonly providerInterruption?: 'server_overloaded' | 'stream_retry';
   readonly terminalExit?: true;
   readonly hasNativeImage?: boolean;
@@ -3048,6 +3049,8 @@ async function invokeLocalCliUnchecked(
               : Number(usage[name]?.tokens?.candidates) > 0,
           );
           if (names.length === 1 && !event.error && !event.is_error) {
+            if (typeof event.session_id === 'string')
+              observedProviderSessionId = event.session_id;
             observedModel = names[0];
             finalText = req.cliId === 'claude' ? event.result : event.response;
             if (typeof finalText !== 'string') finalText = '';

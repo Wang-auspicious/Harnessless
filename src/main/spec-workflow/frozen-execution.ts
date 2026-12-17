@@ -11,6 +11,7 @@ import {
   initialTask,
   frozenPythonModule,
   initialVerification,
+  frozenTestFiles,
   nodeTestFiles,
 } from './initial-verification.ts';
 import {isSafeRelativeFilePath} from './scoped-file-path.ts';
@@ -74,7 +75,7 @@ export function frozenExecution(
   const entry = !proposed?.scripts && hasOtherCommand ? undefined : proposed;
   const initial = first === task ? entry : undefined;
   const command = task.verifyCommand ?? initial?.command ?? '';
-  const tests = nodeTestFiles(command);
+  const tests = frozenTestFiles(command);
   const dependencies = new Set(task.deps);
   for (const id of dependencies) {
     for (const dep of rows.find(t => t.id === id)?.deps ?? [])
@@ -85,14 +86,18 @@ export function frozenExecution(
     tests.length > 0 &&
     scope.length > 0 &&
     scope.every(file => file.endsWith('.md')) &&
-    card.split(/\r?\n/).some(line => line.trim() === command) &&
-    qa.includes('`' + command + '`') &&
+    command
+      .split(' && ')
+      .every(step => card.includes(step) && qa.includes(step)) &&
     tests.every(file => {
       const owners = rows.filter(t => t.scope?.includes(file));
       return (
-        owners.length === 1 &&
-        dependencies.has(owners[0]!.id) &&
-        nodeTestFiles(owners[0]!.verifyCommand ?? '').includes(file)
+        owners.length > 0 &&
+        owners.every(
+          owner =>
+            dependencies.has(owner.id) &&
+            frozenTestFiles(owner.verifyCommand ?? '').includes(file),
+        )
       );
     });
   const taskTest =

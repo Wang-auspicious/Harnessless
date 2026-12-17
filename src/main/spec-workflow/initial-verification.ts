@@ -26,6 +26,22 @@ export function nodeTestFiles(command: string) {
     : [];
 }
 
+export function frozenTestFiles(command: string) {
+  const files: string[] = [];
+  for (const step of command.split(' && ')) {
+    const node = nodeTestFiles(step);
+    if (node.length) files.push(...node);
+    else {
+      const spec = /^npx playwright test (tests\/[\w-]+\.spec\.[cm]?js)$/.exec(
+        step,
+      )?.[1];
+      if (!spec || !isSafeRelativeFilePath(spec)) return [];
+      files.push(spec);
+    }
+  }
+  return new Set(files).size === files.length ? files : [];
+}
+
 export function frozenPythonModule(card: string) {
   const modules = new Set(
     Array.from(

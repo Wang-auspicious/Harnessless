@@ -306,6 +306,8 @@ export type EngineeringTaskDispatchStatus =
 
 export interface VerifiedEngineeringEdit {
   readonly builderAttestedModel?: string;
+  readonly builderSessionHash?: string;
+  readonly builderBotId?: string;
   readonly branch: string;
   readonly commitSha: string;
   readonly treeSha?: string;

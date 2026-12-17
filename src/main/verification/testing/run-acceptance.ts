@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {lstatSync, realpathSync} from 'node:fs';
 import {join} from 'node:path';
 import type {FrozenExecution} from '../../spec-workflow/frozen-execution.ts';
-import {nodeTestFiles} from '../../spec-workflow/initial-verification.ts';
+import {frozenTestFiles} from '../../spec-workflow/initial-verification.ts';
 import {sha256Canonical} from '../../core/canonical-json.ts';
 import {TaskGitCandidate} from '../../git/task-git-candidate.ts';
 import {scopesOverlap} from '../../core/glob-scope.ts';
@@ -233,36 +233,58 @@ export class RunAcceptance {
     task: OrchTaskRecord,
     binding: QualityTaskBinding,
     scope: readonly string[],
-    bootstrap?: {frozen: FrozenExecution; worktree: string},
+    bootstrap?: {
+      frozen: FrozenExecution;
+      worktree: string;
+      prior: ReadonlySet<string>;
+    },
   ) {
     const {plan, workflow} = this.admit(task, binding);
     const tests = [...plan.suites.values()].flatMap(suite => suite.files);
     const frozen = bootstrap?.frozen;
-    const initialTests =
-      frozen?.initial &&
+    const taskTests =
+      frozen?.taskTest &&
       frozen.workflowId === workflow.id &&
       frozen.frozenAt === workflow.freezeManifest?.frozenAt &&
       frozen.task.owner === 'core-builder' &&
-      frozen.taskTest === frozen.initial.command
-        ? nodeTestFiles(frozen.initial.command)
+      frozen.taskTest === (frozen.initial?.command ?? frozen.task.verifyCommand)
+        ? frozenTestFiles(frozen.taskTest)
         : [];
     const production = scope.filter(file => {
       if (
         !bootstrap ||
-        !initialTests.includes(file) ||
+        !taskTests.includes(file) ||
         !tests.includes(file) ||
         !frozen?.task.scope?.includes(file) ||
-        !/^tests\/[\w-]+\.test\.[cm]?js$/.test(file)
+        !/^tests\/[\w-]+\.(?:test|spec)\.[cm]?js$/.test(file)
       )
         return true;
-      // Bootstrap may create the frozen assertion file, never replace existing QA inputs.
+      const owners = frozen.rows.filter(
+        row => bootstrap.prior.has(row.id) && row.scope?.includes(file),
+      );
+      const extension = owners.length > 0;
+      if (
+        extension &&
+        !owners.every(row =>
+          frozenTestFiles(row.verifyCommand ?? '').includes(file),
+        )
+      )
+        return true;
+      if (
+        !frozen.initial &&
+        !frozen.task.deps.every(id => bootstrap.prior.has(id))
+      )
+        return true;
       return [workflow.workspacePath, bootstrap.worktree].some(
         root =>
           !root ||
           lstatSync(join(root, 'tests'), {
             throwIfNoEntry: false,
           })?.isSymbolicLink() ||
-          lstatSync(join(root, file), {throwIfNoEntry: false}),
+          (extension
+            ? root === bootstrap.worktree &&
+              !lstatSync(join(root, file), {throwIfNoEntry: false})?.isFile()
+            : !!lstatSync(join(root, file), {throwIfNoEntry: false})),
       );
     });
     if (

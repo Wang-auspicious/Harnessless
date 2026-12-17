@@ -31,7 +31,10 @@ import {
   type SessionPlanView,
 } from '../../shared/session-plan-types.ts';
 import type {ConversationPlanItem, V4SseEvent} from '../../shared/v4-types.ts';
-import {nodeAcceptancePlan} from '../verification/testing/node-acceptance.ts';
+import {
+  failedCandidateCheck,
+  nodeAcceptancePlan,
+} from '../verification/testing/node-acceptance.ts';
 import {SessionJournalStore} from './session-journal-store.ts';
 import {draftDocumentWorkflow} from '../spec-workflow/draft-document-gate.ts';
 import {
@@ -1461,7 +1464,8 @@ export function projectSessionPlan(
       const steps = taskCardSteps(task);
       if (
         steps.length > 1 &&
-        frozen?.wf.triage?.tier === 'T1' &&
+        frozen &&
+        (frozen.wf.triage?.tier === 'T1' || task.integratedTree) &&
         task.workflowId === frozen.wf.id &&
         task.bindingId
       ) {
@@ -1599,4 +1603,53 @@ export function publishSessionPlanUpdate(
     plan,
   });
   return plan;
+}
+
+export function failedIntegratedNode(
+  store: ForgeStore,
+  sessionId: string,
+  threadId: string,
+) {
+  const thread = store.db
+    .prepare(
+      `SELECT t.channel_id,c.data_json FROM chief_threads t JOIN chief_thread_events c ON t.id=c.thread_id
+    WHERE t.session_id=? AND t.source_session_id=? AND t.id=? AND t.bot_id='core-builder' AND c.kind='frozen-integration' ORDER BY c.id DESC LIMIT 1`,
+    )
+    .get(sessionId, sessionId, threadId);
+  if (!thread) return;
+  const cp = JSON.parse(String(thread.data_json));
+  const workspace = store.v4.getSessionOrThrow(sessionId).workspacePath;
+  const plan = projectSessionPlan(store, sessionId, {
+    workspacePath: workspace,
+    channelId: String(thread.channel_id),
+  });
+  if (
+    !plan.changeId ||
+    !plan.phases
+      .flatMap(p => p.tasks)
+      .some(
+        t =>
+          t.id === cp.code &&
+          t.bindingId === cp.taskId &&
+          t.workflowId === cp.workflowId &&
+          t.integratedTree === cp.tree &&
+          t.linkedThreadId === threadId,
+      )
+  )
+    return;
+  if (
+    failedCandidateCheck(
+      store,
+      {
+        sessionId,
+        workspace,
+        channelId: plan.channelId,
+        changeId: plan.changeId,
+      },
+      cp.code,
+      cp,
+      threadId,
+    )
+  )
+    return String(cp.commit);
 }
