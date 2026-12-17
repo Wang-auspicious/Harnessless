@@ -3,7 +3,6 @@ import {
   lstatSync,
   readdirSync,
   readFileSync,
-  statSync,
   writeFileSync,
 } from 'node:fs';
 import {basename, dirname, join, relative, resolve} from 'node:path';
@@ -98,54 +97,56 @@ export interface ConsistencyHealResult {
  * (id, project, type, status, version, depends_on, updated_at). Intentionally omits any
  * awkward scope enum; modular vs single-file layout is inferred from real directory files.
  */
+const DOC_HEADER = /^(---\r?\n)([\s\S]*?)(\r?\n---(?:\r?\n|$))/;
+
+function parseHeaderFields(yaml: string) {
+  const rawFields: Record<string, string> = {};
+  const dependencies: {value: string; offset: number}[] = [];
+  const add = (item: string, start: number) => {
+    const value = item.trim().replace(/^['"]|['"]$/g, '');
+    if (value) dependencies.push({value, offset: start + item.indexOf(value)});
+  };
+
+  let inDependsList = false;
+  for (const match of yaml.matchAll(/[^\r\n]+/g)) {
+    const line = match[0].replace(/(?:^|\s)#.*$/, '').trimEnd();
+    if (!line) continue;
+    const item = inDependsList && /^\s*-\s+(.*)$/.exec(line);
+    if (item) {
+      add(item[1]!, match.index + line.length - item[1]!.length);
+      continue;
+    }
+    inDependsList = false;
+    const kv = /^\s*([a-zA-Z0-9_-]+)\s*:\s*(.*)$/.exec(line);
+    if (!kv) continue;
+    const key = kv[1]!.toLowerCase();
+    const rawVal = kv[2]!;
+    if (key !== 'depends_on') {
+      rawFields[key] = rawVal.replace(/^['"]|['"]$/g, '');
+      continue;
+    }
+    const start = match.index + line.length - rawVal.length;
+    if (!rawVal) {
+      inDependsList = true;
+    } else if (rawVal.startsWith('[') && rawVal.endsWith(']')) {
+      for (const ref of rawVal.slice(1, -1).matchAll(/[^,]+/g)) {
+        add(ref[0], start + 1 + ref.index);
+      }
+    } else if (rawVal !== 'none' && rawVal !== '-') {
+      add(rawVal, start);
+    }
+  }
+  return {rawFields, dependencies};
+}
+
 export function parseDocFrontmatter(markdown: string): {
   readonly frontmatter: ParsedDocFrontmatter | null;
   readonly body: string;
 } {
-  const match = markdown.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
-  if (!match) {
-    return {frontmatter: null, body: markdown};
-  }
-  const rawYaml = match[1]!;
-  const body = match[2] ?? '';
-  const rawFields: Record<string, string> = {};
-  const dependsOn: string[] = [];
-
-  let inDependsList = false;
-  for (const rawLine of rawYaml.split(/\r?\n/)) {
-    const trimmed = rawLine.trim();
-    if (!trimmed || trimmed.startsWith('#')) continue;
-    if (inDependsList && trimmed.startsWith('-')) {
-      const val = trimmed
-        .slice(1)
-        .trim()
-        .replace(/^['"]|['"]$/g, '');
-      if (val) dependsOn.push(val);
-      continue;
-    }
-    inDependsList = false;
-    const kv = trimmed.match(/^([a-zA-Z0-9_-]+)\s*:\s*(.*)$/);
-    if (!kv) continue;
-    const key = kv[1]!.toLowerCase();
-    const rawVal = kv[2]!.replace(/\s+#.*$/, '').trim();
-    if (key === 'depends_on') {
-      if (!rawVal) {
-        inDependsList = true;
-      } else if (rawVal.startsWith('[') && rawVal.endsWith(']')) {
-        for (const item of rawVal
-          .slice(1, -1)
-          .split(',')
-          .map(s => s.trim().replace(/^['"]|['"]$/g, ''))
-          .filter(Boolean)) {
-          dependsOn.push(item);
-        }
-      } else if (rawVal !== 'none' && rawVal !== '-') {
-        dependsOn.push(rawVal.replace(/^['"]|['"]$/g, ''));
-      }
-      continue;
-    }
-    rawFields[key] = rawVal.replace(/^['"]|['"]$/g, '');
-  }
+  const match = DOC_HEADER.exec(markdown);
+  if (!match) return {frontmatter: null, body: markdown};
+  const {rawFields, dependencies} = parseHeaderFields(match[2]!);
+  const body = markdown.slice(match[0].length);
 
   return {
     frontmatter: {
@@ -155,7 +156,7 @@ export function parseDocFrontmatter(markdown: string): {
       status: rawFields.status,
       version: rawFields.version,
       owner: rawFields.owner,
-      dependsOn,
+      dependsOn: dependencies.map(ref => ref.value),
       updatedAt: rawFields.updated_at,
       rawFields,
     },
@@ -188,11 +189,12 @@ function inferDocTypeFromFilename(relPath: string): ManagedDocType {
 }
 
 function collectMarkdownFiles(dir: string, rootDir: string): string[] {
-  if (!existsSync(dir)) return [];
+  if (!lstatSync(dir, {throwIfNoEntry: false})?.isDirectory()) return [];
   const results: string[] = [];
   for (const entry of readdirSync(dir)) {
     const full = join(dir, entry);
-    const st = statSync(full);
+    const st = lstatSync(full);
+    if (st.isSymbolicLink()) continue;
     if (st.isDirectory()) {
       results.push(...collectMarkdownFiles(full, rootDir));
     } else if (entry.toLowerCase().endsWith('.md')) {
@@ -253,22 +255,39 @@ function dependencyVersions(
 ) {
   type Entry = {version: string; file: string};
   const lookup = new Map<string, Entry | null>();
-  const ids = new Map<string, Entry | null>();
+  const absolute = resolve(changeDir);
+  const changes = dirname(absolute);
+  const parent = basename(dirname(changes)).toLowerCase();
+  const prefix = ['docs', 'openspec', '.harnessless'].includes(parent)
+    ? parent + '/'
+    : '';
+  const packagePath =
+    basename(changes).toLowerCase() === 'changes'
+      ? prefix + 'changes/' + basename(absolute).toLowerCase() + '/'
+      : null;
+  const register = (key: string, entry: Entry) => {
+    const previous = lookup.get(key);
+    lookup.set(
+      key,
+      previous === undefined || previous?.file === entry.file ? entry : null,
+    );
+  };
   const registerId = (meta: ParsedDocFrontmatter | null, file: string) => {
     const id = meta?.id?.trim().toLowerCase();
-    if (!id || !meta?.version) return;
-    ids.set(id, ids.has(id) ? null : {version: meta.version, file});
+    if (id && meta?.version && !/[\\/]/.test(id))
+      register(id, {version: meta.version, file});
   };
   for (const {relPath, type, frontmatter} of docs) {
     if (!frontmatter?.version) continue;
     const entry = {version: frontmatter.version, file: relPath};
-    lookup.set(relPath.toLowerCase(), entry);
-    lookup.set(basename(relPath, '.md').toLowerCase(), entry);
+    const path = relPath.toLowerCase();
+    register(path, entry);
+    if (packagePath) register(packagePath + path, entry);
+    register(basename(path, '.md'), entry);
     if (!lookup.has(type)) lookup.set(type, entry);
     registerId(frontmatter, relPath);
   }
-  const changes = dirname(resolve(changeDir));
-  if (basename(changes).toLowerCase() === 'changes') {
+  if (packagePath) {
     const docsRoot = dirname(changes);
     for (const name of BASELINE_FILENAMES) {
       let path = join(docsRoot, name);
@@ -282,11 +301,8 @@ function dependencyVersions(
       );
     }
   }
-  for (const [id, entry] of ids) {
-    const alias = lookup.get(id);
-    lookup.set(id, alias && alias.file !== entry?.file ? null : entry);
-  }
-  return lookup;
+  return (ref: string) =>
+    lookup.get(ref.replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase());
 }
 
 export function runConsistencyGate(
@@ -320,7 +336,7 @@ export function runConsistencyGate(
     };
   });
 
-  const versionLookup = dependencyVersions(changeDir, docs);
+  const findVersion = dependencyVersions(changeDir, docs);
   for (const doc of docs) {
     if (!doc.frontmatter) {
       if (
@@ -347,7 +363,7 @@ export function runConsistencyGate(
     for (const depSpec of doc.frontmatter.dependsOn) {
       const [rawRef, expectedVer] = depSpec.split('@').map(s => s.trim());
       if (!rawRef) continue;
-      const upstream = versionLookup.get(rawRef.toLowerCase());
+      const upstream = findVersion(rawRef);
       if (!upstream) {
         issues.push({
           code: 'MISSING_DEPENDENCY',
@@ -507,7 +523,7 @@ export function runConsistencyGate(
         if (sib === currentChangeName || sib.startsWith('.')) continue;
         const sibDir = join(parentChangesDir, sib);
         try {
-          if (!statSync(sibDir).isDirectory()) continue;
+          if (!lstatSync(sibDir).isDirectory()) continue;
         } catch {
           continue;
         }
@@ -663,7 +679,7 @@ export function healConsistencyGate(
 
     // Build current upstream version map for deterministic depends_on resync.
     const files = collectMarkdownFiles(changeDir, changeDir);
-    const versionMap = dependencyVersions(
+    const findVersion = dependencyVersions(
       changeDir,
       files.map(relPath => {
         const {frontmatter} = parseDocFrontmatter(
@@ -687,33 +703,36 @@ export function healConsistencyGate(
 
       if (issue.code === 'STALE_DEPENDENCY') {
         const raw = readFileSync(fullPath, 'utf8');
-        const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
+        const match = DOC_HEADER.exec(raw);
         if (!match) continue;
-        let yaml = match[1]!;
-        const body = match[2] ?? '';
-        let changed = false;
+        let yaml = match[2]!;
+        const {dependencies} = parseHeaderFields(yaml);
 
-        yaml = yaml.replace(
-          /([a-zA-Z0-9_./-]+)@([0-9]+\.[0-9]+\.[0-9]+)/g,
-          (full, ref: string, oldVer: string) => {
-            const latest = versionMap.get(ref.toLowerCase())?.version;
-            if (latest && latest !== oldVer) {
-              changed = true;
-              repairsApplied.push(
-                `${issue.file}: bumped depends_on ${ref}@${oldVer} -> ${ref}@${latest}`,
-              );
-              return `${ref}@${latest}`;
-            }
-            return full;
-          },
-        );
-        if (changed) {
-          if (/^updated_at\s*:/m.test(yaml)) {
-            yaml = yaml.replace(/^updated_at\s*:.*$/m, `updated_at: ${now}`);
+        // Replace from the end to retain the original offsets and formatting.
+        for (const {value, offset} of dependencies.reverse()) {
+          const pin = /^([^@]+)@\s*(\d+\.\d+\.\d+)$/.exec(value);
+          if (!pin) continue;
+          const ref = pin[1]!.trim();
+          const oldVer = pin[2]!;
+          const latest = findVersion(ref)?.version;
+          if (!latest || latest === oldVer || !/^\d+\.\d+\.\d+$/.test(latest))
+            continue;
+          const end = offset + value.length;
+          yaml = yaml.slice(0, end - oldVer.length) + latest + yaml.slice(end);
+          repairsApplied.push(
+            `${issue.file}: bumped depends_on ${ref}@${oldVer} -> ${ref}@${latest}`,
+          );
+        }
+        if (yaml !== match[2]) {
+          const stamp = 'updated_at: ' + now;
+          if (/^updated_at[ \t]*:/m.test(yaml)) {
+            yaml = yaml.replace(/^updated_at[ \t]*:.*$/m, stamp);
           } else {
-            yaml = `${yaml.trimEnd()}\nupdated_at: ${now}`;
+            yaml += match[1]!.slice(3) + stamp;
           }
-          writeFileSync(fullPath, `---\n${yaml}\n---\n${body}`, 'utf8');
+          const output =
+            match[1]! + yaml + match[3]! + raw.slice(match[0].length);
+          writeFileSync(fullPath, output, 'utf8');
           repairedInPass = true;
         }
       } else if (issue.code === 'MISSING_FRONTMATTER') {
