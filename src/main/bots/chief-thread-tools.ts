@@ -3969,6 +3969,15 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         existsSync(sess.workspacePath)
           ? sess.workspacePath
           : undefined);
+      const projectReader =
+        !discussionOnly &&
+        !providerRoute &&
+        targetCli === 'codex' &&
+        thread.threadKind === 'research' &&
+        !!thread.repoId &&
+        source.authorizedRepoIds.includes(thread.repoId) &&
+        !!cwd &&
+        (cwd === repoPath || cwd === worktreeDir);
       const review =
         orchMeta && !discussionOnly
           ? await master.runAcceptance.reviewInput(orchMeta.taskId)
@@ -4027,7 +4036,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           : undefined;
       const systemPrompt =
         buildPureWorkerSystemPrompt({thread, cwd}) +
-        (isReadOnly ? '\n只读研究，严禁修改文件或工作区状态。' : '');
+        (isReadOnly ? '\n只读研究，严禁修改文件或工作区状态。' : '') +
+        (projectReader
+          ? '\n优先用 review_list_directory 和 review_read_file 核对项目文件。命令无法启动时可继续查文档和数据，不能把静态核查当作实机验证。'
+          : '');
 
       const userPrompt = buildPureWorkerPrompt(instruction);
 
@@ -4183,7 +4195,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             },
             onWebFetch: recordWebFetch,
             composerRun,
-            permissionMode: workerPermission,
+            permissionMode: projectReader ? 'ask' : workerPermission,
             onCommentary: (_id, text) => {
               if (!acceptsProgress()) return;
               event(
@@ -4280,6 +4292,9 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             toolFree: discussionOnly,
             enableTools: !discussionOnly && !benchmarkModelLocked(),
             readOnly: isReadOnly,
+            ...(projectReader
+              ? {scopedWorktree: true, inheritExternalMcp: false}
+              : {}),
             toolsOverride:
               isReadOnly && !discussionOnly
                 ? 'read,bash,ls,find,grep'
@@ -4287,7 +4302,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             persistSession: !benchmarkModelLocked(),
             sessionFile: nativeSessionFile,
             resumeSessionId: resumeProviderId,
-            extraEnv,
+            extraEnv: projectReader ? undefined : extraEnv,
             thinkingLevel: composerRun?.thinkingLevel ?? 'medium',
             systemPrompt,
             userPrompt,
