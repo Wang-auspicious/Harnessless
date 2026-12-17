@@ -1,3 +1,9 @@
+export function isChangePackagePath(file: string, changeId: string): boolean {
+  return file
+    .toLowerCase()
+    .startsWith('docs/changes/' + changeId.toLowerCase() + '/');
+}
+
 export function isSafeRelativeFilePath(path: string): boolean {
   return (
     path.length > 0 &&

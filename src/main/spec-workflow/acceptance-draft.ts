@@ -147,6 +147,7 @@ export function compileDraft(
   const reqs = w.requirements.map(r => r.reqId);
   const tasks = parseTasksMarkdown(
     docs.find(d => d.file.endsWith('/tasks.md'))?.content ?? '',
+    w.changeId,
   );
   const cards = tasks.tasks.filter(t =>
     docs.some(d =>

@@ -6,7 +6,7 @@ import {
   listChangePackageFiles,
 } from './change-package-documents.ts';
 import {readFileSync} from 'node:fs';
-import {join} from 'node:path';
+import {basename, dirname, join} from 'node:path';
 import {parseTasksMarkdown} from '../orchestration/spec-task-graph.ts';
 import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
 import {
@@ -132,6 +132,7 @@ export function nextDraftDocument(workflow: RequirementSpecWorkflow) {
     return {botId: 'architect-lead', file: 'tasks.md'};
   const tasks = parseTasksMarkdown(
     readFileSync(join(workflow.workspacePath, prefix, 'tasks.md'), 'utf8'),
+    workflow.changeId,
   );
   if (!tasks.tasks.length || tasks.errors.length)
     return {botId: 'architect-lead', file: 'tasks.md'};
@@ -232,7 +233,9 @@ export function checkDraftDocument(path: string, text: string) {
   const status = extractFrontmatterMap(text)?.fields.status;
   return [
     ...errors,
-    ...(path.endsWith('/tasks.md') ? taskPlanErrors(text) : []),
+    ...(path.endsWith('/tasks.md')
+      ? taskPlanErrors(parseTasksMarkdown(text, basename(dirname(path))))
+      : []),
     ...(status && status !== 'draft' ? ['草稿写入要求 status: draft。'] : []),
   ].map(message => path + ' · ' + message);
 }

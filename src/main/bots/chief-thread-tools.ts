@@ -25,7 +25,10 @@ import {
   type FrozenExecution,
 } from '../spec-workflow/frozen-execution.ts';
 import {sha256Text} from '../core/canonical-json.ts';
-import {isSafeRelativeFilePath} from '../spec-workflow/scoped-file-path.ts';
+import {
+  isChangePackagePath,
+  isSafeRelativeFilePath,
+} from '../spec-workflow/scoped-file-path.ts';
 import {writeSpecDocumentWithCas} from '../spec-workflow/openspec-write-guard.ts';
 import {
   draftInputs,
@@ -1951,11 +1954,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         master.specWorkflows?.listWorkflows(repo.localPath) ?? [];
       if (
         workflows.some(w =>
-          writeScope.some(file =>
-            file
-              .toLowerCase()
-              .startsWith('docs/changes/' + w.changeId.toLowerCase() + '/'),
-          ),
+          writeScope.some(file => isChangePackagePath(file, w.changeId)),
         )
       ) {
         deny('规格写入需要同一可编辑工作流及明确的文档范围。');

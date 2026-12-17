@@ -46,7 +46,7 @@ export function frozenExecution(
     return text;
   };
   const markdown = read('tasks.md');
-  const parsed = parseTasksMarkdown(markdown);
+  const parsed = parseTasksMarkdown(markdown, wf.changeId);
   const rows = parsed.tasks.filter(t => !t.parentId);
   const task = rows.find(t => t.id === binding.code);
   if (
