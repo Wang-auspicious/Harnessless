@@ -2,7 +2,13 @@ import {realpath} from 'node:fs/promises';
 import {
   browserFilePreview,
   directoryEntries,
+  readWorkspaceImage,
 } from '../daemon/workspace-browser.ts';
+import {
+  MAX_NATIVE_IMAGE_BYTES,
+  nativeImageFromBytes,
+} from '../providers/native-provider-images.ts';
+import {isSafeRelativeFilePath} from '../spec-workflow/scoped-file-path.ts';
 
 const maxLines = 64;
 const maxTerms = 16;
@@ -89,6 +95,55 @@ export const reviewFileTools = [
     additionalProperties: false,
   },
 }));
+
+export const scopedReviewTools = [
+  ...reviewFileTools,
+  {
+    type: 'function' as const,
+    name: 'review_view_image',
+    description:
+      'Inspect a project PNG, JPEG, WebP or GIF image directly, including a screenshot. A saved image alone does not prove that a live interaction works.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: {type: 'string', description: 'Project-relative image path.'},
+      },
+      required: ['path'],
+      additionalProperties: false,
+    },
+  },
+];
+
+export type ReviewContent =
+  | {readonly type: 'inputText'; readonly text: string}
+  | {readonly type: 'inputImage'; readonly imageUrl: string};
+
+export async function readScopedReview(
+  cwd: string,
+  tool: string,
+  args: Record<string, unknown>,
+): Promise<ReviewContent> {
+  if (tool !== 'review_view_image') {
+    return {type: 'inputText', text: await readReviewPage(cwd, tool, args)};
+  }
+  const path =
+    typeof args.path === 'string'
+      ? args.path.replaceAll('\\', '/').replace(/^\.\//, '')
+      : '';
+  if (
+    !isSafeRelativeFilePath(path) ||
+    Object.keys(args).some(k => k !== 'path')
+  )
+    throw new Error('Provide only a project-relative image path.');
+  const {bytes, mime} = await readWorkspaceImage(
+    {root: await realpath(cwd), singleLink: true},
+    path,
+    MAX_NATIVE_IMAGE_BYTES,
+  );
+  const image = nativeImageFromBytes(bytes, mime);
+  if (!image) throw new Error('Unsupported image or format mismatch.');
+  return {type: 'inputImage', imageUrl: image.url};
+}
 
 function numberedPage(
   path: string,

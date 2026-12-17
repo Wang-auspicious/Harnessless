@@ -2,36 +2,22 @@ import {readFileSync, realpathSync, statSync} from 'node:fs';
 import {isAbsolute, join, relative, resolve, sep} from 'node:path';
 import {homedir} from 'node:os';
 import {providerRecord} from '../../shared/native-provider-prompt.ts';
+import {sniffImageMime} from '../media/local-media-store.ts';
 
 export interface NativeProviderImage {
   readonly url: string;
   readonly alt?: string;
 }
 
-const MAX_BYTES = 8 * 1024 * 1024;
+export const MAX_NATIVE_IMAGE_BYTES = 8 * 1024 * 1024;
 
-function imageMime(bytes: Buffer): string | undefined {
-  if (bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')))
-    return 'image/png';
-  if (bytes.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex')))
-    return 'image/jpeg';
-  if (
-    bytes.subarray(0, 4).toString() === 'RIFF' &&
-    bytes.subarray(8, 12).toString() === 'WEBP'
-  )
-    return 'image/webp';
-  const gif = bytes.subarray(0, 6).toString();
-  if (gif === 'GIF87a' || gif === 'GIF89a') return 'image/gif';
-  return undefined;
-}
-
-function fromBytes(
+export function nativeImageFromBytes(
   bytes: Buffer,
   mime?: string,
   alt?: string,
 ): NativeProviderImage | undefined {
-  if (bytes.length > MAX_BYTES) return undefined;
-  const actual = imageMime(bytes);
+  if (bytes.length > MAX_NATIVE_IMAGE_BYTES) return undefined;
+  const actual = sniffImageMime(bytes);
   if (!actual || (mime && mime !== actual)) return undefined;
   return {url: 'data:' + actual + ';base64,' + bytes.toString('base64'), alt};
 }
@@ -43,7 +29,7 @@ export function inlineNativeProviderImage(
 ): NativeProviderImage | undefined {
   if (
     typeof value !== 'string' ||
-    value.length > Math.ceil(MAX_BYTES / 3) * 4 + 64
+    value.length > Math.ceil(MAX_NATIVE_IMAGE_BYTES / 3) * 4 + 64
   )
     return undefined;
   const prefix = /^data:(image\/(?:png|jpeg|gif|webp));base64,/.exec(value);
@@ -56,7 +42,7 @@ export function inlineNativeProviderImage(
     return undefined;
   const bytes = Buffer.from(base64, 'base64');
   return bytes.toString('base64') === base64
-    ? fromBytes(bytes, mime ?? prefix?.[1], alt)
+    ? nativeImageFromBytes(bytes, mime ?? prefix?.[1], alt)
     : undefined;
 }
 
@@ -72,8 +58,8 @@ function workspaceImage(
     if (!rel || isAbsolute(rel) || rel === '..' || rel.startsWith('..' + sep))
       return undefined;
     const stat = statSync(target);
-    return stat.isFile() && stat.size <= MAX_BYTES
-      ? fromBytes(readFileSync(target))
+    return stat.isFile() && stat.size <= MAX_NATIVE_IMAGE_BYTES
+      ? nativeImageFromBytes(readFileSync(target))
       : undefined;
   } catch {
     return undefined;

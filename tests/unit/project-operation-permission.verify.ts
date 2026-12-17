@@ -2,7 +2,10 @@ import {
   CodexApprovals,
   MCP_ELICITATION,
 } from '../../src/main/codex/codex-approvals.ts';
-import {readReviewPage} from '../../src/main/codex/codex-review-files.ts';
+import {
+  readReviewPage,
+  readScopedReview,
+} from '../../src/main/codex/codex-review-files.ts';
 import {
   beginWorkflowScope,
   bindWorkflowScope,
@@ -25,6 +28,42 @@ import {
   turnHostPermission,
   projectPermission,
 } from '../../src/main/session/project-operation-permission.ts';
+
+test('read-only image review returns project pixels and rejects format substitution and escaped files', async () => {
+  const base = mkdtempSync(join(tmpdir(), 'hl-review-image-'));
+  const root = join(base, 'project');
+  try {
+    mkdirSync(root);
+    const png =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jMcwAAAAASUVORK5CYII=';
+    const bytes = Buffer.from(png, 'base64');
+    writeFileSync(join(root, '图.png'), bytes);
+    writeFileSync(join(base, 'private.png'), bytes);
+    linkSync(join(base, 'private.png'), join(root, 'linked.png'));
+    writeFileSync(
+      join(root, 'disguised.png'),
+      '<svg xmlns="http://www.w3.org/2000/svg"/>',
+    );
+    writeFileSync(join(root, 'wrong.jpg'), bytes);
+    const view = (path: string) =>
+      readScopedReview(root, 'review_view_image', {path});
+    assert.deepEqual(await view('图.png'), {
+      type: 'inputImage',
+      imageUrl: 'data:image/png;base64,' + png,
+    });
+    for (const path of [
+      '../private.png',
+      'linked.png',
+      'disguised.png',
+      'wrong.jpg',
+      join(base, 'private.png'),
+    ]) {
+      await assert.rejects(view(path));
+    }
+  } finally {
+    rmSync(base, {recursive: true, force: true});
+  }
+});
 
 test('review cursors keep numbered TSV rows intact across page boundaries', async () => {
   const root = mkdtempSync(join(tmpdir(), 'review-pages-'));

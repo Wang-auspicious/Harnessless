@@ -4037,7 +4037,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         buildPureWorkerSystemPrompt({thread, cwd}) +
         (isReadOnly ? '\n只读研究，严禁修改文件或工作区状态。' : '') +
         (projectReader
-          ? '\n优先用 review_list_directory 和 review_read_file 核对项目文件。命令无法启动时可继续查文档和数据，不能把静态核查当作实机验证。'
+          ? '\n优先用 review_list_directory 和 review_read_file 核对项目文件，用 review_view_image 查看原图或截图。静态核查不能代替实机验证。'
           : '');
 
       const userPrompt = buildPureWorkerPrompt(instruction);

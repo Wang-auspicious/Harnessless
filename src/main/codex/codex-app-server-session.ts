@@ -42,7 +42,11 @@ import {
 } from '../session/persistent-cli/persistent-cli-types.ts';
 import {nodeExecutable} from '../verification/sandbox/node-host.ts';
 import {initializeCodexAppServerConnection} from './codex-app-server-handshake.ts';
-import {readReviewPage, reviewFileTools} from './codex-review-files.ts';
+import {
+  readScopedReview,
+  scopedReviewTools,
+  type ReviewContent,
+} from './codex-review-files.ts';
 import {
   CodexApprovals,
   isCodexApproval,
@@ -624,7 +628,7 @@ export class CodexAppServerSession implements PersistentCliHandle {
             this.spec.scopedWorktree &&
             this.spec.readOnly &&
             !this.spec.strictToolFree
-              ? {dynamicTools: reviewFileTools}
+              ? {dynamicTools: scopedReviewTools}
               : {}),
           };
 
@@ -1127,7 +1131,7 @@ export class CodexAppServerSession implements PersistentCliHandle {
       params.turnId !== this.lastTurnId &&
       (!turn.turnId || params.turnId === turn.turnId) &&
       typeof params.tool === 'string' &&
-      reviewFileTools.some(tool => tool.name === params.tool)
+      scopedReviewTools.some(tool => tool.name === params.tool)
     ) {
       turn.turnId = params.turnId;
       const tool = params.tool;
@@ -1135,9 +1139,11 @@ export class CodexAppServerSession implements PersistentCliHandle {
       const callId = String(params.callId ?? rpcId);
       const trace = {callId, toolName: tool, args};
       turn.req.onToolEvent?.({...trace, phase: 'start'});
-      const respond = (success: boolean, text: string) => {
+      const respond = (result: ReviewContent | string) => {
         if (turn.settled || turn !== this.activeTurn) return;
-        const summary = success ? String(args.path) : text;
+        const success = typeof result !== 'string';
+        const summary = success ? String(args.path) : result;
+        const item = success ? result : {type: 'inputText', text: result};
         turn.req.onToolEvent?.({...trace, phase: 'end', ok: success, summary});
         turn.fileTraces.set(callId, {
           callId,
@@ -1147,16 +1153,11 @@ export class CodexAppServerSession implements PersistentCliHandle {
         });
         this.writeFrame({
           id: rpcId,
-          result: {success, contentItems: [{type: 'inputText', text}]},
+          result: {success, contentItems: [item]},
         });
       };
-      void readReviewPage(this.spec.cwd, tool, args).then(
-        text => respond(true, text),
-        error =>
-          respond(
-            false,
-            error instanceof Error ? error.message : String(error),
-          ),
+      void readScopedReview(this.spec.cwd, tool, args).then(respond, error =>
+        respond(error instanceof Error ? error.message : String(error)),
       );
       return;
     }
