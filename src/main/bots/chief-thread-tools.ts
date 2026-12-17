@@ -5523,6 +5523,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           : undefined;
         const handle = await worktrees.provisionWorktree({
           baseRef,
+          checkout: scopedDraft ? 'draft' : 'full',
           repoPath: repo.localPath,
           repoId: repo.id,
           worktreesRoot: root,
@@ -6303,6 +6304,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                 );
             }
             const handle = await worktrees.provisionWorktree({
+              checkout: currentDraft(thread) ? 'draft' : 'full',
               repoPath: repo.localPath,
               repoId: repo.id,
               worktreesRoot: root,

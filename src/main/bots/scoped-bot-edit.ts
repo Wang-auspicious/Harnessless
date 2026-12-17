@@ -540,6 +540,7 @@ export async function executeScopedBotEdit(input: {
     );
   }
   const worktree = await worktrees.provisionWorktree({
+    checkout: input.draftSources && input.draftStillCurrent ? 'draft' : 'full',
     repoPath: repo.localPath,
     worktreesRoot,
     repoId: repo.id,

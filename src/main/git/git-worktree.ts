@@ -590,6 +590,15 @@ export class GitWorktreeManager implements IGitWorktreeManager {
     });
   }
 
+  private async supportsDraftCheckout(repoPath: string): Promise<boolean> {
+    const version = await this.runGit(repoPath, ['version']);
+    const match = /^git version (\d+)\.(\d+)/.exec(version.stdout);
+    if (version.exitCode !== 0 || !match) return false;
+    // Older releases cannot reliably configure sparse checkout per linked worktree.
+    const major = Number(match[1]);
+    return major > 2 || (major === 2 && Number(match[2]) >= 36);
+  }
+
   async provisionWorktree(input: {
     readonly repoPath: string;
     readonly worktreesRoot: string;
@@ -597,6 +606,7 @@ export class GitWorktreeManager implements IGitWorktreeManager {
     readonly changeCode: string;
     readonly changeId?: string;
     readonly baseRef?: string;
+    readonly checkout?: 'draft' | 'full';
   }): Promise<WorktreeHandle> {
     const defaultHead = await this.ensureGitRepoInitialized(input.repoPath);
     mkdirSync(input.worktreesRoot, {recursive: true});
@@ -653,11 +663,15 @@ export class GitWorktreeManager implements IGitWorktreeManager {
         }
       }
 
+      const draftOnly =
+        input.checkout === 'draft' &&
+        (await this.supportsDraftCheckout(input.repoPath));
       const addRes = await this.runGit(input.repoPath, [
         '-c',
         'checkout.workers=0',
         'worktree',
         'add',
+        ...(draftOnly ? ['--no-checkout'] : []),
         '--force',
         '-B',
         branchName,
@@ -673,7 +687,22 @@ export class GitWorktreeManager implements IGitWorktreeManager {
         );
       }
 
-      // Persist base lineage like Orca so diffs, rebases, and PR triage know exact origin.
+      if (draftOnly) {
+        for (const args of [
+          ['sparse-checkout', 'set', '--cone', 'docs/changes'],
+          ['read-tree', '-mu', 'HEAD'],
+        ]) {
+          const result = await this.runGit(worktreePath, args);
+          if (result.exitCode !== 0 || result.timedOut) {
+            throw new ForgeError(
+              'INTERNAL_ERROR',
+              `Draft checkout failed during git ${args[0]}: ${result.stderr || result.stdout}`,
+              500,
+            );
+          }
+        }
+      }
+
       await this.runGit(worktreePath, [
         'config',
         '--local',

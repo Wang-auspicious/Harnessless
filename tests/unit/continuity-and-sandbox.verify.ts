@@ -4,7 +4,14 @@
  */
 
 import assert from 'node:assert/strict';
-import {existsSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {describe, it} from 'node:test';
@@ -12,6 +19,61 @@ import {GitWorktreeManager} from '../../src/main/git/git-worktree.ts';
 import {SandboxProcessRunner} from '../../src/main/verification/sandbox/process-runner.ts';
 
 describe('Git Worktree Sandbox & Rescue Rollback', () => {
+  it('keeps a complete Git tree when drafting a single document beside large assets', async t => {
+    const root = mkdtempSync(join(tmpdir(), 'draft-checkout-'));
+    t.after(() => rmSync(root, {recursive: true, force: true}));
+    const repoPath = join(root, 'project');
+    const worktreesRoot = join(root, 'trees');
+    const runner = new SandboxProcessRunner();
+    const version = await runner.run({
+      executable: 'git',
+      args: ['version'],
+      cwd: root,
+    });
+    if (/^git version 2\.(?:[0-9]|[12][0-9]|3[0-5])\./.test(version.stdout)) {
+      t.skip('Sparse draft checkout requires Git 2.36 or newer');
+      return;
+    }
+    const manager = new GitWorktreeManager(runner);
+    const file = 'docs/changes/demo/tasks.md';
+    const asset = 'art/卷一/scan 01.png';
+    mkdirSync(join(repoPath, 'docs/changes/demo'), {recursive: true});
+    mkdirSync(join(repoPath, 'art/卷一'), {recursive: true});
+    writeFileSync(join(repoPath, '.gitattributes'), '*.md text eol=lf\n');
+    writeFileSync(join(repoPath, file), 'Draft\n');
+    writeFileSync(join(repoPath, asset), Buffer.alloc(1024 * 1024, 42));
+    const provision = (changeCode: string, checkout: 'draft' | 'full') =>
+      manager.provisionWorktree({
+        repoPath,
+        worktreesRoot,
+        repoId: 'project',
+        changeCode,
+        checkout,
+      });
+    const draft = await provision('plan', 'draft');
+    assert.equal(existsSync(join(draft.worktreePath, asset)), false);
+    assert.equal(
+      readFileSync(join(draft.worktreePath, file), 'utf8'),
+      'Draft\n',
+    );
+    writeFileSync(join(draft.worktreePath, file), 'Revised\n');
+    const change = await manager.createCheckpoint({
+      worktreePath: draft.worktreePath,
+      changeCode: 'plan',
+      nodeCode: 'draft',
+      message: 'docs: revise tasks',
+    });
+    assert.deepEqual(change.changedFiles, [file]);
+    const full = await provision('code', 'full');
+    assert.equal(existsSync(join(full.worktreePath, asset)), true);
+    assert.equal(readFileSync(join(repoPath, file), 'utf8'), 'Draft\n');
+    mkdirSync(join(draft.worktreePath, 'art/卷一'), {recursive: true});
+    writeFileSync(join(draft.worktreePath, asset), 'external edit');
+    assert.ok(
+      (await manager.snapshotWorkingTree(draft.worktreePath)).includes(asset),
+    );
+  });
+
   it('provisions isolated worktrees, blocks path traversal, and preserves rescue ref on rewind', async () => {
     const tempRoot = mkdtempSync(join(tmpdir(), 'harnessless-verify-sbx-'));
     const repoPath = join(tempRoot, 'service-repo');
