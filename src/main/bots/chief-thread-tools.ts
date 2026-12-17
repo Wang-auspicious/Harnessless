@@ -1619,6 +1619,50 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       repo.verifyCommand,
     );
   }
+  async function recoverySources(thread: Thread, plan: FrozenExecution) {
+    const base = thread.baseCommit;
+    const files = plan.task.scope ?? [];
+    if (
+      !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(base) ||
+      !files.length ||
+      files.some(
+        file =>
+          !thread.targetFiles.includes(file) || !isSafeRelativeFilePath(file),
+      )
+    )
+      deny('无法核对原冻结任务的恢复范围。');
+    const entries = await git.git(thread.worktreePath, [
+      '--literal-pathspecs',
+      'ls-tree',
+      '-lz',
+      base,
+      '--',
+      ...files,
+    ]);
+    let remaining = 96000;
+    const sources = [];
+    for (const entry of entries.split('\0')) {
+      const match = /^100(?:644|755) blob ([a-f0-9]+) +(\d+)\t(.+)$/.exec(
+        entry,
+      );
+      if (!match || !files.includes(match[3]!)) continue;
+      const size = Number(match[2]);
+      if (size > 48000 || size > remaining) continue;
+      remaining -= size;
+      const content = await git.git(thread.worktreePath, [
+        'cat-file',
+        'blob',
+        match[1]!,
+      ]);
+      if (!content.includes('\0')) sources.push({file: match[3], content});
+    }
+    const latest = integration(thread, plan).latest;
+    return {
+      sources,
+      integratedTree: latest?.commit === base ? latest.tree : undefined,
+      requiredCommand: plan.taskTest,
+    };
+  }
   function comparisonBase(thread: Thread) {
     const cp = history(thread.id, 'frozen-integration').at(-1)?.data;
     return typeof cp?.base === 'string' &&
@@ -2653,6 +2697,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     thread: Thread,
     specs: readonly Subtask[],
     routing?: Routing,
+    bindCoding = false,
   ) {
     if (
       !benchmarkModelLocked() &&
@@ -2793,13 +2838,31 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       const failed = history(thread.id, 'worker-failed').at(-1);
       const proposal =
         failed && store.v4.getScopedEditReceipt(String(failed.data.workerId));
+      const response = history(thread.id, 'worker-response').at(-1);
+      const emptyReply =
+        !proposal &&
+        failed &&
+        response &&
+        failed.id > response.id &&
+        failed.data.workerId === response.data.workerId &&
+        failed.data.readOnly === false &&
+        failed.data.botId === thread.botId &&
+        response.data.agent === thread.botId &&
+        typeof response.data.text === 'string' &&
+        /^\s*\[\s*\]\s*$/.test(response.data.text) &&
+        JSON.stringify(failed.data.fileScope) ===
+          JSON.stringify(specs[0]?.fileScope) &&
+        (await git.git(thread.worktreePath, ['rev-parse', 'HEAD'])).trim() ===
+          thread.baseCommit;
       const critic = resolveBotIdentity('independent-critic');
       if (
         plan &&
-        proposal &&
-        proposal.sessionId === thread.sessionId &&
-        proposal.repoId === thread.repoId &&
-        proposal.baseCommit === thread.baseCommit &&
+        failed &&
+        (emptyReply ||
+          (proposal &&
+            proposal.sessionId === thread.sessionId &&
+            proposal.repoId === thread.repoId &&
+            proposal.baseCommit === thread.baseCommit)) &&
         !critic.providerRoute &&
         critic.botId !== thread.botId
       ) {
@@ -2819,7 +2882,15 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           userPrompt: JSON.stringify({
             card: plan.card,
             failure: failed.data.error,
-            edits: proposal.edits,
+            edits: proposal?.edits ?? [],
+            emptyResponse: emptyReply
+              ? {
+                  workerId: failed.data.workerId,
+                  base: thread.baseCommit,
+                  scope: failed.data.fileScope,
+                  ...(await recoverySources(thread, plan)),
+                }
+              : undefined,
             recovery: specs[0]?.goal,
           }),
         });
@@ -2876,80 +2947,85 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         blocked: true,
       };
     }
-    const single =
-      decision.topology === 'single_persistent' ||
-      decision.topology === 'single_architect';
-    const demoted = decision.effect === 'serialize_conflicting_subset';
-    const affected = demoted
-      ? specs.filter(
-          s =>
-            !decision.conflictScopes.length ||
-            scopesOverlap(s.fileScope, decision.conflictScopes),
-        )
-      : [];
-    const remaining = demoted ? specs.filter(s => !affected.includes(s)) : [];
-    const plannedGroups = demoted
-      ? [...affected.map(s => [s]), ...(remaining.length ? [remaining] : [])]
-      : single
-        ? specs.map(s => [s])
-        : [specs];
-    const limits = executionBudget(store).limits;
-    const size = Math.min(limits.subagentsPerThread, limits.globalWorkers);
-    const groups = plannedGroups.flatMap(group =>
-      Array.from({length: Math.ceil(group.length / size)}, (_, i) =>
-        group.slice(i * size, (i + 1) * size),
-      ),
-    );
-    const workers = [];
-    let head: string | null = null;
-    for (const group of groups) {
-      const singleSlice = single && (!demoted || group.length === 1);
-      const result = await execute(
-        thread,
-        group,
-        decision.topology === 'isolated_fanout' || demoted ? seal : undefined,
-      );
-      workers.push(...result.workers);
-      head = result.head;
-      if (
-        singleSlice &&
-        group.some(w => !w.readOnly) &&
-        head &&
-        head !== thread.baseCommit &&
-        result.workers.some(w => Boolean((w as {artifact?: unknown}).artifact))
-      ) {
-        await serverCheckpoint(
-          thread,
-          'slice-' + head.slice(0, 12),
-          '实际 Worker 提交',
-          head,
-        );
-        master.chiefHeartbeat.observe({
-          threadId: thread.id,
-          kind: 'progress',
-          detail: 'single slice complete',
-          checkpointId: 'slice-' + head.slice(0, 12),
-        });
-      }
-    }
-    if (decision.topology === 'single_architect') {
-      const frozen = await withResource(thread, () =>
-        sealWaveZero(
-          wave(thread),
-          routing?.contractFiles ?? thread.targetFiles,
+    const runAdmitted = async () => {
+      const single =
+        decision.topology === 'single_persistent' ||
+        decision.topology === 'single_architect';
+      const demoted = decision.effect === 'serialize_conflicting_subset';
+      const affected = demoted
+        ? specs.filter(
+            s =>
+              !decision.conflictScopes.length ||
+              scopesOverlap(s.fileScope, decision.conflictScopes),
+          )
+        : [];
+      const remaining = demoted ? specs.filter(s => !affected.includes(s)) : [];
+      const plannedGroups = demoted
+        ? [...affected.map(s => [s]), ...(remaining.length ? [remaining] : [])]
+        : single
+          ? specs.map(s => [s])
+          : [specs];
+      const limits = executionBudget(store).limits;
+      const size = Math.min(limits.subagentsPerThread, limits.globalWorkers);
+      const groups = plannedGroups.flatMap(group =>
+        Array.from({length: Math.ceil(group.length / size)}, (_, i) =>
+          group.slice(i * size, (i + 1) * size),
         ),
       );
-      event(thread.id, 'wave0', frozen);
-      if (!frozen.passed) conflict('Wave 0 缺少已编译的公共契约。');
-    }
-    return {
-      threadId: thread.id,
-      decisionId,
-      decision,
-      workers,
-      head,
-      blocked: false,
+      const workers = [];
+      let head: string | null = null;
+      for (const group of groups) {
+        const singleSlice = single && (!demoted || group.length === 1);
+        const result = await execute(
+          thread,
+          group,
+          decision.topology === 'isolated_fanout' || demoted ? seal : undefined,
+        );
+        workers.push(...result.workers);
+        head = result.head;
+        if (
+          singleSlice &&
+          group.some(w => !w.readOnly) &&
+          head &&
+          head !== thread.baseCommit &&
+          result.workers.some(w =>
+            Boolean((w as {artifact?: unknown}).artifact),
+          )
+        ) {
+          await serverCheckpoint(
+            thread,
+            'slice-' + head.slice(0, 12),
+            '实际 Worker 提交',
+            head,
+          );
+          master.chiefHeartbeat.observe({
+            threadId: thread.id,
+            kind: 'progress',
+            detail: 'single slice complete',
+            checkpointId: 'slice-' + head.slice(0, 12),
+          });
+        }
+      }
+      if (decision.topology === 'single_architect') {
+        const frozen = await withResource(thread, () =>
+          sealWaveZero(
+            wave(thread),
+            routing?.contractFiles ?? thread.targetFiles,
+          ),
+        );
+        event(thread.id, 'wave0', frozen);
+        if (!frozen.passed) conflict('Wave 0 缺少已编译的公共契约。');
+      }
+      return {
+        threadId: thread.id,
+        decisionId,
+        decision,
+        workers,
+        head,
+        blocked: false,
+      };
     };
+    return bindCoding ? runBoundCoding(thread, runAdmitted) : runAdmitted();
   }
   function resolveBotIdentity(requestedBotId?: string) {
     const id = requestedBotId?.trim() || source.botId || 'chief-supervisor';
@@ -5482,6 +5558,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           thread = get(thread.id);
         }
       }
+      const guestWrite =
+        !readOnly && master.guestBackend?.accepts(thread.repoId);
       const proceed = () =>
         routed(
           thread,
@@ -5496,11 +5574,12 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             },
           ],
           input.routing,
+          !readOnly && !guestWrite,
         );
       const continued = await claimed(
         thread,
         'continue',
-        () => (readOnly ? proceed() : runBoundCoding(thread, proceed)),
+        guestWrite ? () => runBoundCoding(thread, proceed) : proceed,
         true,
       );
       const receipt = checkpointReceipt(thread);

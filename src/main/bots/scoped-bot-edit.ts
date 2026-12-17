@@ -135,6 +135,7 @@ export function parseFileEdits(
   text: string,
   sources: Map<string, string | null>,
   documentMap = false,
+  frozenTests = false,
 ): EditValidation {
   let raw: unknown;
   try {
@@ -149,12 +150,29 @@ export function parseFileEdits(
   for (const entry of raw) {
     if (!entry || typeof entry !== 'object')
       return {reason: '文件修改格式不正确'};
-    const {path, content, replacements} = entry;
+    const {path, content, replacements, append} = entry;
     if (typeof path !== 'string' || !sources.has(path))
       return {reason: '包含未授权路径'};
     if (edits.has(path)) return {reason: '同一文件出现两次'};
     let next: string;
-    if (typeof content === 'string' && replacements === undefined) {
+    if (append !== undefined) {
+      const original = sources.get(path);
+      if (
+        !frozenTests ||
+        !path.startsWith('tests/') ||
+        typeof original !== 'string' ||
+        typeof append !== 'string' ||
+        !append.trim() ||
+        content !== undefined ||
+        replacements !== undefined
+      )
+        return {reason: '仅允许为现有冻结测试文件单独追加非空用例'};
+      const newline = original.includes('\r\n') ? '\r\n' : '\n';
+      next =
+        original +
+        (original.endsWith('\n') ? '' : newline) +
+        append.replace(/\r?\n/g, newline);
+    } else if (typeof content === 'string' && replacements === undefined) {
       next = content;
     } else if (
       Array.isArray(replacements) &&
@@ -183,6 +201,19 @@ export function parseFileEdits(
         const before = lf.replace(/\n/g, localNewline);
         const after = change.after.replace(/\r?\n/g, localNewline);
         const first = next.indexOf(before);
+        // Only the EOF match can preserve the entire frozen test prefix.
+        if (
+          frozenTests &&
+          path.startsWith('tests/') &&
+          replacements.length === 1 &&
+          after.startsWith(before + localNewline) &&
+          (next.endsWith(before) || next.endsWith(before + localNewline))
+        ) {
+          const end = next.lastIndexOf(before) + before.length;
+          next =
+            next.slice(0, end) + after.slice(before.length) + next.slice(end);
+          continue;
+        }
         if (first < 0 || match < 0 || normalized.indexOf(lf, match + 1) >= 0)
           return {
             reason:
@@ -692,9 +723,9 @@ export async function executeScopedBotEdit(input: {
     const testGuidance = input.frozen?.inheritedSuite
       ? 'The host reruns the frozen regression suite from dependency commits. Do not modify tests or report unobserved results.\n'
       : input.frozen?.taskTest || (initialization && !initialization.http)
-        ? 'For existing tests preserve the entire original file byte for byte and append new cases at the end only. Use @playwright/test with expect in .spec files, self-manage loopback server setup/teardown. Use node:test with direct assert methods in .test files. Include an actual negative case: mutate an output to violate a frozen invariant and use assert.throws to prove your independent validator catches the defect. Match AssertionError by code or predicate. Node may append a diff to the message. Do not invent error semantics.\n'
+        ? 'For existing tests use {"path":"tests/...","append":"only new test code"} to append without an anchor. The host preserves the existing bytes. Use @playwright/test with expect in .spec files, self-manage loopback server setup/teardown. Use node:test with direct assert methods in .test files. Include an actual negative case: mutate an output to violate a frozen invariant and use assert.throws to prove your independent validator catches the defect. Match AssertionError by code or predicate. Node may append a diff to the message. Do not invent error semantics.\n'
         : '';
-    const userPrompt = `${testGuidance}${initialization?.scripts ? 'Initialize package.json with exactly these scripts: ' + JSON.stringify(initialization.scripts) + (initialization.http ? '. The host verifies HTTP. Do not create future tests.' : '. Implement real assertion-bearing tests.') + '\n' : ''}Goal: ${goal}\nProject artifacts: ${context}${input.draftStillCurrent && !input.newTaskPlan ? '\nUse OpenSpec YAML frontmatter: id, project, description, type, version (semver), status, depends_on, updated_at. PRDs include EARS and GIVEN WHEN THEN. Label proposal premises [user_fact], [code_fact: path:line] or [assumption].' : ''}\n${previous ? 'Authorized files after replaying the saved failed proposal' : 'Authorized source files'}: ${JSON.stringify([...proposedSources].map(([path, content]) => ({path, content})))}`;
+    const userPrompt = `${testGuidance}${input.frozen && !input.repair ? 'The host requires nonempty changes for every frozen target: ' + JSON.stringify(paths) + '\n' : ''}${initialization?.scripts ? 'Initialize package.json with exactly these scripts: ' + JSON.stringify(initialization.scripts) + (initialization.http ? '. The host verifies HTTP. Do not create future tests.' : '. Implement real assertion-bearing tests.') + '\n' : ''}Goal: ${goal}\nProject artifacts: ${context}${input.draftStillCurrent && !input.newTaskPlan ? '\nUse OpenSpec YAML frontmatter: id, project, description, type, version (semver), status, depends_on, updated_at. PRDs include EARS and GIVEN WHEN THEN. Label proposal premises [user_fact], [code_fact: path:line] or [assumption].' : ''}\n${previous ? 'Authorized files after replaying the saved failed proposal' : 'Authorized source files'}: ${JSON.stringify([...proposedSources].map(([path, content]) => ({path, content})))}`;
     const isTransientProposalGlitch = (reason: string): boolean =>
       /(empty response|timed out|timeout|econnreset|etimedout|502|503|504|429|rate limit|overloaded|socket hang up)/i.test(
         reason,
@@ -750,9 +781,10 @@ export async function executeScopedBotEdit(input: {
         text,
         proposedSources,
         !!input.draftSources,
+        !!input.frozen,
       );
       if (
-        input.repair &&
+        (input.repair || (input.frozen && !previous)) &&
         'edits' in parsed &&
         ![...parsed.edits].some(
           ([file, content]) =>
@@ -761,7 +793,9 @@ export async function executeScopedBotEdit(input: {
         )
       )
         return {
-          reason: '验收修订必须修改失败候选，不能原样重放。',
+          reason: input.repair
+            ? '验收修订必须修改失败候选，不能原样重放。'
+            : 'Empty proposal. Return concrete edits for every frozen target. For existing tests use {"path":"tests/...","append":"new test code only"}. Do not return [].',
           retryable: true,
         };
       return 'reason' in parsed ? {...parsed, retryable: true} : parsed;
