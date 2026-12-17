@@ -6,7 +6,13 @@ import {reviewDocuments} from '../spec-workflow/change-package-documents.ts';
 import {sha256Canonical} from '../core/canonical-json.ts';
 import {ForgeError} from '../../shared/errors.ts';
 import {execFile} from 'node:child_process';
-import {existsSync, readdirSync, readFileSync, realpathSync} from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+} from 'node:fs';
 import {basename, extname, join, relative, resolve, sep} from 'node:path';
 import {promisify} from 'node:util';
 import type {
@@ -314,11 +320,15 @@ function humanizeVisualCaption(fileName: string): string {
   return `${stem} · 视觉证据`;
 }
 
-function availableChanges(workspacePath: string): string[] {
-  const dir = join(workspacePath, 'docs', 'changes');
-  if (!existsSync(dir)) {
+export function availableChanges(workspacePath: string): string[] {
+  const docs = join(workspacePath, 'docs');
+  const dir = join(docs, 'changes');
+  if (
+    ![docs, dir].every(path =>
+      lstatSync(path, {throwIfNoEntry: false})?.isDirectory(),
+    )
+  )
     return [];
-  }
   return readdirSync(dir, {withFileTypes: true})
     .filter(item => item.isDirectory())
     .map(item => item.name)

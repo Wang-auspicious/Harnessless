@@ -227,6 +227,7 @@
 }
 
 .mpw-stream {
+  --transcript-end-padding: 0px;
   overflow-x: hidden;
   overflow-y: auto;
   padding: 28px 0 48px;

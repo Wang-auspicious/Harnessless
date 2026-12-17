@@ -13,8 +13,11 @@ import {
 } from './ImageCarouselLightbox.tsx';
 import {UiMockPrototypeCard} from './UiMockPrototypeCard.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
-import {AcceptanceIssues, AcceptanceHistory} from './AcceptanceIssues.tsx';
-import './qa-acceptance-panel.css';
+import {
+  AcceptanceIssues,
+  AcceptanceHistory,
+  acceptanceHistoryPath,
+} from './AcceptanceIssues.tsx';
 
 type QaTabId = 'overview' | 'text' | 'visual' | 'issues' | 'history';
 
@@ -341,10 +344,7 @@ export function AcceptanceDigestSection({
   const hasRework = phases?.phases.some(p =>
     p.tasks.some(t => t.acceptance?.state === 'failed'),
   );
-  const historyPath =
-    apiBase +
-    '/history' +
-    (digest.changeId ? '?changeId=' + encodeURIComponent(digest.changeId) : '');
+  const historyPath = acceptanceHistoryPath(apiBase, digest.changeId);
 
   // Dynamic test count from live `npm test` if run, else server summary
   const counts = parseTestCountsFromOutput(

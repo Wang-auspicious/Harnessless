@@ -128,6 +128,7 @@ import {
   type OutputStylePreset,
 } from './ClaudeUiPrimitives.tsx';
 import {ProjectAcceptanceCards} from './QualityAcceptanceCard.tsx';
+import {ChatRunHistory} from './AcceptanceIssues.tsx';
 import {InteractiveBreadcrumbBar} from './InteractiveBreadcrumbBar.tsx';
 import type {BreadcrumbSegment} from './conversation-breadcrumb-model.ts';
 import type {MailTraceTarget} from './ClaudeStreamCards.tsx';
@@ -3429,6 +3430,17 @@ function MasterChatContent({
                   </button>
                 </div>
               )}
+
+              {session?.sessionKind === 'workspace' &&
+                session.workspacePath &&
+                session.id !== BOT_INBOX_SESSION_ID &&
+                currentChannel?.id === displayChannels[0]?.id && (
+                  <ChatRunHistory
+                    key={session.id}
+                    sessionId={session.id}
+                    language={language}
+                  />
+                )}
 
               <div ref={streamEndRef} />
             </ConversationTranscript>
