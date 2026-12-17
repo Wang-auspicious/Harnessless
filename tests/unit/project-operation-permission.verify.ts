@@ -57,6 +57,46 @@ test('review cursors keep numbered TSV rows intact across page boundaries', asyn
   }
 });
 
+test('Filtered review pages preserve original line numbers, literal matches and cursors', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'review-lookup-'));
+  try {
+    const path = 'events.tsv';
+    const rows = [
+      'id\tlabel',
+      '12\tAAAAA.B',
+      '13\tA+B',
+      '14\t' + '文'.repeat(15986) + '🚆',
+      '15\tA.B',
+    ];
+    writeFileSync(join(root, path), rows.join('\r\n'));
+    const read = (args: Record<string, unknown>) =>
+      readReviewPage(root, 'review_read_file', {path, ...args});
+    assert.deepEqual((await read({lines: [5, 1, 5]})).split('\n'), [
+      'events.tsv (nextStart: end)',
+      '1: id\tlabel',
+      '5: 15\tA.B',
+    ]);
+    const contains = ['A.B', '🚆'];
+    const first = await read({contains});
+    const start = Number(first.match(/nextStart: (\d+)/)?.[1]);
+    assert.deepEqual(first.split('\n').slice(1), ['2: 12\tAAAAA.B']);
+    assert.deepEqual((await read({contains, start})).split('\n'), [
+      'events.tsv (nextStart: end)',
+      '4: ' + rows[3],
+      '5: 15\tA.B',
+    ]);
+    assert.equal(
+      await read({contains: ['absent']}),
+      'events.tsv (nextStart: end)',
+    );
+    await assert.rejects(read({lines: [0]}));
+    await assert.rejects(read({contains: ['']}));
+    await assert.rejects(read({lines: [1], contains}));
+  } finally {
+    rmSync(root, {recursive: true, force: true});
+  }
+});
+
 test('project authority survives reopening and each dispatch observes revocation, directory identity and exact one-use parameters', async () => {
   const root = mkdtempSync(join(tmpdir(), 'hl-authority-'));
   const dataDir = join(root, 'data');
@@ -394,6 +434,15 @@ test('managed MCP reads and independent requests cannot revive a displaced chang
     }
     requestRead(path);
     assert.deepEqual(replies, [{action: 'accept', content: {}}]);
+    assert.ok(permission.consume(tool, {path, lines: [1, 2]}));
+    assert.ok(permission.consume(tool, {path, contains: ['proposal']}));
+    assert.ok(!permission.consume(tool, {path, lines: [0]}));
+    assert.ok(
+      !permission.consume('review_list_directory', {
+        path: 'docs/changes/practice',
+        contains: ['proposal'],
+      }),
+    );
     assert.ok(permission.consume(tool, {path}));
     assert.match(
       await readReviewPage(project, tool, {path}),
