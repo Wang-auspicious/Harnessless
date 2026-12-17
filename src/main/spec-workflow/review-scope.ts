@@ -133,7 +133,7 @@ export function requiredBindings(
         f.id +
           ' requires implementation owner core-builder, responsible reviewer or builder ' +
           c?.owner +
-          ', linked task card and test.md row: AC-ID ' +
+          ', linked task card and test.md row, e.g. AC-01 ' +
           f.id +
           ' ' +
           c?.requirement +

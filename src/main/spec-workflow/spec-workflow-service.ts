@@ -1,3 +1,4 @@
+import {compileDraft, draftScope} from './acceptance-draft.ts';
 import {
   reviewScope,
   reviewRoles,
@@ -252,6 +253,38 @@ function acceptanceReviewDigest(workflow: RequirementSpecWorkflow) {
     runtime: workflow.runtimeEnvSetup,
     nonGoals: workflow.nonGoals,
   });
+}
+
+function reviewBaseline(
+  w: RequirementSpecWorkflow,
+  docs: ReturnType<typeof reviewDocuments>,
+) {
+  if (!w.acceptancePlan) return;
+  const digest = acceptanceReviewDigest(w);
+  const last = w.reviewRounds.at(-1);
+  if (
+    last?.reviewStage !== 'tasks_and_test' ||
+    last.outcome !== 'changes_requested' ||
+    !last.baseline ||
+    !last.acceptanceDigest ||
+    last.acceptanceDigest === digest
+  )
+    return digest;
+  try {
+    const previous = compileDraft(
+      {...w, acceptancePlan: undefined},
+      {fromTest: true},
+      [...last.baseline],
+    );
+    const prior = {...w, acceptancePlan: previous};
+    if (acceptanceReviewDigest(prior) !== last.acceptanceDigest) return digest;
+    const revised = compileDraft(prior, {fromTest: true}, docs);
+    if (sha256Canonical(revised) === sha256Canonical(w.acceptancePlan))
+      return last.acceptanceDigest;
+  } catch {
+    return digest;
+  }
+  return digest;
 }
 
 function computeNextStatus(
@@ -927,10 +960,34 @@ export class SpecWorkflowService {
       reviewStage,
       baseline,
       requestHash,
-      existing.acceptancePlan ? acceptanceReviewDigest(existing) : undefined,
+      reviewBaseline(existing, baseline),
     );
-    if (reviewStage === 'tasks_and_test')
+    if (reviewStage === 'tasks_and_test') {
+      if (
+        (existing.acceptancePlan &&
+          typeof existing.acceptancePlan === 'object' &&
+          'criteria' in existing.acceptancePlan &&
+          Array.isArray(existing.acceptancePlan.criteria) &&
+          existing.acceptancePlan.criteria.some(c => c?.taskId)) ||
+        documents.some(
+          d =>
+            d.file.endsWith('/test.md') &&
+            /^`{3}acceptance-plan/m.test(d.content),
+        )
+      ) {
+        const current = compileDraft(existing, {fromTest: true}, documents);
+        if (
+          sha256Canonical(current) !==
+          sha256Canonical(existing.acceptancePlan ?? null)
+        )
+          throw new ForgeError(
+            'CONFLICT',
+            'Register current test.md via revise acceptancePlan={"fromTest":true} before review.',
+            409,
+          );
+      }
       requiredAcceptance(existing, documents);
+    }
     const last = existing.reviewRounds.at(-1);
     if (
       options.skipUnchangedRejection &&
@@ -1861,6 +1918,17 @@ export class SpecWorkflowService {
         input.acceptancePlan,
         existing.requirements.map(item => item.reqId),
       );
+    if (
+      input.acceptancePlan !== undefined &&
+      (existing.freezeManifest ||
+        existing.humanConfirmed ||
+        existing.handedOffTaskIds.length)
+    )
+      throw new ForgeError(
+        'CONFLICT',
+        'Approved acceptance contract is protected.',
+        409,
+      );
     const answers = input.answers ?? {};
     const resolveFindings = input.resolveFindings ?? {};
 
@@ -2444,6 +2512,26 @@ export class SpecWorkflowService {
         'Wait for the active review receipt before revising.',
         409,
       );
+    if (input.acceptancePlan !== undefined) {
+      if (
+        !draftScope(existing) ||
+        input.bumpVersion ||
+        input.confirmSpec !== undefined ||
+        input.resolveFindings
+      )
+        throw new ForgeError(
+          'CONFLICT',
+          'Register acceptance separately on an unapproved draft.',
+          409,
+        );
+      input = {
+        acceptancePlan: compileDraft(
+          existing,
+          input.acceptancePlan,
+          reviewDocuments(existing),
+        ),
+      };
+    }
     const unknown = Object.keys(input.resolveFindings ?? {}).filter(
       id => !existing.critiqueFindings.some(f => f.id === id),
     );
@@ -2494,7 +2582,7 @@ export class SpecWorkflowService {
     }
 
     const healed =
-      diskFiles.length > 0
+      input.acceptancePlan === undefined && diskFiles.length > 0
         ? healConsistencyGate(changeAbsDir, {maxPasses: 2})
         : null;
     const planChanged =
@@ -3227,7 +3315,7 @@ export class SpecWorkflowService {
       reviewStage,
       documents,
       requirementDigest(workflow),
-      workflow.acceptancePlan ? acceptanceReviewDigest(workflow) : undefined,
+      reviewBaseline(workflow, [...documents]),
     );
     const evidenceLines = workflow.grounding.evidenceItems
       .map(e => `- [${e.id}] (${e.category}) \`${e.path}\`: ${e.summary}`)

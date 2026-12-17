@@ -235,8 +235,15 @@ export function taskPlanErrors(text: string) {
           task.lineNumber +
           ' must use the engineering owner core-builder. QA independently verifies.',
       );
-    if (task.scope?.some(p => !isSafeRelativeFilePath(p)))
-      errors.push('Invalid relative scope on line ' + task.lineNumber);
+    const unsafe = task.scope?.filter(p => !isSafeRelativeFilePath(p));
+    if (unsafe?.length)
+      errors.push(
+        'Invalid relative scope on line ' +
+          task.lineNumber +
+          ': ' +
+          JSON.stringify(unsafe) +
+          '. Use exact project-relative file paths without wildcards or directory entries.',
+      );
   }
   return errors;
 }

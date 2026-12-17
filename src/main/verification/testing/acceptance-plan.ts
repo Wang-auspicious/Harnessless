@@ -85,6 +85,7 @@ export function readAcceptancePlan(
     const requirementId = reqString(item, 'requirementId', 80);
     if (
       !/^AC-[A-Za-z0-9][\w.-]*$/.test(id) ||
+      id.toUpperCase() === 'AC-ID' ||
       ids.has(id) ||
       !requirements.includes(requirementId)
     )

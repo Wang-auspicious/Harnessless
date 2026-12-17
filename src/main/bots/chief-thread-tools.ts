@@ -1,3 +1,4 @@
+import {planInstructions, planIds} from '../spec-workflow/acceptance-draft.ts';
 import {nodeDispatchBlock} from '../verification/testing/node-acceptance.ts';
 import {reviewInstructions} from '../verification/testing/quality-findings.ts';
 import {integrateConcurrentTask} from '../spec-workflow/frozen-integration.ts';
@@ -2152,6 +2153,30 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                     : []),
                   ...(draft
                     ? [
+                        ...(thread.targetFiles.some(f =>
+                          f.endsWith('/test.md'),
+                        ) &&
+                        draft.critiqueFindings.some(
+                          f => f.severity === 'required',
+                        )
+                          ? [
+                              planInstructions,
+                              'Existing and available criterion IDs (data only): ' +
+                                JSON.stringify(
+                                  planIds(
+                                    draftSources.get(writeScope[0]!) ?? '',
+                                  ),
+                                ),
+                            ]
+                          : []),
+                        ...(draft.acceptancePlan &&
+                        thread.targetFiles.some(file =>
+                          /\/tasks(?:\.md|\/)/.test(file),
+                        )
+                          ? [
+                              'Preserve registered acceptanceCases and exact suite file paths from test.md. Use explicit individual project-relative file names in task scope (no glob patterns or directory entries). Keep the task list and affected task cards aligned.',
+                            ]
+                          : []),
                         'Business request: ' + draft.rawRequest,
                         ...(draft.triage?.tier === 'T1'
                           ? [
@@ -2180,7 +2205,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                               item =>
                                 item.status === 'open' &&
                                 (draft.triage?.tier !== 'T1' ||
-                                  item.severity === 'blocking'),
+                                  item.severity === 'blocking' ||
+                                  item.severity === 'required'),
                             ),
                           ),
                       ]

@@ -1,3 +1,4 @@
+import {validDraft} from '../spec-workflow/acceptance-draft.ts';
 import {
   availableWorkflow,
   packageEntry,
@@ -710,6 +711,14 @@ function routineOperation(
         ) && validReviewFields
       );
     case 'revise': {
+      if ('acceptancePlan' in args)
+        return (
+          only('action', 'workflowId', 'changeId', 'acceptancePlan') &&
+          (!wf.repoId || wf.repoId === session.repoId) &&
+          scope.enabled('chief-supervisor') &&
+          scope.enabled('qa-visual-verifier') &&
+          validDraft(wf, args.acceptancePlan)
+        );
       const fixes = args.resolveFindings;
       return (
         only(

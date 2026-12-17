@@ -22,6 +22,30 @@ const levels = new Set<TestLevel>([
 ]);
 const testPath =
   /^(?:tests|test|__tests__|e2e)\/(?:[\w-]+\/)*[\w][\w.-]*\.(?:py|[cm]?[jt]sx?)$/;
+const suiteName = /^[\w.-]+\/[\w.-]+$/;
+export function suiteIssues(tasks: Record<string, unknown>) {
+  const issues: string[] = [];
+  for (const [key, suite] of Object.entries(tasks).slice(0, 40)) {
+    if (!suiteName.test(key))
+      issues.push(key + ': use Module/Name without spaces');
+    if (!suite || typeof suite !== 'object' || Array.isArray(suite)) continue;
+    const {framework, files, level} = suite as Record<string, unknown>;
+    if (!frameworks.has(framework as TestFramework))
+      issues.push(key + ': framework must be ' + [...frameworks].join('/'));
+    if (!levels.has(level as TestLevel))
+      issues.push(key + ': level must be ' + [...levels].join('/'));
+    if (
+      !Array.isArray(files) ||
+      !files.length ||
+      files.some(f => typeof f !== 'string' || !testPath.test(f))
+    )
+      issues.push(
+        key +
+          ': invalid or duplicate test path, use dedicated test files under tests/, test/, __tests__/ or e2e/',
+      );
+  }
+  return issues;
+}
 export const TEST_POLICY_PATH = '.testpilot-qa.json';
 
 export function readTestPolicy(text: string): ReadonlyMap<string, TestPlan> {
@@ -88,7 +112,7 @@ export function readJointTestPolicy(text: string): {
       list.length <= 24 &&
       new Set(list).size === list.length &&
       list.every(item => typeof item === 'string' && pattern.test(item));
-    const taskKey = /^[\w.-]+\/[\w.-]+$/;
+    const taskKey = suiteName;
     const groupId = /^[A-Za-z][\w-]{0,39}$/;
     if (
       typeof id !== 'string' ||
