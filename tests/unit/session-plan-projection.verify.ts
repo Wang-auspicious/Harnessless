@@ -412,6 +412,71 @@ test('only the current published draft counts for an idle writer and never compl
   }
 });
 
+test('an unanswered repair decision holds only the matching draft and review round', () => {
+  const {store, workspaceDir, session, journal, cleanup} = createTempStore();
+  try {
+    const channelId = 'ch-' + session.id + '-requirements';
+    const dir = join(workspaceDir, 'docs/changes/demo');
+    mkdirSync(dir, {recursive: true});
+    writeFileSync(
+      join(dir, 'tasks.md'),
+      '## Build\n- [ ] **Task 1.1.1** Implement timer <!-- id:1.1.1 owner:core-builder -->\n',
+    );
+    const time = new Date().toISOString();
+    const workflow = {
+      id: 'reqwf-demo',
+      changeId: 'demo',
+      workspacePath: workspaceDir,
+      createdAt: time,
+      status: 'changes_requested',
+      handedOffTaskIds: [],
+      generatedFiles: ['docs/changes/demo/tasks.md'],
+      reviewRounds: [{round: 3, outcome: 'changes_requested'}],
+    };
+    new SpecWorkflowStore(store.db);
+    store.db
+      .prepare(
+        "INSERT INTO req_spec_workflows(id,change_id,workspace_path,status,record_json,created_at,updated_at) VALUES(?,'demo',?,'changes_requested',?,?,?)",
+      )
+      .run(workflow.id, workspaceDir, JSON.stringify(workflow), time, time);
+    const ask = (workflowId: string, repairRound: number) =>
+      journal.upsertStreamItem({
+        sessionId: session.id,
+        channelId,
+        turnId: 'review',
+        attemptId: 1,
+        kind: 'decision_prompt',
+        itemKey: workflowId + '-' + repairRound,
+        status: 'pending',
+        payload: {
+          workflowId,
+          repairRound,
+          options: [{id: 'repair-once', label: 'Repair'}],
+        },
+      });
+    const read = () =>
+      projectSessionPlan(store, session.id, {channelId}).phases;
+    ask(workflow.id, 2);
+    ask('other', 3);
+    const pending = ask(workflow.id, 3);
+    const held = read();
+    assert.equal(held[0]!.tasks[0]!.acceptance?.state, 'held');
+    assert.equal(nextNode(held), undefined);
+    assert.equal(
+      nextNode(projectSessionPlan(store, session.id).phases),
+      undefined,
+    );
+    assert.ok(nodeDispatchBlock(held, '1.1.1'));
+    assert.deepEqual(conversationPlanItems(held, true), []);
+    journal.resolveDecisionEntry(session.id, pending.entryId, {
+      optionId: 'repair-once',
+    });
+    assert.equal(nextNode(read())?.id, '1.1.1');
+  } finally {
+    cleanup();
+  }
+});
+
 test('falls back to active change tasks.md, overlays thread statuses, and guards invalid plan inputs', () => {
   const env = createTempStore();
   try {

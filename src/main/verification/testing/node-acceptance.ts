@@ -157,6 +157,7 @@ export function nodeAcceptancePlan(
   store: ForgeStore,
   scope: NodeScope,
   phases: readonly Phase[],
+  reviewState?: 'awaiting_repair' | 'changes_requested',
 ) {
   const proofs = latest(store, scope);
   const cache = new Map<string, string>();
@@ -229,6 +230,11 @@ export function nodeAcceptancePlan(
     return result;
   }
   function check(t: SessionPlanTaskItem): NodeAcceptance {
+    if (reviewState === 'awaiting_repair')
+      return {
+        state: 'held',
+        reason: '评审已退回，等待决定是否追加一次定向修订。',
+      };
     if (held.has(t.id))
       return {state: 'held', reason: '冻结和外发尚未获准，先完成内部核验。'};
     const group = children.get(t.id.toLowerCase());
@@ -372,7 +378,14 @@ export function nodeAcceptancePlan(
       };
     if (t.status === 'completed')
       return {state: 'review', reason: '已报完成，缺少独立复验记录。', basis};
-    return {state: 'ready', basis, reason: '可以执行，完成后须独立复验。'};
+    return {
+      state: 'ready',
+      basis,
+      reason:
+        reviewState === 'changes_requested'
+          ? '评审已退回，先按原意见修订草稿并复评。'
+          : '可以执行，完成后须独立复验。',
+    };
   }
   return phases.map(phase => ({
     ...phase,

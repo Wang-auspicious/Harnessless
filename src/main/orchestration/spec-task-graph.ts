@@ -1008,6 +1008,27 @@ export function buildOverviewExecutionFlow(
       );
     };
 
+    const taskMetric = (
+      item: ParsedTaskMdItem,
+      status: FlowNodeStatus,
+      thread: UnifiedThreadProjection | undefined,
+      duration: string,
+    ): string => {
+      if (item.acceptance && item.acceptance.state !== 'ready')
+        return nodeAcceptanceLabel(item, lang);
+      const en = lang === 'en';
+      if (status === 'in_review') return en ? 'In review' : '待复核';
+      if (status === 'blocked' || status === 'awaiting_human')
+        return en ? 'Blocked' : '受阻';
+      if (status === 'paused') return en ? 'On hold' : '暂缓';
+      if (status === 'running') return en ? 'Running' : '进行中';
+      if (status === 'failed') return en ? 'Failed' : '失败';
+      if (thread)
+        return `${Math.max(1, thread.eventCount)} ${en ? 'events' : '步'} · ${duration}`;
+      if (status === 'done') return en ? 'Completed' : '已完成';
+      return en ? 'Ready' : '待执行';
+    };
+
     const formatCanonicalTaskCode = (rawId: string): string => {
       if (/^Task\s+/i.test(rawId)) return rawId;
       if (/^T\d/i.test(rawId)) return `Task ${rawId.slice(1)}`;
@@ -1063,42 +1084,7 @@ export function buildOverviewExecutionFlow(
         stageLabel: item.stageName,
         stageTone: tones[stageIdx % tones.length]!,
         status,
-        metricLabel:
-          (item.acceptance?.state !== 'ready' &&
-            nodeAcceptanceLabel(item, lang)) ||
-          status === 'in_review'
-            ? lang === 'en'
-              ? 'In review'
-              : '待复核'
-            : status === 'blocked'
-              ? lang === 'en'
-                ? 'Blocked'
-                : '受阻'
-              : matchedThread
-                ? status === 'running'
-                  ? lang === 'en'
-                    ? 'Running...'
-                    : '运行中...'
-                  : `${Math.max(1, matchedThread.eventCount)} ${lang === 'en' ? 'events' : '步'} · ${durLabel}`
-                : status === 'running'
-                  ? lang === 'en'
-                    ? 'Running'
-                    : '进行中'
-                  : status === 'failed'
-                    ? lang === 'en'
-                      ? 'Failed'
-                      : '失败'
-                    : status === 'awaiting_human'
-                      ? lang === 'en'
-                        ? 'Blocked'
-                        : '受阻'
-                      : status === 'done'
-                        ? lang === 'en'
-                          ? 'Completed'
-                          : '已完成'
-                        : lang === 'en'
-                          ? 'Ready'
-                          : '待执行',
+        metricLabel: taskMetric(item, status, matchedThread, durLabel),
         durationLabel: durLabel,
         brand,
         col,
