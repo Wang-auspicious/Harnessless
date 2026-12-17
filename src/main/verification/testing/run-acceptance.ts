@@ -1,5 +1,8 @@
 import {randomUUID} from 'node:crypto';
-import {realpathSync} from 'node:fs';
+import {lstatSync, realpathSync} from 'node:fs';
+import {join} from 'node:path';
+import type {FrozenExecution} from '../../spec-workflow/frozen-execution.ts';
+import {nodeTestFiles} from '../../spec-workflow/initial-verification.ts';
 import {sha256Canonical} from '../../core/canonical-json.ts';
 import {TaskGitCandidate} from '../../git/task-git-candidate.ts';
 import {scopesOverlap} from '../../core/glob-scope.ts';
@@ -230,14 +233,43 @@ export class RunAcceptance {
     task: OrchTaskRecord,
     binding: QualityTaskBinding,
     scope: readonly string[],
+    bootstrap?: {frozen: FrozenExecution; worktree: string},
   ) {
-    const {plan} = this.admit(task, binding);
+    const {plan, workflow} = this.admit(task, binding);
     const tests = [...plan.suites.values()].flatMap(suite => suite.files);
+    const frozen = bootstrap?.frozen;
+    const initialTests =
+      frozen?.initial &&
+      frozen.workflowId === workflow.id &&
+      frozen.frozenAt === workflow.freezeManifest?.frozenAt &&
+      frozen.task.owner === 'core-builder' &&
+      frozen.taskTest === frozen.initial.command
+        ? nodeTestFiles(frozen.initial.command)
+        : [];
+    const production = scope.filter(file => {
+      if (
+        !bootstrap ||
+        !initialTests.includes(file) ||
+        !tests.includes(file) ||
+        !frozen?.task.scope?.includes(file) ||
+        !/^tests\/[\w-]+\.test\.[cm]?js$/.test(file)
+      )
+        return true;
+      // Bootstrap may create the frozen assertion file, never replace existing QA inputs.
+      return [workflow.workspacePath, bootstrap.worktree].some(
+        root =>
+          !root ||
+          lstatSync(join(root, 'tests'), {
+            throwIfNoEntry: false,
+          })?.isSymbolicLink() ||
+          lstatSync(join(root, file), {throwIfNoEntry: false}),
+      );
+    });
     if (
       binding.stage !== 'coding' ||
-      !scope.length ||
-      scopesOverlap(scope, tests) ||
-      scope.some(path =>
+      !production.length ||
+      scopesOverlap(production, tests) ||
+      production.some(path =>
         /(?:^|\/)(?:tests?|__tests__|e2e|(?:vitest|vite|jest|playwright)\.config\.[^/]+|pytest\.ini|conftest\.py|setup\.cfg|\.coveragerc)(?:\/|$)/i.test(
           path,
         ),

@@ -8,6 +8,22 @@ import {
 } from '../../src/main/spec-workflow/initial-verification.ts';
 import {summarizeSessionPlan} from '../../src/shared/session-plan-types.ts';
 
+test('bootstrap pins a deferred start script only to a frozen dependent source file', () => {
+  const scope = ['package.json', 'src/math.mjs', 'tests/math.test.mjs'];
+  const command = 'node --test tests/math.test.mjs';
+  const card = '`start` 的值为 `node src/app.mjs`，`' + command + '`';
+  const tasks = [
+    `- [ ] **Task 1.1.1** Math <!-- id:1.1.1 deps:- scope:${scope.join(',')} verify:${command} -->`,
+    '- [ ] **Task 1.1.2** App <!-- id:1.1.2 deps:1.1.1 scope:src/app.mjs -->',
+  ].join('\n');
+  const scripts = (md: string) =>
+    initialVerification(md, scope, card, command)?.scripts;
+  assert.deepEqual(scripts(tasks), {test: command, start: 'node src/app.mjs'});
+  assert.deepEqual(scripts(tasks.replace('deps:1.1.1', 'deps:-')), {
+    test: command,
+  });
+});
+
 test('a standalone first task can only register its own unambiguous frozen Node test', () => {
   const scope = ['engine.js', 'tests/engine.test.js'];
   const task =
