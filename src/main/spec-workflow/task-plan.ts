@@ -15,6 +15,11 @@ import {
 import {extractFrontmatterMap} from './openspec-write-guard.ts';
 
 const MAX_VERIFY_LENGTH = 500;
+
+export const taskOwnership =
+  'Each tasks.md row assigns an implementation deliverable to core-builder. Independent QA belongs in test.md under the same task ID. The builder can produce evidence but cannot approve it.';
+
+export const taskCheckFormat = `Use one direct verify command of at most ${MAX_VERIFY_LENGTH} characters. Start with the executable. Put longer checks in a scoped project script and manual checks in test.md.`;
 const line = dslString(1200, 1, /^[^\r\n]+$/);
 export const taskPlanSchema = dslObject({
   stages: dslArray(
@@ -30,7 +35,7 @@ export const taskPlanSchema = dslObject({
           req: dslArray(dslString(80, 1, /^REQ-[A-Za-z0-9_-]+$/), 1),
           steps: dslArray(line, 1),
           limits: line,
-          verify: dslString(MAX_VERIFY_LENGTH, 1, /^[^|\r\n]+$/),
+          verify: dslString(MAX_VERIFY_LENGTH, 1, /^[^\r\n]+$/),
           expected: line,
         }),
         1,
@@ -217,7 +222,7 @@ export function renderTaskPlan(
 
 function verifyCommandIssue(command: string) {
   if (command.length > MAX_VERIFY_LENGTH || !isConfiguredVerifyCommand(command))
-    return `Use a real check of at most ${MAX_VERIFY_LENGTH} characters. Put manual checks in the steps and run longer checks from a project script.`;
+    return taskCheckFormat;
   try {
     parseCommandChain(command);
   } catch (error) {
@@ -261,9 +266,7 @@ export function taskPlanErrors(
       errors.push('Line ' + task.lineNumber + ' missing ' + missing.join(', '));
     if (!task.checked && task.owner && task.owner !== 'core-builder')
       errors.push(
-        'Line ' +
-          task.lineNumber +
-          ' must use the engineering owner core-builder. QA independently verifies.',
+        `Line ${task.lineNumber} has the wrong owner. ${taskOwnership}`,
       );
     const joined = task.scope?.find(
       path =>

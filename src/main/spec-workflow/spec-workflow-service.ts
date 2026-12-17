@@ -1,4 +1,5 @@
 import {compileDraft, draftScope} from './acceptance-draft.ts';
+import {taskCheckFormat, taskOwnership} from './task-plan.ts';
 import {
   reviewScope,
   reviewRoles,
@@ -3427,6 +3428,7 @@ export class SpecWorkflowService {
       '',
       '## Evidence-Based Convergence Protocol (Orthogonal Perspectives)',
       stageFocus,
+      ...(reviewStage === 'spec' ? [] : [taskOwnership, taskCheckFormat]),
       JSON.stringify({
         assigned: pending.map(a => ({
           annotation: a.id,

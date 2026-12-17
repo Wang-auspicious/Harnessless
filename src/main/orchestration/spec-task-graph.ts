@@ -239,10 +239,26 @@ function findLedgerTask(
 
 function parseMetaPairs(raw: string): Record<string, string> {
   const out: Record<string, string> = {};
-  const tokenRe = /([a-zA-Z0-9_-]+)\s*:\s*([^\s|]+)/g;
+  const tokenRe = /(?:^|[\s|])([a-zA-Z0-9_-]+)\s*:\s*([^\s|]+)/g;
   let match: RegExpExecArray | null;
   while ((match = tokenRe.exec(raw)) !== null) {
-    out[match[1]!.toLowerCase()] = match[2]!.trim();
+    const key = match[1]!.toLowerCase();
+    if (key !== 'verify') {
+      out[key] = match[2]!;
+      continue;
+    }
+    const start = tokenRe.lastIndex - match[2]!.length;
+    const rest = raw.slice(start);
+    const unquoted = rest.replace(
+      /"(?:\\.|[^"\\])*(?:"|$)|'[^']*(?:'|$)/g,
+      value => '_'.repeat(value.length),
+    );
+    const next = unquoted.search(
+      /(?:\s|\|\s*)(?:id|parent|deps|owner|scope|req|cp|checkpoint|spec)\s*:/i,
+    );
+    const end = next < 0 ? raw.length : start + next;
+    out.verify = raw.slice(start, end).trim();
+    tokenRe.lastIndex = end;
   }
   return out;
 }
@@ -366,10 +382,6 @@ export function parseTasksMarkdown(
       meta.spec && meta.spec !== '-' && meta.spec !== 'none'
         ? meta.spec.trim()
         : null;
-    const verifyMatch = commentMatch?.[1]?.match(
-      /\bverify\s*:\s*([^|]+?)(?=\s+(?:id|parent|deps|owner|scope|req|cp|checkpoint|spec)\s*:|$)/i,
-    );
-    const verifyCommand = verifyMatch?.[1]?.trim() || null;
 
     if (!stageSeen.has(currentStage.stageId)) {
       stages.push(currentStage);
@@ -396,7 +408,7 @@ export function parseTasksMarkdown(
       reqIds,
       ...(scope && scope.length > 0 ? {scope} : {}),
       ...(specFile ? {specFile} : {}),
-      ...(verifyCommand ? {verifyCommand} : {}),
+      ...(meta.verify ? {verifyCommand: meta.verify} : {}),
       lineNumber,
     });
     indentStack.push({indent, id: explicitId});
