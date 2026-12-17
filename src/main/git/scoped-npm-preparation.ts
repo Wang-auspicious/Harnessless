@@ -12,10 +12,7 @@ import {
 } from 'node:fs';
 import {dirname, isAbsolute, join, relative, resolve, sep} from 'node:path';
 import type {ISandboxProcessRunner} from '../verification/sandbox/contracts.ts';
-import {
-  splitChainedCommands,
-  tokenizeCommandArgv,
-} from '../verification/sandbox/process-runner.ts';
+import {parseCommandChain} from '../verification/sandbox/command-chain.ts';
 
 function metadata(path: string): Buffer | undefined {
   const info = lstatSync(path, {throwIfNoEntry: false});
@@ -54,9 +51,8 @@ export async function withOfflineNpmPreparation<T>(
 ): Promise<T> {
   const root = realpathSync(input.worktree);
   const directories = new Set<string>();
-  for (const segment of splitChainedCommands(input.verifyCommand)) {
-    const [program, ...args] = tokenizeCommandArgv(segment);
-    if (program?.toLowerCase() !== 'npm') continue;
+  for (const {executable, args} of parseCommandChain(input.verifyCommand)) {
+    if (executable.toLowerCase() !== 'npm') continue;
     let prefix = '.';
     for (let index = 0; index < args.length; index++) {
       const argument = args[index]!;

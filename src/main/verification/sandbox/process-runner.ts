@@ -30,6 +30,7 @@ import type {
   ProcessRunResult,
 } from './contracts.ts';
 import {pnpmOfflineStoreEnvironment} from './pnpm-offline-store.ts';
+import {parseCommandChain} from './command-chain.ts';
 import {nodeExecutable} from './node-host.ts';
 import {
   sharedChildProcessRegistry,
@@ -203,110 +204,6 @@ export function buildScrubbedEnvironment(
   }
 
   return env;
-}
-
-export function splitChainedCommands(commandLine: string): string[] {
-  const segments: string[] = [];
-  let current = '';
-  let quote: '"' | "'" | null = null;
-
-  for (let i = 0; i < commandLine.length; i += 1) {
-    const ch = commandLine[i]!;
-    if (quote) {
-      if (ch === '\\' && quote === '"' && i + 1 < commandLine.length) {
-        current += ch + commandLine[i + 1]!;
-        i += 1;
-        continue;
-      }
-      if (ch === quote) {
-        quote = null;
-      }
-      current += ch;
-      continue;
-    }
-
-    if (ch === '"' || ch === "'") {
-      quote = ch;
-      current += ch;
-      continue;
-    }
-
-    if (ch === '&' && commandLine[i + 1] === '&') {
-      const trimmed = current.trim();
-      if (trimmed.length > 0) {
-        segments.push(trimmed);
-      }
-      current = '';
-      i += 1;
-      continue;
-    }
-
-    current += ch;
-  }
-
-  const tail = current.trim();
-  if (tail.length > 0) {
-    segments.push(tail);
-  }
-  return segments;
-}
-
-export function tokenizeCommandArgv(segment: string): string[] {
-  const tokens: string[] = [];
-  let current = '';
-  let inToken = false;
-  let quote: '"' | "'" | null = null;
-
-  for (let i = 0; i < segment.length; i += 1) {
-    const ch = segment[i]!;
-    if (quote) {
-      if (ch === '\\' && quote === '"' && i + 1 < segment.length) {
-        const next = segment[i + 1]!;
-        if (next === '"' || next === '\\') {
-          current += next;
-          i += 1;
-          continue;
-        }
-      }
-      if (ch === quote) {
-        quote = null;
-      } else {
-        current += ch;
-      }
-      continue;
-    }
-
-    if (ch === '"' || ch === "'") {
-      quote = ch;
-      inToken = true;
-      continue;
-    }
-
-    if (/\s/.test(ch)) {
-      if (inToken) {
-        tokens.push(current);
-        current = '';
-        inToken = false;
-      }
-      continue;
-    }
-
-    inToken = true;
-    current += ch;
-  }
-
-  if (quote !== null) {
-    throw new ForgeError(
-      'VALIDATION_ERROR',
-      `Unterminated quote in command segment: ${segment}`,
-      400,
-    );
-  }
-
-  if (inToken) {
-    tokens.push(current);
-  }
-  return tokens;
 }
 
 async function killProcessTree(pid: number | undefined): Promise<void> {
@@ -764,30 +661,22 @@ export class SandboxProcessRunner implements ISandboxProcessRunner {
       );
     }
 
-    const segments = splitChainedCommands(commandLine);
-    if (segments.length === 0) {
-      throw new ForgeError('VALIDATION_ERROR', 'Empty commandLine', 400);
-    }
+    const steps = parseCommandChain(commandLine);
 
     const startedAt = Date.now();
     const stdoutParts: string[] = [];
     const stderrParts: string[] = [];
 
-    for (const seg of segments) {
-      const tokens = tokenizeCommandArgv(seg);
-      if (tokens.length === 0) {
-        continue;
-      }
-      const [executable, ...args] = tokens;
+    for (const {executable, args} of steps) {
       const probeDeadline = Math.min(startedAt + timeoutMs, Date.now() + 6_000);
       const extraEnv =
         verification &&
         (await pnpmOfflineStoreEnvironment({
-          executable: executable!,
+          executable,
           args,
           repositoryRoot: verification.repositoryRoot,
           checkout: cwd,
-          resolveLauncher: () => this.resolveExecutable(executable!),
+          resolveLauncher: () => this.resolveExecutable(executable),
           probe: async (executable, args, cwd, extraEnv) => {
             const remaining = probeDeadline - Date.now();
             if (remaining <= 0 || signal?.aborted) return;
@@ -813,7 +702,7 @@ export class SandboxProcessRunner implements ISandboxProcessRunner {
       const remainingTimeout = Math.max(500, timeoutMs - elapsed);
 
       const res = await this.run({
-        executable: executable!,
+        executable,
         args,
         cwd,
         extraEnv,

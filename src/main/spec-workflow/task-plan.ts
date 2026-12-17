@@ -1,3 +1,4 @@
+import {parseCommandChain} from '../verification/sandbox/command-chain.ts';
 import {isConfiguredVerifyCommand} from '../../shared/repository-verification.ts';
 import {isSafeRelativeFilePath} from './scoped-file-path.ts';
 import {plannedInitialTest} from './initial-verification.ts';
@@ -214,16 +215,36 @@ export function renderTaskPlan(
   return text;
 }
 
-export function taskPlanErrors(
-  parsed: ParsedTasksMdResult,
-  sourcePaths: readonly string[] = [],
-) {
-  const existing = new Set(sourcePaths);
+function verifyCommandIssue(command: string) {
+  if (command.length > MAX_VERIFY_LENGTH || !isConfiguredVerifyCommand(command))
+    return `Use a real check of at most ${MAX_VERIFY_LENGTH} characters. Put manual checks in the steps and run longer checks from a project script.`;
+  try {
+    parseCommandChain(command);
+  } catch (error) {
+    return error instanceof Error ? error.message : 'Invalid command syntax.';
+  }
+}
+
+export function taskDispatchErrors(parsed: ParsedTasksMdResult) {
   const errors = [...parsed.errors];
   if (!parsed.tasks.length)
     errors.push(
       'No executable tasks. Supply a task list, never a blocker report.',
     );
+  for (const task of parsed.tasks) {
+    if (task.parentId || task.checked || !task.verifyCommand) continue;
+    const issue = verifyCommandIssue(task.verifyCommand);
+    if (issue) errors.push(`Line ${task.lineNumber} verify command: ${issue}`);
+  }
+  return errors;
+}
+
+export function taskPlanErrors(
+  parsed: ParsedTasksMdResult,
+  sourcePaths: readonly string[] = [],
+) {
+  const existing = new Set(sourcePaths);
+  const errors = taskDispatchErrors(parsed);
   for (const task of parsed.tasks) {
     if (task.parentId) continue;
     const missing = ['owner', 'scope', 'req', 'cp', 'verify'].filter(
@@ -243,15 +264,6 @@ export function taskPlanErrors(
         'Line ' +
           task.lineNumber +
           ' must use the engineering owner core-builder. QA independently verifies.',
-      );
-    if (
-      !task.checked &&
-      task.verifyCommand &&
-      (task.verifyCommand.length > MAX_VERIFY_LENGTH ||
-        !isConfiguredVerifyCommand(task.verifyCommand))
-    )
-      errors.push(
-        `Line ${task.lineNumber} needs a real verify command of at most ${MAX_VERIFY_LENGTH} characters. Put manual checks and expected results in the steps. Run longer checks from a project script.`,
       );
     const joined = task.scope?.find(
       path =>

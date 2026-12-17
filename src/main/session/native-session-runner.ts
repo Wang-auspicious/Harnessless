@@ -2548,6 +2548,7 @@ export class NativeSessionRunner {
           },
           ...handoff,
           authors: [{botId: next.botId, targetFiles: [dir + next.file]}],
+          ...(next.issues ? {issues: next.issues} : {}),
           instruction:
             'Publish this file. Follow draftDispatch from its receipt directly. The host supplies versioned read-only sources. Stop at spec for a requirements-only request.',
         };
