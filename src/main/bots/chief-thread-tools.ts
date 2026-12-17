@@ -698,6 +698,10 @@ export function resumeChiefThreadQueue(
             nodeDispatchBlock(
               projectSessionPlan(store, queued.sessionId, {
                 workspacePath: repo.localPath,
+                channelId:
+                  queued.sourceSessionId === queued.sessionId
+                    ? queued.channelId
+                    : 'main',
               }).phases,
               String(card.code),
             )
@@ -1532,14 +1536,73 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       )
     );
   }
-  function boundPlan(thread: Thread) {
+  function frozenPlan(thread: Thread) {
     const binding = history(thread.id, 'frozen-task-binding').at(-1)?.data;
     if (!binding) return;
     const match = verifyThreadHandoff(thread, thread.targetFiles);
     const wf = master.specWorkflows.getWorkflow(match.workflowId);
     if (!wf.taskBindings?.length) return;
-    const plan = frozenExecution(wf, match.taskId, thread.targetFiles);
-    if (plan.entry) return plan;
+    const repo = store.getRepository(thread.repoId);
+    if (!repo) deny('工程未登记。');
+    return frozenExecution(
+      wf,
+      match.taskId,
+      thread.targetFiles,
+      repo.verifyCommand,
+    );
+  }
+  function boundPlan(thread: Thread) {
+    const plan = frozenPlan(thread);
+    if (plan?.entry) return plan;
+  }
+  async function checkModuleBaseline(
+    thread: Thread,
+    project: string,
+    sha: string,
+    plan: FrozenExecution,
+  ) {
+    const files = [...thread.targetFiles, ...plan.moduleTest!.manifests];
+    const current = frozenPlan(thread);
+    if (
+      current?.fingerprint !== plan.fingerprint ||
+      current.moduleTest?.command !== plan.moduleTest?.command ||
+      (await git.git(project, ['rev-parse', 'HEAD'])).trim() !== sha ||
+      (await git.git(thread.worktreePath, ['rev-parse', 'HEAD'])).trim() !==
+        sha ||
+      (await git.git(thread.worktreePath, ['status', '--porcelain'])).trim() ||
+      (
+        await git.git(project, [
+          '--literal-pathspecs',
+          'status',
+          '--porcelain',
+          '--',
+          ...files,
+        ])
+      ).trim()
+    )
+      conflict('冻结测试或项目基线已改变，不能登记验证命令。');
+    const entries = (
+      await git.git(project, [
+        '--literal-pathspecs',
+        'ls-tree',
+        '-z',
+        sha,
+        '--',
+        ...files,
+      ])
+    ).split('\0');
+    if (
+      files.some(
+        file =>
+          !isSafeRelativeFilePath(file) ||
+          !entries.some(
+            entry =>
+              /^100(?:644|755) blob /.test(entry) &&
+              entry.endsWith('\t' + file),
+          ),
+      )
+    )
+      conflict('基础模块及测试入口必须是当前提交中的普通文件。');
   }
   function integration(thread: Thread, plan: FrozenExecution) {
     const repo = store.getRepository(thread.repoId);
@@ -1571,15 +1634,23 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     const wf = master.specWorkflows.getWorkflow(plan.workflowId);
     const projected = projectSessionPlan(store, thread.sessionId, {
       workspacePath: wf.workspacePath,
+      channelId:
+        thread.sourceSessionId === thread.sessionId ? thread.channelId : 'main',
     });
-    const pendingCheck = projected.phases
-      .flatMap(p => p.tasks)
-      .find(
-        t =>
-          (t.parentId ?? t.id) === plan.task.id &&
-          t.acceptance?.basis &&
-          t.acceptance.state !== 'passed',
-      );
+    const nodes = projected.phases.flatMap(p => p.tasks);
+    const root = nodes.find(t => t.id === plan.task.id);
+    const pendingStep = nodes.find(
+      t =>
+        (t.parentId ?? t.id) === plan.task.id &&
+        t.acceptance?.basis &&
+        t.acceptance.state !== 'passed',
+    );
+    const pendingCheck =
+      !pendingStep || root?.stepReview === 'awaiting_execution'
+        ? undefined
+        : root?.stepReview === 'batch'
+          ? root.id
+          : pendingStep.id;
     const ready = plan.rows.flatMap(row => {
       if (
         nodeDispatchBlock(projected.phases, row.id) ||
@@ -1615,10 +1686,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       integrationCheckpoint,
       ready,
       baseCommitForNext: latest?.commit,
-      pendingCheck: pendingCheck?.id,
+      pendingCheck,
       nextAction: pendingCheck
         ? 'Use qa_acceptance_run mode=node taskId=' +
-          pendingCheck.id +
+          pendingCheck +
           ' for independent verification against the integrated tree. Follow the next check before dependent dispatch. Stop on a failed check and report its evidence.'
         : ready.length
           ? 'Dispatch the next ready frozen task now if within the user request. Use thread_spawn with threadKind=engineering, autoStart=true and the listed binding. No further receipt is pending for this task.'
@@ -1650,6 +1721,21 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     isBootstrapRepo: boolean,
     maxFiles: number,
   ) {
+    const single = specs.length === 1 ? specs[0] : undefined;
+    if (
+      single &&
+      !single.readOnly &&
+      single.fileScope.length > maxFiles &&
+      single.fileScope.length <= EMPTY_REPO_SCAFFOLD_MAX_FILES &&
+      history(thread.id, 'frozen-task-binding').length
+    ) {
+      const {scope} = verifyThreadHandoff(thread, thread.targetFiles);
+      if (
+        scope.length === single.fileScope.length &&
+        scope.every(file => single.fileScope.includes(file))
+      )
+        maxFiles = scope.length;
+    }
     for (const spec of specs) {
       validatePaths(spec.fileScope);
       if (!spec.readOnly) {
@@ -1670,6 +1756,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         }
       }
     }
+    return maxFiles;
   }
   async function execute(
     thread: Thread,
@@ -1678,11 +1765,20 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     persistentAsk?: PersistentAsk,
   ) {
     const repo = await checkout(thread);
-    const {head, files, isBootstrapRepo, maxFiles} =
-      await readWorktreeHeadSnapshot(thread.worktreePath);
+    const {
+      head,
+      files,
+      isBootstrapRepo,
+      maxFiles: defaultLimit,
+    } = await readWorktreeHeadSnapshot(thread.worktreePath);
     if ((await git.git(thread.worktreePath, ['status', '--porcelain'])).trim())
       conflict('工作树有人工修改，保留现场。');
-    assertWriteSpecsValid(thread, specs, isBootstrapRepo, maxFiles);
+    const maxFiles = assertWriteSpecsValid(
+      thread,
+      specs,
+      isBootstrapRepo,
+      defaultLimit,
+    );
     for (let i = 0; i < specs.length; i++)
       for (const other of specs.slice(i + 1)) {
         const spec = specs[i]!;
@@ -2057,6 +2153,11 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                   ...(draft
                     ? [
                         'Business request: ' + draft.rawRequest,
+                        ...(draft.triage?.tier === 'T1'
+                          ? [
+                              'Compact T1. Use the smallest implementation and verification plan that covers the request. Reuse existing tooling. Prefer one portable command per check, isolated real interactions and observable outcomes. Do not invent a browser automation framework, extra platforms or separate tooling tasks. Keep implementation details for development. On revision address only open blockers and their direct dependencies.',
+                            ]
+                          : []),
                         'Registered requirements (data): ' +
                           JSON.stringify(
                             draft.requirements.map(({reqId, title}) => ({
@@ -2076,7 +2177,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                         'Unresolved review findings: ' +
                           JSON.stringify(
                             draft.critiqueFindings.filter(
-                              item => item.status === 'open',
+                              item =>
+                                item.status === 'open' &&
+                                (draft.triage?.tier !== 'T1' ||
+                                  item.severity === 'blocking'),
                             ),
                           ),
                       ]
@@ -3022,6 +3126,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
   function resolveHandoff(
     workspacePath: string,
     sessionId: string,
+    channelId: string,
     botId: string,
     scope: readonly string[],
     taskId?: string,
@@ -3042,7 +3147,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         '无法唯一匹配当前项目的冻结任务。请核实交接 ID、负责 Bot 和文件范围。',
       );
     const candidate = candidates[0]!;
-    const plan = projectSessionPlan(store, sessionId, {workspacePath});
+    const plan = projectSessionPlan(store, sessionId, {
+      workspacePath,
+      channelId,
+    });
     if (plan.changeId) {
       const block = nodeDispatchBlock(plan.phases, candidate.code);
       if (block) deny(block);
@@ -3057,6 +3165,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     const match = resolveHandoff(
       repo.localPath,
       thread.sessionId,
+      thread.sourceSessionId === thread.sessionId ? thread.channelId : 'main',
       thread.botId,
       scope,
       saved ? String(saved.taskId) : undefined,
@@ -4745,6 +4854,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           ? resolveHandoff(
               repo.localPath,
               sess.id,
+              source.sourceSessionId === sess.id ? source.channelId : 'main',
               botId,
               scope,
               input.orchTaskId,
@@ -4852,6 +4962,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             master.specWorkflows.getWorkflow(handoff.workflowId),
             handoff.taskId,
             handoff.scope,
+            repo.verifyCommand,
           );
           if (plan.entry)
             integrationState(
@@ -5039,6 +5150,9 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             terminal: null,
             checkpoints: history(t.id, 'checkpoint').map(r => r.data),
             lastGate: history(t.id, 'gate').at(-1)?.data ?? null,
+            lastBaselineVerification: history(t.id, 'baseline-verification').at(
+              -1,
+            )?.data,
             contextBudgetPct:
               sql
                 .prepare(
@@ -5172,28 +5286,53 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           true,
         );
       }
+      const readOnly =
+        source.readOnly ||
+        input.readOnly === true ||
+        (!master.guestBackend?.accepts(thread.repoId) &&
+          !thread.targetFiles.length);
+      if (
+        !readOnly &&
+        !benchmarkModelLocked() &&
+        !master.guestBackend?.accepts(thread.repoId) &&
+        !isConfiguredVerifyCommand(
+          store.getRepository(thread.repoId)?.verifyCommand ?? '',
+        )
+      ) {
+        const frozen = frozenPlan(thread);
+        if (frozen?.moduleTest) {
+          const check = await this.verify_run_gates(
+            {threadId: thread.id, gateSuite: 'fast', registerDiscovered: true},
+            frozen,
+          );
+          if (
+            !check.passed ||
+            store.getRepository(thread.repoId)?.verifyCommand !==
+              frozen.moduleTest.command
+          )
+            conflict('基础模块未通过验证，未启动写入。请核对基线验证回执。');
+          thread = get(thread.id);
+        }
+      }
+      const proceed = () =>
+        routed(
+          thread,
+          [
+            {
+              role: 'worker',
+              botId: thread.botId,
+              title: thread.title,
+              goal: input.instruction,
+              fileScope: thread.targetFiles,
+              readOnly,
+            },
+          ],
+          input.routing,
+        );
       const continued = await claimed(
         thread,
         'continue',
-        () =>
-          runBoundCoding(thread, () =>
-            routed(
-              thread,
-              [
-                {
-                  role: 'worker',
-                  botId: thread.botId,
-                  title: thread.title,
-                  goal: input.instruction,
-                  fileScope: thread.targetFiles,
-                  readOnly: master.guestBackend?.accepts(thread.repoId)
-                    ? source.readOnly
-                    : !thread.targetFiles.length,
-                },
-              ],
-              input.routing,
-            ),
-          ),
+        () => (readOnly ? proceed() : runBoundCoding(thread, proceed)),
         true,
       );
       const receipt = checkpointReceipt(thread);
@@ -5260,7 +5399,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         true,
       );
     },
-    async verify_run_gates(input: ChiefToolInput<'verify_run_gates'>) {
+    async verify_run_gates(
+      input: ChiefToolInput<'verify_run_gates'>,
+      expectedBaseline?: FrozenExecution,
+    ) {
       const thread = get(input.threadId);
       return claimed(
         thread,
@@ -5291,7 +5433,30 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             (!pinned || input.gateSuite !== 'fast' || input.registerDiscovered)
           )
             deny('仅允许复验已集成的冻结入口。');
-          if (!pinned)
+          const frozen = frozenPlan(thread);
+          const plan = frozen?.entry ? frozen : undefined;
+          const moduleBaseline =
+            !pinned &&
+            input.gateSuite === 'fast' &&
+            frozen?.moduleTest &&
+            ((!isConfiguredVerifyCommand(repo.verifyCommand) &&
+              input.registerDiscovered) ||
+              repo.verifyCommand === frozen.moduleTest.command) &&
+            (await git.git(repo.localPath, ['rev-parse', 'HEAD'])).trim() ===
+              (await git.git(thread.worktreePath, ['rev-parse', 'HEAD'])).trim()
+              ? frozen
+              : undefined;
+          if (
+            expectedBaseline &&
+            (!moduleBaseline ||
+              moduleBaseline.fingerprint !== expectedBaseline.fingerprint ||
+              moduleBaseline.taskId !== expectedBaseline.taskId ||
+              moduleBaseline.workflowId !== expectedBaseline.workflowId ||
+              moduleBaseline.moduleTest?.command !==
+                expectedBaseline.moduleTest?.command)
+          )
+            conflict('当前工作树与冻结的基础模块不一致，不能自动登记。');
+          if (!pinned && !moduleBaseline && !input.registerDiscovered)
             await autoCommitCheckpointChanges(
               thread,
               `gate-${input.gateSuite}`,
@@ -5312,11 +5477,20 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
               ).trim())
           )
             conflict('冻结工作树已有变更，不能沿用原验证授权。');
-          const base = pinned
-            ? comparisonBase(thread)
-            : history(thread.id, 'checkpoint').find(
-                e => e.data.nodeId === 'base',
-              )?.data.commitSha;
+          if (moduleBaseline)
+            await checkModuleBaseline(
+              thread,
+              repo.localPath,
+              sha,
+              moduleBaseline,
+            );
+          const base = moduleBaseline
+            ? sha
+            : pinned
+              ? comparisonBase(thread)
+              : history(thread.id, 'checkpoint').find(
+                  e => e.data.nodeId === 'base',
+                )?.data.commitSha;
           if (typeof base !== 'string') conflict('候选缺少初始 Git 检查点。');
           const compared = [
             '--no-ext-diff',
@@ -5372,12 +5546,21 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             )
               conflict('仅可为当前项目补齐缺失的验证命令。');
             if (
-              (await git.git(repo.localPath, ['rev-parse', 'HEAD'])).trim() !==
+              !moduleBaseline &&
+              ((await git.git(repo.localPath, ['rev-parse', 'HEAD'])).trim() !==
                 sha ||
-              (await git.git(repo.localPath, ['status', '--porcelain'])).trim()
+                (
+                  await git.git(repo.localPath, ['status', '--porcelain'])
+                ).trim() ||
+                (
+                  await git.git(thread.worktreePath, ['status', '--porcelain'])
+                ).trim())
             )
               conflict('命令登记要求隔离候选与项目的干净 HEAD 一致。');
-            command = registration.suggestions[0]?.command ?? '';
+            command =
+              moduleBaseline?.moduleTest?.command ??
+              registration.suggestions[0]?.command ??
+              '';
           }
           if (input.gateSuite !== 'fast') {
             const names = {
@@ -5397,7 +5580,6 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           }
           if (!isConfiguredVerifyCommand(command))
             conflict('仓库尚未配置可执行验收命令。');
-          const plan = boundPlan(thread);
           const gateCurrent = () => {
             const live = store.getRepository(repo.id);
             return (
@@ -5446,6 +5628,13 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
               ),
             ),
           );
+          if (moduleBaseline)
+            await checkModuleBaseline(
+              thread,
+              repo.localPath,
+              sha,
+              moduleBaseline,
+            );
           if (!gateCurrent()) conflict('复验期间授权或命令发生变化。');
           const receipt = {
             threadId: thread.id,
@@ -5465,8 +5654,19 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             stdout: checked.result.stdout.slice(-4000),
             stderr: checked.result.stderr.slice(-4000),
           };
+          if (
+            receipt.passed &&
+            moduleBaseline &&
+            !/(?:^|\n)Ran [1-9]\d* tests? in [\d.]+s\s+OK\s*$/.test(
+              checked.result.stderr,
+            )
+          )
+            conflict(
+              '未找到完整且无跳过的 Python 测试结果，无法确认基础模块。',
+            );
           if (registration && receipt.passed) {
             if (
+              !moduleBaseline &&
               !/(?:#|ℹ) pass [1-9]\d*\b|\b[1-9]\d* passed\b|test result: ok\. [1-9]\d* passed/i.test(
                 checked.result.stdout,
               )
@@ -5474,9 +5674,12 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
               conflict('未发现非零通过的测试计数，无法自动登记。');
             }
             if (
-              (await git.git(repo.localPath, ['rev-parse', 'HEAD'])).trim() !==
+              !moduleBaseline &&
+              ((await git.git(repo.localPath, ['rev-parse', 'HEAD'])).trim() !==
                 sha ||
-              (await git.git(repo.localPath, ['status', '--porcelain'])).trim()
+                (
+                  await git.git(repo.localPath, ['status', '--porcelain'])
+                ).trim())
             )
               conflict('验证期间工程基线已改变。');
             await master.saveProjectVerification(thread.sessionId, {
@@ -5485,7 +5688,11 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
               command,
             });
           }
-          event(thread.id, 'gate', receipt);
+          event(
+            thread.id,
+            moduleBaseline ? 'baseline-verification' : 'gate',
+            receipt,
+          );
           master.chiefHeartbeat.observe({
             threadId: thread.id,
             kind: receipt.passed ? 'verified' : 'failed',
@@ -5493,7 +5700,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
               ? command
               : (receipt.stderr || receipt.stdout || '验收失败').slice(-600),
           });
-          if (receipt.passed && sha !== thread.baseCommit) {
+          if (!moduleBaseline && receipt.passed && sha !== thread.baseCommit) {
             const prior = history(thread.id, 'review-required').some(
               r => r.data.commitSha === sha,
             );
@@ -5665,6 +5872,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           threadId: thread.id,
           action: 'continue',
           instruction: input.instruction.trim(),
+          readOnly: input.readOnly,
         });
       }
       return get(thread.id);

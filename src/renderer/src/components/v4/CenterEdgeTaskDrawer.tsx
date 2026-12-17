@@ -1,5 +1,9 @@
 import {useEffect, useRef, useState, type ReactElement} from 'react';
 import {clampVisualName} from '../../../../shared/naming-budget.ts';
+import {
+  displayedPlanProgress,
+  isDevelopmentComplete,
+} from '../../../../shared/session-plan-types.ts';
 import type {
   SessionPlanPhase,
   SessionPlanTaskItem,
@@ -186,9 +190,9 @@ export function CenterEdgeTaskDrawer({
 
   if (!plan || plan.totalCount === 0) return null;
 
-  const doneCount = plan.completedCount;
-  const totalCount = plan.totalCount;
-  const pct = plan.percent;
+  const {doneCount, totalCount, phases} = displayedPlanProgress(plan);
+  const frozen = plan.source === 'spec_tasks' && !plan.authoringPhase;
+  const pct = Math.round((doneCount / totalCount) * 100);
 
   const handleEnter = (): void => {
     clearLeaveTimer();
@@ -279,15 +283,27 @@ export function CenterEdgeTaskDrawer({
             data-testid="center-edge-task-summary"
           >
             <span>
-              {t(
-                language,
-                `已完成 ${doneCount} / ${totalCount} 个任务`,
-                `${doneCount} / ${totalCount} tasks done`,
-              )}
+              {plan.authoringPhase
+                ? t(
+                    language,
+                    `规格编写 ${doneCount}/${totalCount} · 开发计划 ${plan.totalCount} 项`,
+                    `Drafts ${doneCount}/${totalCount} · ${plan.totalCount} planned`,
+                  )
+                : frozen
+                  ? t(
+                      language,
+                      `开发完成 ${doneCount}/${totalCount} · 独立验收 ${plan.completedCount}/${totalCount}`,
+                      `Developed ${doneCount}/${totalCount} · Verified ${plan.completedCount}/${totalCount}`,
+                    )
+                  : t(
+                      language,
+                      `已完成 ${doneCount} / ${totalCount} 个任务`,
+                      `${doneCount} / ${totalCount} tasks done`,
+                    )}
             </span>
             <strong>{pct}%</strong>
           </div>
-          {plan.source === 'spec_tasks' && (
+          {frozen && (
             <div className="ced-progress-meta">
               <span>
                 {t(
@@ -304,12 +320,16 @@ export function CenterEdgeTaskDrawer({
         </header>
 
         <div className="ced-body">
-          {plan.phases.map(phase => {
-            const phaseCode = `P${phase.order}`;
-            const phaseLabel = cleanPhaseLabel(phase.order, phase.title);
+          {phases.map(phase => {
+            const isAuthoring = phase === plan.authoringPhase;
+            const phaseCode = isAuthoring ? 'DOC' : `P${phase.order}`;
+            const phaseLabel = isAuthoring
+              ? t(language, '规格编写', 'Specification')
+              : cleanPhaseLabel(phase.order, phase.title);
             const folded = collapsedPhases.has(phase.id);
+            const phaseDone = phase.developmentCount ?? phase.completedCount;
             const phasePct = Math.round(
-              (phase.completedCount / Math.max(1, phase.totalCount)) * 100,
+              (phaseDone / Math.max(1, phase.totalCount)) * 100,
             );
             return (
               <section
@@ -340,7 +360,7 @@ export function CenterEdgeTaskDrawer({
                     </span>
                   </div>
                   <span className="ced-phase-count">
-                    {phase.completedCount}/{phase.totalCount} ({phasePct}%)
+                    {phaseDone}/{phase.totalCount} ({phasePct}%)
                   </span>
                 </button>
 
@@ -356,7 +376,12 @@ export function CenterEdgeTaskDrawer({
                           className="ced-task-main"
                           data-testid={`ced-task-${task.id}`}
                           data-task-status={task.status}
-                          title={`${task.code}: ${task.title}`}
+                          title={[
+                            `${task.code}: ${task.title}`,
+                            task.acceptance?.reason,
+                          ]
+                            .filter(Boolean)
+                            .join('\n')}
                           onClick={() => {
                             setPinned(false);
                             setHovered(false);
@@ -364,13 +389,33 @@ export function CenterEdgeTaskDrawer({
                           }}
                         >
                           <span
-                            className={`ced-task-dot is-${task.status}`}
+                            className={`ced-task-dot is-${isDevelopmentComplete(task) ? 'completed' : task.status}`}
                             aria-hidden="true"
                           />
                           <span className="ced-task-name">
                             {`${formatFullTaskCode(task.code)} ${task.title}`}
                           </span>
-                          {task.status === 'in_review' ? (
+                          {task.status === 'in_progress' &&
+                          (isAuthoring || plan.source === 'threads') ? (
+                            <span className="ced-task-code">
+                              {t(language, '执行中', 'Active')}
+                            </span>
+                          ) : isDevelopmentComplete(task) &&
+                            task.status !== 'completed' ? (
+                            <span className="ced-task-code">
+                              {task.acceptance?.state === 'waiting'
+                                ? t(
+                                    language,
+                                    '已开发 · 等依赖',
+                                    'Built · Waiting',
+                                  )
+                                : t(
+                                    language,
+                                    '已开发 · 待验收',
+                                    'Built · Review',
+                                  )}
+                            </span>
+                          ) : task.status === 'in_review' ? (
                             <span className="ced-task-code">
                               {t(language, '待复核', 'In review')}
                             </span>

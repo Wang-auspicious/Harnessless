@@ -1,11 +1,14 @@
-import {parseTasksMarkdown} from '../orchestration/spec-task-graph.ts';
+import {
+  parseTasksMarkdown,
+  type ParsedTaskMdItem,
+} from '../orchestration/spec-task-graph.ts';
 import {isSafeRelativeFilePath} from './scoped-file-path.ts';
 
 export const loopbackCheck =
   "node -e \"let c=require('node:child_process').spawn(process.execPath,['server.mjs'],{env:{...process.env,PORT:'0'}}),s='';function end(n){c.kill();process.exit(n)}setTimeout(end,10000,1);c.on('exit',()=>end(1));c.stdout.on('data',b=>{s+=b;let m=s.match(/http:[/][/]127[.]0[.]0[.]1:[0-9]+(?=\\s)/);if(m)fetch(m[0],{redirect:'error'}).then(async r=>end(r.status===200&&(await r.text()).trim()?0:1),()=>end(1))})\"";
 
 export interface InitialVerification {
-  scripts: Record<string, string>;
+  scripts?: Record<string, string>;
   command: string;
   http: boolean;
 }
@@ -23,22 +26,96 @@ export function nodeTestFiles(command: string) {
     : [];
 }
 
-export function plannedInitialTest(markdown: string, scope: readonly string[]) {
-  const parsed = parseTasksMarkdown(markdown);
-  if (parsed.errors.length || !scope.includes('package.json')) return undefined;
-  const matches = parsed.tasks.filter(
-    task =>
-      !task.parentId &&
-      !task.deps.length &&
-      task.scope?.length === scope.length &&
-      scope.every(file => task.scope?.includes(file)),
+export function frozenPythonModule(card: string) {
+  const modules = new Set(
+    Array.from(
+      card.matchAll(
+        /^python scripts\/verify\.py --module ([a-z][a-z0-9_]{0,63})\r?$/gm,
+      ),
+      m => m[1]!,
+    ),
   );
-  if (matches.length !== 1) return undefined;
-  const command = matches[0]?.verifyCommand ?? '';
-  const tests = nodeTestFiles(command);
-  return tests.length && tests.every(file => scope.includes(file))
-    ? command
-    : undefined;
+  if (modules.size !== 1) return;
+  const [name] = modules;
+  if (
+    !card
+      .split(/\r?\n/)
+      .includes('python scripts/run_tests.py --module ' + name)
+  )
+    return;
+  return {
+    command: 'python scripts/verify.py --module ' + name,
+    manifests: [
+      'scripts/verify.py',
+      'scripts/run_tests.py',
+      'tests/test_' + name + '.py',
+    ],
+  };
+}
+
+export function initialTask(rows: readonly ParsedTaskMdItem[]) {
+  const roots = rows.filter(t => !t.deps.length);
+  const owners = roots.filter(t => t.scope?.includes('package.json'));
+  if (owners.length === 1) return owners[0];
+  if (
+    roots.length === 1 &&
+    roots[0] === rows[0] &&
+    !rows.some(t =>
+      t.scope?.some(file => file.toLowerCase() === 'package.json'),
+    )
+  )
+    return roots[0];
+}
+
+function testCommands(text: string) {
+  const commands = new Set<string>();
+  for (const line of text.split(/\r?\n/)) {
+    if (line.trim().startsWith('node --test ')) commands.add(line.trim());
+    for (const match of line.matchAll(/`(node --test [^`]+)`/g))
+      commands.add(match[1]!);
+  }
+  return commands;
+}
+
+function standaloneCommand(markdown: string, task: ParsedTaskMdItem) {
+  const lines = markdown.split(/\r?\n/);
+  let end = task.lineNumber;
+  while (end < lines.length && !/^\S|^\s*-\s*\[[ xX]\]/.test(lines[end]!))
+    end++;
+  const commands = testCommands(lines.slice(task.lineNumber, end).join('\n'));
+  if (task.verifyCommand) commands.add(task.verifyCommand);
+  else if (/\bverify\s*:/i.test(lines[task.lineNumber - 1]!)) return;
+  if (commands.size === 1) return [...commands][0];
+}
+
+function initialPlan(markdown: string, scope: readonly string[]) {
+  const parsed = parseTasksMarkdown(markdown);
+  const tasks = parsed.tasks.filter(t => !t.parentId);
+  const task = initialTask(tasks);
+  if (
+    parsed.errors.length ||
+    !task?.scope ||
+    task.scope.length !== scope.length ||
+    new Set(scope).size !== scope.length ||
+    !scope.every(file => task.scope?.includes(file))
+  )
+    return;
+  const command = scope.includes('package.json')
+    ? task.verifyCommand
+    : standaloneCommand(markdown, task);
+  const tests = nodeTestFiles(command ?? '');
+  const test =
+    command &&
+    command.length <= 512 &&
+    tests.length &&
+    tests.every(file => scope.includes(file))
+      ? command
+      : undefined;
+  return {task, tasks, test};
+}
+
+export function plannedInitialTest(markdown: string, scope: readonly string[]) {
+  return initialPlan(markdown, scope)?.test;
 }
 
 export function initialVerification(
@@ -47,25 +124,20 @@ export function initialVerification(
   card: string,
   qa: string,
 ): InitialVerification | undefined {
-  const parsed = parseTasksMarkdown(markdown);
-  const tasks = parsed.tasks.filter(t => !t.parentId);
-  const owners = tasks.filter(
-    t => !t.deps.length && t.scope?.includes('package.json'),
-  );
-  const task = owners[0];
-  if (
-    parsed.errors.length ||
-    owners.length !== 1 ||
-    !task ||
-    task.deps.length ||
-    !task.scope ||
-    task.scope.length !== scope.length ||
-    !scope.every(f => task.scope?.includes(f)) ||
-    !qa.trim() ||
-    !card.trim()
-  )
-    return;
-  const test = plannedInitialTest(markdown, scope);
+  const plan = initialPlan(markdown, scope);
+  if (!plan || !qa.trim() || !card.trim()) return;
+  const {task, tasks, test} = plan;
+  if (!scope.includes('package.json')) {
+    const cardCommands = testCommands(card);
+    if (
+      !test ||
+      cardCommands.size !== 1 ||
+      !cardCommands.has(test) ||
+      !testCommands(qa).has(test)
+    )
+      return;
+    return {command: test, http: false};
+  }
   const scripts: Record<string, string> = {};
   const starts = scope.filter(
     file =>
@@ -140,8 +212,8 @@ export function initialPackageMatches(
 ) {
   try {
     const manifest = JSON.parse(content ?? '');
-    const expected: Record<string, string> =
-      typeof plan === 'string' ? {test: plan} : plan.scripts;
+    const expected = typeof plan === 'string' ? {test: plan} : plan.scripts;
+    if (!expected) return false;
     const scripts = manifest?.scripts;
     return (
       !!scripts &&

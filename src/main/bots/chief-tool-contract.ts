@@ -180,8 +180,9 @@ export const chiefToolSchemas = {
     {
       threadId: dslIdentifier,
       instruction: dslOptional(goal),
+      readOnly: dslOptional(dslBoolean),
     },
-    ['instruction'],
+    ['instruction', 'readOnly'],
   ),
   thread_mailbox_check: dslObject(
     {
@@ -246,6 +247,7 @@ export const chiefToolSchemas = {
   thread_steer: dslObject(
     {
       threadId: dslIdentifier,
+      readOnly: dslOptional(dslBoolean),
       instruction: goal,
       action: dslChoice('continue', 'pause', 'rollback', 'switch_mode'),
       routing: dslOptional(routing),
@@ -259,6 +261,7 @@ export const chiefToolSchemas = {
     },
     [
       'checkpointId',
+      'readOnly',
       'mode',
       'routing',
       'cliId',

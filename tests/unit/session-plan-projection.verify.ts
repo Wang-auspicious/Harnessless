@@ -17,6 +17,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
 import {
+  nextNode,
   nodeDispatchBlock,
   verifyPlanNode,
 } from '../../src/main/verification/testing/node-acceptance.ts';
@@ -36,6 +37,7 @@ import {
   validatePlanReplacement,
 } from '../../src/main/session/session-plan-projection.ts';
 import {buildJournalItemKey} from '../../src/shared/session-journal-types.ts';
+import {displayedPlanProgress} from '../../src/shared/session-plan-types.ts';
 
 function createTempStore() {
   const dir = mkdtempSync(join(tmpdir(), 'hl-d4-plan-'));
@@ -292,6 +294,84 @@ test('maps done child threads to completed in both session-plan-projection and S
     assert.equal(planView.totalCount, 2);
     assert.equal(planView.completedCount, 2);
     assert.equal(planView.percent, 100);
+  } finally {
+    env.cleanup();
+  }
+});
+
+test('only the current published draft counts for an idle writer and never completes the planned implementation', () => {
+  const env = createTempStore();
+  try {
+    const {store, session, repo, workspaceDir} = env;
+    const view = () => projectSessionPlan(store, session.id);
+    const workflowId = 'reqwf-demo';
+    const file = 'docs/changes/demo/tasks.md';
+    const files = [file];
+    const thread = 'task-card-writer';
+    const time = new Date().toISOString();
+    insertChiefThread(store, {
+      id: thread,
+      sessionId: session.id,
+      repoId: repo.id,
+      title: 'Task 1.1.1',
+      status: 'ready',
+    });
+    store.db
+      .prepare('UPDATE chief_threads SET scope_json=? WHERE id=?')
+      .run(JSON.stringify(files), thread);
+    const record = (kind: string, data: object = {}) =>
+      store.db
+        .prepare(
+          'INSERT INTO chief_thread_events(thread_id,kind,data_json,created_at) VALUES (?,?,?,?)',
+        )
+        .run(thread, kind, JSON.stringify(data), time);
+    assert.equal(view().completedCount, 0);
+    record('worker-end', {artifact: {verification: {exitCode: 0}}});
+    assert.equal(view().completedCount, 0);
+    record('draft-documents-written', {workflowId, files});
+    record('checkpoint', {nodeId: 'slice-1'});
+    assert.equal(view().percent, 100);
+    record('rollback');
+    assert.equal(view().completedCount, 0);
+    record('draft-documents-written', {workflowId, files});
+
+    mkdirSync(join(workspaceDir, 'docs/changes/demo'), {recursive: true});
+    writeFileSync(
+      join(workspaceDir, file),
+      '## Build\n- [ ] **Task 1.1.1** Implement timer <!-- id:1.1.1 owner:core-builder -->\n',
+    );
+    new SpecWorkflowStore(store.db);
+    const wf = {
+      id: workflowId,
+      changeId: 'demo',
+      workspacePath: workspaceDir,
+      createdAt: time,
+      status: 'drafting',
+      handedOffTaskIds: [],
+      generatedFiles: files,
+    };
+    store.db
+      .prepare(
+        "INSERT INTO req_spec_workflows(id,change_id,workspace_path,status,record_json,created_at,updated_at) VALUES(?,'demo',?,'drafting',?,?,?)",
+      )
+      .run(workflowId, workspaceDir, JSON.stringify(wf), time, time);
+    const plan = view();
+    assert.equal(plan.source, 'spec_tasks');
+    assert.equal(plan.completedCount, 0);
+    assert.equal(plan.developmentCount, 0);
+    assert.equal(displayedPlanProgress(plan).doneCount, 1);
+    record('worker-start');
+    store.db
+      .prepare("UPDATE chief_threads SET status='running' WHERE id=?")
+      .run(thread);
+    const retry = view();
+    assert.equal(retry.authoringPhase?.tasks[0]?.status, 'in_progress');
+    assert.equal(displayedPlanProgress(retry).doneCount, 0);
+    record('worker-failed');
+    store.db
+      .prepare("UPDATE chief_threads SET status='ready' WHERE id=?")
+      .run(thread);
+    assert.equal(displayedPlanProgress(view()).doneCount, 0);
   } finally {
     env.cleanup();
   }
@@ -906,6 +986,7 @@ test('a frozen handoff isolates task ids and repeated negative worker reports ne
       const plan = view();
       assert.equal(plan.completedCount, 0);
       assert.equal(plan.phases[0]!.tasks[0]!.reportedComplete, i === 4);
+      assert.equal(plan.developmentCount, i === 4 ? 1 : 0);
       assert.equal(plan.blockedCount, i === 4 ? 0 : 1);
       const tasks = plan.phases.flatMap(p => p.tasks);
       assert.equal(conversationPlanItems(plan.phases, true).length, 1);
@@ -940,13 +1021,14 @@ test('a frozen handoff isolates task ids and repeated negative worker reports ne
             JSON.stringify({
               pass: true,
               reason: 'Output matches',
-              source: {file: 'checklist.md', quote: 'Confirm the exact output'},
-              output: {file: 'result.txt', quote: 'Expected output'},
+              source: {file: 'checklist.md', lineId: 'S0L1'},
+              output: {file: 'result.txt', lineId: 'O0L1'},
             }),
         });
         assert.equal(check.ok, true);
         const complete = view();
         assert.equal(complete.completedCount, 1);
+        assert.equal(complete.developmentCount, 1);
         assert.equal(complete.totalCount, 1);
         assert.equal(complete.stepCount, 1);
         assert.equal(deliveryHold(complete, tasks), undefined);
@@ -1037,6 +1119,170 @@ test('a frozen handoff isolates task ids and repeated negative worker reports ne
         );
       }
     }
+  } finally {
+    env.cleanup();
+  }
+});
+
+test('a finished T1 task retains independent step receipts across a partial review and retries only missing evidence', async () => {
+  const env = createTempStore();
+  const {workspaceDir: workspace, store, session} = env;
+  try {
+    const changeDir = 'docs/changes/timer';
+    const dir = join(workspace, changeDir);
+    mkdirSync(join(dir, 'tasks'), {recursive: true});
+    const markdown = [
+      '- [ ] **T1** Clock <!-- id:T1 scope:clock.js -->',
+      '- [ ] **T2** Display <!-- id:T2 deps:T1 scope:display.js -->',
+    ].join('\n');
+    writeFileSync(join(dir, 'tasks.md'), markdown);
+    writeFileSync(
+      join(dir, 'tasks/T1.md'),
+      '## Steps\n1. Start\n2. Pause\n3. Reset',
+    );
+    writeFileSync(join(dir, 'test.md'), 'Clock must start, pause and reset');
+    const output = join(workspace, 'clock.js');
+    writeFileSync(
+      output,
+      'function start() {}\nfunction pause() {}\nfunction reset() {}',
+    );
+    const frozenAt = '2026-01-01T00:00:00.000Z';
+    const bindings = ['T1', 'T2'].map(code => ({
+      code,
+      frozenAt,
+      taskId: store.suite.createTask({
+        sessionId: session.id,
+        title: code,
+        linkedEntityType: 'change_spec',
+        linkedEntityId: 'timer',
+        assigneeName: 'core-builder',
+        context: {
+          repoPath: workspace,
+          verifyCommand: null,
+          proposedPaths: [],
+          authorizedPaths: [],
+        },
+      }).id,
+    }));
+    const wf = {
+      id: 'reqwf-clock',
+      status: 'handed_off',
+      changeId: 'timer',
+      workspacePath: workspace,
+      triage: {tier: 'T1'},
+      integrity: {ok: true},
+      taskBindings: bindings,
+      handedOffTaskIds: bindings.map(b => b.taskId),
+      freezeManifest: {
+        changeDir,
+        frozenAt,
+        files: [
+          {
+            relPath: changeDir + '/tasks.md',
+            sha256: createHash('sha256').update(markdown).digest('hex'),
+          },
+        ],
+      },
+    };
+    new SpecWorkflowStore(store.db);
+    store.db
+      .prepare(
+        "INSERT INTO req_spec_workflows(id,change_id,workspace_path,status,record_json,created_at,updated_at) VALUES(?,'timer',?,'handed_off',?,?,?)",
+      )
+      .run(wf.id, workspace, JSON.stringify(wf), frozenAt, frozenAt);
+    const view = () =>
+      projectSessionPlan(store, session.id, {channelId: 'main'});
+    const readPlan = () => view().phases;
+    assert.equal(nextNode(readPlan())?.stepReview, 'awaiting_execution');
+    store.db
+      .prepare(
+        "UPDATE v4_engineering_tasks SET dispatch_status='verified', dispatch_run_id='clock-run', dispatch_run_json=? WHERE id=?",
+      )
+      .run(
+        JSON.stringify({
+          id: 'clock-run',
+          sessionId: session.id,
+          fileScope: ['clock.js'],
+          artifact: {verification: {command: 'node --test', exitCode: 0}},
+        }),
+        bindings[0]!.taskId,
+      );
+    assert.equal(nextNode(readPlan())?.id, 'T1');
+    const scope = {
+      workspace,
+      sessionId: session.id,
+      channelId: view().channelId,
+      changeId: 'timer',
+    };
+    const check = (inspect: (packet: string) => Promise<string>) =>
+      verifyPlanNode({
+        store,
+        scope,
+        readPlan,
+        taskId: 'T1',
+        reviewer: 'independent',
+        inspect,
+      });
+    const evidence = (n: number) => ({
+      taskId: 'T1/step-' + n,
+      pass: true,
+      reason: 'Checked function',
+      source: {file: changeDir + '/test.md', lineId: 'S0L1'},
+      output: {file: 'clock.js', lineId: 'O0L' + n},
+    });
+    await assert.rejects(
+      check(async () => JSON.stringify({results: [evidence(1), evidence(1)]})),
+      /重复/,
+    );
+    const first = await check(async packet => {
+      assert.deepEqual(
+        JSON.parse(packet).steps.map((s: {taskId: string}) => s.taskId),
+        ['T1/step-1', 'T1/step-2', 'T1/step-3'],
+      );
+      return JSON.stringify({
+        results: [
+          evidence(3),
+          evidence(1),
+          {...evidence(2), output: {file: 'clock.js', lineId: 'O0L42'}},
+        ],
+      });
+    });
+    assert.equal(first.ok, false);
+    const leaves = () =>
+      readPlan()
+        .flatMap(p => p.tasks)
+        .filter(t => t.parentId === 'T1');
+    assert.deepEqual(
+      leaves().map(t => t.acceptance?.state),
+      ['passed', 'failed', 'passed'],
+    );
+    assert.ok(nodeDispatchBlock(readPlan(), 'T2'));
+    const retry = await check(async packet => {
+      assert.deepEqual(JSON.parse(packet).steps, [
+        {taskId: 'T1/step-2', title: 'Pause'},
+      ]);
+      return JSON.stringify({results: [evidence(2)]});
+    });
+    assert.equal(retry.ok, true);
+    assert.equal(nodeDispatchBlock(readPlan(), 'T2'), undefined);
+    assert.equal(view().completedCount, 1);
+    assert.equal(
+      (await check(async () => assert.fail('valid receipts already exist'))).ok,
+      true,
+    );
+    writeFileSync(output, 'function start() { return 0; }');
+    assert.ok(nodeDispatchBlock(readPlan(), 'T2'));
+    await assert.rejects(
+      check(async () => {
+        writeFileSync(output, 'function start() { return 1; }');
+        return JSON.stringify({results: [evidence(1)]});
+      }),
+      /发生变化/,
+    );
+    assert.equal(
+      store.db.prepare('SELECT count(*) n FROM session_node_checks').get()?.n,
+      4,
+    );
   } finally {
     env.cleanup();
   }

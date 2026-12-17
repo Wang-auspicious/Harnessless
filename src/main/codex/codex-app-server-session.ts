@@ -418,6 +418,8 @@ export class CodexAppServerSession implements PersistentCliHandle {
     });
 
     this.framer = new NdjsonLineFramer({
+      allowLargeResponse: id =>
+        this.pendingRequests.get(id)?.method === 'thread/resume',
       onRecord: record => this.handleRecord(record),
       onOversizedLine: info => {
         const envelope = extractOversizedJsonRpcEnvelope(info.prefix);

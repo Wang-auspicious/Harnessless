@@ -497,7 +497,17 @@ export function recordAnnotationReview(
         v.documentDigest === review.documentDigest,
     );
     const votes = [
-      ...item.votes.filter(old => !fresh.some(v => v.role === old.role)),
+      ...item.votes.filter(old => {
+        if (fresh.some(v => v.role === old.role)) return false;
+        // A machine's request for edits applies to the version it inspected.
+        return !(
+          old.role in reviewBotByRole &&
+          old.reviewMessageId &&
+          old.documentDigest &&
+          old.documentDigest !== review.documentDigest &&
+          old.stance === 'revise'
+        );
+      }),
       ...fresh,
     ];
     const reviewed = {...item, votes, updatedAt: now};

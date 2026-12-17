@@ -157,7 +157,8 @@ export function renderTaskPlan(
   const planned = stages.flatMap(stage => stage.tasks);
   if (
     input.needsBootstrap &&
-    planned.some(task => task.scope.includes('package.json'))
+    (planned.some(task => task.scope.includes('package.json')) ||
+      planned[0]?.verify.startsWith('node --test '))
   ) {
     const first = planned[0]!;
     if (planned.slice(1).some(t => t.scope.includes('package.json')))
@@ -170,7 +171,7 @@ export function renderTaskPlan(
       );
     if (first.deps.length || !plannedInitialTest(text, first.scope))
       throw Error(
-        'First Node task must have no deps and include package.json and the actual test file. Set verify to the exact node --test <scoped-file>.test.mjs command used by scripts.test, not npm test.',
+        'First Node task must have no deps and include the actual test file. Set verify to node --test <scoped-file>.test.js (.mjs and .cjs also supported). If using package.json, include it here and match scripts.test to verify.',
       );
   }
   if (

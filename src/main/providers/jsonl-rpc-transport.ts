@@ -19,6 +19,7 @@ export interface OversizedJsonRpcEnvelope {
 
 export interface NdjsonLineFramerOptions {
   readonly maxLineBytes?: number;
+  readonly allowLargeResponse?: (id: number) => boolean;
   readonly maxJsonDepth?: number;
   readonly prefixBytes?: number;
   readonly onRecord: (record: Record<string, unknown>, rawLine: string) => void;
@@ -92,6 +93,8 @@ export function extractOversizedJsonRpcEnvelope(
  */
 export class NdjsonLineFramer {
   private readonly maxLineBytes: number;
+  private readonly allowLargeResponse?: (id: number) => boolean;
+  private lineLimit: number;
   private readonly maxJsonDepth: number;
   private readonly prefixBytes: number;
   private readonly onRecord: NdjsonLineFramerOptions['onRecord'];
@@ -110,6 +113,8 @@ export class NdjsonLineFramer {
       128,
       options.maxLineBytes ?? DEFAULT_MAX_JSONL_LINE_BYTES,
     );
+    this.allowLargeResponse = options.allowLargeResponse;
+    this.lineLimit = this.maxLineBytes;
     this.maxJsonDepth = Math.max(
       8,
       options.maxJsonDepth ?? DEFAULT_MAX_JSON_DEPTH,
@@ -137,9 +142,22 @@ export class NdjsonLineFramer {
       const sliceEnd = nlIndex === -1 ? buf.length : nlIndex;
       const segment = buf.subarray(offset, sliceEnd);
 
+      if (
+        !this.discarding &&
+        this.lineLimit === this.maxLineBytes &&
+        this.allowLargeResponse &&
+        this.currentBytes + segment.length > this.lineLimit
+      ) {
+        const response =
+          /^\s*\{\s*(?:"jsonrpc"\s*:\s*"2\.0"\s*,\s*)?"id"\s*:\s*(\d+)\s*,\s*"result"\s*:/.exec(
+            this.capturePrefix(segment),
+          );
+        if (response && this.allowLargeResponse(Number(response[1])))
+          this.lineLimit = 2 * this.maxLineBytes;
+      }
       if (this.discarding) {
         this.discardedBytes += segment.length;
-      } else if (this.currentBytes + segment.length > this.maxLineBytes) {
+      } else if (this.currentBytes + segment.length > this.lineLimit) {
         const combined = this.capturePrefix(segment);
         this.discarding = true;
         this.discardedBytes = this.currentBytes + segment.length;
@@ -184,11 +202,13 @@ export class NdjsonLineFramer {
   }
 
   private finalizeLine(): void {
+    const maxLineBytes = this.lineLimit;
+    this.lineLimit = this.maxLineBytes;
     if (this.discarding) {
       const info: OversizedJsonlLine = {
         prefix: this.discardedPrefix,
         observedBytes: this.discardedBytes,
-        maxLineBytes: this.maxLineBytes,
+        maxLineBytes,
       };
       this.discarding = false;
       this.discardedBytes = 0;

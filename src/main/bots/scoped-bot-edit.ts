@@ -322,13 +322,12 @@ export async function executeScopedBotEdit(input: {
     process.platform === 'win32'
       ? a.toLowerCase() === b.toLowerCase()
       : a === b;
+  const initialization = input.initialize ? input.frozen?.initial : undefined;
   const verifyCommand = input.draftStillCurrent
     ? 'OpenSpec document validation'
     : isConfiguredVerifyCommand(repo.verifyCommand)
       ? repo.verifyCommand.trim()
-      : input.initialize
-        ? (input.frozen?.initial?.command ?? '')
-        : '';
+      : (initialization?.command ?? '');
   const verifyCommandRevision = repo.verifyCommandRevision ?? 0;
   const verificationStillCurrent = () => {
     if (input.draftStillCurrent) return input.draftStillCurrent();
@@ -541,7 +540,7 @@ export async function executeScopedBotEdit(input: {
       'Author the requested OpenSpec documents. Use the supplied project requirements and grounding facts. Return a JSON object keyed by every authorized relative path. Each value is the full Markdown with an eight-field YAML header. Put every key at column 1. Use status: draft. Use type: proposal for proposal.md, prd for prd.md, design for design.md, spec for modular spec.md, tasks for task cards or tasks.md, and test for test.md. Use plain semver such as 1.0.0. Include the document-specific EARS, evidence labels, and acceptance examples requested in the brief. The host validates and writes your text.';
     const activeSystemPrompt = input.newTaskPlan
       ? (input.newTaskPlan.needsBootstrap
-          ? 'If using Node, start with package.json, a real module and its assertion-bearing test. Use the exact node --test <relative-file>.test.mjs as scripts.test and first verify. If a start script is needed include its entry file and literal node <entry>.mjs in this first task. Declare all scripts once. Include exact test commands in the QA plan. Downstream tasks must depend on initialization. '
+          ? 'For Node, start with a real module and its assertion-bearing test. Set first verify to the exact node --test <relative-file>.test.js command (.mjs and .cjs also supported). Omit package.json for standalone modules. If needed, include package.json in the first task with scripts.test matching verify. Declare all scripts once, including the entry file and literal node <entry>.mjs for any start script. Include exact test commands in the QA plan. Downstream tasks must depend on initialization. '
           : '') +
         'Plan implementation from the read-only approved specifications. Return ONLY JSON conforming to the supplied schema. Use unique task keys, deps referencing keys, at most ' +
         DEFAULT_MAX_SCOPED_FILES +
@@ -671,13 +670,12 @@ export async function executeScopedBotEdit(input: {
       'Requested a live edit proposal for the authorized files.',
       '已请求实时模型为授权文件生成修改。',
     );
-    const initialization = input.initialize && input.frozen?.initial;
     const testGuidance = input.frozen?.inheritedSuite
       ? 'The host reruns the frozen regression suite from dependency commits. Do not modify tests or report unobserved results.\n'
       : input.frozen?.taskTest || (initialization && !initialization.http)
         ? 'Use node:test with assert methods. Include an actual negative case: mutate an output to violate a frozen invariant and use assert.throws to prove your independent validator catches the defect. Match AssertionError by code or predicate. Node may append a diff to the message. Do not invent error semantics.\n'
         : '';
-    const userPrompt = `${testGuidance}${initialization ? 'Initialize package.json with exactly these scripts: ' + JSON.stringify(initialization.scripts) + (initialization.http ? '. The host verifies HTTP. Do not create future tests.' : '. Implement real assertion-bearing tests.') + '\n' : ''}Goal: ${goal}\nProject artifacts: ${context}${input.draftStillCurrent && !input.newTaskPlan ? '\nUse OpenSpec YAML frontmatter: id, project, description, type, version (semver), status, depends_on, updated_at. PRDs include EARS and GIVEN WHEN THEN. Label proposal premises [user_fact], [code_fact: path:line] or [assumption].' : ''}\n${previous ? 'Authorized files after replaying the saved failed proposal' : 'Authorized source files'}: ${JSON.stringify([...proposedSources].map(([path, content]) => ({path, content})))}`;
+    const userPrompt = `${testGuidance}${initialization?.scripts ? 'Initialize package.json with exactly these scripts: ' + JSON.stringify(initialization.scripts) + (initialization.http ? '. The host verifies HTTP. Do not create future tests.' : '. Implement real assertion-bearing tests.') + '\n' : ''}Goal: ${goal}\nProject artifacts: ${context}${input.draftStillCurrent && !input.newTaskPlan ? '\nUse OpenSpec YAML frontmatter: id, project, description, type, version (semver), status, depends_on, updated_at. PRDs include EARS and GIVEN WHEN THEN. Label proposal premises [user_fact], [code_fact: path:line] or [assumption].' : ''}\n${previous ? 'Authorized files after replaying the saved failed proposal' : 'Authorized source files'}: ${JSON.stringify([...proposedSources].map(([path, content]) => ({path, content})))}`;
     const isTransientProposalGlitch = (reason: string): boolean =>
       /(empty response|timed out|timeout|econnreset|etimedout|502|503|504|429|rate limit|overloaded|socket hang up)/i.test(
         reason,
@@ -928,17 +926,16 @@ export async function executeScopedBotEdit(input: {
       '缺少冻结交付物：' + paths.filter(p => !staged.includes(p)).join(', '),
     );
   const initialPackage =
-    !!input.initialize &&
-    !!input.frozen?.initial &&
+    !!initialization?.scripts &&
     sources.get('package.json') === null &&
-    initialPackageMatches(edits.get('package.json'), input.frozen.initial);
-  if (input.initialize && !initialPackage)
+    initialPackageMatches(edits.get('package.json'), initialization);
+  if (initialization?.scripts && !initialPackage)
     return failure(
       'Initial scripts must match the frozen plan.',
       '首次创建的脚本与冻结任务和 QA 方案不符。',
     );
   if (
-    (input.initialize && !input.frozen?.initial?.http) ||
+    (initialization && !initialization.http) ||
     (input.frozen?.taskTest && !input.frozen.inheritedSuite)
   ) {
     const quality = analyzeTestQualityInDiff(patch);

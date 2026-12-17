@@ -7,7 +7,10 @@ import {readFileSync, realpathSync} from 'node:fs';
 import {runnableAcceptance} from '../spec-workflow/change-package-documents.ts';
 import type {ForgeStore} from '../persistence/database.ts';
 import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
-import {isSessionPlanStep} from '../../shared/session-plan-types.ts';
+import {
+  isDevelopmentComplete,
+  isSessionPlanStep,
+} from '../../shared/session-plan-types.ts';
 import type {
   SessionPlanTaskStatus,
   SessionPlanView,
@@ -611,12 +614,12 @@ export function deliveryHold(
     return;
 
   const progress = view.completedCount + '/' + view.totalCount;
+  const developed =
+    (view.developmentCount ?? view.completedCount) + '/' + view.totalCount;
   const lines = [
     en
-      ? 'Progress only · ' +
-        progress +
-        ' tasks complete. Final delivery is on hold.'
-      : '执行进度 · 已完成 ' + progress + ' 项，暂不交付最终结果。',
+      ? `Progress only · Developed ${developed} · Verified ${progress}. Final delivery is on hold.`
+      : `执行进度 · 开发完成 ${developed} · 独立验收 ${progress}，暂不交付最终结果。`,
   ];
   if (changed)
     lines.push(
@@ -636,7 +639,11 @@ export function deliveryHold(
     ['in_progress', en ? 'In progress' : '执行中'],
     ['pending', en ? 'Pending' : '待执行'],
   ] as const) {
-    const ids = open.filter(t => t.status === status).map(t => t.id);
+    const ids = open
+      .filter(
+        t => (isDevelopmentComplete(t) ? 'in_review' : t.status) === status,
+      )
+      .map(t => t.id);
     if (ids.length)
       lines.push(
         label +

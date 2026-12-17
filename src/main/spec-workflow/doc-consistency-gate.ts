@@ -1,5 +1,6 @@
 import {
   existsSync,
+  lstatSync,
   readdirSync,
   readFileSync,
   statSync,
@@ -7,6 +8,13 @@ import {
 } from 'node:fs';
 import {basename, dirname, join, relative, resolve} from 'node:path';
 import {parseTasksMarkdown} from '../orchestration/spec-task-graph.ts';
+
+export const BASELINE_FILENAMES = [
+  'CONSTRAINTS.md',
+  'CONTEXT.md',
+  'DECISIONS.md',
+  'HANDOFF.md',
+] as const;
 
 export type ManagedDocType =
   | 'proposal'
@@ -235,6 +243,52 @@ function scopesOverlap(a: string, b: string): boolean {
   return na === nb || na.startsWith(`${nb}/`) || nb.startsWith(`${na}/`);
 }
 
+function dependencyVersions(
+  changeDir: string,
+  docs: readonly {
+    relPath: string;
+    type: ManagedDocType;
+    frontmatter: ParsedDocFrontmatter | null;
+  }[],
+) {
+  type Entry = {version: string; file: string};
+  const lookup = new Map<string, Entry | null>();
+  const ids = new Map<string, Entry | null>();
+  const registerId = (meta: ParsedDocFrontmatter | null, file: string) => {
+    const id = meta?.id?.trim().toLowerCase();
+    if (!id || !meta?.version) return;
+    ids.set(id, ids.has(id) ? null : {version: meta.version, file});
+  };
+  for (const {relPath, type, frontmatter} of docs) {
+    if (!frontmatter?.version) continue;
+    const entry = {version: frontmatter.version, file: relPath};
+    lookup.set(relPath.toLowerCase(), entry);
+    lookup.set(basename(relPath, '.md').toLowerCase(), entry);
+    if (!lookup.has(type)) lookup.set(type, entry);
+    registerId(frontmatter, relPath);
+  }
+  const changes = dirname(resolve(changeDir));
+  if (basename(changes).toLowerCase() === 'changes') {
+    const docsRoot = dirname(changes);
+    for (const name of BASELINE_FILENAMES) {
+      let path = join(docsRoot, name);
+      if (!existsSync(path) && basename(docsRoot).toLowerCase() === 'docs') {
+        path = join(dirname(docsRoot), name);
+      }
+      if (!lstatSync(path, {throwIfNoEntry: false})?.isFile()) continue;
+      registerId(
+        parseDocFrontmatter(readFileSync(path, 'utf8')).frontmatter,
+        name,
+      );
+    }
+  }
+  for (const [id, entry] of ids) {
+    const alias = lookup.get(id);
+    lookup.set(id, alias && alias.file !== entry?.file ? null : entry);
+  }
+  return lookup;
+}
+
 export function runConsistencyGate(
   changeDir: string,
   options?: {readonly checkSiblingChanges?: boolean},
@@ -266,8 +320,7 @@ export function runConsistencyGate(
     };
   });
 
-  // Lookup map by doc type (e.g. "prd") AND by basename without ext AND by relPath
-  const versionLookup = new Map<string, {version: string; file: string}>();
+  const versionLookup = dependencyVersions(changeDir, docs);
   for (const doc of docs) {
     if (!doc.frontmatter) {
       if (
@@ -285,15 +338,6 @@ export function runConsistencyGate(
           fixHint: 'Add standard frontmatter block at the top of the document.',
         });
       }
-      continue;
-    }
-    if (doc.frontmatter.version) {
-      const entry = {version: doc.frontmatter.version, file: doc.relPath};
-      versionLookup.set(doc.relPath.toLowerCase(), entry);
-      versionLookup.set(basename(doc.relPath, '.md').toLowerCase(), entry);
-      if (!versionLookup.has(doc.type)) {
-        versionLookup.set(doc.type, entry);
-      }
     }
   }
 
@@ -309,7 +353,7 @@ export function runConsistencyGate(
           code: 'MISSING_DEPENDENCY',
           severity: 'error',
           file: doc.relPath,
-          message: `${doc.relPath} depends on "${depSpec}", but upstream document "${rawRef}" was not found.`,
+          message: `${doc.relPath} depends on "${depSpec}", but upstream document "${rawRef}" ${upstream === null ? 'is ambiguous' : 'was not found'}.`,
           fixHint: `Create ${rawRef}.md or fix depends_on reference in ${doc.relPath}.`,
         });
         staleSet.add(doc.relPath);
@@ -390,18 +434,24 @@ export function runConsistencyGate(
 
   // 4. Real-Environment Verification Guard in test.md
   for (const testDoc of testDocs) {
-    const lower = testDoc.body.toLowerCase();
+    const isolatedBrowser =
+      /(?:隔离|临时用户目录|--user-data-dir|isolated)/i.test(testDoc.body) &&
+      /(?:Edge\b|Chrome\b|Chromium\b|Firefox\b|浏览器|browser)/i.test(
+        testDoc.body,
+      ) &&
+      /(?:启动|打开|launch|open|file:\/\/)/i.test(testDoc.body);
     const hasEnvSection =
       /(?:环境|部署|运行条件|environment|setup|deploy|runtime|sandbox)/i.test(
         testDoc.body,
-      );
+      ) || isolatedBrowser;
     const hasRealExecCheck =
       /(?:```|命令|command|curl|http|exit\s*(?:code\s*)?0|真实|e2e|黑盒|发消息|数据库|verify|npm\s+test|node\s+--test)/i.test(
         testDoc.body,
       );
     const isCodeReviewOnly =
-      /(?:仅代码审查|code review only|只看代码)/i.test(lower) &&
-      !hasRealExecCheck;
+      /(?:^|\n)\s*(?:[-*#]+\s*)?(?:仅代码审查|code review only|只看代码)/i.test(
+        testDoc.body,
+      );
 
     if (!hasEnvSection || !hasRealExecCheck || isCodeReviewOnly) {
       issues.push({
@@ -613,19 +663,19 @@ export function healConsistencyGate(
 
     // Build current upstream version map for deterministic depends_on resync.
     const files = collectMarkdownFiles(changeDir, changeDir);
-    const versionMap = new Map<string, string>();
-    for (const rel of files) {
-      const parsed = parseDocFrontmatter(
-        readFileSync(join(changeDir, rel), 'utf8'),
-      );
-      const ver = parsed.frontmatter?.version;
-      if (ver) {
-        const type = parsed.frontmatter?.type ?? inferDocTypeFromFilename(rel);
-        versionMap.set(rel.toLowerCase(), ver);
-        versionMap.set(basename(rel, '.md').toLowerCase(), ver);
-        if (!versionMap.has(type)) versionMap.set(type, ver);
-      }
-    }
+    const versionMap = dependencyVersions(
+      changeDir,
+      files.map(relPath => {
+        const {frontmatter} = parseDocFrontmatter(
+          readFileSync(join(changeDir, relPath), 'utf8'),
+        );
+        return {
+          relPath,
+          frontmatter,
+          type: frontmatter?.type ?? inferDocTypeFromFilename(relPath),
+        };
+      }),
+    );
 
     const now = new Date().toISOString();
     const changeName = basename(resolve(changeDir));
@@ -646,7 +696,7 @@ export function healConsistencyGate(
         yaml = yaml.replace(
           /([a-zA-Z0-9_./-]+)@([0-9]+\.[0-9]+\.[0-9]+)/g,
           (full, ref: string, oldVer: string) => {
-            const latest = versionMap.get(ref.toLowerCase());
+            const latest = versionMap.get(ref.toLowerCase())?.version;
             if (latest && latest !== oldVer) {
               changed = true;
               repairsApplied.push(

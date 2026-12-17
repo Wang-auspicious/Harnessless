@@ -730,7 +730,7 @@ export class RequirementsCollabEngine {
       channelId,
       journalStore: this.chief.journalStore,
     });
-    const node = nextNode(plan.phases);
+    const node = nextNode(plan.phases, 'step');
     if (
       !node ||
       node.id !== taskId ||
@@ -814,7 +814,7 @@ export class RequirementsCollabEngine {
       started.turn,
       started.controller,
       options.thinkingLevel,
-      taskId,
+      nextNode(plan.phases)?.id ?? taskId,
     );
     return {turn: started.turn};
   }
@@ -2612,6 +2612,41 @@ export class RequirementsCollabEngine {
   onChiefBatchReady?: (runId?: string) => void;
 
   async resumeChiefBatches(runId?: string, recovering = false) {
+    if (recovering) {
+      this.store.atomic(() => {
+        const interrupted = this.db
+          .prepare(
+            `
+          SELECT b.run_id FROM orch_chief_batches b
+          JOIN orch_runs r ON r.id=b.run_id AND r.status='active'
+          JOIN session_turns t ON t.source_post_id=b.post_id AND t.session_id=r.session_id
+          JOIN v4_collab_unread_queue q ON q.post_id=b.post_id AND q.session_id=r.session_id
+          WHERE b.phase IN ('collecting','resuming') AND (? IS NULL OR b.run_id=?)
+            AND t.state='interrupted' AND t.completed_at IS NOT NULL
+            AND q.target_agent_id='chief-supervisor' AND q.status='done'
+            AND NOT EXISTS (SELECT 1 FROM orch_dispatches d WHERE d.run_id=b.run_id
+              AND d.status IN ('pending','dispatched'))
+            AND NOT EXISTS (SELECT 1 FROM orch_messages m WHERE m.run_id=b.run_id
+              AND m.delivered_at IS NULL AND m.type IN ('report','escalation','blocker','question'))
+            AND NOT EXISTS (SELECT 1 FROM v4_decision_items i WHERE i.source_post_id=b.post_id AND i.status='open')
+        `,
+          )
+          .all(runId ?? null, runId ?? null);
+        for (const row of interrupted) {
+          const interruptedRun = String(row.run_id);
+          this.db
+            .prepare(
+              "UPDATE orch_chief_batches SET phase='finished' WHERE run_id=?",
+            )
+            .run(interruptedRun);
+          this.db
+            .prepare(
+              "UPDATE orch_runs SET status='paused', updated_at=? WHERE id=?",
+            )
+            .run(nowIso(), interruptedRun);
+        }
+      });
+    }
     const rows = this.db
       .prepare(
         `SELECT b.*, q.id AS queue_id, q.session_id,p.created_at AS post_created_at
