@@ -80,7 +80,6 @@ import {
   benchmarkModelLocked,
   blockBenchmarkModelRoute,
   recordBenchmarkPiResult,
-  providerFailureCategory,
 } from './benchmark-model-lock.ts';
 
 export type LocalCliId =
@@ -1717,6 +1716,25 @@ function sanitizeAssistantText(raw: string): string {
   return raw.replace(/<[｜|]DSML[｜|][\s\S]*$/g, '').trim();
 }
 
+export function piAssistantOutcome(message: Record<string, unknown>) {
+  const parts: string[] = [];
+  if (Array.isArray(message.content)) {
+    for (const block of message.content) {
+      if (block?.type === 'text' && typeof block.text === 'string')
+        parts.push(block.text);
+    }
+  }
+  const text = sanitizeAssistantText(parts.join('\n'));
+  const reason = message.stopReason;
+  const error =
+    typeof message.errorMessage === 'string' ? message.errorMessage.trim() : '';
+  const failure =
+    error || reason === 'error' || reason === 'aborted'
+      ? error.replace(/[\r\n]+/g, ' ').slice(0, 600) || String(reason)
+      : undefined;
+  return {text, failure, completed: !failure && reason === 'stop' && !!text};
+}
+
 /**
  * Parses `pi --mode json` JSONL event stream into clean assistant text,
  * optional thinking trace, and structured tool execution traces.
@@ -1770,16 +1788,11 @@ export function parsePiJsonlOutput(stdout: string): {
       }
     } else if (evtType === 'message_end' || evtType === 'turn_end') {
       const msg = evt['message'] as Record<string, unknown> | undefined;
-      if (
-        msg?.role === 'assistant' &&
-        (msg.stopReason === 'error' || msg.stopReason === 'aborted')
-      ) {
-        const rawErr = String(msg.errorMessage ?? msg.stopReason ?? '').trim();
-        failure = rawErr
-          ? rawErr.replace(/[\r\n]+/g, ' ').slice(0, 600)
-          : providerFailureCategory(String(msg.stopReason));
-      }
-      if (msg && msg['role'] === 'assistant' && Array.isArray(msg['content'])) {
+      if (msg?.role === 'assistant') {
+        const outcome = piAssistantOutcome(msg);
+        if (outcome.failure || outcome.completed) failure = outcome.failure;
+        if (outcome.text) lastFinalAssistantText = outcome.text;
+        if (!Array.isArray(msg.content)) continue;
         if (typeof msg.model === 'string' && msg.model) {
           reported.add(
             typeof msg.provider === 'string' && msg.provider
@@ -1823,28 +1836,15 @@ export function parsePiJsonlOutput(stdout: string): {
               contextWindow: window && window > 0 ? window : null,
             });
         }
-        const parts: string[] = [];
-        const thinkingParts: string[] = [];
-        for (const block of msg['content'] as Array<Record<string, unknown>>) {
-          if (block['type'] === 'text' && typeof block['text'] === 'string') {
-            parts.push(block['text']);
-          } else if (
-            block['type'] === 'thinking' &&
-            typeof block['thinking'] === 'string'
-          ) {
-            thinkingParts.push(block['thinking']);
-          }
-        }
-        if (!streamedThinking && thinkingParts.length > 0) {
-          streamedThinking = thinkingParts.join('\n');
-        }
-        const joined = parts.join('\n').trim();
-        if (joined) {
-          lastFinalAssistantText = joined;
-          // Pi may retry a failed provider call inside the same native turn.
-          if (msg.stopReason === 'stop' && sanitizeAssistantText(joined)) {
-            failure = undefined;
-          }
+        if (!streamedThinking) {
+          streamedThinking = msg.content
+            .filter(
+              block =>
+                block?.type === 'thinking' &&
+                typeof block.thinking === 'string',
+            )
+            .map(block => block.thinking)
+            .join('\n');
         }
       }
     } else if (

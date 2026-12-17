@@ -21,6 +21,7 @@ import {ensurePiShellDescriptionExtension} from '../../providers/pi-shell-descri
 import {resolveNormalizedModelLaunch} from '../../providers/agent-model-probe.ts';
 import {
   getDiscoveredCli,
+  piAssistantOutcome,
   type LocalCliInvokeResult,
 } from '../../providers/local-cli-discovery.ts';
 import {reapProcessTree} from '../../providers/process-tree-reap.ts';
@@ -58,6 +59,7 @@ interface ActivePiTurn {
   text: string;
   thinking: string;
   lastError: string;
+  modelError?: string;
   attestedModel?: string;
   usage?: PersistentTurnContextUsage;
   started: boolean;
@@ -456,7 +458,7 @@ export class PiPersistentSession implements PersistentCliHandle {
           cliId: 'pi',
           model: this.currentModel,
           text: turn.text.trim(),
-          stderr: opts.error ?? turn.lastError,
+          stderr: opts.error ?? turn.modelError ?? turn.lastError,
           durationMs: Date.now() - turn.startedAt,
           exitCode: opts.ok ? 0 : null,
           timedOut: Boolean(opts.timedOut),
@@ -827,33 +829,18 @@ export class PiPersistentSession implements PersistentCliHandle {
               ? actual !== this.currentModel
               : message.model !== requested.modelId)
           )
-            turn.lastError = `Pi reported ${actual} instead of the selected model ${this.currentModel}.`;
+            turn.modelError = `Pi reported ${actual} instead of the selected model ${this.currentModel}.`;
         }
         const usage = readPiUsage(message.usage ?? record.usage);
         if (usage) {
           turn.usage = usage;
           turn.req.onContextUsage?.(usage);
         }
-        if (
-          typeof message.errorMessage === 'string' &&
-          message.errorMessage.trim()
-        ) {
-          turn.lastError = message.errorMessage.trim();
-        }
-        if (!turn.text.trim() && Array.isArray(message.content)) {
-          const fallbackText = message.content
-            .map(block => {
-              if (!block || typeof block !== 'object') return '';
-              const rec = block as Record<string, unknown>;
-              return rec.type === 'text' && typeof rec.text === 'string'
-                ? rec.text
-                : '';
-            })
-            .join('');
-          if (fallbackText.trim()) {
-            turn.text = fallbackText;
-          }
-        }
+        const outcome = piAssistantOutcome(message);
+        if (outcome.failure || outcome.completed)
+          turn.lastError = outcome.failure ?? '';
+        if (outcome.completed || (!turn.text.trim() && outcome.text))
+          turn.text = outcome.text;
       }
       return;
     }
@@ -942,7 +929,8 @@ export class PiPersistentSession implements PersistentCliHandle {
   private settleActiveTurn(turn: ActivePiTurn): void {
     if (this.activeTurn !== turn || turn.settled) return;
     const hasText = Boolean(turn.text.trim());
-    const ok = !turn.lastError && hasText;
+    const error = turn.modelError ?? turn.lastError;
+    const ok = !error && hasText;
     turn.settled = true;
     turn.watchdog.dispose();
     this.dialogs.detachTurn();
@@ -955,8 +943,7 @@ export class PiPersistentSession implements PersistentCliHandle {
       model: this.currentModel,
       ...(turn.attestedModel ? {attestedModel: turn.attestedModel} : {}),
       text: ok ? turn.text.trim() : '',
-      stderr:
-        turn.lastError || (hasText ? '' : 'Pi turn ended without response.'),
+      stderr: error || (hasText ? '' : 'Pi turn ended without response.'),
       durationMs: Date.now() - turn.startedAt,
       exitCode: ok ? 0 : null,
       timedOut: false,

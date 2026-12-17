@@ -433,6 +433,30 @@ export class BotGroupRuntime {
     return newest?.activity ?? null;
   }
 
+  private savedSessionFile(botId: string, saved?: string): string | undefined {
+    if (!saved) return undefined;
+    const parts = saved.split(/[\\/]/);
+    const name = parts.at(-1);
+    if (!name || !/^[\w.-]+\.jsonl$/.test(name)) return saved;
+    const folder = parts.at(-2);
+    if (
+      parts.at(-5) === 'bots' &&
+      parts.at(-4) === botId &&
+      parts.at(-3) === 'sessions' &&
+      (folder === 'home' || folder === 'groups')
+    ) {
+      return join(
+        this.botWorkspaces.botDirectory(botId),
+        'sessions',
+        folder,
+        name,
+      );
+    }
+    if (folder === 'native-sessions' && name.startsWith('pi-rewind-'))
+      return join(this.dataDir, 'native-sessions', name);
+    return saved;
+  }
+
   private memberSessionFile(botId: string, sessionId: string): string {
     const safeSession = sessionId.replace(/[^a-zA-Z0-9._-]+/g, '-');
     return join(
@@ -540,7 +564,11 @@ export class BotGroupRuntime {
       const poolKey = BotGroupRuntime.persistentKey(home.id, channelId, bot.id);
       const sessionFile =
         cliId === 'pi'
-          ? member?.sessionFile ||
+          ? this.savedSessionFile(
+              bot.id,
+              member?.nativeSessions?.[cliId]?.sessionFile ??
+                member?.sessionFile,
+            ) ||
             this.memberSessionFile(
               bot.id,
               member?.sessionId || `${bot.id}-home`,
@@ -940,13 +968,17 @@ export class BotGroupRuntime {
     const previousCli = member.nativeCli ?? bot.primaryCli;
     const existingNative =
       cli === previousCli ? member : member.nativeSessions?.[cli];
+    const existingFile = this.savedSessionFile(
+      bot.id,
+      existingNative?.sessionFile,
+    );
     const targetPiFile = this.memberSessionFile(
       bot.id,
       cli === previousCli ? member.sessionId : `${member.sessionId}-${cli}`,
     );
     if (
       existingNative?.providerSessionId ||
-      (existingNative?.sessionFile && existsSync(existingNative.sessionFile)) ||
+      (existingFile && existsSync(existingFile)) ||
       (cli === 'pi' && existsSync(targetPiFile))
     ) {
       return {group, member, forked: false};
@@ -965,8 +997,11 @@ export class BotGroupRuntime {
     const homeMember = homeRoom.members.find(m => m.botId === bot.id);
     const homeDefaultCli = homeMember?.nativeCli ?? bot.primaryCli;
     const candidateSourceFile =
-      homeMember?.nativeSessions?.[cli]?.sessionFile ||
-      (homeDefaultCli === cli ? homeMember?.sessionFile : undefined) ||
+      this.savedSessionFile(
+        bot.id,
+        homeMember?.nativeSessions?.[cli]?.sessionFile ??
+          (homeDefaultCli === cli ? homeMember?.sessionFile : undefined),
+      ) ||
       (homeMember && cli === 'pi'
         ? this.memberSessionFile(bot.id, homeMember.sessionId)
         : undefined);
@@ -1565,10 +1600,10 @@ export class BotGroupRuntime {
           );
         }
         const sessionFile =
-          cliId === 'pi'
-            ? member.sessionFile ||
-              this.memberSessionFile(member.botId, member.sessionId)
-            : member.sessionFile;
+          this.savedSessionFile(member.botId, member.sessionFile) ??
+          (cliId === 'pi'
+            ? this.memberSessionFile(member.botId, member.sessionId)
+            : undefined);
         const poolKey = BotGroupRuntime.persistentKey(
           groupId,
           this.journalChannelId(anchorMessage.threadId || ''),
@@ -1777,7 +1812,7 @@ export class BotGroupRuntime {
           ? effectiveMember
           : effectiveMember.nativeSessions?.[cli];
       const sessionFile =
-        native?.sessionFile ||
+        this.savedSessionFile(bot.id, native?.sessionFile) ||
         this.memberSessionFile(
           bot.id,
           cli === previousCli
