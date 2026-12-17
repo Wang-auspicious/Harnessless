@@ -461,9 +461,14 @@ function sample(bytes: Buffer, limit = 5600) {
   const text = new TextDecoder('utf-8', {fatal: true}).decode(bytes);
   if (text.includes('\0')) throw Error('无法核验二进制内容。');
   if (text.length <= limit) return text;
-  const offsets = [0, Math.floor(text.length / 2) - 780, text.length - 1580];
+  const width = Math.floor((limit - 10) / 3);
+  const offsets = [
+    0,
+    Math.floor((text.length - width) / 2),
+    text.length - width,
+  ];
   return offsets
-    .map(offset => text.slice(offset, offset + 1580))
+    .map(offset => text.slice(offset, offset + width))
     .join('\n[…]\n');
 }
 function declaredOutputs(
