@@ -384,6 +384,99 @@ test('the locked benchmark host issues a read-only native monitor only for its e
   }
 });
 
+test('an async worker owns its stream and completion after its caller finishes', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'chief-stream-'));
+  const folder = join(root, 'project');
+  mkdirSync(folder);
+  const runtime = new ForgeRuntime({
+    dataDir: join(root, 'data'),
+    seedDemoOnEmpty: false,
+  });
+  try {
+    const {master, store} = runtime;
+    const {session} = await master.onboardFolder({folderPath: folder});
+    const {post} = await master.collab.postToChannel(session.id, {
+      content: 'Inspect the folder',
+      allowCli: false,
+    });
+    const caller = new AbortController();
+    const handlers = createChiefThreadHandlers({
+      master,
+      store,
+      runner: runtime.runner,
+      worktrees: runtime.worktrees,
+      dataDir: runtime.dataDir,
+      invocationSource: {
+        sourceSessionId: session.id,
+        sourcePostId: post.id,
+        channelId: post.channelId,
+        language: 'en',
+        readOnly: false,
+        authorizedRepoIds: [session.repoId],
+        signal: caller.signal,
+      },
+    });
+    let start!: () => void;
+    let emit!: (value: string) => void;
+    const dispatched = new Promise<void>(resolve => {
+      start = resolve;
+    });
+    const settled = new Promise<void>(resolve => {
+      master.collab.onChiefBatchReady = () => resolve();
+    });
+    master.gateway.invokeAgentModel = async input => {
+      await dispatched;
+      emit = input.onResponseText!;
+      emit('Inspect');
+      emit('Inspecting');
+      return {
+        mode: 'live-api',
+        modelLabel: 'fixture',
+        providerName: 'fixture',
+        text: 'Inspection complete.',
+      };
+    };
+    const worker = await handlers.thread_spawn({
+      repoId: session.repoId,
+      botId: 'qa-visual-verifier',
+      threadKind: 'research',
+      title: 'Inspect',
+      goal: 'Inspect the project',
+      autoStart: true,
+    });
+    caller.abort();
+    start();
+    await settled;
+    assert.equal(
+      store.db
+        .prepare('SELECT status FROM chief_threads WHERE id=?')
+        .get(worker.id)?.status,
+      'done',
+    );
+    emit('late output');
+    const replies = store.db
+      .prepare(
+        "SELECT json_extract(data_json, '$.text') AS text FROM chief_thread_events WHERE thread_id=? AND kind='assistant-message' ORDER BY id",
+      )
+      .all(worker.id);
+    assert.deepEqual(
+      replies.map(x => x.text),
+      ['Inspection complete.'],
+    );
+    await assert.rejects(
+      handlers.thread_steer({
+        threadId: worker.id,
+        action: 'pause',
+        instruction: 'Pause inspection',
+      }),
+      /调用已取消/,
+    );
+  } finally {
+    await runtime.stop();
+    await rm(root, {recursive: true, force: true});
+  }
+});
+
 test('Pi usage distinguishes missing measurements, sums assistant turns, and drops repeated turn-end events', () => {
   const first = {
     role: 'assistant',

@@ -901,7 +901,9 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         ? (payload as Record<string, unknown>)
         : {};
     if (kind === 'assistant-message' && data.partial === true) {
-      publishThreadEvent(master, get(threadId).sessionId, {
+      const thread = getChiefThread(store, threadId);
+      if (!thread) return eventId;
+      publishThreadEvent(master, thread.sessionId, {
         id: eventId,
         threadId,
         kind,
@@ -1057,9 +1059,13 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     if (!source.authorizedRepoIds.includes(repoId))
       deny('此次请求没有该工程的执行授权。');
   }
-  function get(id: string, mutate = true) {
+  function threadSnapshot(id: string) {
     const thread = getChiefThread(store, id);
     if (!thread) throw new ForgeError('NOT_FOUND', '研发线程不存在。', 404);
+    return thread;
+  }
+  function get(id: string, mutate = true) {
+    const thread = threadSnapshot(id);
     if (thread.repoId) {
       access(thread.repoId, mutate);
     } else {
@@ -3920,9 +3926,13 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       summary: `${bot.botName} 正在执行：${thread.title}`,
     });
 
+    // A detached worker outlives the dispatching turn and owns its own stream.
+    let streaming = true;
+    const acceptsProgress = () => streaming && !nativeTurn?.signal.aborted;
     let partialReplyId: number | undefined;
     let partialThinkingId: number | undefined;
     const onResponseText = (text: string) => {
+      if (!acceptsProgress()) return;
       if (!text && partialReplyId === undefined) return;
       partialReplyId = event(
         thread.id,
@@ -3932,6 +3942,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       );
     };
     const onThinkingText = (thinking: string) => {
+      if (!acceptsProgress()) return;
       if (!thinking.trim() && partialThinkingId === undefined) return;
       partialThinkingId = event(
         thread.id,
@@ -4033,6 +4044,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         {eventId: number; call: WebFetchCall}
       >();
       const recordWebFetch = (call: WebFetchCall) => {
+        if (!acceptsProgress()) return;
         const previous = fetchEvents.get(call.id);
         if (
           previous?.call.status === call.status &&
@@ -4116,14 +4128,18 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                 }
               : undefined,
             onNativeTerminal: terminalId => {
+              if (!acceptsProgress()) return;
               sql
                 .prepare('UPDATE chief_threads SET terminal_id=? WHERE id=?')
                 .run(terminalId, thread.id);
               publishThreadSnapshot(store, master, thread.id);
             },
-            onNativeImage: image =>
-              event(thread.id, 'native-image', {image, workerId}),
+            onNativeImage: image => {
+              if (acceptsProgress())
+                event(thread.id, 'native-image', {image, workerId});
+            },
             onNativePrompt: prompt => {
+              if (!acceptsProgress()) return;
               const existing = nativePromptEvents.get(prompt.id);
               const eventId = event(
                 thread.id,
@@ -4169,6 +4185,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             composerRun,
             permissionMode: workerPermission,
             onCommentary: (_id, text) => {
+              if (!acceptsProgress()) return;
               event(
                 thread.id,
                 'assistant-message',
@@ -4184,9 +4201,12 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             },
             onThinkingText,
             onResponseText,
-            onPlan: items =>
-              event(thread.id, 'plan-updated', {items, workerId}),
+            onPlan: items => {
+              if (acceptsProgress())
+                event(thread.id, 'plan-updated', {items, workerId});
+            },
             onToolEvent: ev => {
+              if (!acceptsProgress()) return;
               const callId = ev.callId || `live-${Date.now()}`;
               const prevId = liveToolEvents.get(callId);
               const rawPath =
@@ -4227,6 +4247,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
               }
             },
             onShellCalls: calls => {
+              if (!acceptsProgress()) return;
               for (const call of calls) {
                 const prev = shellEvents.get(call.id);
                 if (prev?.call === call) continue;
@@ -4271,6 +4292,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             systemPrompt,
             userPrompt,
           });
+      streaming = false;
       nativeTurn?.signal.throwIfAborted();
 
       const workerActivity = (
@@ -4635,7 +4657,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         }
         status(thread.id, 'awaiting_human');
         return {
-          ...get(thread.id),
+          ...threadSnapshot(thread.id),
           reply: displayReplyText,
           modelLabel: inv.modelLabel,
           decisionId,
@@ -4745,11 +4767,12 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       }
       status(thread.id, 'done');
       return {
-        ...get(thread.id),
+        ...threadSnapshot(thread.id),
         reply: replyText,
         modelLabel: inv.modelLabel,
       };
     } catch (error) {
+      streaming = false;
       if (nativeTurn?.signal.aborted) {
         sql
           .prepare(
@@ -4757,7 +4780,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           )
           .run(thread.id);
         event(thread.id, 'interrupted', {workerId});
-        return {...get(thread.id), reply: ''};
+        return {...threadSnapshot(thread.id), reply: ''};
       }
       const message = error instanceof Error ? error.message : String(error);
       sql
