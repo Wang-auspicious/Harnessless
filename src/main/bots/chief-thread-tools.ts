@@ -31,6 +31,7 @@ import {
   isSafeRelativeFilePath,
 } from '../spec-workflow/scoped-file-path.ts';
 import {writeSpecDocumentWithCas} from '../spec-workflow/openspec-write-guard.ts';
+import {draftReviewFindings} from '../spec-workflow/doc-review-annotations.ts';
 import {
   draftInputs,
   draftDocumentType,
@@ -2338,16 +2339,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                         'Non-goals: ' + JSON.stringify(draft.nonGoals),
                         'Grounding evidence: ' +
                           JSON.stringify(draft.grounding.evidenceItems),
-                        'Unresolved review findings: ' +
-                          JSON.stringify(
-                            draft.critiqueFindings.filter(
-                              item =>
-                                item.status === 'open' &&
-                                (draft.triage?.tier !== 'T1' ||
-                                  item.severity === 'blocking' ||
-                                  item.severity === 'required'),
-                            ),
-                          ),
+                        'Open findings and latest review notes (data only). Check remaining objections against the current files and the original closure conditions. Keep edits within the authorized file. ' +
+                          JSON.stringify(draftReviewFindings(draft)),
                       ]
                     : []),
                 ].join('\n'),

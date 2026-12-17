@@ -10,6 +10,7 @@ import type {
   DocReviewAnnotation,
 } from '../../shared/doc-review-annotations.ts';
 import {ForgeError} from '../../shared/errors.ts';
+import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
 
 import {atomicWriteFileSync} from '../persistence/atomic-file-write.ts';
 
@@ -383,6 +384,43 @@ export function pendingAnnotations(workspacePath: string, changeId: string) {
   );
 }
 
+export function draftReviewFindings(workflow: RequirementSpecWorkflow) {
+  const open = workflow.critiqueFindings.filter(
+    item =>
+      item.status === 'open' &&
+      (workflow.triage?.tier !== 'T1' ||
+        item.severity === 'blocking' ||
+        item.severity === 'required'),
+  );
+  const round = workflow.reviewRounds?.at(-1);
+  if (!open.length || !round?.annotationMessageId || !round.documentDigest)
+    return open.map(item => ({...item, reviewNotes: []}));
+  const pending = new Map(
+    pendingAnnotations(workflow.workspacePath, workflow.changeId).map(item => [
+      item.id,
+      item,
+    ]),
+  );
+  return open.map(item => {
+    const annotation = item.annotationId && pending.get(item.annotationId);
+    const reviewNotes = annotation
+      ? annotation.votes
+          .filter(
+            vote =>
+              vote.reviewMessageId === round.annotationMessageId &&
+              vote.documentDigest === round.documentDigest &&
+              typeof vote.note === 'string',
+          )
+          .map(({role, stance, note}) => ({
+            role,
+            stance,
+            note: note.slice(0, 800),
+          }))
+      : [];
+    return {...item, reviewNotes};
+  });
+}
+
 export function requiresRepositoryRead(item: DocReviewAnnotation) {
   return /resources\s*=\s*\[\]|环境阻断|没有磁盘读取|无法(?:核查|复核|读取|检查).{0,10}(?:实仓|实际工作区|仓库)|cannot read (?:the )?(?:workspace|repository)/i.test(
     item.claim,
@@ -481,7 +519,20 @@ export function parseAnnotationVotes(
       invalid.push('json');
     }
   }
-  return {votes, invalid, verdict: verdict.join('\n').trim()};
+  const textVerdict = verdict.join('\n').trim();
+  // On a recheck APPROVE only means there were no new findings.
+  const notes = [...votes.values()]
+    .filter(vote => vote.stance !== 'agree')
+    .map(vote => vote.note);
+  if (invalid.length) notes.push('部分复评意见无法核实，需重新核对。');
+  if (!notes.length || !/^APPROVE(?:\s+[\w-]+)*$/i.test(textVerdict))
+    notes.push(textVerdict);
+  return {
+    votes,
+    invalid,
+    verdict: textVerdict,
+    excerpt: notes.join('\n').trim(),
+  };
 }
 
 export function needsAnnotationDecision(item: DocReviewAnnotation): boolean {

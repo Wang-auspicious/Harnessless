@@ -1362,6 +1362,7 @@ export class SpecWorkflowService {
           votes,
           invalid: issues,
           verdict: replyText,
+          excerpt,
         } = parseAnnotationVotes(
           (turn.reply ?? '').trim(),
           ballotItems,
@@ -1485,7 +1486,7 @@ export class SpecWorkflowService {
           botName: turn.botName,
           modelLabel: turn.modelLabel,
           status: replyStatus,
-          excerpt: (replyText || errorDetail || '').slice(0, 280),
+          excerpt: (errorDetail || excerpt).slice(0, 280),
           ...(errorDetail ? {error: errorDetail} : {}),
         });
 

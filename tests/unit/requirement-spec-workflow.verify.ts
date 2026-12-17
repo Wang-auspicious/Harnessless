@@ -28,6 +28,7 @@ import {
 } from '../../src/main/spec-workflow/codebase-grounding.ts';
 import {
   parseAnnotationVotes,
+  draftReviewFindings,
   listDocAnnotations,
   createDocAnnotation,
   voteOnDocAnnotation,
@@ -978,6 +979,21 @@ test('T1 merges one repair, requires fresh votes and retires an older optional Q
     });
     assert.equal(rejected.status, 'changes_requested');
     assert.equal(rejected.reviewRounds.at(-1)?.outcome, 'changes_requested');
+    const qa = rejected.reviewRounds
+      .at(-1)
+      ?.replies.find(reply => reply.botId === 'qa-visual-verifier');
+    assert.ok(qa);
+    assert.match(qa.excerpt, /Check the isolated session in test\.md/);
+    assert.deepEqual(
+      draftReviewFindings({...rejected, reviewRounds: first.reviewRounds})[0]
+        ?.reviewNotes,
+      [],
+    );
+    assert.ok(
+      draftReviewFindings(rejected)[0]?.reviewNotes.some(
+        vote => vote.role === 'qa' && vote.stance === 'revise',
+      ),
+    );
     assert.throws(() => service.freezeWorkflow(wf.id), /阻塞级文档批注/);
     writeFileSync(
       path,
@@ -990,6 +1006,7 @@ test('T1 merges one repair, requires fresh votes and retires an older optional Q
     const missing = await service.runBotGroupReview(wf.id);
     assert.equal(missing.reviewRounds.at(-1)?.outcome, 'partial');
     assert.equal(missing.critiqueFindings[0]?.status, 'open');
+    assert.deepEqual(draftReviewFindings(missing)[0]?.reviewNotes, []);
     quote = 'Use a temporary profile and remove it on exit.';
     const verified = await service.runBotGroupReview(wf.id);
     assert.deepEqual(
