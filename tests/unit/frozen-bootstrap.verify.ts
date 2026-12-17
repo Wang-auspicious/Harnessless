@@ -5,6 +5,7 @@ import {
   initialPackageMatches,
   initialVerification,
   nodeTestFiles,
+  frozenTestFiles,
 } from '../../src/main/spec-workflow/initial-verification.ts';
 import {summarizeSessionPlan} from '../../src/shared/session-plan-types.ts';
 
@@ -276,3 +277,21 @@ test(
     );
   },
 );
+
+test('frozen suites admit only exact test files and never forward shell fragments', () => {
+  const unit = 'node --test tests/unit.test.mjs';
+  const browser = 'npx playwright test tests/history.spec.mjs';
+  assert.deepEqual(frozenTestFiles(unit + ' && ' + browser), [
+    'tests/unit.test.mjs',
+    'tests/history.spec.mjs',
+  ]);
+  for (const bad of [
+    'npm install',
+    'npx playwright test ../other.spec.js',
+    'npx playwright test tests/../other.spec.js',
+    browser + ' --config=other',
+    browser + ';whoami',
+    unit,
+  ])
+    assert.deepEqual(frozenTestFiles(unit + ' && ' + bad), []);
+});

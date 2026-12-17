@@ -53,6 +53,7 @@ import {
 } from './thread-projection.ts';
 import {
   projectSessionPlan,
+  failedIntegratedNode,
   publishSessionPlanUpdate,
 } from '../session/session-plan-projection.ts';
 import type {UnifiedThreadKind} from '../../shared/v4-types.ts';
@@ -1698,10 +1699,26 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           : 'Reconcile existing threads before final independent QA. Isolated checks are not sign-off.',
     };
   }
+  function failedCheckpoint(thread: Thread) {
+    const cp = history(thread.id, 'frozen-integration').at(-1)?.data;
+    if (!cp || thread.botId !== 'core-builder') return;
+    const plan = boundPlan(thread);
+    if (
+      !plan ||
+      plan.initial ||
+      integration(thread, plan).latest?.commit !== cp.commit
+    )
+      return;
+    return failedIntegratedNode(store, thread.sessionId, thread.id) ===
+      cp.commit
+      ? cp
+      : undefined;
+  }
   async function dependencyHead(
     repoPath: string,
     plan: FrozenExecution,
     state: ReturnType<typeof integration>,
+    repair?: string,
   ) {
     const base = (await git.git(repoPath, ['rev-parse', 'HEAD'])).trim();
     const cp = state.latest;
@@ -1713,7 +1730,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         cp.tree
     )
       conflict('上游基线已变化，需要重新验证。');
-    if (state.done.has(plan.task.id))
+    if (
+      state.done.has(plan.task.id) &&
+      !(repair === cp.commit && cp.taskId === plan.taskId)
+    )
       conflict('任务已有集成回执，请读取原回执。');
     return cp.commit;
   }
@@ -1856,6 +1876,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       !draft && writeScope.length && !benchmarkModelLocked()
         ? boundPlan(thread)
         : undefined;
+    const repair =
+      frozen && failedCheckpoint(thread)?.commit === head ? head : undefined;
     const initialize =
       !!frozen?.initial &&
       isBootstrapEmptyRepoFiles(
@@ -1896,7 +1918,12 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         thread.branch === repo.defaultBranch
       )
         deny('必须在原冻结任务的独立工程工作树中执行。');
-      const latestBase = await dependencyHead(repo.localPath, frozen, state);
+      const latestBase = await dependencyHead(
+        repo.localPath,
+        frozen,
+        state,
+        repair,
+      );
       if (latestBase !== head) {
         const prior = independentRetryBase(frozen, state.checkpoints, head);
         if (
@@ -2084,6 +2111,19 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
               // The scoped writer uses its own verified Git worktree and returns a candidate ref.
               const result = await executeScopedBotEdit({
                 frozen,
+                repair: !!repair,
+                capture: (tree, command, report) => {
+                  const images = report.artifacts?.filter(
+                    f => f.mediaType === 'image/png',
+                  );
+                  if (images?.length)
+                    store.setMeta('node-browser:' + workerId + ':' + tree, {
+                      threadId: thread.id,
+                      command,
+                      cases: report.cases,
+                      images,
+                    });
+                },
                 initialize,
                 initialTestStillCurrent: currentPlan,
                 draftSources: draft ? draftSources : undefined,
@@ -2132,6 +2172,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                 repo: {...repo, localPath: thread.worktreePath},
                 currentRepository: () => store.getRepository(repo.id),
                 agentId: workerAgentId,
+                builderBotId: spec.botId ?? thread.botId,
                 threadId: workerId,
                 goal: spec.goal,
                 paths: spec.fileScope,
@@ -2336,7 +2377,12 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         )
           conflict('验收命令已变化，保留候选并重新验证。');
         const state = integration(thread, frozen);
-        const currentBase = await dependencyHead(repo.localPath, frozen, state);
+        const currentBase = await dependencyHead(
+          repo.localPath,
+          frozen,
+          state,
+          repair,
+        );
         if (currentBase !== head && (initialize || !state.latest))
           conflict('初始化期间基线已变化。');
       }
@@ -2405,9 +2451,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         if (
           tree !== candidate.treeSha ||
           candidate.verification.exitCode !== 0 ||
-          !frozen.task.scope?.every(file =>
-            candidate.changedFiles.includes(file),
-          )
+          (!repair &&
+            !frozen.task.scope?.every(file =>
+              candidate.changedFiles.includes(file),
+            ))
         )
           conflict('验证树或冻结交付范围不完整。');
         const register =
@@ -2427,7 +2474,12 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         )
           conflict('验收命令已变化，请重新验证。');
         const state = integration(thread, frozen);
-        const base = await dependencyHead(repo.localPath, frozen, state);
+        const base = await dependencyHead(
+          repo.localPath,
+          frozen,
+          state,
+          repair,
+        );
         let integrated = {commit, tree, verification: candidate.verification};
         if (base !== head) {
           if (!state.latest || initialize) conflict('初始化基线已变化。');
@@ -2467,6 +2519,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           revision,
           commandHash: sha256Text(live.verifyCommand),
           candidate: candidate.commitSha,
+          taskTest: frozen.taskTest,
         };
         store.atomic(() => {
           const current = store.getRepository(repo.id);
@@ -3249,11 +3302,32 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       return conflict('The coding thread has no acceptance binding.');
     const frozen =
       thread.botId === 'core-builder' ? boundPlan(thread) : undefined;
+    if (task.status === 'completed' && failedCheckpoint(thread)) {
+      if (history(thread.id, 'node-repair').length >= 2)
+        return conflict('独立验收修订次数已达上限，保留失败证据。');
+      const previous = task.id;
+      task = master.orchestration.createTask({
+        runId: task.runId,
+        title: thread.title,
+        spec: thread.goal,
+        quality: binding,
+      });
+      sql
+        .prepare('UPDATE chief_threads SET orca_task_id=? WHERE id=?')
+        .run(task.id, thread.id);
+      event(thread.id, 'node-repair', {previous, taskId: task.id});
+    }
     master.runAcceptance.admitCodingScope(
       task,
       binding,
       thread.targetFiles,
-      frozen?.initial ? {frozen, worktree: thread.worktreePath} : undefined,
+      frozen?.taskTest
+        ? {
+            frozen,
+            worktree: thread.worktreePath,
+            prior: integration(thread, frozen).done,
+          }
+        : undefined,
     );
     const bot = resolveBotIdentity(thread.botId);
     const workerHandle = `bot:${bot.botId}:${thread.id.slice(-6)}`;
@@ -5225,7 +5299,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       let thread = get(input.threadId);
       if (
         input.action === 'continue' &&
-        history(thread.id, 'frozen-integration').length
+        history(thread.id, 'frozen-integration').length &&
+        (!input.instruction?.trim() || !failedCheckpoint(thread))
       )
         return thread;
       const explicitSteerRuntime =
@@ -5831,7 +5906,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       if (
         thread.operation ||
         ['running', 'starting'].includes(thread.status) ||
-        history(thread.id, 'frozen-integration').length
+        (history(thread.id, 'frozen-integration').length &&
+          (!input.instruction?.trim() || !failedCheckpoint(thread)))
       )
         return {...thread, ...checkpointReceipt(thread)};
       if (thread.status === 'queued')

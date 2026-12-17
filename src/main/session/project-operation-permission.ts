@@ -1,3 +1,4 @@
+import {failedIntegratedNode} from './session-plan-projection.ts';
 import {validDraft} from '../spec-workflow/acceptance-draft.ts';
 import {
   availableWorkflow,
@@ -111,7 +112,14 @@ export function checkThreadContinuation(
       throw Error(
         'This thread is already scheduled. No additional work started. Use thread_list_status to inspect it.',
       );
-    if (prior?.integrated)
+    if (
+      prior?.integrated &&
+      !(
+        typeof args.instruction === 'string' &&
+        args.instruction.trim() &&
+        failedIntegratedNode(store, session.id, args.threadId)
+      )
+    )
       throw Error(
         'This frozen task is already integrated. Resume and continue cannot change its tree. Read the original integrationCheckpoint via thread_list_status. Preserve any failed independent check and report the missing evidence. Do not repeat this request.',
       );
@@ -377,6 +385,7 @@ function routineOperation(
         .get(threadId);
       if (!saved) return false;
       const binding = JSON.parse(String(saved.data_json));
+      const repair = failedIntegratedNode(store, session.id, threadId);
       const beforeDispatch =
         tool === 'thread_resume' &&
         row.orca_task_id &&
@@ -405,9 +414,10 @@ function routineOperation(
               `SELECT 1 FROM orch_tasks t JOIN orch_runs r ON r.id=t.run_id
            JOIN orch_task_quality q ON q.task_id=t.id
            JOIN orch_dispatches d ON d.task_id=t.id AND d.run_id=t.run_id
-           WHERE t.id=? AND r.session_id=? AND r.status='active' AND t.status IN ('ready','failed')
-           AND d.id=? AND d.status='failed' AND d.failure_count<3 AND d.worktree_path=?
-           AND d.attempt_number<3 AND d.completed_at IS NOT NULL AND d.capability_revoked_at IS NOT NULL
+           WHERE t.id=? AND r.session_id=? AND r.status='active' AND d.id=? AND d.worktree_path=?
+           AND ((t.status IN ('ready','failed') AND d.status='failed' AND d.failure_count<3 AND d.attempt_number<3)
+             OR (?=1 AND t.status='completed' AND d.status='completed'))
+           AND d.completed_at IS NOT NULL AND d.capability_revoked_at IS NOT NULL
            AND json_extract(q.binding_json,'$.stage')='coding'
            AND json_extract(q.binding_json,'$.workflowId')=?
            AND NOT EXISTS(SELECT 1 FROM orch_dispatches x WHERE x.task_id=t.id AND x.attempt_number>d.attempt_number)`,
@@ -417,6 +427,7 @@ function routineOperation(
               session.id,
               row.dispatch_id,
               row.worktree_path,
+              repair ? 1 : 0,
               binding.workflowId,
             )
         )
@@ -454,8 +465,15 @@ function routineOperation(
         repo.verifyCommand,
       );
       if (
-        state.done.has(plan.task.id) ||
-        (state.latest &&
+        (repair
+          ? plan.initial ||
+            state.latest?.commit !== repair ||
+            state.latest.taskId !== binding.taskId ||
+            state.checkpoints.filter(c => c.taskId === binding.taskId).length >=
+              3
+          : state.done.has(plan.task.id)) ||
+        (!repair &&
+          state.latest &&
           state.latest.commit !== row.base_commit &&
           !independentRetryBase(
             plan,
@@ -470,7 +488,7 @@ function routineOperation(
            WHERE thread_id=? AND kind IN ('worker-failed','worker-end') ORDER BY id DESC LIMIT 3`,
         )
         .all(threadId);
-      if (state.latest && state.latest.commit !== row.base_commit) {
+      if (!repair && state.latest && state.latest.commit !== row.base_commit) {
         const last = attempts[0];
         const saved =
           last?.kind === 'worker-failed' && last.worker

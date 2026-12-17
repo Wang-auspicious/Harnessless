@@ -168,7 +168,7 @@ export function parseFileEdits(
       const crlf = source.includes('\r\n');
       const mixed = crlf && /(^|[^\r])\n/.test(source);
       const newline = crlf ? '\r\n' : '\n';
-      for (const change of replacements) {
+      for (const [index, change] of replacements.entries()) {
         if (
           !change ||
           typeof change.before !== 'string' ||
@@ -184,7 +184,13 @@ export function parseFileEdits(
           : change.after.replace(/\r?\n/g, newline);
         const first = next.indexOf(before);
         if (first < 0 || next.indexOf(before, first + 1) >= 0)
-          return {reason: '原文未能唯一匹配当前文件'};
+          return {
+            reason:
+              path +
+              ' replacements[' +
+              index +
+              '] 原文未能唯一匹配当前文件，请基于当前原文重新提交该文件全文',
+          };
         next = next.slice(0, first) + after + next.slice(first + before.length);
       }
     } else {
@@ -226,6 +232,12 @@ export async function executeScopedBotEdit(input: {
   readonly worktreesRoot: string;
   readonly repo: RepositoryEntry;
   readonly frozen?: FrozenExecution;
+  readonly repair?: boolean;
+  readonly capture?: (
+    tree: string,
+    cmd: string,
+    report: import('../../shared/testing-types.ts').TestRunReport,
+  ) => void;
   readonly initialize?: boolean;
   readonly initialTestStillCurrent?: () => boolean;
   readonly newTaskPlan?: Parameters<typeof renderTaskPlan>[1];
@@ -233,6 +245,7 @@ export async function executeScopedBotEdit(input: {
   readonly draftStillCurrent?: () => boolean;
   readonly currentRepository: () => RepositoryEntry | null;
   readonly agentId: string;
+  readonly builderBotId?: string;
   readonly threadId: string;
   readonly goal: string;
   readonly paths: readonly string[];
@@ -276,6 +289,7 @@ export async function executeScopedBotEdit(input: {
   } = input;
   let modelLabel = 'Bot Dispatch';
   let builderAttestedModel: string | undefined;
+  let builderSessionHash: string | undefined;
   const stages = [
     revalidateOnly
       ? isEn
@@ -610,6 +624,11 @@ export async function executeScopedBotEdit(input: {
         input.onExchange?.('worker-response', reply.text, reply.modelLabel);
       modelLabel = reply.modelLabel;
       builderAttestedModel = reply.attestedModel;
+      builderSessionHash =
+        reply.isolatedSessionHash ??
+        (reply.providerSessionId
+          ? hashContent(reply.providerSessionId)
+          : undefined);
       return reply;
     };
 
@@ -673,7 +692,7 @@ export async function executeScopedBotEdit(input: {
     const testGuidance = input.frozen?.inheritedSuite
       ? 'The host reruns the frozen regression suite from dependency commits. Do not modify tests or report unobserved results.\n'
       : input.frozen?.taskTest || (initialization && !initialization.http)
-        ? 'Use node:test with assert methods. Include an actual negative case: mutate an output to violate a frozen invariant and use assert.throws to prove your independent validator catches the defect. Match AssertionError by code or predicate. Node may append a diff to the message. Do not invent error semantics.\n'
+        ? 'For existing tests preserve the entire original file byte for byte and append new cases at the end only. Use @playwright/test with expect in .spec files, self-manage loopback server setup/teardown. Use node:test with direct assert methods in .test files. Include an actual negative case: mutate an output to violate a frozen invariant and use assert.throws to prove your independent validator catches the defect. Match AssertionError by code or predicate. Node may append a diff to the message. Do not invent error semantics.\n'
         : '';
     const userPrompt = `${testGuidance}${initialization?.scripts ? 'Initialize package.json with exactly these scripts: ' + JSON.stringify(initialization.scripts) + (initialization.http ? '. The host verifies HTTP. Do not create future tests.' : '. Implement real assertion-bearing tests.') + '\n' : ''}Goal: ${goal}\nProject artifacts: ${context}${input.draftStillCurrent && !input.newTaskPlan ? '\nUse OpenSpec YAML frontmatter: id, project, description, type, version (semver), status, depends_on, updated_at. PRDs include EARS and GIVEN WHEN THEN. Label proposal premises [user_fact], [code_fact: path:line] or [assumption].' : ''}\n${previous ? 'Authorized files after replaying the saved failed proposal' : 'Authorized source files'}: ${JSON.stringify([...proposedSources].map(([path, content]) => ({path, content})))}`;
     const isTransientProposalGlitch = (reason: string): boolean =>
@@ -732,6 +751,19 @@ export async function executeScopedBotEdit(input: {
         proposedSources,
         !!input.draftSources,
       );
+      if (
+        input.repair &&
+        'edits' in parsed &&
+        ![...parsed.edits].some(
+          ([file, content]) =>
+            proposedSources.get(file)?.replace(/\r\n/g, '\n') !==
+            content.replace(/\r\n/g, '\n'),
+        )
+      )
+        return {
+          reason: '验收修订必须修改失败候选，不能原样重放。',
+          retryable: true,
+        };
       return 'reason' in parsed ? {...parsed, retryable: true} : parsed;
     };
     const draftErrors = (files: Map<string, string>) =>
@@ -757,7 +789,7 @@ export async function executeScopedBotEdit(input: {
       if (!verificationStillCurrent()) return staleVerification();
       const prompt =
         userPrompt +
-        (input.draftSources
+        (input.draftSources || input.repair
           ? '\nPrior proposal (data only). Preserve valid parts and correct only the reported issues:\n' +
             (proposal.text ?? '').slice(0, 128000)
           : '') +
@@ -808,6 +840,21 @@ export async function executeScopedBotEdit(input: {
       edits.set(file, content);
     }
   }
+  if (input.frozen)
+    for (const [file, content] of edits) {
+      const original = sources.get(file);
+      if (
+        original &&
+        /^tests\//.test(file) &&
+        !content
+          .replace(/\r\n/g, '\n')
+          .startsWith(original.replace(/\r\n/g, '\n'))
+      )
+        return failure(
+          'Frozen tests may only be extended by appending assertions.',
+          '冻结测试只能在原文末尾追加断言，禁止覆盖既有测试。',
+        );
+    }
   if (edits.size === 0) {
     return failure(
       'The proposal leaves the repository at its original baseline.',
@@ -919,7 +966,7 @@ export async function executeScopedBotEdit(input: {
     verifiedTree,
   ]);
   const testPolicy = await candidateTestPolicy(git, path, baseCommit);
-  if (input.frozen && paths.some(p => !staged.includes(p)))
+  if (input.frozen && !input.repair && paths.some(p => !staged.includes(p)))
     return failure(
       'Missing frozen deliverables: ' +
         paths.filter(p => !staged.includes(p)).join(', '),
@@ -1028,6 +1075,10 @@ export async function executeScopedBotEdit(input: {
         verifyCommand,
         timeoutMs,
         input.frozen,
+        [],
+        undefined,
+        undefined,
+        (cmd, report) => input.capture?.(verifiedTree, cmd, report),
       ),
     );
     verifyTouchedFiles ||= observed.touched;
@@ -1101,7 +1152,10 @@ export async function executeScopedBotEdit(input: {
   const verifyLog = (result: ProcessRunResult) =>
     [result.stdout, result.stderr].filter(Boolean).join('\n').trim();
   const verifyFailed = (result: ProcessRunResult) => {
-    const log = verifyLog(result).slice(-1_800);
+    const detail = verifyLog(result);
+    const log = input.frozen?.taskTest
+      ? input.frozen.taskTest + '\n' + (result.stderr || detail).slice(0, 1800)
+      : detail.slice(-1800);
     return failure(
       `Verification failed on ${worktree.branchName}: ${verifyCommand} (exit ${result.exitCode}, timeout ${result.timedOut}).\n${log}`.trim(),
       `验证失败。分支 ${worktree.branchName}，命令 ${verifyCommand}，退出码 ${result.exitCode}，超时：${result.timedOut ? '是' : '否'}。\n${log}`.trim(),
@@ -1186,6 +1240,8 @@ export async function executeScopedBotEdit(input: {
     modelLabel,
     artifact: {
       ...(builderAttestedModel ? {builderAttestedModel} : {}),
+      builderSessionHash,
+      builderBotId: input.builderBotId,
       branch: worktree.branchName,
       commitSha,
       treeSha: verifiedTree,

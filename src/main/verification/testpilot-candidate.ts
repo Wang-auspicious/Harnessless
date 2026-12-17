@@ -1,4 +1,4 @@
-import {lstatSync} from 'node:fs';
+import {lstatSync, readFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {sha256Text} from '../core/canonical-json.ts';
 import {isFileInsideScope} from '../core/glob-scope.ts';
@@ -75,6 +75,7 @@ export async function runCandidateTestSuite(
     process.env['HARNESSLESS_ALLOW_TRUSTED_TESTPILOT'] !== '1'
   )
     return execute();
+  let provisionedLock: Buffer | undefined;
   if (
     !lstatSync(join(cwd, 'package-lock.json'), {
       throwIfNoEntry: false,
@@ -83,14 +84,29 @@ export async function runCandidateTestSuite(
       throwIfNoEntry: false,
     })?.isFile()
   ) {
-    return unexecutedTestReport(
-      plan,
-      'Framework dependencies require the target repository npm lockfile or a pre-provisioned checkout.',
-    );
+    const pin = process.env['HARNESSLESS_TESTPILOT_NPM_PIN'];
+    const path = process.env['HARNESSLESS_TESTPILOT_NPM_LOCK'];
+    if (
+      path &&
+      pin &&
+      plan.framework === 'playwright' &&
+      lstatSync(join(cwd, 'package.json'), {throwIfNoEntry: false})?.isFile()
+    ) {
+      const lock = readFileSync(path);
+      const pkg = readFileSync(join(cwd, 'package.json'), 'utf8').trim();
+      if (pin === sha256Text(pkg + '\n' + lock.toString('utf8')))
+        provisionedLock = lock;
+    }
+    if (!provisionedLock)
+      return unexecutedTestReport(
+        plan,
+        'Framework dependencies require the target repository npm lockfile or a pre-provisioned checkout.',
+      );
   }
   try {
     return await withOfflineNpmPreparation({
       worktree: cwd,
+      provisionedLock,
       verifyCommand: 'npm test',
       runner,
       timeoutMs: Math.min(plan.timeoutMs, 120_000),

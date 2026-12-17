@@ -7,7 +7,8 @@ import {
   verifyStaticEntry,
   verifyLoopbackConflict,
 } from './static-entry-verification.ts';
-import {nodeTestFiles} from './initial-verification.ts';
+import {runCandidateTestSuite} from '../verification/testpilot-candidate.ts';
+import {frozenTestFiles, nodeTestFiles} from './initial-verification.ts';
 
 export async function runFrozenChecks(
   runner: ISandboxProcessRunner,
@@ -19,18 +20,67 @@ export async function runFrozenChecks(
   priorTests: readonly string[] = [],
   signal?: AbortSignal,
   conflictPort?: number,
+  capture?: (
+    cmd: string,
+    report: import('../../shared/testing-types.ts').TestRunReport,
+  ) => void,
 ) {
   const run = (cmd: string) =>
     runner.runCommandString(cmd, cwd, timeoutMs, [], signal, {
       repositoryRoot,
     });
-  let result = await run(command);
+  const commands = [
+    plan?.entry?.http ? undefined : plan?.entry?.command,
+    plan?.taskTest,
+    ...priorTests,
+  ].filter((s): s is string => !!s);
+  if (plan && commands.some(cmd => !frozenTestFiles(cmd).length))
+    throw Error('Invalid frozen test command');
+  const checks = new Set(commands.flatMap(cmd => cmd.split(' && ')));
+  const check = async (cmd: string): Promise<ProcessRunResult> => {
+    if (!checks.has(cmd) || !cmd.startsWith('npx playwright test '))
+      return run(cmd);
+    const report = await runCandidateTestSuite({
+      runner,
+      cwd,
+      signal,
+      blockedCommandPatterns: [],
+      plan: {
+        framework: 'playwright',
+        level: 'integration',
+        files: frozenTestFiles(cmd),
+        afterCoding: true,
+        acceptanceCases: {},
+        timeoutMs,
+      },
+    });
+    const ok =
+      report.passed &&
+      report.cases.length > 0 &&
+      report.cases.every(c => c.status === 'passed');
+    if (ok) capture?.(cmd, report);
+    return {
+      exitCode: ok ? 0 : 1,
+      timedOut: report.timedOut,
+      durationMs: report.durationMs,
+      stdout: JSON.stringify(report.cases),
+      stderr: ok ? '' : [report.defect?.summary, report.log].join('\n'),
+    };
+  };
+  const primary = commands.includes(command)
+    ? command.split(' && ')[0]!
+    : command;
+  let result = await check(primary);
+  const first = result;
   if (!plan || result.exitCode !== 0 || result.timedOut) return result;
   const combine = (step: string, r: ProcessRunResult): ProcessRunResult => ({
     ...r,
     durationMs: result.durationMs + r.durationMs,
     stdout: [result.stdout, step, r.stdout].join('\n'),
-    stderr: [result.stderr, r.stderr].join('\n'),
+    stderr: [
+      result.stderr,
+      ...(r.exitCode || r.timedOut ? [step, r.stderr || r.stdout] : [r.stderr]),
+    ].join('\n'),
   });
   if (plan.entry?.http) {
     result = combine(
@@ -39,16 +89,11 @@ export async function runFrozenChecks(
     );
     if (result.exitCode !== 0 || result.timedOut) return result;
   }
-  for (const cmd of new Set([
-    plan.entry?.http ? undefined : plan.entry?.command,
-    plan.taskTest,
-    ...priorTests,
-  ])) {
-    if (!cmd) continue;
-    if (!nodeTestFiles(cmd).length) throw Error('Invalid frozen test command');
-    const step = cmd === command ? result : await run(cmd);
-    if (step !== result) result = combine(cmd, step);
+  for (const cmd of checks) {
+    const step = cmd === primary ? first : await check(cmd);
+    if (step !== first) result = combine(cmd, step);
     if (step.exitCode !== 0 || step.timedOut) return result;
+    if (!nodeTestFiles(cmd).length) continue;
     const summary = (label: string) =>
       Number(
         step.stdout.match(

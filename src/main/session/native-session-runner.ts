@@ -1,4 +1,8 @@
 import {
+  independentRead,
+  validateReviewer,
+} from '../verification/independent-review.ts';
+import {
   preflightDraft,
   draftDiagnostic,
   draftScope,
@@ -1166,7 +1170,7 @@ export class NativeSessionRunner {
       '     Then review with spec_workflow_run(action="review", workflowId, reviewStage="tasks_and_test") and freeze with spec_workflow_run(action="freeze", workflowId).',
       '  For handed-off work use the frozen task code and workflow ID on every dispatch. In bot_message put Task <code> first, then workflow ID, then any references. Group related data fixes by cause under the same owner and run focused checks before integration. Avoid full QA for each minor delta. Request one final line per assigned task: TASK_RESULT <code> completed | <command and passing evidence>, or TASK_RESULT <code> blocked | <unresolved criterion>. Partial work is in_review. Never mark a task completed on acknowledgement, failed checks, missing human signatures or partial verification. Consolidate manual decisions in decision_ask, set requiresSignature only for an option requiring real reviewer attribution.',
       '  5. Delegated Wave Execution: use thread_spawn(repoId=<current repo>, threadKind="engineering", orchTaskId=<taskBindings[].taskId>, botId=<frozen owner>, autoStart=true) for handed-off tasks. The host derives targetFiles from the frozen task. A dispatch acknowledgement is not an execution result. Only report current-turn receipts as new work. For backlog repairs, report BATCH_PROGRESS <code> | remaining <before> -> <after> once per measured batch. An unchanged snapshot needs no repeat acceptance. Dispatch Wave 0 foundation first until CP-1 passes, then fan out disjoint-fileScope workers to core-builder via thread_spawn (passing each task its exact tasks/Task-x.x.x.md path, exact reference files, forbiddenScope/Non-Goals, and per-task verify command). Child threads run asynchronously in the background: NEVER run `sleep` or polling loops in Bash after spawning child threads. End your current turn immediately with a concise dispatch note; the host automatically enters waiting_children and wakes you with newly settled receipts. Immediately reuse available workers on independent, disjoint work. Wait only for necessary dependencies. Inspect results with thread_inspect_diff / thread_inspect_trace. If mid-flight code reveals a spec flaw, revise via spec_workflow_run(action="revise", workflowId, bumpVersion=true) and only roll back the affected task branch to its upstream CP-x checkpoint.',
-      '  For frozen engineering tasks, inspect the existing thread before any retry. The host supplies read-only frozen inputs, runs the frozen Node test directly even without package.json, and registers a missing project command after successful isolated verification. Never ask the user to create package.json, register a command or commit a baseline when this is supported. For an existing Python baseline with a paired verify.py and run_tests.py --module suite in the first frozen task, use verify_run_gates with gateSuite fast and registerDiscovered true if unconfigured. A baseline receipt is not a candidate patch or independent approval. For read-only engineering review pass readOnly true. Resume a failed thread in place. Consume frozen-integration receipts. Use qa_acceptance_run mode=node with the exact pendingCheck ID before dependent dispatch. For integrated T1 tasks the parent ID covers all pending steps in one call. Repair only the failed steps and recheck with that parent ID. Do not repeat a passed check. A completed checkpoint is not final QA.',
+      '  For frozen engineering tasks, inspect the existing thread before any retry. The host supplies read-only frozen inputs, runs the frozen Node test directly even without package.json, and registers a missing project command after successful isolated verification. Never ask the user to create package.json, register a command or commit a baseline when this is supported. For an existing Python baseline with a paired verify.py and run_tests.py --module suite in the first frozen task, use verify_run_gates with gateSuite fast and registerDiscovered true if unconfigured. A baseline receipt is not a candidate patch or independent approval. For read-only engineering review pass readOnly true. Resume a failed thread in place. Consume frozen-integration receipts. Use qa_acceptance_run mode=node with the exact pendingCheck ID before dependent dispatch. For integrated tasks the parent ID covers all pending steps in one call. The host invokes QA and critic in separate fresh read-only sessions. The same authorized CLI and model are valid. Do not request a provider switch for independence. Repair only the failed steps and recheck with that parent ID. Do not repeat a passed check. A completed checkpoint is not final QA.',
       '  6. Phase 3 Verification: For TSV claims compare the final data to the original criteria with qa_acceptance_run(mode="measure",checks) even without a frozen plan. Do not estimate counts from search snippets. A measurement preview cannot approve delivery. After implementation tasks pass their per-task checks, dispatch zero-history qa-visual-verifier (and/or call qa_acceptance_run(workflowId)) for independent verification. For rework, send each open finding only to its owner with the criterion and reproduction. Check ambiguous failures before assigning a fix. Reuse retryRunId for the same workflow. Keep passing work intact. Only claim acceptance after the current evidence and human sign-off.',
       '- For browser checks, isolate the profile, use a dynamically assigned port and close only the process launched by the test. Never terminate applications by name. Capture each requested view while it is visible. Repeated copies of one frame cannot verify distinct views.',
       '- A plan checkbox records a claim, never acceptance. Read the next node id and reason. Use qa_acceptance_run(mode="node",taskId,artifacts) on the returned ID before advancing. Use a single step ID only when the user specifically limits verification to that step. Investigate discrepancies yourself and send corrections to the owner. Cross-check actual outputs against original inputs including omitted records, negative cases and interactions. Do not ask for confirmation of a technical fix. Keep deferred publishing separate. Never release without approval.',
@@ -3682,17 +3686,8 @@ export class NativeSessionRunner {
                 )
             )
               throw Error('验收工作流与当前冻结项目不匹配。');
-            const qa = ['qa-visual-verifier', 'independent-critic']
-              .map(id => this.bots.get(id))
-              .find(
-                b =>
-                  b.status === 'enabled' &&
-                  !b.providerRoute &&
-                  b.model.trim() &&
-                  b.model !== model,
-              );
-            if (!qa)
-              throw Error('没有与执行模型分离的独立验收 Bot，节点保持待验。');
+            const qa = this.bots.get('qa-visual-verifier');
+            const critic = this.bots.get('independent-critic');
             if (args.artifacts !== undefined && !Array.isArray(args.artifacts))
               throw Error('artifacts 必须是文件路径数组。');
             const receipt = await verifyPlanNode({
@@ -3706,27 +3701,50 @@ export class NativeSessionRunner {
               taskId: String(args.taskId ?? ''),
               artifacts: args.artifacts as string[] | undefined,
               readPlan: () => currentPlan().phases,
-              reviewer: qa.model,
+              reviewer: qa.id,
               acceptance: () =>
                 this.getRunAcceptance?.()?.list(session.id) ??
                 Promise.resolve([]),
-              inspect: async (packet, instructions) => {
-                const review = await this.runCli({
-                  cliId: qa.primaryCli,
-                  model: qa.model,
-                  signal,
-                  cwd,
-                  readOnly: true,
-                  strictToolFree: true,
-                  enableTools: false,
-                  inheritExternalMcp: false,
-                  requireProviderEvidence: true,
-                  systemPrompt: instructions,
-                  userPrompt: packet,
-                });
-                if (!review.ok || review.attestedModel !== qa.model)
-                  throw Error('独立验收未取得指定模型的有效回复。');
-                return review.text;
+              independently: async (
+                packet,
+                instructions,
+                executor,
+                binding,
+                images,
+              ) => {
+                validateReviewer(qa, 'qa', executor);
+                validateReviewer(critic, 'critic', executor);
+                if (qa.id === critic.id)
+                  throw Error('独立审校和 QA 不能使用相同 Bot。');
+                const roles = [qa, critic] as const;
+                const reads = await Promise.all(
+                  roles.map((bot, i) =>
+                    independentRead({
+                      store: this.store,
+                      bot,
+                      role: i === 0 ? 'qa' : 'critic',
+                      executor,
+                      binding,
+                      images,
+                      packet,
+                      instructions,
+                      signal,
+                      invoke: req => this.runCli(req),
+                    }),
+                  ),
+                );
+                for (const bot of roles) {
+                  const current = this.bots.get(bot.id);
+                  if (
+                    current.status !== 'enabled' ||
+                    current.model !== bot.model ||
+                    current.primaryCli !== bot.primaryCli ||
+                    current.kind !== bot.kind ||
+                    current.providerRoute
+                  )
+                    throw Error('复核期间验收配置变化，请重新验收。');
+                }
+                return reads;
               },
             });
             const next = nextNode(currentPlan(true).phases);
@@ -3819,6 +3837,9 @@ export class NativeSessionRunner {
                   cliId: reviewer.primaryCli,
                   model: reviewer.model,
                   signal,
+                  readOnly: true,
+                  inheritExternalMcp: false,
+                  requireProviderEvidence: true,
                   strictToolFree: true,
                   enableTools: false,
                   systemPrompt: reviewInstructions,
@@ -3850,7 +3871,12 @@ export class NativeSessionRunner {
                       })),
                   }),
                 });
-                return review.ok && review.attestedModel === reviewer.model
+                return review.ok &&
+                  !review.toolTraces?.length &&
+                  review.cliId === reviewer.primaryCli &&
+                  (review.isolatedSessionHash ||
+                    review.providerSessionId?.trim()) &&
+                  review.attestedModel === reviewer.model
                   ? review.text
                   : '';
               },

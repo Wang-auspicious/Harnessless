@@ -337,6 +337,7 @@ export class CoordinatorBot {
         repo,
         currentRepository: () => store.getRepository(repo.id),
         agentId: worker.id,
+        builderBotId: bot.id,
         threadId: run.id,
         goal: run.goal,
         paths: run.fileScope,
@@ -624,6 +625,7 @@ export class CoordinatorBot {
               repo,
               currentRepository: () => store.getRepository(repo.id),
               agentId: workerId,
+              builderBotId: workerId,
               threadId: thread.threadId,
               receipt: {
                 previous,

@@ -613,6 +613,7 @@ export interface ModelInvocationResult {
   readonly terminalExit?: true;
   readonly hasNativeImage?: boolean;
   readonly attestedModel?: string;
+  readonly isolatedSessionHash?: string;
   readonly mode: 'live-api' | 'live-cli' | 'local-deterministic';
   readonly modelLabel: string;
   readonly providerName: string | null;
@@ -2301,6 +2302,7 @@ export class ModelGatewayEngine {
         modelLabel: [result.cliId, result.attestedModel]
           .filter(Boolean)
           .join(' · '),
+        isolatedSessionHash: result.isolatedSessionHash,
         attestedModel: result.attestedModel,
         providerName: result.cliId,
         terminalExit: result.terminalExit,

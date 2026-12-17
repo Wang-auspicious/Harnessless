@@ -1,0 +1,149 @@
+import {randomUUID} from 'node:crypto';
+import type {BotManifest} from '../../shared/bot-workspace.ts';
+import type {ForgeStore} from '../persistence/database.ts';
+import {sha256Text, sha256Canonical} from '../core/canonical-json.ts';
+import type {
+  LocalCliInvokeResult,
+  LocalCliInvokeRequest,
+} from '../providers/local-cli-discovery.ts';
+
+export type ExecutionIdentity = {
+  botId: string;
+  sessionHash?: string;
+  workerId: string;
+  model: string;
+};
+export type ReviewRole = 'qa' | 'critic';
+export type ReviewReceipt = {
+  role: ReviewRole;
+  botId: string;
+  cli: string;
+  model: string;
+  sessionHash: string;
+  requestId: string;
+  binding: string;
+  packetHash: string;
+  replyHash: string;
+  durationMs: number;
+};
+
+export function validateReviewer(
+  bot: BotManifest,
+  role: ReviewRole,
+  executor: ExecutionIdentity,
+) {
+  if (
+    !executor.botId?.trim() ||
+    !executor.workerId?.trim() ||
+    !executor.model?.trim()
+  )
+    throw Error('缺少执行者身份或模型回执，节点保持待验。');
+  if (!bot?.id?.trim() || bot.kind !== role || bot.id === executor.botId)
+    throw Error('验收角色不合法或与执行者相同，禁止自行签收。');
+  if (bot.status !== 'enabled') throw Error(bot.id + ' 未启用，节点保持待验。');
+  if (
+    bot.providerRoute ||
+    !bot.model.trim() ||
+    !['codex', 'pi', 'claude', 'gemini'].includes(bot.primaryCli)
+  )
+    throw Error(bot.id + ' 缺少可隔离的原生 CLI 或模型配置。');
+}
+
+export async function independentRead(input: {
+  store: ForgeStore;
+  bot: BotManifest;
+  role: ReviewRole;
+  executor: ExecutionIdentity;
+  binding: string;
+  packet: string;
+  instructions: string;
+  signal?: AbortSignal;
+  pinnedPi?: true;
+  images?: LocalCliInvokeRequest['inputImages'];
+  invoke: (req: LocalCliInvokeRequest) => Promise<LocalCliInvokeResult>;
+}) {
+  const {store, bot, role, executor, binding, packet} = input;
+  validateReviewer(bot, role, executor);
+  const requestId = randomUUID();
+  const reply = await input.invoke({
+    cliId: bot.primaryCli,
+    model: bot.model,
+    thinkingLevel: bot.thinkingLevel,
+    signal: input.signal,
+    readOnly: true,
+    strictToolFree: true,
+    enableTools: false,
+    inheritExternalMcp: false,
+    requireProviderEvidence: true,
+    requirePinnedPi: input.pinnedPi,
+    systemPrompt:
+      (role === 'qa' ? 'Independent QA verifier. ' : 'Independent critic. ') +
+      input.instructions,
+    userPrompt: packet,
+    inputImages: input.images,
+    timeoutMs: 120000,
+  });
+  input.signal?.throwIfAborted();
+  const sessionHash =
+    reply.isolatedSessionHash ??
+    (reply.providerSessionId?.trim()
+      ? sha256Text(reply.providerSessionId)
+      : '');
+  if (
+    !reply.ok ||
+    reply.timedOut ||
+    reply.exitCode !== 0 ||
+    reply.cliId !== bot.primaryCli ||
+    reply.attestedModel !== bot.model ||
+    !reply.text.trim() ||
+    reply.toolTraces?.length ||
+    !/^[a-f0-9]{64}$/.test(sessionHash)
+  )
+    throw Error(bot.id + ' 未取得匹配的原生会话与模型回执，保持待验。');
+  const receipt: ReviewReceipt = {
+    role,
+    botId: bot.id,
+    cli: reply.cliId,
+    model: reply.attestedModel,
+    sessionHash,
+    requestId,
+    binding,
+    packetHash: sha256Text(packet),
+    replyHash: sha256Text(reply.text),
+    durationMs: reply.durationMs,
+  };
+  const key = 'independent-review:' + sessionHash;
+  store.atomic(() => {
+    if (sessionHash === executor.sessionHash || store.getMeta(key))
+      throw Error('独立复核禁止复用执行会话或已有验收会话。');
+    store.setMeta(key, receipt);
+  });
+  return {text: reply.text, receipt};
+}
+
+export function validReviewPair(
+  store: ForgeStore,
+  receipts: readonly ReviewReceipt[] | undefined,
+  binding: string,
+) {
+  if (!Array.isArray(receipts) || receipts.length !== 2 || !binding)
+    return false;
+  const [qa, critic] = receipts;
+  return (
+    !!qa &&
+    !!critic &&
+    qa.role === 'qa' &&
+    critic.role === 'critic' &&
+    qa.botId !== critic.botId &&
+    qa.sessionHash !== critic.sessionHash &&
+    qa.requestId !== critic.requestId &&
+    qa.packetHash === critic.packetHash &&
+    receipts.every(
+      r =>
+        r.binding === binding &&
+        sha256Canonical(
+          store.getMeta('independent-review:' + r.sessionHash) ?? null,
+        ) === sha256Canonical(r),
+    )
+  );
+}

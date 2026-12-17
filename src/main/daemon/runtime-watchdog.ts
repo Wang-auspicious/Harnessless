@@ -1,3 +1,7 @@
+import type {
+  ReviewReceipt,
+  ExecutionIdentity,
+} from '../verification/independent-review.ts';
 import {generateKeyPairSync, createPublicKey, sign, verify} from 'node:crypto';
 import type {DatabaseSync} from 'node:sqlite';
 import {sha256Canonical, sha256Text} from '../core/canonical-json.ts';
@@ -119,6 +123,9 @@ export interface CandidateMeasurement {
   detail: string;
 }
 export interface CandidateVerdict {
+  sessionId?: string;
+  executor?: ExecutionIdentity;
+  reviews?: readonly ReviewReceipt[];
   candidate: CandidateIdentity;
   measurements: readonly CandidateMeasurement[];
   builders: readonly string[];
@@ -249,6 +256,19 @@ export function findCertifiedCandidate(
         c.command === command &&
         c.commandRevision === revision &&
         p.builders.length > 0 &&
+        p.sessionId &&
+        p.executor?.botId &&
+        p.reviews?.length === 2 &&
+        new Set(p.reviews.map(r => r.role)).size === 2 &&
+        new Set(p.reviews.map(r => r.botId)).size === 2 &&
+        new Set(p.reviews.map(r => r.sessionHash)).size === 2 &&
+        p.reviews[0]?.packetHash === p.reviews[1]?.packetHash &&
+        p.reviews.every(
+          r =>
+            r.botId !== p.executor?.botId &&
+            r.sessionHash !== p.executor?.sessionHash &&
+            r.binding === sha256Canonical([p.sessionId, c, p.executor]),
+        ) &&
         independentVendors(p.builders, p.reviewerVendors).reviewers.length >=
           2 &&
         p.measurements.filter(

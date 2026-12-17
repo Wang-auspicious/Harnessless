@@ -1,5 +1,6 @@
 import {spawn, type ChildProcessWithoutNullStreams} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
+import {sha256Text} from '../core/canonical-json.ts';
 import {tmpdir} from 'node:os';
 import {getNativeCliHistoryCapabilities} from '../../shared/cli-history-capabilities.ts';
 import {
@@ -807,6 +808,9 @@ export class CodexAppServerSession implements PersistentCliHandle {
           timedOut: Boolean(opts.timedOut),
           ...(opts.aborted ? {aborted: true} : {}),
           ...(turn.hasNativeImage ? {hasNativeImage: true} : {}),
+          ...(this.threadId && this.spec.strictToolFree
+            ? {isolatedSessionHash: sha256Text(this.threadId)}
+            : {}),
           ...(this.threadId && !this.spec.strictToolFree
             ? {providerSessionId: this.threadId}
             : {}),
@@ -1605,6 +1609,9 @@ export class CodexAppServerSession implements PersistentCliHandle {
           : {}),
         ...(interrupted && !timedOut ? {aborted: true} : {}),
         ...(done.hasNativeImage ? {hasNativeImage: true} : {}),
+        ...(this.threadId && this.spec.strictToolFree
+          ? {isolatedSessionHash: sha256Text(this.threadId)}
+          : {}),
         ...(this.threadId && !this.spec.strictToolFree
           ? {providerSessionId: this.threadId}
           : {}),

@@ -5,7 +5,7 @@ import type {
   IntegrationCheckpoint,
 } from './frozen-execution.ts';
 import {runFrozenChecks} from './frozen-checks.ts';
-import {nodeTestFiles} from './initial-verification.ts';
+import {frozenTestFiles} from './initial-verification.ts';
 
 export async function integrateConcurrentTask(input: {
   git: TaskGitCandidate;
@@ -64,7 +64,7 @@ export async function integrateConcurrentTask(input: {
     throw Error('共享文件已变化，保留候选并等待定向重验。');
   const prior = plan.rows.flatMap(row => {
     const test = row.verifyCommand ?? '';
-    const files = nodeTestFiles(test);
+    const files = frozenTestFiles(test);
     return completed.has(row.id) &&
       files.length &&
       files.every(f => row.scope?.includes(f))

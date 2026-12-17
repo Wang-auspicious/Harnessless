@@ -41,6 +41,7 @@ function unlinkDependencies(modules: string, stagedModules: string): void {
 
 interface Preparation<T> {
   readonly worktree: string;
+  readonly provisionedLock?: Buffer;
   readonly runner: ISandboxProcessRunner;
   readonly timeoutMs: number;
   readonly record: (en: string, zh: string) => void;
@@ -99,7 +100,10 @@ async function preparePackage<T>(
   const manifest = metadata(join(directory, 'package.json'));
   if (!manifest) throw new Error('package.json is missing');
   const shrinkwrap = metadata(join(directory, 'npm-shrinkwrap.json'));
-  const lock = shrinkwrap ?? metadata(join(directory, 'package-lock.json'));
+  const lock =
+    shrinkwrap ??
+    metadata(join(directory, 'package-lock.json')) ??
+    input.provisionedLock;
   const lockName = shrinkwrap ? 'npm-shrinkwrap.json' : 'package-lock.json';
   const args = [
     lock ? 'ci' : 'install',
