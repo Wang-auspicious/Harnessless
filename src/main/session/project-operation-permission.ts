@@ -590,6 +590,17 @@ function routineOperation(
         args.projectPath.split(/[\\/]/).includes('..'))
     )
       return false;
+    if (
+      tool === 'bot_message' &&
+      args.readOnly !== undefined &&
+      (typeof args.readOnly !== 'boolean' ||
+        (args.readOnly &&
+          (args.repoId !== session.repoId ||
+            args.projectPath !== undefined ||
+            args.cliId !== undefined ||
+            args.model !== undefined)))
+    )
+      return false;
     if (args.cliId !== undefined || args.model !== undefined) {
       if (!scope.sameRoute?.(bot, args.cliId, args.model)) return false;
       args = {...args};
@@ -599,7 +610,14 @@ function routineOperation(
     if (tool === 'bot_wake') return only('botId', 'repoId', 'projectPath');
     if (tool === 'bot_message')
       return (
-        only('botId', 'repoId', 'projectPath', 'message', 'waitForReply') &&
+        only(
+          'botId',
+          'repoId',
+          'projectPath',
+          'message',
+          'waitForReply',
+          'readOnly',
+        ) &&
         typeof args.message === 'string' &&
         !!args.message.trim() &&
         (args.waitForReply === undefined ||

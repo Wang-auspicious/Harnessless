@@ -1149,6 +1149,7 @@ export class NativeSessionRunner {
       '- Multi-Bot Orchestration Discipline (主控编排与专职 Bot 协作):',
       '  * Specialist Bots (`pm-analyst`, `architect-lead`, `core-builder`, `independent-critic`, `qa-visual-verifier`) are real persistent native CLI second-tier coordinators with their own Home chats and `SOUL.md`. NEVER bypass them by pretending `thread_spawn(botId=...)` is that specialist Bot.',
       '  * Use bot_message directly. It opens the specialist home on the saved model. Do not spend a turn waking it first. For a task that merits a different model, pass the desired model and `modelChangeReason` to `bot_message` or `thread_spawn`; the person must approve. If declined, continue with the saved model.',
+      '  * For independent file checks, use bot_message with the current repoId and readOnly=true, without a project path or model overrides. This starts a fresh project review with file tools. Leave readOnly out for edits or browser testing.',
       '  * Flexible Parallel & Serial Dispatch: depending on task dependencies, you may call multiple `bot_wake` / `bot_message` tools in PARALLEL in a single turn (async default, yield briefly after dispatch. Each settled worker can wake you while siblings are still active), OR call `bot_message(..., waitForReply=true)` / multi-turn handoffs SERIALLY when step B depends on step A.',
       '  * Multi-Bot Discussion Groups: when architectural alignment, cross-role trade-offs, or multi-perspective review is needed, call `group_convene(name, memberBotIds, repoId, replyMode="all", initialMessage)` so participating Bots read real code in their own native CLI sessions and debate concretely.',
       '  * Pure Native CLI Worker Threads: reserve `thread_spawn` strictly for spawning pure native CLI worker threads (zero role templates) when you want an isolated direct worker thread.',
@@ -3911,14 +3912,16 @@ export class NativeSessionRunner {
               },
             });
           } else {
-            const repairTask =
-              toolName === 'bot_message' && !readOnlyReview
-                ? batch?.ownerBatch(args)
-                : undefined;
-            const batchInstructions =
-              runnable &&
+            const ownerMessage =
               toolName === 'bot_message' &&
               !readOnlyReview &&
+              args.readOnly !== true;
+            const repairTask = ownerMessage
+              ? batch?.ownerBatch(args)
+              : undefined;
+            const batchInstructions =
+              runnable &&
+              ownerMessage &&
               assignedCodes(
                 String(args.message ?? ''),
                 frozenTasks[0]?.workflowId ?? '',

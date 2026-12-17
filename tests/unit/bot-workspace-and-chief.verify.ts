@@ -120,6 +120,86 @@ test(
   },
 );
 
+test('A direct review only reads the source project in a fresh native session', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'hl-project-review-'));
+  const runtime = new ForgeRuntime({
+    dataDir: join(root, 'data'),
+    seedDemoOnEmpty: false,
+  });
+  try {
+    await runtime.start();
+    const {master} = runtime;
+    master.chiefHeartbeat.setPaused(true);
+    const project = async (title: string) => {
+      const folderPath = join(root, title);
+      mkdirSync(folderPath);
+      return (await master.onboardFolder({folderPath, title})).session;
+    };
+    const source = await project('source');
+    const other = await project('other');
+    const channelId = master.collab.getPrimaryChannelId(source.id);
+    const {post} = await master.collab.postToChannel(source.id, {
+      content: '/projects',
+      channelId,
+      allowCli: false,
+    });
+    const ctx = {
+      sourceSessionId: source.id,
+      sourcePostId: post.id,
+      channelId,
+      language: 'zh-CN' as const,
+      readOnly: false,
+      authorizedRepoIds: [source.repoId, other.repoId],
+    };
+    const botId = 'independent-critic';
+    master.botWorkspaces.update(botId, {
+      primaryCli: 'codex',
+      model: 'gpt-6-luna',
+    });
+    const review = {
+      botId,
+      message: 'Check the project record',
+      repoId: source.repoId,
+      readOnly: true,
+      waitForReply: true,
+    };
+    let request:
+      Parameters<typeof master.gateway.invokeAgentModel>[0] | undefined;
+    master.gateway.invokeAgentModel = async input => {
+      request = input;
+      return {
+        mode: 'live-api',
+        modelLabel: 'fixture',
+        providerName: 'fixture',
+        text: 'Reviewed',
+      };
+    };
+    const send = (args: object) =>
+      master.chiefTools.execute('bot_message', args, ctx);
+    for (const override of [
+      {repoId: other.repoId},
+      {projectPath: other.workspacePath},
+      {model: 'another'},
+      {cliId: 'pi'},
+    ]) {
+      await assert.rejects(send({...review, ...override}), {
+        code: 'POLICY_DENIED',
+      });
+    }
+    await send(review);
+    assert.equal(request?.cwd, source.workspacePath);
+    assert.equal(request?.readOnly, true);
+    assert.equal(request?.scopedWorktree, true);
+    assert.equal(request?.persistSession, false);
+    assert.equal(request?.resumeSessionId, undefined);
+    assert.equal(request?.sessionFile, undefined);
+    assert.equal(request?.inheritExternalMcp, false);
+  } finally {
+    await runtime.stop();
+    rmSync(root, {recursive: true, force: true});
+  }
+});
+
 test('总管只在需要人处理时发通知，工具归属与重投绑定到真实消息', async () => {
   const root = mkdtempSync(join(tmpdir(), 'chief-health-'));
   const runtime = new ForgeRuntime({
