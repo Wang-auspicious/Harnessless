@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
 import {
+  healConsistencyGate,
   parseDocFrontmatter,
   runConsistencyGate,
 } from '../../src/main/spec-workflow/doc-consistency-gate.ts';
@@ -16,6 +17,51 @@ import {
   readProjectDoc,
   writeProjectDoc,
 } from '../../src/main/spec-workflow/project-docs-workspace.ts';
+
+test('document IDs resolve within the package and its baseline, with ambiguity and stale versions enforced', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'hl-doc-ids-'));
+  try {
+    initProjectBaselineDocs(root);
+    const change = 'docs/changes/clock';
+    const dir = join(root, change);
+    const plan =
+      '---\nid: clock-test\ntype: test\nversion: 1.0.0\ndepends_on: [clock-proposal@1.0.0, baseline-constraints]\n---\n';
+    const proposal =
+      '---\nid: clock-proposal\ntype: proposal\nversion: 1.0.1\n---\n';
+    writeProjectDoc(root, change + '/proposal.md', proposal);
+    writeProjectDoc(
+      root,
+      change + '/test.md',
+      plan + '启动隔离 Edge，断网打开入口。运行 node --test 后检查计时。',
+    );
+    assert.deepEqual(
+      runConsistencyGate(dir).issues.map(i => i.code),
+      ['STALE_DEPENDENCY'],
+    );
+    assert.equal(healConsistencyGate(dir).report.ok, true);
+    assert.match(
+      readProjectDoc(root, change + '/test.md').content,
+      /clock-proposal@1\.0\.1/,
+    );
+    writeProjectDoc(root, change + '/copy.md', proposal);
+    assert.deepEqual(
+      runConsistencyGate(dir).issues.map(i => i.code),
+      ['MISSING_DEPENDENCY'],
+    );
+    writeProjectDoc(
+      root,
+      change + '/test.md',
+      plan.replace('clock-proposal@1.0.0', 'missing-id') +
+        '仅代码审查，检查启动隔离 Edge 的命令。',
+    );
+    assert.deepEqual(
+      runConsistencyGate(dir).issues.map(i => i.code),
+      ['MISSING_DEPENDENCY', 'WEAK_TEST_ENV'],
+    );
+  } finally {
+    await rm(root, {recursive: true, force: true});
+  }
+});
 
 test('ConsistencyGate enforces version lineage, REQ traceability, real-env tests, and blocks STALE downstream docs', async () => {
   const ws = mkdtempSync(join(tmpdir(), 'forge-docs-gate-'));

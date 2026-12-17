@@ -81,7 +81,6 @@ import {
 import {
   nextNode,
   verifyPlanNode,
-  nodeReviewInstructions,
 } from '../verification/testing/node-acceptance.ts';
 import {previewMeasurements} from '../verification/testing/table-check.ts';
 import {executeAcceptancePipeline} from '../verification/testing/acceptance-pipeline.ts';
@@ -163,6 +162,13 @@ function reviewReceipt(workflow: RequirementSpecWorkflow) {
       )
       .map(p => p.botId),
   };
+}
+function nodeAction(node: NonNullable<ReturnType<typeof nextNode>>) {
+  if (node.stepReview === 'awaiting_execution')
+    return 'Inspect existing work first. Complete the frozen engineering task and obtain a verified execution receipt before requesting QA.';
+  if (node.stepReview === 'batch')
+    return 'Use qa_acceptance_run mode=node once with this task ID for all remaining steps. Keep valid receipts.';
+  return 'qa_acceptance_run mode=node before advancing';
 }
 const DOCUMENT_ORDER: readonly BotDocument[] = [
   'SOUL.md',
@@ -1158,7 +1164,7 @@ export class NativeSessionRunner {
       '- Supervise from the requested outcome. Reproduce the reported problem on real inputs, inspect a counterexample or boundary, trace results to source evidence, then repeat the user journey after the fix. For UI work inspect actual screenshots at desktop and narrow widths plus interaction and error states. For data work compare samples with primary sources and reconcile totals independently. Return a precise defect and reproduction to the owner, then verify the repair independently.',
       '- Triage by blast radius first:',
       '  * T0 (pure read-only Q&A or single-line typo with zero behavioral/contract change): answer using available tools or dispatch the smallest scoped edit.',
-      '  * T1: use a compact change package with the same document order and stage boundaries. T2/T3: orchestrate the phased OpenSpec and specialist Bot pipeline below. Recheck each disputed finding before requesting any irreversible decision.',
+      '  * T1: keep the same document order and stage boundaries. Use minimal tasks and executable checks for requested outcomes. Let the host select PM and independent critic, plus mandatory reviewers. Review once per stage, then only recheck open blockers and direct regressions. Never dispatch advisory work as a prerequisite. T2/T3: orchestrate the phased OpenSpec and specialist Bot pipeline below. Recheck each disputed finding before requesting any irreversible decision.',
       '- Phased OpenSpec & Weak-Model Strong-Normative Writing Rules (apply to BOTH 0-to-1 and incremental changes):',
       '  * Language consistency: keep ALL OpenSpec files (proposal.md, prd.md, design.md, specs/*/spec.md, tasks.md, tasks/Task-*.md, test.md) in the SAME language as the user (concise Chinese for Chinese requests; keep code symbols, file paths, REQ-IDs, and SHALL/MUST/GIVEN/WHEN/THEN exact).',
       '  * Read real code first: ground Why and Design in exact file paths, line numbers, and real schemas—zero invented requirements.',
@@ -1166,16 +1172,16 @@ export class NativeSessionRunner {
       '  2. For managed change packages always use draftDispatch, never direct Write, Edit or shell writes. Author one file per thread. The host includes upstream documents in the author input and checks them before publication. Follow the next draftDispatch returned by each publication, without another start or shell read. PM writes proposal.md first, then prd.md. Architect writes design.md when required, then one specs/<capability>/spec.md per capability. Requirements-only work stops after specification review.',
       '  3. Evidence-Based Spec Convergence: call spec_workflow_run(action="review", workflowId, reviewStage="spec") so PM/Architect/Critic/QA inspect actual files on disk in the fixed review council. Reviewers MUST respect locked Non-Goals and only raise evidence-backed hard defects. Run both review and re-review with this tool in fresh read-only reviewer sessions, including when a Bot Home thread reports an active writer. The independent critic can use the same model as the author. For mixed findings use rework by file and owner. Leave human decisions to the person. Recheck reported fixes through formal review. Send only unresolved author work to the named specialist, call spec_workflow_run(action="revise", workflowId, resolveFindings={...}), and re-run review within the two-round repair budget. Escalate an exhausted budget with the unresolved evidence. Historical annotations are rechecked automatically during formal review and freeze. Never ask the user to register Bot votes. Repair technical disagreements independently. Preserve restrictions on release and only request sign-off when the actual decision is due. Use decision_ask for other product tradeoffs.',
       '  4. Coding stage only, after current spec approval and only if implementation was requested. Publish in order, one file per dispatch: delegate to pm-analyst/architect-lead + qa-visual-verifier via thread_spawn to author:',
-      '     (a) docs/changes/<change-id>/tasks.md with Stage directives (<!-- stage: P1 | name: ... | gate: inner-loop -->), explicit checkpoints (cp:cp-1.1.1), and immutable concise task lines: `- [ ] **Task 1.1.1** 极简动宾标题 <!-- id:1.1.1 parent:- deps:- owner:core-builder scope:src/... req:REQ-01 cp:cp-1.1.1 -->` plus a Mermaid DAG mapping Task x.x.x nodes to CP-1/CP-2/CP-3 stage checkpoints. For a new tasks.md the host renders structured keys, dependencies, steps, limits and checks from the approved specs. For an empty Node project with no verification command, scope the first task to package.json, the smallest real module and its assertion-bearing test, with scripts.test matching node --test <scoped-file>.test.mjs. Declare scripts.start with its exact backtick-quoted node entry command in that same task if needed. Never plan subsequent package.json edits. Include the exact scoped command in test.md. Use the registered requirement IDs in tasks and map them to PRD clauses and tests. Keep shared-entry wiring in a single serial merge task at CP-2 so parallel workers never collide on the same entry file.',
+      '     (a) docs/changes/<change-id>/tasks.md with Stage directives (<!-- stage: P1 | name: ... | gate: inner-loop -->), explicit checkpoints (cp:cp-1.1.1), and immutable concise task lines: `- [ ] **Task 1.1.1** 极简动宾标题 <!-- id:1.1.1 parent:- deps:- owner:core-builder scope:src/... req:REQ-01 cp:cp-1.1.1 -->` plus a Mermaid DAG mapping Task x.x.x nodes to CP-1/CP-2/CP-3 stage checkpoints. For a new tasks.md the host renders structured keys, dependencies, steps, limits and checks from the approved specs. For an empty Node project with no verification command, scope the first task to the smallest real module and its assertion-bearing test. Set verify to node --test <scoped-file>.test.js (.mjs and .cjs also supported). Standalone modules need no package.json. If needed, include it in that first task with scripts.test matching verify. Declare scripts.start with its exact backtick-quoted node entry command in that same task if needed. Never plan subsequent package.json edits. Quote the exact scoped command in the task card and test.md. Use the registered requirement IDs in tasks and map them to PRD clauses and tests. Keep shared-entry wiring in a single serial merge task at CP-2 so parallel workers never collide on the same entry file.',
       '     (b) Use spec_workflow_run(action="compile_cards", workflowId, documentDigest) when offered. Never regenerate existing cards. Delegate only missing semantic content for per-task executable specs docs/changes/<change-id>/tasks/Task-1.1.1.md (natural concise Markdown: 对应需求, 目标文件, a ## 具体任务内容 or ## Implementation steps section with ordered steps specific to this task (include the actual data, transformation or interaction and observable result, no repeated generic checklist), 禁止事项红线, 完成校验命令 — NEVER dummy Phase/Status placeholders).',
       '     (c) docs/changes/<change-id>/test.md only after task cards. Map each REQ-ID to setup, concrete inputs, expected observable output, negative cases and evidence. For visible changes include screenshots at target widths and an independent visual inspection (read-only for builders).',
       '     Then review with spec_workflow_run(action="review", workflowId, reviewStage="tasks_and_test") and freeze with spec_workflow_run(action="freeze", workflowId).',
       '  For handed-off work use the frozen task code and workflow ID on every dispatch. In bot_message put Task <code> first, then workflow ID, then any references. Group related data fixes by cause under the same owner and run focused checks before integration. Avoid full QA for each minor delta. Request one final line per assigned task: TASK_RESULT <code> completed | <command and passing evidence>, or TASK_RESULT <code> blocked | <unresolved criterion>. Partial work is in_review. Never mark a task completed on acknowledgement, failed checks, missing human signatures or partial verification. Consolidate manual decisions in decision_ask, set requiresSignature only for an option requiring real reviewer attribution.',
       '  5. Delegated Wave Execution: use thread_spawn(repoId=<current repo>, threadKind="engineering", orchTaskId=<taskBindings[].taskId>, botId=<frozen owner>, autoStart=true) for handed-off tasks. The host derives targetFiles from the frozen task. A dispatch acknowledgement is not an execution result. Only report current-turn receipts as new work. For backlog repairs, report BATCH_PROGRESS <code> | remaining <before> -> <after> once per measured batch. An unchanged snapshot needs no repeat acceptance. Dispatch Wave 0 foundation first until CP-1 passes, then fan out disjoint-fileScope workers to core-builder via thread_spawn (passing each task its exact tasks/Task-x.x.x.md path, exact reference files, forbiddenScope/Non-Goals, and per-task verify command). Child threads run asynchronously in the background: NEVER run `sleep` or polling loops in Bash after spawning child threads. End your current turn immediately with a concise dispatch note; the host automatically enters waiting_children and wakes you with newly settled receipts. Immediately reuse available workers on independent, disjoint work. Wait only for necessary dependencies. Inspect results with thread_inspect_diff / thread_inspect_trace. If mid-flight code reveals a spec flaw, revise via spec_workflow_run(action="revise", workflowId, bumpVersion=true) and only roll back the affected task branch to its upstream CP-x checkpoint.',
-      '  For frozen engineering tasks, inspect the existing thread before any retry. The host supplies read-only frozen inputs, checks initial scripts, runs isolated verification and publishes a shared checkpoint. Never ask the user to create package.json, register a command or commit a baseline when this is supported. Resume a failed thread in place. Consume frozen-integration receipts. Use qa_acceptance_run mode=node for each pendingCheck before dependent dispatch. Do not repeat a passed check. A completed checkpoint is not final QA.',
+      '  For frozen engineering tasks, inspect the existing thread before any retry. The host supplies read-only frozen inputs, runs the frozen Node test directly even without package.json, and registers a missing project command after successful isolated verification. Never ask the user to create package.json, register a command or commit a baseline when this is supported. For an existing Python baseline with a paired verify.py and run_tests.py --module suite in the first frozen task, use verify_run_gates with gateSuite fast and registerDiscovered true if unconfigured. A baseline receipt is not a candidate patch or independent approval. For read-only engineering review pass readOnly true. Resume a failed thread in place. Consume frozen-integration receipts. Use qa_acceptance_run mode=node with the exact pendingCheck ID before dependent dispatch. For integrated T1 tasks the parent ID covers all pending steps in one call. Repair only the failed steps and recheck with that parent ID. Do not repeat a passed check. A completed checkpoint is not final QA.',
       '  6. Phase 3 Verification: For TSV claims compare the final data to the original criteria with qa_acceptance_run(mode="measure",checks) even without a frozen plan. Do not estimate counts from search snippets. A measurement preview cannot approve delivery. After implementation tasks pass their per-task checks, dispatch zero-history qa-visual-verifier (and/or call qa_acceptance_run(workflowId)) for independent verification. For rework, send each open finding only to its owner with the criterion and reproduction. Check ambiguous failures before assigning a fix. Reuse retryRunId for the same workflow. Keep passing work intact. Only claim acceptance after the current evidence and human sign-off.',
       '- For browser checks, isolate the profile, use a dynamically assigned port and close only the process launched by the test. Never terminate applications by name. Capture each requested view while it is visible. Repeated copies of one frame cannot verify distinct views.',
-      '- A plan checkbox records a claim, never acceptance. Read the next node id and reason. Use qa_acceptance_run(mode="node",taskId,artifacts) on that leaf before advancing. Investigate discrepancies yourself and send corrections to the owner. Cross-check actual outputs against original inputs including omitted records, negative cases and interactions. Do not ask for confirmation of a technical fix. Keep deferred publishing separate. Never release without approval.',
+      '- A plan checkbox records a claim, never acceptance. Read the next node id and reason. Use qa_acceptance_run(mode="node",taskId,artifacts) on the returned ID before advancing. Use a single step ID only when the user specifically limits verification to that step. Investigate discrepancies yourself and send corrections to the owner. Cross-check actual outputs against original inputs including omitted records, negative cases and interactions. Do not ask for confirmation of a technical fix. Keep deferred publishing separate. Never release without approval.',
       '- Plan discipline (plan_update): ALWAYS preserve full `Task x.x.x` codes and short immutable titles (<= 22 Chinese chars / <= 56 chars). NEVER copy long prompts into titles and NEVER overwrite a task title with completion stats (file sizes/scenario counts belong in your reply or Output, never in the task title). Use `mode: "append_phase"` for follow-up phases or `mode: "amend"` when revising a single task mid-flight.',
       preferredPlanner
         ? `- For greenfield 0-to-1 requirements without an existing spec, align requirements first (e.g. dispatch ${preferredPlanner} or draft a spec) before dispatching core-builder.`
@@ -1266,6 +1272,7 @@ export class NativeSessionRunner {
               taskId: next.id,
               title: next.title,
               reason: next.acceptance?.reason,
+              required: nodeAction(next),
             },
             held: held.map(t => t.title),
             matrix: [...new Set(conflicts)].slice(0, 12),
@@ -2938,7 +2945,9 @@ export class NativeSessionRunner {
                     q => q.status === 'open',
                   ),
                   openFindings: wf.critiqueFindings.filter(
-                    f => f.status === 'open',
+                    f =>
+                      f.status === 'open' &&
+                      (wf.triage?.tier !== 'T1' || f.severity === 'blocking'),
                   ),
                   humanConfirmed: wf.humanConfirmed,
                   handedOffTaskIds: wf.handedOffTaskIds,
@@ -3105,6 +3114,7 @@ export class NativeSessionRunner {
                   : undefined;
               const reviewed = await specWorkflows.runBotGroupReview(wfId, {
                 reviewStage: requestedReviewStage,
+                skipUnchangedRejection: true,
                 onCouncilWait: waiting =>
                   hostPermission.setWaiting(
                     'council-' + effectiveCallId,
@@ -3121,6 +3131,12 @@ export class NativeSessionRunner {
               );
               const receipt = reviewReceipt(reviewed);
               const annotations = specWorkflows.annotationBlockers(reviewed);
+              const consistencyErrors =
+                reviewStage === 'spec'
+                  ? []
+                  : (reviewed.consistencyReport?.issues.filter(
+                      i => i.severity === 'error',
+                    ) ?? []);
               pendingReviewDecision = Boolean(
                 reviewed.pendingAnnotationFreeze &&
                 annotations.length &&
@@ -3135,11 +3151,14 @@ export class NativeSessionRunner {
                 ok:
                   receipt?.outcome === 'approved' &&
                   openBlocking.length === 0 &&
-                  !annotations.length,
+                  !annotations.length &&
+                  !consistencyErrors.length,
+                consistencyErrors,
                 gateOutcome: receipt?.outcome,
                 stage: 'independent_review',
                 ...(reviewed.status === 'drafting' &&
                 receipt?.outcome === 'approved' &&
+                !consistencyErrors.length &&
                 !openBlocking.length &&
                 !annotations.length
                   ? {draftDispatch: draftDispatch(reviewed)}
@@ -3155,14 +3174,20 @@ export class NativeSessionRunner {
                 rounds: reviewed.reviewRounds.length,
                 latestReview: receipt,
                 openBlockingCount: openBlocking.length,
-                findings: reviewed.critiqueFindings.map(f => ({
-                  id: f.id,
-                  bot: f.authorBotName,
-                  severity: f.severity,
-                  status: f.status,
-                  doc: f.targetDoc,
-                  summary: f.summary,
-                })),
+                findings: reviewed.critiqueFindings
+                  .filter(
+                    f =>
+                      reviewed.triage?.tier !== 'T1' ||
+                      (f.status === 'open' && f.severity === 'blocking'),
+                  )
+                  .map(f => ({
+                    id: f.id,
+                    bot: f.authorBotName,
+                    severity: f.severity,
+                    status: f.status,
+                    doc: f.targetDoc,
+                    summary: f.summary,
+                  })),
                 nextStep: budgetPause
                   ? 'Repair budget exhausted. The host recorded a project decision card. Stop here. Do not ask again, dispatch, edit, or run another review.'
                   : reviewed.freezeManifest
@@ -3177,9 +3202,11 @@ export class NativeSessionRunner {
                           ? 'Inspect missing or failed reviewer receipts. Repeat the formal review for this workflow and stage in fresh read-only sessions. Include the independent critic and an author Bot; they may use the same model.'
                           : openBlocking.length > 0
                             ? `There are ${openBlocking.length} open BLOCKING finding(s). Steer the specialist author to fix the affected files on disk, record concrete resolutions with spec_workflow_run(action="revise", workflowId="${reviewed.id}", resolveFindings={...}), and re-run review.`
-                            : reviewStage === 'spec'
-                              ? `Stop here for requirements-only work. For implementation, follow draftDispatch. Compile missing cards before delegating uncovered docs/changes/${reviewed.changeId}/tasks/T*.md to pm-analyst or architect-lead, and only after those files, test.md to qa-visual-verifier, then run reviewStage="tasks_and_test" and freeze.`
-                              : `Review converged cleanly. Call spec_workflow_run(action="freeze", workflowId="${reviewed.id}") to freeze frontmatter & SHA-256 evidence and hand off tasks.`,
+                            : consistencyErrors.length
+                              ? 'Correct only the listed consistency errors with the document authors. Register the corrected snapshot before another review. Do not freeze or retry unchanged documents.'
+                              : reviewStage === 'spec'
+                                ? `Stop here for requirements-only work. For implementation, follow draftDispatch. Compile missing cards before delegating uncovered docs/changes/${reviewed.changeId}/tasks/T*.md to pm-analyst or architect-lead, and only after those files, test.md to qa-visual-verifier, then run reviewStage="tasks_and_test" and freeze.`
+                                : `Review converged cleanly. Call spec_workflow_run(action="freeze", workflowId="${reviewed.id}") to freeze frontmatter & SHA-256 evidence and hand off tasks.`,
               };
             } else if (action === 'revise') {
               const wfId =
@@ -3462,7 +3489,7 @@ export class NativeSessionRunner {
               acceptance: () =>
                 this.getRunAcceptance?.()?.list(session.id) ??
                 Promise.resolve([]),
-              inspect: async packet => {
+              inspect: async (packet, instructions) => {
                 const review = await this.runCli({
                   cliId: qa.primaryCli,
                   model: qa.model,
@@ -3473,7 +3500,7 @@ export class NativeSessionRunner {
                   enableTools: false,
                   inheritExternalMcp: false,
                   requireProviderEvidence: true,
-                  systemPrompt: nodeReviewInstructions,
+                  systemPrompt: instructions,
                   userPrompt: packet,
                 });
                 if (!review.ok || review.attestedModel !== qa.model)
@@ -3482,13 +3509,14 @@ export class NativeSessionRunner {
               },
             });
             const next = nextNode(currentPlan(true).phases);
-            if (receipt.ok) this.onNodePassed?.();
+            if (receipt.ok && !('reused' in receipt)) this.onNodePassed?.();
             result = {
               ...receipt,
               next: next && {
                 id: next.id,
                 title: next.title,
                 reason: next.acceptance?.reason,
+                required: nodeAction(next),
               },
             };
           } else if (
@@ -4882,11 +4910,13 @@ export class NativeSessionRunner {
                         '。' +
                         node.acceptance?.reason
                       : next?.content,
-                    node
-                      ? '先处理这一步。用 qa_acceptance_run 的 node 模式复核 ' +
-                        node.id +
-                        '，没过就修，别让用户处理过程问题。'
-                      : undefined,
+                    node?.stepReview === 'awaiting_execution'
+                      ? '先核对已有执行线程，完成当前任务并取得验证回执后再整体验收。'
+                      : node
+                        ? '先处理这一步。用 qa_acceptance_run 的 node 模式复核 ' +
+                          node.id +
+                          '，没过就修，别让用户处理过程问题。'
+                        : undefined,
                     remaining.length
                       ? '当前未完成任务（任务号、状态、负责人、依赖）' +
                         JSON.stringify(remaining) +
@@ -4908,8 +4938,7 @@ export class NativeSessionRunner {
                       node: node && {
                         id: node.id,
                         reason: node.acceptance?.reason,
-                        required:
-                          'qa_acceptance_run mode=node before advancing',
+                        required: nodeAction(node),
                       },
                       open: open.slice(0, 6),
                       remaining,

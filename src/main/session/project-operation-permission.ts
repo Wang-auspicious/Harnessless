@@ -318,6 +318,7 @@ function routineOperation(
         wf,
         cp.taskId,
         JSON.parse(String(row.scope_json)),
+        repo.verifyCommand,
       );
       if (
         !pinnedVerificationAllowed(
@@ -429,7 +430,12 @@ function routineOperation(
         !scope.ownsFrozenTask?.(binding.taskId)
       )
         return false;
-      const plan = frozenExecution(wf, binding.taskId, paths);
+      const plan = frozenExecution(
+        wf,
+        binding.taskId,
+        paths,
+        repo.verifyCommand,
+      );
       if (
         !plan.entry ||
         plan.task.owner !== row.bot_id ||

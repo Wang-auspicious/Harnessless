@@ -8,6 +8,44 @@ import {
 } from '../../src/main/spec-workflow/initial-verification.ts';
 import {summarizeSessionPlan} from '../../src/shared/session-plan-types.ts';
 
+test('a standalone first task can only register its own unambiguous frozen Node test', () => {
+  const scope = ['engine.js', 'tests/engine.test.js'];
+  const task =
+    '- [ ] **Task 1.1.1** Engine <!-- id:1.1.1 deps:- scope:engine.js,tests/engine.test.js -->';
+  const command = 'node --test tests/engine.test.js';
+  const card = '运行 `node --test tests/engine.test.js`。';
+  const legacy = task + '\r\n  - CP-1 ' + card;
+  const structured = task.replace(' -->', ' verify:' + command + ' -->');
+  for (const text of [legacy, structured]) {
+    assert.deepEqual(initialVerification(text, scope, card, command), {
+      command: 'node --test tests/engine.test.js',
+      http: false,
+    });
+  }
+  const other = 'node --test tests/other.test.js';
+  assert.equal(
+    initialVerification(legacy, scope, card, command + ' && echo ok'),
+    undefined,
+  );
+  assert.equal(
+    initialVerification(legacy + '\n  - `' + other + '`', scope, card, command),
+    undefined,
+  );
+  assert.equal(
+    initialVerification(legacy.replace(command, other), scope, other, other),
+    undefined,
+  );
+  assert.equal(
+    initialVerification(
+      task + '\n- [ ] **T2** Next <!-- deps:1.1.1 -->\n  - ' + card,
+      scope,
+      card,
+      command,
+    ),
+    undefined,
+  );
+});
+
 test('only an exact new root manifest can bootstrap future QA scripts', () => {
   const scope = ['package.json', 'server.mjs', 'public/index.html'];
   const tasks = [

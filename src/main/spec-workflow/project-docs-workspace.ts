@@ -17,6 +17,7 @@ import {
   sep,
 } from 'node:path';
 import {
+  BASELINE_FILENAMES,
   parseDocFrontmatter,
   runConsistencyGate,
   type ConsistencyGateReport,
@@ -75,13 +76,6 @@ const IGNORED_DIRS = new Set([
   'evidence',
 ]);
 
-const BASELINE_FILENAMES = new Set([
-  'CONSTRAINTS.md',
-  'CONTEXT.md',
-  'DECISIONS.md',
-  'HANDOFF.md',
-]);
-
 export function assertSafeWorkspaceDocPath(
   workspacePath: string,
   relPath: string,
@@ -116,7 +110,7 @@ function classifyDoc(relPath: string): {
   if (isBoard) {
     return {group: 'boards', changeId: null, docType: 'board', isBoard: true};
   }
-  if (BASELINE_FILENAMES.has(base)) {
+  if (BASELINE_FILENAMES.some(name => name === base)) {
     const docType = base.replace(/\.md$/i, '').toLowerCase() as ManagedDocType;
     return {group: 'baseline', changeId: null, docType, isBoard: false};
   }
@@ -427,11 +421,7 @@ export function initProjectBaselineDocs(
   const root = resolve(workspacePath);
   const projectName = basename(root) || 'Workspace';
   const created: string[] = [];
-  const kinds: readonly (
-    'CONSTRAINTS.md' | 'CONTEXT.md' | 'DECISIONS.md' | 'HANDOFF.md'
-  )[] = ['CONSTRAINTS.md', 'CONTEXT.md', 'DECISIONS.md', 'HANDOFF.md'];
-
-  for (const kind of kinds) {
+  for (const kind of BASELINE_FILENAMES) {
     const relPath = subDir ? `${subDir}/${kind}` : kind;
     const full = assertSafeWorkspaceDocPath(root, relPath);
     if (!existsSync(full) && !existsSync(join(root, kind))) {

@@ -1,18 +1,25 @@
 import {readFileSync, realpathSync} from 'node:fs';
 import {join, relative} from 'node:path';
 import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
+import {isConfiguredVerifyCommand} from '../../shared/repository-verification.ts';
 import type {ForgeStore} from '../persistence/database.ts';
 import {sha256Text, sha256Canonical} from '../core/canonical-json.ts';
 import {scopesOverlap} from '../core/glob-scope.ts';
 import {parseTasksMarkdown} from '../orchestration/spec-task-graph.ts';
 import {fixedLoopbackPort} from './static-entry-verification.ts';
-import {initialVerification, nodeTestFiles} from './initial-verification.ts';
+import {
+  initialTask,
+  frozenPythonModule,
+  initialVerification,
+  nodeTestFiles,
+} from './initial-verification.ts';
 import {isSafeRelativeFilePath} from './scoped-file-path.ts';
 
 export function frozenExecution(
   wf: RequirementSpecWorkflow,
   taskId: string,
   scope: readonly string[],
+  registeredCommand = '',
 ) {
   const manifest = wf.freezeManifest;
   const binding = wf.taskBindings?.find(b => b.taskId === taskId);
@@ -45,22 +52,28 @@ export function frozenExecution(
     parsed.errors.length ||
     !task?.scope ||
     scope.length !== task.scope.length ||
+    new Set(scope).size !== scope.length ||
     !scope.every(p => task.scope?.includes(p))
   )
     throw Error('Frozen task scope mismatch.');
   const card = read(task.specFile || 'tasks/Task-' + task.id + '.md');
   const qa = read('test.md');
-  const initial = initialVerification(markdown, scope, card, qa);
-  const first = rows.find(
-    t => t.scope?.includes('package.json') && !t.deps.length,
-  );
-  const entryCard = first
-    ? read(first.specFile || 'tasks/Task-' + first.id + '.md')
-    : '';
-  const entry = first?.scope
+  const first = initialTask(rows);
+  const entryCard =
+    first === task
+      ? card
+      : first
+        ? read(first.specFile || 'tasks/Task-' + first.id + '.md')
+        : '';
+  const proposed = first?.scope
     ? initialVerification(markdown, first.scope, entryCard, qa)
     : undefined;
-  const command = task.verifyCommand ?? '';
+  const hasOtherCommand =
+    isConfiguredVerifyCommand(registeredCommand) &&
+    registeredCommand.trim() !== proposed?.command;
+  const entry = !proposed?.scripts && hasOtherCommand ? undefined : proposed;
+  const initial = first === task ? entry : undefined;
+  const command = task.verifyCommand ?? initial?.command ?? '';
   const tests = nodeTestFiles(command);
   const dependencies = new Set(task.deps);
   for (const id of dependencies) {
@@ -87,8 +100,8 @@ export function frozenExecution(
     (tests.length && tests.every(file => scope.includes(file)))
       ? command
       : /^npm(?:\.cmd)? test$/.test(command) &&
-          entry &&
-          nodeTestFiles(entry.scripts.test!).some(file => scope.includes(file))
+          entry?.scripts?.test &&
+          nodeTestFiles(entry.scripts.test).some(file => scope.includes(file))
         ? entry.scripts.test
         : undefined;
   if (entry && !taskTest && !(entry.http && command === 'npm start'))
@@ -118,12 +131,13 @@ export function frozenExecution(
     task,
     rows,
     initial,
+    moduleTest: first === task && !entry ? frozenPythonModule(card) : undefined,
     entry,
     entryCard,
     taskTest,
     inheritedSuite,
     conflictPort:
-      initial && !initial.http && initial.scripts.start === 'node server.mjs'
+      initial && !initial.http && initial.scripts?.start === 'node server.mjs'
         ? fixedLoopbackPort(card, qa)
         : undefined,
     card,

@@ -32,6 +32,7 @@ import type {ConversationPlanItem, V4SseEvent} from '../../shared/v4-types.ts';
 import {nodeAcceptancePlan} from '../verification/testing/node-acceptance.ts';
 import {SessionJournalStore} from './session-journal-store.ts';
 import {SpecWorkflowStore} from '../spec-workflow/spec-workflow-store.ts';
+import {draftDocumentWorkflow} from '../spec-workflow/draft-document-gate.ts';
 
 const DEFAULT_CHANNEL_ID = 'ch-req-room';
 const DEFAULT_PHASE_TITLE = 'Phase 1: 执行计划';
@@ -698,12 +699,17 @@ function parseSpecTasksMarkdown(
   return Array.from(phaseMap.values()).filter(p => p.tasks.length > 0);
 }
 
+interface PlanThread extends ThreadFact {
+  readonly publishedWorkflowId?: string;
+  readonly scope?: readonly string[];
+}
+
 function collectSessionThreadFacts(
   store: ForgeStore,
   sessionId: string,
   frozenWorkspace?: string,
-): {readonly threads: ThreadFact[]; readonly latestThreadEventId: number} {
-  const threads: ThreadFact[] = [];
+): {readonly threads: PlanThread[]; readonly latestThreadEventId: number} {
+  const threads: PlanThread[] = [];
   const seen = new Set<string>();
   let latestThreadEventId = 0;
 
@@ -711,6 +717,14 @@ function collectSessionThreadFacts(
     const rows = store.db
       .prepare(
         `SELECT id, title, goal, status, bot_id, model_label, created_at, updated_at,
+         CASE WHEN json_valid(scope_json) THEN scope_json END scope_json,
+         (SELECT CASE WHEN e.kind='draft-documents-written' AND json_valid(e.data_json)
+                   AND json_array_length(e.data_json,'$.files')>0
+                   THEN json_extract(e.data_json,'$.workflowId') END
+          FROM chief_thread_events e WHERE e.thread_id=chief_threads.id
+          AND e.kind IN ('draft-documents-written','instruction','worker-start','worker-end',
+                         'worker-failed','failed-checkpoint','rollback')
+          ORDER BY e.id DESC LIMIT 1) published_workflow_id,
          (SELECT json_extract(data_json,'$.taskId') FROM chief_thread_events e WHERE e.thread_id=chief_threads.id AND e.kind='frozen-task-binding' AND json_valid(data_json) ORDER BY e.id DESC LIMIT 1) binding_id,
          (SELECT CASE WHEN e.kind='worker-end' AND json_valid(e.data_json) THEN substr(json_extract(e.data_json,'$.summary'),1,12000) END
           FROM chief_thread_events e WHERE e.thread_id=chief_threads.id AND e.kind IN ('worker-start','worker-end','worker-failed') ORDER BY e.id DESC LIMIT 1) receipt
@@ -723,13 +737,23 @@ function collectSessionThreadFacts(
       seen.add(id);
       const ownerLabel =
         trimStr(r.bot_id) || trimStr(r.model_label) || undefined;
+      const publishedWorkflowId = trimStr(r.published_workflow_id);
+      const scope = r.scope_json ? JSON.parse(String(r.scope_json)) : [];
       threads.push({
         id,
+        publishedWorkflowId,
+        scope:
+          Array.isArray(scope) && scope.every(p => typeof p === 'string')
+            ? scope
+            : [],
         bindingId: trimStr(r.binding_id) || undefined,
         receipt: r.binding_id ? trimStr(r.receipt) : undefined,
         title: normalizePlanTaskTitle(String(r.title ?? id)),
         goal: String(r.goal ?? ''),
-        status: mapThreadStatusToPlanStatus(String(r.status ?? 'ready')),
+        status:
+          r.status === 'ready' && publishedWorkflowId && !r.binding_id
+            ? 'completed'
+            : mapThreadStatusToPlanStatus(String(r.status ?? 'ready')),
         ownerLabel,
         createdAt: String(r.created_at ?? r.updated_at ?? ''),
         updatedAt: String(r.updated_at ?? r.created_at ?? ''),
@@ -838,6 +862,34 @@ function collectSessionThreadFacts(
   return {threads, latestThreadEventId};
 }
 
+function threadPhase(
+  threads: readonly ThreadFact[],
+  authoring = false,
+): SessionPlanPhase {
+  const id = authoring ? 'spec-authoring' : 'phase-1';
+  const title = authoring ? '规格编写' : DEFAULT_THREADS_PHASE_TITLE;
+  return {
+    id,
+    title,
+    order: authoring ? 0 : 1,
+    totalCount: threads.length,
+    completedCount: threads.filter(thread => thread.status === 'completed')
+      .length,
+    tasks: threads.map((th, idx) => ({
+      id: th.id,
+      code: `Task 1.${idx + 1}`,
+      title: th.title || th.id,
+      ...(th.goal.trim() ? {description: th.goal.trim()} : {}),
+      phaseId: id,
+      phaseTitle: title,
+      status: th.status,
+      linkedThreadId: th.id,
+      ...(th.ownerLabel ? {ownerLabel: th.ownerLabel} : {}),
+      updatedAt: th.updatedAt || th.createdAt || new Date().toISOString(),
+    })),
+  };
+}
+
 const normalizeMatchText = (text: string): string =>
   text
     .toLowerCase()
@@ -915,7 +967,7 @@ function mergeTaskStatusWithThread(
 
 function overlayThreadsOnPhases(
   phases: readonly RawPhaseSeed[],
-  threads: readonly ThreadFact[],
+  threads: readonly PlanThread[],
   planUpdatedAt: string,
 ): Omit<SessionPlanPhase, 'completedCount' | 'totalCount'>[] {
   if (threads.length === 0) return [...phases];
@@ -924,6 +976,7 @@ function overlayThreadsOnPhases(
   for (const phase of phases) {
     for (const task of phase.tasks) {
       for (const thread of threads) {
+        if (thread.publishedWorkflowId) continue;
         const score = scoreThreadMatch(task, thread);
         if (score > 0) pairs.push({taskId: task.id, thread, score});
       }
@@ -1206,7 +1259,12 @@ export function projectSessionPlan(
   }
 
   let channelId =
-    resolvedChannelId ?? snapshot?.channelId ?? DEFAULT_CHANNEL_ID;
+    resolvedChannelId ??
+    snapshot?.channelId ??
+    (frozen
+      ? normalizeSessionChannelId(store, sessionId, 'main')
+      : undefined) ??
+    DEFAULT_CHANNEL_ID;
   let source: SessionPlanSource = 'threads';
   let phases: Omit<SessionPlanPhase, 'completedCount' | 'totalCount'>[] = [];
   let updatedAt = '';
@@ -1352,25 +1410,7 @@ export function projectSessionPlan(
 
   if (phases.length === 0 && threads.length > 0) {
     source = 'threads';
-    phases = [
-      {
-        id: 'phase-1',
-        title: DEFAULT_THREADS_PHASE_TITLE,
-        order: 1,
-        tasks: threads.map((th, idx) => ({
-          id: th.id,
-          code: `Task 1.${idx + 1}`,
-          title: th.title || th.id,
-          ...(th.goal.trim() ? {description: th.goal.trim()} : {}),
-          phaseId: 'phase-1',
-          phaseTitle: DEFAULT_THREADS_PHASE_TITLE,
-          status: th.status,
-          linkedThreadId: th.id,
-          ...(th.ownerLabel ? {ownerLabel: th.ownerLabel} : {}),
-          updatedAt: th.updatedAt || th.createdAt || new Date().toISOString(),
-        })),
-      },
-    ];
+    phases = [threadPhase(threads)];
   }
 
   const missingTaskCards = activeChangeId
@@ -1381,9 +1421,31 @@ export function projectSessionPlan(
   const parents = new Set(phases.flatMap(p => p.tasks.map(t => t.parentId)));
   phases = phases.map(phase => ({
     ...phase,
-    tasks: phase.tasks.flatMap(task =>
-      parents.has(task.id) ? [task] : [task, ...taskCardSteps(task)],
-    ),
+    tasks: phase.tasks.flatMap(task => {
+      if (parents.has(task.id)) return [task];
+      const steps = taskCardSteps(task);
+      if (
+        steps.length > 1 &&
+        frozen?.wf.triage?.tier === 'T1' &&
+        task.workflowId === frozen.wf.id &&
+        task.bindingId
+      ) {
+        if (
+          (!task.integratedTree && task.status !== 'completed') ||
+          task.writerBusy ||
+          ['blocked', 'failed', 'in_progress'].includes(task.status)
+        )
+          return [
+            {...task, stepReview: 'awaiting_execution' as const},
+            ...steps,
+          ];
+        return [
+          {...task, stepReview: 'batch' as const},
+          ...steps.map(step => ({...step, deps: undefined})),
+        ];
+      }
+      return [task, ...steps];
+    }),
   }));
 
   if (activeChangeId && ws && source !== 'threads') {
@@ -1394,6 +1456,32 @@ export function projectSessionPlan(
     );
   }
   const previousPlans: SessionPlanHistoryEntry[] = [];
+  let authoringPhase: SessionPlanPhase | undefined;
+  if (draft && (managedDraft || draft.freezeManifest)) {
+    const writers = threads.filter(
+      thread =>
+        !thread.bindingId &&
+        thread.createdAt >= draft.createdAt &&
+        (thread.publishedWorkflowId
+          ? thread.publishedWorkflowId === draft.id
+          : managedDraft && draftDocumentWorkflow([draft], thread.scope ?? [])),
+    );
+    if (writers.length) {
+      const phase = threadPhase(writers, true);
+      if (managedDraft) authoringPhase = phase;
+      else
+        previousPlans.push({
+          id: 'authoring-' + draft.id,
+          turnId: draft.id,
+          label: phase.title,
+          phases: [phase],
+          completedCount: phase.completedCount,
+          totalCount: phase.totalCount,
+          percent: Math.round((100 * phase.completedCount) / phase.totalCount),
+          updatedAt: draft.freezeManifest!.frozenAt,
+        });
+    }
+  }
   for (const older of distinctSnapshots.slice(
     frozen || separateDraft ? 0 : 1,
   )) {
@@ -1436,24 +1524,20 @@ export function projectSessionPlan(
     }
   }
 
-  const completedThreads = threads.filter(t => t.status === 'completed').length;
-  const activeThreads = threads.filter(t => t.status === 'in_progress').length;
-  const failedThreads = threads.filter(
-    t => t.status === 'failed' || t.status === 'blocked',
-  ).length;
+  if (authoringPhase) {
+    for (const item of authoringPhase.tasks)
+      if (item.updatedAt > updatedAt) updatedAt = item.updatedAt;
+  }
   const revision = frozen
     ? Math.max(Date.parse(updatedAt) || 0, Date.parse(frozen.wf.updatedAt) || 0)
     : Math.max(
         1,
         snapshotSeq * 1000 +
           latestThreadEventId * 10 +
-          completedThreads * 3 +
-          activeThreads * 2 +
-          failedThreads +
           phases.reduce((acc, p) => acc + p.tasks.length, 0),
       );
 
-  return summarizeSessionPlan({
+  const plan = summarizeSessionPlan({
     sessionId,
     channelId,
     revision,
@@ -1463,6 +1547,7 @@ export function projectSessionPlan(
     ...(previousPlans.length > 0 ? {previousPlans} : {}),
     updatedAt: updatedAt || new Date().toISOString(),
   });
+  return authoringPhase ? {...plan, authoringPhase} : plan;
 }
 
 export function publishSessionPlanUpdate(

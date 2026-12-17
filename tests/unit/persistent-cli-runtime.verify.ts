@@ -20,6 +20,24 @@ import {
 } from '../../src/main/session/persistent-cli/pi-extension-dialogs.ts';
 
 describe('Persistent CLI runtime invariants & fallbacks', () => {
+  it('limits larger replies to the pending resume ID and resets the cap for the next line', () => {
+    const received: unknown[] = [];
+    const dropped: number[] = [];
+    const framer = new NdjsonLineFramer({
+      maxLineBytes: 256,
+      allowLargeResponse: id => id === 7,
+      onRecord: record => received.push(record.id),
+      onOversizedLine: line => dropped.push(line.maxLineBytes),
+    });
+    const reply = (id: number, size: number) =>
+      JSON.stringify({id, result: {text: 'x'.repeat(size)}}) + '\n';
+    const large = reply(7, 330);
+    framer.push(large.slice(0, 180));
+    framer.push(large.slice(180) + reply(8, 330) + reply(7, 600) + reply(9, 1));
+    assert.deepEqual(received, [7, 9]);
+    assert.deepEqual(dropped, [256, 512]);
+  });
+
   it('NdjsonLineFramer tolerates non-JSON startup warnings and recovers lifecycle headers from oversized lines', () => {
     const records: Record<string, unknown>[] = [];
     const nonJson: string[] = [];

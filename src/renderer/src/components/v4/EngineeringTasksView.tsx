@@ -35,7 +35,11 @@ import {
   type DrawerTaskItem,
 } from './CenterEdgeTaskDrawer.tsx';
 import {nodeAcceptanceLabel} from '../../../../main/orchestration/spec-task-graph.ts';
-import type {SessionPlanView} from '../../../../shared/session-plan-types.ts';
+import {
+  displayedPlanProgress,
+  isDevelopmentComplete,
+  type SessionPlanView,
+} from '../../../../shared/session-plan-types.ts';
 import './engineering-tasks.css';
 
 export interface EngineeringTasksViewProps {
@@ -483,6 +487,7 @@ export function EngineeringTasksView({
       ? sessionPlan
       : null;
   const showingPlan = Boolean(plan && !selectedTaskId);
+  const progress = plan && displayedPlanProgress(plan);
   const effectiveSelectedId = showingPlan
     ? undefined
     : selectedTaskId &&
@@ -860,7 +865,7 @@ export function EngineeringTasksView({
           {switcherOpen && (
             <div className="eno-switcher-menu" role="menu">
               <div className="eno-switcher-list">
-                {plan && (
+                {plan && progress && (
                   <button
                     type="button"
                     role="menuitem"
@@ -879,7 +884,7 @@ export function EngineeringTasksView({
                       {t(language, '执行计划', 'Execution plan')}
                     </span>
                     <span className="eno-switcher-repo">
-                      {plan.completedCount}/{plan.totalCount}
+                      {progress.doneCount}/{progress.totalCount}
                     </span>
                   </button>
                 )}
@@ -1014,7 +1019,7 @@ export function EngineeringTasksView({
 
       {/* Pure Enobase Living Document Canvas */}
       <main className="eno-canvas" data-testid="living-task-document">
-        {showingPlan && plan ? (
+        {showingPlan && plan && progress ? (
           <article
             className="eno-task-sheet eno-plan"
             data-testid="session-task-sheet"
@@ -1022,15 +1027,34 @@ export function EngineeringTasksView({
             <h1>
               {t(language, '执行计划', 'Execution plan')}{' '}
               <small>
-                {plan.completedCount} / {plan.totalCount}
+                {plan.authoringPhase
+                  ? t(language, '规格编写 ', 'Drafts ')
+                  : plan.source === 'spec_tasks' &&
+                    t(language, '开发完成 ', 'Developed ')}
+                {progress.doneCount} / {progress.totalCount}
+                {plan.authoringPhase
+                  ? t(
+                      language,
+                      ` · 开发计划 ${plan.totalCount} 项`,
+                      ` · ${plan.totalCount} planned`,
+                    )
+                  : plan.source === 'spec_tasks' &&
+                    t(
+                      language,
+                      ` · 独立验收 ${plan.completedCount}/${plan.totalCount}`,
+                      ` · Verified ${plan.completedCount}/${plan.totalCount}`,
+                    )}
               </small>
             </h1>
-            {plan.phases.map(phase => (
+            {progress.phases.map(phase => (
               <section key={phase.id}>
                 <h2>
-                  {phase.title}
+                  {phase === plan.authoringPhase
+                    ? t(language, '规格编写', 'Specification')
+                    : phase.title}
                   <small>
-                    {phase.completedCount} / {phase.totalCount}
+                    {phase.developmentCount ?? phase.completedCount} /{' '}
+                    {phase.totalCount}
                   </small>
                 </h2>
                 {phase.tasks.map(task => (
@@ -1048,7 +1072,12 @@ export function EngineeringTasksView({
                     }
                   >
                     <i
-                      className={'ced-task-dot is-' + task.status}
+                      className={
+                        'ced-task-dot is-' +
+                        (isDevelopmentComplete(task)
+                          ? 'completed'
+                          : task.status)
+                      }
                       aria-hidden
                     />
                     <small>{task.code}</small>
@@ -1061,6 +1090,9 @@ export function EngineeringTasksView({
                       )}
                     </span>
                     <small>
+                      {isDevelopmentComplete(task) &&
+                        task.status !== 'completed' &&
+                        t(language, '已开发 · ', 'Built · ')}
                       {task.acceptance && task.acceptance.state !== 'ready'
                         ? nodeAcceptanceLabel(task, language)
                         : task.status === 'completed'

@@ -73,7 +73,7 @@ const description: Record<ChiefToolName, string> = {
   thread_search_history:
     '按关键词、工程或状态检索历史线程、运行记录与邮箱消息，便于定位并恢复过往线程。',
   thread_resume:
-    '按 threadId 恢复历史线程（必要时原位重建隔离工作树并保留分支血缘），可选直接附带新指令继续推进。',
+    '按 threadId 恢复历史线程（必要时原位重建隔离工作树并保留分支血缘），可选直接附带新指令继续推进。工程线程只核查不改文件时传 readOnly=true，运行测试优先用 verify_run_gates。',
   thread_mailbox_check:
     '检查当前运行或会话的未读邮箱消息与自包含待拍板决策包，可选原子认领投递批次并标记 taken_by。',
   thread_reply:
@@ -91,7 +91,7 @@ const description: Record<ChiefToolName, string> = {
   project_supervision_pulse:
     '一键巡检当前项目全局健康度：WIP 并发负载、沉默卡死线程、偷懒/未验证标记、未读邮箱与超时待拍板决策包。',
   thread_steer:
-    '向已有线程提交继续、暂停、回退或切换模式的指令。继续执行时指定不同模型须填写 modelChangeReason 并经过人工确认。',
+    '向已有线程提交继续、暂停、回退或切换模式的指令。继续执行时指定不同模型须填写 modelChangeReason 并经过人工确认。工程线程只核查不改文件时传 readOnly=true，运行测试优先用 verify_run_gates。',
   thread_fanout_subagents: '向不重叠的文件域或多个只读方向派发子任务。',
   task_upsert: '在任务所属的真实工程创建或更新任务。',
   twin_update_checkpoint: '在运行线程中更新有依据的检查点。',

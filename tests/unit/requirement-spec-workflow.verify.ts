@@ -875,6 +875,103 @@ test('parseBotCritiqueReply extracts backtick, bold, numbered, heading, and Chin
   assert.equal(findings[4]!.targetDoc, 'spec.md');
 });
 
+test('T1 merges one repair, requires fresh votes and retires an older optional QA revision on a new snapshot', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'hl-compact-review-'));
+  const workspacePath = join(root, 'project');
+  const db = new DatabaseSync(':memory:');
+  try {
+    existingChange(workspacePath, 'timer', ['Show the remaining time']);
+    const path = join(workspacePath, 'docs/changes/timer/test.md');
+    const botWorkspaces = new BotWorkspaceStore(root);
+    for (const id of [
+      'pm-analyst',
+      'independent-critic',
+      'qa-visual-verifier',
+    ]) {
+      botWorkspaces.update(id, {
+        primaryCli: 'pi',
+        model: 'opencode-go/glm-5.3-flash',
+        status: 'enabled',
+      });
+    }
+    let annotationId = '';
+    let quote = '';
+    const botGroups = new BotGroupRuntime({
+      db,
+      botWorkspaces,
+      gateway: {} as never,
+      invokeMember: async ({bot}) => {
+        const text = !annotationId
+          ? '[BLOCKING] [test.md#L13] 已有用户会话时直接打开默认浏览器可能复用个人配置并修改历史，' +
+            (bot.id === 'pm-analyst' ? '影响用户' : '无法隔离') +
+            ' | 复用配置 | 使用 `--user-data-dir`'
+          : 'REVIEW_VOTE ' +
+            JSON.stringify({
+              id: annotationId,
+              stance: bot.id === 'qa-visual-verifier' ? 'revise' : 'agree',
+              note: 'Check the isolated session in test.md.',
+              quote,
+            }) +
+            '\nAPPROVE';
+        return {text, modelLabel: 'pi · opencode-go/glm-5.3-flash'};
+      },
+    });
+    const service = new SpecWorkflowService({db, botWorkspaces, botGroups});
+    const wf = await service.startWorkflow({
+      workspacePath,
+      changeId: 'timer',
+      rawRequest: 'Show the remaining time',
+    });
+    assert.equal(wf.triage?.tier, 'T1');
+    const first = await service.runBotGroupReview(wf.id);
+    assert.equal(first.reviewRounds[0]?.blockingCount, 1);
+    assert.equal(first.critiqueFindings.length, 1);
+    const unchanged = await service.runBotGroupReview(wf.id, {
+      skipUnchangedRejection: true,
+    });
+    assert.equal(unchanged.reviewRounds.length, 1);
+    assert.equal(unchanged.status, 'changes_requested');
+    annotationId = first.critiqueFindings[0]!.annotationId!;
+    quote = 'Isolate browser storage';
+    writeFileSync(path, readFileSync(path, 'utf8') + quote);
+    service.reviseWorkflow(wf.id, {
+      resolveFindings: {'CRIT-R1-1': 'Use temporary storage.'},
+    });
+    const rejected = await service.runBotGroupReview(wf.id, {
+      botIds: ['pm-analyst', 'independent-critic', 'qa-visual-verifier'],
+    });
+    assert.equal(rejected.status, 'changes_requested');
+    assert.equal(rejected.reviewRounds.at(-1)?.outcome, 'changes_requested');
+    assert.throws(() => service.freezeWorkflow(wf.id), /阻塞级文档批注/);
+    writeFileSync(
+      path,
+      readFileSync(path, 'utf8').replace(
+        quote,
+        'Use a temporary profile and remove it on exit.',
+      ),
+    );
+    service.reviseWorkflow(wf.id);
+    const missing = await service.runBotGroupReview(wf.id);
+    assert.equal(missing.reviewRounds.at(-1)?.outcome, 'partial');
+    assert.equal(missing.critiqueFindings[0]?.status, 'open');
+    quote = 'Use a temporary profile and remove it on exit.';
+    const verified = await service.runBotGroupReview(wf.id);
+    assert.deepEqual(
+      verified.reviewRounds
+        .at(-1)
+        ?.participants.map(p => p.botId)
+        .sort(),
+      ['independent-critic', 'pm-analyst'],
+    );
+    assert.equal(verified.critiqueFindings[0]?.status, 'resolved');
+    assert.equal(verified.status, 'ready_to_freeze');
+    assert.equal(service.freezeWorkflow(wf.id).status, 'frozen');
+  } finally {
+    db.close();
+    await rm(root, {recursive: true, force: true});
+  }
+});
+
 test('Partial review round with any failed reviewer cannot mark approved, claim crossVendor, or freeze', async t => {
   const scratch = mkdtempSync(join(tmpdir(), 'harnessless-partial-review-'));
   const targetWs = join(scratch, 'target-app');

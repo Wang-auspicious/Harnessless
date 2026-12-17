@@ -23,6 +23,7 @@ export interface NodeAcceptance {
 
 export interface SessionPlanTaskItem {
   readonly acceptance?: NodeAcceptance;
+  readonly stepReview?: 'awaiting_execution' | 'batch';
   readonly reportedComplete?: boolean;
   readonly integratedTree?: string;
   readonly id: string;
@@ -66,6 +67,7 @@ export interface SessionPlanPhase {
   readonly title: string;
   readonly order: number;
   readonly tasks: readonly SessionPlanTaskItem[];
+  readonly developmentCount?: number;
   readonly completedCount: number;
   readonly totalCount: number;
 }
@@ -89,9 +91,11 @@ export interface SessionPlanView {
   readonly changeId?: string;
   readonly missingTaskCards?: readonly string[];
   readonly phases: readonly SessionPlanPhase[];
+  readonly authoringPhase?: SessionPlanPhase;
   readonly previousPlans?: readonly SessionPlanHistoryEntry[];
   readonly totalCount: number;
   readonly completedCount: number;
+  readonly developmentCount?: number;
   readonly reviewCount?: number;
   readonly stepCount?: number;
   readonly readyCount?: number;
@@ -200,6 +204,27 @@ export function isSessionPlanStep(task: SessionPlanTaskItem) {
   return !!task.parentId && /\/step-\d+$/.test(task.id);
 }
 
+export function isDevelopmentComplete(task: SessionPlanTaskItem): boolean {
+  return (
+    !task.stale &&
+    task.acceptance?.state !== 'failed' &&
+    (task.status === 'completed' ||
+      (task.reportedComplete === true &&
+        (task.status === 'pending' || task.status === 'in_review')))
+  );
+}
+
+export function displayedPlanProgress(plan: SessionPlanView) {
+  const current = plan.authoringPhase ?? plan;
+  return {
+    doneCount: current.developmentCount ?? current.completedCount,
+    totalCount: current.totalCount,
+    phases: plan.authoringPhase
+      ? [plan.authoringPhase, ...plan.phases]
+      : plan.phases,
+  };
+}
+
 export function summarizeSessionPlan(input: {
   readonly sessionId: string;
   readonly channelId: string;
@@ -232,11 +257,13 @@ export function summarizeSessionPlan(input: {
 
   const phases: SessionPlanPhase[] = input.phases.map(phase => {
     let phaseDone = 0;
+    let developmentCount = 0;
     for (const task of phase.tasks) {
       if (isSessionPlanStep(task)) {
         stepCount++;
         continue;
       }
+      if (isDevelopmentComplete(task)) developmentCount++;
       if (task.status === 'pending' || task.status === 'in_review') {
         if (
           task.acceptance?.state === 'waiting' ||
@@ -265,6 +292,7 @@ export function summarizeSessionPlan(input: {
     }
     return {
       ...phase,
+      developmentCount,
       completedCount: phaseDone,
       totalCount: phase.tasks.filter(task => !isSessionPlanStep(task)).length,
     };
@@ -288,6 +316,7 @@ export function summarizeSessionPlan(input: {
       : {}),
     totalCount,
     completedCount,
+    developmentCount: phases.reduce((n, p) => n + (p.developmentCount ?? 0), 0),
     stepCount,
     reviewCount,
     readyCount,
