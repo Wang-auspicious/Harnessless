@@ -4525,9 +4525,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           ? liveToolEvents.get(trace.callId)
           : undefined;
         const traceCommand =
-          typeof trace.toolInput?.['command'] === 'string'
+          trace.shell?.command ??
+          (typeof trace.toolInput?.['command'] === 'string'
             ? trace.toolInput['command']
-            : undefined;
+            : undefined);
         const tracePath =
           trace.fileChange?.path ??
           trace.fileRead?.path ??
@@ -4555,6 +4556,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             status: trace.ok ? 'completed' : 'failed',
             path: tracePath,
             command: traceCommand,
+            exitCode: trace.shell?.exitCode,
             output: resolvedFileChange?.patch ?? trace.summary,
             fileRead: trace.fileRead,
             toolInput: trace.toolInput,
@@ -4705,6 +4707,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       });
       const traceForAudit = readThreadIntermediateTrace(sql, thread.id, {
         limit: 40,
+        currentTurnOnly: true,
       });
       const inspectPathForAudit =
         thread.worktreePath && !isReadOnly && !review && !qualityEvidence
@@ -6470,7 +6473,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     },
     thread_audit_turn(input: ChiefToolInput<'thread_audit_turn'>) {
       const thread = get(input.threadId, true);
-      const trace = readThreadIntermediateTrace(sql, thread.id, {limit: 50});
+      const trace = readThreadIntermediateTrace(sql, thread.id, {
+        limit: 50,
+        currentTurnOnly: true,
+      });
       const inspectPath = resolveThreadInspectPath(thread);
       const diff = inspectPath
         ? inspectThreadWorktreeDiff({

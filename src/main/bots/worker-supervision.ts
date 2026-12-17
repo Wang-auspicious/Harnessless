@@ -16,6 +16,8 @@
  */
 
 import {execFileSync} from 'node:child_process';
+import {win32} from 'node:path';
+import {parseCommandChain} from '../verification/sandbox/command-chain.ts';
 import {existsSync, readFileSync} from 'node:fs';
 import type {DatabaseSync} from 'node:sqlite';
 import {scopesOverlap} from '../core/glob-scope.ts';
@@ -75,6 +77,7 @@ export interface ThreadIntermediateTraceResult {
   readonly toolCallCount: number;
   readonly failedToolCount: number;
   readonly testCommandsRun: readonly string[];
+  readonly hasInteractiveCheck: boolean;
   readonly entries: readonly IntermediateTraceEntry[];
   readonly nativeSessionTail: readonly string[];
 }
@@ -186,6 +189,74 @@ const TEST_FILE_PATTERN =
 const TEST_CMD_PATTERN =
   /(?:\b(?:test|pytest|vitest|jest|mocha|cargo\s+test|go\s+test|tsc|typecheck|lint|build|verify|smoke|probe)\b|--test\b)/i;
 
+const BROWSER_ACTION =
+  /(?:^|[._/-])(?:browser|playwright|cdp)[._/-](?:click|navigate|snapshot|take_screenshot|screenshot|fill|press_key|run_code|evaluate|drag|select_option)$/i;
+
+function needsInteractiveCheck(goal: string) {
+  return goal
+    .split(/[。；，\n.!?;]/)
+    .some(
+      clause =>
+        !/(?:无需|不得|禁止|不用|不要|不必|不允许|do not|don't|without|no need to)/i.test(
+          clause,
+        ) &&
+        /实机(?:验收|验证|复验|实测|测试|点击)|实际(?:点击|点开|操作|截图|打开页面)|实点|(?:浏览器|页面)(?:里|中|上)?(?:点击|操作|实测)|(?:run|perform|capture|click|open|test)\b.{0,48}\b(?:browser|playwright|puppeteer|end-to-end|screenshots?)\b/i.test(
+          clause,
+        ),
+    );
+}
+
+const BROWSER_TARGET =
+  /(?:^|[:_./\\-])(?:browser|cdp|e2e|screenshot|visual|playwright|puppeteer|selenium)(?:$|[:_./\\-])/i;
+
+function isBrowserCheck(command: string, unwrap = true): boolean {
+  if (
+    !command ||
+    /(?:^|\s)(?:--help|--version|--list|--dry-run)(?:$|\s)/i.test(command)
+  )
+    return false;
+  try {
+    return parseCommandChain(command).some(({executable, args}) => {
+      const program = win32
+        .basename(executable)
+        .toLowerCase()
+        .replace(/\.(exe|cmd)$/, '');
+      if (unwrap && /^(?:pwsh|powershell|bash|sh|cmd)$/.test(program)) {
+        const index = args.findIndex(arg => /^(?:-command|-c|\/c)$/i.test(arg));
+        return (
+          index >= 0 && isBrowserCheck(args.slice(index + 1).join(' '), false)
+        );
+      }
+      if (['npm', 'yarn', 'pnpm', 'bun'].includes(program))
+        return args[0] === 'run' && BROWSER_TARGET.test(args[1] ?? '');
+      if (
+        program === 'npx' ||
+        program === 'playwright' ||
+        program === 'cypress'
+      ) {
+        const [tool, action] = program === 'npx' ? args : [program, ...args];
+        return (
+          (tool === 'playwright' &&
+            ['test', 'screenshot'].includes(action ?? '')) ||
+          (tool === 'cypress' && action === 'run')
+        );
+      }
+      if (!/^(?:node|python(?:3)?|py|pytest|electron)$/.test(program))
+        return false;
+      const script = args.find(arg => !arg.startsWith('-'));
+      if (script === 'pytest' || program === 'pytest')
+        return args.some(arg => BROWSER_TARGET.test(arg));
+      return (
+        !!script &&
+        BROWSER_TARGET.test(script) &&
+        /\.(?:[cm]?js|[cm]?ts|py)$/i.test(script)
+      );
+    });
+  } catch {
+    return false;
+  }
+}
+
 function normalizeRel(filePath: string): string {
   return filePath.trim().replace(/\\/g, '/').replace(/^\.\//, '');
 }
@@ -223,6 +294,7 @@ export function readThreadIntermediateTrace(
     readonly kinds?: readonly string[];
     readonly limit?: number;
     readonly includeNativeTailLines?: number;
+    readonly currentTurnOnly?: boolean;
     readonly nativeSessionFile?: string | null;
   },
 ): ThreadIntermediateTraceResult {
@@ -259,6 +331,10 @@ export function readThreadIntermediateTrace(
     )
     .get(threadId) as {cnt?: number} | undefined;
 
+  if (options?.currentTurnOnly) {
+    const start = rows.findIndex(row => row.kind === 'worker-start');
+    if (start >= 0) rows.length = start + 1;
+  }
   const filtered = rows
     .filter(r => allowedKinds.has(String(r.kind ?? '')))
     .slice(0, limit)
@@ -267,6 +343,7 @@ export function readThreadIntermediateTrace(
   let toolCallCount = 0;
   let failedToolCount = 0;
   const testCommandsRun: string[] = [];
+  let hasInteractiveCheck = false;
 
   const entries: IntermediateTraceEntry[] = filtered.map(r => {
     const kind = String(r.kind ?? '');
@@ -300,15 +377,24 @@ export function readThreadIntermediateTrace(
                 ? data.text
                 : JSON.stringify(data);
 
-    const isPassedGate =
-      kind === 'gate' &&
-      (data.passed === true || status === 'completed' || status === 'passed');
+    const result = kind === 'tool-result' || kind === 'gate';
+    const success =
+      result &&
+      status !== 'failed' &&
+      status !== 'error' &&
+      data.passed !== false &&
+      (data.exitCode === undefined || data.exitCode === 0) &&
+      (data.passed === true ||
+        status === 'completed' ||
+        status === 'done' ||
+        status === 'passed');
+    const command = typeof data.command === 'string' ? data.command : '';
+    const browserCommand = result && isBrowserCheck(command);
+    if (result && (browserCommand || BROWSER_ACTION.test(toolName ?? '')))
+      hasInteractiveCheck = success;
     if (
-      isPassedGate ||
-      (kind === 'tool-result' &&
-        (status === 'completed' || status === 'done' || status === 'passed') &&
-        typeof data.command === 'string' &&
-        TEST_CMD_PATTERN.test(data.command))
+      success &&
+      (kind === 'gate' || TEST_CMD_PATTERN.test(command) || browserCommand)
     ) {
       const compact = rawCmd.replace(/\s+/g, ' ').trim().slice(0, 180);
       if (compact && !testCommandsRun.includes(compact)) {
@@ -366,6 +452,7 @@ export function readThreadIntermediateTrace(
     toolCallCount,
     failedToolCount,
     testCommandsRun,
+    hasInteractiveCheck,
     entries,
     nativeSessionTail,
   };
@@ -651,6 +738,21 @@ export function evaluateWorkerTurnCompleteness(input: {
         suggestedAction: 'auto_followup',
       });
     }
+  }
+
+  if (
+    input.threadKind === 'research' &&
+    input.status !== 'running' &&
+    needsInteractiveCheck(input.goal) &&
+    !trace?.hasInteractiveCheck
+  ) {
+    signals.push({
+      code: 'UNVERIFIED_COMPLETION',
+      severity: 'high',
+      evidence:
+        'No successful browser interaction or browser check was recorded for this turn. Keep the file findings and assign the missing live check to a worker with browser access.',
+      suggestedAction: 'inspect_trace',
+    });
   }
 
   let verdict: SupervisionVerdict = 'complete';
