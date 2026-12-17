@@ -448,9 +448,20 @@ export function nextNode(
     candidates.find(t => t.acceptance?.state === 'failed') ??
     candidates.find(t => t.status === 'in_progress') ??
     candidates[0];
-  if (mode === 'task' && next?.parentId)
-    return tasks.find(t => t.id === next.parentId && t.stepReview) ?? next;
-  return next;
+  if (!next) return undefined;
+  const owner = next.parentId
+    ? (tasks.find(t => t.id === next.parentId) ?? next)
+    : next;
+  const selected = mode === 'task' && owner.stepReview ? owner : next;
+  const action =
+    !owner.workflowId || !owner.bindingId
+      ? 'inspect'
+      : owner.stepReview === 'awaiting_execution' ||
+          !owner.integratedTree ||
+          !owner.linkedThreadId
+        ? 'execute'
+        : 'verify';
+  return {...selected, action};
 }
 
 const textArtifact =
