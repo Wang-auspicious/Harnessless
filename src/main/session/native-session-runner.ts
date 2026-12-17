@@ -96,6 +96,7 @@ import {
   runnableAcceptance,
 } from '../spec-workflow/change-package-documents.ts';
 import {
+  independentReviewTarget,
   nextNode,
   verifyPlanNode,
 } from '../verification/testing/node-acceptance.ts';
@@ -2137,6 +2138,11 @@ export class NativeSessionRunner {
         toolName: string,
         args: Record<string, unknown>,
       ) => {
+        if (toolName === 'qa_acceptance_run' && args.mode === 'node')
+          independentReviewTarget(
+            currentPlan().phases,
+            String(args.taskId ?? ''),
+          );
         if (
           [
             'thread_spawn',
