@@ -138,6 +138,7 @@ import type {
 import {
   buildHostToolDefinitions,
   normalizePlanUpdatePayload,
+  type NormalizedPlanUpdatePayload,
   startHostToolBridgeServer,
 } from './host-tool-bridge-server.ts';
 import {readReviewPage, reviewFileTools} from '../codex/codex-review-files.ts';
@@ -2295,6 +2296,35 @@ export class NativeSessionRunner {
       let pendingPublication: unknown;
       let pendingReviewDecision = false;
       let activeWorkflowId: string | undefined;
+      const planChange = () => {
+        if (!activeWorkflowId) return initialPlan.changeId;
+        const workflow = this.getSpecWorkflows?.()?.store.get(activeWorkflowId);
+        return workflow && scoped()(workflow) ? workflow.changeId : undefined;
+      };
+      const savePlan = (
+        items: readonly ConversationPlanItem[],
+        phases?: NormalizedPlanUpdatePayload['phases'],
+        changeId = planChange(),
+      ) => {
+        ownsPlan = true;
+        planItems = items;
+        if (!isCurrent()) return;
+        emitEntry(
+          this.journalStore.upsertStreamItem({
+            sessionId: session.id,
+            channelId: post.channelId,
+            turnId,
+            attemptId,
+            kind: 'plan_snapshot',
+            itemKey: buildJournalItemKey('plan_snapshot', turnId, attemptId),
+            status: 'completed',
+            payload: {items, phases, changeId},
+          }),
+        );
+        const projected = currentPlan(true);
+        planItems = conversationPlanItems(projected.phases);
+        return projected;
+      };
       const pendingDecisions = () =>
         this.journalStore
           .pendingDecisions(session.id, post.channelId)
@@ -2883,9 +2913,16 @@ export class NativeSessionRunner {
               args.mode === 'append_phase' || args.mode === 'amend'
                 ? args.mode
                 : 'replace';
+            const changeId = planChange();
             const [priorSnapshot, previous] = this.journalStore
               .listDistinctTurnPlanSnapshots(session.id, post.channelId, 2)
-              .filter(row => !scope || row.createdAt >= scope.startedAt);
+              .filter(
+                row =>
+                  (!scope || row.createdAt >= scope.startedAt) &&
+                  (!changeId ||
+                    !row.payload.changeId ||
+                    row.payload.changeId === changeId),
+              );
             const priorPhases: typeof normalized.phases = priorSnapshot
               ? activeSnapshotPhases(priorSnapshot, previous)
               : [];
@@ -2979,41 +3016,21 @@ export class NativeSessionRunner {
               }
             }
             const effectiveItems = conversationPlanItems(effectivePhases);
-            ownsPlan = true;
-            planItems = effectiveItems;
-            let projectedPlan = null;
-            if (isCurrent()) {
-              const planEntry = this.journalStore.upsertStreamItem({
-                sessionId: session.id,
-                channelId: post.channelId,
-                turnId,
-                attemptId,
-                kind: 'plan_snapshot',
-                itemKey: buildJournalItemKey(
-                  'plan_snapshot',
-                  turnId,
-                  attemptId,
-                ),
-                status: 'completed',
-                payload: {
-                  phases: effectivePhases,
-                  items: effectiveItems,
-                },
-              });
-              emitEntry(planEntry);
-              projectedPlan = currentPlan(true);
-              planItems = conversationPlanItems(projectedPlan.phases);
-            }
+            const projectedPlan = savePlan(
+              effectiveItems,
+              effectivePhases,
+              changeId,
+            );
             const next = projectedPlan && nextNode(projectedPlan.phases);
             result = {
               ok: true,
               mode: updateMode,
               phases: projectedPlan?.phases.length ?? effectivePhases.length,
-              count: planItems.length,
+              count: planItems?.length ?? effectiveItems.length,
               completedCount: projectedPlan?.completedCount ?? 0,
               next: next?.id,
               required: next && nodeAction(next),
-              totalCount: planItems.length,
+              totalCount: planItems?.length ?? effectiveItems.length,
               ...(projectedPlan?.missingTaskCards?.length
                 ? {
                     missingTaskCards: projectedPlan.missingTaskCards,
@@ -4568,25 +4585,7 @@ export class NativeSessionRunner {
 
         const handlePlanUpdate = (items: readonly ConversationPlanItem[]) => {
           const normalized = normalizePlanUpdatePayload({items});
-          const nextItems = normalized?.items ?? items;
-          ownsPlan = true;
-          planItems = nextItems;
-          if (isCurrent()) {
-            const planEntry = this.journalStore.upsertStreamItem({
-              sessionId: session.id,
-              channelId: post.channelId,
-              turnId,
-              attemptId,
-              kind: 'plan_snapshot',
-              itemKey: buildJournalItemKey('plan_snapshot', turnId, attemptId),
-              status: 'completed',
-              payload: normalized
-                ? {phases: normalized.phases, items: normalized.items}
-                : {items: nextItems},
-            });
-            emitEntry(planEntry);
-            planItems = conversationPlanItems(currentPlan(true).phases);
-          }
+          savePlan(normalized?.items ?? items, normalized?.phases);
         };
 
         const poolKey = NativeSessionRunner.persistentKey(

@@ -390,7 +390,13 @@ export function activeSnapshotPhases(
   previous?: SessionJournalEntry,
 ) {
   const phases = parseSnapshotPhases(snapshot.payload, snapshot.updatedAt);
-  if (!previous || !phases.some(p => p.tasks.some(t => taskRange(t.code))))
+  if (
+    !previous ||
+    (snapshot.payload.changeId &&
+      previous.payload.changeId &&
+      snapshot.payload.changeId !== previous.payload.changeId) ||
+    !phases.some(p => p.tasks.some(t => taskRange(t.code)))
+  )
     return phases;
   // Older replacements combined rows and copied a displaced task's title onto its old ID.
   const prior = parseSnapshotPhases(previous.payload, previous.updatedAt);
@@ -498,13 +504,20 @@ function resolveSessionWorkspacePath(
 }
 
 function findActiveTasksMarkdownFile(
+  store: ForgeStore,
   workspacePath: string,
   onlyChange?: string,
+  snapshotChange?: string,
 ): {readonly path: string; readonly mtimeMs: number} | null {
-  const candidates: Array<{readonly path: string; readonly mtimeMs: number}> =
-    [];
+  const candidates: Array<{
+    path: string;
+    mtimeMs: number;
+    changeId: string;
+    managedRoot: boolean;
+  }> = [];
   for (const rel of [join('docs', 'changes'), join('openspec', 'changes')]) {
     const baseDir = join(workspacePath, rel);
+    const managedRoot = rel === join('docs', 'changes');
     if (!existsSync(baseDir)) continue;
     let names: string[];
     try {
@@ -513,11 +526,7 @@ function findActiveTasksMarkdownFile(
       continue;
     }
     for (const name of names) {
-      if (
-        onlyChange &&
-        (name !== onlyChange || rel !== join('docs', 'changes'))
-      )
-        continue;
+      if (onlyChange && (name !== onlyChange || !managedRoot)) continue;
       if (name === 'archive' || name === '_archive' || name.startsWith('.')) {
         continue;
       }
@@ -525,16 +534,37 @@ function findActiveTasksMarkdownFile(
       if (!existsSync(p)) continue;
       try {
         const st = statSync(p);
-        if (st.isFile()) candidates.push({path: p, mtimeMs: st.mtimeMs});
+        if (st.isFile())
+          candidates.push({
+            path: p,
+            mtimeMs: st.mtimeMs,
+            changeId: name,
+            managedRoot,
+          });
       } catch {
         // Ignore unreadable files.
       }
     }
   }
-  if (candidates.length > 0) {
-    candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
-    return candidates[0]!;
+  candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  if (onlyChange) return candidates[0] ?? null;
+  if (snapshotChange)
+    return candidates.find(c => c.changeId === snapshotChange) ?? null;
+  if (candidates.length > 1 && tableExists(store, 'req_spec_workflows')) {
+    const registered = candidates.find(candidate => {
+      if (!candidate.managedRoot) return false;
+      const workflow = SpecWorkflowStore.readByChangeId(
+        store.db,
+        workspacePath,
+        candidate.changeId,
+      );
+      return workflow?.generatedFiles?.includes(
+        'docs/changes/' + candidate.changeId + '/tasks.md',
+      );
+    });
+    if (registered) return registered;
   }
+  if (candidates.length) return candidates[0]!;
   const rootTasks = join(workspacePath, 'tasks.md');
   if (existsSync(rootTasks)) {
     try {
@@ -1268,7 +1298,14 @@ export function projectSessionPlan(
       : null;
   const activeTasksFile =
     !frozen && ws && (!scope || (selected && selected.id === scope.workflowId))
-      ? findActiveTasksMarkdownFile(ws, scope?.changeId)
+      ? findActiveTasksMarkdownFile(
+          store,
+          ws,
+          scope?.changeId,
+          typeof snapshot?.payload.changeId === 'string'
+            ? snapshot.payload.changeId
+            : undefined,
+        )
       : null;
   let activeChangeId: string | undefined;
   let diskSpecPhases: RawPhaseSeed[] = [];
@@ -1527,7 +1564,10 @@ export function projectSessionPlan(
     const olderRaw = parseSnapshotPhases(older.payload, older.updatedAt);
     if (olderRaw.length === 0) continue;
     const enrichedOlder =
-      frozen || managedDraft
+      frozen ||
+      managedDraft ||
+      (typeof older.payload.changeId === 'string' &&
+        older.payload.changeId !== activeChangeId)
         ? olderRaw
         : enrichPhasesWithSpecTasks(olderRaw, diskSpecPhases, true);
     const summarizedOlder = summarizeSessionPlan({
