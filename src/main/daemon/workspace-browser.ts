@@ -713,6 +713,24 @@ async function fileMediaType(scope: Scope, file: LocatedFile, size: number) {
   return mime;
 }
 
+export async function readWorkspaceImage(
+  scope: Scope,
+  path: string,
+  limit: number,
+) {
+  const file = await located(scope, path);
+  if (file.path !== path) throw missing();
+  const size = await sizeOf(scope, file);
+  if (size < 1 || size > limit)
+    throw new Error('Image is empty or exceeds the review size limit.');
+  const mime = await fileMediaType(scope, file, size);
+  if (!mime?.startsWith('image/'))
+    throw new Error('A supported image file is required.');
+  const bytes = await readRange(scope, file, size);
+  if (bytes.length !== size) throw missing();
+  return {mime, bytes};
+}
+
 export async function browserFilePreview(
   scope: Scope,
   raw: string,
