@@ -218,6 +218,8 @@ export function initOrchestrationSchema(db: DatabaseSync): void {
   `);
 
   ensureColumn(db, 'orch_dispatches', 'creator_dispatch_id', 'TEXT');
+  ensureColumn(db, 'orch_dispatches', 'breaker_reset_at', 'TEXT');
+  ensureColumn(db, 'orch_dispatches', 'retry_of_dispatch_id', 'TEXT');
   ensureColumn(db, 'orch_questions', 'taken_by', 'TEXT');
   ensureColumn(db, 'orch_questions', 'context_summary', 'TEXT');
   ensureColumn(db, 'orch_questions', 'recommended_default', 'TEXT');

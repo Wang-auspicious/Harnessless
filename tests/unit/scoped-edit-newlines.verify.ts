@@ -15,7 +15,10 @@ test('multiline edits preserve checkout line endings and require one match', () 
     assert.ok('edits' in parsed);
     assert.equal(parsed.edits.get(path), ['b', 'c', 'z'].join(eol));
   }
-  for (const source of ['a\r\nb\r\na\r\nb', 'a\r\nb\nz', 'a\r\nx']) {
+  const mixed = parseFileEdits(proposal, new Map([[path, 'a\r\nb\nz']]));
+  assert.ok('edits' in mixed);
+  assert.equal(mixed.edits.get(path), 'b\r\nc\nz');
+  for (const source of ['a\r\nb\r\na\r\nb', 'a\r\nb\na\nb', 'a\r\nx']) {
     assert.ok('reason' in parseFileEdits(proposal, new Map([[path, source]])));
   }
 });

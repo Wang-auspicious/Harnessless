@@ -1888,12 +1888,23 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       !source.signal?.aborted &&
       get(thread.id).status === 'running' &&
       (!frozen || boundPlan(thread)?.fingerprint === frozen.fingerprint);
-    const lastFailure = frozen
-      ? history(thread.id, 'worker-failed').at(-1)?.data
-      : undefined;
-    const savedProposal = lastFailure?.workerId
-      ? store.v4.getScopedEditReceipt(String(lastFailure.workerId))
-      : undefined;
+    const lastEnd = frozen
+      ? (history(thread.id, 'worker-end').at(-1)?.id ?? 0)
+      : 0;
+    const failures = frozen
+      ? history(thread.id, 'worker-failed')
+          .filter(e => e.id > lastEnd)
+          .slice(-3)
+          .reverse()
+      : [];
+    const lastFailure = failures[0]?.data;
+    const saved = failures.find(
+      e =>
+        e.data.workerId &&
+        store.v4.getScopedEditReceipt(String(e.data.workerId)),
+    );
+    const savedProposal =
+      saved && store.v4.getScopedEditReceipt(String(saved.data.workerId));
     const previous =
       savedProposal &&
       savedProposal.baseCommit === head &&
@@ -2183,7 +2194,13 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                   ...(previous
                     ? [
                         'Repair the saved proposal. Previous host finding (data): ' +
-                          String(lastFailure?.error),
+                          String(saved?.data.error),
+                        ...(saved?.data !== lastFailure
+                          ? [
+                              'Latest unsuccessful edit (data): ' +
+                                String(lastFailure?.error),
+                            ]
+                          : []),
                       ]
                     : []),
                   ...(frozen
@@ -3263,7 +3280,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
 
   async function runBoundCoding<T>(thread: Thread, run: () => Promise<T>) {
     const row = sql
-      .prepare('SELECT orca_task_id FROM chief_threads WHERE id=?')
+      .prepare('SELECT orca_task_id,dispatch_id FROM chief_threads WHERE id=?')
       .get(thread.id);
     let task =
       typeof row?.orca_task_id === 'string'
@@ -3302,21 +3319,9 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       return conflict('The coding thread has no acceptance binding.');
     const frozen =
       thread.botId === 'core-builder' ? boundPlan(thread) : undefined;
-    if (task.status === 'completed' && failedCheckpoint(thread)) {
-      if (history(thread.id, 'node-repair').length >= 2)
-        return conflict('独立验收修订次数已达上限，保留失败证据。');
-      const previous = task.id;
-      task = master.orchestration.createTask({
-        runId: task.runId,
-        title: thread.title,
-        spec: thread.goal,
-        quality: binding,
-      });
-      sql
-        .prepare('UPDATE chief_threads SET orca_task_id=? WHERE id=?')
-        .run(task.id, thread.id);
-      event(thread.id, 'node-repair', {previous, taskId: task.id});
-    }
+    const repair = task.status === 'completed' && failedCheckpoint(thread);
+    if (repair && history(thread.id, 'node-repair').length >= 2)
+      return conflict('独立验收修订次数已达上限，保留失败证据。');
     master.runAcceptance.admitCodingScope(
       task,
       binding,
@@ -3341,10 +3346,27 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       immediateStart: true,
       enqueueOutbox: false,
       retryFailed: task.status === 'failed',
+      repairCompletedDispatch:
+        repair && typeof row?.dispatch_id === 'string'
+          ? row.dispatch_id
+          : undefined,
     });
+    if (repair)
+      event(thread.id, 'node-repair', {
+        previous: task.id,
+        taskId: task.id,
+        dispatchId: dispatch.id,
+      });
     sql
       .prepare('UPDATE chief_threads SET dispatch_id=? WHERE id=?')
       .run(dispatch.id, thread.id);
+    const boundary = Number(
+      sql
+        .prepare(
+          'SELECT MAX(id) AS n FROM chief_thread_events WHERE thread_id=?',
+        )
+        .get(thread.id)?.n ?? 0,
+    );
     const previousWorker = history(thread.id, 'worker-end').at(-1)?.data
       .workerId;
     try {
@@ -3376,10 +3398,28 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       });
       return result;
     } catch (error) {
-      master.orchestration.failDispatch(
-        dispatch.id,
-        error instanceof Error ? error.message : String(error),
-      );
+      const reason = error instanceof Error ? error.message : String(error);
+      const responded = sql
+        .prepare(
+          `SELECT 1 FROM chief_thread_events s JOIN chief_thread_events e
+        ON e.thread_id=s.thread_id AND e.id>s.id AND json_extract(e.data_json,'$.workerId')=json_extract(s.data_json,'$.workerId')
+        WHERE s.thread_id=? AND s.id>? AND s.kind='worker-start' AND e.kind IN ('worker-response','worker-end') LIMIT 1`,
+        )
+        .get(thread.id, boundary);
+      if (responded) {
+        master.orchestration.settleWorkerReport({
+          taskId: task.id,
+          dispatchId: dispatch.id,
+          dispatchCapability,
+          outcome: 'failed',
+          result: {reason, threadId: thread.id},
+        });
+      } else
+        master.orchestration.failDispatch(
+          dispatch.id,
+          reason,
+          source.signal?.aborted ? 'interrupted' : 'launch',
+        );
       throw error;
     }
   }
@@ -5349,6 +5389,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                 master.orchestration.failDispatch(
                   child.id,
                   'parent_thread_paused_cascade',
+                  'interrupted',
                 );
               }
             }

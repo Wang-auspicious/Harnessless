@@ -314,7 +314,10 @@ export class RunAcceptance {
       latestPass && this.orch.getDispatch(latestPass.dispatchId)?.attemptNumber;
     const last =
       this.orch.getLatestDispatchForTask(task.id)?.attemptNumber ?? 0;
-    if (last - (accepted || 0) >= (group?.maxAttempts ?? 3))
+    if (
+      last - Math.max(accepted || 0, this.orch.lastBreakerReset(task.id)) >=
+      (group?.maxAttempts ?? 3)
+    )
       return conflict(
         'The retry budget has been reached. Review the retained failure evidence before starting a new attempt.',
       );

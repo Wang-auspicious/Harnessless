@@ -107,6 +107,24 @@ test('DispatchOutboxFencing enforces epoch fencing, unverifiable fileScope lock,
       specVersion: '1.0.0',
     });
     outbox.recordLaunchFailure(s1.dispatchId);
+    assert.equal(
+      outbox.recordLaunchFailure(s1.dispatchId).launchStrikeCount,
+      1,
+    );
+    assert.throws(
+      () =>
+        outbox.enqueueDispatch({
+          taskId: 'other',
+          fileScope: [],
+          specVersion: '1',
+          retryOfDispatchId: s1.dispatchId,
+        }),
+      /latest stopped/,
+    );
+    assert.equal(
+      outbox.recordLaunchFailure(d2.dispatchId).launchStrikeCount,
+      0,
+    );
     const s2 = outbox.enqueueDispatch({
       taskId: 'T-CB',
       fileScope: ['a.ts'],
