@@ -610,6 +610,7 @@ function cliFailure(result: LocalCliInvokeResult): string {
 }
 
 export interface ModelInvocationResult {
+  readonly diagnostics?: LocalCliInvokeResult['diagnostics'];
   readonly terminalExit?: true;
   readonly hasNativeImage?: boolean;
   readonly attestedModel?: string;
@@ -2303,6 +2304,7 @@ export class ModelGatewayEngine {
           .filter(Boolean)
           .join(' · '),
         isolatedSessionHash: result.isolatedSessionHash,
+        diagnostics: result.diagnostics,
         attestedModel: result.attestedModel,
         providerName: result.cliId,
         terminalExit: result.terminalExit,

@@ -229,6 +229,13 @@ export interface PiTokenUsage {
 }
 
 export interface LocalCliInvokeResult {
+  readonly diagnostics?: {
+    finalHash: string;
+    source: 'item' | 'stream' | 'empty';
+    inputTokens?: number;
+    outputTokens?: number;
+    cacheReadTokens?: number;
+  };
   readonly isolatedSessionHash?: string;
   readonly providerInterruption?: 'server_overloaded' | 'stream_retry';
   readonly terminalExit?: true;

@@ -58,3 +58,9 @@ HARNESSLESS orchestration worker-start --task <task_id> --worktree new-child --a
 | 1 Bot → N Threads → M Sub-Agents 隔离、三层回执、Outbox、代际围栏与级联中止 | [references/execution-topology.md](./references/execution-topology.md) |
 | 双向变更、单写者 CAS、自愈型三层一致性门禁与局部失效 | [references/change-and-consistency.md](./references/change-and-consistency.md) |
 | GitHub PR / Issue 价值判断、独立方案推导与 A/B/C 三路分诊 | [references/pr-and-issue-triage.md](./references/pr-and-issue-triage.md) |
+
+### 冻结任务的结构化编辑
+
+宿主按原提交、已集成的前置任务和文件类型选取只读依赖，包括页面入口和公开源码。仅传递普通文本文件，单个依赖最多 48,000 字节，合计最多 96,000 字节，缺失、非普通文件和超限项随输入注明。隐藏验收材料、凭据和独立测试不作依赖。可写文件另按冻结清单读取，单文件 128,000 字节，合计 192,000 字节。模型无工具权限，宿主检查提案、应用变更并执行测试。
+
+编辑数组可以省略未变化的已有文件，新交付物仍需齐全。现有测试只能追加。无法提案时返回带有具体原因的结构化状态，包括缺少上下文、缺少源文件、范围冲突、无需修改或无法满足冻结约束。无需修改的声明不构成签收。空提案、格式或锚点错误在同次派工内最多定向纠正一次，保留原请求和回复。模型调用、传输重试、纠正和正式派工分别记录，未取得用量时保留未知值。

@@ -141,6 +141,7 @@ export function frozenExecution(
     entryCard,
     taskTest,
     inheritedSuite,
+    dependencies,
     conflictPort:
       initial && !initial.http && initial.scripts?.start === 'node server.mjs'
         ? fixedLoopbackPort(card, qa)

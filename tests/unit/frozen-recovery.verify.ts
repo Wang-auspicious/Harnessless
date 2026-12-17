@@ -1,0 +1,188 @@
+import {DatabaseSync} from 'node:sqlite';
+import {mkdtempSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {initChiefThreadSchema} from '../../src/main/persistence/chief-thread-schema.ts';
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {parseFileEdits} from '../../src/main/bots/scoped-bot-edit.ts';
+import {
+  dependencySource,
+  parseRecovery,
+  recoveryAdmission,
+  reserveRecovery,
+  recoveryHash,
+} from '../../src/main/bots/frozen-recovery.ts';
+
+test('frozen proposal distinguishes no output, blockers and a real subset edit', () => {
+  const source = new Map<string, string | null>([
+    ['src/a.js', 'a\r\nb'],
+    ['src/b.js', 'unchanged'],
+  ]);
+  const parse = (text: string) => parseFileEdits(text, source, false, true);
+  for (const [text, code] of [
+    ['[]', 'EMPTY_PROPOSAL'],
+    ['', 'EMPTY_PROPOSAL'],
+    ['oops', 'INVALID_EDIT_FORMAT'],
+    ['[{"path":', 'OUTPUT_TRUNCATED'],
+    ['[{"path":"src/b.js","content":"unchanged"}]', 'NO_CHANGE_NEEDED'],
+    ['[{"path":"index.html","content":"x"}]', 'SCOPE_CONFLICT'],
+    [
+      '[{"path":"src/a.js","replacements":[{"before":"missing","after":"x"}]}]',
+      'ANCHOR_MISMATCH',
+    ],
+  ] as const) {
+    const value = parse(text);
+    assert.ok('reason' in value && value.reason.startsWith(code), text);
+  }
+  for (const status of [
+    'MISSING_CONTEXT',
+    'SCOPE_CONFLICT',
+    'NO_CHANGE_NEEDED',
+    'MISSING_SOURCE_FILE',
+    'FROZEN_CONSTRAINT',
+  ]) {
+    assert.deepEqual(parse(JSON.stringify({status, reason: 'index.html'})), {
+      reason: status + ': index.html',
+    });
+  }
+  const edit = JSON.stringify([
+    {path: 'src/a.js', replacements: [{before: 'a\nb', after: 'x\ny'}]},
+  ]);
+  assert.deepEqual(parse(edit), {edits: new Map([['src/a.js', 'x\r\ny']])});
+  source.set('src/new.js', null);
+  assert.deepEqual(parse(edit), {reason: 'MISSING_SOURCE_FILE: src/new.js'});
+});
+
+test('dependency context excludes hidden, credential and verification paths', () => {
+  for (const file of ['index.html', 'src/app.mjs', 'src/components/Button.tsx'])
+    assert.equal(dependencySource(file), true);
+  for (const file of [
+    '../index.html',
+    'src/../index.html',
+    'src\\app.mjs',
+    'src/.blind-cases/a.js',
+    'src/verify/run.js',
+    'src/app.spec.js',
+    'src/secrets.js',
+    'src/.env',
+    'tests/app.js',
+  ])
+    assert.equal(dependencySource(file), false);
+});
+
+test('only complete retry decisions with matching category can admit a new attempt', () => {
+  const category = 'EMPTY_PROPOSAL';
+  const retry = {
+    decision: 'RETRY',
+    failureCategory: category,
+    reason: 'changed protocol',
+    evidenceReviewed: ['empty reply'],
+    recoveryChanges: ['blocker channel'],
+    remainingBlockers: [],
+    missingEvidence: [],
+    retryConditions: [],
+  };
+  assert.deepEqual(parseRecovery(JSON.stringify(retry), category), retry);
+  for (const text of [
+    'RETRY ok',
+    '{}',
+    ...['reason', 'evidenceReviewed', 'recoveryChanges'].map(field =>
+      JSON.stringify({...retry, [field]: undefined}),
+    ),
+    JSON.stringify({...retry, remainingBlockers: ['unsafe']}),
+    JSON.stringify({...retry, failureCategory: 'FAILED_CANDIDATE'}),
+  ])
+    assert.equal(parseRecovery(text, category), undefined);
+  const hold = {
+    ...retry,
+    decision: 'HOLD',
+    remainingBlockers: ['missing interface'],
+    missingEvidence: ['entry'],
+    retryConditions: ['bind entry'],
+  };
+  assert.deepEqual(parseRecovery(JSON.stringify(hold), category), hold);
+});
+
+test('reservations consume review budget before invocation and survive serialized replay', () => {
+  const first = recoveryHash({dispatch: 'a', blob: '1'}),
+    second = recoveryHash({dispatch: 'a', blob: '2'});
+  const pending = [{inputHash: first}];
+  assert.equal(recoveryAdmission(pending, first, 0, false).blocked, true);
+  const saved = JSON.parse(
+    JSON.stringify([{inputHash: first, result: {decision: 'HOLD'}}]),
+  );
+  assert.equal(
+    recoveryAdmission(saved, first, 0, false).code,
+    'UNCHANGED_EVIDENCE',
+  );
+  assert.equal(recoveryAdmission(saved, second, 0, false).blocked, false);
+  assert.equal(
+    recoveryAdmission(
+      [...saved, {inputHash: second, result: {decision: 'HOLD'}}],
+      'third',
+      0,
+      false,
+    ).code,
+    'REVIEW_BUDGET_EXHAUSTED',
+  );
+  assert.equal(recoveryAdmission([], first, 9, false).blocked, true);
+  assert.equal(recoveryAdmission([], first, 9, true).blocked, false);
+  assert.equal(recoveryAdmission(saved, second, 9, true).blocked, true);
+});
+
+test('SQLite reservation fences concurrent callers and reuses HOLD after reopen across threads', () => {
+  const root = mkdtempSync(join(tmpdir(), 'recovery-sql-'));
+  const open = () => new DatabaseSync(join(root, 'task.sqlite'));
+  let db = open();
+  const other = open();
+  try {
+    initChiefThreadSchema(db);
+    db.exec(
+      "CREATE TABLE v4_master_sessions(id TEXT PRIMARY KEY); INSERT INTO v4_master_sessions VALUES('s'); INSERT INTO chief_threads(id,session_id,repo_id,bot_id,title,goal,mode,status,scope_json,updated_at) VALUES ('a','s','p','builder','task','g','coding','paused','[]','now'),('b','s','p','builder','task','g','coding','paused','[]','now')",
+    );
+    const save = (thread: string, kind: string, data: object) =>
+      db
+        .prepare(
+          'INSERT INTO chief_thread_events(thread_id,kind,data_json,created_at) VALUES(?,?,?,?)',
+        )
+        .run(thread, kind, JSON.stringify(data), 'now');
+    const attempt = (thread: string, inputHash: string) =>
+      reserveRecovery(db, 'dispatch', inputHash, [], false, () =>
+        save(thread, 'recovery-reserved', {failureKey: 'dispatch', inputHash}),
+      );
+    db.exec('BEGIN IMMEDIATE');
+    assert.equal(attempt('a', 'one').blocked, false);
+    assert.throws(() => other.exec('BEGIN IMMEDIATE'), /locked/);
+    db.exec('COMMIT');
+    db.close();
+    db = open();
+    db.exec('BEGIN IMMEDIATE');
+    assert.equal(attempt('b', 'two').code, 'PENDING_OR_INTERRUPTED');
+    save('a', 'recovery-review', {
+      failureKey: 'dispatch',
+      inputHash: 'one',
+      outcome: {decision: 'HOLD', missingEvidence: ['entry']},
+    });
+    db.exec('COMMIT');
+    db.close();
+    db = open();
+    db.exec('BEGIN IMMEDIATE');
+    assert.deepEqual(attempt('b', 'one').previous, {
+      decision: 'HOLD',
+      missingEvidence: ['entry'],
+    });
+    assert.equal(attempt('b', 'two').blocked, false);
+    save('b', 'recovery-review', {
+      failureKey: 'dispatch',
+      inputHash: 'two',
+      outcome: {decision: 'HOLD'},
+    });
+    assert.equal(attempt('a', 'three').code, 'REVIEW_BUDGET_EXHAUSTED');
+    db.exec('COMMIT');
+  } finally {
+    other.close();
+    db.close();
+    rmSync(root, {recursive: true, force: true});
+  }
+});
