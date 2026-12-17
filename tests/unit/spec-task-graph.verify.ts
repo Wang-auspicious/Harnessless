@@ -39,6 +39,21 @@ test('parseTasksMarkdown parses stage comments, hierarchical tasks, deps, owners
   assert.ok(cyclic.errors.some(e => e.includes('cycle')));
 });
 
+test('quoted command arguments cannot change task metadata', () => {
+  const command =
+    'node -e "console.log(\'a|b id:T2 owner:other scope:src/other.ts req:REQ-02 \')"';
+  const row = `- [ ] **T1** Read <!-- id:T1 owner:core-builder scope:src/app.ts req:REQ-01 verify:${command} cp:cp-1 -->`;
+  const parsed = parseTasksMarkdown(row);
+  assert.deepEqual(parsed.errors, []);
+  const task = parsed.tasks[0]!;
+  assert.equal(task.id, 'T1');
+  assert.equal(task.owner, 'core-builder');
+  assert.deepEqual(task.scope, ['src/app.ts']);
+  assert.deepEqual(task.reqIds, ['REQ-01']);
+  assert.equal(task.checkpointId, 'cp-1');
+  assert.equal(task.verifyCommand, command);
+});
+
 test('builds two-level Overview -> Single-Task Drill-Down Execution DAG from real worker threads', () => {
   const threads: UnifiedThreadProjection[] = [
     {
