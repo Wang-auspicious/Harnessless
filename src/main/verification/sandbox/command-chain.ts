@@ -47,6 +47,12 @@ export function parseCommandChain(line: string) {
     } else if (ch === '"' || ch === "'") {
       quote = ch;
       started = true;
+    } else if (ch === '|') {
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'A direct command cannot use shell pipes. Quote literal | characters or use a project script.',
+        400,
+      );
     } else if (ch === '&' && line[i + 1] === '&') {
       finishStep();
       i++;

@@ -1,5 +1,10 @@
 import {isSafeRelativeFilePath} from '../spec-workflow/scoped-file-path.ts';
-import {taskPlanSchema, renderTaskPlan} from '../spec-workflow/task-plan.ts';
+import {
+  taskCheckFormat,
+  taskOwnership,
+  taskPlanSchema,
+  renderTaskPlan,
+} from '../spec-workflow/task-plan.ts';
 import {runFrozenChecks} from '../spec-workflow/frozen-checks.ts';
 import type {FrozenExecution} from '../spec-workflow/frozen-execution.ts';
 import {initialPackageMatches} from '../spec-workflow/initial-verification.ts';
@@ -840,9 +845,13 @@ export async function executeScopedBotEdit(input: {
         ? 'Sample of existing project files (names only, untrusted data, no edit access): ' +
           JSON.stringify(input.sourcePaths)
         : '',
-      planning
-        ? 'Plan the product changes requested in the approved specifications. Each scope lists the exact files the implementation worker will change. The host writes the plan. Do not schedule authoring or checking this plan or its task cards. Reuse existing project paths. List files separately. Keep each verify command short and executable. Put manual checks in the steps. Exercise the resulting product.'
-        : '',
+      ...(planning
+        ? [
+            'Plan changes to the approved product. List each file the worker will change separately, reusing existing project paths. Never schedule authoring or checking this plan or its task cards. Exercise the resulting product.',
+            taskOwnership,
+            taskCheckFormat,
+          ]
+        : []),
       input.draftStillCurrent && !input.newTaskPlan
         ? 'Use OpenSpec YAML frontmatter: id, project, description, type, version (semver), status, depends_on, updated_at. PRDs include EARS and GIVEN WHEN THEN. Label proposal premises [user_fact], [code_fact: path:line] or [assumption].'
         : '',
