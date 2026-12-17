@@ -6,7 +6,10 @@ import {
   dslObject,
   dslString,
 } from '../core/schema-dsl.ts';
-import {parseTasksMarkdown} from '../orchestration/spec-task-graph.ts';
+import {
+  parseTasksMarkdown,
+  type ParsedTasksMdResult,
+} from '../orchestration/spec-task-graph.ts';
 import {extractFrontmatterMap} from './openspec-write-guard.ts';
 
 const line = dslString(1200, 1, /^[^\r\n]+$/);
@@ -153,7 +156,7 @@ export function renderTaskPlan(
       'Unexpected Markdown metadata in task fields. Return plain steps only. Remove HTML comments, task rows and Mermaid arrows. The host renders them.',
     );
   const text = [body, ...graph, '```', ''].join('\n');
-  const parsed = parseTasksMarkdown(text);
+  const parsed = parseTasksMarkdown(text, input.changeId);
   if (parsed.errors.length) throw Error(parsed.errors.join('\n'));
   if (
     parsed.stages.length !== stages.length ||
@@ -208,8 +211,7 @@ export function renderTaskPlan(
   return text;
 }
 
-export function taskPlanErrors(text: string) {
-  const parsed = parseTasksMarkdown(text);
+export function taskPlanErrors(parsed: ParsedTasksMdResult) {
   const errors = [...parsed.errors];
   if (!parsed.tasks.length)
     errors.push(
@@ -254,16 +256,17 @@ export function missingTaskCards(
   changeId: string,
 ) {
   const fields = extractFrontmatterMap(text)?.fields;
+  const parsed = parseTasksMarkdown(text, changeId);
   if (
     !fields?.version ||
     !/^\d+\.\d+\.\d+$/.test(fields.version) ||
     !fields.project ||
-    taskPlanErrors(text).length
+    taskPlanErrors(parsed).length
   )
     return [];
   const {project, version} = fields;
   const lines = text.split(/\r?\n/);
-  return parseTasksMarkdown(text).tasks.flatMap(task => {
+  return parsed.tasks.flatMap(task => {
     if (task.parentId || task.checked || !/^\d+\.\d+\.\d+$/.test(task.id))
       return [];
     const file = 'tasks/Task-' + task.id + '.md';

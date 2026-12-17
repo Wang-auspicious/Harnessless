@@ -2709,7 +2709,10 @@ export class SpecWorkflowService {
     if (!digest) return [];
     const text = readFileSync(join(wf.workspacePath, path), 'utf8');
     if (sha256Utf8(text) !== digest.sha256) return [];
-    const parsed = parseTasksMarkdown(parseDocFrontmatter(text).body);
+    const parsed = parseTasksMarkdown(
+      parseDocFrontmatter(text).body,
+      wf.changeId,
+    );
     return parsed.errors.length ? [] : parsed.tasks.filter(t => !t.parentId);
   }
 
@@ -2899,7 +2902,7 @@ export class SpecWorkflowService {
 
     const rawTasks = readFileSync(tasksPath, 'utf8');
     const {body} = parseDocFrontmatter(rawTasks);
-    const parsed = parseTasksMarkdown(body);
+    const parsed = parseTasksMarkdown(body, wf.changeId);
     if (parsed.errors.length > 0) {
       throw new ForgeError(
         'CONFLICT',

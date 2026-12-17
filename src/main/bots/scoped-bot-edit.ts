@@ -819,7 +819,42 @@ export async function executeScopedBotEdit(input: {
       : input.frozen?.taskTest || (initialization && !initialization.http)
         ? 'For existing tests use {"path":"tests/...","append":"only new test code"} to append without an anchor. The host preserves the existing bytes. Use @playwright/test with expect in .spec files, self-manage loopback server setup/teardown. Use node:test with direct assert methods in .test files. Include an actual negative case: mutate an output to violate a frozen invariant and use assert.throws to prove your independent validator catches the defect. Match AssertionError by code or predicate. Node may append a diff to the message. Do not invent error semantics.\n'
         : '';
-    const userPrompt = `${testGuidance}${input.frozen && !input.repair ? 'Write allowlist (unchanged existing files may be omitted): ' + JSON.stringify(paths) + '\n' : ''}${initialization?.scripts ? 'Initialize package.json with exactly these scripts: ' + JSON.stringify(initialization.scripts) + (initialization.http ? '. The host verifies HTTP. Do not create future tests.' : '. Implement real assertion-bearing tests.') + '\n' : ''}Goal: ${goal}\nProject artifacts: ${context}${input.draftStillCurrent && !input.newTaskPlan ? '\nUse OpenSpec YAML frontmatter: id, project, description, type, version (semver), status, depends_on, updated_at. PRDs include EARS and GIVEN WHEN THEN. Label proposal premises [user_fact], [code_fact: path:line] or [assumption].' : ''}\n${previous ? 'Authorized files after replaying the saved failed proposal' : 'Authorized source files'}: ${JSON.stringify([...proposedSources].map(([path, content]) => ({path, content})))}`;
+    const planning = input.draftSources && paths[0]?.endsWith('/tasks.md');
+    const userPrompt = [
+      testGuidance.trimEnd(),
+      input.frozen && !input.repair
+        ? 'Write allowlist (unchanged existing files may be omitted): ' +
+          JSON.stringify(paths)
+        : '',
+      initialization?.scripts
+        ? 'Initialize package.json with exactly these scripts: ' +
+          JSON.stringify(initialization.scripts) +
+          (initialization.http
+            ? '. The host verifies HTTP. Do not create future tests.'
+            : '. Implement real assertion-bearing tests.')
+        : '',
+      (planning ? 'Planning assignment: ' : 'Goal: ') + goal,
+      'Project artifacts: ' + context,
+      planning
+        ? 'Plan the product changes requested in the approved specifications. Each scope lists the exact files the implementation worker will change. The host writes the plan. Do not schedule authoring or checking this plan or its task cards. Verification must exercise the resulting product.'
+        : '',
+      input.draftStillCurrent && !input.newTaskPlan
+        ? 'Use OpenSpec YAML frontmatter: id, project, description, type, version (semver), status, depends_on, updated_at. PRDs include EARS and GIVEN WHEN THEN. Label proposal premises [user_fact], [code_fact: path:line] or [assumption].'
+        : '',
+      input.newTaskPlan
+        ? ''
+        : (planning
+            ? 'Plan document to revise (not an implementation target)'
+            : previous
+              ? 'Authorized files after replaying the saved failed proposal'
+              : 'Authorized source files') +
+          ': ' +
+          JSON.stringify(
+            [...proposedSources].map(([path, content]) => ({path, content})),
+          ),
+    ]
+      .filter(Boolean)
+      .join('\n');
     const isTransientProposalGlitch = (reason: string): boolean =>
       /(empty response|timed out|timeout|econnreset|etimedout|502|503|504|429|rate limit|overloaded|socket hang up)/i.test(
         reason,

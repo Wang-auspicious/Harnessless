@@ -420,14 +420,14 @@ export function runConsistencyGate(
 
   // 3. Task Graph Validity
   for (const td of taskDocs) {
-    const parsed = parseTasksMarkdown(td.body);
+    const parsed = parseTasksMarkdown(td.body, basename(resolve(changeDir)));
     for (const err of parsed.errors) {
       issues.push({
         code: 'TASK_GRAPH_ERROR',
         severity: 'error',
         file: td.relPath,
         message: err,
-        fixHint: `Fix task IDs or dependencies inside ${td.relPath}.`,
+        fixHint: `Fix task IDs, dependencies or implementation scopes inside ${td.relPath}.`,
       });
     }
   }

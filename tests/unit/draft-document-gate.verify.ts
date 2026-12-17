@@ -187,7 +187,7 @@ test('structured task plans preserve dependencies and compile only unfinished, a
       },
     );
   const text = render();
-  assert.deepEqual(taskPlanErrors(text), []);
+  assert.deepEqual(taskPlanErrors(parseTasksMarkdown(text, 'pdf')), []);
   assert.deepEqual(parseTasksMarkdown(text).tasks[1]?.deps, ['1.1.1']);
   const cards = missingTaskCards(text, ['tasks/Task-1.1.1.md'], 'pdf');
   assert.deepEqual(
@@ -208,7 +208,16 @@ test('structured task plans preserve dependencies and compile only unfinished, a
     missingTaskCards(text.replaceAll('[ ]', '[x]'), [], 'pdf'),
     [],
   );
-  assert.ok(taskPlanErrors('# Cannot read inputs').length);
+  assert.ok(taskPlanErrors(parseTasksMarkdown('# Cannot read inputs')).length);
+  const planFile = 'docs/changes/pdf/tasks.md';
+  const recursive = text.replace('src/draw.ts', planFile);
+  assert.deepEqual(missingTaskCards(recursive, [], 'pdf'), []);
+  assert.ok(checkDraftDocument(planFile, recursive).length);
+  second.scope = ['docs/reader.md'];
+  assert.equal(missingTaskCards(render(), [], 'pdf').length, 2);
+  second.scope.push('Docs/Changes/PDF/tasks/Task-1.1.2.md');
+  assert.throws(render, /implementation scope/i);
+  second.scope = ['src/draw.ts'];
   first.deps.push('draw');
   assert.throws(render, /cycle/);
   first.deps.pop();

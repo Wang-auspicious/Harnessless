@@ -8,8 +8,8 @@ import type {
   TwinWorkflowGraph,
 } from '../../shared/twin-checkpoint-types.ts';
 import type {UnifiedThreadProjection} from '../../shared/v4-types.ts';
-
 import type {SessionPlanView} from '../../shared/session-plan-types.ts';
+import {isChangePackagePath} from '../spec-workflow/scoped-file-path.ts';
 
 export function nodeAcceptanceLabel(
   item: Pick<ParsedTaskMdItem, 'acceptance'>,
@@ -252,7 +252,10 @@ function parseMetaPairs(raw: string): Record<string, string> {
  *   <!-- stage: S1 | name: 信息架构瘦身 | gate: ui-probe -->
  *   - [ ] **T1** 重构左侧栏 <!-- id:T1 parent:- deps:- owner:claude cp:cp-sidebar req:REQ-01 -->
  */
-export function parseTasksMarkdown(markdown: string): ParsedTasksMdResult {
+export function parseTasksMarkdown(
+  markdown: string,
+  changeId?: string,
+): ParsedTasksMdResult {
   const lines = markdown.split(/\r?\n/);
   const stages: ParsedTaskMdStage[] = [];
   const tasks: ParsedTaskMdItem[] = [];
@@ -402,6 +405,15 @@ export function parseTasksMarkdown(markdown: string): ParsedTasksMdResult {
   // Validate duplicate IDs, missing dependencies, and cycles
   const byId = new Map<string, ParsedTaskMdItem>();
   for (const item of tasks) {
+    if (changeId) {
+      const reserved = item.scope?.find(file =>
+        isChangePackagePath(file, changeId),
+      );
+      if (reserved)
+        errors.push(
+          `Task "${item.id}" includes ${reserved} in its implementation scope (line ${item.lineNumber}). Plan the product files and their checks. The change package is read-only during implementation.`,
+        );
+    }
     if (byId.has(item.id)) {
       errors.push(`Duplicate task id "${item.id}" at line ${item.lineNumber}`);
     } else {
