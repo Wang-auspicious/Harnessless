@@ -139,10 +139,17 @@ export function initialVerification(
     return {command: test, http: false};
   }
   const scripts: Record<string, string> = {};
-  const starts = scope.filter(
+  const downstream = new Set([task.id]);
+  for (const row of tasks)
+    if (row.deps.some(id => downstream.has(id))) downstream.add(row.id);
+  const entries = tasks.flatMap(row =>
+    downstream.has(row.id) ? (row.scope ?? []) : [],
+  );
+  const starts = [...new Set(entries)].filter(
     file =>
       /^[a-zA-Z0-9_][a-zA-Z0-9_/.-]*\.(mjs|cjs|js)$/.test(file) &&
       isSafeRelativeFilePath(file) &&
+      (scope.includes(file) || (test && !file.startsWith('tests/'))) &&
       card.includes('`node ' + file + '`'),
   );
   if (

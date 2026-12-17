@@ -1,4 +1,5 @@
 import {planInstructions, planIds} from '../spec-workflow/acceptance-draft.ts';
+import {isProjectSessionId} from '../../shared/session-id-prefixes.ts';
 import {nodeDispatchBlock} from '../verification/testing/node-acceptance.ts';
 import {reviewInstructions} from '../verification/testing/quality-findings.ts';
 import {integrateConcurrentTask} from '../spec-workflow/frozen-integration.ts';
@@ -3246,7 +3247,14 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     const binding = master.orchestration.getTaskQuality(task.id);
     if (!binding)
       return conflict('The coding thread has no acceptance binding.');
-    master.runAcceptance.admitCodingScope(task, binding, thread.targetFiles);
+    const frozen =
+      thread.botId === 'core-builder' ? boundPlan(thread) : undefined;
+    master.runAcceptance.admitCodingScope(
+      task,
+      binding,
+      thread.targetFiles,
+      frozen?.initial ? {frozen, worktree: thread.worktreePath} : undefined,
+    );
     const bot = resolveBotIdentity(thread.botId);
     const workerHandle = `bot:${bot.botId}:${thread.id.slice(-6)}`;
     const {dispatch, dispatchCapability} = master.orchestration.dispatchTask({
@@ -4832,15 +4840,33 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
 
       const repoId = input.repoId!;
       access(repoId);
-      const sessions = benchmarkModelLocked()
+      const benchmark = benchmarkModelLocked();
+      const sessions = benchmark
         ? store.v4.listSessions('benchmark')
         : store.v4.listWorkspaceSessions();
+      // The workspace picker deduplicates paths and can hide the chat that owns the handoff.
+      const handoffSource =
+        !benchmark &&
+        input.orchTaskId &&
+        isProjectSessionId(source.sourceSessionId)
+          ? store.v4
+              .listSessions('workspace')
+              .find(s => s.id === source.sourceSessionId && s.repoId === repoId)
+          : undefined;
+      if (
+        handoffSource &&
+        input.sessionId &&
+        input.sessionId !== handoffSource.id
+      )
+        deny('工程任务必须使用发起派工的项目会话。');
       const sess =
+        handoffSource ??
         sessions.find(
           s =>
             s.repoId === repoId &&
             s.id === (input.sessionId ?? source.sourceSessionId),
-        ) ?? sessions.find(s => s.repoId === repoId);
+        ) ??
+        sessions.find(s => s.repoId === repoId);
       const repo = store.getRepository(repoId);
       if (!sess || !repo || sess.hubId !== repo.hubId)
         deny('仅允许已登记的真实工程。');

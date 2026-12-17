@@ -377,7 +377,25 @@ function routineOperation(
         .get(threadId);
       if (!saved) return false;
       const binding = JSON.parse(String(saved.data_json));
-      if (row.orca_task_id || row.dispatch_id) {
+      const beforeDispatch =
+        tool === 'thread_resume' &&
+        row.orca_task_id &&
+        !row.dispatch_id &&
+        row.worktree_path &&
+        store.db
+          .prepare(
+            `SELECT 1 FROM orch_tasks t JOIN orch_runs r ON r.id=t.run_id
+           JOIN orch_task_quality q ON q.task_id=t.id
+           JOIN chief_threads c ON c.orca_task_id=t.id
+           WHERE t.id=? AND r.session_id=? AND r.status='active' AND t.status='ready'
+           AND c.id=? AND c.status='failed' AND c.dispatch_id IS NULL
+           AND json_extract(q.binding_json,'$.stage')='coding'
+           AND json_extract(q.binding_json,'$.workflowId')=?
+           AND NOT EXISTS(SELECT 1 FROM orch_dispatches d WHERE d.task_id=t.id)
+           AND NOT EXISTS(SELECT 1 FROM chief_thread_events e WHERE e.thread_id=c.id AND e.kind LIKE 'worker-%')`,
+          )
+          .get(row.orca_task_id, session.id, threadId, binding.workflowId);
+      if (!beforeDispatch && (row.orca_task_id || row.dispatch_id)) {
         if (
           !row.orca_task_id ||
           !row.dispatch_id ||
@@ -387,8 +405,9 @@ function routineOperation(
               `SELECT 1 FROM orch_tasks t JOIN orch_runs r ON r.id=t.run_id
            JOIN orch_task_quality q ON q.task_id=t.id
            JOIN orch_dispatches d ON d.task_id=t.id AND d.run_id=t.run_id
-           WHERE t.id=? AND r.session_id=? AND r.status='active' AND t.status='failed'
+           WHERE t.id=? AND r.session_id=? AND r.status='active' AND t.status IN ('ready','failed')
            AND d.id=? AND d.status='failed' AND d.failure_count<3 AND d.worktree_path=?
+           AND d.attempt_number<3 AND d.completed_at IS NOT NULL AND d.capability_revoked_at IS NOT NULL
            AND json_extract(q.binding_json,'$.stage')='coding'
            AND json_extract(q.binding_json,'$.workflowId')=?
            AND NOT EXISTS(SELECT 1 FROM orch_dispatches x WHERE x.task_id=t.id AND x.attempt_number>d.attempt_number)`,
@@ -421,6 +440,7 @@ function routineOperation(
       );
       if (
         !plan.entry ||
+        (beforeDispatch && !plan.initial) ||
         plan.task.owner !== row.bot_id ||
         plan.task.id !== binding.code
       )
