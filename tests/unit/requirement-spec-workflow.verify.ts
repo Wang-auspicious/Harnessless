@@ -939,6 +939,14 @@ test('T1 merges one repair, requires fresh votes and retires an older optional Q
     const first = await service.runBotGroupReview(wf.id);
     assert.equal(first.reviewRounds[1]?.blockingCount, 1);
     assert.equal(first.critiqueFindings.length, 1);
+    assert.deepEqual(
+      service.reviewAssignments({...first, rawRequest: 'Changed scope'}),
+      [],
+    );
+    assert.deepEqual(
+      service.reviewAssignments(first).map(job => job.file),
+      ['docs/changes/timer/test.md'],
+    );
     const unchanged = await service.runBotGroupReview(wf.id, {
       skipUnchangedRejection: true,
     });
@@ -1176,7 +1184,8 @@ test('staged workflow skips stub dump, preserves specialist modular specs/tasks 
             ? 'APPROVE CRIT-R1-1'
             : 'APPROVE'
           : input.bot.id === 'independent-critic'
-            ? '[BLOCKING] [prd.md#L12] Missing zero case.'
+            ? '[BLOCKING] [prd.md#L12] Missing zero case.\n' +
+              '[BLOCKING] [tasks/Task-T1.md#L1] test | REQ-01 | No tests | Add zero | Wrong sum | Now | Add test | Pass | architect-lead'
             : 'APPROVE',
         modelLabel: `pi · ${input.bot.model}`,
       }),
@@ -1244,10 +1253,24 @@ test('staged workflow skips stub dump, preserves specialist modular specs/tasks 
       }),
       /Review the current specification/,
     );
-    await service.runBotGroupReview(wf.id, {
+    const first = await service.runBotGroupReview(wf.id, {
       botIds: ['independent-critic', 'architect-lead'],
       reviewStage: 'spec',
     });
+    assert.deepEqual(
+      first.critiqueFindings.map(f => f.targetDoc),
+      ['prd.md#L12'],
+    );
+    assert.deepEqual(
+      service.reviewAssignments(first).map(job => job.file),
+      [base + 'prd.md'],
+    );
+    assert.equal(first.reviewRounds[0]?.outcome, 'changes_requested');
+    assert.ok(
+      first.reviewRounds[0]?.diagnostics?.invalid.some(issue =>
+        issue.includes('out-of-scope:CRIT-R1-2'),
+      ),
+    );
     const prd = join(changeDir, 'prd.md');
     writeFileSync(
       prd,
