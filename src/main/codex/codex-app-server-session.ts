@@ -604,7 +604,7 @@ export class CodexAppServerSession implements PersistentCliHandle {
 
           const openParams = {
             ...(resume
-              ? {threadId: this.spec.resumeSessionId}
+              ? {threadId: this.spec.resumeSessionId, excludeTurns: true}
               : {
                   ephemeral:
                     this.spec.strictToolFree ||

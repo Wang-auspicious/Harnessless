@@ -62,7 +62,7 @@ test('a retrying Codex writer remains leased until native interruption is confir
   }
 });
 
-test('Codex recovers a locked resume by forking its history before submitting a single turn', async () => {
+test('Codex recovers a locked long thread without downloading its history or replaying a turn', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'codex-resume-'));
   const file = join(cwd, 'rpc.mjs');
   writeFileSync(
@@ -77,7 +77,10 @@ test('Codex recovers a locked resume by forking its history before submitting a 
       if (method.startsWith('thread/')||method==='turn/start')
         requests.push([method,params.threadId,params.model,params.cwd,params.sandbox]);
       if (method==='thread/resume') send({id,error:{message:'thread old already has an active writer'}});
-      if (method==='thread/fork' || method==='thread/start') send({id,result:{model:params.model,thread:{id:'fork'}}});
+      if (method==='thread/fork' || method==='thread/start') {
+        const turns=params.excludeTurns ? [] : [{items:[{type:'agentMessage',text:'x'.repeat(17*1024*1024)}]}];
+        send({id,result:{model:params.model,thread:{id:'fork',turns}}});
+      }
       if (method==='turn/start'){
         send({id,result:{turn:{id:'one'}}});
         send({method:'item/completed',params:{threadId:'fork',turnId:'one',item:{type:'agentMessage',text:JSON.stringify(requests)}}});
