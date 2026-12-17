@@ -210,6 +210,29 @@ test('structured task plans preserve dependencies and compile only unfinished, a
   );
   assert.ok(taskPlanErrors(parseTasksMarkdown('# Cannot read inputs')).length);
   const planFile = 'docs/changes/pdf/tasks.md';
+  const command = second.verify;
+  for (const invalid of ['git status --short', 'node ' + 'a'.repeat(496)]) {
+    second.verify = invalid;
+    const revised = text.replace(command, invalid);
+    assert.throws(render, /verify/i);
+    assert.match(
+      checkDraftDocument(planFile, revised).join(),
+      /verify command/i,
+    );
+    assert.deepEqual(missingTaskCards(revised, [], 'pdf'), []);
+  }
+  second.verify = command;
+  const paths = ['src/parse.ts', 'src/draw.ts'];
+  const combined = paths.join('+');
+  const joined = text.replace('src/draw.ts', combined);
+  assert.match(
+    checkDraftDocument(planFile, joined, paths).join(),
+    /separate project paths/i,
+  );
+  assert.deepEqual(
+    checkDraftDocument(planFile, joined, [...paths, combined]),
+    [],
+  );
   const recursive = text.replace('src/draw.ts', planFile);
   assert.deepEqual(missingTaskCards(recursive, [], 'pdf'), []);
   assert.ok(checkDraftDocument(planFile, recursive).length);
