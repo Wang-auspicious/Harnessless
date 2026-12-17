@@ -2794,13 +2794,31 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       const failed = history(thread.id, 'worker-failed').at(-1);
       const proposal =
         failed && store.v4.getScopedEditReceipt(String(failed.data.workerId));
+      const response = history(thread.id, 'worker-response').at(-1);
+      const emptyReply =
+        !proposal &&
+        failed &&
+        response &&
+        failed.id > response.id &&
+        failed.data.workerId === response.data.workerId &&
+        failed.data.readOnly === false &&
+        failed.data.botId === thread.botId &&
+        response.data.agent === thread.botId &&
+        typeof response.data.text === 'string' &&
+        /^\s*\[\s*\]\s*$/.test(response.data.text) &&
+        JSON.stringify(failed.data.fileScope) ===
+          JSON.stringify(specs[0]?.fileScope) &&
+        (await git.git(thread.worktreePath, ['rev-parse', 'HEAD'])).trim() ===
+          thread.baseCommit;
       const critic = resolveBotIdentity('independent-critic');
       if (
         plan &&
-        proposal &&
-        proposal.sessionId === thread.sessionId &&
-        proposal.repoId === thread.repoId &&
-        proposal.baseCommit === thread.baseCommit &&
+        failed &&
+        (emptyReply ||
+          (proposal &&
+            proposal.sessionId === thread.sessionId &&
+            proposal.repoId === thread.repoId &&
+            proposal.baseCommit === thread.baseCommit)) &&
         !critic.providerRoute &&
         critic.botId !== thread.botId
       ) {
@@ -2820,7 +2838,14 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           userPrompt: JSON.stringify({
             card: plan.card,
             failure: failed.data.error,
-            edits: proposal.edits,
+            edits: proposal?.edits ?? [],
+            emptyResponse: emptyReply
+              ? {
+                  workerId: failed.data.workerId,
+                  base: thread.baseCommit,
+                  scope: failed.data.fileScope,
+                }
+              : undefined,
             recovery: specs[0]?.goal,
           }),
         });

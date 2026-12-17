@@ -2,6 +2,22 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {parseFileEdits} from '../../src/main/bots/scoped-bot-edit.ts';
 
+test('explicit append preserves the frozen prefix and cannot target production code', () => {
+  const parse = (path: string, extra = {}) =>
+    parseFileEdits(
+      JSON.stringify([{path, append: 'second();\n', ...extra}]),
+      new Map([[path, 'first();\r\n']]),
+      false,
+      true,
+    );
+  const path = 'tests/app.test.mjs';
+  const result = parse(path);
+  assert.ok('edits' in result);
+  assert.equal(result.edits.get(path), 'first();\r\nsecond();\r\n');
+  assert.ok('reason' in parse('src/app.mjs'));
+  assert.ok('reason' in parse(path, {content: 'overwrite'}));
+});
+
 test('only a frozen append can resolve a repeated test suffix at EOF', () => {
   const path = 'tests/history.spec.mjs';
   const source = 'first();\r\n});\r\nsecond();\r\n});\r\n';
