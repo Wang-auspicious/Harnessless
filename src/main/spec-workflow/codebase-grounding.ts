@@ -1,3 +1,5 @@
+import {scanWorkspaceFiles} from '../daemon/workspace-browser.ts';
+import {isSafeRelativeFilePath} from './scoped-file-path.ts';
 import {execFile} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import {open, readdir} from 'node:fs/promises';
@@ -62,6 +64,35 @@ const KNOWN_CONFIG_FILES = [
 const KNOWN_TEST_DIRS = ['tests', 'test', '__tests__', 'spec', 'e2e'];
 const MAX_READ_BYTES = 32 * 1024;
 const MAX_TEST_SCAN_FILES = 400;
+const MAX_PLANNING_DIRECTORIES = 80;
+
+const isProjectDirectory = (name: string) =>
+  !name.startsWith('.') && !IGNORED_DIRS.has(name.toLowerCase());
+
+export async function planningFiles(root: string): Promise<string[]> {
+  const matches = await scanWorkspaceFiles(
+    {root},
+    path => {
+      if (
+        !isSafeRelativeFilePath(path) ||
+        /^(?:docs\/changes\/)|(?:^|\/)\.|(?:secret|password|credential|(?:private|api)[_-]?key|(?:access|auth)[_-]?token)/i.test(
+          path,
+        )
+      )
+        return false;
+      const name = path.split('/').at(-1)!;
+      return (
+        /\.(?:[mc]?[jt]sx?|html?|css|scss|vue|svelte|py|go|rs|rb|java|kt|cs|php|swift|cpp|c|sh|sql)$/i.test(
+          name,
+        ) ||
+        (KNOWN_CONFIG_FILES.includes(name) && !name.endsWith('.md'))
+      );
+    },
+    isProjectDirectory,
+    MAX_PLANNING_DIRECTORIES,
+  );
+  return matches.map(item => item.path);
+}
 
 async function readPackage(root: string) {
   const file = await open(join(root, 'package.json'), 'r').catch(() => null);
@@ -103,7 +134,7 @@ async function probeStructure(root: string): Promise<StructureProbeResult> {
     const entries = await readdir(root, {withFileTypes: true});
     for (const entry of entries) {
       if (entry.isDirectory()) {
-        if (!entry.name.startsWith('.') && !IGNORED_DIRS.has(entry.name)) {
+        if (isProjectDirectory(entry.name)) {
           topDirs.push(entry.name);
         }
       } else if (entry.isFile() && KNOWN_CONFIG_FILES.includes(entry.name)) {
@@ -271,7 +302,7 @@ async function countTestFiles(
     for (const entry of entries) {
       if (budget.remaining <= 0) break;
       if (entry.isDirectory()) {
-        if (IGNORED_DIRS.has(entry.name) || entry.name.startsWith('.')) {
+        if (!isProjectDirectory(entry.name)) {
           continue;
         }
         total += await countTestFiles(join(dir, entry.name), budget, depth + 1);

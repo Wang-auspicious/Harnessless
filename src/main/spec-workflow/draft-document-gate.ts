@@ -227,14 +227,21 @@ export function normalizeDraftHeader(text: string, file?: string): string {
   return match[1] + header + match[3] + text.slice(match[0].length);
 }
 
-export function checkDraftDocument(path: string, text: string) {
+export function checkDraftDocument(
+  path: string,
+  text: string,
+  sourcePaths?: readonly string[],
+) {
   const type = draftDocumentType(path);
   const errors = validateOpenSpecDocumentContent(text, type).errors;
   const status = extractFrontmatterMap(text)?.fields.status;
   return [
     ...errors,
     ...(path.endsWith('/tasks.md')
-      ? taskPlanErrors(parseTasksMarkdown(text, basename(dirname(path))))
+      ? taskPlanErrors(
+          parseTasksMarkdown(text, basename(dirname(path))),
+          sourcePaths,
+        )
       : []),
     ...(status && status !== 'draft' ? ['草稿写入要求 status: draft。'] : []),
   ].map(message => path + ' · ' + message);

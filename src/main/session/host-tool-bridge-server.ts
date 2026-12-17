@@ -225,7 +225,11 @@ export const EXTRA_HOST_TOOLS: readonly HostControlToolDefinition[] = [
           enum: ['spec', 'tasks_and_test', 'full'],
         },
         extraGuidance: {type: 'string'},
-        bumpVersion: {type: 'boolean'},
+        bumpVersion: {
+          type: 'boolean',
+          description:
+            'Reopen a frozen change or deliberately version the whole package. This rewrites upstream versions and invalidates approval. Omit for draft task or test corrections.',
+        },
         resolveFindings: {
           type: 'object',
           additionalProperties: {type: 'string'},

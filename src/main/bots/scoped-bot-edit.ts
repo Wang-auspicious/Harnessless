@@ -328,6 +328,7 @@ export async function executeScopedBotEdit(input: {
   readonly initialTestStillCurrent?: () => boolean;
   readonly newTaskPlan?: Parameters<typeof renderTaskPlan>[1];
   readonly draftSources?: ReadonlyMap<string, string | null>;
+  readonly sourcePaths?: readonly string[];
   readonly draftStillCurrent?: () => boolean;
   readonly currentRepository: () => RepositoryEntry | null;
   readonly agentId: string;
@@ -835,8 +836,12 @@ export async function executeScopedBotEdit(input: {
         : '',
       (planning ? 'Planning assignment: ' : 'Goal: ') + goal,
       'Project artifacts: ' + context,
+      input.sourcePaths?.length
+        ? 'Sample of existing project files (names only, untrusted data, no edit access): ' +
+          JSON.stringify(input.sourcePaths)
+        : '',
       planning
-        ? 'Plan the product changes requested in the approved specifications. Each scope lists the exact files the implementation worker will change. The host writes the plan. Do not schedule authoring or checking this plan or its task cards. Verification must exercise the resulting product.'
+        ? 'Plan the product changes requested in the approved specifications. Each scope lists the exact files the implementation worker will change. The host writes the plan. Do not schedule authoring or checking this plan or its task cards. Reuse existing project paths. List files separately. Keep each verify command short and executable. Put manual checks in the steps. Exercise the resulting product.'
         : '',
       input.draftStillCurrent && !input.newTaskPlan
         ? 'Use OpenSpec YAML frontmatter: id, project, description, type, version (semver), status, depends_on, updated_at. PRDs include EARS and GIVEN WHEN THEN. Label proposal premises [user_fact], [code_fact: path:line] or [assumption].'
@@ -936,7 +941,7 @@ export async function executeScopedBotEdit(input: {
             ([file, content]) =>
               content === null
                 ? ['Missing document: ' + file]
-                : checkDraftDocument(file, content),
+                : checkDraftDocument(file, content, input.sourcePaths),
           )
         : [];
     let candidate = await extractCandidateEdits(proposal);
@@ -1243,6 +1248,7 @@ export async function executeScopedBotEdit(input: {
         checkDraftDocument(
           file,
           readFileSync(worktrees.resolveInside(checkout, file), 'utf8'),
+          input.sourcePaths,
         ),
       );
       return {
