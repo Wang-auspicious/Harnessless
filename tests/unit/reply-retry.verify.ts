@@ -161,3 +161,84 @@ it('keeps a failed reply pending and retries only its original thread and prompt
     rmSync(root, {recursive: true, force: true});
   }
 });
+
+it('orders unsteerable messages per native conversation without blocking other projects', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'channel-writer-'));
+  const runtime = new ForgeRuntime({
+    dataDir: join(root, 'data'),
+    seedDemoOnEmpty: false,
+  });
+  let release!: () => void;
+  const hold = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  try {
+    const {master} = runtime;
+    const open = async (name: string) => {
+      const folderPath = join(root, name);
+      mkdirSync(folderPath);
+      return (await master.onboardFolder({folderPath, language: 'en'})).session;
+    };
+    const first = await open('first');
+    const second = await open('second');
+    let started!: () => void;
+    const writing = new Promise<void>(resolve => {
+      started = resolve;
+    });
+    const order: string[] = [];
+    t.mock.method(
+      master.sessionRunner,
+      'runCli',
+      async (input: {cliId: string; cwd: string}) => {
+        if (input.cwd === first.workspacePath && order.length === 0) {
+          order.push('started');
+          started();
+          await hold;
+          order.push('finished');
+        } else {
+          order.push(
+            input.cwd === first.workspacePath ? 'follow-up' : 'independent',
+          );
+        }
+        return {
+          ok: true,
+          cliId: input.cliId,
+          model: 'fixture',
+          text: 'Inspection complete.',
+          stderr: '',
+          durationMs: 1,
+          exitCode: 0,
+          timedOut: false,
+        };
+      },
+    );
+    const send = (id: string, content: string) =>
+      master.collab.postToChannel(id, {
+        content,
+        language: 'en',
+        allowCli: true,
+      });
+    const initial = send(first.id, 'Inspect the source folder.');
+    await writing;
+    const followUp = send(first.id, 'Also inspect the build folder.');
+    await send(second.id, 'Inspect the independent folder.');
+    release();
+    const replies = await Promise.all([initial, followUp]);
+    assert.deepEqual(order, [
+      'started',
+      'independent',
+      'finished',
+      'follow-up',
+    ]);
+    for (const reply of replies) {
+      assert.equal(
+        master.sessionRunner.journalStore.getTurn(reply.post.id)?.state,
+        'completed',
+      );
+    }
+  } finally {
+    release();
+    await runtime.stop();
+    rmSync(root, {recursive: true, force: true});
+  }
+});
