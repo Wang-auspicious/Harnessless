@@ -67,7 +67,11 @@ export function draftInputs(workflow: RequirementSpecWorkflow, target: string) {
   return reviewDocuments(workflow).filter(({file}) => {
     const name = file.slice(prefix.length);
     if (file === target) return false;
-    if (name === 'test.md') return false;
+    if (name === 'test.md')
+      return (
+        !!workflow.acceptancePlan &&
+        (rel === 'tasks.md' || rel.startsWith('tasks/'))
+      );
     if (rel === 'test.md') return true;
     if (name.startsWith('tasks/')) return false;
     if (name === 'tasks.md') return rel.startsWith('tasks/');

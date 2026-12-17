@@ -113,6 +113,11 @@ export class CodexApprovals {
       scope.mountedHost &&
       server === 'harnessless' &&
       (fullAccess ||
+        // Delegate draft preflight to the mounted host, which still consumes permission after validation.
+        (scope.hostPermission &&
+          tool === 'spec_workflow_run' &&
+          (args.action === 'revise' || args.action === 'review') &&
+          'acceptancePlan' in args) ||
         // Let the host return its non-retryable scope error without a user prompt.
         scope.hostPermission?.blockedReview?.(tool, args) ||
         (scope.hostPermission?.autonomous(tool, args) ??

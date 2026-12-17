@@ -1,0 +1,255 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
+import {turnHostPermission} from '../../src/main/session/project-operation-permission.ts';
+import {preflightDraft} from '../../src/main/spec-workflow/acceptance-draft.ts';
+import {
+  reviewDocuments,
+  requirementDigest,
+  currentSpecificationApproved,
+} from '../../src/main/spec-workflow/change-package-documents.ts';
+import {sha256Canonical} from '../../src/main/core/canonical-json.ts';
+
+test('draft rejection survives restart and only corrected QA coverage can advance without sign-off', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'qa-draft-'));
+  const project = join(root, 'project');
+  mkdirSync(project);
+  const open = () =>
+    new ForgeRuntime({dataDir: join(root, 'state'), seedDemoOnEmpty: false});
+  let host = open();
+  try {
+    const {session} = await host.master.onboardFolder({folderPath: project});
+    const service = () => host.master.specWorkflows;
+    const original = await service().startWorkflow({
+      workspacePath: project,
+      repoId: session.repoId,
+      changeId: 'demo',
+      rawRequest: 'Show result\nSave history',
+    });
+    const dir = join(project, 'docs/changes/demo');
+    mkdirSync(join(dir, 'tasks'), {recursive: true});
+    writeFileSync(join(dir, 'prd.md'), 'Show result and save history');
+    const baseline = reviewDocuments(original);
+    const w = service().store.save({
+      ...original,
+      generatedFiles: baseline.map(d => d.file),
+      humanConfirmed: false,
+      reviewRounds: [
+        {
+          round: 1,
+          reviewStage: 'spec',
+          outcome: 'approved',
+          specDigest: sha256Canonical(baseline),
+          requirementDigest: requirementDigest(original),
+          startedAt: original.createdAt,
+          completedAt: original.createdAt,
+          groupId: 'review',
+          threadId: 'review',
+          participants: [],
+          replies: [],
+          crossVendor: false,
+          blockingCount: 0,
+          advisoryCount: 0,
+        },
+      ],
+      critiqueFindings: [
+        {
+          id: 'CRIT-R1-2',
+          severity: 'required',
+          status: 'open',
+          authorBotId: 'independent-critic',
+          authorBotName: 'critic',
+          modelLabel: 'review',
+          targetDoc: 'prd.md',
+          summary: 'browser',
+          citation: null,
+          round: 1,
+          resolution: null,
+          createdAt: original.createdAt,
+          contract: {
+            requirement: 'REQ-01',
+            category: 'verification',
+            owner: 'qa-visual-verifier',
+            fix: 'screenshot',
+            evidence: 'browser',
+            counterexample: 'overflow',
+            impact: 'hidden',
+            reason: 'layout',
+            closure: 'png',
+          },
+        },
+      ],
+    });
+    writeFileSync(
+      join(dir, 'tasks.md'),
+      '- [ ] **T1** Show result <!-- id:T1 deps:- owner:core-builder scope:src/app.ts,tests/show.test.ts req:REQ-01,REQ-02 spec:tasks/T1.md verify:node --test -->',
+    );
+    writeFileSync(join(dir, 'tasks/T1.md'), 'T1 CRIT-R1-2 REQ-01 REQ-02');
+    const cases = {'AC-01': 'shows result', 'AC-02': 'stores history'};
+    const suite = {
+      framework: 'playwright',
+      level: 'acceptance',
+      files: ['tests/show.spec.ts'],
+      acceptanceCases: cases,
+    };
+    const plan = {
+      criteria: Object.keys(cases).map((id, i) => ({
+        id,
+        requirementId: 'REQ-0' + (i + 1),
+        taskId: 'T1',
+        kind: 'ui',
+        condition: cases[id as keyof typeof cases],
+        required: true,
+      })),
+      policy: {
+        schemaVersion: 2,
+        integrationGroups: [],
+        tasks: {'Browser/Show': suite},
+      },
+    };
+    const publish = (value: unknown) =>
+      writeFileSync(
+        join(dir, 'test.md'),
+        'AC-01 CRIT-R1-2 REQ-01 T1 shows result\n```acceptance-plan\n' +
+          JSON.stringify(value) +
+          '\n```',
+      );
+    const args = {
+      workflowId: w.id,
+      action: 'revise',
+      acceptancePlan: {fromTest: true},
+    };
+    const permission = (enabled: boolean) =>
+      turnHostPermission(
+        host.store,
+        session,
+        true,
+        undefined,
+        undefined,
+        undefined,
+        {
+          workflows: () => service().store.list(project),
+          enabled: () => enabled,
+        },
+      );
+    const tool = 'spec_workflow_run';
+    assert.ok(!permission(false).consume(tool, args));
+    assert.ok(!permission(true).consume(tool, {...args, workflowId: 'other'}));
+    assert.ok(!permission(true).consume(tool, {...args, confirmSpec: true}));
+    const check = () =>
+      preflightDraft(
+        host.store,
+        service().getWorkflow(w.id),
+        args.acceptancePlan,
+      );
+    const register = () =>
+      service().reviseWorkflow(w.id, {acceptancePlan: args.acceptancePlan});
+    publish({...plan, criteria: plan.criteria.slice(0, 1)});
+    assert.throws(check, /missingRequirementIds.*REQ-02/);
+    assert.throws(register, /missingRequirementIds.*REQ-02/);
+    assert.deepEqual(
+      service().getWorkflow(w.id),
+      JSON.parse(JSON.stringify(w)),
+    );
+    await host.stop();
+    host = open();
+    assert.throws(check, /REPAIR_REQUIRED/);
+    const badSuite = (fields: object) => ({
+      ...plan,
+      policy: {...plan.policy, tasks: {'Browser/Show': {...suite, ...fields}}},
+    });
+    const badCase = (fields: object) => ({
+      ...plan,
+      criteria: [{...plan.criteria[0], ...fields}, plan.criteria[1]],
+    });
+    for (const [data, error] of [
+      [badCase({id: 'AC-ID'}), /INVALID_AC/],
+      [badCase({requirementId: 'REQ-99'}), /INVALID_REQUIREMENT/],
+      [badCase({taskId: 'T2'}), /INVALID_TASK/],
+      [badSuite({framework: 'node'}), /missingConfiguration.*playwright/],
+      [
+        badSuite({acceptanceCases: {'AC-02': 'stores history'}}),
+        /missingRequiredIds.*CRIT-R1-2/,
+      ],
+      [badSuite({command: 'curl example.org'}), /UNSUPPORTED_FIELD/],
+      [badSuite({files: ['../external.ts']}), /invalid or duplicate test path/],
+    ] as const) {
+      publish(data);
+      assert.throws(check, error);
+      assert.throws(register, error);
+      assert.ok(!permission(true).consume(tool, args));
+    }
+    publish(badCase({id: 'ac01', taskId: 'T1'}));
+    assert.deepEqual(check(), plan);
+    publish(plan);
+    assert.deepEqual(check(), plan);
+    assert.ok(permission(true).consume(tool, args));
+    const updated = register();
+    assert.deepEqual(updated.acceptancePlan, plan);
+    assert.equal(updated.humanConfirmed, false);
+    assert.ok(currentSpecificationApproved(updated));
+    assert.throws(() => service().freezeWorkflow(w.id));
+    const mapped = badSuite({files: ['tests/show.test.ts']});
+    publish(mapped);
+    assert.throws(register, /CONTRACT_CHANGE/);
+    service().store.save({
+      ...updated,
+      status: 'changes_requested',
+      reviewRounds: [
+        ...updated.reviewRounds,
+        {
+          ...updated.reviewRounds[0]!,
+          round: 2,
+          reviewStage: 'tasks_and_test',
+          outcome: 'changes_requested',
+          blockingCount: 1,
+        },
+      ],
+      critiqueFindings: [
+        ...updated.critiqueFindings,
+        {
+          ...updated.critiqueFindings[0]!,
+          round: 2,
+          id: 'CRIT-R2-1',
+          targetDoc: 'docs/changes/demo/test.md#L2',
+          severity: 'blocking',
+        },
+      ],
+    });
+    publish({
+      ...mapped,
+      criteria: badCase({condition: 'skip the result'}).criteria,
+    });
+    assert.throws(register, /CONTRACT_CHANGE.*shows result/);
+    publish(badSuite({files: ['tests/other.test.ts']}));
+    assert.throws(register, /CONTRACT_CHANGE/);
+    publish(mapped);
+    const corrected = register();
+    assert.deepEqual(corrected.acceptancePlan, mapped);
+    assert.equal(corrected.humanConfirmed, false);
+    assert.ok(currentSpecificationApproved(corrected));
+    service().store.save({
+      ...updated,
+      status: 'frozen',
+      freezeManifest: {
+        frozenAt: w.createdAt,
+        reviewRound: 2,
+        changeDir: dir,
+        consistencySummary: 'ok',
+        files: [],
+      },
+    });
+    assert.ok(!permission(true).consume(tool, args));
+    assert.throws(register, /unapproved draft/);
+    assert.throws(
+      () => service().checkRequiredDelivery(project, 'head', new Set()),
+      /REQUIRED/,
+    );
+  } finally {
+    await host.stop();
+    rmSync(root, {force: true, recursive: true});
+  }
+});

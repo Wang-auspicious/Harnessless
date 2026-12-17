@@ -261,7 +261,7 @@ export const EXTRA_HOST_TOOLS: readonly HostControlToolDefinition[] = [
         acceptancePlan: {
           type: 'object',
           description:
-            'Optional QA acceptance plan. When provided, MUST include both `criteria` ([{id, requirementId, required: true, kind: "functional"|"nonfunctional"|"integration"|"ui"|"human_visual", condition, tableCheck?}]) AND `policy` ({schemaVersion: 2, tasks: {"Suite/Name": {framework: "node", level: "unit"|"system"|"acceptance", files: ["tests/..."], acceptanceCases: {"AC-01": "exact test name"}}}, integrationGroups: [...]}).',
+            'For revise use only workflowId and acceptancePlan: {"fromTest":true} to register the QA acceptance-plan JSON block in test.md. UI uses framework playwright with files ["tests/visual.spec.mjs"] and acceptanceCases keyed by concrete AC-01 etc. For ground: optional QA acceptance plan. When provided, MUST include both `criteria` ([{id, requirementId, required: true, kind: "functional"|"nonfunctional"|"integration"|"ui"|"human_visual", condition, tableCheck?}]) AND `policy` ({schemaVersion: 2, tasks: {"Suite/Name": {framework: "node", level: "unit"|"system"|"acceptance", files: ["tests/..."], acceptanceCases: {"AC-01": "exact test name"}}}, integrationGroups: [...]}).',
         },
       },
       required: ['action'],

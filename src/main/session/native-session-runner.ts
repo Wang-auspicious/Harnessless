@@ -1,3 +1,9 @@
+import {
+  preflightDraft,
+  draftDiagnostic,
+  draftScope,
+  planInstructions,
+} from '../spec-workflow/acceptance-draft.ts';
 import {currentRepository} from '../persistence/project-identity.ts';
 import {
   beginWorkflowScope,
@@ -2411,8 +2417,9 @@ export class NativeSessionRunner {
         const handoff = obligations.length
           ? {
               obligations,
+              planInstructions,
               trace:
-                'Include each CRIT ID as a separate token in an implementation step so card compilation preserves it. Keep implementation owner core-builder and QA verification separate. In test.md include a row AC-ID CRIT-ID REQ-ID task-id assertion for each. Before tasks_and_test use revise with acceptancePlan mapping each AC-ID to the same registered requirement and real suite acceptanceCases.',
+                'Include each CRIT ID as a separate token in an implementation step so card compilation preserves it. Keep implementation owner core-builder and QA verification separate. In test.md include one row per obligation with a distinct concrete AC number, finding ID, registered requirement ID, task ID and assertion. Before tasks_and_test use revise with acceptancePlan={"fromTest":true}.',
             }
           : {};
         if (next.file?.startsWith('tasks/')) {
@@ -2425,6 +2432,31 @@ export class NativeSessionRunner {
               documentDigest: batch.digest,
               missing: batch.cards.map(c => c.file),
             };
+        }
+        if (
+          !next.file &&
+          next.reviewStage === 'tasks_and_test' &&
+          obligations.length &&
+          !workflow.acceptancePlan
+        ) {
+          const diagnostic = draftDiagnostic(workflow);
+          if (diagnostic)
+            return {
+              tool: 'thread_spawn',
+              botId: 'qa-visual-verifier',
+              repoId: session.repoId,
+              targetFiles: [dir + 'test.md'],
+              workflowId: workflow.id,
+              diagnostic,
+              ...handoff,
+            };
+          return {
+            tool: 'spec_workflow_run',
+            action: 'revise',
+            workflowId: workflow.id,
+            acceptancePlan: {fromTest: true},
+            ...handoff,
+          };
         }
         if (!next.file)
           return {
@@ -2662,6 +2694,63 @@ export class NativeSessionRunner {
           };
           assertToolScope();
           checkDispatchStage(toolName, args);
+          if (
+            toolName === 'spec_workflow_run' &&
+            (args.action === 'revise' || args.action === 'review') &&
+            'acceptancePlan' in args
+          ) {
+            const wf = this.getSpecWorkflows?.()
+              ?.store.list(cwd)
+              .filter(scoped())
+              .find(w => w.id === args.workflowId);
+            if (
+              turn.readOnly ||
+              !projectDirectoryIdentity(this.store, session) ||
+              repoIds.length !== 1 ||
+              repoIds[0] !== session.repoId ||
+              !registered ||
+              !this.bots
+                .list()
+                .some(
+                  b => b.id === COORDINATOR_BOT_ID && b.status === 'enabled',
+                ) ||
+              !wf ||
+              !draftScope(wf) ||
+              (wf.repoId && wf.repoId !== session.repoId) ||
+              (args.changeId !== undefined && wf.changeId !== args.changeId) ||
+              !this.bots
+                .list()
+                .some(
+                  b => b.id === 'qa-visual-verifier' && b.status === 'enabled',
+                )
+            )
+              throw Error(
+                'Acceptance registration outside authorized draft scope.',
+              );
+            if (
+              args.action !== 'revise' ||
+              Object.keys(args).some(
+                k =>
+                  ![
+                    'description',
+                    'workflowId',
+                    'changeId',
+                    'action',
+                    'acceptancePlan',
+                  ].includes(k),
+              )
+            )
+              throw Error(
+                JSON.stringify({
+                  errorCode: 'MIXED_ACTION',
+                  fieldPath: 'acceptancePlan',
+                  recoverable: true,
+                  suggestedRepair:
+                    'Submit revise with workflowId and acceptancePlan only.',
+                }),
+              );
+            preflightDraft(this.store, wf, args.acceptancePlan);
+          }
           if (
             toolName === 'thread_inspect_diff' ||
             toolName === 'thread_inspect_trace' ||
@@ -3041,6 +3130,15 @@ export class NativeSessionRunner {
                   ...(wf.status === 'drafting'
                     ? {draftDispatch: draftDispatch(wf)}
                     : {}),
+                  ...(wf.status === 'changes_requested' &&
+                  wf.acceptancePlan &&
+                  wf.reviewRounds.at(-1)?.reviewStage === 'tasks_and_test'
+                    ? {
+                        acceptanceDiagnostic: draftDiagnostic(wf),
+                        acceptanceRepair:
+                          'Resolve draft diagnostics first. Register modified plan using revise with acceptancePlan={"fromTest":true} separately before recording finding resolutions.',
+                      }
+                    : {}),
                   latestReview: reviewReceipt(wf),
                   rework: specWorkflows.reviewAssignments(wf),
                   ...repairDispatch(wf),
@@ -3309,7 +3407,7 @@ export class NativeSessionRunner {
                     doc: f.targetDoc,
                     handoff:
                       f.severity === 'required'
-                        ? 'Use core-builder for implementation, retain QA responsibility for verification. Put this finding ID as standalone token in task card and test.md row AC-ID <finding-id> <REQ-ID> <task-id> <assertion>. Register AC-ID as a required TestPilot criterion for the same REQ-ID and map to a real suite acceptanceCases entry.'
+                        ? 'Use core-builder for implementation, retain QA responsibility for verification. Put this finding ID as standalone token in task card and test.md row AC-01 <finding-id> <REQ-ID> <task-id> <assertion>. Use a unique AC number for each, required for the same registered requirement. Follow planInstructions and register fromTest.'
                         : undefined,
                     summary: f.summary,
                   })),
@@ -3355,21 +3453,10 @@ export class NativeSessionRunner {
                         .map(([k, v]) => [k, String(v).trim()]),
                     )
                   : undefined;
-              const rawPlan =
-                args.acceptancePlan && typeof args.acceptancePlan === 'object'
-                  ? (args.acceptancePlan as Record<string, unknown>)
-                  : undefined;
-              const validAcceptancePlan =
-                rawPlan &&
-                Array.isArray(rawPlan.criteria) &&
-                rawPlan.policy &&
-                typeof rawPlan.policy === 'object'
-                  ? rawPlan
-                  : undefined;
               const revised = specWorkflows.reviseWorkflow(wfId, {
                 resolveFindings: rawResolve,
                 bumpVersion: args.bumpVersion === true,
-                acceptancePlan: validAcceptancePlan,
+                acceptancePlan: args.acceptancePlan,
               });
               if (this.publish) {
                 publishSessionPlanUpdate(this.store, this.publish, session.id, {
