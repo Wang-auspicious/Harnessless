@@ -195,6 +195,16 @@ test('project authority survives reopening and each dispatch observes revocation
     const wake = {repoId: repo.id, botId: 'pm-analyst', description: 'wake'};
     assert.ok(auto.consume('bot_wake', wake));
     assert.ok(auto.consume('bot_message', {...wake, message: 'draft'}));
+    const inspection = {...wake, message: 'check', readOnly: true};
+    assert.ok(auto.consume('bot_message', inspection));
+    for (const override of [
+      {repoId: undefined},
+      {repoId: 'other'},
+      {projectPath: dir},
+      {cliId: 'codex', model: 'configured'},
+      {readOnly: 'true'},
+    ])
+      assert.ok(!auto.consume('bot_message', {...inspection, ...override}));
     const routed = {
       ...wake,
       message: 'draft',
