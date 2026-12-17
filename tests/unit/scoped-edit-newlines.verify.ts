@@ -2,6 +2,25 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {parseFileEdits} from '../../src/main/bots/scoped-bot-edit.ts';
 
+test('only a frozen append can resolve a repeated test suffix at EOF', () => {
+  const path = 'tests/history.spec.mjs';
+  const source = 'first();\r\n});\r\nsecond();\r\n});\r\n';
+  const parse = (after: string, frozen = true, original = source) =>
+    parseFileEdits(
+      JSON.stringify([{path, replacements: [{before: '});', after}]}]),
+      new Map([[path, original]]),
+      false,
+      frozen,
+    );
+  const addition = '});\nthird();';
+  const result = parse(addition);
+  assert.ok('edits' in result);
+  assert.equal(result.edits.get(path), source + 'third();\r\n');
+  assert.ok('reason' in parse(addition, false));
+  assert.ok('reason' in parse('changed();'));
+  assert.ok('reason' in parse(addition, true, source + 'other();'));
+});
+
 test('multiline edits preserve checkout line endings and require one match', () => {
   const path = 'notes.txt';
   const proposal = JSON.stringify([

@@ -135,6 +135,7 @@ export function parseFileEdits(
   text: string,
   sources: Map<string, string | null>,
   documentMap = false,
+  frozenTests = false,
 ): EditValidation {
   let raw: unknown;
   try {
@@ -183,6 +184,19 @@ export function parseFileEdits(
         const before = lf.replace(/\n/g, localNewline);
         const after = change.after.replace(/\r?\n/g, localNewline);
         const first = next.indexOf(before);
+        // Only the EOF match can preserve the entire frozen test prefix.
+        if (
+          frozenTests &&
+          path.startsWith('tests/') &&
+          replacements.length === 1 &&
+          after.startsWith(before + localNewline) &&
+          (next.endsWith(before) || next.endsWith(before + localNewline))
+        ) {
+          const end = next.lastIndexOf(before) + before.length;
+          next =
+            next.slice(0, end) + after.slice(before.length) + next.slice(end);
+          continue;
+        }
         if (first < 0 || match < 0 || normalized.indexOf(lf, match + 1) >= 0)
           return {
             reason:
@@ -750,6 +764,7 @@ export async function executeScopedBotEdit(input: {
         text,
         proposedSources,
         !!input.draftSources,
+        !!input.frozen,
       );
       if (
         input.repair &&

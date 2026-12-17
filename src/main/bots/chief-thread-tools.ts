@@ -2653,6 +2653,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     thread: Thread,
     specs: readonly Subtask[],
     routing?: Routing,
+    bindCoding = false,
   ) {
     if (
       !benchmarkModelLocked() &&
@@ -2876,80 +2877,85 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         blocked: true,
       };
     }
-    const single =
-      decision.topology === 'single_persistent' ||
-      decision.topology === 'single_architect';
-    const demoted = decision.effect === 'serialize_conflicting_subset';
-    const affected = demoted
-      ? specs.filter(
-          s =>
-            !decision.conflictScopes.length ||
-            scopesOverlap(s.fileScope, decision.conflictScopes),
-        )
-      : [];
-    const remaining = demoted ? specs.filter(s => !affected.includes(s)) : [];
-    const plannedGroups = demoted
-      ? [...affected.map(s => [s]), ...(remaining.length ? [remaining] : [])]
-      : single
-        ? specs.map(s => [s])
-        : [specs];
-    const limits = executionBudget(store).limits;
-    const size = Math.min(limits.subagentsPerThread, limits.globalWorkers);
-    const groups = plannedGroups.flatMap(group =>
-      Array.from({length: Math.ceil(group.length / size)}, (_, i) =>
-        group.slice(i * size, (i + 1) * size),
-      ),
-    );
-    const workers = [];
-    let head: string | null = null;
-    for (const group of groups) {
-      const singleSlice = single && (!demoted || group.length === 1);
-      const result = await execute(
-        thread,
-        group,
-        decision.topology === 'isolated_fanout' || demoted ? seal : undefined,
-      );
-      workers.push(...result.workers);
-      head = result.head;
-      if (
-        singleSlice &&
-        group.some(w => !w.readOnly) &&
-        head &&
-        head !== thread.baseCommit &&
-        result.workers.some(w => Boolean((w as {artifact?: unknown}).artifact))
-      ) {
-        await serverCheckpoint(
-          thread,
-          'slice-' + head.slice(0, 12),
-          '实际 Worker 提交',
-          head,
-        );
-        master.chiefHeartbeat.observe({
-          threadId: thread.id,
-          kind: 'progress',
-          detail: 'single slice complete',
-          checkpointId: 'slice-' + head.slice(0, 12),
-        });
-      }
-    }
-    if (decision.topology === 'single_architect') {
-      const frozen = await withResource(thread, () =>
-        sealWaveZero(
-          wave(thread),
-          routing?.contractFiles ?? thread.targetFiles,
+    const runAdmitted = async () => {
+      const single =
+        decision.topology === 'single_persistent' ||
+        decision.topology === 'single_architect';
+      const demoted = decision.effect === 'serialize_conflicting_subset';
+      const affected = demoted
+        ? specs.filter(
+            s =>
+              !decision.conflictScopes.length ||
+              scopesOverlap(s.fileScope, decision.conflictScopes),
+          )
+        : [];
+      const remaining = demoted ? specs.filter(s => !affected.includes(s)) : [];
+      const plannedGroups = demoted
+        ? [...affected.map(s => [s]), ...(remaining.length ? [remaining] : [])]
+        : single
+          ? specs.map(s => [s])
+          : [specs];
+      const limits = executionBudget(store).limits;
+      const size = Math.min(limits.subagentsPerThread, limits.globalWorkers);
+      const groups = plannedGroups.flatMap(group =>
+        Array.from({length: Math.ceil(group.length / size)}, (_, i) =>
+          group.slice(i * size, (i + 1) * size),
         ),
       );
-      event(thread.id, 'wave0', frozen);
-      if (!frozen.passed) conflict('Wave 0 缺少已编译的公共契约。');
-    }
-    return {
-      threadId: thread.id,
-      decisionId,
-      decision,
-      workers,
-      head,
-      blocked: false,
+      const workers = [];
+      let head: string | null = null;
+      for (const group of groups) {
+        const singleSlice = single && (!demoted || group.length === 1);
+        const result = await execute(
+          thread,
+          group,
+          decision.topology === 'isolated_fanout' || demoted ? seal : undefined,
+        );
+        workers.push(...result.workers);
+        head = result.head;
+        if (
+          singleSlice &&
+          group.some(w => !w.readOnly) &&
+          head &&
+          head !== thread.baseCommit &&
+          result.workers.some(w =>
+            Boolean((w as {artifact?: unknown}).artifact),
+          )
+        ) {
+          await serverCheckpoint(
+            thread,
+            'slice-' + head.slice(0, 12),
+            '实际 Worker 提交',
+            head,
+          );
+          master.chiefHeartbeat.observe({
+            threadId: thread.id,
+            kind: 'progress',
+            detail: 'single slice complete',
+            checkpointId: 'slice-' + head.slice(0, 12),
+          });
+        }
+      }
+      if (decision.topology === 'single_architect') {
+        const frozen = await withResource(thread, () =>
+          sealWaveZero(
+            wave(thread),
+            routing?.contractFiles ?? thread.targetFiles,
+          ),
+        );
+        event(thread.id, 'wave0', frozen);
+        if (!frozen.passed) conflict('Wave 0 缺少已编译的公共契约。');
+      }
+      return {
+        threadId: thread.id,
+        decisionId,
+        decision,
+        workers,
+        head,
+        blocked: false,
+      };
     };
+    return bindCoding ? runBoundCoding(thread, runAdmitted) : runAdmitted();
   }
   function resolveBotIdentity(requestedBotId?: string) {
     const id = requestedBotId?.trim() || source.botId || 'chief-supervisor';
@@ -5482,6 +5488,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           thread = get(thread.id);
         }
       }
+      const guestWrite =
+        !readOnly && master.guestBackend?.accepts(thread.repoId);
       const proceed = () =>
         routed(
           thread,
@@ -5496,11 +5504,12 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             },
           ],
           input.routing,
+          !readOnly && !guestWrite,
         );
       const continued = await claimed(
         thread,
         'continue',
-        () => (readOnly ? proceed() : runBoundCoding(thread, proceed)),
+        guestWrite ? () => runBoundCoding(thread, proceed) : proceed,
         true,
       );
       const receipt = checkpointReceipt(thread);
