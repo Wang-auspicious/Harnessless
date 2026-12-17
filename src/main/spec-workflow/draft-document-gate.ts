@@ -1,3 +1,4 @@
+import {draftScope} from './acceptance-draft.ts';
 import {taskPlanErrors, missingTaskCards} from './task-plan.ts';
 import {sha256Canonical} from '../core/canonical-json.ts';
 import {
@@ -82,13 +83,7 @@ export function draftInputs(workflow: RequirementSpecWorkflow, target: string) {
 }
 
 export function cardCompilation(workflow: RequirementSpecWorkflow) {
-  if (
-    workflow.status !== 'drafting' ||
-    workflow.freezeManifest ||
-    workflow.humanConfirmed ||
-    workflow.handedOffTaskIds.length
-  )
-    return;
+  if (workflow.status !== 'drafting' || !draftScope(workflow)) return;
   const prefix = 'docs/changes/' + workflow.changeId + '/';
   const existing = listChangePackageFiles(
     workflow.workspacePath,
