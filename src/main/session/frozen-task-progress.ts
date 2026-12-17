@@ -1,3 +1,5 @@
+import {availableWorkflow} from '../spec-workflow/spec-workflow-store.ts';
+import {sessionWorkflowScope} from './workflow-scope.ts';
 import {codexThreadHasActiveWriter} from '../../shared/turn-notice-classifier.ts';
 import {createHash} from 'node:crypto';
 import {join, relative} from 'node:path';
@@ -40,6 +42,13 @@ export function frozenPlan(
     .all(sessionId);
   for (const row of rows) {
     const wf = JSON.parse(String(row.record_json)) as RequirementSpecWorkflow;
+    const scope = sessionWorkflowScope(store, sessionId);
+    if (
+      (scope && scope.workflowId !== wf.id) ||
+      relative(workspace, wf.workspacePath) ||
+      !availableWorkflow(wf)
+    )
+      continue;
     const manifest = wf.freezeManifest;
     if (
       !manifest ||

@@ -154,6 +154,13 @@ export interface SpecFreezeIntegrity {
 }
 
 export interface RequirementSpecWorkflow {
+  readonly projectIdentity?: {
+    readonly root: string;
+    readonly directoryId: string;
+    readonly birth: string;
+    readonly gitId: string | null;
+  };
+  readonly repoId?: string;
   readonly triage?: import('../main/spec-workflow/blast-radius-triage.ts').BlastRadiusTriageResult;
   readonly id: string;
   readonly changeId: string;

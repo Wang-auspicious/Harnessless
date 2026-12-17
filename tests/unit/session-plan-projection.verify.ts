@@ -308,7 +308,7 @@ test('only the current published draft counts for an idle writer and never compl
     const file = 'docs/changes/demo/tasks.md';
     const files = [file];
     const thread = 'task-card-writer';
-    const time = '2026-01-01T00:00:00.000Z';
+    const time = new Date().toISOString();
     insertChiefThread(store, {
       id: thread,
       sessionId: session.id,
@@ -344,6 +344,7 @@ test('only the current published draft counts for an idle writer and never compl
     const wf = {
       id: workflowId,
       changeId: 'demo',
+      workspacePath: workspaceDir,
       createdAt: time,
       status: 'drafting',
       handedOffTaskIds: [],

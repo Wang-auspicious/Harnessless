@@ -1,3 +1,5 @@
+import {currentRepository} from '../persistence/project-identity.ts';
+import {sessionWorkflowScope} from './workflow-scope.ts';
 import {
   frozenPlan,
   frozenProgress,
@@ -31,8 +33,11 @@ import {
 import type {ConversationPlanItem, V4SseEvent} from '../../shared/v4-types.ts';
 import {nodeAcceptancePlan} from '../verification/testing/node-acceptance.ts';
 import {SessionJournalStore} from './session-journal-store.ts';
-import {SpecWorkflowStore} from '../spec-workflow/spec-workflow-store.ts';
 import {draftDocumentWorkflow} from '../spec-workflow/draft-document-gate.ts';
+import {
+  SpecWorkflowStore,
+  availableWorkflow,
+} from '../spec-workflow/spec-workflow-store.ts';
 
 const DEFAULT_CHANNEL_ID = 'ch-req-room';
 const DEFAULT_PHASE_TITLE = 'Phase 1: 执行计划';
@@ -474,6 +479,10 @@ function resolveSessionWorkspacePath(
   if (explicitPath && existsSync(explicitPath)) return explicitPath;
   try {
     const session = store.v4.getSession(sessionId);
+    const registration = session?.repoId
+      ? store.getRepository(session.repoId)
+      : null;
+    if (registration && !currentRepository(store, registration)) return null;
     if (session?.workspacePath && existsSync(session.workspacePath)) {
       return session.workspacePath;
     }
@@ -487,6 +496,7 @@ function resolveSessionWorkspacePath(
 
 function findActiveTasksMarkdownFile(
   workspacePath: string,
+  onlyChange?: string,
 ): {readonly path: string; readonly mtimeMs: number} | null {
   const candidates: Array<{readonly path: string; readonly mtimeMs: number}> =
     [];
@@ -500,6 +510,11 @@ function findActiveTasksMarkdownFile(
       continue;
     }
     for (const name of names) {
+      if (
+        onlyChange &&
+        (name !== onlyChange || rel !== join('docs', 'changes'))
+      )
+        continue;
       if (name === 'archive' || name === '_archive' || name.startsWith('.')) {
         continue;
       }
@@ -859,7 +874,13 @@ function collectSessionThreadFacts(
       });
     }
   }
-  return {threads, latestThreadEventId};
+  const context = sessionWorkflowScope(store, sessionId);
+  return {
+    threads: context
+      ? threads.filter(t => t.createdAt >= context.startedAt)
+      : threads,
+    latestThreadEventId,
+  };
 }
 
 function threadPhase(
@@ -1214,14 +1235,15 @@ export function projectSessionPlan(
     sessionId,
     options?.channelId,
   );
-  const distinctSnapshots = journalStore.listDistinctTurnPlanSnapshots(
-    sessionId,
-    resolvedChannelId,
-    6,
-  );
+  const scope = sessionWorkflowScope(store, sessionId);
+  const distinctSnapshots = journalStore
+    .listDistinctTurnPlanSnapshots(sessionId, resolvedChannelId, 6)
+    .filter(s => !scope || s.createdAt >= scope.startedAt);
   const snapshot =
     distinctSnapshots[0] ??
-    journalStore.getLatestPlanSnapshot(sessionId, resolvedChannelId);
+    (scope
+      ? undefined
+      : journalStore.getLatestPlanSnapshot(sessionId, resolvedChannelId));
   const ws = resolveSessionWorkspacePath(
     store,
     sessionId,
@@ -1236,8 +1258,15 @@ export function projectSessionPlan(
     sessionId,
     frozen?.wf.workspacePath,
   );
+
+  const selected =
+    scope && ws && scope.changeId && tableExists(store, 'req_spec_workflows')
+      ? SpecWorkflowStore.readByChangeId(store.db, ws, scope.changeId)
+      : null;
   const activeTasksFile =
-    !frozen && ws ? findActiveTasksMarkdownFile(ws) : null;
+    !frozen && ws && (!scope || (selected && selected.id === scope.workflowId))
+      ? findActiveTasksMarkdownFile(ws, scope?.changeId)
+      : null;
   let activeChangeId: string | undefined;
   let diskSpecPhases: RawPhaseSeed[] = [];
   let diskSpecUpdatedAt = '';
@@ -1246,16 +1275,22 @@ export function projectSessionPlan(
       .replace(/\\/g, '/')
       .match(/\/changes\/([^/]+)\/tasks\.md$/i);
     activeChangeId = chgMatch?.[1];
-    try {
-      diskSpecUpdatedAt = new Date(activeTasksFile.mtimeMs).toISOString();
-      diskSpecPhases = parseSpecTasksMarkdown(
-        readFileSync(activeTasksFile.path, 'utf8'),
-        diskSpecUpdatedAt,
-        activeTasksFile.path,
-      );
-    } catch {
-      diskSpecPhases = [];
-    }
+    const owned =
+      activeChangeId && ws && tableExists(store, 'req_spec_workflows')
+        ? SpecWorkflowStore.recordByChangeId(store.db, ws, activeChangeId)
+        : null;
+    if (owned && !availableWorkflow(owned)) activeChangeId = undefined;
+    else
+      try {
+        diskSpecUpdatedAt = new Date(activeTasksFile.mtimeMs).toISOString();
+        diskSpecPhases = parseSpecTasksMarkdown(
+          readFileSync(activeTasksFile.path, 'utf8'),
+          diskSpecUpdatedAt,
+          activeTasksFile.path,
+        );
+      } catch {
+        diskSpecPhases = [];
+      }
   }
 
   let channelId =

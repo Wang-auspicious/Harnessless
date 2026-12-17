@@ -1,3 +1,7 @@
+import {currentRepository} from '../persistence/project-identity.ts';
+import {sessionWorkflowScope} from '../session/workflow-scope.ts';
+import {availableWorkflow} from './spec-workflow-store.ts';
+import type {RequirementSpecWorkflow as StoredWorkflow} from '../../shared/spec-workflow.ts';
 import type {BotGroupMessage} from '../../shared/bot-group.ts';
 import {workspacePathKey} from '../persistence/workspace-path.ts';
 import {workspaceCommentContext} from '../session/workspace-comment-context.ts';
@@ -552,7 +556,7 @@ export class RequirementsCollabEngine {
     ) {
       row = this.db
         .prepare(
-          `SELECT g.group_id, g.record_json, w.workspace_path FROM req_spec_workflows w
+          `SELECT g.group_id, g.record_json, w.workspace_path,w.record_json AS workflow_json FROM req_spec_workflows w
         JOIN bot_group_messages g ON g.group_id=w.review_group_id
         WHERE w.id=? AND instr(g.id,'spec-review-'||w.id||'-r')=1
           AND g.created_at BETWEEN ? AND ? ORDER BY g.created_at LIMIT 1`,
@@ -562,7 +566,10 @@ export class RequirementsCollabEngine {
       if (
         !row ||
         workspacePathKey(String(row.workspace_path)) !==
-          workspacePathKey(workspacePath)
+          workspacePathKey(workspacePath) ||
+        !availableWorkflow(
+          JSON.parse(String(row.workflow_json)) as StoredWorkflow,
+        )
       )
         return;
     }
@@ -2642,7 +2649,7 @@ export class RequirementsCollabEngine {
     }
     const rows = this.db
       .prepare(
-        `SELECT b.*, q.id AS queue_id, q.session_id
+        `SELECT b.*, q.id AS queue_id, q.session_id,p.created_at AS post_created_at
       FROM orch_chief_batches b
       JOIN v4_visible_channel_posts p ON p.id=b.post_id
       JOIN v4_collab_unread_queue q ON q.post_id=p.id AND q.target_agent_id='chief-supervisor'
@@ -2660,6 +2667,18 @@ export class RequirementsCollabEngine {
       .all(runId ?? null, runId ?? null, Number(recovering));
     await Promise.all(
       rows.map(async row => {
+        const session = this.store.v4.getSession(String(row.session_id));
+        const repo = session?.repoId
+          ? this.store.getRepository(session.repoId)
+          : null;
+        if (repo && !currentRepository(this.store, repo)) return;
+        const scope = sessionWorkflowScope(this.store, String(row.session_id));
+        if (
+          scope &&
+          scope.postId !== row.post_id &&
+          String(row.post_created_at) < scope.startedAt
+        )
+          return;
         if (row.phase === 'waiting') {
           const claimed = this.store.atomic(() => {
             const result = this.db

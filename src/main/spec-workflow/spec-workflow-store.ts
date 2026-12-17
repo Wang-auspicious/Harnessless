@@ -1,5 +1,74 @@
+import {join} from 'node:path';
+import {createHash} from 'node:crypto';
+import {lstatSync, readFileSync} from 'node:fs';
+import {
+  directoryIdentity,
+  matchesProject,
+} from '../persistence/project-identity.ts';
+import {isSafeRelativeFilePath} from './scoped-file-path.ts';
 import type {DatabaseSync} from 'node:sqlite';
 import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
+
+export function packageEntry(root: string, path: string, directory = false) {
+  if (!isSafeRelativeFilePath(path)) return false;
+  try {
+    let current = root;
+    const parts = path.split('/');
+    for (const [i, part] of parts.entries()) {
+      current = join(current, part);
+      const stat = lstatSync(current, {throwIfNoEntry: false});
+      if (!stat || stat.isSymbolicLink()) return false;
+      if (i === parts.length - 1 && !directory)
+        return stat.isFile() && stat.nlink === 1;
+      if (!stat.isDirectory()) return false;
+    }
+    return directory;
+  } catch {
+    return false;
+  }
+}
+
+export function workflowOwner(w: RequirementSpecWorkflow) {
+  const current = directoryIdentity(w.workspacePath);
+  if (!current) return false;
+  if (!w.createdAt && !w.projectIdentity && w.freezeManifest) {
+    try {
+      const dir = 'docs/changes/' + w.changeId;
+      return (
+        w.freezeManifest.changeDir === dir &&
+        w.freezeManifest.files.length > 0 &&
+        w.freezeManifest.files.every(
+          ({relPath, sha256}) =>
+            relPath.startsWith(dir + '/') &&
+            packageEntry(w.workspacePath, relPath) &&
+            createHash('sha256')
+              .update(readFileSync(join(w.workspacePath, relPath)))
+              .digest('hex') === sha256,
+        )
+      );
+    } catch {
+      return false;
+    }
+  }
+  return matchesProject(current, w.projectIdentity, w.createdAt);
+}
+
+export function availableWorkflow(w: RequirementSpecWorkflow) {
+  if (!workflowOwner(w)) return false;
+  const base = 'docs/changes/' + w.changeId;
+  if (!packageEntry(w.workspacePath, base, true)) return false;
+  const docs = (w.generatedFiles ?? []).filter(
+    p => p.startsWith(base + '/') && p.endsWith('.md'),
+  );
+  if (!docs.length && w.reviewRounds?.length && !w.freezeManifest) return false;
+  return (
+    docs.every(path => packageEntry(w.workspacePath, path)) &&
+    (!w.freezeManifest ||
+      w.freezeManifest.files.every(file =>
+        packageEntry(w.workspacePath, file.relPath),
+      ))
+  );
+}
 
 const initializedDbs = new WeakSet<DatabaseSync>();
 
@@ -60,7 +129,12 @@ export class SpecWorkflowStore {
     return workflow;
   }
 
-  get(id: string): RequirementSpecWorkflow | null {
+  get(id: string) {
+    const record = this.history(id);
+    return record && workflowOwner(record) ? record : null;
+  }
+
+  history(id: string): RequirementSpecWorkflow | null {
     const row = this.db
       .prepare('SELECT record_json FROM req_spec_workflows WHERE id = ?')
       .get(id) as {record_json?: string} | undefined;
@@ -80,6 +154,14 @@ export class SpecWorkflowStore {
     workspacePath: string,
     changeId: string,
   ): RequirementSpecWorkflow | null {
+    const record = this.recordByChangeId(db, workspacePath, changeId);
+    return record && availableWorkflow(record) ? record : null;
+  }
+  static recordByChangeId(
+    db: DatabaseSync,
+    workspacePath: string,
+    changeId: string,
+  ) {
     const row = db
       .prepare(
         `SELECT record_json FROM req_spec_workflows
@@ -88,10 +170,15 @@ export class SpecWorkflowStore {
       )
       .get(workspacePath, changeId) as {record_json?: string} | undefined;
     if (!row?.record_json) return null;
-    return JSON.parse(row.record_json) as RequirementSpecWorkflow;
+    const record = JSON.parse(row.record_json) as RequirementSpecWorkflow;
+    return record;
   }
 
   list(workspacePath?: string): RequirementSpecWorkflow[] {
+    return this.historyList(workspacePath).filter(availableWorkflow);
+  }
+
+  historyList(workspacePath?: string) {
     const rows = workspacePath
       ? (this.db
           .prepare(

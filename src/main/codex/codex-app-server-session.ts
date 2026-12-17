@@ -386,6 +386,13 @@ export class CodexAppServerSession implements PersistentCliHandle {
     const restricted = Boolean(
       spec.hostToolsOnly || spec.strictToolFree || spec.scopedWorktree,
     );
+    if (spec.hostBridge && !restricted)
+      args.push(
+        '-c',
+        'memories.use_memories=false',
+        '-c',
+        'memories.generate_memories=false',
+      );
     if (restricted) {
       args.push(
         ...restrictedCodexLaunchArgs(
