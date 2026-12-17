@@ -55,7 +55,7 @@ export const SHARED_PLAYBOOKS: Readonly<Record<string, string>> = {
 - 有真实缺陷时，每轮最多输出 5 条结构化文档锚定批注：
 
 \`\`\`text
-[VETO | BLOCKING | ADVISORY] [<relative-md-path>#L<start>-L<end>] <反例或代码证据> | <具体缺陷> | <最小修订建议>
+正式评审遵循宿主本轮范围与回执协议。区分 VETO、BLOCKING、REQUIRED、ADVISORY。只对分配给本角色的批注逐项提交 REVIEW_VOTE，按原关闭条件核验。
 \`\`\`
 
 ## 4. 文档批注决议门禁（强制闭环）

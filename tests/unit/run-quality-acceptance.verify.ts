@@ -1,7 +1,14 @@
 import {existingChange} from './existing-change.ts';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {
+  appendFileSync,
+  readFileSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
@@ -136,7 +143,10 @@ test('combines real operations', () => assert.equal(add(add(2, 3), add(1, 4)), 1
       botWorkspaces,
       gateway: {
         invokeAgentModel: async (input: {agentId: string}) => ({
-          text: 'APPROVE',
+          text:
+            input.agentId === 'independent-critic'
+              ? '[REQUIRED] [spec.md#L12] test | REQ-01 | addition | add(2,3) | wrong result | later | verify operands | expect 5 | qa-visual-verifier'
+              : 'APPROVE',
           modelLabel:
             input.agentId === 'independent-critic'
               ? 'codex · gpt-6-luna'
@@ -252,7 +262,28 @@ test('combines real operations', () => assert.equal(add(add(2, 3), add(1, 4)), 1
     );
     done(dispatch(implementation.id));
     assert.throws(() => dispatch(module.id), /intact frozen acceptance plan/);
-    await specs.runBotGroupReview(workflow.id);
+    const upstream = await specs.runBotGroupReview(workflow.id);
+    assert.equal(upstream.reviewRounds[0]?.outcome, 'approved');
+    assert.equal(upstream.critiqueFindings[0]?.severity, 'required');
+    await assert.rejects(
+      specs.runBotGroupReview(workflow.id),
+      /linked task card/,
+    );
+    const pkg = join(workspace, 'docs/changes/chg-arithmetic-qa');
+    mkdirSync(join(pkg, 'tasks'), {recursive: true});
+    writeFileSync(
+      join(pkg, 'tasks/T1.md'),
+      readFileSync(join(pkg, 'tasks.md'), 'utf8').replace(
+        'chg-arithmetic-qa-tasks',
+        'chg-arithmetic-qa-T1',
+      ) + '\nCRIT-R1-1 verify addition\n',
+    );
+    appendFileSync(
+      join(pkg, 'test.md'),
+      '\nAC-ADD CRIT-R1-1 REQ-01 T1 expect 5\n',
+    );
+    const downstream = await specs.runBotGroupReview(workflow.id);
+    assert.equal(downstream.reviewRounds.at(-1)?.reviewStage, 'tasks_and_test');
     specs.submitDecision(workflow.id, {confirmSpec: true});
     specs.freezeWorkflow(workflow.id);
     git('add', '.');
@@ -417,6 +448,10 @@ test('combines real operations', () => assert.equal(add(add(2, 3), add(1, 4)), 1
       (await quality.card(session.id, acceptance.id)).status,
       'REVIEW_REQUIRED',
     );
+    assert.equal(
+      specs.getWorkflow(workflow.id).critiqueFindings[0]?.status,
+      'open',
+    );
     await quality.decide(
       session.id,
       acceptance.id,
@@ -427,6 +462,18 @@ test('combines real operations', () => assert.equal(add(add(2, 3), add(1, 4)), 1
     assert.equal(
       (await quality.card(session.id, acceptance.id)).status,
       'APPROVED',
+    );
+    const closed = specs.getWorkflow(workflow.id).critiqueFindings[0]!;
+    assert.equal(closed.status, 'resolved');
+    assert.equal(closed.delivery?.job, candidate.id);
+    assert.throws(
+      () =>
+        specs.checkRequiredDelivery(
+          workspace,
+          'other',
+          new Set([candidate.id]),
+        ),
+      /stale REQUIRED/,
     );
     writeFileSync(
       join(workspace, 'math.mjs'),

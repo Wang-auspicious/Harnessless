@@ -77,7 +77,25 @@ export interface SpecCritiqueFinding {
   readonly annotationId?: string;
   readonly id: string;
   readonly round: number;
-  readonly severity: 'blocking' | 'advisory';
+  readonly severity: 'blocking' | 'required' | 'advisory';
+  readonly contract?: {
+    category: string;
+    requirement: string;
+    evidence: string;
+    counterexample: string;
+    impact: string;
+    reason: string;
+    fix: string;
+    closure: string;
+    owner: string;
+  };
+  readonly delivery?: {
+    task: string;
+    test: string;
+    commit: string;
+    job: string;
+    ranAt: string;
+  };
   readonly authorBotId: string;
   readonly authorBotName: string;
   readonly modelLabel: string;
@@ -103,6 +121,27 @@ export interface SpecReviewRound {
   readonly reviewStage?: 'spec' | 'tasks_and_test' | 'full';
   readonly documentDigest?: string;
   readonly specDigest?: string;
+  readonly requirementDigest?: string;
+  readonly baseline?: readonly {file: string; content: string}[];
+  readonly diagnostics?: {
+    mode: 'focused' | 'complete';
+    basisRound?: number;
+    scopeReason?: string;
+    affected?: string[];
+    reopened?: string[];
+    expanded?: string[];
+    recovery?: string;
+    unresolved?: number;
+    changed: string[];
+    added: number;
+    closed: number;
+    duplicates: number;
+    missing: string[];
+    invalid: string[];
+    stalled: boolean;
+    elapsedMs: number;
+    upstream: string[];
+  };
   readonly groupId: string;
   readonly threadId: string;
   readonly startedAt: string;
@@ -267,7 +306,7 @@ export function detectCrossVendorCoverage(
 // Matches real LLM bullet/numbered/bold/backtick critique lines in English or Chinese:
 // e.g. `` `[BLOCKING] [spec.md]` ... ``, `- **[BLOCKING]** [spec.md] ...`, `1. [ADVISORY] (test.md) ...`, `- [阻塞] [prd.md] ...`
 const FINDING_LINE_RE =
-  /^\s*(?:#{1,4}\s*)?(?:(?:[-*•]|\d+[.)])\s*)?[`*_]{0,3}\[(VETO|BLOCKING|ADVISORY|否决|阻塞|阻断|建议)\][`*_]{0,3}(?:\s*[`*_]{0,3}[[(]([^\]()]+)[\])][`*_]{0,3})?[`*_]{0,3}(?:[:：\s—–-]+)(.+)$/iu;
+  /^\s*(?:#{1,4}\s*)?(?:(?:[-*•]|\d+[.)])\s*)?[`*_]{0,3}\[(VETO|BLOCKING|REQUIRED|ADVISORY|否决|阻塞|阻断|建议)\][`*_]{0,3}(?:\s*[`*_]{0,3}[[(]([^\]()]+)[\])][`*_]{0,3})?[`*_]{0,3}(?:[:：\s—–-]+)(.+)$/iu;
 
 const CITATION_RE =
   /`([^`\s]+(?:\.[a-z0-9]+(?::\d+(?:-\d+)?)?))`|\b((?:src|docs|tests|app|packages)\/[^\s,;)]+)/i;
@@ -292,7 +331,9 @@ export function parseBotCritiqueReply(input: {
     const severity =
       isVeto || rawTag === 'BLOCKING' || rawTag === '阻塞' || rawTag === '阻断'
         ? 'blocking'
-        : 'advisory';
+        : rawTag === 'REQUIRED'
+          ? 'required'
+          : 'advisory';
     const rawTarget = (match[2] ?? '').trim();
     const rawSummary = match[3]!.replace(/^\*{1,2}\s*/, '').trim();
     if (!rawSummary) continue;
@@ -307,7 +348,41 @@ export function parseBotCritiqueReply(input: {
       )?.[0] ??
         'spec.md');
 
+    const [
+      category,
+      requirement,
+      evidence,
+      counterexample,
+      impact,
+      reason,
+      fix,
+      closure,
+      owner,
+    ] = rawSummary.split('|').map(v => v.trim());
+    const contract =
+      category &&
+      requirement &&
+      evidence &&
+      counterexample &&
+      impact &&
+      reason &&
+      fix &&
+      closure &&
+      owner
+        ? {
+            category,
+            requirement,
+            evidence,
+            counterexample,
+            impact,
+            reason,
+            fix,
+            closure,
+            owner,
+          }
+        : undefined;
     findings.push({
+      ...(contract ? {contract} : {}),
       id: `CRIT-R${input.round}-${input.nextIndex()}`,
       round: input.round,
       severity,

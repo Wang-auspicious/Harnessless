@@ -544,7 +544,7 @@ export async function executeScopedBotEdit(input: {
           : '') +
         'Plan implementation from the read-only approved specifications. Return ONLY JSON conforming to the supplied schema. Use unique task keys, deps referencing keys, at most ' +
         DEFAULT_MAX_SCOPED_FILES +
-        ' exact relative files per task, real verification commands, ordered concrete steps, limits and observable expected outcomes in the user language. Keep integration after its dependencies. The host renders numbering, ownership (core-builder), stages, Markdown and cards. No tools, no placeholder documents. Schema: ' +
+        ' exact relative files per task, real verification commands, ordered concrete steps, limits and observable expected outcomes in the user language. Keep integration after its dependencies. Use plain text only inside fields. Never include Markdown task rows, HTML metadata, directory scopes or Mermaid arrows. The host renders numbering, ownership (core-builder), stages, Markdown and cards. No tools, no placeholder documents. Schema: ' +
         JSON.stringify(taskPlanSchema.json)
       : [
           useNativeWorktreeTools

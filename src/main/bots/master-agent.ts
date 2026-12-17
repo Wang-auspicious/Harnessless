@@ -2368,6 +2368,16 @@ export class MasterAgentEngine {
       );
     }
     this.requireRegisteredVerification(detail.session.repoId, candidate);
+    const approved = this.store.db
+      .prepare(
+        "SELECT a.id FROM orch_quality_attempts a JOIN orch_quality_decisions d ON d.evidence_id=a.id JOIN orch_tasks t ON t.id=a.task_id JOIN orch_runs r ON r.id=t.run_id WHERE r.session_id=? AND json_extract(d.decision_json,'$.action')='approve' AND t.status='completed' AND a.rowid=(SELECT MAX(rowid) FROM orch_quality_attempts WHERE task_id=t.id)",
+      )
+      .all(detail.session.id);
+    this.specWorkflows.checkRequiredDelivery(
+      candidate.repositoryRoot,
+      candidate.commit,
+      new Set(approved.map(a => String(a.id))),
+    );
     const fingerprint = createHash('sha256')
       .update(
         JSON.stringify({
