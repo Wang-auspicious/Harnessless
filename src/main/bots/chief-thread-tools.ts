@@ -1619,6 +1619,50 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       repo.verifyCommand,
     );
   }
+  async function recoverySources(thread: Thread, plan: FrozenExecution) {
+    const base = thread.baseCommit;
+    const files = plan.task.scope ?? [];
+    if (
+      !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(base) ||
+      !files.length ||
+      files.some(
+        file =>
+          !thread.targetFiles.includes(file) || !isSafeRelativeFilePath(file),
+      )
+    )
+      deny('无法核对原冻结任务的恢复范围。');
+    const entries = await git.git(thread.worktreePath, [
+      '--literal-pathspecs',
+      'ls-tree',
+      '-lz',
+      base,
+      '--',
+      ...files,
+    ]);
+    let remaining = 96000;
+    const sources = [];
+    for (const entry of entries.split('\0')) {
+      const match = /^100(?:644|755) blob ([a-f0-9]+) +(\d+)\t(.+)$/.exec(
+        entry,
+      );
+      if (!match || !files.includes(match[3]!)) continue;
+      const size = Number(match[2]);
+      if (size > 48000 || size > remaining) continue;
+      remaining -= size;
+      const content = await git.git(thread.worktreePath, [
+        'cat-file',
+        'blob',
+        match[1]!,
+      ]);
+      if (!content.includes('\0')) sources.push({file: match[3], content});
+    }
+    const latest = integration(thread, plan).latest;
+    return {
+      sources,
+      integratedTree: latest?.commit === base ? latest.tree : undefined,
+      requiredCommand: plan.taskTest,
+    };
+  }
   function comparisonBase(thread: Thread) {
     const cp = history(thread.id, 'frozen-integration').at(-1)?.data;
     return typeof cp?.base === 'string' &&
@@ -2844,6 +2888,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                   workerId: failed.data.workerId,
                   base: thread.baseCommit,
                   scope: failed.data.fileScope,
+                  ...(await recoverySources(thread, plan)),
                 }
               : undefined,
             recovery: specs[0]?.goal,
