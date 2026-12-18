@@ -2,6 +2,7 @@ import {isSafeRelativeFilePath} from '../spec-workflow/scoped-file-path.ts';
 import {
   taskCheckFormat,
   taskOwnership,
+  normalizeTaskScope,
   taskPlanSchema,
   renderTaskPlan,
 } from '../spec-workflow/task-plan.ts';
@@ -288,7 +289,12 @@ export function parseFileEdits(
           ' -->',
       );
     }
-    edits.set(path, documentMap ? normalizeDraftHeader(next, path) : next);
+    edits.set(
+      path,
+      documentMap
+        ? normalizeDraftHeader(next, path, sources.get(path) === null)
+        : next,
+    );
   }
   if (frozenTests) {
     for (const [path, content] of edits)
@@ -822,7 +828,13 @@ export async function executeScopedBotEdit(input: {
         if (proposedSources.get(file) !== content)
           diskEdits.set(
             file,
-            input.draftSources ? normalizeDraftHeader(content, file) : content,
+            input.draftSources
+              ? normalizeDraftHeader(
+                  content,
+                  file,
+                  proposedSources.get(file) === null,
+                )
+              : content,
           );
       }
       return diskEdits.size
@@ -964,8 +976,24 @@ export async function executeScopedBotEdit(input: {
       }
       return 'reason' in parsed ? {...parsed, retryable: true} : parsed;
     };
-    const draftErrors = (files: Map<string, string>) =>
-      input.draftStillCurrent
+    const normalizeAndCheckDraft = (files: Map<string, string>) => {
+      if (input.draftSources && input.sourcePaths) {
+        for (const [file, text] of files) {
+          if (!file.endsWith('/tasks.md')) continue;
+          files.set(
+            file,
+            normalizeTaskScope(
+              text,
+              input.sourcePaths,
+              path =>
+                !!lstatSync(worktrees.resolveInside(repo.localPath, path), {
+                  throwIfNoEntry: false,
+                }),
+            ),
+          );
+        }
+      }
+      return input.draftStillCurrent
         ? [...new Map([...proposedSources, ...files])].flatMap(
             ([file, content]) =>
               content === null
@@ -973,10 +1001,11 @@ export async function executeScopedBotEdit(input: {
                 : checkDraftDocument(file, content, input.sourcePaths),
           )
         : [];
+    };
     let candidate = await extractCandidateEdits(proposal);
     const errors =
       'edits' in candidate
-        ? draftErrors(candidate.edits)
+        ? normalizeAndCheckDraft(candidate.edits)
         : candidate.retryable
           ? [candidate.reason]
           : [];
@@ -1002,7 +1031,7 @@ export async function executeScopedBotEdit(input: {
     }
     if (!verificationStillCurrent()) return staleVerification();
     if ('edits' in candidate) {
-      const remaining = draftErrors(candidate.edits);
+      const remaining = normalizeAndCheckDraft(candidate.edits);
       if (remaining.length)
         return failure(remaining.join('\n'), remaining.join('\n'));
     }

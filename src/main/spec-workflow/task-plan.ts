@@ -244,6 +244,35 @@ export function taskDispatchErrors(parsed: ParsedTasksMdResult) {
   return errors;
 }
 
+export function normalizeTaskScope(
+  text: string,
+  sourcePaths: readonly string[],
+  exists: (path: string) => boolean,
+) {
+  const known = new Set(sourcePaths);
+  return text.replace(
+    /^(\s*- \[[ xX]\][^\r\n]*?<!--[^\r\n]*?\bscope:\s*)([^\s]+)(?=[^\r\n]*-->)/gm,
+    (_match, prefix, scope: string) =>
+      prefix +
+      scope.replace(/[^,;]+/g, file => {
+        if (
+          !file.includes('+') ||
+          known.has(file) ||
+          !isSafeRelativeFilePath(file) ||
+          exists(file)
+        )
+          return file;
+        const parts = file.split('+');
+        return parts.every(
+          path =>
+            known.has(path) && isSafeRelativeFilePath(path) && exists(path),
+        ) && new Set(parts).size === parts.length
+          ? parts.join(',')
+          : file;
+      }),
+  );
+}
+
 export function taskPlanErrors(
   parsed: ParsedTasksMdResult,
   sourcePaths: readonly string[] = [],
@@ -289,6 +318,21 @@ export function taskPlanErrors(
       );
   }
   return errors;
+}
+
+export function activeTaskCards(text: string, changeId: string) {
+  const parsed = parseTasksMarkdown(text, changeId);
+  if (parsed.errors.length || !parsed.tasks.some(t => !t.parentId)) return;
+  const cards = new Set(
+    parsed.tasks.map(
+      t =>
+        t.specFile ??
+        'tasks/' + (/^T/i.test(t.id) ? t.id : 'Task-' + t.id) + '.md',
+    ),
+  );
+  // Only canonical card names can be retired by removing their task.
+  return (file: string) =>
+    !/^tasks\/Task-\d+(?:\.\d+){2}\.md$/i.test(file) || cards.has(file);
 }
 
 export function missingTaskCards(

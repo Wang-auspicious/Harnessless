@@ -11,6 +11,7 @@ import {basename, isAbsolute, join, relative, resolve} from 'node:path';
 import type {BotGroupToolTrace} from '../../shared/bot-group.ts';
 import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
 import {ForgeError} from '../../shared/errors.ts';
+import {activeTaskCards} from './task-plan.ts';
 import {sha256Canonical} from '../core/canonical-json.ts';
 
 export function listChangePackageFiles(
@@ -59,8 +60,41 @@ export function listChangePackageFiles(
   return results.sort();
 }
 
+const MAX_REVIEW_BYTES = 192_000;
+type Document = {file: string; content: string};
+
+function checkReviewSize(bytes: number) {
+  if (bytes > MAX_REVIEW_BYTES)
+    throw new ForgeError(
+      'CONFLICT',
+      'This review stage exceeds 192,000 UTF-8 bytes. Split the affected work before requesting review.',
+      409,
+    );
+}
+function reviewSize(docs: readonly Document[]) {
+  return docs.reduce((n, d) => n + Buffer.byteLength(d.content), 0);
+}
+
+export function taskReviewDocuments(
+  docs: Document[],
+  prefix: string,
+  required: ReadonlySet<string> = new Set(),
+) {
+  if (reviewSize(docs) <= MAX_REVIEW_BYTES) return docs;
+  const selected = docs.filter(
+    d =>
+      required.has(d.file) ||
+      !['proposal.md', 'prd.md'].includes(d.file.slice(prefix.length)),
+  );
+  checkReviewSize(reviewSize(selected));
+  return selected;
+}
+
 export function reviewDocuments(
-  workflow: Pick<RequirementSpecWorkflow, 'workspacePath' | 'changeId'>,
+  workflow: Pick<RequirementSpecWorkflow, 'workspacePath' | 'changeId'> &
+    Partial<
+      Pick<RequirementSpecWorkflow, 'critiqueFindings' | 'freezeManifest'>
+    >,
   include?: (file: string) => boolean,
 ) {
   const prefix = `docs/changes/${workflow.changeId}/`;
@@ -78,19 +112,46 @@ export function reviewDocuments(
       'No specification documents are on disk to review. Complete specialist authoring first.',
       409,
     );
+  const inputs = include ? files.filter(include) : files;
+  const plan = prefix + 'tasks.md';
+  const considerCards =
+    !workflow.freezeManifest &&
+    files.includes(plan) &&
+    inputs.some(f => f.startsWith(prefix + 'tasks/'));
+  let active: ReturnType<typeof activeTaskCards>;
+  if (considerCards) {
+    const path = join(workflow.workspacePath, plan);
+    checkReviewSize(statSync(path).size);
+    active = activeTaskCards(readFileSync(path, 'utf8'), workflow.changeId);
+  }
+  const disputed = new Set(
+    workflow.critiqueFindings
+      ?.filter(f => f.status === 'open' && f.severity !== 'advisory')
+      .map(f => f.targetDoc?.split('#')[0]),
+  );
+  const selected = inputs.filter(
+    file =>
+      !active ||
+      active(file.slice(prefix.length)) ||
+      disputed.has(file) ||
+      disputed.has(file.slice(prefix.length)),
+  );
   let bytes = 0;
-  const selected = include ? files.filter(include) : files;
-  return selected.map(file => {
+  const documents = selected.map(file => {
     const path = join(workflow.workspacePath, file);
-    bytes += statSync(path).size;
-    if (bytes > 192_000)
-      throw new ForgeError(
-        'CONFLICT',
-        'The review package exceeds 192,000 UTF-8 bytes. Split the change before requesting review.',
-        409,
-      );
+    const size = statSync(path).size;
+    bytes += size;
+    checkReviewSize(size);
+    if (include || bytes > MAX_REVIEW_BYTES * 2) checkReviewSize(bytes);
     return {file, content: readFileSync(path, 'utf8')};
   });
+  if (bytes > MAX_REVIEW_BYTES) {
+    checkReviewSize(
+      reviewSize(documents.filter(d => isSpecificationFile(d.file, prefix))),
+    );
+    taskReviewDocuments(documents, prefix);
+  }
+  return documents;
 }
 
 // An optional intermediate milestone can schedule work, never authorize release.

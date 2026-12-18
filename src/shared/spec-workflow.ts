@@ -221,6 +221,7 @@ export interface RequirementSpecWorkflow {
   readonly reviewRounds: readonly SpecReviewRound[];
   readonly critiqueFindings: readonly SpecCritiqueFinding[];
   readonly generatedFiles: readonly string[];
+  readonly derivedTaskCards?: Readonly<Record<string, string>>;
   readonly importedPackage?: boolean;
   readonly consistencyReport: ConsistencyGateReport | null;
   readonly freezeManifest: SpecFreezeManifest | null;

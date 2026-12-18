@@ -4,7 +4,7 @@ import {
   taskPlanErrors,
   missingTaskCards,
 } from './task-plan.ts';
-import {sha256Canonical} from '../core/canonical-json.ts';
+import {sha256Canonical, sha256Text} from '../core/canonical-json.ts';
 import {
   reviewDocuments,
   currentSpecificationApproved,
@@ -87,19 +87,44 @@ export function draftInputs(workflow: RequirementSpecWorkflow, target: string) {
 }
 
 export function cardCompilation(workflow: RequirementSpecWorkflow) {
-  if (workflow.status !== 'drafting' || !draftScope(workflow)) return;
+  if (
+    !draftScope(workflow) ||
+    workflow.pendingReview ||
+    workflow.pendingAnnotationFreeze
+  )
+    return;
   const prefix = 'docs/changes/' + workflow.changeId + '/';
   const existing = listChangePackageFiles(
     workflow.workspacePath,
     workflow.changeId,
-  ).map(f => f.slice(prefix.length));
-  if (!existing.includes('tasks.md') || existing.includes('test.md')) return;
-  const docs = reviewDocuments(workflow);
-  if (!currentSpecificationApproved(workflow, docs)) return;
-  const plan = docs.find(d => d.file === prefix + 'tasks.md')!;
-  const cards = missingTaskCards(plan.content, existing, workflow.changeId);
+  ).map(file => file.slice(prefix.length));
+  if (!existing.includes('tasks.md') || !currentSpecificationApproved(workflow))
+    return;
+  const [plan] = reviewDocuments(
+    workflow,
+    file => file === prefix + 'tasks.md',
+  );
+  if (!plan) return;
+  const known = new Set(existing);
+  const cards = missingTaskCards(plan.content, [], workflow.changeId).flatMap(
+    card => {
+      const path = prefix + card.file;
+      let previous: string | undefined;
+      if (known.has(card.file)) {
+        const digest = workflow.derivedTaskCards?.[path];
+        if (!digest) return [];
+        previous = readFileSync(join(workflow.workspacePath, path), 'utf8');
+        if (sha256Text(previous) !== digest) return [];
+        const body = (value: string) =>
+          value.replace(/^updated_at:[^\n]*$/m, '');
+        if (body(previous) === body(card.content)) return [];
+      }
+      return [{...card, previous}];
+    },
+  );
   if (!cards.length) return;
-  return {cards, digest: sha256Canonical(docs)};
+  const inputs = cards.map(c => [c.file, c.previous ?? null]);
+  return {cards, digest: sha256Canonical([plan, inputs])};
 }
 
 function draftTaskPlan(workflow: RequirementSpecWorkflow) {
@@ -215,7 +240,11 @@ export function draftAuthorScope(
   );
 }
 
-export function normalizeDraftHeader(text: string, file?: string): string {
+export function normalizeDraftHeader(
+  text: string,
+  file?: string,
+  newDocument = false,
+): string {
   const match = /^(---\r?\n)([\s\S]*?)(\r?\n---(?:\r?\n|$))/.exec(text);
   if (!match) return text;
   const keys = new Set<string>();
@@ -235,6 +264,20 @@ export function normalizeDraftHeader(text: string, file?: string): string {
   let header = match[2]!.replace(/^[ \t]+(?=[a-z_]+:)/gm, '');
   const root = file?.match(/^docs\/changes\/[\w-]+\//)?.[0];
   if (root && file) {
+    const relative = file.slice(root.length);
+    const changeId = root.split('/')[2]!;
+    if (
+      newDocument &&
+      /^(?:prd|design|tasks|test|specs\/[\w-]+\/spec)\.md$/.test(relative)
+    ) {
+      const suffix = relative
+        .slice(0, -3)
+        .replace(/^specs\//, '')
+        .replaceAll('/', '-');
+      header = header.replace(/^id:[ \t]*([\w-]+)[ \t]*$/m, (line, id) =>
+        id === changeId ? 'id: ' + changeId + '-' + suffix : line,
+      );
+    }
     const modular = /^specs\/[\w-]+\/spec\.md$/.test(file.slice(root.length));
     header = header.replace(/^depends_on:\s*\[[^\r\n]*\]$/gm, list =>
       list.replace(

@@ -109,12 +109,13 @@ import {
   requirementDigest,
   isSpecificationFile,
   reviewDocuments,
+  taskReviewDocuments,
   listChangePackageFiles,
   currentSpecificationApproved,
   existingVerificationScripts,
   unreadVerificationScripts,
 } from './change-package-documents.ts';
-import {sha256Canonical} from '../core/canonical-json.ts';
+import {sha256Canonical, sha256Text} from '../core/canonical-json.ts';
 
 const DEFAULT_REVIEW_BOT_PRIORITY = [
   'independent-critic',
@@ -546,22 +547,57 @@ export class SpecWorkflowService {
         'The plan changed or no cards are eligible. Read current status before continuing.',
         409,
       );
-    const files: string[] = [];
-    for (const {file, content} of batch.cards) {
-      const path = 'docs/changes/' + wf.changeId + '/' + file;
-      const errors = checkDraftDocument(path, content);
-      if (errors.length)
-        throw new ForgeError('VALIDATION_ERROR', errors.join('\n'), 400);
+    return this.publishTaskCards(wf, batch);
+  }
+
+  private publishTaskCards(
+    workflow: RequirementSpecWorkflow,
+    batch: NonNullable<ReturnType<typeof cardCompilation>>,
+  ) {
+    const cards = batch.cards.map(card => ({
+      ...card,
+      path: 'docs/changes/' + workflow.changeId + '/' + card.file,
+    }));
+    const errors = cards.flatMap(c => checkDraftDocument(c.path, c.content));
+    if (errors.length)
+      throw new ForgeError('VALIDATION_ERROR', errors.join('\n'), 400);
+    let current = workflow;
+    for (const card of cards) {
       writeSpecDocumentWithCas({
-        filePath: join(wf.workspacePath, path),
-        content,
+        filePath: join(workflow.workspacePath, card.path),
+        content: card.content,
         expectedType: 'tasks',
-        createOnly: true,
+        createOnly: card.previous === undefined,
+        expectedContent: card.previous,
       });
-      this.recordDraftDocuments(workflowId, [path]);
-      files.push(path);
+      current = this.registerDraftFile(
+        current,
+        card.path,
+        sha256Text(card.content),
+      );
     }
-    return files;
+    return cards.map(c => c.path);
+  }
+
+  private registerDraftFile(
+    wf: RequirementSpecWorkflow,
+    file: string,
+    generatedHash?: string,
+  ) {
+    const derivedTaskCards = {...wf.derivedTaskCards};
+    if (generatedHash) derivedTaskCards[file] = generatedHash;
+    else delete derivedTaskCards[file];
+    const updated: RequirementSpecWorkflow = {
+      ...wf,
+      generatedFiles: [...new Set([...wf.generatedFiles, file])].sort(),
+      derivedTaskCards,
+      revisionDigest: undefined,
+      consistencyReport: null,
+      updatedAt: new Date().toISOString(),
+    };
+    this.store.save(updated);
+    this.emit('v4.spec_workflow.updated', {workflow: updated});
+    return updated;
   }
 
   recordDraftDocuments(workflowId: string, published: readonly string[]): void {
@@ -580,15 +616,12 @@ export class SpecWorkflowService {
         409,
       );
     }
-    const updated: RequirementSpecWorkflow = {
-      ...wf,
-      generatedFiles: [...new Set([...wf.generatedFiles, ...published])].sort(),
-      revisionDigest: undefined,
-      consistencyReport: null,
-      updatedAt: new Date().toISOString(),
-    };
-    this.store.save(updated);
-    this.emit('v4.spec_workflow.updated', {workflow: updated});
+    const file = published[0]!;
+    const current = this.registerDraftFile(wf, file);
+    if (file !== 'docs/changes/' + wf.changeId + '/tasks.md') return;
+    const batch = cardCompilation(current);
+    if (batch && !this.activeReviews.has(workflowId))
+      this.publishTaskCards(current, batch);
   }
 
   async startWorkflow(
@@ -955,7 +988,11 @@ export class SpecWorkflowService {
     const baseline =
       reviewStage === 'spec'
         ? documents.filter(d => isSpecificationFile(d.file, prefix))
-        : documents;
+        : taskReviewDocuments(
+            documents,
+            prefix,
+            new Set(ballotItems.map(b => b.filePath)),
+          );
     const scope = reviewScope(
       existing.reviewRounds.at(-1),
       reviewStage,
