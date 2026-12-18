@@ -428,6 +428,31 @@ describe('Persistent CLI runtime invariants & fallbacks', () => {
     assert.equal(bridgeCloseCount, 3);
   });
 
+  it('closes a connecting host bridge without starting a late CLI', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pool-close-'));
+    const pool = new PersistentCliPool({
+      createHandle: () => {
+        throw Error('CLI started after shutdown');
+      },
+    });
+    try {
+      const pending = pool.acquire({
+        spec: {key: 'session::project', cliId: 'codex', cwd: dir},
+        dataDir: dir,
+        sessionId: 'session',
+        hostTools: [
+          {name: 'plan_update', description: 'Plan', inputSchema: {}},
+        ],
+        onToolCall: async () => ({ok: true}),
+      });
+      await Promise.all([assert.rejects(pending, /disposed/), pool.closeAll()]);
+      assert.equal(pool.getActive('session::project'), null);
+    } finally {
+      await pool.closeAll();
+      rmSync(dir, {recursive: true, force: true});
+    }
+  });
+
   it('gracefulInterruptOrReap settles cleanly without killing when protocol abort succeeds', async () => {
     let killed = false;
     let resolveSettled!: () => void;

@@ -6,9 +6,8 @@ import {
   packageEntry,
 } from '../spec-workflow/spec-workflow-store.ts';
 import {
+  boundLocalTask,
   localTaskPlan,
-  requireLocalTask,
-  type LocalTaskBinding,
 } from '../spec-workflow/local-task-plan.ts';
 import {inWorkflowScope} from './workflow-scope.ts';
 import {
@@ -93,12 +92,43 @@ export function projectPermission(
     : null;
 }
 
-export function checkThreadContinuation(
+export function checkThreadOperation(
   store: ForgeStore,
   session: MasterSession,
   toolName: string,
   args: Args,
+  workflow: (id: string) => RequirementSpecWorkflow | null | undefined,
 ) {
+  if (
+    typeof args.threadId === 'string' &&
+    (toolName === 'verify_run_gates' ||
+      toolName === 'thread_verify_claim' ||
+      toolName === 'thread_resume' ||
+      (toolName === 'thread_steer' && args.action === 'continue'))
+  ) {
+    const task = boundLocalTask(
+      store,
+      args.threadId,
+      session.id,
+      session.repoId,
+      workflow,
+    );
+    if (
+      task &&
+      (toolName === 'verify_run_gates' ||
+        (toolName === 'thread_verify_claim' &&
+          String(args.command).trim() !== task.verify.trim()))
+    )
+      throw Error(
+        JSON.stringify({
+          code: 'LOCAL_TASK_CHECK_REQUIRED',
+          retryable: false,
+          next: 'Use thread_verify_claim on the published task.',
+          threadId: args.threadId,
+          command: task.verify,
+        }),
+      );
+  }
   if (
     (toolName === 'thread_resume' ||
       (toolName === 'thread_steer' && args.action === 'continue')) &&
@@ -360,7 +390,7 @@ function routineOperation(
       const {threadId} = chiefToolSchemas[tool].parse(args);
       const row = store.db
         .prepare(
-          `SELECT bot_id,scope_json,session_id,channel_id,base_commit,dispatch_id,orca_task_id,mode,worktree_path FROM v4_visible_chief_threads WHERE id=? AND repo_id=? AND source_session_id=?
+          `SELECT bot_id,scope_json,session_id,base_commit,dispatch_id,orca_task_id,mode,worktree_path FROM v4_visible_chief_threads WHERE id=? AND repo_id=? AND source_session_id=?
       AND status IN ('ready','failed') AND operation IS NULL AND thread_kind='engineering'
       AND NOT EXISTS(SELECT 1 FROM chief_thread_events WHERE thread_id=? AND kind='runtime-override')`,
         )
@@ -377,34 +407,14 @@ function routineOperation(
         !row.orca_task_id &&
         !row.dispatch_id
       ) {
-        const entry = store.db
-          .prepare(
-            "SELECT data_json FROM chief_thread_events WHERE thread_id=? AND kind='local-task-binding' ORDER BY id DESC LIMIT 1",
-          )
-          .get(threadId);
-        if (entry) {
-          const binding = JSON.parse(
-            String(entry.data_json),
-          ) as LocalTaskBinding;
-          const workflow = scope
-            .workflows()
-            .find(w => w.id === binding.workflowId);
-          if (!workflow) return false;
-          const plan = requireLocalTask(
-            store,
-            session.id,
-            String(row.channel_id),
-            workflow,
-            binding,
-            String(row.bot_id),
-          );
-          return (
-            plan.current &&
-            plan.revision === binding.revision &&
-            JSON.stringify(paths) === JSON.stringify(binding.paths) &&
-            JSON.stringify(paths) === JSON.stringify(plan.paths)
-          );
-        }
+        const task = boundLocalTask(
+          store,
+          threadId,
+          session.id,
+          session.repoId,
+          id => scope.workflows().find(w => w.id === id),
+        );
+        if (task) return task.current;
       }
       const draft = draftDocumentWorkflow(scope.workflows(), paths);
       if (draft)

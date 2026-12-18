@@ -32,6 +32,7 @@ import {
 } from '../spec-workflow/scoped-file-path.ts';
 import {
   type LocalTaskBinding,
+  boundLocalTask,
   type LocalTaskOutput,
   localReadContext,
   requireLocalTask,
@@ -580,6 +581,7 @@ function under(root: string, path: string) {
 
 type RuntimeServices = Omit<ChiefThreadToolContext, 'invocationSource'>;
 const queueRuns = new WeakMap<ForgeStore, Promise<void>>();
+const queueWakeups = new WeakSet<ForgeStore>();
 const stoppedQueues = new WeakSet<ForgeStore>();
 const nativeBotTurns = new WeakMap<ForgeStore, Map<string, AbortController>>();
 function conflictingWriter(
@@ -691,7 +693,10 @@ export function resumeChiefThreadQueue(
   const {store} = services;
   if (stoppedQueues.has(store)) return Promise.resolve();
   const active = queueRuns.get(store);
-  if (active) return active;
+  if (active) {
+    queueWakeups.add(store);
+    return active;
+  }
   const drain = async () => {
     schema(store);
     const waiting = new Set<string>();
@@ -861,9 +866,17 @@ export function resumeChiefThreadQueue(
       }
     }
   };
-  const pending = Promise.resolve()
-    .then(drain)
-    .finally(() => queueRuns.delete(store));
+  const pending = Promise.resolve().then(async () => {
+    try {
+      do {
+        queueWakeups.delete(store);
+        await drain();
+      } while (!stoppedQueues.has(store) && queueWakeups.has(store));
+    } finally {
+      queueRuns.delete(store);
+      queueWakeups.delete(store);
+    }
+  });
   queueRuns.set(store, pending);
   return pending;
 }
@@ -1145,6 +1158,18 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       occupiedEngineeringSlots(store, exceptId) < topologyLimits().activeThreads
     );
   }
+  function wakeQueue() {
+    if (
+      sql
+        .prepare("SELECT 1 FROM chief_threads WHERE status='queued' LIMIT 1")
+        .get()
+    )
+      void resumeChiefThreadQueue(ctx).catch(() => undefined);
+  }
+  function releaseOperation(id: string) {
+    sql.prepare('UPDATE chief_threads SET operation=NULL WHERE id=?').run(id);
+    wakeQueue();
+  }
   function status(id: string, value: string, error: string | null = null) {
     const clearTool = [
       'ready',
@@ -1160,8 +1185,12 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           : 'UPDATE chief_threads SET status=?,error=?,updated_at=? WHERE id=?',
       )
       .run(value, error, now(), id);
-    if (['paused', 'failed', 'done'].includes(value))
-      void resumeChiefThreadQueue(ctx).catch(() => undefined);
+    if (
+      ['paused', 'failed', 'done'].includes(value) &&
+      !sql.prepare('SELECT operation FROM chief_threads WHERE id=?').get(id)
+        ?.operation
+    )
+      wakeQueue();
     publishThreadSnapshot(store, master, id);
   }
   async function ensureTerminal(thread: Thread): Promise<void> {
@@ -1210,15 +1239,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       }
       throw error;
     } finally {
-      sql
-        .prepare('UPDATE chief_threads SET operation=NULL WHERE id=?')
-        .run(thread.id);
-      if (
-        lastDraftPublication(thread.id) ||
-        history(thread.id, 'local-source-checked').length ||
-        history(thread.id, 'frozen-integration').length
-      )
-        void resumeChiefThreadQueue(ctx).catch(() => undefined);
+      releaseOperation(thread.id);
     }
   }
   async function autoCommitCheckpointChanges(
@@ -1579,26 +1600,13 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     return {head, files, isBootstrapRepo, maxFiles};
   }
   function currentLocalTask(thread: Thread) {
-    const entry = history(thread.id, 'local-task-binding').at(-1)?.data;
-    if (!entry) return;
-    const binding = entry as unknown as LocalTaskBinding;
-    const wf = master.specWorkflows.getWorkflow(binding.workflowId);
-    const plan = requireLocalTask(
+    return boundLocalTask(
       store,
+      thread.id,
       thread.sessionId,
-      thread.channelId,
-      wf,
-      binding,
-      thread.botId,
+      thread.repoId,
+      id => master.specWorkflows.getWorkflow(id),
     );
-    if (
-      thread.sourceSessionId !== thread.sessionId ||
-      plan.revision !== binding.revision ||
-      JSON.stringify(plan.paths) !== JSON.stringify(thread.targetFiles) ||
-      JSON.stringify(binding.paths) !== JSON.stringify(thread.targetFiles)
-    )
-      conflict('The approved local task changed. Request a fresh assignment.');
-    return plan;
   }
   function currentDraft(thread: Thread) {
     if (
@@ -1788,6 +1796,31 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(cp.base)
       ? cp.base
       : thread.baseCommit;
+  }
+  function localPublication(thread: Thread, after = 0) {
+    const entry = history(thread.id, 'local-source-checked').at(-1);
+    if (!entry || entry.id <= after) return;
+    const gate = history(thread.id, 'gate').at(-1)?.data;
+    const checked = gate?.publication === entry.id;
+    const command = entry.data.checkCommand;
+    return {
+      threadId: thread.id,
+      workflowId: entry.data.workflowId,
+      task: entry.data.code,
+      changedFiles: entry.data.changed,
+      publishedAt: entry.at,
+      ...(checked
+        ? {checkPassed: gate.passed}
+        : typeof command === 'string' && command.trim()
+          ? {
+              check: {
+                tool: 'thread_verify_claim',
+                threadId: thread.id,
+                command,
+              },
+            }
+          : {}),
+    };
   }
   function checkpointReceipt(thread: Thread) {
     const integrationCheckpoint = history(thread.id, 'frozen-integration').at(
@@ -4865,6 +4898,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             'UPDATE chief_threads SET operation=NULL,active_tool=NULL WHERE id=?',
           )
           .run(thread.id);
+        wakeQueue();
         event(thread.id, 'interrupted', {workerId});
         return {...threadSnapshot(thread.id), reply: ''};
       }
@@ -5729,9 +5763,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         );
         throw error;
       } finally {
-        sql
-          .prepare('UPDATE chief_threads SET operation=NULL WHERE id=?')
-          .run(id);
+        releaseOperation(id);
         publishThreadSnapshot(store, master, id);
       }
       if (input.autoStart ?? Boolean(currentDraft(get(id)))) {
@@ -5787,7 +5819,12 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         };
       }
       const completedThread = get(id);
-      return {...completedThread, ...checkpointReceipt(completedThread)};
+      return {
+        ...completedThread,
+        ...(local
+          ? {localPublication: localPublication(completedThread)}
+          : checkpointReceipt(completedThread)),
+      };
     },
     thread_list_status(input: ChiefToolInput<'thread_list_status'>) {
       const archivedIds = archivedThreadIds();
@@ -5804,11 +5841,20 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         })
         .map(t => {
           const started = history(t.id, 'worker-start');
-          const finished = [
-            ...history(t.id, 'worker-end'),
-            ...history(t.id, 'worker-failed'),
-          ];
-          const ended = new Set(finished.map(r => r.data.workerId));
+          const finished = new Map(
+            (['worker-end', 'worker-failed'] as const).flatMap(kind =>
+              history(t.id, kind).map(
+                r =>
+                  [
+                    r.data.workerId,
+                    {
+                      at: r.at,
+                      status: kind === 'worker-failed' ? 'failed' : 'completed',
+                    },
+                  ] as const,
+              ),
+            ),
+          );
           const publication = history(t.id, 'local-source-checked').at(-1);
           const gate = history(t.id, 'gate').at(-1)?.data;
           return {
@@ -5837,11 +5883,18 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
               FROM chief_thread_events WHERE thread_id=? AND kind='worker-end' ORDER BY id DESC LIMIT 1`,
                 )
                 .get(t.id)?.pct ?? null,
-            workers: started.map(r => ({
-              ...r.data,
-              ended: ended.has(r.data.workerId),
-              status: ended.has(r.data.workerId) ? t.status : 'running',
-            })),
+            workers: started.map(r => {
+              const end = finished.get(r.data.workerId);
+              return {
+                ...r.data,
+                startedAt: r.at,
+                endedAt: end?.at,
+                ended: !!end,
+                status:
+                  end?.status ??
+                  (t.status === 'running' ? 'running' : 'unconfirmed'),
+              };
+            }),
             leases: [],
           };
         });
@@ -5854,6 +5907,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         (!input.instruction?.trim() || !failedCheckpoint(thread))
       )
         return thread;
+      if (input.action === 'continue') currentLocalTask(thread);
       const explicitSteerRuntime =
         input.action === 'continue'
           ? await confirmedThreadRuntime(
@@ -6011,12 +6065,22 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           input.routing,
           !readOnly && !guestWrite,
         );
+      const before = history(thread.id, 'local-source-checked').at(-1)?.id ?? 0;
       const continued = await claimed(
         thread,
         'continue',
         guestWrite ? () => runBoundCoding(thread, proceed) : proceed,
         true,
       );
+      const published = localPublication(thread, before);
+      if (published)
+        return {
+          ...continued,
+          localPublication: published,
+          changedFiles: published.changedFiles,
+          nextAction:
+            'Check this publication with its exact thread_verify_claim command. Inspect the result and exercise the requested behavior. Source checks are not acceptance.',
+        };
       const receipt = checkpointReceipt(thread);
       return receipt ? {...continued, ...receipt} : continued;
     },
@@ -6549,6 +6613,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                 "UPDATE chief_threads SET operation=NULL WHERE id=? AND operation='restore'",
               )
               .run(thread.id);
+            wakeQueue();
           }
         }
       }

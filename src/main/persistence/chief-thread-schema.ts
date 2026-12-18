@@ -20,6 +20,10 @@ export function initChiefThreadSchema(db: DatabaseSync) {
       id INTEGER PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES chief_threads(id),
       kind TEXT NOT NULL, data_json TEXT NOT NULL, created_at TEXT NOT NULL
     );
+    CREATE INDEX IF NOT EXISTS chief_thread_events_by_kind
+      ON chief_thread_events(thread_id, kind, id);
+    CREATE INDEX IF NOT EXISTS chief_thread_events_by_time
+      ON chief_thread_events(thread_id, id);
   `);
   const columns = new Set(
     db
