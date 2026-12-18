@@ -62,15 +62,16 @@ import {reapProcessTree} from './process-tree-reap.ts';
 import {execFile, execFileSync, spawn} from 'node:child_process';
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import {createConnection} from 'node:net';
 import {homedir, tmpdir} from 'node:os';
-import {dirname, join} from 'node:path';
-import {mkdirSync} from 'node:fs';
+import {dirname, isAbsolute, join} from 'node:path';
 import {resolveNormalizedModelLaunch} from './agent-model-probe.ts';
 import {supportsChiefToolCalling} from '../../shared/bot-workspace.ts';
 import {nodeExecutable} from '../verification/sandbox/node-host.ts';
@@ -668,6 +669,37 @@ function resolveDirectNodeEntry(
     }
   }
   return null;
+}
+
+function isInstalledFile(path: string): boolean {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function resolveCliInstallation(def: CliDefinition) {
+  // An external app-server cannot use the desktop app's Windows sandbox broker.
+  if (
+    process.platform === 'win32' &&
+    def.id === 'codex' &&
+    def.npmEntryRelative &&
+    process.env.APPDATA &&
+    isAbsolute(process.env.APPDATA)
+  ) {
+    const npm = join(process.env.APPDATA, 'npm');
+    const resolvedPath = join(npm, 'codex.cmd');
+    const directNodeEntry = join(npm, ...def.npmEntryRelative);
+    if (isInstalledFile(resolvedPath) && isInstalledFile(directNodeEntry)) {
+      return {resolvedPath, directNodeEntry};
+    }
+  }
+  const resolvedPath = resolveOnPath(def.command, def.extraWindowsPaths());
+  const directNodeEntry = resolvedPath
+    ? resolveDirectNodeEntry(def, resolvedPath)
+    : null;
+  return {resolvedPath, directNodeEntry};
 }
 
 function parsePiListModelsOutput(
@@ -1380,10 +1412,7 @@ function buildSnapshotFromProbes(
   const piMeta = readPiLocalMetadata(piLoopbackStatus);
 
   const clis: DiscoveredLocalCli[] = CLI_DEFINITIONS.map(def => {
-    const resolvedPath = resolveOnPath(def.command, def.extraWindowsPaths());
-    const directNodeEntry = resolvedPath
-      ? resolveDirectNodeEntry(def, resolvedPath)
-      : null;
+    const {resolvedPath, directNodeEntry} = resolveCliInstallation(def);
 
     if (!resolvedPath) {
       return {
@@ -1536,13 +1565,10 @@ export async function discoverLocalClisAsync(
       }
     }
 
-    const resolvedEntries = CLI_DEFINITIONS.map(def => {
-      const resolvedPath = resolveOnPath(def.command, def.extraWindowsPaths());
-      const directNodeEntry = resolvedPath
-        ? resolveDirectNodeEntry(def, resolvedPath)
-        : null;
-      return {def, resolvedPath, directNodeEntry};
-    });
+    const resolvedEntries = CLI_DEFINITIONS.map(def => ({
+      def,
+      ...resolveCliInstallation(def),
+    }));
 
     const piEntry = resolvedEntries.find(e => e.def.id === 'pi');
     const agyEntry = resolvedEntries.find(e => e.def.id === 'agy');
