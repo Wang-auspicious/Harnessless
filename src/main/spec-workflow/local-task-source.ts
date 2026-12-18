@@ -1,9 +1,169 @@
-import {lstatSync, readFileSync, unlinkSync} from 'node:fs';
-import {join} from 'node:path';
+import {
+  lstatSync,
+  readFileSync,
+  unlinkSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+  mkdirSync,
+} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {dirname, join, posix} from 'node:path';
+import {parseCommandChain} from '../verification/sandbox/command-chain.ts';
 import {atomicWriteFileSync} from '../persistence/atomic-file-write.ts';
 import {sha256Text} from '../core/canonical-json.ts';
 import type {ISandboxProcessRunner} from '../verification/sandbox/contracts.ts';
-import {readLocalSource} from './local-task-plan.ts';
+import {
+  readLocalSource,
+  readLocalInput,
+  readCheckSource,
+  type LocalTaskBinding,
+  type LocalTaskOutput,
+} from './local-task-plan.ts';
+
+type LocalCheck = LocalTaskBinding & {
+  readonly inputs: readonly string[];
+  readonly verify: string;
+  readonly supportingFiles?: Readonly<Record<string, string>>;
+};
+
+function taskCommand(task: LocalCheck, command: string) {
+  const steps = parseCommandChain(command);
+  const step = steps[0];
+  const flags = step?.args.slice(0, -1) ?? [];
+  const path = step?.args.at(-1)?.replace(/^\.\//, '');
+  if (
+    command !== task.verify.trim() ||
+    steps.length !== 1 ||
+    !step ||
+    !path ||
+    flags.length > 1 ||
+    flags.some(
+      flag => flag !== (step.executable === 'node' ? '--test' : '-B'),
+    ) ||
+    !(
+      (step.executable === 'node' && /\.(?:[cm]?js|ts)$/i.test(path)) ||
+      (/^python3?$/.test(step.executable) && /\.py$/i.test(path))
+    )
+  )
+    throw Error('Expected the exact direct task check command: ' + task.verify);
+  return {
+    executable: step.executable,
+    script: path,
+    args: [...flags, './' + path],
+  };
+}
+
+function checkFiles(
+  root: string,
+  task: LocalCheck,
+  output: LocalTaskOutput,
+  script: string,
+) {
+  if (
+    task.workflowId !== output.workflowId ||
+    task.code !== output.code ||
+    task.revision !== output.revision ||
+    Object.keys(output.files).length !== task.paths.length
+  )
+    throw Error('The task or its published output changed.');
+  const files = new Map<string, string>();
+  for (const file of task.paths) {
+    const content = readLocalSource(root, file);
+    if (content === null || sha256Text(content) !== output.files[file])
+      throw Error('Published file changed: ' + file);
+    files.set(file, content);
+  }
+  const inputs: Record<string, string> = {};
+  for (const file of task.inputs) {
+    const content = readLocalInput(root, file);
+    if (content === null) throw Error('Missing task input: ' + file);
+    files.set(file, content);
+    inputs[file] = sha256Text(content);
+  }
+  for (const [file, hash] of Object.entries(task.supportingFiles ?? {})) {
+    const content = readCheckSource(root, file);
+    if (content === null || sha256Text(content) !== hash)
+      throw Error('Shared check source changed: ' + file);
+    files.set(file, content);
+    inputs[file] = hash;
+  }
+  if (!files.has(script)) {
+    const content = readCheckSource(root, script);
+    if (content === null)
+      throw Error('Missing registered check script: ' + script);
+    files.set(script, content);
+    inputs[script] = sha256Text(content);
+  }
+  return {files, inputs};
+}
+
+function moduleTypes(root: string, paths: readonly string[]) {
+  const manifests = new Map<string, string>();
+  for (const file of paths) {
+    if (!/\.(?:[cm]?js|ts)$/i.test(file)) continue;
+    let dir = dirname(file);
+    while (true) {
+      const path = posix.join(dir.replaceAll('\\', '/'), 'package.json');
+      if (manifests.has(path)) break;
+      const content = readLocalSource(root, path);
+      if (content !== null || dir === '.') {
+        const type: unknown =
+          content === null ? undefined : JSON.parse(content).type;
+        manifests.set(
+          path,
+          JSON.stringify({
+            type: type === 'commonjs' || type === 'module' ? type : undefined,
+          }),
+        );
+        break;
+      }
+      dir = dirname(dir);
+    }
+  }
+  return manifests;
+}
+
+export async function verifyPublishedTask(
+  runner: ISandboxProcessRunner,
+  workspace: string,
+  task: LocalCheck,
+  output: LocalTaskOutput,
+  command: string,
+  timeoutMs = 60_000,
+) {
+  const {script, ...step} = taskCommand(task, command);
+  const {files, inputs} = checkFiles(workspace, task, output, script);
+  const paths = [...files.keys()];
+  const manifests = moduleTypes(workspace, paths);
+  const cwd = mkdtempSync(join(tmpdir(), 'task-check-'));
+  try {
+    for (const [file, content] of [...files, ...manifests]) {
+      const path = join(cwd, file);
+      mkdirSync(dirname(path), {recursive: true});
+      writeFileSync(path, content, {flag: 'wx'});
+    }
+    const result = await runner.run({...step, cwd, timeoutMs});
+    const current = checkFiles(workspace, task, output, script);
+    const types = moduleTypes(workspace, paths);
+    if (
+      manifests.size !== types.size ||
+      [...manifests].some(
+        ([name, type]) =>
+          types.get(name) !== type || readLocalSource(cwd, name) !== type,
+      ) ||
+      [...files].some(
+        ([name, content]) =>
+          current.files.get(name) !== content ||
+          readLocalSource(cwd, name, 16 * 1024 * 1024) !== content,
+      )
+    )
+      throw Error('Task inputs changed during the check.');
+    return {...result, inputs};
+  } finally {
+    rmSync(cwd, {recursive: true, force: true});
+  }
+}
 
 export async function checkLocalSources(
   runner: ISandboxProcessRunner,

@@ -102,7 +102,7 @@ const description: Record<ChiefToolName, string> = {
   thread_audit_turn:
     '对线程最近一轮交付运行确定性防偷懒/半成品/未验证/越界审计，返回具体缺陷证据与可直接下发的追问指令。',
   thread_verify_claim:
-    '在线程隔离工作树内直接运行非破坏性核查命令（如测试、类型检查、git log）独立验证其声称的结果。',
+    '核查线程交付。本地源码任务按原任务命令在交付副本上运行，检查结果只适用于这次交付。其他线程在隔离工作树内运行非破坏性核查命令。',
   thread_reassign:
     '保留工作树与分支血缘，将卡死、打转或多次失败的线程交接给另一位 Bot 或更强模型继续推进。',
   project_supervision_pulse:

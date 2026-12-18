@@ -5,7 +5,11 @@ import {
   availableWorkflow,
   packageEntry,
 } from '../spec-workflow/spec-workflow-store.ts';
-import {localTaskPlan} from '../spec-workflow/local-task-plan.ts';
+import {
+  localTaskPlan,
+  requireLocalTask,
+  type LocalTaskBinding,
+} from '../spec-workflow/local-task-plan.ts';
 import {inWorkflowScope} from './workflow-scope.ts';
 import {
   frozenExecution,
@@ -356,7 +360,7 @@ function routineOperation(
       const {threadId} = chiefToolSchemas[tool].parse(args);
       const row = store.db
         .prepare(
-          `SELECT bot_id,scope_json,session_id,base_commit,dispatch_id,orca_task_id,mode,worktree_path FROM v4_visible_chief_threads WHERE id=? AND repo_id=? AND source_session_id=?
+          `SELECT bot_id,scope_json,session_id,channel_id,base_commit,dispatch_id,orca_task_id,mode,worktree_path FROM v4_visible_chief_threads WHERE id=? AND repo_id=? AND source_session_id=?
       AND status IN ('ready','failed') AND operation IS NULL AND thread_kind='engineering'
       AND NOT EXISTS(SELECT 1 FROM chief_thread_events WHERE thread_id=? AND kind='runtime-override')`,
         )
@@ -365,6 +369,43 @@ function routineOperation(
       const paths = JSON.parse(String(row.scope_json));
       if (!Array.isArray(paths) || !paths.every(p => typeof p === 'string'))
         return false;
+      if (
+        tool === 'thread_steer' &&
+        row.session_id === session.id &&
+        row.mode === 'single_worker' &&
+        row.worktree_path &&
+        !row.orca_task_id &&
+        !row.dispatch_id
+      ) {
+        const entry = store.db
+          .prepare(
+            "SELECT data_json FROM chief_thread_events WHERE thread_id=? AND kind='local-task-binding' ORDER BY id DESC LIMIT 1",
+          )
+          .get(threadId);
+        if (entry) {
+          const binding = JSON.parse(
+            String(entry.data_json),
+          ) as LocalTaskBinding;
+          const workflow = scope
+            .workflows()
+            .find(w => w.id === binding.workflowId);
+          if (!workflow) return false;
+          const plan = requireLocalTask(
+            store,
+            session.id,
+            String(row.channel_id),
+            workflow,
+            binding,
+            String(row.bot_id),
+          );
+          return (
+            plan.current &&
+            plan.revision === binding.revision &&
+            JSON.stringify(paths) === JSON.stringify(binding.paths) &&
+            JSON.stringify(paths) === JSON.stringify(plan.paths)
+          );
+        }
+      }
       const draft = draftDocumentWorkflow(scope.workflows(), paths);
       if (draft)
         return (

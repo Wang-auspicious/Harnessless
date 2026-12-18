@@ -32,11 +32,15 @@ import {
 } from '../spec-workflow/scoped-file-path.ts';
 import {
   type LocalTaskBinding,
+  type LocalTaskOutput,
   localReadContext,
   requireLocalTask,
   readLocalSource,
 } from '../spec-workflow/local-task-plan.ts';
-import {publishLocalSources} from '../spec-workflow/local-task-source.ts';
+import {
+  publishLocalSources,
+  verifyPublishedTask,
+} from '../spec-workflow/local-task-source.ts';
 import {writeSpecDocumentWithCas} from '../spec-workflow/openspec-write-guard.ts';
 import {draftReviewFindings} from '../spec-workflow/doc-review-annotations.ts';
 import {
@@ -2364,7 +2368,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                             ...local,
                             readOnlyInputs: localReadContext(
                               draftRoot,
-                              local.excluded,
+                              local.inputs,
                             ),
                           }),
                         'Implement your assigned source files now. The host checks the proposed source files only. Do not claim tests or approval. Excluded files are read-only. Do not regenerate them. Respect the supplied layouts, collection sizes and empty-field counts. Distinguish an absent field from missing evidence. Do not mix separate collections or invent values to pass a check.',
@@ -2765,6 +2769,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           changed: [...changes.keys()],
           candidate: candidates[0]!.commitSha,
           verification: candidates[0]!.verification.command,
+          behaviorVerified: false,
+          checkCommand: local.verify,
         });
       }
       if (draft) {
@@ -5857,11 +5863,12 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             ...history(t.id, 'worker-failed'),
           ];
           const ended = new Set(finished.map(r => r.data.workerId));
+          const publication = history(t.id, 'local-source-checked').at(-1);
+          const gate = history(t.id, 'gate').at(-1)?.data;
           return {
             ...t,
             lastDraftPublication: lastDraftPublication(t.id),
-            localSourceCheck: history(t.id, 'local-source-checked').at(-1)
-              ?.data,
+            localSourceCheck: publication?.data,
             waitingFor:
               t.status === 'queued'
                 ? history(t.id, 'capacity-queued').at(-1)?.data.reason
@@ -5870,7 +5877,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
               ?.data,
             terminal: null,
             checkpoints: history(t.id, 'checkpoint').map(r => r.data),
-            lastGate: history(t.id, 'gate').at(-1)?.data ?? null,
+            lastGate:
+              publication && gate?.publication !== publication.id
+                ? null
+                : (gate ?? null),
             lastBaselineVerification: history(t.id, 'baseline-verification').at(
               -1,
             )?.data,
@@ -6130,6 +6140,12 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       expectedBaseline?: FrozenExecution,
     ) {
       const thread = get(input.threadId);
+      const local = currentLocalTask(thread);
+      if (local)
+        deny(
+          '本地源码核查请用 thread_verify_claim 明确执行任务命令。' +
+            local.verify,
+        );
       return claimed(
         thread,
         'verify',
@@ -6783,6 +6799,55 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     async thread_verify_claim(input: ChiefToolInput<'thread_verify_claim'>) {
       const thread = get(input.threadId, true);
       const cmd = input.command.trim();
+      const local = currentLocalTask(thread);
+      if (local) {
+        const output = history(thread.id, 'local-source-checked').at(-1);
+        const workspace = store.getRepository(thread.repoId)?.localPath;
+        if (source.pinnedGateOnly || !workspace || !output || !local.current)
+          deny('核查前需要当前任务的本地交付记录和明确授权。');
+        return claimed(thread, 'verify', async () => {
+          const result = await verifyPublishedTask(
+            runner,
+            workspace,
+            local,
+            output.data as unknown as LocalTaskOutput,
+            cmd,
+            input.timeoutMs,
+          );
+          const active = currentLocalTask(thread);
+          if (
+            !active?.current ||
+            active.revision !== local.revision ||
+            JSON.stringify(active.inputs) !== JSON.stringify(local.inputs) ||
+            JSON.stringify(active.supportingFiles) !==
+              JSON.stringify(local.supportingFiles) ||
+            history(thread.id, 'local-source-checked').at(-1)?.id !==
+              output.id ||
+            source.authorizationCurrent?.() === false
+          )
+            conflict('核查期间任务或授权发生变化。');
+          const passed = !result.timedOut && result.exitCode === 0;
+          const receipt = {
+            threadId: thread.id,
+            command: cmd,
+            passed,
+            scope: 'local-source',
+            publication: output.id,
+            inputs: result.inputs,
+            exitCode: result.exitCode,
+            timedOut: result.timedOut,
+            durationMs: result.durationMs,
+            stdout: result.stdout.slice(-4000),
+            stderr: result.stderr.slice(-2000),
+          };
+          event(thread.id, 'gate', {
+            ...receipt,
+            tool: 'thread_verify_claim',
+            status: passed ? 'completed' : 'failed',
+          });
+          return receipt;
+        });
+      }
       if (
         /\b(?:rm\s+-rf|del\s+\/f|git\s+push|git\s+reset\s+--hard|format\s+|shutdown|reboot)\b/i.test(
           cmd,
@@ -6808,7 +6873,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         cwd,
         timeoutMs: input.timeoutMs ?? 60_000,
       });
-      const passed = result.exitCode === 0;
+      const passed = !result.timedOut && result.exitCode === 0;
       event(thread.id, 'gate', {
         tool: 'thread_verify_claim',
         command: cmd,

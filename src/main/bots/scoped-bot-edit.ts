@@ -1507,8 +1507,12 @@ export async function executeScopedBotEdit(input: {
           .slice(input.frozen ? -2_000 : 0, input.frozen ? undefined : 2_000),
       },
     },
-    content: isEn
-      ? `Verified commit ${commitSha} on ${worktree.branchName}. Ready for review. Files: ${files}. Verification: ${verifyCommand}.`
-      : `验证通过。提交 ${commitSha} 位于 ${worktree.branchName}，等待审查合并。改动文件：${files}。验证命令：${verifyCommand}。`,
+    content: input.localStillCurrent
+      ? isEn
+        ? `Local source checks passed for ${files}. Behavior is unverified.`
+        : `已检查源码，功能待实测。改动文件为 ${files}。`
+      : isEn
+        ? `Verified commit ${commitSha} on ${worktree.branchName}. Ready for review. Files: ${files}. Verification: ${verifyCommand}.`
+        : `验证通过。提交 ${commitSha} 位于 ${worktree.branchName}，等待审查合并。改动文件：${files}。验证命令：${verifyCommand}。`,
   };
 }

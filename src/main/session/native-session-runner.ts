@@ -4188,8 +4188,11 @@ export class NativeSessionRunner {
             !(
               result &&
               typeof result === 'object' &&
-              'ok' in result &&
-              result.ok === false
+              (('ok' in result && result.ok === false) ||
+                ((toolName === 'thread_verify_claim' ||
+                  toolName === 'verify_run_gates') &&
+                  'passed' in result &&
+                  result.passed === false))
             );
           const resultStr =
             typeof result === 'string'

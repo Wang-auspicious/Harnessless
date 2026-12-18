@@ -1,5 +1,5 @@
 import {existsSync, lstatSync, readFileSync, realpathSync} from 'node:fs';
-import {dirname, join, relative} from 'node:path';
+import {basename, dirname, join, relative} from 'node:path';
 import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
 import {sha256Canonical, sha256Text} from '../core/canonical-json.ts';
 import {scopesOverlap} from '../core/glob-scope.ts';
@@ -26,7 +26,7 @@ export interface LocalTaskOutput extends LocalTaskBinding {
 
 const SOURCE = /\.(?:[cm]?js|tsx?|jsx|py|css|json|html?)$/i;
 const PROTECTED =
-  /(?:^|\/)(?:\.[^/]*|node_modules|vendor|migrations?|secrets?|credentials?|auth|infra|deploy|docs\/(?:changes|acceptance)|package(?:-lock)?\.json|tsconfig[^/]*\.json|[^/]*\.config\.[^/]+)(?:\/|$)/i;
+  /(?:^|\/)(?:\.[^/]*|node_modules|vendor|migrations?|(?:secrets?|credentials?|auth|tokens?|passwords?|private[-_]?keys?)(?:[._-][^/]*)?|infra|deploy|docs\/(?:changes|acceptance)|package(?:-lock)?\.json|tsconfig[^/]*\.json|[^/]*\.config\.[^/]+)(?:\/|$)/i;
 
 export function readLocalSource(
   workspace: string,
@@ -106,12 +106,54 @@ function collectionCounts(value: unknown) {
   }
   return summary;
 }
-export function localReadContext(root: string, excluded: readonly string[]) {
+function eligibleJson(file: string) {
+  return (
+    isSafeRelativeFilePath(file) &&
+    /\.json$/i.test(file) &&
+    !PROTECTED.test(file)
+  );
+}
+
+export function readCheckSource(root: string, file: string) {
+  if (!SOURCE.test(file) || PROTECTED.test(file))
+    throw Error('Not a permitted check source: ' + file);
+  return readLocalSource(root, file);
+}
+
+export function readLocalInput(root: string, file: string) {
+  if (!eligibleJson(file)) throw Error('Not a permitted local input: ' + file);
+  return readLocalSource(root, file, 16 * 1024 * 1024);
+}
+
+function referencedInputs(
+  sources: readonly string[],
+  excluded: readonly string[],
+  declared: ReadonlySet<string>,
+  steps: string,
+) {
+  const inputs = new Set(excluded.filter(eligibleJson));
+  const folders = new Set(sources.map(dirname));
+  for (const file of declared) {
+    if (sources.includes(file) || !folders.has(dirname(file))) continue;
+    const names = [file, basename(file)].map(name =>
+      name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+    );
+    if (
+      new RegExp(
+        '(?:^|[^\\w./\\\\-])(?:' + names.join('|') + ')(?![\\w./\\\\-])',
+        'u',
+      ).test(steps)
+    )
+      inputs.add(file);
+  }
+  return [...inputs];
+}
+
+export function localReadContext(root: string, inputs: readonly string[]) {
   const summaries = [];
-  for (const file of excluded) {
-    if (!/\.json$/i.test(file) || PROTECTED.test(file)) continue;
+  for (const file of inputs) {
     try {
-      const content = readLocalSource(root, file, 16 * 1024 * 1024);
+      const content = readLocalInput(root, file);
       if (!content) continue;
       const data: unknown = JSON.parse(content);
       const shape = JSON.stringify(jsonLayout(data));
@@ -167,6 +209,9 @@ export function localTaskPlan(
     f => f.status === 'open' && f.severity === 'blocking',
   );
   if (issues.some(i => i.summary.startsWith('[VETO]'))) return [];
+  const declared = new Set(
+    roots.flatMap(task => task.scope ?? []).filter(eligibleJson),
+  );
   const tasks = roots.map(task => {
     const reasons: string[] = [];
     const paths: string[] = [];
@@ -235,13 +280,17 @@ export function localTaskPlan(
       steps,
       instructions,
     ]);
+    const detail = steps.join('\n') || instructions;
+    const inputs = referencedInputs(paths, excluded, declared, detail);
     const output = history.find(
       h =>
         h.workflowId === wf.id && h.code === task.id && h.revision === revision,
     );
     const current = Boolean(
       output &&
-      Object.keys(output.files).length &&
+      paths.length &&
+      Object.keys(output.files).length === paths.length &&
+      paths.every(file => Object.hasOwn(output.files, file)) &&
       Object.entries(output.files).every(([file, hash]) => {
         if (!paths.includes(file)) return false;
         const value = readLocalSource(root, file);
@@ -257,11 +306,13 @@ export function localTaskPlan(
       requirements: task.reqIds,
       paths,
       excluded,
+      inputs,
       dependencies: task.deps,
-      instructions,
-      verify: task.verifyCommand,
+      instructions: detail,
+      verify: task.verifyCommand ?? '',
       reasons,
       current,
+      published: current ? output?.files : undefined,
       checked: task.checked,
     };
   });
@@ -291,7 +342,25 @@ export function localTaskPlan(
         'Waiting for dependencies: ' + task.dependencies.join(', '),
       );
   }
-  return tasks;
+  return tasks.map(({published, ...task}) => {
+    const supportingFiles: Record<string, string> = {};
+    if (published) {
+      for (const other of tasks) {
+        if (
+          !other.published ||
+          other.code === task.code ||
+          other.reasons.length ||
+          !task.verify ||
+          task.verify !== other.verify
+        )
+          continue;
+        for (const [file, hash] of Object.entries(other.published)) {
+          if (!Object.hasOwn(published, file)) supportingFiles[file] = hash;
+        }
+      }
+    }
+    return {...task, supportingFiles};
+  });
 }
 
 export function availableLocalTasks(
