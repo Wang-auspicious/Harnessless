@@ -15,6 +15,7 @@ import {localBuildPlan} from '../../src/main/spec-workflow/task-plan.ts';
 import {readLocalSource} from '../../src/main/spec-workflow/local-task-files.ts';
 import {SandboxProcessRunner} from '../../src/main/verification/sandbox/process-runner.ts';
 import {
+  checkInputStamp,
   publishLocalSources,
   verifyPublishedTask,
 } from '../../src/main/spec-workflow/local-task-source.ts';
@@ -194,7 +195,8 @@ test('a published task check sees its own inputs and rejects drift', async () =>
     "if (read() !== 37) throw Error('wrong input');",
     'if (process.argv.length > 2) {',
     "  if (process.argv[2] !== '--out' || process.argv[3] !== '.isolated/stock/summary.json') process.exit(7);",
-    "  (await import('node:fs')).writeFileSync(process.argv[3], '{}');",
+    "  const report = {passed: false, error: 'input mismatch'};",
+    "  (await import('node:fs')).writeFileSync(process.argv[3], JSON.stringify(report));",
     '}',
     'console.log(process.cwd());',
   ].join('\n');
@@ -241,6 +243,10 @@ test('a published task check sees its own inputs and rejects drift', async () =>
     const report = '.isolated/stock/summary.json';
     const reported = await checkWithReport(report);
     assert.equal(reported.exitCode, 0, reported.stderr);
+    assert.equal(reported.report?.error, 'input mismatch');
+    const inputStamp = () =>
+      checkInputStamp(workspace, check.inputs, task.paths, task.verify);
+    assert.equal(check.inputStamp, inputStamp());
     assert.equal(existsSync(join(workspace, report)), false);
     for (const unsafe of [
       '../out.json',
@@ -274,6 +280,7 @@ test('a published task check sees its own inputs and rejects drift', async () =>
       /permitted/i,
     );
     writeFileSync(join(workspace, 'package.json'), '{"type":"module"}');
+    assert.notEqual(check.inputStamp, inputStamp());
     assert.notEqual((await verify()).exitCode, 0);
     writeFileSync(join(workspace, 'package.json'), '{}');
     const pending = verify();

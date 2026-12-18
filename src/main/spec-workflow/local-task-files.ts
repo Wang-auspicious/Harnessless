@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {existsSync, lstatSync, readFileSync, realpathSync} from 'node:fs';
 import {dirname, join, posix, relative} from 'node:path';
 import {isSafeRelativeFilePath} from './scoped-file-path.ts';
@@ -10,6 +11,29 @@ const PROTECTED =
 export const MAX_BUILD_FILE_BYTES = 32 * 1024 * 1024;
 export function permittedBuildPath(file: string) {
   return isSafeRelativeFilePath(file) && !PROTECTED.test(file);
+}
+
+export function localInputStamp(root: string, files: Iterable<string>) {
+  const hash = createHash('sha256');
+  for (const file of [...files].sort()) {
+    if (!isSafeRelativeFilePath(file))
+      throw Error('Invalid local input: ' + file);
+    const path = join(root, file);
+    const info = lstatSync(path, {bigint: true});
+    if (!info.isFile() || info.nlink !== 1n)
+      throw Error('Unsafe local input: ' + file);
+    hash.update(
+      JSON.stringify([
+        file,
+        String(info.dev),
+        String(info.ino),
+        String(info.size),
+        String(info.ctimeNs),
+        String(info.mtimeNs),
+      ]),
+    );
+  }
+  return hash.digest('hex');
 }
 
 export function readBuildInput(root: string, file: string) {

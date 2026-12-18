@@ -116,36 +116,36 @@ export function checkThreadOperation(
       workflow,
     );
     if (
-      toolName === 'thread_verify_claim' &&
-      task?.build &&
-      task.current &&
-      task.threadId === args.threadId &&
-      args.command === task.verify &&
-      args.buildRoot === undefined &&
-      args.outputs === undefined
-    ) {
-      localCheckCommands(task, task.verify);
-      return localCheckRequest(task, args.threadId);
-    }
-    if (
       task &&
-      (toolName === 'verify_run_gates' ||
-        (toolName === 'thread_verify_claim' &&
-          (String(args.command).trim() !== task.verify.trim() ||
-            args.buildRoot !== task.build?.root ||
+      (toolName === 'thread_verify_claim' || toolName === 'verify_run_gates')
+    ) {
+      const request = localCheckRequest(task, args.threadId);
+      const omitted =
+        args.buildRoot === undefined && args.outputs === undefined;
+      if (
+        toolName !== 'thread_verify_claim' ||
+        String(args.command).trim() !== task.verify.trim() ||
+        (omitted && task.build
+          ? !task.current || task.threadId !== args.threadId
+          : args.buildRoot !== task.build?.root ||
             JSON.stringify(args.outputs) !==
-              JSON.stringify(task.build?.outputs))))
-    )
-      throw Error(
-        JSON.stringify({
-          code: 'LOCAL_TASK_CHECK_REQUIRED',
-          retryable: false,
-          next: 'Use this exact thread_verify_claim request for the current publication. A check alone cannot publish generated output.',
-          ...localCheckRequest(task, args.threadId),
-        }),
-      );
-    if (task && toolName === 'thread_verify_claim')
-      localCheckCommands(task, String(args.command).trim());
+              JSON.stringify(task.build?.outputs))
+      )
+        throw Error(
+          JSON.stringify({
+            code: 'LOCAL_TASK_CHECK_REQUIRED',
+            retryable: false,
+            next: 'Use this registered request. A check alone cannot publish generated output.',
+            ...request,
+          }),
+        );
+      localCheckCommands(task, request.command.trim());
+      if (!task.current || task.threadId !== args.threadId || task.active)
+        throw Error(
+          'Wait for a current publication from this task before checking it.',
+        );
+      return {request, receipt: task.previousCheck};
+    }
   }
   if (
     (toolName === 'thread_resume' ||

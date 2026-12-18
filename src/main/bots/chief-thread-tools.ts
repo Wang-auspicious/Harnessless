@@ -163,6 +163,14 @@ export interface ChiefThreadToolContext {
 
 const initialized = new WeakSet<ForgeStore>();
 const integrationLocks = new WorktreeLockManager();
+function checkExcerpt(output: string, limit: number) {
+  if (output.length <= limit) return output;
+  const failure = output.match(/^\s*at .+(?::\d+){2}\b.*$/m)?.[0]?.trim();
+  const separator = failure ? '\n…\n' + failure.slice(-300) + '\n…\n' : '\n…\n';
+  const margin = Math.floor((limit - separator.length) / 2);
+  return output.slice(0, margin) + separator + output.slice(-margin);
+}
+
 function schema(store: ForgeStore) {
   if (initialized.has(store)) return;
   store.db.exec(`
@@ -1802,27 +1810,22 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
   function localPublication(thread: Thread, after = 0) {
     const entry = history(thread.id, 'local-source-checked').at(-1);
     if (!entry || entry.id <= after) return;
-    const gate = history(thread.id, 'gate').at(-1)?.data;
-    const checked = gate?.publication === entry.id;
-    const command = entry.data.checkCommand;
-    const build = entry.data.build as
-      {root: string; outputs: string[]} | undefined;
+    const local = currentLocalTask(thread);
+    if (!local?.current || local.threadId !== thread.id) return;
     return {
       threadId: thread.id,
       workflowId: entry.data.workflowId,
       task: entry.data.code,
       changedFiles: entry.data.changed,
       publishedAt: entry.at,
-      ...(checked
-        ? {checkPassed: gate.passed}
-        : typeof command === 'string' && command.trim()
-          ? {
-              check: {
-                tool: 'thread_verify_claim',
-                ...localCheckRequest({verify: command, build}, thread.id),
-              },
-            }
-          : {}),
+      ...(local.check === 'pending'
+        ? {
+            check: {
+              tool: 'thread_verify_claim',
+              ...localCheckRequest(local, thread.id),
+            },
+          }
+        : {checkPassed: local.check === 'passed'}),
     };
   }
   function checkpointReceipt(thread: Thread) {
@@ -6840,6 +6843,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         const workspace = store.getRepository(thread.repoId)?.localPath;
         if (source.pinnedGateOnly || !workspace || !output || !local.current)
           deny('核查前需要当前任务的本地交付记录和明确授权。');
+        if (cmd !== local.verify.trim() || thread.id !== local.threadId)
+          deny('Check the current publication with its registered command.');
+        if (local.previousCheck?.publication === output.id)
+          return local.previousCheck;
         return claimed(thread, 'verify', async () => {
           const result = await verifyPublishedTask(
             runner,
@@ -6861,9 +6868,22 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             source.authorizationCurrent?.() === false
           )
             conflict('核查期间任务或授权发生变化。');
-          const passed = !result.timedOut && result.exitCode === 0;
+          const passed =
+            !result.timedOut && result.exitCode === 0 && !result.report?.error;
+          const images = result.report?.images ?? [];
+          if (images.length)
+            store.setMeta('local-check:' + thread.id + ':' + output.id, {
+              threadId: thread.id,
+              publication: output.id,
+              command: cmd,
+              reportDigest: result.report?.digest,
+              images,
+            });
+          const reason = result.report?.error;
           const receipt = {
             threadId: thread.id,
+            reportDigest: result.report?.digest,
+            screenshots: images.map(({name, sha256}) => ({name, sha256})),
             command: cmd,
             passed,
             scope: 'local-source',
@@ -6871,12 +6891,18 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             inputs: result.inputs,
             buildDigest: result.buildDigest,
             buildStamp: result.buildStamp,
+            inputStamp: result.inputStamp,
             generated: result.publish?.(),
             exitCode: result.exitCode,
             timedOut: result.timedOut,
             durationMs: result.durationMs,
-            stdout: result.stdout.slice(-4000),
-            stderr: result.stderr.slice(-2000),
+            stdout: checkExcerpt(result.stdout, 4000),
+            stderr: checkExcerpt(
+              reason && !result.stderr.includes(reason)
+                ? [result.stderr, reason].filter(Boolean).join('\n')
+                : result.stderr,
+              2000,
+            ),
           };
           event(thread.id, 'gate', {
             ...receipt,

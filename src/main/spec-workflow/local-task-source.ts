@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 import {stageBuildInputs} from './local-build-inputs.ts';
+import {isSafeRelativeFilePath} from './scoped-file-path.ts';
 import type {LocalBuild} from './task-plan.ts';
 import {
   lstatSync,
@@ -11,7 +12,9 @@ import {
   mkdirSync,
 } from 'node:fs';
 import {tmpdir} from 'node:os';
-import {dirname, join, posix} from 'node:path';
+import {dirname, join, posix, relative, resolve} from 'node:path';
+import {browserCheckRuntime} from '../verification/sandbox/chromium.ts';
+import {browserArtifacts} from '../verification/testing/executor.ts';
 import {parseCommandChain} from '../verification/sandbox/command-chain.ts';
 import {atomicWriteFileSync} from '../persistence/atomic-file-write.ts';
 import {sha256Text} from '../core/canonical-json.ts';
@@ -19,6 +22,7 @@ import type {ISandboxProcessRunner} from '../verification/sandbox/contracts.ts';
 import {
   readLocalSource,
   permittedSource,
+  localInputStamp,
   permittedBuildPath,
   readLocalInput,
   MAX_BUILD_FILE_BYTES,
@@ -195,6 +199,65 @@ function moduleTypes(root: string, paths: readonly string[]) {
   return manifests;
 }
 
+function readCheckReport(cwd: string, file: string) {
+  const text = readLocalSource(cwd, file, 1024 * 1024);
+  if (!text)
+    return {error: 'The registered check did not produce its JSON report.'};
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return {error: 'The registered check produced invalid JSON.'};
+  }
+  if (!value || typeof value !== 'object')
+    return {error: 'Expected a structured report.'};
+  const report = value as Record<string, unknown>;
+  const folder = dirname(join(cwd, file));
+  const requested = new Set<string>();
+  if (Array.isArray(report.screenshots)) {
+    for (const item of report.screenshots) {
+      if (typeof item !== 'string' || !item.endsWith('.png')) continue;
+      const path = relative(folder, resolve(cwd, item)).replaceAll('\\', '/');
+      if (isSafeRelativeFilePath(path)) requested.add(path);
+    }
+  }
+  return {
+    error:
+      report.passed === false
+        ? typeof report.error === 'string' && report.error.trim()
+          ? report.error
+          : 'The registered report recorded a failure.'
+        : undefined,
+    digest: sha256Text(text),
+    images: requested.size ? browserArtifacts(folder, requested) : [],
+  };
+}
+
+export function checkInputStamp(
+  workspace: string,
+  inputs: Readonly<Record<string, string>>,
+  paths: readonly string[],
+  command: string,
+) {
+  const [check] = localCheckCommands(
+    {paths, inputs: [], verify: command},
+    command,
+  );
+  const runtime =
+    check?.executable === 'node'
+      ? browserCheckRuntime(readCheckSource(workspace, check.script) ?? '')
+      : undefined;
+  const files = Object.keys(inputs);
+  const manifests = moduleTypes(workspace, [...paths, ...files]);
+  return sha256Text(
+    JSON.stringify([
+      localInputStamp(workspace, files),
+      ...(runtime ? [runtime.identity] : []),
+      [...manifests].sort(([a], [b]) => a.localeCompare(b)),
+    ]),
+  );
+}
+
 export async function verifyPublishedTask(
   runner: ISandboxProcessRunner,
   workspace: string,
@@ -229,6 +292,11 @@ export async function verifyPublishedTask(
     for (const {report} of commands) {
       if (report) mkdirSync(dirname(join(cwd, report)), {recursive: true});
     }
+    const browser =
+      commands.at(-1)?.executable === 'node'
+        ? browserCheckRuntime(files.get(script)!)
+        : undefined;
+    const extraEnv = browser?.stage(cwd);
     const started = Date.now();
     const run = ({
       executable,
@@ -238,6 +306,7 @@ export async function verifyPublishedTask(
         executable,
         args,
         cwd,
+        extraEnv,
         timeoutMs: Math.max(1, timeoutMs - (Date.now() - started)),
       });
     let result = await run(commands[0]!);
@@ -285,9 +354,15 @@ export async function verifyPublishedTask(
       )
     )
       throw Error('Task inputs changed during the check.');
+    const reportFile = commands.at(-1)?.report;
+    const report = reportFile ? readCheckReport(cwd, reportFile) : undefined;
     return {
       ...result,
+      report,
       inputs,
+      inputStamp: build
+        ? undefined
+        : checkInputStamp(workspace, inputs, task.paths, command),
       buildDigest: build?.digest,
       buildStamp: build?.stamp,
       publish:
