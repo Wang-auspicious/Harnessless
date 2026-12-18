@@ -25,7 +25,7 @@ import {
 
 describe('Persistent CLI runtime invariants & fallbacks', () => {
   it(
-    'prefers an installed Windows Codex CLI over a desktop sandbox broker but ignores an orphaned shim',
+    'keeps a pinned Windows Codex runtime and resolves a complete standalone installation when unpinned',
     {skip: process.platform !== 'win32'},
     () => {
       const root = mkdtempSync(join(tmpdir(), 'hl-cli-path-'));
@@ -55,6 +55,12 @@ describe('Persistent CLI runtime invariants & fallbacks', () => {
         writeFileSync(shim, '@echo off');
         assert.equal(discover().resolvedPath, desktop);
         writeFileSync(entry, '');
+        const pinned = discover();
+        assert.equal(pinned.resolvedPath, desktop);
+        assert.equal(pinned.directNodeEntry, null);
+        process.env.CODEX_APP_RUNTIME_CLI_PATH = join(root, 'missing.exe');
+        assert.equal(discover().resolvedPath, shim);
+        delete process.env.CODEX_APP_RUNTIME_CLI_PATH;
         const selected = discover();
         assert.equal(selected.resolvedPath, shim);
         assert.equal(selected.directNodeEntry, entry);
