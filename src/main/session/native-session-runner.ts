@@ -72,7 +72,11 @@ import {
   chiefToolSchemas,
   type ChiefToolContext,
 } from '../bots/chief-tool-contract.ts';
-import {chiefToolOutput, chiefToolTarget} from '../bots/chief-tool-display.ts';
+import {
+  chiefToolOutput,
+  chiefToolTarget,
+  settledWorkflowResult,
+} from '../bots/chief-tool-display.ts';
 import type {ChiefTools} from '../bots/chief-tools.ts';
 import {
   activeChiefAssignments,
@@ -183,6 +187,7 @@ function reviewReceipt(workflow: RequirementSpecWorkflow) {
       .map(p => p.botId),
   };
 }
+
 function nodeAction(node: NonNullable<ReturnType<typeof nextNode>>) {
   if (node.action === 'inspect')
     return 'No frozen execution is bound to this item. Check project evidence or measure TSV data. Repair in-scope defects without requesting node acceptance or changing the baseline.';
@@ -2466,7 +2471,8 @@ export class NativeSessionRunner {
 
         return false;
       };
-      const pendingHostCalls = new Set<Promise<unknown>>();
+      const pendingHostCalls = new Map<Promise<unknown>, string>();
+      const lateResults: {workflowId?: string; summary: string}[] = [];
       const settleHostCalls = async () => {
         if (!pendingHostCalls.size || signal?.aborted || blockedByPrompt)
           return;
@@ -2476,10 +2482,19 @@ export class NativeSessionRunner {
         });
         signal?.addEventListener('abort', stop!, {once: true});
         try {
-          await Promise.race([
-            Promise.allSettled([...pendingHostCalls]),
+          const calls = [...pendingHostCalls.entries()];
+          const settled = await Promise.race([
+            Promise.allSettled(calls.map(([call]) => call)),
             interrupted,
           ]);
+          settled?.forEach((result, i) => {
+            const receipt = settledWorkflowResult(
+              result,
+              calls[i]![1],
+              language === 'en',
+            );
+            if (receipt) lateResults.push(receipt);
+          });
         } finally {
           signal?.removeEventListener('abort', stop!);
         }
@@ -4731,7 +4746,7 @@ export class NativeSessionRunner {
                 hostTools: recheck ? [] : hostTools,
                 onToolCall: async (name, args, callId) => {
                   const call = executeHostTool(name, args, callId);
-                  pendingHostCalls.add(call);
+                  pendingHostCalls.set(call, name);
                   try {
                     return await call;
                   } finally {
@@ -5047,7 +5062,12 @@ export class NativeSessionRunner {
                 ),
             );
           const redirect: boolean = deferred && !!batch && !redirected;
-          const closing = !pending && !unstarted && !needsRepair && !redirect;
+          const closing =
+            !pending &&
+            !unstarted &&
+            !needsRepair &&
+            !redirect &&
+            !lateResults.length;
           const recheck =
             closing && notes.length && criteria && checkedWorkflow
               ? acceptanceRecheckPrompt(
@@ -5182,8 +5202,9 @@ export class NativeSessionRunner {
             }
             break;
           }
-          const receipt = pendingPublication;
+          const receipt = lateResults.length ? undefined : pendingPublication;
           pendingPublication = undefined;
+          const arrived = lateResults.splice(0);
           sealActiveStreamingSegments();
           streamedText = '';
           const next =
@@ -5203,11 +5224,14 @@ export class NativeSessionRunner {
                   batch.notice
               : language === 'zh-CN'
                 ? [
-                    needsRepair
-                      ? '这项还没过，先查清楚哪儿没做好，再让原来的负责人修。'
-                      : next
-                        ? '这项还没做完，接着往下做，改完自己实际验一下。'
-                        : '接着做吧，实际跑一下再说结果。',
+                    arrived.length
+                      ? '刚有新回执。核对实际文件和评审结论，按原要求接着做。到了用户指定的终点就说明结果并停下。回执仅供核对，不能替人签批。' +
+                        JSON.stringify(arrived)
+                      : needsRepair
+                        ? '对照退回的证据复现问题，让原负责人修复后再独立复验。'
+                        : next
+                          ? '请继续下面这项工作，核对实际产物和验收条件。'
+                          : '你刚才说明了准备做的事。按这轮需求动手，拿到可检查的结果再汇报。',
                     node
                       ? node.code +
                         ' ' +
@@ -5250,6 +5274,7 @@ export class NativeSessionRunner {
                       open: open.slice(0, 6),
                       remaining,
                       published: receipt,
+                      lateResults: arrived,
                       repair: needsRepair ? repair?.followUp : undefined,
                     }),
                   ].join('\n'),
@@ -5282,6 +5307,11 @@ export class NativeSessionRunner {
           activeAssistantSegment.trim() ||
           reply.text.trim() ||
           streamedText.trim();
+        if (lateResults.length) {
+          finalText = [finalText, ...lateResults.map(r => r.summary)]
+            .filter(Boolean)
+            .join('\n\n');
+        }
         finalThinking =
           [...sealedThinkingSegments, activeThinkingSegment.trim()]
             .filter(Boolean)
