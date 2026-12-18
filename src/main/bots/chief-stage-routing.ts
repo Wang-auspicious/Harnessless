@@ -60,6 +60,15 @@ export function isNewRequirementOrGreenfieldRequest(
   return true;
 }
 
+export function requestsReadyImplementation(instruction: string): boolean {
+  const text = instruction.trim().replace(/[。.!！]$/, '');
+  const chinese =
+    /^(?:请|现在|请现在)?(?:把|将)?(?:当前|这个|本)项目[中里的]?(?:全部|所有)(?:已就绪|可以开工|已准备好)的?(?:本地)?(?:实现|开发|编码)任务(?:都|全部)?(?:并行|一起)?(?:派出去|派发|派下去|执行|开工)$/;
+  const english =
+    /^(?:please )?(?:run|dispatch|start) all ready (?:local )?(?:implementation|coding) tasks in (?:this|the current) project(?: in parallel)?$/i;
+  return chinese.test(text) || english.test(text);
+}
+
 export function isPrematureBuilderDispatch(
   tool: string,
   args: Record<string, unknown>,

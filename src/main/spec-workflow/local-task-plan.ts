@@ -68,6 +68,44 @@ function jsonLayout(value: unknown, depth = 0): unknown {
       .map(([name, item]) => [name.slice(0, 80), jsonLayout(item, depth + 1)]),
   );
 }
+function collectionCounts(value: unknown) {
+  if (value === null || typeof value !== 'object') return [];
+  const collections = Array.isArray(value)
+    ? [['', value] as const]
+    : Object.entries(value).slice(0, 48);
+  const summary = [];
+  for (const [name, rows] of collections) {
+    if (!Array.isArray(rows) || !rows.length) continue;
+    const first = rows[0];
+    const fields =
+      first && typeof first === 'object' && !Array.isArray(first)
+        ? Object.keys(first).slice(0, 48)
+        : [];
+    const empty: Record<string, number> = Object.create(null);
+    const missing: Record<string, number> = Object.create(null);
+    for (const field of fields) {
+      let absent = 0;
+      let blank = 0;
+      for (const row of rows) {
+        if (!row || typeof row !== 'object' || !Object.hasOwn(row, field)) {
+          absent++;
+          continue;
+        }
+        const cell: unknown = row[field];
+        if (
+          cell === null ||
+          (typeof cell === 'string' && !cell.trim()) ||
+          (Array.isArray(cell) && !cell.length)
+        )
+          blank++;
+      }
+      if (absent) missing[field.slice(0, 80)] = absent;
+      if (blank) empty[field.slice(0, 80)] = blank;
+    }
+    summary.push({name: name.slice(0, 80), rows: rows.length, empty, missing});
+  }
+  return summary;
+}
 export function localReadContext(root: string, excluded: readonly string[]) {
   const summaries = [];
   for (const file of excluded) {
@@ -75,8 +113,17 @@ export function localReadContext(root: string, excluded: readonly string[]) {
     try {
       const content = readLocalSource(root, file, 16 * 1024 * 1024);
       if (!content) continue;
-      const shape = JSON.stringify(jsonLayout(JSON.parse(content)));
-      summaries.push({file, layout: shape.slice(0, 6000)});
+      const data: unknown = JSON.parse(content);
+      const shape = JSON.stringify(jsonLayout(data));
+      const counts = collectionCounts(data);
+      summaries.push({
+        file,
+        layout: shape.slice(0, 6000),
+        counts:
+          JSON.stringify(counts).length <= 6000
+            ? counts
+            : counts.map(({name, rows}) => ({name, rows})),
+      });
     } catch {
       continue;
     }
@@ -271,6 +318,37 @@ export function availableLocalTasks(
     .all(session.repoId, sessionId, sessionId, channelId, wf.id)
     .map(row => JSON.parse(String(row.data_json)) as LocalTaskOutput);
   return localTaskPlan(wf, previous);
+}
+
+export function reviewedAssignments(
+  store: ForgeStore,
+  sessionId: string,
+  channelId: string,
+  workflows: readonly RequirementSpecWorkflow[],
+) {
+  return workflows.flatMap(workflow => {
+    try {
+      return availableLocalTasks(store, sessionId, channelId, workflow).flatMap(
+        ({
+          code,
+          workflowId,
+          title,
+          owner,
+          reasons,
+          current,
+          checked,
+          paths,
+          excluded,
+        }) =>
+          owner && !checked && !current && !reasons.length && paths.length
+            ? [{workflowId, code, title, owner, excluded}]
+            : [],
+      );
+    } catch {
+      // A stale package must not authorize an edit or hide unrelated tasks.
+      return [];
+    }
+  });
 }
 
 export function requireLocalTask(
