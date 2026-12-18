@@ -13,7 +13,7 @@ import {
   statSync,
 } from 'node:fs';
 import {dirname, join, relative, isAbsolute} from 'node:path';
-import {sha256Text} from '../core/canonical-json.ts';
+import {boundTaskExecution} from '../spec-workflow/frozen-execution.ts';
 import {parseBotRoomSessionId} from '../../shared/bot-group.ts';
 import type {SessionJournalEntry} from '../../shared/session-journal-types.ts';
 import type {ForgeStore} from '../persistence/database.ts';
@@ -1440,30 +1440,12 @@ export function projectSessionPlan(
                   b.code === task.id &&
                   b.frozenAt === draft.freezeManifest?.frozenAt,
               );
-              if (!binding) return task;
-              const row = store.db
-                .prepare(
-                  "SELECT t.id,t.status,t.repo_id,(SELECT data_json FROM chief_thread_events c WHERE c.thread_id=t.id AND c.kind='frozen-integration' ORDER BY c.id DESC LIMIT 1) cp FROM chief_threads t JOIN chief_thread_events e ON t.id=e.thread_id WHERE t.session_id=? AND e.kind='frozen-task-binding' AND json_extract(e.data_json,'$.taskId')=? AND json_extract(e.data_json,'$.frozenAt')=? ORDER BY e.id DESC LIMIT 1",
-                )
-                .get(sessionId, binding.taskId, binding.frozenAt);
-              const cp =
-                row?.cp && typeof row.cp === 'string'
-                  ? JSON.parse(row.cp)
-                  : null;
-              const repo =
-                cp && row ? store.getRepository(String(row.repo_id)) : null;
-              const integratedTree =
-                repo &&
-                cp.workflowId === draft?.id &&
-                cp.taskId === binding.taskId &&
-                cp.frozenAt === binding.frozenAt &&
-                cp.code === task.id &&
-                cp.revision === (repo.verifyCommandRevision ?? 0) &&
-                cp.commandHash === sha256Text(repo.verifyCommand) &&
-                cp.verification?.exitCode === 0 &&
-                /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(cp.tree)
-                  ? String(cp.tree)
-                  : undefined;
+              if (!binding || !draft) return task;
+              const row = boundTaskExecution(store, sessionId, {
+                ...binding,
+                workflowId: draft.id,
+              });
+              const integratedTree = row?.receipt?.tree;
               return row
                 ? {
                     ...task,

@@ -3,6 +3,7 @@ import {
   type ReviewReceipt,
   type ExecutionIdentity,
 } from '../independent-review.ts';
+import {boundTaskExecution} from '../../spec-workflow/frozen-execution.ts';
 import {TaskGitCandidate} from '../../git/task-git-candidate.ts';
 import {SandboxProcessRunner} from '../sandbox/process-runner.ts';
 import {isSafeRelativeFilePath} from '../../spec-workflow/scoped-file-path.ts';
@@ -462,6 +463,23 @@ function reviewAction(
   return 'verify';
 }
 
+function executionPrerequisite(owner: SessionPlanTaskItem) {
+  if (!owner.bindingId || !owner.workflowId) return;
+  const data = {
+    workflowId: owner.workflowId,
+    orchTaskId: owner.bindingId,
+    code: owner.id,
+    botId: owner.ownerLabel,
+    threadId: owner.linkedThreadId,
+  };
+  if (owner.writerBusy || owner.status === 'in_progress')
+    return {...data, action: 'wait' as const};
+  if (owner.linkedThreadId) return {...data, action: 'inspect_thread' as const};
+  if (owner.status === 'blocked' || owner.stalledPostId || !owner.ownerLabel)
+    return {...data, action: 'resolve_block' as const};
+  return {...data, action: 'dispatch' as const};
+}
+
 export function nextNode(
   phases: readonly Phase[],
   mode: 'task' | 'step' = 'task',
@@ -479,7 +497,13 @@ export function nextNode(
     ? (tasks.find(t => t.id === next.parentId) ?? next)
     : next;
   const selected = mode === 'task' && owner.stepReview ? owner : next;
-  return {...selected, action: reviewAction(owner)};
+  const action = reviewAction(owner);
+  return {
+    ...selected,
+    action,
+    prerequisite:
+      action === 'execute' ? executionPrerequisite(owner) : undefined,
+  };
 }
 
 const textArtifact =
@@ -547,7 +571,10 @@ export function independentReviewTarget(
       '这项未绑定已交接的任务。先核对实际产物，表格可用 measure 核算。交接前不要重复申请节点验收。',
     );
   if (action === 'execute')
-    throw Error('当前任务尚未完成集成，先取得执行与集成回执。');
+    throw Error(
+      '尚无匹配的执行与集成回执，前置条件变化前不要重复验收。' +
+        JSON.stringify(executionPrerequisite(target.owner)),
+    );
   return target;
 }
 
@@ -576,6 +603,32 @@ export async function verifyPlanNode(input: {
   const children = tasks.filter(t => t.parentId === taskId);
   if (owner.stepReview === 'awaiting_execution')
     throw Error('请先完成该任务并取得验证通过的执行回执。');
+  const tree = owner.integratedTree;
+  const currentReceipt = () => {
+    if (!tree || !owner.bindingId || !owner.workflowId || !owner.linkedThreadId)
+      return;
+    const execution = boundTaskExecution(store, scope.sessionId, {
+      workflowId: owner.workflowId,
+      taskId: owner.bindingId,
+      code: owner.id,
+    });
+    if (
+      execution?.id === owner.linkedThreadId &&
+      execution.receipt?.tree === tree
+    )
+      return execution.receipt;
+  };
+  const checkpoint = currentReceipt();
+  const session = input.independently
+    ? store.v4.getSessionOrThrow(scope.sessionId)
+    : undefined;
+  if (session && relative(scope.workspace, session.workspacePath))
+    throw Error('验收工作区不匹配。');
+  if (tree && !input.independently) throw Error('缺少独立验收身份。');
+  if ((tree || input.independently) && !checkpoint)
+    throw Error(
+      '当前任务尚无匹配的执行与集成回执。先核对原线程，补齐执行后再验收。',
+    );
   const batch = children.length > 0 && selected.stepReview === 'batch';
   const requested = batch ? children : [selected];
   const pending = requested.filter(t => t.acceptance?.state !== 'passed');
@@ -599,7 +652,6 @@ export async function verifyPlanNode(input: {
     );
   const prefix = 'docs/changes/' + scope.changeId + '/';
   const targets = declaredOutputs(selected, parent);
-  const tree = owner.integratedTree;
   const testFiles =
     batch && tree && targets.length
       ? (owner.fileScope ?? []).filter(file =>
@@ -649,22 +701,24 @@ export async function verifyPlanNode(input: {
   }
   if (!sources.length)
     throw Error('找不到独立的原始需求或验收依据，先补齐任务卡。');
-  const checkpoint =
-    tree && owner.linkedThreadId
-      ? store.db
-          .prepare(
-            "SELECT c.id eventId,json_extract(c.data_json,'$.commit') commitSha,json_extract(c.data_json,'$.taskTest') taskTest,json_extract(c.data_json,'$.base') base,json_extract(c.data_json,'$.verification.output') output,json_extract(c.data_json,'$.verification.command') command,json_extract(c.data_json,'$.verification.exitCode') exitCode FROM chief_thread_events c JOIN chief_threads t ON t.id=c.thread_id WHERE t.session_id=? AND c.thread_id=? AND c.kind='frozen-integration' AND json_extract(c.data_json,'$.tree')=? AND json_extract(c.data_json,'$.verification.exitCode')=0 ORDER BY c.id DESC LIMIT 1",
-          )
-          .get(scope.sessionId, owner.linkedThreadId, tree)
-      : undefined;
-  if (tree && !checkpoint) throw Error('缺少当前集成树的验证回执。');
   const readRecheck = () =>
-    tree && owner.linkedThreadId
+    checkpoint && owner.linkedThreadId
       ? store.db
           .prepare(
-            "SELECT json_extract(g.data_json,'$.stdout') output,json_extract(g.data_json,'$.passed') passed FROM chief_thread_events g JOIN chief_thread_events c ON g.thread_id=c.thread_id WHERE g.thread_id=? AND c.kind='frozen-integration' AND g.kind='gate' AND g.id>c.id AND json_extract(c.data_json,'$.tree')=? AND json_extract(g.data_json,'$.treeSha')=? AND json_extract(g.data_json,'$.gateSuite')='fast' AND json_extract(g.data_json,'$.revision')=json_extract(c.data_json,'$.revision') AND json_extract(g.data_json,'$.command')=json_extract(c.data_json,'$.verification.command') ORDER BY g.id DESC LIMIT 1",
+            `SELECT json_extract(data_json,'$.stdout') output, json_extract(data_json,'$.passed') passed
+             FROM chief_thread_events
+             WHERE thread_id=? AND kind='gate' AND id>?
+             AND json_extract(data_json,'$.treeSha')=? AND json_extract(data_json,'$.gateSuite')='fast'
+             AND json_extract(data_json,'$.revision')=? AND json_extract(data_json,'$.command')=?
+             ORDER BY id DESC LIMIT 1`,
           )
-          .get(owner.linkedThreadId, tree, tree)
+          .get(
+            owner.linkedThreadId,
+            checkpoint.eventId,
+            checkpoint.tree,
+            checkpoint.revision,
+            checkpoint.command,
+          )
       : undefined;
   const recheck = readRecheck();
   if (recheck && !recheck.passed) throw Error('当前树的复验未通过，需先修复。');
@@ -842,52 +896,8 @@ export async function verifyPlanNode(input: {
   let visualEvidence: string[] = [];
   let screenshotNames: string[] = [];
   let answers: string[];
-  if (tree || input.independently) {
-    if (!input.independently) throw Error('缺少独立验收身份。');
-    const session = store.v4.getSessionOrThrow(scope.sessionId);
-    if (relative(scope.workspace, session.workspacePath))
-      throw Error('验收工作区不匹配。');
-    const row =
-      owner.linkedThreadId &&
-      store.db
-        .prepare(
-          `SELECT t.bot_id,t.provider_session_id,e.data_json worker,c.data_json checkpoint
-      FROM chief_threads t JOIN chief_thread_events e ON e.thread_id=t.id AND e.kind='worker-end'
-      JOIN chief_thread_events c ON c.thread_id=t.id AND c.kind='frozen-integration' AND c.id>e.id
-      WHERE t.id=? AND t.session_id=? AND t.repo_id=? AND json_extract(c.data_json,'$.tree')=?
-      AND json_extract(c.data_json,'$.workflowId')=? AND json_extract(c.data_json,'$.taskId')=?
-      AND json_extract(c.data_json,'$.code')=? AND json_extract(c.data_json,'$.candidate')=json_extract(e.data_json,'$.artifact.commitSha')
-      ORDER BY c.id DESC,e.id DESC LIMIT 1`,
-        )
-        .get(
-          owner.linkedThreadId,
-          scope.sessionId,
-          session.repoId,
-          tree ?? null,
-          owner.workflowId ?? null,
-          owner.bindingId ?? null,
-          owner.id,
-        );
-    if (!row) throw Error('缺少绑定当前任务和候选的执行回执，保持待验。');
-    const worker = JSON.parse(String(row.worker));
-    if (
-      worker.readOnly !== false ||
-      worker.botId !== row.bot_id ||
-      (worker.artifact?.builderBotId !== undefined &&
-        worker.artifact.builderBotId !== worker.botId) ||
-      worker.artifact?.verification?.exitCode !== 0
-    )
-      throw Error('执行身份与候选不匹配。');
-    const executor: ExecutionIdentity = {
-      botId: worker.botId,
-      workerId: worker.workerId,
-      model: worker.artifact.builderAttestedModel,
-      sessionHash:
-        worker.artifact.builderSessionHash ??
-        (row.provider_session_id
-          ? sha256Text(String(row.provider_session_id))
-          : undefined),
-    };
+  if (checkpoint && session && input.independently) {
+    const executor = checkpoint.executor;
     const binding = sha256Canonical([
       scopeKey(scope),
       session.repoId,
@@ -896,7 +906,7 @@ export async function verifyPlanNode(input: {
       owner.linkedThreadId,
       taskId,
       tree,
-      row.checkpoint,
+      checkpoint.raw,
       executor,
       pending.map(t => [t.id, t.acceptance?.basis]),
     ]);
@@ -1185,6 +1195,7 @@ export async function verifyPlanNode(input: {
     if (
       !live ||
       live.integratedTree !== tree ||
+      (checkpoint && currentReceipt()?.eventId !== checkpoint.eventId) ||
       live.linkedThreadId !== owner.linkedThreadId ||
       JSON.stringify(readRecheck()) !== JSON.stringify(recheck) ||
       live.workflowId !== owner.workflowId ||

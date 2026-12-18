@@ -1301,6 +1301,7 @@ test('a finished T1 task retains independent step receipts across a partial revi
       projectSessionPlan(store, session.id, {channelId: 'main'});
     const readPlan = () => view().phases;
     assert.equal(nextNode(readPlan())?.stepReview, 'awaiting_execution');
+    assert.equal(nextNode(readPlan())?.prerequisite?.action, 'dispatch');
     assert.equal(nextNode(readPlan())?.action, 'execute');
     store.db
       .prepare(
@@ -1317,19 +1318,50 @@ test('a finished T1 task retains independent step receipts across a partial revi
       );
     assert.equal(nextNode(readPlan())?.id, 'T1');
     assert.equal(nextNode(readPlan())?.action, 'execute');
-    const integrated = readPlan().map(phase => ({
-      ...phase,
-      tasks: phase.tasks.map(task =>
-        task.id === 'T1'
-          ? {
-              ...task,
-              linkedThreadId: 'clock-thread',
-              integratedTree: 'a'.repeat(40),
-            }
-          : task,
-      ),
-    }));
-    assert.equal(nextNode(integrated)?.action, 'verify');
+    store.db.exec('SAVEPOINT execution_receipt');
+    insertChiefThread(store, {
+      id: 'clock-thread',
+      repoId: env.repo.id,
+      sessionId: session.id,
+      title: 'Clock',
+      status: 'ready',
+    });
+    const event = (kind: string, data: unknown) =>
+      store.db
+        .prepare(
+          "INSERT INTO chief_thread_events(thread_id,kind,data_json,created_at) VALUES('clock-thread',?,?,?)",
+        )
+        .run(kind, JSON.stringify(data), frozenAt);
+    const task = {...bindings[0]!, workflowId: wf.id};
+    const checkpoint = {
+      ...task,
+      candidate: 'c'.repeat(40),
+      tree: 'a'.repeat(40),
+      revision: env.repo.verifyCommandRevision ?? 0,
+      commandHash: createHash('sha256').update('npm test').digest('hex'),
+      verification: {command: 'npm test', exitCode: 0},
+    };
+    event('frozen-task-binding', task);
+    event('frozen-integration', checkpoint);
+    assert.equal(nextNode(readPlan())?.prerequisite?.action, 'inspect_thread');
+    assert.equal(nextNode(readPlan())?.action, 'execute');
+    event('worker-end', {
+      workerId: 'clock-builder',
+      botId: 'core-builder',
+      readOnly: false,
+      artifact: {
+        commitSha: checkpoint.candidate,
+        builderAttestedModel: 'test-builder',
+        builderSessionHash: 'e'.repeat(64),
+        verification: checkpoint.verification,
+      },
+    });
+    assert.equal(nextNode(readPlan())?.action, 'execute');
+    event('frozen-integration', checkpoint);
+    assert.equal(nextNode(readPlan())?.action, 'verify');
+    event('frozen-integration', {...checkpoint, candidate: 'd'.repeat(40)});
+    assert.equal(nextNode(readPlan())?.action, 'execute');
+    store.db.exec('ROLLBACK TO execution_receipt; RELEASE execution_receipt');
     const scope = {
       workspace,
       sessionId: session.id,

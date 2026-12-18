@@ -1816,7 +1816,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         t.acceptance.state !== 'passed',
     );
     const pendingCheck =
-      !pendingStep || root?.stepReview === 'awaiting_execution'
+      !pendingStep ||
+      !root?.integratedTree ||
+      root.linkedThreadId !== thread.id ||
+      root.stepReview === 'awaiting_execution'
         ? undefined
         : root?.stepReview === 'batch'
           ? root.id
