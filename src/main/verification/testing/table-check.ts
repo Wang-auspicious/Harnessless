@@ -315,11 +315,15 @@ export function previewMeasurements(workspace: string, input: unknown) {
   if (!Array.isArray(input) || !input.length || input.length > 100)
     return invalid('Provide 1–100 table checks.');
   const ids = new Set<string>();
-  const checks = input.map(raw => {
+  const checks = input.map((raw, index) => {
     const request = asRecord(raw, 'tableCheck');
-    const criterionId = reqString(request, 'id', 64);
-    if (!/^AC-[A-Za-z0-9][\w.-]*$/.test(criterionId) || ids.has(criterionId))
-      return invalid('Each check needs a distinct AC- identifier.');
+    const label = request.id;
+    const criterionId =
+      typeof label === 'string' &&
+      /^AC-[A-Za-z0-9][\w.-]{0,60}$/.test(label) &&
+      !ids.has(label)
+        ? label
+        : 'preview-' + (index + 1);
     ids.add(criterionId);
     return {
       criterionId,

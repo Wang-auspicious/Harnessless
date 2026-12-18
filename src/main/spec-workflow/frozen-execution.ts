@@ -1,3 +1,4 @@
+import {hasExecutionReceipt} from '../verification/independent-review.ts';
 import {readFileSync, realpathSync} from 'node:fs';
 import {join, relative} from 'node:path';
 import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
@@ -167,6 +168,98 @@ export interface IntegrationCheckpoint {
   tree: string;
   revision: number;
   commandHash: string;
+}
+
+interface BoundTask {
+  readonly workflowId: string;
+  readonly code: string;
+  readonly taskId: string;
+  readonly frozenAt?: string;
+}
+
+const GIT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+export function boundTaskExecution(
+  store: ForgeStore,
+  sessionId: string,
+  task: BoundTask,
+) {
+  // Select the current records before matching them. An older matching pair
+  // must not hide a new candidate that is still missing its receipt.
+  const row = store.db
+    .prepare(
+      `SELECT t.id, t.status, t.repo_id, t.bot_id, t.provider_session_id,
+      json_extract(b.data_json,'$.frozenAt') frozen_at, c.id checkpoint_id,
+      c.data_json checkpoint, e.data_json worker
+    FROM chief_threads t
+    JOIN v4_master_sessions s ON s.id=t.session_id AND s.repo_id=t.repo_id
+    JOIN chief_thread_events b ON b.thread_id=t.id AND b.kind='frozen-task-binding'
+    LEFT JOIN chief_thread_events c ON c.id=(
+      SELECT max(id) FROM chief_thread_events
+      WHERE thread_id=t.id AND kind='frozen-integration' AND id>b.id)
+    LEFT JOIN chief_thread_events e ON e.id=(
+      SELECT max(id) FROM chief_thread_events
+      WHERE thread_id=t.id AND kind='worker-end' AND id>b.id AND id<c.id
+      AND json_extract(data_json,'$.readOnly')=0)
+    WHERE t.session_id=? AND json_extract(b.data_json,'$.workflowId')=?
+      AND json_extract(b.data_json,'$.taskId')=? AND json_extract(b.data_json,'$.code')=?
+    ORDER BY b.id DESC LIMIT 1`,
+    )
+    .get(sessionId, task.workflowId, task.taskId, task.code);
+  if (!row || (task.frozenAt && row.frozen_at !== task.frozenAt)) return;
+  const thread = {id: String(row.id), status: String(row.status)};
+  const receipt = () => {
+    if (typeof row.checkpoint !== 'string' || typeof row.worker !== 'string')
+      return;
+    const cp = JSON.parse(row.checkpoint);
+    const worker = JSON.parse(row.worker);
+    const repo = store.getRepository(String(row.repo_id));
+    if (
+      !repo ||
+      cp?.workflowId !== task.workflowId ||
+      cp.taskId !== task.taskId ||
+      cp.code !== task.code ||
+      cp.frozenAt !== row.frozen_at ||
+      cp.revision !== (repo.verifyCommandRevision ?? 0) ||
+      cp.commandHash !== sha256Text(repo.verifyCommand) ||
+      cp.verification?.exitCode !== 0 ||
+      cp.verification.command !== repo.verifyCommand.trim() ||
+      !GIT_ID.test(cp.tree) ||
+      !GIT_ID.test(cp.candidate) ||
+      worker?.readOnly !== false ||
+      worker.botId !== row.bot_id ||
+      worker.artifact?.commitSha !== cp.candidate ||
+      (worker.artifact.builderBotId !== undefined &&
+        worker.artifact.builderBotId !== worker.botId) ||
+      worker.artifact.verification?.exitCode !== 0
+    )
+      return;
+    const executor = {
+      botId: worker.botId,
+      workerId: worker.workerId,
+      model: worker.artifact.builderAttestedModel,
+      sessionHash:
+        worker.artifact.builderSessionHash ??
+        (row.provider_session_id
+          ? sha256Text(String(row.provider_session_id))
+          : undefined),
+    };
+    if (!hasExecutionReceipt(executor)) return;
+    return {
+      executor,
+      raw: row.checkpoint,
+      eventId: Number(row.checkpoint_id),
+      revision: repo.verifyCommandRevision ?? 0,
+      tree: String(cp.tree),
+      commitSha: cp.commit as string,
+      base: cp.base as string,
+      taskTest: cp.taskTest as string | undefined,
+      output: cp.verification.output as string | undefined,
+      command: repo.verifyCommand.trim(),
+      exitCode: 0,
+    };
+  };
+  return {...thread, receipt: receipt()};
 }
 
 export function pinnedVerificationAllowed(

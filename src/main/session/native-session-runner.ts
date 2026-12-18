@@ -194,7 +194,10 @@ function nodeAction(node: NonNullable<ReturnType<typeof nextNode>>) {
   if (node.action === 'inspect')
     return 'No frozen execution is bound to this item. Check project evidence or measure TSV data. Repair in-scope defects without requesting node acceptance or changing the baseline.';
   if (node.action === 'execute')
-    return 'Inspect existing work first. Complete the frozen engineering task and obtain a verified execution receipt before requesting QA.';
+    return (
+      'No current execution receipt. Use the existing binding below. If busy, let it finish and advance independent work. Inspect an existing thread before recovery. Never retry node QA without a new matching execution and integration. ' +
+      JSON.stringify(node.prerequisite)
+    );
   if (node.stepReview === 'batch')
     return 'Use qa_acceptance_run mode=node once with this task ID for all remaining steps. Keep valid receipts.';
   return 'qa_acceptance_run mode=node before advancing';
@@ -2153,15 +2156,24 @@ export class NativeSessionRunner {
             }
           : undefined,
       );
+      const requestedExecutions = new Map<string, 'missing' | 'attempted'>();
       const checkDispatchStage = (
         toolName: string,
         args: Record<string, unknown>,
       ) => {
-        if (toolName === 'qa_acceptance_run' && args.mode === 'node')
-          independentReviewTarget(
-            currentPlan().phases,
-            String(args.taskId ?? ''),
-          );
+        if (toolName === 'qa_acceptance_run' && args.mode === 'node') {
+          const plan = currentPlan();
+          const id = String(args.taskId ?? '');
+          const {prerequisite, id: nextId} = nextNode(plan.phases) ?? {};
+          if (
+            prerequisite?.action === 'dispatch' &&
+            nextId === id &&
+            !requestedExecutions.has(prerequisite.orchTaskId) &&
+            (!args.workflowId || args.workflowId === prerequisite.workflowId)
+          )
+            requestedExecutions.set(prerequisite.orchTaskId, 'missing');
+          independentReviewTarget(plan.phases, id);
+        }
         if (
           [
             'thread_spawn',
@@ -4247,6 +4259,78 @@ export class NativeSessionRunner {
         }
       };
 
+      const dispatchMissingExecution = async (
+        node: NonNullable<ReturnType<typeof nextNode>>,
+      ) => {
+        const pre = node.prerequisite;
+        if (
+          pre?.action !== 'dispatch' ||
+          requestedExecutions.get(pre.orchTaskId) !== 'missing' ||
+          !executeBatch ||
+          turn.verificationTaskId ||
+          blockedByPrompt ||
+          runnable ||
+          deferred ||
+          lateResults.length ||
+          !isCurrent() ||
+          !hostToolNames.has('thread_spawn') ||
+          repoIds.length !== 1 ||
+          repoIds[0] !== session.repoId ||
+          (userTaskCodes.length && !userTaskCodes.includes(pre.code))
+        )
+          return false;
+        const requestedWork =
+          /实现|编码|开发|修复|修正|implement|develop|\bfix\b/i;
+        const restricted =
+          /只验|只查|禁止|暂缓|不要|别改|不得|仅验|限于|\b(?:only|skip|avoid|don't)\b/i;
+        if (!requestedWork.test(post.content) || restricted.test(post.content))
+          return false;
+
+        const task = this.getSpecWorkflows?.()
+          ?.frozenThreadTasks(cwd, session.id)
+          .find(
+            t =>
+              t.workflowId === pre.workflowId &&
+              t.taskId === pre.orchTaskId &&
+              t.code === pre.code &&
+              t.owner === pre.botId,
+          );
+        if (!task || !task.owner) return false;
+        const request = {
+          threadKind: 'engineering',
+          repoId: session.repoId,
+          orchTaskId: task.taskId,
+          botId: task.owner,
+          title: node.title.slice(0, 240),
+          goal:
+            'Implement the assigned frozen task ' +
+            task.code +
+            ' within its declared scope, run its registered verification and return the candidate. No sign-off or release.',
+          autoStart: true,
+        };
+        if (
+          alreadyRunning('thread_spawn', request) ||
+          (permissionMode !== 'full-access' &&
+            !hostPermission.autonomous('thread_spawn', request))
+        )
+          return false;
+        requestedExecutions.set(task.taskId, 'attempted');
+        let summary: string;
+        try {
+          const result = await executeHostTool('thread_spawn', request);
+          summary =
+            'Execution prerequisite requested. Check the current receipt before QA. ' +
+            clipText(JSON.stringify(result), 1200);
+        } catch (error) {
+          signal?.throwIfAborted();
+          if (!isCurrent()) throw error;
+          summary =
+            'The prerequisite did not complete. Do not repeat unchanged work. ' +
+            clipText(String(error), 400);
+        }
+        lateResults.push({workflowId: pre.workflowId, summary});
+        return true;
+      };
       const needsHuman = () =>
         listOpenFormalDecisions(this.store.db, [session.id]).length > 0 ||
         !!this.store.db
@@ -5090,7 +5174,7 @@ export class NativeSessionRunner {
             view && view.source !== 'threads' ? view.phases : undefined;
           if (projected) planItems = conversationPlanItems(projected);
           const open = projected ? conversationPlanItems(projected, true) : [];
-          const node = projected && nextNode(projected);
+          let node = projected && nextNode(projected);
           const pending = supervising && (open.length > 0 || !!node);
           const promised =
             /^(?:我(?:会|将|先|来|马上|接下来)|接下来我|现在开始|I(?:'ll| will| am going to)\b)/i.test(
@@ -5251,6 +5335,8 @@ export class NativeSessionRunner {
             }
             break;
           }
+          if (node && !recovery && (await dispatchMissingExecution(node)))
+            node = nextNode(currentPlan(true).phases);
           const receipt = lateResults.length ? undefined : pendingPublication;
           pendingPublication = undefined;
           const arrived = lateResults.splice(0);
@@ -5291,7 +5377,8 @@ export class NativeSessionRunner {
                     node?.action === 'inspect'
                       ? '这项没有绑定冻结任务。核对当前需求涉及的实际产物，表格可用 measure 核算。不要重复申请节点验收或自行冻结。'
                       : node?.action === 'execute'
-                        ? '先核对已有执行线程，完成当前任务并取得验证回执后再整体验收。'
+                        ? '先补齐以下执行前提。有原线程先核查，正在执行就推进其他任务。没有新回执不要重复验收。' +
+                          JSON.stringify(node.prerequisite)
                         : node
                           ? '先处理这一步。用 qa_acceptance_run 的 node 模式复核 ' +
                             node.id +
