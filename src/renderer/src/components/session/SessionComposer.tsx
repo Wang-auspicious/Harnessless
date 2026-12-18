@@ -21,8 +21,7 @@ export interface SessionActionButtonProps {
  * - Idle: Send button.
  * - Running with empty draft: Destructive Stop button.
  * - Running with non-empty draft (when `allowSteer` is enabled):
- *   inline Steer submit button beside the Stop button so users can redirect a
- *   live persistent CLI turn without aborting it first.
+ *   show a follow-up action beside Stop. Queued turns cannot receive steering.
  */
 export function SessionActionButton({
   activeTurn,
@@ -36,18 +35,24 @@ export function SessionActionButton({
 }: SessionActionButtonProps): ReactElement {
   const active = isActiveTurnState(activeTurn?.state) || isRunning;
   const stopping = active && Boolean(onStop);
-  const canSteerNow = active && allowSteer && canSend;
-
-  if (canSteerNow && stopping) {
+  if (stopping && allowSteer && canSend) {
+    const queued = activeTurn?.waitingForChannel;
+    const action = queued ? 'queue' : 'steer';
     return (
       <span className="session-action-group">
         <button
           type={onSend ? 'button' : 'submit'}
-          data-testid="v4-steer-btn"
-          data-action="steer"
+          data-testid={`v4-${action}-btn`}
+          data-action={action}
           className="mpw-primary is-ready is-steer"
-          title={t(language, '插话纠偏 (Enter)', 'Steer active turn (Enter)')}
-          aria-label="Steer"
+          title={
+            queued
+              ? t(language, '排队发送 (Enter)', 'Queue message (Enter)')
+              : t(language, '插话纠偏 (Enter)', 'Steer active turn (Enter)')
+          }
+          aria-label={
+            queued ? t(language, '排队发送', 'Queue message') : 'Steer'
+          }
           onClick={
             onSend
               ? () => {

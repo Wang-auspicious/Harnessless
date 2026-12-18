@@ -97,6 +97,9 @@ function buildActiveTurnLabel(
   activeTurn: SessionTurnSnapshot,
   language: StudioLang,
 ): string {
+  if (activeTurn.waitingForChannel) {
+    return t(language, '等待前一轮结束…', 'Waiting for the previous turn…');
+  }
   if (activeTurn.state === 'waiting_children') {
     const count = Math.max(1, activeTurn.waitingChildrenCount);
     return t(
@@ -151,7 +154,10 @@ export function SessionTimeline({
       ? buildActiveTurnLabel(activeTurn, language)
       : t(language, '正在处理中…', 'Working…'));
   const footerActivity =
-    liveFooterActivity ?? (activeTurn?.activeToolName ? 'default' : 'think');
+    liveFooterActivity ??
+    (activeTurn?.waitingForChannel || activeTurn?.activeToolName
+      ? 'default'
+      : 'think');
 
   return (
     <div className="session-timeline-stack" data-testid={testId}>
