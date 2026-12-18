@@ -132,6 +132,7 @@ export interface ParsedTaskMdItem {
   readonly reqIds: readonly string[];
   readonly scope?: readonly string[];
   readonly inputs?: readonly string[];
+  readonly generated?: readonly string[];
   readonly specFile?: string | null;
   readonly verifyCommand?: string | null;
   readonly lineNumber: number;
@@ -255,7 +256,7 @@ function parseMetaPairs(raw: string): Record<string, string> {
       value => '_'.repeat(value.length),
     );
     const next = unquoted.search(
-      /(?:\s|\|\s*)(?:id|parent|deps|owner|scope|inputs|req|cp|checkpoint|spec)\s*:/i,
+      /(?:\s|\|\s*)(?:id|parent|deps|owner|scope|inputs|generated|req|cp|checkpoint|spec)\s*:/i,
     );
     const end = next < 0 ? raw.length : start + next;
     out.verify = raw.slice(start, end).trim();
@@ -381,6 +382,10 @@ export function parseTasksMarkdown(
         : undefined;
     const inputs =
       meta.inputs && meta.inputs !== '-' ? meta.inputs.split(/[,;]/) : [];
+    const generated =
+      meta.generated && meta.generated !== '-'
+        ? meta.generated.split(/[,;]/)
+        : [];
     const specFile =
       meta.spec && meta.spec !== '-' && meta.spec !== 'none'
         ? meta.spec.trim()
@@ -411,6 +416,7 @@ export function parseTasksMarkdown(
       reqIds,
       ...(scope && scope.length > 0 ? {scope} : {}),
       ...(inputs.length ? {inputs} : {}),
+      ...(generated.length ? {generated} : {}),
       ...(specFile ? {specFile} : {}),
       ...(meta.verify ? {verifyCommand: meta.verify} : {}),
       lineNumber,

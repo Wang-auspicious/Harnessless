@@ -35,10 +35,11 @@ import {
   boundLocalTask,
   type LocalTaskOutput,
   localReadContext,
+  localCheckRequest,
   dependencySources,
   requireLocalTask,
-  readLocalSource,
 } from '../spec-workflow/local-task-plan.ts';
+import {readLocalSource} from '../spec-workflow/local-task-files.ts';
 import {
   publishLocalSources,
   verifyPublishedTask,
@@ -1804,6 +1805,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     const gate = history(thread.id, 'gate').at(-1)?.data;
     const checked = gate?.publication === entry.id;
     const command = entry.data.checkCommand;
+    const build = entry.data.build as
+      {root: string; outputs: string[]} | undefined;
     return {
       threadId: thread.id,
       workflowId: entry.data.workflowId,
@@ -1816,8 +1819,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           ? {
               check: {
                 tool: 'thread_verify_claim',
-                threadId: thread.id,
-                command,
+                ...localCheckRequest({verify: command, build}, thread.id),
               },
             }
           : {}),
@@ -2807,6 +2809,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           verification: candidates[0]!.verification.command,
           behaviorVerified: false,
           checkCommand: local.verify,
+          build: local.build,
         });
       }
       if (draft) {
@@ -6822,7 +6825,17 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       const thread = get(input.threadId, true);
       const cmd = input.command.trim();
       const local = currentLocalTask(thread);
+      if (
+        !local &&
+        (input.buildRoot !== undefined || input.outputs !== undefined)
+      )
+        deny('Only a registered local build may publish generated outputs.');
       if (local) {
+        if (
+          input.buildRoot !== local.build?.root ||
+          JSON.stringify(input.outputs) !== JSON.stringify(local.build?.outputs)
+        )
+          deny('Build output scope changed.');
         const output = history(thread.id, 'local-source-checked').at(-1);
         const workspace = store.getRepository(thread.repoId)?.localPath;
         if (source.pinnedGateOnly || !workspace || !output || !local.current)
@@ -6856,6 +6869,9 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             scope: 'local-source',
             publication: output.id,
             inputs: result.inputs,
+            buildDigest: result.buildDigest,
+            buildStamp: result.buildStamp,
+            generated: result.publish?.(),
             exitCode: result.exitCode,
             timedOut: result.timedOut,
             durationMs: result.durationMs,

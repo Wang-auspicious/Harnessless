@@ -1,0 +1,137 @@
+import {existsSync, lstatSync, readFileSync, realpathSync} from 'node:fs';
+import {dirname, join, posix, relative} from 'node:path';
+import {isSafeRelativeFilePath} from './scoped-file-path.ts';
+
+const MAX_REFERENCES = 2048;
+const SOURCE = /\.(?:[cm]?js|tsx?|jsx|py|css|json|html?)$/i;
+const PROTECTED =
+  /(?:^|\/)(?:\.[^/]*|node_modules|vendor|migrations?|(?:secrets?|credentials?|auth|tokens?|passwords?|private[-_]?keys?)(?:[._-][^/]*)?|infra|deploy|docs\/(?:changes|acceptance)|package(?:-lock)?\.json|tsconfig[^/]*\.json|[^/]*\.config\.[^/]+)(?:\/|$)/i;
+
+export const MAX_BUILD_FILE_BYTES = 32 * 1024 * 1024;
+export function permittedBuildPath(file: string) {
+  return isSafeRelativeFilePath(file) && !PROTECTED.test(file);
+}
+
+export function readBuildInput(root: string, file: string) {
+  if (!permittedBuildPath(file)) throw Error('Unsafe build input: ' + file);
+  return readLocalBytes(root, file, MAX_BUILD_FILE_BYTES);
+}
+
+function readLocalBytes(workspace: string, file: string, maxBytes: number) {
+  if (!isSafeRelativeFilePath(file)) throw Error('Unsafe file path: ' + file);
+  const root = realpathSync.native(workspace);
+  const path = join(root, file);
+  let parent = dirname(path);
+  while (!lstatSync(parent, {throwIfNoEntry: false})) parent = dirname(parent);
+  if (relative(parent, realpathSync.native(parent)))
+    throw Error('Linked directory: ' + file);
+  const info = lstatSync(path, {throwIfNoEntry: false});
+  if (!info) return null;
+  if (
+    !info.isFile() ||
+    info.nlink !== 1 ||
+    info.size > maxBytes ||
+    relative(path, realpathSync.native(path))
+  )
+    throw Error('Requires a separate file review: ' + file);
+  return readFileSync(path);
+}
+
+export function readIndexedImage(root: string, file: string) {
+  if (!/\.(?:jpe?g|png|gif|webp|avif)$/i.test(file) || PROTECTED.test(file))
+    throw Error('Not a permitted image input: ' + file);
+  const bytes = readLocalBytes(root, file, 16 * 1024 * 1024);
+  if (!bytes) return null;
+  const header = bytes.subarray(0, 12);
+  if (
+    header.subarray(0, 3).equals(Buffer.from([255, 216, 255])) ||
+    header
+      .subarray(0, 8)
+      .equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ||
+    /^GIF8[79]a/.test(header.toString('latin1')) ||
+    (header.subarray(0, 4).toString() === 'RIFF' &&
+      header.subarray(8).toString() === 'WEBP') ||
+    header.subarray(4).toString() === 'ftypavif'
+  )
+    return bytes;
+  throw Error('Invalid image input: ' + file);
+}
+
+export function readLocalSource(
+  workspace: string,
+  file: string,
+  maxBytes = 128_000,
+) {
+  const bytes = readLocalBytes(workspace, file, maxBytes);
+  if (bytes === null) return null;
+  const content = bytes.toString('utf8');
+  if (content.includes('\0') || !Buffer.from(content).equals(bytes))
+    throw Error('Not a UTF-8 source file: ' + file);
+  return content;
+}
+
+export function permittedSource(file: string) {
+  return SOURCE.test(file) && permittedBuildPath(file);
+}
+
+export function eligibleData(file: string) {
+  return (
+    isSafeRelativeFilePath(file) &&
+    /\.(?:jsonl?|csv|tsv)$/i.test(file) &&
+    !PROTECTED.test(file)
+  );
+}
+
+export function readCheckSource(root: string, file: string) {
+  if (!permittedSource(file))
+    throw Error('Not a permitted check source: ' + file);
+  return readLocalSource(root, file);
+}
+
+export function readLocalInput(root: string, file: string) {
+  if (!eligibleData(file)) throw Error('Not a permitted local input: ' + file);
+  return readLocalSource(root, file, 16 * 1024 * 1024);
+}
+
+export function indexedImages(
+  root: string,
+  files: ReadonlyMap<string, string>,
+  inputs: readonly string[],
+) {
+  const refs = new Set<string>();
+  for (const name of inputs) {
+    if (!/\.json$/i.test(name)) continue;
+    const value: unknown = JSON.parse(files.get(name) ?? 'null');
+    const work = [value];
+    while (work.length) {
+      const entry = work.pop();
+      if (!entry || typeof entry !== 'object') continue;
+      for (const [key, item] of Object.entries(entry)) {
+        if (typeof item === 'object') work.push(item);
+        if (
+          typeof item !== 'string' ||
+          !/^(?:path|src|(?:[a-z]+_)*image_path)$/i.test(key) ||
+          !/\.(?:jpe?g|png|webp|gif|avif)$/i.test(item) ||
+          !isSafeRelativeFilePath(item)
+        )
+          continue;
+        let dir = posix.dirname(name);
+        for (;;) {
+          const candidate = posix.join(dir, item);
+          if (
+            isSafeRelativeFilePath(candidate) &&
+            existsSync(join(root, candidate))
+          ) {
+            refs.add(candidate);
+            break;
+          }
+          if (dir === '.') break;
+          dir = posix.dirname(dir);
+        }
+        if (refs.size > MAX_REFERENCES)
+          throw Error('Too many indexed image inputs.');
+      }
+    }
+  }
+  return refs;
+}
