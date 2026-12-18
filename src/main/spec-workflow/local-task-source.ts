@@ -1,4 +1,7 @@
+import {createHash} from 'node:crypto';
+import {isSafeRelativeFilePath} from './scoped-file-path.ts';
 import {
+  existsSync,
   lstatSync,
   readFileSync,
   unlinkSync,
@@ -17,6 +20,7 @@ import {
   readLocalSource,
   readLocalInput,
   readCheckSource,
+  readIndexedImage,
   type LocalTaskBinding,
   type LocalTaskOutput,
 } from './local-task-plan.ts';
@@ -98,6 +102,74 @@ function checkFiles(
   return {files, inputs};
 }
 
+const MAX_REFERENCES = 2048;
+const MAX_IMAGE_BYTES = 512 * 1024 * 1024;
+
+function indexedImages(
+  root: string,
+  files: ReadonlyMap<string, string>,
+  inputs: readonly string[],
+) {
+  const refs = new Set<string>();
+  for (const name of inputs) {
+    if (!/\.json$/i.test(name)) continue;
+    const value: unknown = JSON.parse(files.get(name) ?? 'null');
+    const work = [value];
+    while (work.length) {
+      const entry = work.pop();
+      if (!entry || typeof entry !== 'object') continue;
+      for (const [key, item] of Object.entries(entry)) {
+        if (typeof item === 'object') work.push(item);
+        if (
+          typeof item !== 'string' ||
+          !/^(?:path|src|(?:[a-z]+_)*image_path)$/i.test(key) ||
+          !/\.(?:jpe?g|png|webp|gif|avif)$/i.test(item) ||
+          !isSafeRelativeFilePath(item)
+        )
+          continue;
+        let dir = posix.dirname(name);
+        for (;;) {
+          const candidate = posix.join(dir, item);
+          if (
+            isSafeRelativeFilePath(candidate) &&
+            existsSync(join(root, candidate))
+          ) {
+            refs.add(candidate);
+            break;
+          }
+          if (dir === '.') break;
+          dir = posix.dirname(dir);
+        }
+        if (refs.size > MAX_REFERENCES)
+          throw Error('Too many indexed image inputs.');
+      }
+    }
+  }
+  return refs;
+}
+
+function stageImages(
+  root: string,
+  cwd: string,
+  files: ReadonlyMap<string, string>,
+  inputs: readonly string[],
+) {
+  const images = new Map<string, string>();
+  let size = 0;
+  for (const file of indexedImages(root, files, inputs)) {
+    const bytes = readIndexedImage(root, file);
+    if (!bytes) throw Error('Missing indexed image: ' + file);
+    size += bytes.length;
+    if (size > MAX_IMAGE_BYTES)
+      throw Error('Indexed image inputs exceed the check budget.');
+    const path = join(cwd, file);
+    mkdirSync(dirname(path), {recursive: true});
+    writeFileSync(path, bytes, {flag: 'wx'});
+    images.set(file, createHash('sha256').update(bytes).digest('hex'));
+  }
+  return images;
+}
+
 function moduleTypes(root: string, paths: readonly string[]) {
   const manifests = new Map<string, string>();
   for (const file of paths) {
@@ -143,7 +215,19 @@ export async function verifyPublishedTask(
       mkdirSync(dirname(path), {recursive: true});
       writeFileSync(path, content, {flag: 'wx'});
     }
+    const images = stageImages(workspace, cwd, files, task.inputs);
     const result = await runner.run({...step, cwd, timeoutMs});
+    for (const [file, digest] of images) {
+      for (const root of [workspace, cwd]) {
+        const bytes = readIndexedImage(root, file);
+        if (
+          !bytes ||
+          createHash('sha256').update(bytes).digest('hex') !== digest
+        )
+          throw Error('Image input changed during the check: ' + file);
+      }
+      inputs[file] = digest;
+    }
     const current = checkFiles(workspace, task, output, script);
     const types = moduleTypes(workspace, paths);
     if (

@@ -17,6 +17,60 @@ import {
   verifyPublishedTask,
 } from '../../src/main/spec-workflow/local-task-source.ts';
 
+test('verification stages referenced images from data without following linked or private files', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'verified-inputs-'));
+  const runner = new SandboxProcessRunner();
+  const path = 'check.mjs';
+  const input = 'records.json';
+  const script =
+    "import {readFileSync} from 'node:fs';console.log(readFileSync('icon.png').length);";
+  const task = {
+    workflowId: 'wf',
+    code: '1',
+    revision: 'a',
+    paths: [path],
+    inputs: [input],
+    verify: 'node check.mjs',
+  };
+  const icon = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    'base64',
+  );
+  try {
+    const files = publishLocalSources(
+      workspace,
+      new Map([[path, null]]),
+      new Map([[path, script]]),
+    );
+    function verify(file: string) {
+      writeFileSync(
+        join(workspace, input),
+        JSON.stringify({path: file, padding: '0'.repeat(5_500_000)}),
+      );
+      return verifyPublishedTask(
+        runner,
+        workspace,
+        task,
+        {...task, files},
+        task.verify,
+      );
+    }
+    writeFileSync(join(workspace, 'icon.png'), icon);
+    const pass = await verify('icon.png');
+    assert.equal(pass.exitCode, 0);
+    assert.equal(pass.stdout.trim(), String(icon.length));
+    assert.deepEqual(Object.keys(pass.inputs), [input, 'icon.png']);
+    writeFileSync(join(workspace, 'credentials.png'), icon);
+    await assert.rejects(verify('credentials.png'), /permitted/);
+    writeFileSync(join(workspace, 'invalid.png'), 'invalid');
+    await assert.rejects(verify('invalid.png'), /Invalid image/);
+    linkSync(join(workspace, 'icon.png'), join(workspace, 'second.png'));
+    await assert.rejects(verify('second.png'), /separate file review/);
+  } finally {
+    rmSync(workspace, {recursive: true, force: true});
+  }
+});
+
 test('a local candidate cannot overwrite a concurrent edit or publish half a task', () => {
   const workspace = mkdtempSync(join(tmpdir(), 'local-task-'));
   try {

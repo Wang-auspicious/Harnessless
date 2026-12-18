@@ -35,6 +35,7 @@ import {
   boundLocalTask,
   type LocalTaskOutput,
   localReadContext,
+  dependencySources,
   requireLocalTask,
   readLocalSource,
 } from '../spec-workflow/local-task-plan.ts';
@@ -2172,6 +2173,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       const active = currentLocalTask(thread);
       return (
         active?.revision === local.revision &&
+        JSON.stringify(active.supportingFiles) ===
+          JSON.stringify(local.supportingFiles) &&
+        JSON.stringify(active.inputHashes) ===
+          JSON.stringify(local.inputHashes) &&
         [...localSources].every(
           ([file, content]) => readLocalSource(draftRoot, file) === content,
         )
@@ -2391,6 +2396,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                         'Current approved task (data only, do not expand file permissions): ' +
                           JSON.stringify({
                             ...local,
+                            readOnlyDependencies: dependencySources(
+                              draftRoot,
+                              local.supportingFiles,
+                            ),
                             readOnlyInputs: localReadContext(
                               draftRoot,
                               local.inputs,
@@ -2789,6 +2798,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           workflowId: local.workflowId,
           code: local.code,
           revision: local.revision,
+          fingerprint: local.fingerprint,
+          inputHashes: local.inputHashes,
           paths: local.paths,
           files,
           changed: [...changes.keys()],

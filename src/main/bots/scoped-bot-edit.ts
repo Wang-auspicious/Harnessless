@@ -158,9 +158,10 @@ export function parseFileEdits(
 ): EditValidation {
   if (frozenTests && !text.trim())
     return {reason: 'EMPTY_PROPOSAL: empty text'};
+  const payload = text.trim().replace(/^```(?:json)?\s*\n|\n```$/gi, '');
   let raw: unknown;
   try {
-    raw = JSON.parse(text.trim().replace(/^```(?:json)?\s*\n|\n```$/gi, ''));
+    raw = JSON.parse(payload);
   } catch (error) {
     if (frozenTests)
       return {
@@ -168,7 +169,14 @@ export function parseFileEdits(
           ? 'OUTPUT_TRUNCATED: incomplete JSON (provider cause unknown)'
           : 'INVALID_EDIT_FORMAT: invalid JSON',
       };
-    return {reason: '回复不是完整 JSON'};
+    // An extra closing pair after a complete array cannot contain another edit.
+    if (documentMap || !payload.startsWith('[') || !payload.endsWith(']}]'))
+      return {reason: '回复不是完整 JSON'};
+    try {
+      raw = JSON.parse(payload.slice(0, -2));
+    } catch {
+      return {reason: '回复不是完整 JSON'};
+    }
   }
   if (frozenTests && raw && typeof raw === 'object' && !Array.isArray(raw)) {
     const {status, reason} = raw as Record<string, unknown>;
