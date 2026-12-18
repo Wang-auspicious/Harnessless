@@ -6,6 +6,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import {basename, dirname, join, relative, resolve} from 'node:path';
+import {activeTaskCards} from './task-plan.ts';
 import {parseTasksMarkdown} from '../orchestration/spec-task-graph.ts';
 
 export const BASELINE_FILENAMES = [
@@ -350,7 +351,14 @@ export function runConsistencyGate(
   changeDir: string,
   options?: {readonly checkSiblingChanges?: boolean},
 ): ConsistencyGateReport {
-  const files = collectMarkdownFiles(changeDir, changeDir);
+  const allFiles = collectMarkdownFiles(changeDir, changeDir);
+  const active = allFiles.includes('tasks.md')
+    ? activeTaskCards(
+        readFileSync(join(changeDir, 'tasks.md'), 'utf8'),
+        basename(changeDir),
+      )
+    : undefined;
+  const files = active ? allFiles.filter(active) : allFiles;
   const issues: ConsistencyIssue[] = [];
   const staleSet = new Set<string>();
 

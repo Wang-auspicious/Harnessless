@@ -173,6 +173,7 @@ export function writeSpecDocumentWithCas(input: {
   readonly filePath: string;
   readonly content: string;
   readonly createOnly?: boolean;
+  readonly expectedContent?: string;
   readonly expectedVersion?: string;
   readonly expectedType?: string;
 }): {readonly version: string; readonly bytes: number} {
@@ -212,6 +213,16 @@ export function writeSpecDocumentWithCas(input: {
       bytes: Buffer.byteLength(input.content),
     };
   }
+  if (
+    input.expectedContent !== undefined &&
+    (!existsSync(input.filePath) ||
+      readFileSync(input.filePath, 'utf8') !== input.expectedContent)
+  )
+    throw new ForgeError(
+      'CONFLICT',
+      'The document was edited since the task plan was read.',
+      409,
+    );
   const tmpPath = `${input.filePath}.tmp-${randomUUID()}`;
   writeFileSync(tmpPath, input.content, {encoding: 'utf8', flag: 'wx'});
   renameSync(tmpPath, input.filePath);
