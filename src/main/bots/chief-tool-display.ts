@@ -190,6 +190,7 @@ export function chiefToolOutput(result: unknown): string | undefined {
             : '—';
       const measure =
         item.decision === 'BLOCKED' ? '未能读取' : '实测 ' + value(item.actual);
+      if (check.expected === undefined) return [name + field + ' · ' + measure];
       return [
         (item.decision === 'PASS' ? '通过' : '需核对') +
           ' · ' +
