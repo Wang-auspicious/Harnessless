@@ -9,6 +9,7 @@ import {
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
+import {BotWorkspaceStore} from '../../src/main/bots/bot-workspace.ts';
 import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
 import {chiefToolSchemas} from '../../src/main/bots/chief-tool-contract.ts';
 import {listChiefThreads} from '../../src/main/bots/chief-thread-tools.ts';
@@ -17,6 +18,30 @@ import {
   isNativeProviderPromptLive,
 } from '../../src/main/providers/native-provider-prompts.ts';
 import type {NativeProviderPrompt} from '../../src/shared/native-provider-prompt.ts';
+
+test('upgrading built-in procedures preserves short user edits and shared guidance', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bot-guidance-'));
+  try {
+    const store = new BotWorkspaceStore(dir);
+    const files = [
+      join(store.root, 'core-builder', 'AGENTS.md'),
+      join(store.root, '_playbooks', 'openspec-writing-playbook.md'),
+    ];
+    store.close();
+    for (const file of files)
+      writeFileSync(file, 'Keep the local release checklist.\n');
+    new BotWorkspaceStore(dir).close();
+    assert.deepEqual(
+      files.map(file => readFileSync(file, 'utf8')),
+      [
+        'Keep the local release checklist.\n',
+        'Keep the local release checklist.\n',
+      ],
+    );
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
 
 test(
   'Bot model overrides only take effect after the person approves the unchanged route',
