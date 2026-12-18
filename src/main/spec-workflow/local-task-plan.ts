@@ -448,6 +448,55 @@ export function requireLocalTask(
   return task;
 }
 
+export function boundLocalTask(
+  store: ForgeStore,
+  threadId: string,
+  sessionId: string,
+  repoId: string,
+  workflow: (id: string) => RequirementSpecWorkflow | null | undefined,
+) {
+  const row = store.db
+    .prepare(
+      `SELECT t.session_id,t.repo_id,t.source_session_id,t.channel_id,t.bot_id,t.scope_json,e.data_json
+     FROM v4_visible_chief_threads t JOIN chief_thread_events e ON t.id=e.thread_id
+     WHERE t.id=? AND e.kind='local-task-binding' ORDER BY e.id DESC LIMIT 1`,
+    )
+    .get(threadId);
+  if (!row) return;
+  if (
+    row.session_id !== sessionId ||
+    row.source_session_id !== sessionId ||
+    row.repo_id !== repoId
+  )
+    throw Error('The task belongs to another project or conversation.');
+  const binding = JSON.parse(String(row.data_json)) as LocalTaskBinding;
+  const current = workflow(binding.workflowId);
+  if (!current) throw Error('The local task is no longer available.');
+  const task = requireLocalTask(
+    store,
+    sessionId,
+    String(row.channel_id),
+    current,
+    binding,
+    String(row.bot_id),
+  );
+  if (
+    task.revision !== binding.revision ||
+    JSON.stringify(task.paths) !== JSON.stringify(binding.paths) ||
+    JSON.stringify(task.paths) !==
+      JSON.stringify(JSON.parse(String(row.scope_json)))
+  )
+    throw Error(
+      JSON.stringify({
+        code: 'LOCAL_TASK_CHANGED',
+        retryable: false,
+        next: 'Read the current plan. If the task is still requested and ready, send a new thread_spawn assignment. Do not resume or roll back this thread.',
+        assignment: {workflowId: task.workflowId, code: task.code},
+      }),
+    );
+  return task;
+}
+
 type Reference = Pick<LocalTaskBinding, 'workflowId' | 'code'>;
 type SourceTask = ReturnType<typeof requireLocalTask>;
 export async function dispatchLocalTasks<T>(

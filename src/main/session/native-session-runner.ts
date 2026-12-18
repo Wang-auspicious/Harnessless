@@ -49,7 +49,7 @@ import {
 } from '../spec-workflow/draft-document-gate.ts';
 import {createHash, randomUUID} from 'node:crypto';
 import {
-  checkThreadContinuation,
+  checkThreadOperation,
   projectDirectoryIdentity,
   turnHostPermission,
 } from './project-operation-permission.ts';
@@ -2285,7 +2285,9 @@ export class NativeSessionRunner {
             );
           }
         }
-        checkThreadContinuation(this.store, session, toolName, args);
+        checkThreadOperation(this.store, session, toolName, args, id =>
+          this.getSpecWorkflows?.()?.store.get(id),
+        );
         if (
           toolName === 'thread_spawn' ||
           toolName === 'thread_fanout_subagents'

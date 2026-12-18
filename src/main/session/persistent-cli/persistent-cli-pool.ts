@@ -75,7 +75,7 @@ export class NativeWriterBusyError extends Error {}
  * idle TTL eviction, protocol-unsupported fallback tracking, and clean shutdown.
  */
 export class PersistentCliPool {
-  private readonly acquiring = new Set<string>();
+  private readonly acquiring = new Map<string, Promise<void>>();
   private readonly entries = new Map<string, PooledEntry>();
   private readonly unsupportedClis = new Set<PersistentCliId>();
   private readonly idleTtlMs: number;
@@ -85,6 +85,7 @@ export class PersistentCliPool {
   private readonly startBridge: typeof startHostToolBridgeServer;
   private readonly sweepTimer: ReturnType<typeof setInterval>;
   private disposed = false;
+  private closing?: Promise<void>;
 
   constructor(options: PersistentCliPoolOptions = {}) {
     this.idleTtlMs = Math.max(5_000, options.idleTtlMs ?? DEFAULT_IDLE_TTL_MS);
@@ -160,11 +161,18 @@ export class PersistentCliPool {
       throw new NativeWriterBusyError(
         'Native thread busy: already has an active writer. Wait for its receipt before retrying.',
       );
-    this.acquiring.add(key);
+    let release!: () => void;
+    this.acquiring.set(
+      key,
+      new Promise<void>(resolve => {
+        release = resolve;
+      }),
+    );
     try {
       return await this.acquireIdle(input);
     } finally {
       this.acquiring.delete(key);
+      release();
     }
   }
 
@@ -221,6 +229,8 @@ export class PersistentCliPool {
     }
 
     try {
+      if (this.disposed)
+        throw new Error('Persistent CLI pool has been disposed.');
       sharedProcessGrowthBreaker.recordSpawn(`persistent:${spec.cliId}`);
       const fullSpec: PersistentCliLaunchSpec = {
         ...spec,
@@ -387,10 +397,14 @@ export class PersistentCliPool {
     return staleKeys.length;
   }
 
-  async closeAll(): Promise<void> {
+  closeAll(): Promise<void> {
+    if (this.closing) return this.closing;
     this.disposed = true;
     clearInterval(this.sweepTimer);
-    const keys = [...this.entries.keys()];
-    await Promise.allSettled(keys.map(key => this.invalidate(key)));
+    this.closing = Promise.allSettled([
+      ...this.acquiring.values(),
+      ...[...this.entries.keys()].map(key => this.invalidate(key)),
+    ]).then(() => undefined);
+    return this.closing;
   }
 }

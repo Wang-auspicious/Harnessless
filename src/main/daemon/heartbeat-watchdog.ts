@@ -283,13 +283,13 @@ export class HeartbeatWatchdog {
         'UPDATE chief_heartbeat_threads SET acted_on=? WHERE id=?',
       ).run(token, t.id);
       actions++;
-      // Draft writers already retry provider faults and repair invalid candidates in their scoped edit.
+      // Managed work must use the current binding for every retry.
       const managedDraft = t.targetFiles.some(file =>
         file.startsWith('docs/changes/'),
       );
-      const frozenTask = db
+      const boundTask = db
         .prepare(
-          "SELECT 1 FROM chief_thread_events WHERE thread_id=? AND kind='frozen-task-binding'",
+          "SELECT 1 FROM chief_thread_events WHERE thread_id=? AND kind IN ('frozen-task-binding','local-task-binding')",
         )
         .get(t.id);
       const settledDispatch =
@@ -303,7 +303,7 @@ export class HeartbeatWatchdog {
           .get(t.id);
       if (
         !managedDraft &&
-        !frozenTask &&
+        !boundTask &&
         !settledDispatch &&
         !h.retries &&
         !stalledWorker(Number(h.consecutive), null, false) &&
@@ -340,7 +340,7 @@ export class HeartbeatWatchdog {
       }
       if (
         !managedDraft &&
-        !frozenTask &&
+        !boundTask &&
         !settledDispatch &&
         h.checkpoint_id &&
         !t.operation

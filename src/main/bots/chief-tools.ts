@@ -116,7 +116,7 @@ const description: Record<ChiefToolName, string> = {
   note_or_adr_write: '向当前工程写入决策、规格或会议纪要。',
   whiteboard_sync_entity: '将工程实体投影到当前工程的白板。',
   verify_run_gates:
-    '在隔离工作树运行已登记的验收命令。缺少配置时使用 fast 与 registerDiscovered，根据当前项目基线发现真实测试入口，通过后登记。',
+    '核查冻结集成树或已登记的工程基线。本地任务用交付回执中的 thread_verify_claim。基线缺配置时可用 fast 与 registerDiscovered 发现并验证测试入口。',
   memory_record: '持久保存有来源的工程事实或决策。',
   worker_approval_review:
     '读取工作线程的审批、待执行的准确参数和当前可用授权。',
@@ -443,6 +443,9 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
               threadId: result.id,
               status: result.status,
               reused: 'reusedAssignment' in result && result.reusedAssignment,
+              ...('localPublication' in result && result.localPublication
+                ? {localPublication: result.localPublication}
+                : {}),
               task: task.code,
               workflowId: task.workflowId,
               files: task.paths,
@@ -454,7 +457,7 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
           ok: completed.every(t => !('error' in t)),
           assignments: completed,
           nextStep:
-            'Review changed files and exercise the product. Source checks alone do not accept a task, authorize a release or grant sign-off.',
+            'For each local publication use its thread_verify_claim command. One shared check can cover the current published modules. Verify behavior independently. Never run frozen gates for local work or claim acceptance from source checks.',
         };
       },
       bot_list: () => {
