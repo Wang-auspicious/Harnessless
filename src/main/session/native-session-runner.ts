@@ -36,10 +36,6 @@ import {
 } from '../../shared/tool-description-fields.ts';
 import {turnCommunicationContract} from '../../shared/turn-communication-contract.ts';
 import {
-  labelToolBatches,
-  type ToolBatchLabelJob,
-} from '../providers/tool-batch-labeler.ts';
-import {
   availableLocalTasks,
   reviewedAssignments,
 } from '../spec-workflow/local-task-plan.ts';
@@ -5692,23 +5688,6 @@ export class NativeSessionRunner {
           summary: finalThinking || undefined,
         });
       }
-      if (
-        notes.length > 0 &&
-        this.invoke === invokeLocalCli &&
-        process.env['HARNESSLESS_OFFLINE_DETERMINISTIC'] !== '1' &&
-        !process.env['NODE_TEST_CONTEXT'] &&
-        !process.argv.includes('--test')
-      ) {
-        void this.populateJournalBatchLabels({
-          sessionId: session.id,
-          channelId: post.channelId,
-          turnId,
-          attemptId,
-          intent: post.content,
-          isEn: language === 'en',
-          emitEntry,
-        }).catch(() => undefined);
-      }
       return {
         turnId,
         attemptId,
@@ -5780,113 +5759,6 @@ export class NativeSessionRunner {
       if (managedLocally) {
         this.turnMachine.releaseAttempt(turnId, attemptId);
       }
-    }
-  }
-
-  private async populateJournalBatchLabels(input: {
-    readonly sessionId: string;
-    readonly channelId: string;
-    readonly turnId: string;
-    readonly attemptId: number;
-    readonly intent: string;
-    readonly isEn: boolean;
-    readonly emitEntry: (entry: SessionJournalEntry) => void;
-  }): Promise<void> {
-    const entries = this.journalStore.listTurnEntries(
-      input.turnId,
-      input.attemptId,
-      {includeSuperseded: false},
-    );
-    const groups: SessionJournalEntry[][] = [];
-    let open: SessionJournalEntry[] | undefined;
-    for (const entry of entries) {
-      if (entry.kind !== 'tool_call') {
-        open = undefined;
-        continue;
-      }
-      if (!open) {
-        open = [];
-        groups.push(open);
-      }
-      open.push(entry);
-    }
-
-    const jobs: Array<{
-      readonly head: SessionJournalEntry;
-      readonly job: ToolBatchLabelJob;
-    }> = [];
-    for (const group of groups.slice(0, 16)) {
-      const head = group[0];
-      if (!head) continue;
-      if (
-        typeof head.payload.batchLabel === 'string' &&
-        head.payload.batchLabel
-      )
-        continue;
-      if (
-        group.length === 1 &&
-        typeof head.payload.description === 'string' &&
-        head.payload.description.trim()
-      ) {
-        continue;
-      }
-      const calls = group.map(entry => {
-        const p = entry.payload;
-        const name =
-          typeof p.tool === 'string'
-            ? p.tool
-            : typeof p.name === 'string'
-              ? p.name
-              : 'tool';
-        const summary =
-          typeof p.description === 'string' && p.description.trim()
-            ? p.description.trim()
-            : typeof p.summary === 'string' && p.summary.trim()
-              ? p.summary.trim()
-              : typeof p.target === 'string'
-                ? p.target
-                : '';
-        const callInput =
-          typeof p.command === 'string' && p.command.trim()
-            ? p.command.trim()
-            : p.input && typeof p.input === 'object'
-              ? JSON.stringify(p.input)
-              : typeof p.target === 'string'
-                ? p.target
-                : undefined;
-        return {
-          name,
-          summary,
-          ok: p.ok !== false && entry.status !== 'failed',
-          input: callInput,
-        };
-      });
-      jobs.push({head, job: {firstId: head.itemKey, calls}});
-    }
-    if (jobs.length === 0) return;
-
-    const labels = await labelToolBatches({
-      jobs: jobs.map(item => item.job),
-      intent: input.intent,
-      isEn: input.isEn,
-    });
-    for (const {head} of jobs) {
-      const label = labels.get(head.itemKey);
-      if (!label) continue;
-      const updated = this.journalStore.upsertStreamItem({
-        sessionId: input.sessionId,
-        channelId: input.channelId,
-        turnId: input.turnId,
-        attemptId: input.attemptId,
-        kind: 'tool_call',
-        itemKey: head.itemKey,
-        status: head.status,
-        payload: {
-          ...head.payload,
-          batchLabel: label,
-        },
-      });
-      input.emitEntry(updated);
     }
   }
 }
