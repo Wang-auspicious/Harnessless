@@ -1395,7 +1395,17 @@ export class NativeSessionRunner {
     });
     this.channelWriters.set(key, current);
     try {
-      if (previous) await previous;
+      if (previous) {
+        const {turnId, attemptId} = turn;
+        if (turnId && attemptId !== undefined)
+          this.turnMachine.setChannelWait(turnId, attemptId, true);
+        try {
+          await previous;
+        } finally {
+          if (turnId && attemptId !== undefined)
+            this.turnMachine.setChannelWait(turnId, attemptId, false);
+        }
+      }
       turn.signal?.throwIfAborted();
       return await this.runTurn(turn);
     } finally {

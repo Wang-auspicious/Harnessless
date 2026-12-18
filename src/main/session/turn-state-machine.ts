@@ -45,6 +45,7 @@ interface ActiveAttemptHandle {
   readonly attemptId: number;
   readonly startedAtMs: number;
   readonly controller: AbortController;
+  waitingForChannel?: boolean;
 }
 
 export interface TurnStateMachineOptions {
@@ -129,13 +130,46 @@ export class TurnStateMachine {
   }
 
   getTurn(turnId: string): SessionTurnSnapshot | null {
-    return this.journal.getTurn(turnId);
+    const turn = this.journal.getTurn(turnId);
+    const handle = this.activeAttempts.get(turnId);
+    return handle?.waitingForChannel &&
+      turn?.state === 'running' &&
+      turn.attemptId === handle.attemptId
+      ? {...turn, waitingForChannel: true}
+      : turn;
+  }
+
+  setChannelWait(turnId: string, attemptId: number, waiting: boolean): void {
+    const handle = this.activeAttempts.get(turnId);
+    if (
+      !handle ||
+      handle.attemptId !== attemptId ||
+      handle.controller.signal.aborted
+    )
+      return;
+    handle.waitingForChannel = waiting;
+    const current = this.getTurn(turnId);
+    if (current?.state === 'running' && current.attemptId === attemptId)
+      this.emitTurn(current);
   }
 
   getActiveTurn(
     sessionId: string,
     channelId?: string,
   ): SessionTurnSnapshot | null {
+    let waiting: ActiveAttemptHandle | undefined;
+    for (const handle of this.activeAttempts.values()) {
+      if (
+        handle.waitingForChannel &&
+        handle.sessionId === sessionId &&
+        (!channelId || channelId === handle.channelId)
+      )
+        waiting = handle;
+    }
+    if (waiting) {
+      const queued = this.getTurn(waiting.turnId);
+      if (queued?.waitingForChannel) return queued;
+    }
     return this.journal.getActiveTurn(sessionId, channelId);
   }
 

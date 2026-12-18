@@ -2279,6 +2279,7 @@ export class RequirementsCollabEngine {
       );
       if (
         activeTurn?.state === 'running' &&
+        !activeTurn.waitingForChannel &&
         trimmed &&
         !input.attachments?.length
       ) {

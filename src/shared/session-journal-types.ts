@@ -97,6 +97,7 @@ export interface SessionTurnSnapshot {
   readonly elapsedMs: number;
   readonly errorReason: string | null;
   readonly errorKind: TurnFailureReasonKind | null;
+  readonly waitingForChannel?: boolean;
   readonly activeToolCount: number;
   readonly activeToolName: string | null;
   readonly waitingRunId: string | null;

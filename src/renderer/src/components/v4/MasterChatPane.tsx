@@ -2235,8 +2235,13 @@ function MasterChatContent({
                     void handleSubmit();
                   }
                 },
-                placeholder:
-                  isActiveTurnState(scopedActiveTurn?.state) || busy
+                placeholder: scopedActiveTurn?.waitingForChannel
+                  ? t(
+                      language,
+                      '新消息将按顺序发送…',
+                      'New messages will be queued…',
+                    )
+                  : turnIsActive || busy
                     ? t(
                         language,
                         '运行中：可直接输入插话纠偏…',
@@ -2505,6 +2510,8 @@ function MasterChatContent({
             return 'idle';
           })()}
           statusLabel={(() => {
+            if (scopedActiveTurn?.waitingForChannel)
+              return t(language, '排队中', 'Queued');
             if (busy || turnIsActive) return t(language, '运行中', 'Running');
             const hasPendingPrompt = timelineBlocks.some(
               block =>
