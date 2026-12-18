@@ -37,6 +37,7 @@ import {
   botHomeRoomId,
   isBotHomeRoom,
   parseBotHomeRoomId,
+  type BotGroupTurn,
 } from '../../shared/bot-group.ts';
 import type {BotTurnRequester} from './bot-group-runtime.ts';
 import {
@@ -56,6 +57,14 @@ import {
   confirmBotModelChange,
 } from './bot-model-approval.ts';
 
+function deliveryTimes(turn?: BotGroupTurn) {
+  return {
+    queuedAt: turn?.queuedAt,
+    startedAt: turn?.startedAt,
+    completedAt: turn?.completedAt,
+  };
+}
+
 const description: Record<ChiefToolName, string> = {
   workspace_list_projects: '读取真实工程、当前分支、未决事项和已验证候选。',
   bot_list:
@@ -63,7 +72,7 @@ const description: Record<ChiefToolName, string> = {
   bot_wake:
     '唤醒指定专职 Bot 的主聊并读取其模型配置。省略 cliId 和 model 即使用已保存配置。指定不同模型须给出 modelChangeReason 并经用户批准，批准后会修改默认配置。',
   bot_message:
-    '向专职 Bot 主聊发送任务消息。同一项目同一主聊按顺序执行，补充消息会另排一轮。先用 bot_list 查看队列，合并同项反馈。默认异步投递并使用目标 Bot 的模型。项目核查传当前 repoId 和 readOnly=true，使用独立只读会话，不指定目录或模型。独立审校 Bot 在这种项目范围内默认只读。按任务难度提出不同模型时填写 modelChangeReason，只有用户批准后才会投递。',
+    '向专职 Bot 派工。主聊共用一个写入会话，独立只读核查可与同一成员的其他工作并行。先用 bot_list 查看队列，合并同项反馈。默认异步投递并使用目标 Bot 的模型。项目核查传当前 repoId 和 readOnly=true，使用独立只读会话，不指定目录或模型。独立审校 Bot 在这种项目范围内默认只读。按任务难度提出不同模型时填写 modelChangeReason，只有用户批准后才会投递。',
   group_convene:
     '创建或复用绑定真实项目目录的多 Bot 讨论组，让多位专职 Bot 以全权限原生 CLI 真实读码并展开多视角讨论。',
   group_message:
@@ -474,7 +483,7 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
               }
             : undefined;
 
-        const createRequester = (): BotTurnRequester => {
+        const createRequester = (running = false): BotTurnRequester => {
           const batch = ensureDelegationBatchRun();
           const orchProvider: import('../orchestration/types.ts').ProviderKey =
             effectiveCli === 'claude'
@@ -494,7 +503,7 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
             providerKey: orchProvider,
             assigneeHandle: `bot:${targetBot.id}`,
             appThreadId: home.id,
-            immediateStart: true,
+            immediateStart: running,
             enqueueOutbox: false,
           });
           return {
@@ -559,6 +568,10 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
             homeGroupId: home.id,
             messageId: sent.message.id,
             actualModelLabel: turn?.actualModelLabel,
+            status: turn.status,
+            ...deliveryTimes(
+              master.botGroups.store.getMessage(sent.message.id)?.turns[0],
+            ),
             cwd: projectPath ?? home.projectPath ?? '',
             reply: turn?.reply ?? '',
             error: turn?.error,
@@ -573,16 +586,23 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
         }
 
         const messages = master.botGroups.store.activeOperationCounts(home.id);
+        const current = master.botGroups.store.getMessage(sent.message.id)
+          ?.turns[0];
         return {
           ok: true,
           mode: 'async',
+          delivered: true,
+          status: current?.status,
+          ...deliveryTimes(current),
           messages,
           botId: targetBot.id,
           botName: targetBot.name,
           homeGroupId: home.id,
           messageId: sent.message.id,
           cwd: projectPath ?? home.projectPath ?? '',
-          note: `已投递至 ${targetBot.name} 主聊。执行中 ${messages.running} 条，排队 ${messages.queued} 条。同一主聊逐条处理，请等回执后合并反馈。独立任务可交给其他成员或已交接的工程线程。`,
+          note: review
+            ? '独立只读会话。按当前消息的状态和回执跟进，不要重复派工。'
+            : '同一原生会话逐条执行。合并同一任务的反馈，独立核查可并行。',
         };
       },
       group_convene: async a => {
@@ -1225,6 +1245,7 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
             ok: false,
             replayed: true,
             status: turn.status,
+            ...deliveryTimes(turn),
             error: turn.error,
             note: 'This is a prior receipt. No new work was dispatched.',
           };
@@ -1233,6 +1254,7 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
             ...cached,
             replayed: true,
             status: turn.status,
+            ...deliveryTimes(turn),
             messages: master.botGroups.store.activeOperationCounts(
               message.groupId,
             ),

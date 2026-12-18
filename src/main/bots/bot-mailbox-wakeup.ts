@@ -200,9 +200,10 @@ export class BotMailboxWakeup {
     if (ev.requester) {
       requesters.push(ev.requester);
     }
-    const parked = ev.requester
-      ? undefined
-      : this.parkedDelegationsByHome.get(ev.groupId);
+    const parked =
+      ev.requester || ev.coldReview
+        ? undefined
+        : this.parkedDelegationsByHome.get(ev.groupId);
     if (parked?.length) {
       requesters.push(...parked);
       this.parkedDelegationsByHome.delete(ev.groupId);
@@ -211,6 +212,7 @@ export class BotMailboxWakeup {
     if (requesters.length > 0) {
       const stillWaitingWorkers =
         ev.status === 'completed' &&
+        !ev.coldReview &&
         this.hasActiveWorkersForBot(ev.botId, ev.groupId);
       if (stillWaitingWorkers) {
         // Keep delegation open until this specialist Bot synthesizes its spawned worker threads.

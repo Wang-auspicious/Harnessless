@@ -1,5 +1,6 @@
 import {independentVendors, stalledWorker} from '../daemon/runtime-watchdog.ts';
 import type {ForgeStore} from '../persistence/database.ts';
+import {MAX_GROUP_CONCURRENT_TURNS} from '../../shared/bot-group.ts';
 import {randomUUID} from 'node:crypto';
 import {scopesOverlap as topologyScopesOverlap} from '../core/glob-scope.ts';
 import {ForgeError} from '../../shared/errors.ts';
@@ -23,7 +24,10 @@ export function topologyLimits(): TopologyLimits {
   }
   return {
     activeThreads: read('MAX_ACTIVE_THREADS', 4),
-    subagentsPerThread: read('MAX_SUBAGENTS_PER_THREAD', 3),
+    subagentsPerThread: read(
+      'MAX_SUBAGENTS_PER_THREAD',
+      MAX_GROUP_CONCURRENT_TURNS,
+    ),
     globalWorkers: read('MAX_GLOBAL_LIVE_WORKERS', 6),
   };
 }
@@ -192,6 +196,7 @@ export function decideTopology(f: TopologyFacts): TopologyDecision {
 }
 
 interface Waiter {
+  nativeWriter?: string;
   amount: number;
   threadId: string;
   priority: number;
@@ -207,6 +212,7 @@ export class ExecutionTopologyBudget {
   private sequence = 0;
   private byThread = new Map<string, number>();
   private waiters: Waiter[] = [];
+  private readonly writers = new Set<string>();
   readonly limits: TopologyLimits;
   constructor(limits = topologyLimits()) {
     this.limits = limits;
@@ -223,6 +229,7 @@ export class ExecutionTopologyBudget {
     priority: number,
     signal?: AbortSignal,
     amount = 1,
+    nativeWriter?: string,
   ): Promise<() => void> {
     if (
       !Number.isSafeInteger(amount) ||
@@ -239,6 +246,7 @@ export class ExecutionTopologyBudget {
       return Promise.reject(new ForgeError('CONFLICT', '调度已取消。', 409));
     return new Promise((resolve, reject) => {
       const ticket: Waiter = {
+        nativeWriter,
         amount,
         threadId,
         priority,
@@ -257,6 +265,9 @@ export class ExecutionTopologyBudget {
       this.drain();
     });
   }
+  get isClosed() {
+    return this.closed;
+  }
   close() {
     this.closed = true;
     for (const waiter of this.waiters.splice(0)) {
@@ -271,6 +282,7 @@ export class ExecutionTopologyBudget {
     while (this.live < this.limits.globalWorkers) {
       const index = this.waiters.findIndex(
         w =>
+          (!w.nativeWriter || !this.writers.has(w.nativeWriter)) &&
           this.live + w.amount <= this.limits.globalWorkers &&
           (this.byThread.get(w.threadId) ?? 0) + w.amount <=
             this.limits.subagentsPerThread,
@@ -278,6 +290,7 @@ export class ExecutionTopologyBudget {
       if (index < 0) return;
       const ticket = this.waiters.splice(index, 1)[0]!;
       ticket.signal?.removeEventListener('abort', ticket.abort);
+      if (ticket.nativeWriter) this.writers.add(ticket.nativeWriter);
       this.live += ticket.amount;
       this.byThread.set(
         ticket.threadId,
@@ -287,6 +300,7 @@ export class ExecutionTopologyBudget {
       ticket.resolve(() => {
         if (released) return;
         released = true;
+        if (ticket.nativeWriter) this.writers.delete(ticket.nativeWriter);
         this.live -= ticket.amount;
         const n = this.byThread.get(ticket.threadId)! - ticket.amount;
         if (n) this.byThread.set(ticket.threadId, n);

@@ -7,6 +7,7 @@ import {
   type CliPermissionMode,
 } from '../../shared/cli-permission-mode.ts';
 import {randomUUID} from 'node:crypto';
+import {ExecutionTopologyBudget} from '../orchestration/execution-topology-router.ts';
 import {existsSync} from 'node:fs';
 import {join} from 'node:path';
 import type {DatabaseSync} from 'node:sqlite';
@@ -14,7 +15,6 @@ import {
   botHomeRoomId,
   botRoomSessionId,
   isBotHomeRoom,
-  MAX_GROUP_CONCURRENT_TURNS,
   MAX_GROUP_HANDOFF_DEPTH,
   MAX_GROUP_HANDOFFS_PER_ROOT,
   botGroupContext,
@@ -112,6 +112,8 @@ export interface GroupMemberInvokeResult {
 
 export interface BotGroupRuntimeOptions {
   readonly db: DatabaseSync;
+  readonly budget?: ExecutionTopologyBudget;
+  readonly onDispatchStarted?: (dispatchId: string) => void;
   readonly dataDir?: string;
   readonly botWorkspaces: BotWorkspaceStore;
   readonly gateway: Pick<ModelGatewayEngine, 'invokeAgentModel'> &
@@ -153,6 +155,7 @@ type TurnWaiter = (
   event: BotTurnSettledEvent | 'stopped' | 'interrupted',
 ) => void;
 export interface BotTurnSettledEvent {
+  readonly coldReview?: boolean;
   readonly groupId: string;
   readonly messageId: string;
   readonly operationId: string;
@@ -188,6 +191,7 @@ export class BotGroupRuntime {
     {
       readonly groupId: string;
       readonly groupName: string;
+      readonly coldReview: boolean;
       readonly botId: string;
       readonly sessionId: string;
       readonly attemptId: number;
@@ -213,11 +217,14 @@ export class BotGroupRuntime {
   private readonly turnSettledListeners = new Set<
     (ev: BotTurnSettledEvent) => void
   >();
-  private runningTurnSlots = 0;
-  private readonly turnSlotWaiters: Array<() => void> = [];
+  private readonly queuedTurns = new Map<string, AbortController>();
+  private readonly budget: ExecutionTopologyBudget;
+  private readonly onDispatchStarted?: BotGroupRuntimeOptions['onDispatchStarted'];
 
   constructor(options: BotGroupRuntimeOptions) {
     this.store = new BotGroupStore(options.db);
+    this.budget = options.budget ?? new ExecutionTopologyBudget();
+    this.onDispatchStarted = options.onDispatchStarted;
     this.dataDir = options.dataDir ?? process.cwd();
     this.botWorkspaces = options.botWorkspaces;
     this.gateway = options.gateway;
@@ -479,6 +486,8 @@ export class BotGroupRuntime {
   }
 
   private emitTurnSettled(ev: BotTurnSettledEvent): void {
+    if (this.activeTurns.get(ev.operationId)?.coldReview)
+      ev = {...ev, coldReview: true};
     if (ev.status === 'completed' || ev.status === 'failed')
       this.activeTurns.delete(ev.operationId);
     for (const waiter of this.turnWaiters.get(ev.operationId) ?? []) {
@@ -735,6 +744,7 @@ export class BotGroupRuntime {
     status: 'stopped' | 'interrupted' = 'stopped',
   ): void {
     for (const id of ids) {
+      this.queuedTurns.get(id)?.abort();
       const delegation = this.turnRequesters.get(id);
       this.turnRequesters.delete(id);
       if (delegation) {
@@ -763,7 +773,7 @@ export class BotGroupRuntime {
   waitForMessageTurns(
     messageId: string,
     timeoutMs = 300_000,
-    deferPending?: () => BotTurnRequester,
+    deferPending?: (running: boolean) => BotTurnRequester,
   ): Promise<readonly BotTurnSettledEvent[]> {
     const message = this.store.getMessage(messageId);
     if (!message?.turns.length) {
@@ -857,7 +867,7 @@ export class BotGroupRuntime {
               !this.turnRequesters.has(only.operationId)
             ) {
               this.turnRequesters.set(only.operationId, {
-                requester: deferPending(),
+                requester: deferPending(only.status === 'running'),
                 messageId,
                 groupId: message.groupId,
                 botId: only.botId,
@@ -1193,7 +1203,7 @@ export class BotGroupRuntime {
       sessionId,
       status: 'queued',
       reply: null,
-      startedAt: new Date().toISOString(),
+      queuedAt: new Date().toISOString(),
     };
   }
 
@@ -1335,7 +1345,7 @@ export class BotGroupRuntime {
       ) {
         const channelId = this.journalChannelId(threadId);
         const runningHomeTurn = [...this.activeTurns.values()].find(
-          entry => entry.groupId === input.groupId,
+          entry => entry.groupId === input.groupId && !entry.coldReview,
         );
         if (
           runningHomeTurn &&
@@ -1707,39 +1717,48 @@ export class BotGroupRuntime {
     }
   }
 
-  private async acquireTurnSlot(): Promise<void> {
-    if (this.runningTurnSlots < MAX_GROUP_CONCURRENT_TURNS) {
-      this.runningTurnSlots += 1;
-      return;
-    }
-    await new Promise<void>(resolve => {
-      this.turnSlotWaiters.push(resolve);
-    });
-  }
-
-  private releaseTurnSlot(): void {
-    const next = this.turnSlotWaiters.shift();
-    if (next) next();
-    else this.runningTurnSlots -= 1;
-  }
-
   private scheduleDelivery(
     delivery: PendingGroupDelivery,
     options?: {readonly prestartedAttemptId?: number},
   ): void {
-    // A member shares its native session across the room's message threads.
-    const writer = JSON.stringify(['writer', delivery.groupId, delivery.botId]);
-    const task = this.enqueue(writer, async () => {
-      await this.acquireTurnSlot();
-      try {
-        await this.executeDelivery(delivery, options);
-      } finally {
-        this.releaseTurnSlot();
-      }
-    }).finally(() => {
+    const task = this.admitDelivery(delivery, options).finally(() => {
       this.inflightTasks.delete(task);
     });
     this.inflightTasks.set(task, delivery.messageId);
+  }
+
+  private async admitDelivery(
+    delivery: PendingGroupDelivery,
+    options?: {readonly prestartedAttemptId?: number},
+  ): Promise<void> {
+    const turn = this.store
+      .getMessage(delivery.messageId)
+      ?.turns.find(t => t.operationId === delivery.operationId);
+    if (!turn || turn.status !== 'queued') return;
+    const waiting = new AbortController();
+    this.queuedTurns.set(delivery.operationId, waiting);
+    let release: () => void;
+    try {
+      release = await this.budget.acquire(
+        botRoomSessionId(delivery.groupId),
+        1,
+        waiting.signal,
+        1,
+        turn.coldReview ? undefined : turn.sessionId,
+      );
+    } catch (error) {
+      if (waiting.signal.aborted || this.budget.isClosed) return;
+      throw error;
+    } finally {
+      if (this.queuedTurns.get(delivery.operationId) === waiting)
+        this.queuedTurns.delete(delivery.operationId);
+    }
+    try {
+      if (!waiting.signal.aborted)
+        await this.executeDelivery(delivery, options);
+    } finally {
+      release();
+    }
   }
 
   private async executeDelivery(
@@ -1794,6 +1813,10 @@ export class BotGroupRuntime {
           ? undefined
           : requestedTurn?.composerRun;
       const coldReview = requestedTurn?.coldReview === true;
+      const requester = this.turnRequesters.get(
+        delivery.operationId,
+      )?.requester;
+      if (requester?.dispatchId) this.onDispatchStarted?.(requester.dispatchId);
       const cli = run?.cliId ?? bot.primaryCli;
       const executionBot = {
         ...bot,
@@ -1866,6 +1889,7 @@ export class BotGroupRuntime {
       const activeEntry = {
         groupId: delivery.groupId,
         groupName: group.name,
+        coldReview,
         botId: delivery.botId,
         sessionId: activeSessionId,
         attemptId,
@@ -2129,8 +2153,8 @@ export class BotGroupRuntime {
         group: seeded.group,
         member: {
           ...effectiveMember,
-          providerSessionId: native?.providerSessionId,
-          sessionFile,
+          providerSessionId: coldReview ? undefined : native?.providerSessionId,
+          sessionFile: coldReview ? undefined : sessionFile,
         },
         bot: executionBot,
         thinkingLevel: run?.thinkingLevel,
@@ -2144,7 +2168,7 @@ export class BotGroupRuntime {
         messageId: delivery.messageId,
         systemPrompt,
         userPrompt:
-          home && cli !== previousCli
+          home && !coldReview && cli !== previousCli
             ? [
                 botGroupContext(
                   this.store.listMessages(group.id, '', {
