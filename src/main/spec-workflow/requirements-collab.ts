@@ -33,14 +33,6 @@ import {
 } from '../providers/gateway-resilience.ts';
 import {planAttachment} from '../orchestration/conversation-plan.ts';
 import {shellAttachment} from '../providers/shell-tool-trace.ts';
-import {
-  labelToolBatches,
-  toolBatchCall,
-} from '../providers/tool-batch-labeler.ts';
-import {
-  toolBatchGroups,
-  withBatchLabels,
-} from '../../shared/tool-batch-label.ts';
 import {turnCommunicationContract} from '../../shared/turn-communication-contract.ts';
 import {
   webFetchAttachment,
@@ -3485,10 +3477,7 @@ export class RequirementsCollabEngine {
         else activity[index] = next;
       };
       const commentaryAttachment = (): PostAttachment[] =>
-        fetchCalls.size ||
-        activity.some(
-          b => b.kind === 'commentary' || (b.kind === 'tool' && b.batchLabel),
-        )
+        fetchCalls.size || activity.some(b => b.kind === 'commentary')
           ? [
               {
                 id: 'activity-' + item.id,
@@ -3735,22 +3724,6 @@ export class RequirementsCollabEngine {
         });
         continue;
       }
-      const batchLabels = await labelToolBatches({
-        jobs: toolBatchGroups(activity).map(group => ({
-          firstId: group.firstId,
-          calls: group.entries.map(entry =>
-            toolBatchCall(entry, inv.toolTraces),
-          ),
-        })),
-        intent: promptText,
-        isEn,
-      });
-      if (batchLabels.size)
-        activity.splice(
-          0,
-          activity.length,
-          ...withBatchLabels(activity, batchLabels),
-        );
       this.store.atomic(() => {
         let replyContent = inv.text;
         const attachments: PostAttachment[] = item.quickChatSource

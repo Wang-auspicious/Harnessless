@@ -53,10 +53,6 @@ import {copyFile, mkdir, rename, rm} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import {classifyTurnFailureText} from '../../shared/turn-notice-classifier.ts';
 import {
-  labelToolBatches,
-  toolBatchCall,
-} from '../providers/tool-batch-labeler.ts';
-import {
   parseThreadModelLabel,
   resolveFlexibleCliModel,
 } from '../providers/flexible-model-resolver.ts';
@@ -65,10 +61,6 @@ import {
   botRouteFingerprint,
   confirmBotModelChange,
 } from './bot-model-approval.ts';
-import {
-  toolBatchGroups,
-  withBatchLabels,
-} from '../../shared/tool-batch-label.ts';
 import {
   getUnifiedThread,
   publishThreadEvent,
@@ -4432,52 +4424,6 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       streaming = false;
       nativeTurn?.signal.throwIfAborted();
 
-      const workerActivity = (
-        inv.toolTraces?.length
-          ? inv.toolTraces.map((trace, idx) => ({
-              kind: 'tool' as const,
-              id: trace.callId || `trace-${idx}`,
-              tool: trace.toolName,
-              target: trace.summary,
-              status: trace.ok ? ('completed' as const) : ('failed' as const),
-            }))
-          : Array.from(shellEvents?.values() ?? []).map(entry => ({
-              kind: 'tool' as const,
-              id: entry.call.id,
-              tool: entry.call.toolName,
-              status:
-                entry.call.state === 'done'
-                  ? ('completed' as const)
-                  : ('failed' as const),
-            }))
-      ) as Array<
-        Extract<
-          import('../../shared/v4-types.ts').ConversationActivity,
-          {kind: 'tool'}
-        >
-      >;
-      const workerLabels = await labelToolBatches({
-        jobs: toolBatchGroups(workerActivity).map(group => ({
-          firstId: group.firstId,
-          calls: group.entries.map(entry =>
-            toolBatchCall(entry, inv.toolTraces),
-          ),
-        })),
-        intent: instruction,
-        isEn: false,
-        model: requestedModel || undefined,
-      });
-      const labeledWorkerActivity = withBatchLabels(
-        workerActivity,
-        workerLabels,
-      );
-      if (
-        liveToolEvents.size === 0 &&
-        labeledWorkerActivity.some(
-          entry => entry.kind === 'tool' && entry.batchLabel,
-        )
-      )
-        event(thread.id, 'activity', {activity: labeledWorkerActivity});
       for (const [index, trace] of (inv.toolTraces ?? []).entries()) {
         if (providerRoute)
           event(thread.id, 'tool-call', {
