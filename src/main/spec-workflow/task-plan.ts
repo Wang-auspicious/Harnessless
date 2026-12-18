@@ -11,6 +11,7 @@ import {
 import {
   parseTasksMarkdown,
   type ParsedTasksMdResult,
+  type ParsedTaskMdItem,
 } from '../orchestration/spec-task-graph.ts';
 import {extractFrontmatterMap} from './openspec-write-guard.ts';
 
@@ -335,11 +336,96 @@ export function activeTaskCards(text: string, changeId: string) {
     !/^tasks\/Task-\d+(?:\.\d+){2}\.md$/i.test(file) || cards.has(file);
 }
 
-export function missingTaskCards(
-  text: string,
+type TaskCard = {
+  content: string;
+  generated: boolean;
+};
+
+type CardUpdate = TaskCard & {file: string; previous?: string};
+
+function synchronizeCard(text: string, task: ParsedTaskMdItem) {
+  const header = extractFrontmatterMap(text);
+  if (header?.fields.type !== 'tasks' || header.fields.status !== 'draft')
+    return text;
+  const lines = text.split('\n');
+  const title = '# Task ' + task.id;
+  const start = lines.findIndex(
+    line => line.trim() === title || line.startsWith(title + ' '),
+  );
+  if (start < 0) return text;
+  const fields = new Map<string, readonly string[]>([
+    ['依赖', task.deps],
+    ['对应需求', task.reqIds],
+    ['目标文件', task.scope!],
+    ['检查点', [task.checkpointId!]],
+    ['主责', [task.owner]],
+  ]);
+  for (let i = start + 1; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (/^(?:#|~~~|```)/.test(line.trimStart())) break;
+    const match =
+      /^(依赖|对应需求|目标文件|检查点|主责)([：:][ \t]*)([^。；;（(\r]+)([^\n]*)$/.exec(
+        line,
+      );
+    if (!match) continue;
+    const [, key = '', colon = '', raw = '', note = ''] = match;
+    const field = fields.get(key);
+    if (!field) continue;
+    const tokens = raw
+      .trim()
+      .split(/\s*[,，、]\s*/)
+      .map(s => s.replace(/^`([^`]+)`$/, '$1'));
+    if (key === '依赖' && /^(?:无|-|none)$/i.test(raw.trim()))
+      tokens.length = 0;
+    if (tokens.some(id => !structuralToken(key, id))) continue;
+    const expected = cardFieldValues(key, field, tokens, note);
+    if (
+      tokens.length === expected.length &&
+      expected.every(t => tokens.includes(t))
+    )
+      continue;
+    lines[i] = key + colon + (expected.join(', ') || '无') + note;
+  }
+  return lines.join('\n');
+}
+
+function cardFieldValues(
+  key: string,
+  field: readonly string[],
   existing: readonly string[],
-  changeId: string,
+  note: string,
 ) {
+  if (key === '对应需求') {
+    const parents = existing.filter(id =>
+      field.some(child => child.startsWith(id + '-')),
+    );
+    return [...new Set([...parents, ...field])];
+  }
+  if (key === '目标文件') {
+    const outputs = new Set(Array.from(note.matchAll(/`([^`]+)`/g), m => m[1]));
+    return field.filter(path => !outputs.has(path));
+  }
+  return field;
+}
+
+function structuralToken(field: string, value: string) {
+  switch (field) {
+    case '依赖':
+      return /^\d+\.\d+\.\d+$/.test(value);
+    case '对应需求':
+      return /^REQ-[\w-]+$/.test(value);
+    case '目标文件':
+      return !/\s/.test(value) && isSafeRelativeFilePath(value);
+    default:
+      return /^[\w.-]+$/.test(value);
+  }
+}
+
+export function taskCardUpdates(
+  text: string,
+  changeId: string,
+  read: (file: string) => TaskCard | undefined = () => undefined,
+): CardUpdate[] {
   const fields = extractFrontmatterMap(text)?.fields;
   const parsed = parseTasksMarkdown(text, changeId);
   if (
@@ -351,12 +437,19 @@ export function missingTaskCards(
     return [];
   const {project, version} = fields;
   const lines = text.split(/\r?\n/);
-  return parsed.tasks.flatMap(task => {
+  return parsed.tasks.flatMap<CardUpdate>(task => {
     if (task.parentId || task.checked || !/^\d+\.\d+\.\d+$/.test(task.id))
       return [];
     const file = 'tasks/Task-' + task.id + '.md';
-    if ((task.specFile && task.specFile !== file) || existing.includes(file))
-      return [];
+    if (task.specFile && task.specFile !== file) return [];
+    const prior = read(file);
+    const previous = prior?.content;
+    if (prior && !prior.generated) {
+      const content = synchronizeCard(prior.content, task);
+      return content === previous
+        ? []
+        : [{file, previous, content, generated: false}];
+    }
     const steps: string[] = [];
     for (let n = task.lineNumber; n < lines.length; n++) {
       const match = /^ {2}- (.+)$/.exec(lines[n]!);
@@ -400,6 +493,9 @@ export function missingTaskCards(
       '~~~',
       '',
     ].join('\n');
-    return [{file, content}];
+    const stable = (value: string) => value.replace(/^updated_at:[^\n]*$/m, '');
+    if (previous !== undefined && stable(previous) === stable(content))
+      return [];
+    return [{file, content, previous, generated: true}];
   });
 }

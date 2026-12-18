@@ -455,10 +455,26 @@ export function annotationProtocol(items: readonly DocReviewAnnotation[]) {
       ),
     ),
     'Vote only on IDs assigned to your role in requiredRoles. Use ANN IDs, never finding IDs. For historical access failures you MUST use review_read_file or a native read tool on the actual repository in this turn. Report the file you checked in your note. If required access is unavailable report REVIEW_UNAVAILABLE. Do not duplicate historical claims as new findings.',
-    'For each id output one separate line REVIEW_VOTE {"id":"<id>","stance":"agree|revise|disagree","note":"<specific reason with file and line>","quote":"<verbatim continuous excerpt from the current annotated file, 8-240 characters>"}',
+    'For each id output one separate line REVIEW_VOTE {"id":"<id>","stance":"agree|revise|disagree","note":"<specific reason with file and line>","quote":"<verbatim continuous excerpt from the current annotated file, 8-240 characters or the complete short key-value line at the exact annotation anchor>"}',
     'The vote answers only “Can this annotation be CLOSED now?” agree = YES, verified resolved or obsolete (including a previous read failure when access now works). revise = NO, a concrete defect still needs edits. disagree = closure requires a human policy decision. If the historical statement is no longer true, vote agree with evidence. Never infer votes from earlier approvals.',
     'No code fences. After all votes give the normal verdict for NEW defects only (APPROVE on its own line if none).',
   ].join('\n');
+}
+
+function matchesReviewQuote(
+  item: DocReviewAnnotation,
+  content: string,
+  quote: string,
+): boolean {
+  if (quote.length > 240) return false;
+  if (quote.trim().length >= 8) return content.includes(quote);
+  if (
+    item.lineStart !== item.lineEnd ||
+    !/^[^\r\n:：]+[:：]\s*\S+$/u.test(quote.trim())
+  )
+    return false;
+  const current = content.split(/\r?\n/)[item.lineStart - 1];
+  return current?.trim() === quote.trim();
 }
 
 export function parseAnnotationVotes(
@@ -507,9 +523,8 @@ export function parseAnnotationVotes(
       );
       const cited =
         typeof quote === 'string' &&
-        quote.trim().length >= 8 &&
-        quote.length <= 240 &&
-        doc?.content.includes(quote);
+        !!doc &&
+        matchesReviewQuote(item, doc.content, quote);
       if (stance === 'agree' && !cited) {
         invalid.push('quote:' + id);
         continue;

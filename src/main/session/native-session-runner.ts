@@ -1184,7 +1184,7 @@ export class NativeSessionRunner {
       '  3. Evidence-Based Spec Convergence: call spec_workflow_run(action="review", workflowId, reviewStage="spec") so PM/Architect/Critic/QA inspect actual files on disk in the fixed review council. Reviewers MUST respect locked Non-Goals and only raise evidence-backed hard defects. Run both review and re-review with this tool in fresh read-only reviewer sessions, including when a Bot Home thread reports an active writer. The independent critic can use the same model as the author. For mixed findings use rework by file and owner. Leave human decisions to the person. Recheck reported fixes through formal review. Send only unresolved author work to the named specialist, call spec_workflow_run(action="revise", workflowId, resolveFindings={...}), and re-run review within the two-round repair budget. Escalate an exhausted budget with the unresolved evidence. Historical annotations are rechecked automatically during formal review and freeze. Never ask the user to register Bot votes. Repair technical disagreements independently. Preserve restrictions on release and only request sign-off when the actual decision is due. Use decision_ask for other product tradeoffs.',
       '  4. Coding stage only, after current spec approval and only if implementation was requested. Publish in order, one file per dispatch: delegate to pm-analyst/architect-lead + qa-visual-verifier via thread_spawn to author:',
       '     (a) docs/changes/<change-id>/tasks.md with Stage directives (<!-- stage: P1 | name: ... | gate: inner-loop -->), explicit checkpoints (cp:cp-1.1.1), and immutable concise task lines: `- [ ] **Task 1.1.1** 极简动宾标题 <!-- id:1.1.1 parent:- deps:- owner:core-builder scope:src/... req:REQ-01 cp:cp-1.1.1 verify:<project test command> -->` plus a Mermaid DAG mapping Task x.x.x nodes to CP-1/CP-2/CP-3 stage checkpoints. For a new tasks.md the host renders structured keys, dependencies, steps, limits and checks from the approved specs. For an empty Node project with no verification command, scope the first task to the smallest real module and its assertion-bearing test. Set verify to node --test <scoped-file>.test.js (.mjs and .cjs also supported). Standalone modules need no package.json. If needed, include it in that first task with scripts.test matching verify. Declare scripts.start with its exact backtick-quoted node entry command in that same task if needed. Never plan subsequent package.json edits. Quote the exact scoped command in the task card and test.md. Use the registered requirement IDs in tasks and map them to PRD clauses and tests. Keep shared-entry wiring in a single serial merge task at CP-2 so parallel workers never collide on the same entry file.',
-      '     (b) Use spec_workflow_run(action="compile_cards", workflowId, documentDigest) when offered. Never regenerate existing cards. Delegate only missing semantic content for per-task executable specs docs/changes/<change-id>/tasks/Task-1.1.1.md (natural concise Markdown: 对应需求, 目标文件, a ## 具体任务内容 or ## Implementation steps section with ordered steps specific to this task (include the actual data, transformation or interaction and observable result, no repeated generic checklist), 禁止事项红线, 完成校验命令 — NEVER dummy Phase/Status placeholders).',
+      '     (b) Use spec_workflow_run(action="compile_cards", workflowId, documentDigest) when offered. The host synchronizes task fields from tasks.md and preserves manual notes. Delegate only missing semantic content for per-task executable specs docs/changes/<change-id>/tasks/Task-1.1.1.md (natural concise Markdown: 对应需求, 目标文件, a ## 具体任务内容 or ## Implementation steps section with ordered steps specific to this task (include the actual data, transformation or interaction and observable result, no repeated generic checklist), 禁止事项红线, 完成校验命令 — NEVER dummy Phase/Status placeholders).',
       '     (c) docs/changes/<change-id>/test.md only after task cards. Map each REQ-ID to setup, concrete inputs, expected observable output, negative cases and evidence. For visible changes include screenshots at target widths and an independent visual inspection (read-only for builders).',
       '     For formal handoff, review tasks_and_test and freeze only when authorized. An approved local assignment does not require a frozen handoff. Do not restart a document review to unlock it. Implement and exercise it first.',
       '  For handed-off work use the frozen task code and workflow ID on every dispatch. In bot_message put Task <code> first, then workflow ID, then any references. Group related data fixes by cause under the same owner and run focused checks before integration. Avoid full QA for each minor delta. Request one final line per assigned task: TASK_RESULT <code> completed | <command and passing evidence>, or TASK_RESULT <code> blocked | <unresolved criterion>. Partial work is in_review. Never mark a task completed on acknowledgement, failed checks, missing human signatures or partial verification. Consolidate manual decisions in decision_ask, set requiresSignature only for an option requiring real reviewer attribution.',
@@ -2563,7 +2563,11 @@ export class NativeSessionRunner {
                 'Include each CRIT ID as a separate token in an implementation step so card compilation preserves it. Keep implementation owner core-builder and QA verification separate. In test.md include one row per obligation with a distinct concrete AC number, finding ID, registered requirement ID, task ID and assertion. Before tasks_and_test use revise with acceptancePlan={"fromTest":true}.',
             }
           : {};
-        if (next.file?.startsWith('tasks/')) {
+        if (
+          next.file?.startsWith('tasks/') ||
+          next.file === 'test.md' ||
+          next.reviewStage === 'tasks_and_test'
+        ) {
           const batch = cardCompilation(workflow);
           if (batch)
             return {
@@ -2571,7 +2575,7 @@ export class NativeSessionRunner {
               action: 'compile_cards',
               workflowId: workflow.id,
               documentDigest: batch.digest,
-              missing: batch.cards.map(c => c.file),
+              files: batch.cards.map(c => c.file),
             };
         }
         if (
@@ -2631,6 +2635,35 @@ export class NativeSessionRunner {
         {key: string; result: Promise<unknown>}
       >();
       const pendingResumes = new Set<string>();
+      const localTaskStatus = (workflow: RequirementSpecWorkflow) =>
+        availableLocalTasks(
+          this.store,
+          session.id,
+          post.channelId,
+          workflow,
+        ).map(
+          ({
+            code,
+            owner,
+            title,
+            paths,
+            excluded,
+            dependencies,
+            current,
+            checked,
+            reasons,
+          }) => ({
+            code,
+            owner,
+            title,
+            paths,
+            excluded,
+            dependencies,
+            current,
+            checked,
+            reasons,
+          }),
+        );
       const repairDispatch = (workflow: RequirementSpecWorkflow) => {
         const service = this.getSpecWorkflows?.();
         if (
@@ -2668,8 +2701,10 @@ export class NativeSessionRunner {
         );
         const awaiting = jobs.filter(job => job.action === 'recheck');
         const next = nextDraftDocument(workflow);
+        const retry = service.reviewRetry(workflow, next.reviewStage);
         return {
           ...decision,
+          ...(retry ? {receiptRetry: retry} : {}),
           repairInstructions:
             'The chief dispatches exactly one document per thread_spawn. A Bot message cannot publish a managed draft or run a formal review. Never ask a worker to locate a workflow in a user profile. An author fixes a document, the critic rechecks independently. Respect pending decisions and repair limits.',
           ...(repoId && writable.length
@@ -2689,7 +2724,8 @@ export class NativeSessionRunner {
                 },
               }
             : {}),
-          ...(awaiting.length &&
+          ...(retry !== 'exhausted' &&
+          (awaiting.length || retry === 'recheck') &&
           !writable.length &&
           next.reviewStage &&
           (next.reviewStage === 'spec' ||
@@ -2703,7 +2739,9 @@ export class NativeSessionRunner {
                   workflowId: workflow.id,
                   reviewStage: next.reviewStage,
                   instruction:
-                    'Recheck registered resolutions. If new evidence contradicts a resolution, request a targeted correction from the indicated author first. Do not reassign writing to the reviewer.',
+                    retry === 'recheck'
+                      ? 'The original citations now validate. Request a fresh independent recheck. The previous retry failure is historical, and approval is still required.'
+                      : 'Recheck registered resolutions. If new evidence contradicts a resolution, request a targeted correction from the indicated author first. Do not reassign writing to the reviewer.',
                 },
               }
             : {}),
@@ -3272,34 +3310,7 @@ export class NativeSessionRunner {
                 workflows: list.map(wf => ({
                   id: wf.id,
                   changeId: wf.changeId,
-                  localTasks: availableLocalTasks(
-                    this.store,
-                    session.id,
-                    post.channelId,
-                    wf,
-                  ).map(
-                    ({
-                      code,
-                      owner,
-                      paths,
-                      current,
-                      reasons,
-                      excluded,
-                      dependencies,
-                      title,
-                      checked,
-                    }) => ({
-                      code,
-                      owner,
-                      title,
-                      paths,
-                      excluded,
-                      dependencies,
-                      current,
-                      checked,
-                      reasons,
-                    }),
-                  ),
+                  localTasks: localTaskStatus(wf),
                   requirements: wf.requirements.map(({reqId, title}) => ({
                     reqId,
                     title,
@@ -3535,7 +3546,12 @@ export class NativeSessionRunner {
               const budgetPause =
                 !pendingReviewDecision && pauseForBudget(reviewed);
               pendingReviewDecision ||= budgetPause;
+              const localTasks = localTaskStatus(reviewed);
+              const canImplement = localTasks.some(
+                t => !t.checked && !t.current && !t.reasons.length,
+              );
               result = {
+                localTasks,
                 ok:
                   receipt?.outcome === 'approved' &&
                   openBlocking.length === 0 &&
@@ -3586,19 +3602,21 @@ export class NativeSessionRunner {
                     ? 'The pending freeze completed. Report the frozen specification.'
                     : pendingReviewDecision
                       ? 'Keep the decision in the existing freeze card. Continue unrelated internal work.'
-                      : consistencyErrors.length
-                        ? 'Have the affected authors correct all listed consistency errors and open findings. Register the corrected snapshot before repeating the review. Do not retry unchanged files.'
-                        : annotations.length && !openBlocking.length
-                          ? 'Inspect revise votes and missing evidence. Fix real issues and repeat formal review, never request manual reviewer votes.'
-                          : receipt?.outcome === 'partial' ||
-                              (!openBlocking.length &&
-                                receipt?.missingReviewers.length)
-                            ? 'Inspect missing or failed reviewer receipts. Repeat the formal review for this workflow and stage in fresh read-only sessions. Include the independent critic and an author Bot; they may use the same model.'
-                            : openBlocking.length > 0
-                              ? `There are ${openBlocking.length} open BLOCKING finding(s). Steer the specialist author to fix the affected files on disk, record concrete resolutions with spec_workflow_run(action="revise", workflowId="${reviewed.id}", resolveFindings={...}), and re-run review.`
-                              : reviewStage === 'spec'
-                                ? `Stop here for requirements-only work. For implementation, follow draftDispatch. Compile missing cards before delegating uncovered docs/changes/${reviewed.changeId}/tasks/T*.md to pm-analyst or architect-lead, and only after those files, test.md to qa-visual-verifier, then run reviewStage="tasks_and_test" and freeze.`
-                                : `Review converged cleanly. Call spec_workflow_run(action="freeze", workflowId="${reviewed.id}") to freeze frontmatter & SHA-256 evidence and hand off tasks.`,
+                      : canImplement
+                        ? 'For an implementation request, dispatch eligible local tasks now. A partial review is not final approval. Attribute invalid receipts to the listed reviewer and keep remaining findings separate.'
+                        : consistencyErrors.length
+                          ? 'Have the affected authors correct all listed consistency errors and open findings. Register the corrected snapshot before repeating the review. Do not retry unchanged files.'
+                          : annotations.length && !openBlocking.length
+                            ? 'Inspect revise votes and missing evidence. Fix real issues and repeat formal review, never request manual reviewer votes.'
+                            : receipt?.outcome === 'partial' ||
+                                (!openBlocking.length &&
+                                  receipt?.missingReviewers.length)
+                              ? 'Inspect the missing and invalid entries of latestReview.diagnostics. Recheck only after the cited problem is resolved. A valid receipt from another participant remains valid for its own role.'
+                              : openBlocking.length > 0
+                                ? `There are ${openBlocking.length} open BLOCKING finding(s). Steer the specialist author to fix the affected files on disk, record concrete resolutions with spec_workflow_run(action="revise", workflowId="${reviewed.id}", resolveFindings={...}), and re-run review.`
+                                : reviewStage === 'spec'
+                                  ? `Stop here for requirements-only work. For implementation, follow draftDispatch. Compile missing cards before delegating uncovered docs/changes/${reviewed.changeId}/tasks/T*.md to pm-analyst or architect-lead, and only after those files, test.md to qa-visual-verifier, then run reviewStage="tasks_and_test" and freeze.`
+                                  : `Review converged cleanly. Call spec_workflow_run(action="freeze", workflowId="${reviewed.id}") to freeze frontmatter & SHA-256 evidence and hand off tasks.`,
               };
             } else if (action === 'revise') {
               const wfId =

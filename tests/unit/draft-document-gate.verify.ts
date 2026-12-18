@@ -156,7 +156,7 @@ test('initial verification is restricted to the exact frozen scaffold scope and 
 });
 
 import {
-  missingTaskCards,
+  taskCardUpdates,
   renderTaskPlan,
   taskPlanErrors,
   normalizeTaskScope,
@@ -197,7 +197,11 @@ test('structured task plans preserve dependencies and compile only unfinished, a
   const text = render();
   assert.deepEqual(taskPlanErrors(parseTasksMarkdown(text, 'pdf')), []);
   assert.deepEqual(parseTasksMarkdown(text).tasks[1]?.deps, ['1.1.1']);
-  const cards = missingTaskCards(text, ['tasks/Task-1.1.1.md'], 'pdf');
+  const cards = taskCardUpdates(text, 'pdf', file =>
+    file === 'tasks/Task-1.1.1.md'
+      ? {content: 'Manual.', generated: false}
+      : undefined,
+  );
   assert.deepEqual(
     cards.map(c => c.file),
     ['tasks/Task-1.1.2.md'],
@@ -212,10 +216,7 @@ test('structured task plans preserve dependencies and compile only unfinished, a
   ]) {
     assert.ok(cards[0]?.content.includes(value));
   }
-  assert.deepEqual(
-    missingTaskCards(text.replaceAll('[ ]', '[x]'), [], 'pdf'),
-    [],
-  );
+  assert.deepEqual(taskCardUpdates(text.replaceAll('[ ]', '[x]'), 'pdf'), []);
   assert.ok(taskPlanErrors(parseTasksMarkdown('# Cannot read inputs')).length);
   const planFile = 'docs/changes/pdf/tasks.md';
   const command = second.verify;
@@ -232,7 +233,7 @@ test('structured task plans preserve dependencies and compile only unfinished, a
       checkDraftDocument(planFile, revised).join(),
       /verify command/i,
     );
-    assert.deepEqual(missingTaskCards(revised, [], 'pdf'), []);
+    assert.deepEqual(taskCardUpdates(revised, 'pdf'), []);
   }
   second.verify = command;
   const paths = ['src/parse.ts', 'src/draw.ts'];
@@ -259,10 +260,10 @@ test('structured task plans preserve dependencies and compile only unfinished, a
     [],
   );
   const recursive = text.replace('src/draw.ts', planFile);
-  assert.deepEqual(missingTaskCards(recursive, [], 'pdf'), []);
+  assert.deepEqual(taskCardUpdates(recursive, 'pdf'), []);
   assert.ok(checkDraftDocument(planFile, recursive).length);
   second.scope = ['docs/reader.md'];
-  assert.equal(missingTaskCards(render(), [], 'pdf').length, 2);
+  assert.equal(taskCardUpdates(render(), 'pdf').length, 2);
   second.scope.push('Docs/Changes/PDF/tasks/Task-1.1.2.md');
   assert.throws(render, /implementation scope/i);
   second.scope = ['src/draw.ts'];
