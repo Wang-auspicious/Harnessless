@@ -27,26 +27,47 @@ export type ReviewReceipt = {
   durationMs: number;
 };
 
-export function validateReviewer(
+export function hasExecutionReceipt(
+  executor: ExecutionIdentity | undefined,
+): executor is ExecutionIdentity & {sessionHash: string} {
+  return Boolean(
+    executor?.botId?.trim() &&
+    executor.workerId?.trim() &&
+    executor.model?.trim() &&
+    isSessionHash(executor.sessionHash),
+  );
+}
+
+function isSessionHash(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+}
+
+export function reviewerIssue(
   bot: BotManifest,
   role: ReviewRole,
   executor: ExecutionIdentity,
 ) {
-  if (
-    !executor.botId?.trim() ||
-    !executor.workerId?.trim() ||
-    !executor.model?.trim()
-  )
-    throw Error('缺少执行者身份或模型回执，节点保持待验。');
+  if (!hasExecutionReceipt(executor))
+    return '缺少执行者身份、模型或执行会话回执，节点保持待验。';
   if (!bot?.id?.trim() || bot.kind !== role || bot.id === executor.botId)
-    throw Error('验收角色不合法或与执行者相同，禁止自行签收。');
-  if (bot.status !== 'enabled') throw Error(bot.id + ' 未启用，节点保持待验。');
+    return '验收角色不合法或与执行者相同，禁止自行签收。';
+  if (bot.status !== 'enabled') return bot.id + ' 未启用，节点保持待验。';
   if (
     bot.providerRoute ||
     !bot.model.trim() ||
     !['codex', 'pi', 'claude', 'gemini'].includes(bot.primaryCli)
   )
-    throw Error(bot.id + ' 缺少可隔离的原生 CLI 或模型配置。');
+    return bot.id + ' 缺少可隔离的原生 CLI 或模型配置。';
+  return null;
+}
+
+export function validateReviewer(
+  bot: BotManifest,
+  role: ReviewRole,
+  executor: ExecutionIdentity,
+) {
+  const issue = reviewerIssue(bot, role, executor);
+  if (issue) throw Error(issue);
 }
 
 export async function independentRead(input: {
@@ -97,7 +118,7 @@ export async function independentRead(input: {
     reply.attestedModel !== bot.model ||
     !reply.text.trim() ||
     reply.toolTraces?.length ||
-    !/^[a-f0-9]{64}$/.test(sessionHash)
+    !isSessionHash(sessionHash)
   )
     throw Error(bot.id + ' 未取得匹配的原生会话与模型回执，保持待验。');
   const receipt: ReviewReceipt = {
@@ -135,6 +156,8 @@ export function validReviewPair(
     qa.role === 'qa' &&
     critic.role === 'critic' &&
     qa.botId !== critic.botId &&
+    isSessionHash(qa.sessionHash) &&
+    isSessionHash(critic.sessionHash) &&
     qa.sessionHash !== critic.sessionHash &&
     qa.requestId !== critic.requestId &&
     qa.packetHash === critic.packetHash &&
