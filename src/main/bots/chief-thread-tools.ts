@@ -2367,7 +2367,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                               local.excluded,
                             ),
                           }),
-                        'Implement your assigned source files now. The host checks the proposed source files only. Do not claim tests or approval. Excluded files are read-only. Do not regenerate them. Use the supplied layouts for compatibility.',
+                        'Implement your assigned source files now. The host checks the proposed source files only. Do not claim tests or approval. Excluded files are read-only. Do not regenerate them. Respect the supplied layouts, collection sizes and empty-field counts. Distinguish an absent field from missing evidence. Do not mix separate collections or invent values to pass a check.',
                       ]
                     : []),
                   ...(frozen

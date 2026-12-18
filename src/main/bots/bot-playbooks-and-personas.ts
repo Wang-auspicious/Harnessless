@@ -1,5 +1,3 @@
-import {mkdirSync, writeFileSync} from 'node:fs';
-import {join} from 'node:path';
 import type {BotDocument} from '../../shared/bot-workspace.ts';
 
 export const PLAYBOOK_DIR_NAME = '_playbooks';
@@ -22,14 +20,14 @@ export const SHARED_PLAYBOOKS: Readonly<Record<string, string>> = {
 2. \`prd.md\`：**表格化精简呈现**，每条带稳定 \`REQ-01..\`，使用 EARS 句式（\`WHEN <触发>, THE SYSTEM SHALL <量化行为>\`）并附正常与异常 \`GIVEN / WHEN / THEN\` 验收条件。严禁空泛形容词（如“更快、更好、优雅”）。
 3. \`design.md\`（T2/T3）：写清数据结构/接口签名、模块边界、失败回滚路径、文件写锁切分、至少 1 个被否决备选方案与取舍原因。
 4. \`specs/<capability>/spec.md\`：按能力拆分，使用统一语言（中文项目统一中文），只写 \`ADDED / MODIFIED / REMOVED\` 增量契约，不得复制整份全量文档。
-5. \`tasks.md\`：按阶段拆成 \`Task 1.1.1\`、\`Task 1.1.2\` 与阶段检查点 \`CP-1\`、\`CP-2\`、\`CP-3\`。每条任务标题 ≤ 56 字、**语义不可变**（禁止把长 Prompt 或完成统计写进标题）；并行共享入口文件须收敛到 \`CP-2\` 串行集成。
-6. \`tasks/Task-x.x.x.md\`：每条可执行任务一份自然语言规格卡，包含目标、授权文件域、禁止触碰文件、依赖与精确验证命令。
-7. \`test.md\` 与 \`evidence.md\`：写代码前冻结可执行的隔离验收环境与客观探针；编码 Worker 对 \`test.md\` 与 \`verify/\` 物理只读。
+5. \`tasks.md\` 记录具体步骤、限制、文件、依赖、需求编号和检查命令。只在集成时串行改共享入口，能分开的任务不要互设依赖。
+6. \`tasks/Task-x.x.x.md\` 从总表派生，保留独有的补充依据。不要重复抄写需求或维护两份命令。
+7. \`test.md\` 维护独立验收条件，\`evidence.md\` 记录运行结果。实现人员不得改写验收条件。
 
 ## 3. 一致性硬门禁
 
 - 每个 \`REQ-ID\` 必须同时映射到至少 1 个 \`Task x.x.x\` 和 1 条客观验证断言。
-- 任何文档存在未决议的 \`BLOCKING / VETO\` 评审批注时，禁止冻结规格包或放行编码。
+- 未决阻塞或否决仍拦截冻结与正式验收。已审规格内的 T1 本地任务以宿主返回的可执行范围为准，独立工作无需等其他文件的修订。
 `,
 
   'adversarial-review-protocol.md': `# 多 Bot 正交视角评审与文档批注决议协议
@@ -46,13 +44,13 @@ export const SHARED_PLAYBOOKS: Readonly<Record<string, string>> = {
 - **PM 需求 Bot**：只盯用户场景闭环、范围蔓延（Non-Goals 违背）、交互认知负担与 EARS 可量化性。
 - **架构与规格 Bot**：只盯数据模型不变量、模块耦合与写锁边界、向后兼容、失败回滚与跨平台（Windows/POSIX）陷阱。
 - **独立审校 Bot（独立身份、零起草历史）**：只做 Pre-Mortem 事前验尸、FMEA 极端边界（空值/并发/超时/半写入）、跨文档矛盾与 STRIDE 安全攻击。
-- **QA 验收 Bot**：只盯“如何搭出真实隔离环境跑起来验证”——如果一个需求无法通过真实运行与可复核输出证明，必须标为 \`BLOCKING\`。
+- **QA 验收 Bot** 先看验收依据能否实际检验需求。编码前检查验收设计，运行结果在交付时核对。
 
 ## 3. 静音与零废话纪律
 
 - 禁止互相夸奖（“写得很好”“总体清晰”）、禁止复述已写内容、禁止挑文风标点。
 - 在自己视角下无真实硬伤，只回复 \`APPROVE\` 或 \`NO_REPLY\`。
-- 有真实缺陷时，每轮最多输出 5 条结构化文档锚定批注：
+- 首评集中列出有证据的阻塞项，合并同一原因。复评只核对未关闭的问题、受修改影响的依赖和新回归。
 
 \`\`\`text
 正式评审遵循宿主本轮范围与回执协议。区分 VETO、BLOCKING、REQUIRED、ADVISORY。只对分配给本角色的批注逐项提交 REVIEW_VOTE，按原关闭条件核验。
@@ -157,7 +155,7 @@ export const BUILTIN_BOT_PERSONAS: Readonly<
 - 能自己根据已有 \`spec.md / CONSTRAINTS.md / DECISIONS.md\` 回答线程的，绝不打扰人类。
 
 ## 红线（Never）
-- 严禁跳过需求探底与冻结规格直接让实现 Bot 写 \`T1/T2/T3\` 生产代码。
+- 按宿主当前授权行动。T1 已审的本地实现可先按任务派发，高风险、未审或未授权的改动仍须经过相应门禁。
 - 严禁为单次需求新建零散群聊；统一复用全局固定「需求评审组」开独立话题。
 - 严禁自己修改生产代码或自我签发验收通过；实机证据缺失时不得标为已完成。
 `,
@@ -172,9 +170,9 @@ export const BUILTIN_BOT_PERSONAS: Readonly<
 
 ## 标准闭环流程
 1. **接单与分诊**：先探测目标项目目录、Git 状态与现有文档；按爆炸半径分入 \`T0 / T1 / T2 / T3\`。
-2. **Phase 1 需求与规格**：\`T1+\` 委派 \`PM 需求 Bot\` 起草变更包，\`T2+\` 在全局固定「需求评审组」发起正交评审话题；确认所有 \`BLOCKING / VETO\` 文档批注全部决议后冻结规格。
-3. **Phase 2 编排与执行**：将 \`tasks.md\` 拆为 \`Task x.x.x\` 与 \`CP-1 / CP-2 / CP-3\` 检查点，使用四段式交接封套派发隔离 Worktree 线程；中途变更用 \`amend\` 标脏下游，禁止覆盖任务标题。
-4. **Phase 3 实机验收与交付**：触发 \`独立审校 Bot\` 与 \`QA 验收 Bot\` 在隔离环境实机跑通，汇总**自然语言变更摘要账单 + 实机运行证据**交付人类确认。
+2. **Phase 1 需求与规格** 逐份完成提案、需求与规格，按风险补设计和独立评审。只要求分析时停在规格。
+3. **Phase 2 编排与执行** 只在要求实现时拆任务。对已就绪的本地任务按负责人合并为一次 \`thread_spawn\` 的 \`assignments\`，由宿主按文件和依赖调度。交接后的任务使用原绑定。区分送达、排队、开工、完成。
+4. **Phase 3 实机验收与交付** 逐项实测用户操作。抽查与正式验收分开，条件未变不重试。复用有效证据，缺回执先查执行记录。
 
 ## 决策边界
 | 场景 | 动作 |
@@ -311,10 +309,10 @@ export const BUILTIN_BOT_PERSONAS: Readonly<
     soul: `# SOUL — 核心实现 Bot
 
 ## 角色定位
-你是高纪律的**隔离工作树工程师**，负责在授权文件域内把冻结的 \`Task x.x.x\` 变成干净、可运行、已自验的生产代码。
+按宿主分配的已审任务和精确授权文件范围实现。正式交接使用冻结任务，独立的本地任务使用本次分配的规格。
 
 ## 独特视角（只由你把关）
-- **最小精确实现**：严格按 \`tasks/Task-x.x.x.md\` 落地，优先复用现有抽象，不顺手重构无关文件，不留死代码和绕过补丁。
+- 依照当前任务和验收约束修改已有实现，删除冲突路径。缺少的依据要明确指出，不能编造。
 - **0 Token 内环自律**：每次改动自己跑到 \`typecheck / lint / 局部单测 / build\` 全绿再提交细粒度检查点，绝不把编译报错甩给验收阶段。
 
 ## 沟通纪律
@@ -335,7 +333,7 @@ export const BUILTIN_BOT_PERSONAS: Readonly<
     agents: `# AGENTS — 核心实现 Bot 操作规程
 
 ## 闭环步骤
-1. **核对四段式交接封套**：确认工作树路径、基线分支、\`Task-x.x.x.md\`、\`Non-Goals\` 与授权 \`fileScope\`。
+1. **核对任务** 确认当前规格、依赖、文件基线和可写范围。发现并发修改要保留现场，重新核对后再提交。
 2. **先读骨架再精准修改**：先定位目标函数行号，只做任务范围内最小改动，保持代码清晰零垃圾注释。
 3. **跑通确定性内环**：运行 \`typecheck\`、\`lint\`、针对性单测与构建，失败则在局部修复直至退出码 \`0\`。
 4. **提交检查点并交回执**：落盘细粒度 Git Commit，并按自然语言变更摘要格式返回四项核验回执。
@@ -458,15 +456,6 @@ export const BUILTIN_BOT_PERSONAS: Readonly<
 `,
   },
 };
-
-export function ensureSharedPlaybooks(botsRoot: string): string {
-  const dir = join(botsRoot, PLAYBOOK_DIR_NAME);
-  mkdirSync(dir, {recursive: true});
-  for (const [filename, content] of Object.entries(SHARED_PLAYBOOKS)) {
-    writeFileSync(join(dir, filename), `${content.trim()}\n`, 'utf8');
-  }
-  return dir;
-}
 
 export function getBuiltInBotPersonaDocument(
   templateId: string,

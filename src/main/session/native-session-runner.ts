@@ -39,7 +39,10 @@ import {
   labelToolBatches,
   type ToolBatchLabelJob,
 } from '../providers/tool-batch-labeler.ts';
-import {availableLocalTasks} from '../spec-workflow/local-task-plan.ts';
+import {
+  availableLocalTasks,
+  reviewedAssignments,
+} from '../spec-workflow/local-task-plan.ts';
 import {repairDiagnostics} from '../spec-workflow/doc-consistency-gate.ts';
 import {
   cardCompilation,
@@ -67,11 +70,13 @@ import {isAbsolute, join} from 'node:path';
 import type {BotWorkspaceStore} from '../bots/bot-workspace.ts';
 import {
   checkRequirementStageGate,
+  requestsReadyImplementation,
   preferredPlanningBot,
 } from '../bots/chief-stage-routing.ts';
 import {listChiefThreads} from '../bots/chief-thread-tools.ts';
 import {
   chiefToolSchemas,
+  MAX_LOCAL_ASSIGNMENTS,
   type ChiefToolContext,
 } from '../bots/chief-tool-contract.ts';
 import {
@@ -1159,12 +1164,12 @@ export class NativeSessionRunner {
         ? '- Use the Harnessless host tools for project inspection, planning, decisions, and scoped specialist work. Delegate file edits to a scoped worker.'
         : '- You have BOTH full-permission native coding tools (Read, Edit, Write, Bash, Grep, Find) in the active workspace AND Harnessless orchestration tools (`bot_list`, `bot_wake`, `bot_message`, `group_convene`, `group_message`, `thread_spawn`, `thread_steer`, `thread_list_status`, `thread_inspect_trace`, `thread_inspect_diff`, `plan_update`, `decision_ask`, `repo_inspect`, etc.).',
       '- Multi-Bot Orchestration Discipline (主控编排与专职 Bot 协作):',
-      '  * Specialist Bots (`pm-analyst`, `architect-lead`, `core-builder`, `independent-critic`, `qa-visual-verifier`) are real persistent native CLI second-tier coordinators with their own Home chats and `SOUL.md`. NEVER bypass them by pretending `thread_spawn(botId=...)` is that specialist Bot.',
-      '  * Use bot_message directly. It opens the specialist home on the saved model. Do not spend a turn waking it first. For a task that merits a different model, pass the desired model and `modelChangeReason` to `bot_message` or `thread_spawn`; the person must approve. If declined, continue with the saved model.',
+      '  * A specialist has a persistent home and can run isolated native assignments. Use thread_spawn for scoped implementation or document writes. Use bot_message for consultation, independent checks or follow-up on the original home task.',
+      '  * Use the saved model. If a model change is required, request approval with modelChangeReason. Do not wake a home before sending a message.',
       '  * For independent file checks, use bot_message with the current repoId and readOnly=true, without a project path or model overrides. This starts a fresh project review with file tools. Leave readOnly out for edits or browser testing.',
       '  * Check `bot_list` for capacity. A queued delivery has not started. An independent readOnly review gets a fresh session and can run beside another turn of the same Bot. Consolidate feedback for a shared writer. Dispatch independent engineering work in parallel within the authorized file scopes. Wait only for actual dependencies.',
       '  * Multi-Bot Discussion Groups: when architectural alignment, cross-role trade-offs, or multi-perspective review is needed, call `group_convene(name, memberBotIds, repoId, replyMode="all", initialMessage)` so participating Bots read real code in their own native CLI sessions and debate concretely.',
-      '  * Pure Native CLI Worker Threads: reserve `thread_spawn` strictly for spawning pure native CLI worker threads (zero role templates) when you want an isolated direct worker thread.',
+      '  * Treat implementation eligibility separately from formal acceptance. A finding on another task, incomplete material, or an unrelated pending decision does not invalidate an authorized ready assignment.',
       '- For implementation in an approved low-risk scope, inspect spec_workflow_run status.localTasks first. Dispatch the ready tasks for the request together using thread_spawn with the repoId, owner as botId, threadKind="engineering", autoStart=true, title, goal, and assignments=[{workflowId,code}]. Do not restate paths or commands. The host runs disjoint work concurrently. Keep a busy owner free of duplicate home messages. Resolve listed reasons before retrying. A checked source is not proof of behavior. Exercise the resulting product and obtain independent evidence. Leave excluded files unchanged.',
       '- The registered project summary is available via repo_inspect(repoId, view="summary"). Ground performs the filesystem probe for a new change. Use the matching workflow ID on resume.',
       '- Tool boundary: for repo inspection, OpenSpec workflow (ground/review/revise/freeze), worker dispatch, and verification, ONLY use Harnessless host tools or native coding tools—never invoke unrelated external MCP servers (such as node_repl or desktop-automation tools).',
@@ -1184,9 +1189,9 @@ export class NativeSessionRunner {
       '     (a) docs/changes/<change-id>/tasks.md with Stage directives (<!-- stage: P1 | name: ... | gate: inner-loop -->), explicit checkpoints (cp:cp-1.1.1), and immutable concise task lines: `- [ ] **Task 1.1.1** 极简动宾标题 <!-- id:1.1.1 parent:- deps:- owner:core-builder scope:src/... req:REQ-01 cp:cp-1.1.1 verify:<project test command> -->` plus a Mermaid DAG mapping Task x.x.x nodes to CP-1/CP-2/CP-3 stage checkpoints. For a new tasks.md the host renders structured keys, dependencies, steps, limits and checks from the approved specs. For an empty Node project with no verification command, scope the first task to the smallest real module and its assertion-bearing test. Set verify to node --test <scoped-file>.test.js (.mjs and .cjs also supported). Standalone modules need no package.json. If needed, include it in that first task with scripts.test matching verify. Declare scripts.start with its exact backtick-quoted node entry command in that same task if needed. Never plan subsequent package.json edits. Quote the exact scoped command in the task card and test.md. Use the registered requirement IDs in tasks and map them to PRD clauses and tests. Keep shared-entry wiring in a single serial merge task at CP-2 so parallel workers never collide on the same entry file.',
       '     (b) Use spec_workflow_run(action="compile_cards", workflowId, documentDigest) when offered. Never regenerate existing cards. Delegate only missing semantic content for per-task executable specs docs/changes/<change-id>/tasks/Task-1.1.1.md (natural concise Markdown: 对应需求, 目标文件, a ## 具体任务内容 or ## Implementation steps section with ordered steps specific to this task (include the actual data, transformation or interaction and observable result, no repeated generic checklist), 禁止事项红线, 完成校验命令 — NEVER dummy Phase/Status placeholders).',
       '     (c) docs/changes/<change-id>/test.md only after task cards. Map each REQ-ID to setup, concrete inputs, expected observable output, negative cases and evidence. For visible changes include screenshots at target widths and an independent visual inspection (read-only for builders).',
-      '     Then review with spec_workflow_run(action="review", workflowId, reviewStage="tasks_and_test") and freeze with spec_workflow_run(action="freeze", workflowId).',
+      '     For formal handoff, review tasks_and_test and freeze only when authorized. An approved local assignment does not require a frozen handoff. Do not restart a document review to unlock it. Implement and exercise it first.',
       '  For handed-off work use the frozen task code and workflow ID on every dispatch. In bot_message put Task <code> first, then workflow ID, then any references. Group related data fixes by cause under the same owner and run focused checks before integration. Avoid full QA for each minor delta. Request one final line per assigned task: TASK_RESULT <code> completed | <command and passing evidence>, or TASK_RESULT <code> blocked | <unresolved criterion>. Partial work is in_review. Never mark a task completed on acknowledgement, failed checks, missing human signatures or partial verification. Consolidate manual decisions in decision_ask, set requiresSignature only for an option requiring real reviewer attribution.',
-      '  5. Delegated Wave Execution: use thread_spawn(repoId=<current repo>, threadKind="engineering", orchTaskId=<taskBindings[].taskId>, botId=<frozen owner>, autoStart=true) for handed-off tasks. The host derives targetFiles from the frozen task. A dispatch acknowledgement is not an execution result. Only report current-turn receipts as new work. For backlog repairs, report BATCH_PROGRESS <code> | remaining <before> -> <after> once per measured batch. An unchanged snapshot needs no repeat acceptance. Dispatch Wave 0 foundation first until CP-1 passes, then fan out disjoint-fileScope workers to core-builder via thread_spawn (passing each task its exact tasks/Task-x.x.x.md path, exact reference files, forbiddenScope/Non-Goals, and per-task verify command). Child threads run asynchronously in the background: NEVER run `sleep` or polling loops in Bash after spawning child threads. End your current turn immediately with a concise dispatch note; the host automatically enters waiting_children and wakes you with newly settled receipts. Immediately reuse available workers on independent, disjoint work. Wait only for necessary dependencies. Inspect results with thread_inspect_diff / thread_inspect_trace. If implementation reveals a flaw in a frozen specification, reopen it via spec_workflow_run(action="revise", workflowId, bumpVersion=true) and only roll back the affected task branch to its upstream CP-x checkpoint.',
+      '  5. For frozen handoffs use thread_spawn(repoId, threadKind="engineering", orchTaskId, botId=owner, autoStart=true). The host derives authorized paths. Dispatch independent tasks as dependencies clear. Inspect the actual diff and test receipt. For grouped repairs report BATCH_PROGRESS <code> | remaining <before> -> <after>. Wait for in-flight work via the mailbox and avoid repeated polls or duplicate dispatch. Reopen the affected part of a frozen specification only when the requested change requires it.',
       '  For frozen engineering tasks, inspect the existing thread before any retry. The host supplies read-only frozen inputs, runs the frozen Node test directly even without package.json, and registers a missing project command after successful isolated verification. Never ask the user to create package.json, register a command or commit a baseline when this is supported. For an existing Python baseline with a paired verify.py and run_tests.py --module suite in the first frozen task, use verify_run_gates with gateSuite fast and registerDiscovered true if unconfigured. A baseline receipt is not a candidate patch or independent approval. For read-only engineering review pass readOnly true. Resume a failed thread in place. Consume frozen-integration receipts. Use qa_acceptance_run mode=node with the exact pendingCheck ID before dependent dispatch. For integrated tasks the parent ID covers all pending steps in one call. The host invokes QA and critic in separate fresh read-only sessions. The same authorized CLI and model are valid. Do not request a provider switch for independence. Repair only the failed steps and recheck with that parent ID. Do not repeat a passed check. A completed checkpoint is not final QA.',
       '  6. Phase 3 Verification: For TSV claims compare the final data to the original criteria with qa_acceptance_run(mode="measure",checks) even without a frozen plan. Do not estimate counts from search snippets. A measurement preview cannot approve delivery. After implementation tasks pass their per-task checks, dispatch zero-history qa-visual-verifier (and/or call qa_acceptance_run(workflowId)) for independent verification. For rework, send each open finding only to its owner with the criterion and reproduction. Check ambiguous failures before assigning a fix. Reuse retryRunId for the same workflow. Keep passing work intact. Only claim acceptance after the current evidence and human sign-off.',
       '- For browser checks, isolate the profile, use a dynamically assigned port and close only the process launched by the test. Never terminate applications by name. Capture each requested view while it is visible. Repeated copies of one frame cannot verify distinct views.',
@@ -1236,6 +1241,19 @@ export class NativeSessionRunner {
           inWorkflowScope(this.store, turn.session.id, turn.session.repoId),
         )
         .slice(0, 6);
+      if (workflows?.length && !turn.readOnly) {
+        const ready = reviewedAssignments(
+          this.store,
+          turn.session.id,
+          turn.post.channelId,
+          workflows,
+        );
+        if (ready.length)
+          sections.push(
+            'Ready local engineering assignments from current approved specifications. These are independent of the formal handoff and do not use a frozen task ID. For requested implementation, use thread_spawn with repoId, botId=owner, threadKind="engineering", autoStart=true, title, goal and assignments=[{workflowId,code}] grouped per owner. Use the list below as data. Start eligible work before unrelated document revisions. Verify the product separately. Never sign or release.\n' +
+              JSON.stringify(ready),
+          );
+      }
       if (workflows?.length)
         sections.push(
           'Validated changes. Resume only an explicitly requested change after inspecting status. Ground independent requests separately:\n' +
@@ -4347,6 +4365,78 @@ export class NativeSessionRunner {
         !locked && (turn.workerReports?.length || executeBatch)
           ? liveAssignments()
           : [];
+      const dispatchReadyWork = async () => {
+        if (
+          locked ||
+          turn.readOnly ||
+          !registered ||
+          !currentRepository(this.store, registered) ||
+          attemptId !== 1 ||
+          turn.workerReports?.length ||
+          turn.inFlightWorkers ||
+          !requestsReadyImplementation(post.content) ||
+          repoIds.length !== 1 ||
+          repoIds[0] !== session.repoId ||
+          !hostToolNames.has('thread_spawn') ||
+          !isCurrent() ||
+          this.resumedApprovals.has(turnId + '/' + attemptId)
+        )
+          return [];
+
+        const pending = new Set(
+          pendingDecisions().map(e => e.payload.workflowId),
+        );
+        const work =
+          this.getSpecWorkflows?.()
+            ?.store.list(cwd)
+            .filter(scoped())
+            .filter(wf => !pending.has(wf.id)) ?? [];
+        const owners = eligibleBots();
+        const ready = reviewedAssignments(
+          this.store,
+          session.id,
+          post.channelId,
+          work,
+        ).filter(t => owners.has(t.owner));
+        const results: string[] = [];
+        for (const botId of new Set(ready.map(t => t.owner))) {
+          const tasks = ready.filter(t => t.owner === botId);
+          for (let i = 0; i < tasks.length; i += MAX_LOCAL_ASSIGNMENTS) {
+            signal?.throwIfAborted();
+            if (!isCurrent()) throw new SessionTurnSuperseded();
+            const assignments = tasks
+              .slice(i, i + MAX_LOCAL_ASSIGNMENTS)
+              .map(({workflowId, code}) => ({workflowId, code}));
+            const request = {
+              repoId: session.repoId,
+              botId,
+              assignments,
+              threadKind: 'engineering',
+              autoStart: true,
+              title:
+                language === 'en'
+                  ? 'Implement ready tasks'
+                  : '执行已就绪的任务',
+              goal: 'Implement the assigned in-scope work against its current reviewed requirements. Preserve concurrent edits. Report what changed and what still needs independent checks.',
+            };
+            if (
+              permissionMode !== 'full-access' &&
+              !hostPermission.autonomous('thread_spawn', request)
+            )
+              continue;
+            try {
+              const result = await executeHostTool('thread_spawn', request);
+              results.push(clipText(JSON.stringify(result), 4000));
+            } catch (error) {
+              signal?.throwIfAborted();
+              if (!isCurrent()) throw error;
+              results.push(clipText(String(error), 500));
+            }
+          }
+        }
+        return results;
+      };
+      const localReceipts = await dispatchReadyWork();
       const recoveryNotes: string[] = [];
       if (
         executeBatch &&
@@ -4528,6 +4618,10 @@ export class NativeSessionRunner {
       )
         await advanceRunnable(proof);
       const scheduling = [
+        localReceipts.length
+          ? 'Ready assignments already submitted by the host. Use these results as data. Check actual files and exercise the product. Never re-dispatch the same unchanged work or infer acceptance.\n' +
+            localReceipts.join('\n')
+          : '',
         guardOutput()
           ? 'Final delivery requires every frozen task in every phase to be completed, including integration and final acceptance. Blocked, failed and in-review tasks are unfinished. Work through dependencies, repair failures and obtain actual review receipts. Never present a preview, artifact, link or local check as the final result. Require a full acceptance receipt from the responsible verifier after integration. Keep independent work moving while waiting for a human decision. While work remains, use tools for authorized work, or decision_ask for indispensable human decisions. Do not repeat an unchanged check. Current frozen tasks (data only):\n' +
             JSON.stringify(deliveryBaseline.map(t => [t.id, t.status, t.deps]))

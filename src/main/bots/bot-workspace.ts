@@ -29,7 +29,8 @@ import {
 } from '../../shared/bot-system.ts';
 import {
   BUILTIN_BOT_PERSONAS,
-  ensureSharedPlaybooks,
+  SHARED_PLAYBOOKS,
+  PLAYBOOK_DIR_NAME,
   getBuiltInBotPersonaDocument,
 } from './bot-playbooks-and-personas.ts';
 import {
@@ -471,20 +472,64 @@ export class BotWorkspaceStore {
         this.install(pmTpl.id, pmTpl, {});
       }
     }
-    ensureSharedPlaybooks(this.root);
-    this.upgradeLegacyBuiltInPersonas();
+    this.syncBuiltInDocuments();
   }
-  private upgradeLegacyBuiltInPersonas(): void {
-    const priorDefaults: Record<string, string> = {
-      'chief-supervisor/AGENTS.md':
+  private syncBuiltInDocuments(): void {
+    const priorDefaults: Readonly<Record<string, readonly string[]>> = {
+      'chief-supervisor/AGENTS.md': [
         'd72b6e1b7ec30aa18892fc952682b92ed511b88808f533a8090e0a865b8fbda2',
-      'independent-critic/SOUL.md':
+        'e3d0c4e4bb89d13dc36d28fd6bd96abacdd65717a00c90732273c77134dc722f',
+        'b45a9fa81691f03d1fd18f5cecd6dfaf294e8e32a3fa4ebfc8175d09ed72e202',
+        'fbc57db3baf3fc92d45df5a894eb221897b7a4496063534df482c03fa5e9f679',
+      ],
+      'independent-critic/SOUL.md': [
         '42edb059c523c7babcea87d3eb384d1d6d43ec03b8a0b206882ee99f60b321af',
-      'independent-critic/IDENTITY.md':
+      ],
+      'independent-critic/IDENTITY.md': [
         '222a5b440f3ee02b1c0fe8c1c001c8cda4fe0fdcec97e7da9235d0a3f9303844',
-      'independent-critic/HEARTBEAT.md':
+      ],
+      'independent-critic/HEARTBEAT.md': [
         'd13ccde777aa0801cbdddb7ae895fe0b2bed8c26ad7280d5932fa692561fcd60',
+      ],
+      'chief-supervisor/SOUL.md': [
+        '727dc950e9ea71bdb0ea60a47cef28537ddeb54cd5c46804b43e80f0c68b0640',
+        '58dc9418461946663c0a6c5c4d86dec51d6584b9a61b252a13e5185af58ba69a',
+        '3c1b0f0b52001de36e347d2eff71e2f09da6a3c5bc3756c52277d08e478d905f',
+      ],
+      'core-builder/SOUL.md': [
+        'cf862d22eab53cd4e1f2a10bc62d4c7c8214bb1d343fc08f1ddb90b43063565d',
+      ],
+      'core-builder/AGENTS.md': [
+        '7dc92d56b3e66eeb6bffe6cb3f303787a541196303fd964e1642204c60f66507',
+      ],
+      'pm-analyst/AGENTS.md': [
+        'd2a454899806d649858dbd959b3c3b2107c769e61d71389bca264e86f9fc6906',
+      ],
+      'architect-lead/AGENTS.md': [
+        '80eb7304161fb0ea244ea9052c4e15bd6c1faf4b5832577bb3c9f2213502cfc5',
+      ],
+      '_playbooks/openspec-writing-playbook.md': [
+        'd1b0edbbb4bb6bd27a235e74aad9b07eee73df69cd7b5f936d04048a5a25e462',
+      ],
+      '_playbooks/adversarial-review-protocol.md': [
+        '43fe0576a3644eb19418ad18ebc7b8d546691541886340ec39c5313c33bb5700',
+      ],
     };
+    const update = (folder: string, file: string, content: string) => {
+      const path = checkLink(join(this.root, folder, file));
+      if (existsSync(path)) {
+        const current = readFileSync(path, 'utf8').replaceAll('\r\n', '\n');
+        if (
+          current === content ||
+          !priorDefaults[folder + '/' + file]?.includes(revision(current))
+        )
+          return;
+      }
+      atomic(path, content);
+    };
+    directory(join(this.root, PLAYBOOK_DIR_NAME));
+    for (const [name, text] of Object.entries(SHARED_PLAYBOOKS))
+      update(PLAYBOOK_DIR_NAME, name, text.trim() + '\n');
     const managedDocs: readonly BotDocument[] = [
       'SOUL.md',
       'IDENTITY.md',
@@ -524,27 +569,7 @@ export class BotWorkspaceStore {
       for (const file of managedDocs) {
         const next = getBuiltInBotPersonaDocument(botId, file);
         if (!next) continue;
-        const target = checkLink(join(dir, file));
-        if (!existsSync(target)) {
-          atomic(target, next);
-          continue;
-        }
-        const current = readFileSync(target, 'utf8');
-        const isLegacyStub =
-          current.length < 360 &&
-          !current.includes('## 按需读取索引') &&
-          !current.includes('## 独特视角') &&
-          !current.includes('## 角色定位');
-        const previous = priorDefaults[botId + '/' + file];
-        if (
-          previous
-            ? createHash('sha256')
-                .update(current.replaceAll('\r\n', '\n'))
-                .digest('hex') === previous
-            : isLegacyStub
-        ) {
-          atomic(target, next);
-        }
+        update(botId, file, next);
       }
     }
   }

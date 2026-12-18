@@ -17,12 +17,38 @@ import {
 import {
   checkRequirementStageGate,
   isNewRequirementOrGreenfieldRequest,
+  requestsReadyImplementation,
 } from '../../src/main/bots/chief-stage-routing.ts';
 import {
   createChiefThreadHandlers,
   getChiefThread,
 } from '../../src/main/bots/chief-thread-tools.ts';
 import {createChiefTools} from '../../src/main/bots/chief-tools.ts';
+
+test('automatic dispatch requires an explicit request for all ready local work', () => {
+  assert.equal(
+    requestsReadyImplementation(
+      '把当前项目里所有已就绪的本地实现任务并行派出去。',
+    ),
+    true,
+  );
+  assert.equal(
+    requestsReadyImplementation(
+      'Run all ready implementation tasks in this project.',
+    ),
+    true,
+  );
+  for (const request of [
+    '哪些任务可以并行实现？',
+    '列出当前项目所有已就绪的实现任务，不要派工。',
+    '只派任务 1.1.1，其他就绪任务先别做。',
+    '继续验收本项目所有已完成的实现。',
+    'Do not run all ready implementation tasks in this project.',
+    'Can you run all ready implementation tasks in this project?',
+    'Run all ready implementation tasks in this project except billing.',
+  ])
+    assert.equal(requestsReadyImplementation(request), false, request);
+});
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', args, {

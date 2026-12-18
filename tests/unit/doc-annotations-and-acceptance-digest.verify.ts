@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync, mkdirSync, rmSync, writeFileSync} from 'node:fs';
+import {
+  mkdtempSync,
+  mkdirSync,
+  rmSync,
+  writeFileSync,
+  readFileSync,
+} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {execFileSync} from 'node:child_process';
 import {join} from 'node:path';
@@ -12,7 +18,7 @@ import {
 } from '../../src/main/spec-workflow/doc-review-annotations.ts';
 import {
   BUILTIN_BOT_PERSONAS,
-  ensureSharedPlaybooks,
+  PLAYBOOK_DIR_NAME,
   SHARED_PLAYBOOKS,
 } from '../../src/main/bots/bot-playbooks-and-personas.ts';
 import {BotWorkspaceStore} from '../../src/main/bots/bot-workspace.ts';
@@ -88,19 +94,21 @@ test('doc review annotation gate blocks resolution without consensus and unblock
 test('pointer-indexed built-in personas reference shared playbooks without dumping full manuals', () => {
   const dir = mkdtempSync(join(tmpdir(), 'harnessless-playbooks-'));
   try {
-    ensureSharedPlaybooks(dir);
     const store = new BotWorkspaceStore(dir);
     try {
       assert.equal(
         store.list().length,
-        6,
+        Object.keys(BUILTIN_BOT_PERSONAS).length,
         '_playbooks directory must not break BotWorkspaceStore.list()',
       );
+      for (const [name, text] of Object.entries(SHARED_PLAYBOOKS))
+        assert.equal(
+          readFileSync(join(store.root, PLAYBOOK_DIR_NAME, name), 'utf8'),
+          text.trim() + '\n',
+        );
     } finally {
       store.close();
     }
-    assert.equal(Object.keys(SHARED_PLAYBOOKS).length, 4);
-    assert.equal(Object.keys(BUILTIN_BOT_PERSONAS).length, 6);
     for (const persona of Object.values(BUILTIN_BOT_PERSONAS)) {
       assert.ok(
         persona.agents.includes('../_playbooks/'),

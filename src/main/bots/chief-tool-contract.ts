@@ -10,6 +10,7 @@ import {
   type Validated,
 } from '../core/schema-dsl.ts';
 
+export const MAX_LOCAL_ASSIGNMENTS = 16;
 const title = dslString(240, 1);
 const goal = dslString(6000, 1);
 const paths = dslArray(dslString(512, 1), 0, 48);
@@ -137,7 +138,7 @@ export const chiefToolSchemas = {
             code: dslString(80, 1, /^[\w-]+(?:\.[\w-]+)*$/),
           }),
           1,
-          16,
+          MAX_LOCAL_ASSIGNMENTS,
         ),
       ),
       threadKind: dslOptional(
