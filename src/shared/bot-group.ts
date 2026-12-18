@@ -82,7 +82,8 @@ export interface BotGroupTurn {
   readonly durationMs?: number;
   readonly transcriptPath?: string;
   readonly providerSessionId?: string;
-  readonly startedAt: string;
+  readonly queuedAt?: string;
+  readonly startedAt?: string;
   readonly completedAt?: string;
 }
 

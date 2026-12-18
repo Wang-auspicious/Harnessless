@@ -138,6 +138,7 @@ import {buildJournalItemKey} from '../../shared/session-journal-types.ts';
 import {UpstreamCommandHub} from '../orchestration/command-hub.ts';
 import {TaskGitCandidate} from '../git/task-git-candidate.ts';
 import {OrchestrationStore} from '../orchestration/index.ts';
+import {executionBudget} from '../orchestration/execution-topology-router.ts';
 
 export interface MasterAgentEngineOptions {
   readonly guestBackend?: ProductGuestBackend;
@@ -521,6 +522,8 @@ export class MasterAgentEngine {
     });
     this.botGroups = new BotGroupRuntime({
       db: this.store.db,
+      budget: executionBudget(this.store),
+      onDispatchStarted: id => this.orchestration.markDispatchStarted(id),
       dataDir: this.dataDir,
       botWorkspaces: this.botWorkspaces,
       gateway: this.gateway,

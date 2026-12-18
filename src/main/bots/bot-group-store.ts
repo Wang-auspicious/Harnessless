@@ -953,7 +953,10 @@ export class BotGroupStore {
           'UPDATE bot_group_operations SET status=?, updated_at=? WHERE operation_id=?',
         )
         .run('running', now, operationId);
-      this.patchTurnInMessage(row.message_id, operationId, {status: 'running'});
+      this.patchTurnInMessage(row.message_id, operationId, {
+        status: 'running',
+        startedAt: now,
+      });
       return true;
     });
   }
@@ -1249,7 +1252,8 @@ export class BotGroupStore {
         this.patchTurnInMessage(delivery.messageId, delivery.operationId, {
           status: 'queued',
           error: undefined,
-          startedAt: now,
+          queuedAt: now,
+          startedAt: undefined,
           completedAt: undefined,
           reply: null,
           quiet: undefined,
