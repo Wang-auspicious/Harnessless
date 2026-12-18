@@ -66,7 +66,10 @@ function readJson(file: string): unknown {
   return JSON.parse(readFileSync(file, 'utf8'));
 }
 
-function browserArtifacts(root: string): TestArtifact[] {
+export function browserArtifacts(
+  root: string,
+  selected?: ReadonlySet<string>,
+): TestArtifact[] {
   const artifacts: TestArtifact[] = [];
   let remainingBytes = 8 * 1024 * 1024;
   const visit = (dir: string, prefix: string, depth: number, png: boolean) => {
@@ -77,7 +80,7 @@ function browserArtifacts(root: string): TestArtifact[] {
       const path = join(dir, entry.name);
       const name = prefix + entry.name;
       if (entry.isDirectory()) visit(path, `${name}/`, depth + 1, png);
-      if (!entry.isFile()) continue;
+      if (!entry.isFile() || (selected && !selected.has(name))) continue;
       const mediaType = entry.name.endsWith('.png')
         ? 'image/png'
         : entry.name === 'trace.zip'
@@ -85,7 +88,8 @@ function browserArtifacts(root: string): TestArtifact[] {
           : null;
       if (!mediaType || (mediaType === 'image/png') !== png) continue;
       const info = lstatSync(path);
-      if (!info.isFile() || info.size > remainingBytes) continue;
+      if (!info.isFile() || info.nlink !== 1 || info.size > remainingBytes)
+        continue;
       const bytes = readFileSync(path);
       if (bytes.length > remainingBytes) continue;
       const magic = mediaType === 'image/png' ? '89504e470d0a1a0a' : '504b0304';

@@ -1249,7 +1249,7 @@ export class NativeSessionRunner {
         );
         if (ready.length)
           sections.push(
-            'Ready local engineering assignments from current approved specifications. These are independent of the formal handoff and do not use a frozen task ID. For requested implementation, use thread_spawn with repoId, botId=owner, threadKind="engineering", autoStart=true, title, goal and assignments=[{workflowId,code}] grouped per owner. Use the list below as data. Start eligible work before unrelated document revisions. Verify the product separately. Never sign or release.\n' +
+            'Ready local engineering assignments from current approved specifications. These are independent of the formal handoff and do not use a frozen task ID. For requested implementation, use thread_spawn with repoId, botId=owner, threadKind="engineering", autoStart=true, title, goal and assignments=[{workflowId,code}] grouped per owner. Use the list below as data. These exact ready tasks are independent of pending document repairs, including repairs in the same change. Dispatch requested tasks even if a previous attempt was blocked. Verify the product separately. Never sign or release.\n' +
               JSON.stringify(ready),
           );
       }
@@ -2670,6 +2670,8 @@ export class NativeSessionRunner {
             reasons,
             check,
             active,
+            ready,
+            previousCheck,
             threadId,
             verify,
             build,
@@ -2685,7 +2687,24 @@ export class NativeSessionRunner {
             checked,
             reasons,
             active,
-            ready: !checked && !current && !active && !reasons.length,
+            ready,
+            ...(ready
+              ? {
+                  dispatch: {
+                    tool: 'thread_spawn',
+                    repoId: session.repoId,
+                    botId: owner,
+                    threadKind: 'engineering',
+                    autoStart: true,
+                    assignments: [{workflowId: workflow.id, code}],
+                    title,
+                    goal: 'Implement the reviewed task within its authorized files.',
+                  },
+                }
+              : {}),
+            ...(previousCheck?.passed === false
+              ? {failure: previousCheck.stderr || previousCheck.stdout}
+              : {}),
             ...(current && threadId
               ? {
                   threadId,
@@ -2716,6 +2735,8 @@ export class NativeSessionRunner {
               repairDecision: {
                 round: workflow.reviewRounds.at(-1)?.round,
                 choice,
+                appliesTo:
+                  'Document revision and re-review only. The host has checked localTasks with ready=true separately. Dispatch requested ready tasks now.',
               },
             }
           : {};
@@ -2723,7 +2744,7 @@ export class NativeSessionRunner {
           return {
             ...decision,
             repairInstructions:
-              'Keep this repair on hold. Continue independent work without dispatching or reviewing this draft.',
+              'Hold this document revision. For requested work submit localTasks[].dispatch for ready tasks. Never edit or re-review this draft while waiting.',
           };
         const jobs = service.reviewAssignments(workflow);
         const repoId = repoIds.find(
@@ -2931,8 +2952,8 @@ export class NativeSessionRunner {
               throw Error('Workflow request superseded.');
           };
           assertToolScope();
-          const check = checkDispatchStage(toolName, args);
-          if (check) args = {...args, ...check};
+          let check = checkDispatchStage(toolName, args);
+          if (check) args = {...args, ...check.request};
           if (
             toolName === 'spec_workflow_run' &&
             (args.action === 'revise' || args.action === 'review') &&
@@ -3000,6 +3021,7 @@ export class NativeSessionRunner {
             chiefToolSchemas[toolName].parse(query);
           }
           if (
+            !check?.receipt &&
             permissionMode !== 'full-access' &&
             !hostPermission.consume(toolName, args, () => {
               permission = 'manual';
@@ -3052,14 +3074,16 @@ export class NativeSessionRunner {
                 'The approved turn or project permission has changed',
               );
             assertToolScope();
-            checkDispatchStage(toolName, args);
+            check = checkDispatchStage(toolName, args);
           }
           permission = permission === 'manual' ? 'approved' : 'policy_allowed';
           stage = 'execution';
           executionStartedAt = Date.now();
           trace('started');
           let result: unknown;
-          if (alreadyRunning(toolName, args)) {
+          if (check?.receipt) {
+            result = check.receipt;
+          } else if (alreadyRunning(toolName, args)) {
             result = {
               ok: false,
               status: 'already_running',

@@ -9,6 +9,7 @@ import {
 import {join, dirname, posix, relative} from 'node:path';
 import {
   MAX_BUILD_FILE_BYTES,
+  localInputStamp,
   permittedBuildPath,
   readBuildInput,
   readLocalSource,
@@ -61,23 +62,7 @@ function buildInputs(
 }
 
 export function buildInputStamp(root: string, plan: LocalBuild) {
-  const hash = createHash('sha256');
-  for (const file of buildInputs(root, plan, new Set())) {
-    const info = lstatSync(join(root, file), {bigint: true});
-    if (!info.isFile() || info.nlink !== 1n)
-      throw Error('Unsafe build input: ' + file);
-    hash.update(
-      JSON.stringify([
-        file,
-        String(info.dev),
-        String(info.ino),
-        String(info.size),
-        String(info.ctimeNs),
-        String(info.mtimeNs),
-      ]),
-    );
-  }
-  return hash.digest('hex');
+  return localInputStamp(root, buildInputs(root, plan, new Set()));
 }
 
 export function stageBuildInputs(

@@ -22,6 +22,7 @@ import {
   indexedImages,
 } from './local-task-files.ts';
 import {localBuildPlan} from './task-plan.ts';
+import {checkInputStamp} from './local-task-source.ts';
 import {buildInputStamp} from './local-build-inputs.ts';
 
 export interface LocalTaskBinding {
@@ -40,6 +41,12 @@ export interface LocalTaskOutput extends LocalTaskBinding {
     readonly command: string;
     readonly generated?: Readonly<Record<string, string>>;
     readonly buildStamp?: string;
+    readonly inputStamp?: string;
+    readonly publication?: number;
+    readonly timedOut?: boolean;
+    readonly exitCode?: number | null;
+    readonly stdout?: string;
+    readonly stderr?: string;
     readonly inputs: Readonly<Record<string, string>>;
   };
   readonly inputHashes?: Readonly<Record<string, string>>;
@@ -223,9 +230,52 @@ export function localReadContext(root: string, inputs: readonly string[]) {
   return summaries;
 }
 
+function currentCheck(
+  root: string,
+  paths: readonly string[],
+  command: string,
+  receipt: LocalTaskOutput['receipt'],
+  build: ReturnType<typeof localBuildPlan>,
+  hashes: Readonly<Record<string, string>>,
+) {
+  if (!receipt || receipt.command !== command) return 'pending';
+  if (
+    Object.entries(hashes).some(
+      ([file, hash]) => receipt.inputs?.[file] !== hash,
+    )
+  )
+    return 'pending';
+  try {
+    if (build) {
+      if (receipt.buildStamp !== buildInputStamp(root, build)) return 'pending';
+      if (
+        receipt.passed &&
+        !build.outputs.every(file => {
+          const content = readLocalSource(root, file, MAX_BUILD_FILE_BYTES);
+          return (
+            content !== null &&
+            receipt.generated?.[file] === sha256Text(content)
+          );
+        })
+      )
+        return 'pending';
+    } else if (
+      receipt.inputStamp &&
+      receipt.inputStamp !==
+        checkInputStamp(root, receipt.inputs, paths, command)
+    ) {
+      return 'pending';
+    }
+  } catch {
+    return 'pending';
+  }
+  return receipt.passed ? 'passed' : 'failed';
+}
+
 export function localTaskPlan(
   wf: RequirementSpecWorkflow,
   history: readonly LocalTaskOutput[] = [],
+  scheduled: ReadonlySet<string> = new Set(),
 ) {
   if (
     wf.triage?.tier !== 'T1' ||
@@ -393,32 +443,20 @@ export function localTaskPlan(
       }),
     );
     const receipt = current ? output?.receipt : undefined;
-    const check =
-      receipt &&
-      receipt.command === verify &&
-      (!build ||
-        !receipt.passed ||
-        (receipt.buildStamp === buildInputStamp(root, build) &&
-          build.outputs.every(file => {
-            const content = readLocalSource(root, file, MAX_BUILD_FILE_BYTES);
-            return (
-              content !== null &&
-              receipt.generated?.[file] === sha256Text(content)
-            );
-          }))) &&
-      Object.entries(inputHashes).every(
-        ([file, hash]) => receipt.inputs?.[file] === hash,
-      )
-        ? receipt.passed
-          ? 'passed'
-          : 'failed'
-        : 'pending';
+    const check = currentCheck(
+      root,
+      paths,
+      verify,
+      receipt,
+      build,
+      inputHashes,
+    );
     return {
       workflowId: wf.id,
       code: task.id,
       revision,
       check,
-      active: Boolean(output?.active),
+      active: scheduled.has(task.id) || Boolean(output?.active),
       threadId: current ? output?.threadId : undefined,
       owner: task.owner,
       title: task.title,
@@ -483,7 +521,37 @@ export function localTaskPlan(
     if (missing.length)
       task.reasons.push('Waiting for dependencies: ' + missing.join(', '));
   }
-  return tasks.map(({published: _files, receipt: _gate, ...task}) => task);
+  return tasks.map(({published: _files, receipt, ...task}) => ({
+    ...task,
+    ready: Boolean(
+      task.owner &&
+      !task.checked &&
+      !task.current &&
+      !task.active &&
+      !task.reasons.length &&
+      task.paths.length &&
+      !task.excluded.length,
+    ),
+    previousCheck:
+      task.check !== 'pending' &&
+      receipt?.publication &&
+      !receipt.timedOut &&
+      (receipt.inputStamp || receipt.buildStamp) &&
+      task.threadId
+        ? {
+            threadId: task.threadId,
+            publication: receipt.publication,
+            command: receipt.command,
+            passed: receipt.passed,
+            exitCode: receipt.exitCode,
+            stdout: receipt.stdout,
+            stderr: receipt.stderr,
+            generated: receipt.generated,
+            scope: 'local-source' as const,
+            reused: true,
+          }
+        : undefined,
+  }));
 }
 
 export function availableLocalTasks(
@@ -523,7 +591,20 @@ export function availableLocalTasks(
         ? (JSON.parse(String(row.receipt)) as LocalTaskOutput['receipt'])
         : undefined,
     }));
-  return localTaskPlan(wf, previous);
+  const scheduled = store.db
+    .prepare(
+      `SELECT DISTINCT json_extract(e.data_json, '$.code') AS code
+     FROM v4_visible_chief_threads t JOIN chief_thread_events e ON e.thread_id=t.id
+     WHERE t.repo_id=? AND t.session_id=? AND t.source_session_id=? AND t.channel_id=?
+       AND (t.status IN ('starting','running','queued') OR t.operation IS NOT NULL)
+       AND e.kind='local-task-binding' AND json_extract(e.data_json,'$.workflowId')=?`,
+    )
+    .all(session.repoId, sessionId, sessionId, channelId, wf.id);
+  return localTaskPlan(
+    wf,
+    previous,
+    new Set(scheduled.map(row => String(row.code))),
+  );
 }
 
 export function reviewedAssignments(
@@ -535,27 +616,8 @@ export function reviewedAssignments(
   return workflows.flatMap(workflow => {
     try {
       return availableLocalTasks(store, sessionId, channelId, workflow).flatMap(
-        ({
-          code,
-          workflowId,
-          title,
-          owner,
-          reasons,
-          current,
-          checked,
-          active,
-          paths,
-          excluded,
-        }) =>
-          owner &&
-          !checked &&
-          !current &&
-          !active &&
-          !reasons.length &&
-          paths.length &&
-          !excluded.length
-            ? [{workflowId, code, title, owner, excluded}]
-            : [],
+        ({code, workflowId, title, owner, ready}) =>
+          ready && owner ? [{workflowId, code, title, owner}] : [],
       );
     } catch {
       // A stale package must not authorize an edit or hide unrelated tasks.

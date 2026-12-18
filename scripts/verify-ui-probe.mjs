@@ -14,7 +14,6 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -28,6 +27,7 @@ import process from 'node:process';
 import {clearTimeout, setTimeout} from 'node:timers';
 import {URL} from 'node:url';
 import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
+import {findChromiumBinary} from '../src/main/verification/sandbox/chromium.ts';
 
 // Keep automated headless UI geometry probe deterministic and bounded in latency;
 // live official CLI execution is verified separately in tests/e2e/live-requirements-e2e.mjs.
@@ -52,37 +52,6 @@ const MIME_TYPES = {
   '.woff': 'font/woff',
   '.map': 'application/json; charset=utf-8',
 };
-
-function findChromiumBinary() {
-  if (process.env.CHROME_BIN && existsSync(process.env.CHROME_BIN)) {
-    return process.env.CHROME_BIN;
-  }
-  const localAppData = process.env.LOCALAPPDATA ?? '';
-  const exact = join(
-    localAppData,
-    'ms-playwright',
-    'chromium-1228',
-    'chrome-win64',
-    'chrome.exe',
-  );
-  if (existsSync(exact)) {
-    return exact;
-  }
-  const pwRoot = join(localAppData, 'ms-playwright');
-  if (existsSync(pwRoot)) {
-    for (const dirName of readdirSync(pwRoot).sort().reverse()) {
-      if (dirName.startsWith('chromium-')) {
-        const candidate = join(pwRoot, dirName, 'chrome-win64', 'chrome.exe');
-        if (existsSync(candidate)) {
-          return candidate;
-        }
-      }
-    }
-  }
-  throw new Error(
-    'Unable to locate Playwright Chromium binary. Set CHROME_BIN or install chromium under LOCALAPPDATA\\ms-playwright.',
-  );
-}
 
 function createStaticAndApiProxyServer(
   apiTargetUrl,
