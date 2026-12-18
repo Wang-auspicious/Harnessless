@@ -120,6 +120,92 @@ test(
   },
 );
 
+test('a queued delegation is visible only in its project and clears after delivery', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'chief-inflight-'));
+  const runtime = new ForgeRuntime({
+    dataDir: join(root, 'data'),
+    seedDemoOnEmpty: false,
+  });
+  let release!: () => void;
+  const hold = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  try {
+    const {master} = runtime;
+    const open = async (name: string) => {
+      const folderPath = join(root, name);
+      mkdirSync(folderPath);
+      const {session} = await master.onboardFolder({folderPath});
+      const channelId = master.collab.getPrimaryChannelId(session.id);
+      const {post} = await master.collab.postToChannel(session.id, {
+        content: '/projects',
+        channelId,
+        allowCli: false,
+      });
+      return {
+        sourceSessionId: session.id,
+        sourcePostId: post.id,
+        channelId,
+        language: 'en' as const,
+        readOnly: false,
+        authorizedRepoIds: [session.repoId],
+      };
+    };
+    const first = await open('first');
+    const second = await open('second');
+    const botId = 'core-builder';
+    let started!: () => void;
+    const writing = new Promise<void>(resolve => {
+      started = resolve;
+    });
+    master.gateway.invokeAgentModel = async () => {
+      started();
+      await hold;
+      return {
+        mode: 'live-api',
+        modelLabel: 'fixture',
+        providerName: 'fixture',
+        text: 'Reviewed',
+      };
+    };
+    const inspect = async (ctx: typeof first) => {
+      const {bots} = (await master.chiefTools.execute('bot_list', {}, ctx)) as {
+        bots: {
+          botId: string;
+          homeGroupId: string;
+          messages: {running: number; queued: number};
+        }[];
+      };
+      return bots.find(b => b.botId === botId)!;
+    };
+    const send = async (message: string) =>
+      (await master.chiefTools.execute(
+        'bot_message',
+        {botId, message},
+        first,
+      )) as {homeGroupId: string; messages: {running: number; queued: number}};
+    const receipt = await send('Check source records.');
+    await writing;
+    const followUpMessage = 'Check the associated images.';
+    const followUp = await send(followUpMessage);
+    const queue = await inspect(first);
+    const unrelated = await inspect(second);
+    release();
+    await master.botGroups.waitForIdle();
+    assert.equal(queue.homeGroupId, receipt.homeGroupId);
+    assert.deepEqual(queue.messages, {running: 1, queued: 1});
+    assert.deepEqual(followUp.messages, queue.messages);
+    assert.deepEqual(unrelated.messages, {running: 0, queued: 0});
+    assert.deepEqual((await inspect(first)).messages, {running: 0, queued: 0});
+    const replay = await send(followUpMessage);
+    assert.deepEqual(replay.messages, {running: 0, queued: 0});
+  } finally {
+    release();
+    await runtime.stop();
+    rmSync(root, {recursive: true, force: true});
+  }
+});
+
 test('A direct review only reads the source project in a fresh native session', async () => {
   const root = mkdtempSync(join(tmpdir(), 'hl-project-review-'));
   const runtime = new ForgeRuntime({
