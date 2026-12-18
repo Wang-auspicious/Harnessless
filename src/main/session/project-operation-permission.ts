@@ -5,6 +5,7 @@ import {
   availableWorkflow,
   packageEntry,
 } from '../spec-workflow/spec-workflow-store.ts';
+import {localTaskPlan} from '../spec-workflow/local-task-plan.ts';
 import {inWorkflowScope} from './workflow-scope.ts';
 import {
   frozenExecution,
@@ -641,6 +642,33 @@ function routineOperation(
     if (args.sessionId !== undefined && args.sessionId !== session.id)
       return false;
     const records = scope.workflows();
+    if (args.assignments !== undefined) {
+      if (
+        !only(
+          'repoId',
+          'botId',
+          'threadKind',
+          'title',
+          'goal',
+          'autoStart',
+          'assignments',
+          'mode',
+          'priority',
+          'sessionId',
+        )
+      )
+        return false;
+      const request = chiefToolSchemas.thread_spawn.parse(args);
+      return !!request.assignments?.every(ref => {
+        const workflow = records.find(w => w.id === ref.workflowId);
+        return (
+          !!workflow &&
+          localTaskPlan(workflow).some(
+            t => t.code === ref.code && t.owner === bot && t.paths.length,
+          )
+        );
+      });
+    }
     if (
       bot === 'core-builder' &&
       only(

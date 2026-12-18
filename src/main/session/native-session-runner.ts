@@ -39,6 +39,7 @@ import {
   labelToolBatches,
   type ToolBatchLabelJob,
 } from '../providers/tool-batch-labeler.ts';
+import {availableLocalTasks} from '../spec-workflow/local-task-plan.ts';
 import {repairDiagnostics} from '../spec-workflow/doc-consistency-gate.ts';
 import {
   cardCompilation,
@@ -1161,6 +1162,7 @@ export class NativeSessionRunner {
       '  * Check `bot_list` for capacity. A queued delivery has not started. An independent readOnly review gets a fresh session and can run beside another turn of the same Bot. Consolidate feedback for a shared writer. Dispatch independent engineering work in parallel within the authorized file scopes. Wait only for actual dependencies.',
       '  * Multi-Bot Discussion Groups: when architectural alignment, cross-role trade-offs, or multi-perspective review is needed, call `group_convene(name, memberBotIds, repoId, replyMode="all", initialMessage)` so participating Bots read real code in their own native CLI sessions and debate concretely.',
       '  * Pure Native CLI Worker Threads: reserve `thread_spawn` strictly for spawning pure native CLI worker threads (zero role templates) when you want an isolated direct worker thread.',
+      '- For implementation in an approved low-risk scope, inspect spec_workflow_run status.localTasks first. Dispatch the ready tasks for the request together using thread_spawn with the repoId, owner as botId, threadKind="engineering", autoStart=true, title, goal, and assignments=[{workflowId,code}]. Do not restate paths or commands. The host runs disjoint work concurrently. Keep a busy owner free of duplicate home messages. Resolve listed reasons before retrying. A checked source is not proof of behavior. Exercise the resulting product and obtain independent evidence. Leave excluded files unchanged.',
       '- The registered project summary is available via repo_inspect(repoId, view="summary"). Ground performs the filesystem probe for a new change. Use the matching workflow ID on resume.',
       '- Tool boundary: for repo inspection, OpenSpec workflow (ground/review/revise/freeze), worker dispatch, and verification, ONLY use Harnessless host tools or native coding tools—never invoke unrelated external MCP servers (such as node_repl or desktop-automation tools).',
       '- Respect the requested stopping point. When the user requests only partial deliverables, finish at that stage and report the published files. Start subsequent review, freeze, or implementation only when it belongs to the requested outcome.',
@@ -2188,12 +2190,14 @@ export class NativeSessionRunner {
                   ) &&
                   (!args.workflowId || args.workflowId === wf.id)
                 : toolName === 'thread_spawn'
-                  ? Array.isArray(args.targetFiles) &&
-                    args.targetFiles.some(
-                      f =>
-                        typeof f === 'string' &&
-                        f.startsWith('docs/changes/' + wf.changeId + '/'),
-                    )
+                  ? (Array.isArray(args.assignments) &&
+                      args.assignments.some(a => a?.workflowId === wf.id)) ||
+                    (Array.isArray(args.targetFiles) &&
+                      args.targetFiles.some(
+                        f =>
+                          typeof f === 'string' &&
+                          f.startsWith('docs/changes/' + wf.changeId + '/'),
+                      ))
                   : toolName === 'bot_message'
                     ? !target || target === wf.id
                     : (toolName === 'thread_resume' ||
@@ -3239,6 +3243,34 @@ export class NativeSessionRunner {
                 workflows: list.map(wf => ({
                   id: wf.id,
                   changeId: wf.changeId,
+                  localTasks: availableLocalTasks(
+                    this.store,
+                    session.id,
+                    post.channelId,
+                    wf,
+                  ).map(
+                    ({
+                      code,
+                      owner,
+                      paths,
+                      current,
+                      reasons,
+                      excluded,
+                      dependencies,
+                      title,
+                      checked,
+                    }) => ({
+                      code,
+                      owner,
+                      title,
+                      paths,
+                      excluded,
+                      dependencies,
+                      current,
+                      checked,
+                      reasons,
+                    }),
+                  ),
                   requirements: wf.requirements.map(({reqId, title}) => ({
                     reqId,
                     title,

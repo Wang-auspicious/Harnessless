@@ -1,3 +1,7 @@
+import {
+  dispatchLocalTasks,
+  requireLocalTask,
+} from '../spec-workflow/local-task-plan.ts';
 import {readChiefWorkerReport} from './chief-worker-reports.ts';
 import {codexThreadHasActiveWriter} from '../codex/codex-thread-config.ts';
 import {terminalApprovalFor} from '../providers/claude-terminal.ts';
@@ -79,7 +83,7 @@ const description: Record<ChiefToolName, string> = {
     '向已有 Bot 讨论组发送消息（支持 @成员名 或全员讨论），可选等待本轮各成员回复完成。',
   workspace_probe_repo: '只读探测一个已登记工程的文件、模块和验收命令。',
   thread_spawn:
-    '派发原生 CLI Worker 线程。指定不同模型时填写 modelChangeReason，宿主先请求人工确认。',
+    '派发原生 CLI Worker。已有规格内可独立执行的本地任务用 assignments 一次提交多组 workflowId 和 code，指定同一 botId、当前 repoId、threadKind=engineering、autoStart=true，不再填 targetFiles 或模型。其他工程工作使用现有冻结交接，文档按单份作者发出。',
   thread_list_status: '查询实际线程、工作树、执行状态和终端。',
   thread_read_report:
     '读取本次编排已结算回执的后续正文。offset 使用返回的 nextOffset。',
@@ -376,6 +380,83 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
       [K in ChiefToolName]: (input: ChiefToolInput<K>) => unknown;
     } = {
       ...th,
+      async thread_spawn(input) {
+        const assignments = input.assignments;
+        if (!assignments) return th.thread_spawn(input);
+        const repoId = input.repoId;
+        const botId = input.botId;
+        if (
+          !repoId ||
+          repoId !== sourceSession?.repoId ||
+          !ctx.authorizedRepoIds.includes(repoId) ||
+          !botId ||
+          input.threadKind !== 'engineering' ||
+          !input.autoStart ||
+          input.orchTaskId ||
+          input.targetFiles?.length ||
+          input.discussionOnly ||
+          (input.sessionId && input.sessionId !== sourceSession.id) ||
+          (input.mode && input.mode !== 'single_worker') ||
+          input.cliId ||
+          input.model ||
+          input.modelChangeReason ||
+          benchmarkModelLocked() ||
+          !ctx.sourcePostId
+        )
+          throw new ForgeError(
+            'POLICY_DENIED',
+            'Use current project assignments without a scope or runtime override.',
+            403,
+          );
+        const lookup = (ref: (typeof assignments)[number]) =>
+          requireLocalTask(
+            store,
+            ctx.sourceSessionId,
+            ctx.channelId,
+            master.specWorkflows.getWorkflow(ref.workflowId),
+            ref,
+            botId,
+          );
+        const completed = await dispatchLocalTasks(
+          assignments,
+          lookup,
+          async task => {
+            const binding = {
+              workflowId: task.workflowId,
+              code: task.code,
+              revision: task.revision,
+              paths: task.paths,
+            };
+            const result = await th.thread_spawn(
+              {
+                ...input,
+                assignments: undefined,
+                sessionId: ctx.sourceSessionId,
+                title: task.title.slice(0, 240),
+                targetFiles: task.paths,
+                goal: input.goal,
+                slot: task.code,
+              },
+              binding,
+            );
+            return {
+              threadId: result.id,
+              status: result.status,
+              reused: 'reusedAssignment' in result && result.reusedAssignment,
+              task: task.code,
+              workflowId: task.workflowId,
+              files: task.paths,
+              excluded: task.excluded,
+            };
+          },
+        );
+        return {
+          ok: completed.every(t => !('error' in t)),
+          assignments: completed,
+          nextStep:
+            'Review changed files and exercise the product. Source checks alone do not accept a task, authorize a release or grant sign-off.',
+        };
+      },
       bot_list: () => {
         const projectPath = resolveProjectPathForOrchestration();
         const allThreads = listChiefThreads(store).filter(t =>

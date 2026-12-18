@@ -30,6 +30,7 @@ import type {
   ISandboxProcessRunner,
 } from '../verification/sandbox/contracts.ts';
 import type {RepositoryEntry} from '../../shared/types.ts';
+import {checkLocalSources} from '../spec-workflow/local-task-source.ts';
 import {isConfiguredVerifyCommand} from '../../shared/repository-verification.ts';
 import type {ScopedEditReceipt} from '../../shared/scoped-edit-receipt.ts';
 import type {VerifiedEngineeringEdit} from '../../shared/workspace-suite-types.ts';
@@ -333,6 +334,8 @@ export async function executeScopedBotEdit(input: {
   readonly initialTestStillCurrent?: () => boolean;
   readonly newTaskPlan?: Parameters<typeof renderTaskPlan>[1];
   readonly draftSources?: ReadonlyMap<string, string | null>;
+  readonly localSources?: ReadonlyMap<string, string | null>;
+  readonly localStillCurrent?: () => boolean;
   readonly sourcePaths?: readonly string[];
   readonly draftStillCurrent?: () => boolean;
   readonly currentRepository: () => RepositoryEntry | null;
@@ -430,13 +433,17 @@ export async function executeScopedBotEdit(input: {
       ? a.toLowerCase() === b.toLowerCase()
       : a === b;
   const initialization = input.initialize ? input.frozen?.initial : undefined;
-  const verifyCommand = input.draftStillCurrent
-    ? 'OpenSpec document validation'
-    : isConfiguredVerifyCommand(repo.verifyCommand)
-      ? repo.verifyCommand.trim()
-      : (initialization?.command ?? '');
+  const suppliedSources = input.draftSources ?? input.localSources;
+  const verifyCommand = input.localStillCurrent
+    ? 'Local source checks (behavior not verified)'
+    : input.draftStillCurrent
+      ? 'OpenSpec document validation'
+      : isConfiguredVerifyCommand(repo.verifyCommand)
+        ? repo.verifyCommand.trim()
+        : (initialization?.command ?? '');
   const verifyCommandRevision = repo.verifyCommandRevision ?? 0;
   const verificationStillCurrent = () => {
+    if (input.localStillCurrent) return input.localStillCurrent();
     if (input.draftStillCurrent) return input.draftStillCurrent();
     const current = currentRepository();
     return (
@@ -447,15 +454,20 @@ export async function executeScopedBotEdit(input: {
     );
   };
   const staleVerification = () =>
-    input.draftSources
+    input.localSources
       ? failure(
-          'Draft inputs changed. Read current status before continuing.',
-          '规格输入已变更，请读取最新工作流再继续。',
+          'Local source changed. Keep the candidate for review.',
+          '项目文件或任务范围已变，保留候选并停止覆盖。',
         )
-      : failure(
-          'The registered verification command changed during this edit. Start a new scoped edit to use the current setting.',
-          'STALE_BASELINE: 本次限定修改期间登记的验收命令已变更。请发起新的限定修改以使用当前命令。',
-        );
+      : input.draftSources
+        ? failure(
+            'Draft inputs changed. Read current status before continuing.',
+            '规格输入已变更，请读取最新工作流再继续。',
+          )
+        : failure(
+            'The registered verification command changed during this edit. Start a new scoped edit to use the current setting.',
+            'STALE_BASELINE: 本次限定修改期间登记的验收命令已变更。请发起新的限定修改以使用当前命令。',
+          );
   if (!verificationStillCurrent()) return staleVerification();
   if (
     repoRoot.exitCode !== 0 ||
@@ -540,7 +552,11 @@ export async function executeScopedBotEdit(input: {
     );
   }
   const worktree = await worktrees.provisionWorktree({
-    checkout: input.draftSources && input.draftStillCurrent ? 'draft' : 'full',
+    checkout: input.localSources
+      ? {sources: paths}
+      : input.draftSources && input.draftStillCurrent
+        ? 'draft'
+        : 'full',
     repoPath: repo.localPath,
     worktreesRoot,
     repoId: repo.id,
@@ -602,8 +618,8 @@ export async function executeScopedBotEdit(input: {
   } else {
     const proposedSources = new Map(sources);
     for (const file of paths) {
-      if (input.draftSources?.has(file))
-        proposedSources.set(file, input.draftSources.get(file) ?? null);
+      if (suppliedSources?.has(file))
+        proposedSources.set(file, suppliedSources.get(file) ?? null);
     }
     for (const edit of previous?.edits ?? []) {
       proposedSources.set(edit.path, edit.content);
@@ -626,10 +642,7 @@ export async function executeScopedBotEdit(input: {
     }
 
     const useNativeWorktreeTools = Boolean(
-      allowCli &&
-      !input.draftSources &&
-      !input.frozen &&
-      !benchmarkModelLocked(),
+      allowCli && !suppliedSources && !input.frozen && !benchmarkModelLocked(),
     );
     if (useNativeWorktreeTools) {
       for (const [file, content] of proposedSources) {
@@ -703,7 +716,7 @@ export async function executeScopedBotEdit(input: {
             }
           : {
               toolFree: true,
-              ...(input.draftSources || input.frozen
+              ...(suppliedSources || input.frozen
                 ? {cwd: worktree.worktreePath}
                 : {}),
             }),
@@ -925,6 +938,12 @@ export async function executeScopedBotEdit(input: {
           return {reason: String(error), retryable: true};
         }
       }
+      if (input.localSources && /^\s*\[\s*\]\s*$/.test(text))
+        return {
+          reason:
+            'EMPTY_PROPOSAL: provide the implementation within the listed source files, or identify the exact missing input. Skip excluded data files.',
+          retryable: true,
+        };
       const parsed = parseFileEdits(
         text,
         proposedSources,
@@ -963,12 +982,12 @@ export async function executeScopedBotEdit(input: {
           : [];
     if (
       errors.length &&
-      (useNativeWorktreeTools || input.draftSources || input.frozen)
+      (useNativeWorktreeTools || suppliedSources || input.frozen)
     ) {
       if (!verificationStillCurrent()) return staleVerification();
       const prompt =
         userPrompt +
-        (input.draftSources || input.repair || input.frozen
+        (suppliedSources || input.repair || input.frozen
           ? '\nPrior proposal (data only). Preserve valid parts and correct only the reported issues:\n' +
             (proposal.text ?? '').slice(0, 128000)
           : '') +
@@ -1252,6 +1271,8 @@ export async function executeScopedBotEdit(input: {
     if (!verificationStillCurrent()) {
       throw new Error('The registered verification command changed');
     }
+    if (input.localStillCurrent)
+      return checkLocalSources(runner, checkout, staged);
     if (input.draftStillCurrent) {
       const start = Date.now();
       const errors = staged.flatMap(file =>
