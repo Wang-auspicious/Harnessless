@@ -190,8 +190,23 @@ test('a queued delegation is visible only in its project and clears after delive
     const followUp = await send(followUpMessage);
     const queue = await inspect(first);
     const unrelated = await inspect(second);
+    const dispatchStates = () =>
+      runtime.store.db
+        .prepare(
+          'SELECT d.status,d.dispatched_at FROM orch_dispatches d JOIN orch_runs r ON r.id=d.run_id WHERE r.session_id=? ORDER BY d.rowid',
+        )
+        .all(first.sourceSessionId)
+        .map(row => [row.status, Boolean(row.dispatched_at)]);
+    assert.deepEqual(dispatchStates(), [
+      ['dispatched', true],
+      ['pending', false],
+    ]);
     release();
     await master.botGroups.waitForIdle();
+    assert.deepEqual(
+      dispatchStates().map(row => row[1]),
+      [true, true],
+    );
     assert.equal(queue.homeGroupId, receipt.homeGroupId);
     assert.deepEqual(queue.messages, {running: 1, queued: 1});
     assert.deepEqual(followUp.messages, queue.messages);

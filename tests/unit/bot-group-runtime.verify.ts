@@ -31,7 +31,7 @@ function makeEnv(prefix: string) {
 }
 
 test(
-  'delegations to one native writer wait for its receipt while another bot runs',
+  'one native writer keeps order while isolated reads and other members progress',
   {timeout: 10000},
   async () => {
     const {root, db, botWorkspaces} = makeEnv('bot-home-fifo-');
@@ -76,10 +76,16 @@ test(
         senderKind: 'bot',
       });
       await active;
-      await runtime.sendMessage({
+      const queued = await runtime.sendMessage({
         groupId: home.id,
         text: 'second',
         senderKind: 'bot',
+      });
+      const read = await runtime.sendMessage({
+        groupId: home.id,
+        text: 'inspect independently',
+        senderKind: 'bot',
+        review: {workspacePath: root, reviewerIds: ['pm-analyst']},
       });
       const independent = await runtime.sendMessage({
         groupId: other.id,
@@ -87,10 +93,27 @@ test(
         senderKind: 'bot',
       });
       await runtime.waitForIdle(independent.message.id);
-      assert.deepEqual(seen, ['pm-analyst/new', 'architect-lead/new']);
+      const turn = (id: string) => runtime.store.getMessage(id)!.turns[0]!;
+      assert.equal(turn(read.message.id).status, 'completed');
+      assert.equal(turn(queued.message.id).status, 'queued');
+      assert.equal(turn(queued.message.id).startedAt, undefined);
+      assert.ok(turn(queued.message.id).queuedAt);
+      assert.equal(
+        runtime.store.requireGroup(home.id).members[0]!.providerSessionId,
+        undefined,
+      );
       release();
       await runtime.waitForIdle();
-      assert.equal(seen[2], 'pm-analyst/native-pm-analyst');
+      assert.deepEqual(seen, [
+        'pm-analyst/new',
+        'pm-analyst/new',
+        'architect-lead/new',
+        'pm-analyst/native-pm-analyst',
+      ]);
+      assert.ok(
+        turn(queued.message.id).startedAt! >=
+          turn(read.message.id).completedAt!,
+      );
     } finally {
       release();
       await runtime.waitForIdle();
