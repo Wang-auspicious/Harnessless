@@ -10,7 +10,7 @@ import {
 } from '../providers/native-provider-images.ts';
 import {isSafeRelativeFilePath} from '../spec-workflow/scoped-file-path.ts';
 
-const maxLines = 64;
+const maxLines = 256;
 const maxTerms = 16;
 const maxTermLength = 160;
 const pageSize = 16000;
@@ -30,7 +30,7 @@ const filters = {
     minItems: 1,
     maxItems: maxTerms,
     description:
-      'Return lines containing any of these literal strings. Case sensitive. Omit lines.',
+      'Return lines containing any of these literal strings. Long lines show excerpts around matches. Case sensitive. Omit lines.',
   },
 };
 
@@ -160,12 +160,22 @@ function numberedPage(
     const newline = text.indexOf('\n', begin);
     cursor = newline < 0 ? text.length : newline + 1;
     if (cursor <= offset || (selected && !selected.has(line))) continue;
+    let from = Math.max(begin, offset);
     if (filter.contains) {
-      const row = text.slice(begin, cursor);
-      if (!filter.contains.some(term => row.includes(term))) continue;
+      const row = text.slice(from, cursor);
+      let match = -1;
+      for (const term of filter.contains) {
+        const index = row.indexOf(term);
+        if (index >= 0 && (match < 0 || index < match)) match = index;
+      }
+      if (match < 0) continue;
+      if (row.length > pageSize) {
+        from += Math.max(0, match - Math.floor(pageSize / 2));
+        if (/[\uDC00-\uDFFF]/.test(text.charAt(from))) from--;
+      }
     }
-    const from = Math.max(begin, offset);
-    if (cursor - from > remaining) {
+    const prefix = line + ': ' + (filter.contains && from > begin ? '…' : '');
+    if (rows.length === maxLines || cursor - from > remaining) {
       if (rows.length) {
         cursor = from;
         break;
@@ -177,7 +187,7 @@ function numberedPage(
       )
         cursor--;
     }
-    rows.push(line + ': ' + text.slice(from, cursor).replace(/\r?\n$/, ''));
+    rows.push(prefix + text.slice(from, cursor).replace(/\r?\n$/, ''));
     remaining -= cursor - from;
     if (newline < 0 || cursor <= newline) break;
   }
@@ -203,7 +213,7 @@ export async function readReviewPage(
     throw new Error('A project path and a positive start index are required.');
   if (!validReviewFilter(tool, args))
     throw new Error(
-      'Use either positive line numbers or nonempty literal terms on a file.',
+      `Use at most ${maxLines} positive line numbers or ${maxTerms} nonempty literal terms per file. Do not combine the filters.`,
     );
   const scope = {root: await realpath(cwd), singleLink: true};
   if (tool === 'review_list_directory') {
@@ -220,7 +230,7 @@ export async function readReviewPage(
   }
   if (tool !== 'review_read_file')
     throw new Error('Unknown repository review tool.');
-  const file = await browserFilePreview(scope, path, 4 * 1024 * 1024);
+  const file = await browserFilePreview(scope, path);
   if (file.kind !== 'text')
     throw new Error(`Cannot review ${file.kind} file as text: ${path}`);
   return numberedPage(file.path, file.content, start - 1, args);
