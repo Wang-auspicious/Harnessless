@@ -69,7 +69,7 @@ export function draftInputs(workflow: RequirementSpecWorkflow, target: string) {
   const prefix = 'docs/changes/' + workflow.changeId + '/';
   const rel = target.slice(prefix.length);
   if (rel === 'proposal.md') return [];
-  return reviewDocuments(workflow).filter(({file}) => {
+  return reviewDocuments(workflow, file => {
     const name = file.slice(prefix.length);
     if (file === target) return false;
     if (name === 'test.md')

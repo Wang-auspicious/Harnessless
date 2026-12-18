@@ -1531,19 +1531,16 @@ export function projectSessionPlan(
         : undefined;
     const awaitingRepair =
       reviewRound !== undefined &&
-      journalStore
-        .pendingDecisions(
-          sessionId,
-          channelId === DEFAULT_CHANNEL_ID
-            ? (normalizeSessionChannelId(store, sessionId, 'main') ?? channelId)
-            : channelId,
-        )
-        .some(
-          entry =>
-            (!scope || entry.createdAt >= scope.startedAt) &&
-            entry.payload.workflowId === draft?.id &&
-            entry.payload.repairRound === reviewRound,
-        );
+      draft &&
+      journalStore.repairDecision(
+        sessionId,
+        channelId === DEFAULT_CHANNEL_ID
+          ? (normalizeSessionChannelId(store, sessionId, 'main') ?? channelId)
+          : channelId,
+        draft.id,
+        reviewRound,
+        scope?.startedAt,
+      ) === 'pending';
     phases = nodeAcceptancePlan(
       store,
       {sessionId, channelId, workspace: ws, changeId: activeChangeId},

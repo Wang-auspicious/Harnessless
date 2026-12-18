@@ -61,6 +61,7 @@ export function listChangePackageFiles(
 
 export function reviewDocuments(
   workflow: Pick<RequirementSpecWorkflow, 'workspacePath' | 'changeId'>,
+  include?: (file: string) => boolean,
 ) {
   const prefix = `docs/changes/${workflow.changeId}/`;
   const files = listChangePackageFiles(
@@ -78,7 +79,8 @@ export function reviewDocuments(
       409,
     );
   let bytes = 0;
-  return files.map(file => {
+  const selected = include ? files.filter(include) : files;
+  return selected.map(file => {
     const path = join(workflow.workspacePath, file);
     bytes += statSync(path).size;
     if (bytes > 192_000)
@@ -254,7 +256,7 @@ export function requirementDigest(w: RequirementSpecWorkflow) {
 
 export function currentSpecificationApproved(
   wf: RequirementSpecWorkflow,
-  documents = reviewDocuments(wf),
+  documents?: ReturnType<typeof reviewDocuments>,
 ) {
   const review = wf.reviewRounds
     .filter(r => r.reviewStage === 'spec' || r.reviewStage === 'full')
@@ -268,10 +270,11 @@ export function currentSpecificationApproved(
   )
     return false;
   const prefix = 'docs/changes/' + wf.changeId + '/';
-  return (
-    review.specDigest ===
-    sha256Canonical(documents.filter(d => isSpecificationFile(d.file, prefix)))
-  );
+  const include = (file: string) => isSpecificationFile(file, prefix);
+  const specs = documents
+    ? documents.filter(d => include(d.file))
+    : reviewDocuments(wf, include);
+  return specs.length > 0 && review.specDigest === sha256Canonical(specs);
 }
 
 function reviewedFile(workspace: string, file: string) {
