@@ -19,7 +19,7 @@ const invalid = (reason: string): never => {
   throw new ForgeError('VALIDATION_ERROR', reason, 400);
 };
 
-function columnNames(names: unknown): string[] {
+function columnNames(names: unknown): readonly string[] {
   if (
     !Array.isArray(names) ||
     !names.length ||
