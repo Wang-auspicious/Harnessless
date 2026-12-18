@@ -124,17 +124,85 @@ function compactStringList(value: unknown, limit = 16): string[] | undefined {
   return items.length > 0 ? items : undefined;
 }
 
-function publicationSummary(value: unknown): string | undefined {
+function publishedDocument(value: unknown) {
   if (
     !value ||
     typeof value !== 'object' ||
     !('files' in value) ||
-    !('publishedAt' in value)
+    !('publishedAt' in value) ||
+    typeof value.publishedAt !== 'string'
   )
     return;
-  const files = compactStringList(value.files, 16);
-  if (files && typeof value.publishedAt === 'string')
-    return `Published to project at ${value.publishedAt}: ${files.join(', ')}`;
+  const files = compactStringList(value.files);
+  if (!files) return;
+  return {
+    files,
+    publishedAt: value.publishedAt,
+    workflowId:
+      'workflowId' in value && typeof value.workflowId === 'string'
+        ? value.workflowId
+        : undefined,
+  };
+}
+
+function publicationSummary(value: unknown): string | undefined {
+  const doc = publishedDocument(value);
+  if (doc)
+    return `Published to project at ${doc.publishedAt}: ${doc.files.join(', ')}`;
+}
+
+export function settledWorkflowResult(
+  result: PromiseSettledResult<unknown>,
+  tool: string,
+  en: boolean,
+) {
+  if (result.status === 'rejected') {
+    if (tool === 'thread_spawn')
+      return {
+        summary: en
+          ? 'The worker failed. Check the original task and its error.'
+          : '任务执行失败，请核对原任务和失败原因。',
+      };
+    if (tool === 'spec_workflow_run')
+      return {
+        summary: en
+          ? 'Workflow operation failed. Check its status.'
+          : '流程操作失败，请核对最新状态。',
+      };
+    return;
+  }
+  const value = result.value;
+  if (!value || typeof value !== 'object') return;
+  if (tool === 'thread_spawn' && 'draftPublication' in value) {
+    const doc = publishedDocument(value.draftPublication);
+    if (doc?.workflowId)
+      return {
+        workflowId: doc.workflowId,
+        summary: (en ? 'Files written: ' : '已写入 ') + doc.files.join(', '),
+      };
+  }
+  if (
+    tool === 'spec_workflow_run' &&
+    'stage' in value &&
+    value.stage === 'independent_review' &&
+    'workflowId' in value &&
+    typeof value.workflowId === 'string' &&
+    'gateOutcome' in value
+  ) {
+    const passed =
+      value.gateOutcome === 'approved' && 'ok' in value && value.ok === true;
+    if (passed)
+      return {
+        workflowId: value.workflowId,
+        summary: en ? 'Review passed.' : '评审已通过。',
+      };
+    return {
+      workflowId: value.workflowId,
+      summary: en
+        ? 'Review has outstanding findings.'
+        : '评审仍有未解决的事项。',
+    };
+  }
 }
 
 export function chiefToolOutput(result: unknown): string | undefined {
@@ -205,7 +273,9 @@ export function chiefToolOutput(result: unknown): string | undefined {
     if (lines.length) return lines.join('\n').slice(0, 8000);
   }
   const selected: Record<string, unknown> = {};
-  const publication = publicationSummary(record.lastDraftPublication);
+  const publication = publicationSummary(
+    record.draftPublication ?? record.lastDraftPublication,
+  );
   if (publication) selected.lastDraftPublication = publication;
   for (const key of PRIMITIVE_OUTPUT_KEYS) {
     const value = record[key];
