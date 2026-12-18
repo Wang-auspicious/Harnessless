@@ -626,14 +626,21 @@ export class BotGroupStore {
     return Number(row?.seq ?? 0);
   }
 
-  countActiveOperations(groupId: string): number {
+  activeOperationCounts(groupId: string): {running: number; queued: number} {
     const row = this.db
       .prepare(
-        `SELECT COUNT(*) AS cnt FROM bot_group_operations
-         WHERE group_id=? AND status IN ('queued', 'running')`,
+        `SELECT COUNT(*) FILTER (WHERE status='running') AS running,
+                COUNT(*) FILTER (WHERE status='queued') AS queued
+         FROM bot_group_operations
+         WHERE group_id=? AND status IN ('queued','running')`,
       )
-      .get(groupId) as {cnt?: number} | undefined;
-    return Number(row?.cnt ?? 0);
+      .get(groupId)!;
+    return {running: Number(row.running), queued: Number(row.queued)};
+  }
+
+  countActiveOperations(groupId: string): number {
+    const {running, queued} = this.activeOperationCounts(groupId);
+    return running + queued;
   }
 
   findDuplicateMessage(
