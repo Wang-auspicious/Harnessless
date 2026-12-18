@@ -35,11 +35,15 @@ test('TSV previews count quoted records without inventing acceptance targets', (
       'note\tqty\r\n"part\tone\r\n""continued"""\t2\r\nlast\t3\r\n',
     );
     const preview = previewMeasurements(root, [
-      {id: 'AC-rows', ...query},
-      {id: 'AC-total', ...query, operation: 'sum', column: 'qty'},
+      query,
+      {...query, operation: 'sum', column: 'qty'},
     ]);
     assert.equal(preview.admissibleForSignoff, false);
     assert.equal(preview.ok, true);
+    assert.deepEqual(
+      preview.measurements.map(m => m.criterionId),
+      ['preview-1', 'preview-2'],
+    );
     assert.deepEqual(
       preview.measurements.map(m => [m.actual, m.decision]),
       [
