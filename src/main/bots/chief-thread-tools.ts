@@ -581,6 +581,7 @@ function under(root: string, path: string) {
 
 type RuntimeServices = Omit<ChiefThreadToolContext, 'invocationSource'>;
 const queueRuns = new WeakMap<ForgeStore, Promise<void>>();
+const queueWakeups = new WeakSet<ForgeStore>();
 const stoppedQueues = new WeakSet<ForgeStore>();
 const nativeBotTurns = new WeakMap<ForgeStore, Map<string, AbortController>>();
 function conflictingWriter(
@@ -692,7 +693,10 @@ export function resumeChiefThreadQueue(
   const {store} = services;
   if (stoppedQueues.has(store)) return Promise.resolve();
   const active = queueRuns.get(store);
-  if (active) return active;
+  if (active) {
+    queueWakeups.add(store);
+    return active;
+  }
   const drain = async () => {
     schema(store);
     const waiting = new Set<string>();
@@ -862,9 +866,17 @@ export function resumeChiefThreadQueue(
       }
     }
   };
-  const pending = Promise.resolve()
-    .then(drain)
-    .finally(() => queueRuns.delete(store));
+  const pending = Promise.resolve().then(async () => {
+    try {
+      do {
+        queueWakeups.delete(store);
+        await drain();
+      } while (!stoppedQueues.has(store) && queueWakeups.has(store));
+    } finally {
+      queueRuns.delete(store);
+      queueWakeups.delete(store);
+    }
+  });
   queueRuns.set(store, pending);
   return pending;
 }
@@ -1146,6 +1158,18 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       occupiedEngineeringSlots(store, exceptId) < topologyLimits().activeThreads
     );
   }
+  function wakeQueue() {
+    if (
+      sql
+        .prepare("SELECT 1 FROM chief_threads WHERE status='queued' LIMIT 1")
+        .get()
+    )
+      void resumeChiefThreadQueue(ctx).catch(() => undefined);
+  }
+  function releaseOperation(id: string) {
+    sql.prepare('UPDATE chief_threads SET operation=NULL WHERE id=?').run(id);
+    wakeQueue();
+  }
   function status(id: string, value: string, error: string | null = null) {
     const clearTool = [
       'ready',
@@ -1161,8 +1185,12 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           : 'UPDATE chief_threads SET status=?,error=?,updated_at=? WHERE id=?',
       )
       .run(value, error, now(), id);
-    if (['paused', 'failed', 'done'].includes(value))
-      void resumeChiefThreadQueue(ctx).catch(() => undefined);
+    if (
+      ['paused', 'failed', 'done'].includes(value) &&
+      !sql.prepare('SELECT operation FROM chief_threads WHERE id=?').get(id)
+        ?.operation
+    )
+      wakeQueue();
     publishThreadSnapshot(store, master, id);
   }
   async function ensureTerminal(thread: Thread): Promise<void> {
@@ -1211,15 +1239,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       }
       throw error;
     } finally {
-      sql
-        .prepare('UPDATE chief_threads SET operation=NULL WHERE id=?')
-        .run(thread.id);
-      if (
-        lastDraftPublication(thread.id) ||
-        history(thread.id, 'local-source-checked').length ||
-        history(thread.id, 'frozen-integration').length
-      )
-        void resumeChiefThreadQueue(ctx).catch(() => undefined);
+      releaseOperation(thread.id);
     }
   }
   async function autoCommitCheckpointChanges(
@@ -4878,6 +4898,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             'UPDATE chief_threads SET operation=NULL,active_tool=NULL WHERE id=?',
           )
           .run(thread.id);
+        wakeQueue();
         event(thread.id, 'interrupted', {workerId});
         return {...threadSnapshot(thread.id), reply: ''};
       }
@@ -5742,9 +5763,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         );
         throw error;
       } finally {
-        sql
-          .prepare('UPDATE chief_threads SET operation=NULL WHERE id=?')
-          .run(id);
+        releaseOperation(id);
         publishThreadSnapshot(store, master, id);
       }
       if (input.autoStart ?? Boolean(currentDraft(get(id)))) {
@@ -6594,6 +6613,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                 "UPDATE chief_threads SET operation=NULL WHERE id=? AND operation='restore'",
               )
               .run(thread.id);
+            wakeQueue();
           }
         }
       }
