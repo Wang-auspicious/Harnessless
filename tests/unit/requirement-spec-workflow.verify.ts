@@ -1414,6 +1414,32 @@ test('staged workflow skips stub dump, preserves specialist modular specs/tasks 
       false,
     );
     writeFileSync(prd, approvedText);
+    const generated = join(changeDir, 'tasks', 'Task-1.1.1.md');
+    service.recordDraftDocuments(wf.id, [base + 'tasks.md']);
+    assert.ok(existsSync(generated));
+    const firstCard = readFileSync(generated, 'utf8');
+    assert.match(firstCard, /Add the two operands/);
+    service.recordDraftDocuments(wf.id, [base + 'tasks.md']);
+    assert.equal(readFileSync(generated, 'utf8'), firstCard);
+    writeFileSync(join(changeDir, 'test.md'), 'Keep this acceptance draft.');
+    const corrected = plan.replace(
+      'Add the two operands.',
+      'Sum both numbers exactly.',
+    );
+    writeFileSync(path, corrected);
+    service.recordDraftDocuments(wf.id, [base + 'tasks.md']);
+    const refreshed = readFileSync(generated, 'utf8');
+    assert.match(refreshed, /Sum both numbers exactly/);
+    assert.doesNotMatch(refreshed, /Add the two operands/);
+    const handwritten = refreshed + '\nA manual constraint.\n';
+    writeFileSync(generated, handwritten);
+    writeFileSync(path, plan);
+    service.recordDraftDocuments(wf.id, [base + 'tasks.md']);
+    assert.equal(readFileSync(generated, 'utf8'), handwritten);
+    assert.equal(
+      readFileSync(join(changeDir, 'test.md'), 'utf8'),
+      'Keep this acceptance draft.',
+    );
     writeFileSync(
       join(changeDir, 'tasks.md'),
       `---\nid: tasks1\nproject: demo-app\ntype: tasks\nstatus: draft\nversion: 1.0.0\ndepends_on:\n  - spec@1.0.0\nupdated_at: ${now}\n---\n\n<!-- stage: P1 | name: Core -->\n- [ ] **T1** Implement add <!-- id:T1 deps:- owner:core-builder scope:src/math.ts;src/add.ts req:REQ-01 spec:tasks/T1-add.md verify:node --test -->\n`,

@@ -95,6 +95,13 @@ test('draft transport normalizes only flat header keys and preserves dependency 
   );
   const nested = doc.replace('id: one', 'description: |');
   assert.equal(normalizeDraftHeader(nested), nested);
+  const fresh = '---\nid: demo\ntype: prd\n---\n# demo\n';
+  const path = 'docs/changes/demo/prd.md';
+  assert.equal(
+    normalizeDraftHeader(fresh, path, true),
+    '---\nid: demo-prd\ntype: prd\n---\n# demo\n',
+  );
+  assert.equal(normalizeDraftHeader(fresh, path), fresh);
   const modular =
     '---\ntype: spec\ndepends_on: [../../prd.md@1.2.3, ../../../other.md]\n---\n../../prd.md';
   assert.equal(
@@ -152,6 +159,7 @@ import {
   missingTaskCards,
   renderTaskPlan,
   taskPlanErrors,
+  normalizeTaskScope,
 } from '../../src/main/spec-workflow/task-plan.ts';
 import {parseTasksMarkdown} from '../../src/main/orchestration/spec-task-graph.ts';
 
@@ -230,6 +238,18 @@ test('structured task plans preserve dependencies and compile only unfinished, a
   const paths = ['src/parse.ts', 'src/draw.ts'];
   const combined = paths.join('+');
   const joined = text.replace('src/draw.ts', combined);
+  const corrected = normalizeTaskScope(joined, paths, file =>
+    paths.includes(file),
+  );
+  assert.deepEqual(parseTasksMarkdown(corrected, 'pdf').tasks[1]!.scope, paths);
+  assert.equal(
+    normalizeTaskScope(joined, paths, () => true),
+    joined,
+  );
+  assert.equal(
+    normalizeTaskScope(joined, paths, () => false),
+    joined,
+  );
   assert.match(
     checkDraftDocument(planFile, joined, paths).join(),
     /separate project paths/i,
