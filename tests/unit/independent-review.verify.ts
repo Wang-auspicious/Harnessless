@@ -90,6 +90,12 @@ test('same-model reviews bind distinct cold sessions to the candidate across res
       () => validateReviewer(qa, 'qa', {...executor, workerId: ''}),
       /执行者/,
     );
+    for (const sessionHash of [undefined, '', 'bad-receipt']) {
+      assert.throws(
+        () => validateReviewer(qa, 'qa', {...executor, sessionHash}),
+        /执行者/,
+      );
+    }
     await assert.rejects(read(qa, 'qa', 'execution'), /复用/);
     await assert.rejects(read(qa, 'qa', ''), /回执/);
     await assert.rejects(read(qa, 'qa', 'session-a', 'different'), /回执/);

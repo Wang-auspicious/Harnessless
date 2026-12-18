@@ -1,6 +1,7 @@
-import type {
-  ReviewReceipt,
-  ExecutionIdentity,
+import {
+  hasExecutionReceipt,
+  type ReviewReceipt,
+  type ExecutionIdentity,
 } from '../verification/independent-review.ts';
 import {generateKeyPairSync, createPublicKey, sign, verify} from 'node:crypto';
 import type {DatabaseSync} from 'node:sqlite';
@@ -257,9 +258,12 @@ export function findCertifiedCandidate(
         c.commandRevision === revision &&
         p.builders.length > 0 &&
         p.sessionId &&
-        p.executor?.botId &&
+        hasExecutionReceipt(p.executor) &&
+        p.executor.workerId === c.sourceThreadId &&
         p.reviews?.length === 2 &&
-        new Set(p.reviews.map(r => r.role)).size === 2 &&
+        p.reviews.some(r => r.role === 'qa') &&
+        p.reviews.some(r => r.role === 'critic') &&
+        p.reviews[0]?.requestId !== p.reviews[1]?.requestId &&
         new Set(p.reviews.map(r => r.botId)).size === 2 &&
         new Set(p.reviews.map(r => r.sessionHash)).size === 2 &&
         p.reviews[0]?.packetHash === p.reviews[1]?.packetHash &&

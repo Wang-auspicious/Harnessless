@@ -211,6 +211,13 @@ test(
       assert.equal(receipt.payload.certified, false);
       assert.deepEqual(receipt.payload.builders, ['deepseek']);
       assert.deepEqual(receipt.payload.reviewerVendors, []);
+      assert.deepEqual(receipt.payload.reviews, []);
+      assert.ok(receipt.payload.blockers.some(b => b.includes('执行会话')));
+      assert.ok(
+        !receipt.payload.measurements.some(
+          m => m.kind === 'independent-review',
+        ),
+      );
       assert.ok(receipt.payload.blockers.some(b => b.includes('独立审校')));
       assert.equal(receipt.payload.candidate.commitSha, artifact.commitSha);
       assert.equal(
