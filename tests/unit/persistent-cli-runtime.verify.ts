@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
+import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {dirname, join} from 'node:path';
+import {discoverLocalClis} from '../../src/main/providers/local-cli-discovery.ts';
 import {
   classifyCliExit,
   gracefulInterruptOrReap,
@@ -20,6 +24,51 @@ import {
 } from '../../src/main/session/persistent-cli/pi-extension-dialogs.ts';
 
 describe('Persistent CLI runtime invariants & fallbacks', () => {
+  it(
+    'prefers an installed Windows Codex CLI over a desktop sandbox broker but ignores an orphaned shim',
+    {skip: process.platform !== 'win32'},
+    () => {
+      const root = mkdtempSync(join(tmpdir(), 'hl-cli-path-'));
+      const desktop = join(root, 'desktop', 'codex.exe');
+      const shim = join(root, 'npm', 'codex.cmd');
+      const entry = join(
+        root,
+        'npm',
+        'node_modules',
+        '@openai',
+        'codex',
+        'bin',
+        'codex.js',
+      );
+      const previous = {
+        APPDATA: process.env.APPDATA,
+        CODEX_APP_RUNTIME_CLI_PATH: process.env.CODEX_APP_RUNTIME_CLI_PATH,
+      };
+      const discover = () =>
+        discoverLocalClis(true).clis.find(c => c.id === 'codex')!;
+      try {
+        process.env.APPDATA = root;
+        process.env.CODEX_APP_RUNTIME_CLI_PATH = desktop;
+        mkdirSync(dirname(desktop), {recursive: true});
+        mkdirSync(dirname(entry), {recursive: true});
+        writeFileSync(desktop, '');
+        writeFileSync(shim, '@echo off');
+        assert.equal(discover().resolvedPath, desktop);
+        writeFileSync(entry, '');
+        const selected = discover();
+        assert.equal(selected.resolvedPath, shim);
+        assert.equal(selected.directNodeEntry, entry);
+      } finally {
+        for (const [key, value] of Object.entries(previous)) {
+          if (value === undefined) delete process.env[key];
+          else process.env[key] = value;
+        }
+        discoverLocalClis(true);
+        rmSync(root, {recursive: true, force: true});
+      }
+    },
+  );
+
   it('limits larger replies to the pending resume ID and resets the cap for the next line', () => {
     const received: unknown[] = [];
     const dropped: number[] = [];
