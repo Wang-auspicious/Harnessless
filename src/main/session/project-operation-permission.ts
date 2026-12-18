@@ -7,6 +7,7 @@ import {
 } from '../spec-workflow/spec-workflow-store.ts';
 import {
   boundLocalTask,
+  localCheckRequest,
   localTaskPlan,
 } from '../spec-workflow/local-task-plan.ts';
 import {inWorkflowScope} from './workflow-scope.ts';
@@ -117,15 +118,17 @@ export function checkThreadOperation(
       task &&
       (toolName === 'verify_run_gates' ||
         (toolName === 'thread_verify_claim' &&
-          String(args.command).trim() !== task.verify.trim()))
+          (String(args.command).trim() !== task.verify.trim() ||
+            args.buildRoot !== task.build?.root ||
+            JSON.stringify(args.outputs) !==
+              JSON.stringify(task.build?.outputs))))
     )
       throw Error(
         JSON.stringify({
           code: 'LOCAL_TASK_CHECK_REQUIRED',
           retryable: false,
           next: 'Use thread_verify_claim on the published task.',
-          threadId: args.threadId,
-          command: task.verify,
+          ...localCheckRequest(task, args.threadId),
         }),
       );
   }

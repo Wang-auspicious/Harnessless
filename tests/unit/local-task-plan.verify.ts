@@ -10,12 +10,89 @@ import {
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
-import {readLocalSource} from '../../src/main/spec-workflow/local-task-plan.ts';
+import {parseTasksMarkdown} from '../../src/main/orchestration/spec-task-graph.ts';
+import {localBuildPlan} from '../../src/main/spec-workflow/task-plan.ts';
+import {readLocalSource} from '../../src/main/spec-workflow/local-task-files.ts';
 import {SandboxProcessRunner} from '../../src/main/verification/sandbox/process-runner.ts';
 import {
   publishLocalSources,
   verifyPublishedTask,
 } from '../../src/main/spec-workflow/local-task-source.ts';
+
+test('a scoped build checks fresh output and preserves a newer project file', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'generated-entry-'));
+  try {
+    const page = 'report.html';
+    const plan = localBuildPlan(
+      parseTasksMarkdown(
+        '- [ ] **Task 1.1.1** Report <!-- id:1.1.1 deps:- owner:core-builder scope:build.mjs,check.mjs,report.html generated:report.html req:REQ-1 cp:out verify:node build.mjs && node check.mjs -->',
+      ).tasks[0]!,
+      '',
+    );
+    assert.deepEqual(plan, {
+      root: '.',
+      outputs: [page],
+      command: 'node build.mjs && node check.mjs',
+    });
+    const runner = new SandboxProcessRunner();
+    const task = {
+      workflowId: 'wf',
+      code: '1.1.1',
+      revision: 'r',
+      paths: ['build.mjs', 'check.mjs'],
+      inputs: [],
+      verify: plan.command,
+      build: plan,
+    };
+    const text = 'import fs from "node:fs";';
+    const build =
+      text +
+      "if(fs.existsSync('report.html'))process.exit(8);fs.writeFileSync('report.html',fs.readFileSync('data.csv'));";
+    const check =
+      text +
+      "if(fs.readFileSync('report.html','utf8')!=='fresh')process.exit(6);";
+    const files = publishLocalSources(
+      root,
+      new Map(task.paths.map(file => [file, null])),
+      new Map([
+        ['build.mjs', build],
+        ['check.mjs', check],
+      ]),
+    );
+    const verify = () =>
+      verifyPublishedTask(runner, root, task, {...task, files}, task.verify);
+    const output = join(root, page);
+    writeFileSync(output, 'last build');
+    writeFileSync(join(root, 'data.csv'), 'wrong');
+    const failed = await verify();
+    assert.equal(failed.exitCode, 6);
+    assert.equal(failed.publish, undefined);
+    assert.equal(readFileSync(output, 'utf8'), 'last build');
+    writeFileSync(join(root, 'data.csv'), 'fresh');
+    const passed = await verify();
+    assert.equal(passed.exitCode, 0, passed.stderr);
+    assert.ok(passed.publish);
+    writeFileSync(output, 'other edit');
+    assert.throws(passed.publish, /changed/);
+    assert.equal(readFileSync(output, 'utf8'), 'other edit');
+    const current = await verify();
+    assert.ok(current.publish);
+    current.publish();
+    assert.equal(readFileSync(output, 'utf8'), 'fresh');
+    await assert.rejects(
+      verifyPublishedTask(
+        runner,
+        root,
+        task,
+        {...task, files},
+        'node check.mjs',
+      ),
+      /command/,
+    );
+  } finally {
+    rmSync(root, {recursive: true, force: true});
+  }
+});
 
 test('verification stages referenced images from data without following linked or private files', async () => {
   const workspace = mkdtempSync(join(tmpdir(), 'verified-inputs-'));

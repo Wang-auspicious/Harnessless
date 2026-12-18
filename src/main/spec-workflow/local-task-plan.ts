@@ -1,5 +1,5 @@
-import {existsSync, lstatSync, readFileSync, realpathSync} from 'node:fs';
-import {basename, dirname, join, relative} from 'node:path';
+import {existsSync, readFileSync} from 'node:fs';
+import {basename, dirname, join} from 'node:path';
 import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
 import {sha256Canonical, sha256Text} from '../core/canonical-json.ts';
 import {scopesOverlap} from '../core/glob-scope.ts';
@@ -11,7 +11,18 @@ import {
   currentSpecificationApproved,
   listChangePackageFiles,
 } from './change-package-documents.ts';
-import {isSafeRelativeFilePath} from './scoped-file-path.ts';
+import {
+  permittedSource,
+  eligibleData,
+  permittedBuildPath,
+  readLocalSource,
+  readLocalInput,
+  readCheckSource,
+  MAX_BUILD_FILE_BYTES,
+  indexedImages,
+} from './local-task-files.ts';
+import {localBuildPlan} from './task-plan.ts';
+import {buildInputStamp} from './local-build-inputs.ts';
 
 export interface LocalTaskBinding {
   readonly workflowId: string;
@@ -27,67 +38,12 @@ export interface LocalTaskOutput extends LocalTaskBinding {
   readonly receipt?: {
     readonly passed: boolean;
     readonly command: string;
+    readonly generated?: Readonly<Record<string, string>>;
+    readonly buildStamp?: string;
     readonly inputs: Readonly<Record<string, string>>;
   };
   readonly inputHashes?: Readonly<Record<string, string>>;
   readonly files: Readonly<Record<string, string>>;
-}
-
-const SOURCE = /\.(?:[cm]?js|tsx?|jsx|py|css|json|html?)$/i;
-const PROTECTED =
-  /(?:^|\/)(?:\.[^/]*|node_modules|vendor|migrations?|(?:secrets?|credentials?|auth|tokens?|passwords?|private[-_]?keys?)(?:[._-][^/]*)?|infra|deploy|docs\/(?:changes|acceptance)|package(?:-lock)?\.json|tsconfig[^/]*\.json|[^/]*\.config\.[^/]+)(?:\/|$)/i;
-
-function readLocalBytes(workspace: string, file: string, maxBytes: number) {
-  if (!isSafeRelativeFilePath(file)) throw Error('Unsafe file path: ' + file);
-  const root = realpathSync.native(workspace);
-  const path = join(root, file);
-  let parent = dirname(path);
-  while (!lstatSync(parent, {throwIfNoEntry: false})) parent = dirname(parent);
-  if (relative(parent, realpathSync.native(parent)))
-    throw Error('Linked directory: ' + file);
-  const info = lstatSync(path, {throwIfNoEntry: false});
-  if (!info) return null;
-  if (
-    !info.isFile() ||
-    info.nlink !== 1 ||
-    info.size > maxBytes ||
-    relative(path, realpathSync.native(path))
-  )
-    throw Error('Requires a separate file review: ' + file);
-  return readFileSync(path);
-}
-
-export function readIndexedImage(root: string, file: string) {
-  if (!/\.(?:jpe?g|png|gif|webp|avif)$/i.test(file) || PROTECTED.test(file))
-    throw Error('Not a permitted image input: ' + file);
-  const bytes = readLocalBytes(root, file, 16 * 1024 * 1024);
-  if (!bytes) return null;
-  const header = bytes.subarray(0, 12);
-  if (
-    header.subarray(0, 3).equals(Buffer.from([255, 216, 255])) ||
-    header
-      .subarray(0, 8)
-      .equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ||
-    /^GIF8[79]a/.test(header.toString('latin1')) ||
-    (header.subarray(0, 4).toString() === 'RIFF' &&
-      header.subarray(8).toString() === 'WEBP') ||
-    header.subarray(4).toString() === 'ftypavif'
-  )
-    return bytes;
-  throw Error('Invalid image input: ' + file);
-}
-
-export function readLocalSource(
-  workspace: string,
-  file: string,
-  maxBytes = 128_000,
-) {
-  const bytes = readLocalBytes(workspace, file, maxBytes);
-  if (bytes === null) return null;
-  const content = bytes.toString('utf8');
-  if (content.includes('\0') || !Buffer.from(content).equals(bytes))
-    throw Error('Not a UTF-8 source file: ' + file);
-  return content;
 }
 
 function jsonLayout(value: unknown, depth = 0): unknown {
@@ -140,14 +96,6 @@ function collectionCounts(value: unknown) {
   }
   return summary;
 }
-function eligibleData(file: string) {
-  return (
-    isSafeRelativeFilePath(file) &&
-    /\.(?:jsonl?|csv|tsv)$/i.test(file) &&
-    !PROTECTED.test(file)
-  );
-}
-
 function taskInstructions(content: string) {
   return content
     .replace(
@@ -186,17 +134,6 @@ function inputDigests(
     }
   }
   return digests;
-}
-
-export function readCheckSource(root: string, file: string) {
-  if (!SOURCE.test(file) || PROTECTED.test(file))
-    throw Error('Not a permitted check source: ' + file);
-  return readLocalSource(root, file);
-}
-
-export function readLocalInput(root: string, file: string) {
-  if (!eligibleData(file)) throw Error('Not a permitted local input: ' + file);
-  return readLocalSource(root, file, 16 * 1024 * 1024);
 }
 
 function referencedInputs(
@@ -266,9 +203,14 @@ export function localReadContext(root: string, inputs: readonly string[]) {
       const data: unknown = JSON.parse(content);
       const shape = JSON.stringify(jsonLayout(data));
       const counts = collectionCounts(data);
+      const media = [
+        ...indexedImages(root, new Map([[file, content]]), [file]),
+      ].filter(permittedBuildPath);
+
       summaries.push({
         file,
         layout: shape.slice(0, 6000),
+        ...(media.length ? {indexedImages: media.slice(0, 400)} : {}),
         counts:
           JSON.stringify(counts).length <= 6000
             ? counts
@@ -356,9 +298,21 @@ export function localTaskPlan(
       )
     )
       reasons.push('Resolve the blocking finding on this task first.');
+    const instructionsOnDisk = files.includes(card)
+      ? readFileSync(join(root, card), 'utf8')
+      : undefined;
+    const build = localBuildPlan(task, instructionsOnDisk ?? '');
+    const verify = build?.command ?? task.verifyCommand ?? '';
+    if (task.generated?.length && !build)
+      reasons.push('Invalid generated output or build command.');
     for (const file of scope) {
+      if (build?.outputs.includes(file)) {
+        if (!permittedBuildPath(file))
+          reasons.push('Unsafe build output: ' + file);
+        continue;
+      }
       try {
-        if (!SOURCE.test(file) || PROTECTED.test(file)) {
+        if (!permittedSource(file)) {
           excluded.push(file);
           continue;
         }
@@ -379,9 +333,7 @@ export function localTaskPlan(
       i++
     )
       steps.push(lines[i]!.trim());
-    const instructions = files.includes(card)
-      ? readFileSync(join(root, card), 'utf8')
-      : steps.join('\n');
+    const instructions = instructionsOnDisk ?? steps.join('\n');
     if (!instructions.trim()) reasons.push('Missing task instructions.');
     const detail = steps.join('\n') || instructions;
     const inputs = referencedInputs(paths, readOnly, declared, detail);
@@ -405,6 +357,7 @@ export function localTaskPlan(
       task.checkpointId,
       task.specFile,
       inputs,
+      ...(task.generated?.length ? [task.generated] : []),
     ]);
     const latest = history.find(
       h => h.workflowId === wf.id && h.code === task.id,
@@ -440,7 +393,17 @@ export function localTaskPlan(
     const receipt = current ? output?.receipt : undefined;
     const check =
       receipt &&
-      receipt.command === task.verifyCommand &&
+      receipt.command === verify &&
+      (!build ||
+        !receipt.passed ||
+        (receipt.buildStamp === buildInputStamp(root, build) &&
+          build.outputs.every(file => {
+            const content = readLocalSource(root, file, MAX_BUILD_FILE_BYTES);
+            return (
+              content !== null &&
+              receipt.generated?.[file] === sha256Text(content)
+            );
+          }))) &&
       Object.entries(inputHashes).every(
         ([file, hash]) => receipt.inputs?.[file] === hash,
       )
@@ -465,7 +428,8 @@ export function localTaskPlan(
       fingerprint,
       dependencies: task.deps,
       instructions: detail,
-      verify: task.verifyCommand ?? '',
+      build,
+      verify,
       reasons,
       current,
       published: current ? output?.files : undefined,
@@ -591,6 +555,22 @@ export function reviewedAssignments(
   });
 }
 
+export function localCheckRequest(
+  task: {
+    verify: string;
+    build?: {root: string; outputs: readonly string[]} | undefined;
+  },
+  threadId: string,
+) {
+  return {
+    threadId,
+    command: task.verify,
+    ...(task.build
+      ? {buildRoot: task.build.root, outputs: task.build.outputs}
+      : {}),
+  };
+}
+
 export function requireLocalTask(
   store: ForgeStore,
   sessionId: string,
@@ -702,7 +682,10 @@ export async function dispatchLocalTasks<T>(
       }
       if (
         [...running.values()].some(other =>
-          scopesOverlap(other.paths, task.paths),
+          scopesOverlap(other.paths, [
+            ...task.paths,
+            ...(task.build?.outputs ?? []),
+          ]),
         )
       )
         continue;
@@ -723,7 +706,10 @@ export async function dispatchLocalTasks<T>(
         .finally(() => {
           running.delete(key);
         });
-      running.set(key, {paths: task.paths, result});
+      running.set(key, {
+        paths: [...task.paths, ...(task.build?.outputs ?? [])],
+        result,
+      });
     }
     if (!running.size) break;
     await Promise.race([...running.values()].map(r => r.result));

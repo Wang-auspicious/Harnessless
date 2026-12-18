@@ -37,6 +37,7 @@ import {
 import {turnCommunicationContract} from '../../shared/turn-communication-contract.ts';
 import {
   availableLocalTasks,
+  localCheckRequest,
   reviewedAssignments,
 } from '../spec-workflow/local-task-plan.ts';
 import {repairDiagnostics} from '../spec-workflow/doc-consistency-gate.ts';
@@ -2657,6 +2658,7 @@ export class NativeSessionRunner {
             active,
             threadId,
             verify,
+            build,
           }) => ({
             code,
             owner,
@@ -2678,8 +2680,7 @@ export class NativeSessionRunner {
                     ? {
                         verification: {
                           tool: 'thread_verify_claim',
-                          threadId,
-                          command: verify,
+                          ...localCheckRequest({verify, build}, threadId),
                         },
                       }
                     : {}),

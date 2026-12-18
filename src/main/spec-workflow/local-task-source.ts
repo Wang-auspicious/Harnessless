@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
-import {isSafeRelativeFilePath} from './scoped-file-path.ts';
+import {stageBuildInputs} from './local-build-inputs.ts';
+import type {LocalBuild} from './task-plan.ts';
 import {
-  existsSync,
   lstatSync,
   readFileSync,
   unlinkSync,
@@ -19,8 +19,12 @@ import type {ISandboxProcessRunner} from '../verification/sandbox/contracts.ts';
 import {
   readLocalSource,
   readLocalInput,
+  MAX_BUILD_FILE_BYTES,
   readCheckSource,
   readIndexedImage,
+  indexedImages,
+} from './local-task-files.ts';
+import {
   type LocalTaskBinding,
   type LocalTaskOutput,
 } from './local-task-plan.ts';
@@ -28,34 +32,40 @@ import {
 type LocalCheck = LocalTaskBinding & {
   readonly inputs: readonly string[];
   readonly verify: string;
+  readonly build?: LocalBuild;
   readonly supportingFiles?: Readonly<Record<string, string>>;
 };
 
-function taskCommand(task: LocalCheck, command: string) {
+function taskCommands(task: LocalCheck, command: string) {
   const steps = parseCommandChain(command);
-  const step = steps[0];
-  const flags = step?.args.slice(0, -1) ?? [];
-  const path = step?.args.at(-1)?.replace(/^\.\//, '');
   if (
     command !== task.verify.trim() ||
-    steps.length !== 1 ||
-    !step ||
-    !path ||
-    flags.length > 1 ||
-    flags.some(
-      flag => flag !== (step.executable === 'node' ? '--test' : '-B'),
-    ) ||
-    !(
-      (step.executable === 'node' && /\.(?:[cm]?js|ts)$/i.test(path)) ||
-      (/^python3?$/.test(step.executable) && /\.py$/i.test(path))
-    )
+    steps.length !== (task.build ? 2 : 1) ||
+    (task.build && task.build.command !== command)
   )
-    throw Error('Expected the exact direct task check command: ' + task.verify);
-  return {
-    executable: step.executable,
-    script: path,
-    args: [...flags, './' + path],
-  };
+    throw Error('Expected the exact task check command: ' + task.verify);
+  return steps.map(step => {
+    const flags = step.args.slice(0, -1);
+    const script = step.args.at(-1)?.replace(/^\.\//, '');
+    if (
+      !script ||
+      (task.build && !task.paths.includes(script)) ||
+      flags.length > 1 ||
+      flags.some(
+        flag => flag !== (step.executable === 'node' ? '--test' : '-B'),
+      ) ||
+      !(
+        (step.executable === 'node' && /\.(?:[cm]?js|ts)$/i.test(script)) ||
+        (/^python3?$/.test(step.executable) && /\.py$/i.test(script))
+      )
+    )
+      throw Error('Expected a direct scoped check command: ' + task.verify);
+    return {
+      executable: step.executable,
+      script,
+      args: [...flags, './' + script],
+    };
+  });
 }
 
 function checkFiles(
@@ -102,51 +112,7 @@ function checkFiles(
   return {files, inputs};
 }
 
-const MAX_REFERENCES = 2048;
 const MAX_IMAGE_BYTES = 512 * 1024 * 1024;
-
-function indexedImages(
-  root: string,
-  files: ReadonlyMap<string, string>,
-  inputs: readonly string[],
-) {
-  const refs = new Set<string>();
-  for (const name of inputs) {
-    if (!/\.json$/i.test(name)) continue;
-    const value: unknown = JSON.parse(files.get(name) ?? 'null');
-    const work = [value];
-    while (work.length) {
-      const entry = work.pop();
-      if (!entry || typeof entry !== 'object') continue;
-      for (const [key, item] of Object.entries(entry)) {
-        if (typeof item === 'object') work.push(item);
-        if (
-          typeof item !== 'string' ||
-          !/^(?:path|src|(?:[a-z]+_)*image_path)$/i.test(key) ||
-          !/\.(?:jpe?g|png|webp|gif|avif)$/i.test(item) ||
-          !isSafeRelativeFilePath(item)
-        )
-          continue;
-        let dir = posix.dirname(name);
-        for (;;) {
-          const candidate = posix.join(dir, item);
-          if (
-            isSafeRelativeFilePath(candidate) &&
-            existsSync(join(root, candidate))
-          ) {
-            refs.add(candidate);
-            break;
-          }
-          if (dir === '.') break;
-          dir = posix.dirname(dir);
-        }
-        if (refs.size > MAX_REFERENCES)
-          throw Error('Too many indexed image inputs.');
-      }
-    }
-  }
-  return refs;
-}
 
 function stageImages(
   root: string,
@@ -204,7 +170,8 @@ export async function verifyPublishedTask(
   command: string,
   timeoutMs = 60_000,
 ) {
-  const {script, ...step} = taskCommand(task, command);
+  const commands = taskCommands(task, command);
+  const script = commands.at(-1)!.script;
   const {files, inputs} = checkFiles(workspace, task, output, script);
   const paths = [...files.keys()];
   const manifests = moduleTypes(workspace, paths);
@@ -215,8 +182,44 @@ export async function verifyPublishedTask(
       mkdirSync(dirname(path), {recursive: true});
       writeFileSync(path, content, {flag: 'wx'});
     }
-    const images = stageImages(workspace, cwd, files, task.inputs);
-    const result = await runner.run({...step, cwd, timeoutMs});
+    const build = task.build
+      ? stageBuildInputs(
+          workspace,
+          cwd,
+          task.build,
+          new Set([...paths, ...manifests.keys()]),
+        )
+      : undefined;
+    const images = build
+      ? new Map<string, string>()
+      : stageImages(workspace, cwd, files, task.inputs);
+    const started = Date.now();
+    const run = ({executable, args}: ReturnType<typeof taskCommands>[number]) =>
+      runner.run({
+        executable,
+        args,
+        cwd,
+        timeoutMs: Math.max(1, timeoutMs - (Date.now() - started)),
+      });
+    let result = await run(commands[0]!);
+    let changes: Map<string, string> | undefined;
+    if (build && !result.timedOut && result.exitCode === 0) {
+      changes = build.outputs();
+      const checked = await run(commands[1]!);
+      result = {
+        ...checked,
+        stdout: result.stdout + '\n' + checked.stdout,
+        stderr: result.stderr + '\n' + checked.stderr,
+        durationMs: result.durationMs + checked.durationMs,
+      };
+      const after = build.outputs();
+      for (const [file, content] of changes) {
+        if (after.get(file) !== content)
+          throw Error('Verification changed the generated file: ' + file);
+      }
+    }
+    build?.validate();
+
     for (const [file, digest] of images) {
       for (const root of [workspace, cwd]) {
         const bytes = readIndexedImage(root, file);
@@ -243,7 +246,22 @@ export async function verifyPublishedTask(
       )
     )
       throw Error('Task inputs changed during the check.');
-    return {...result, inputs};
+    return {
+      ...result,
+      inputs,
+      buildDigest: build?.digest,
+      buildStamp: build?.stamp,
+      publish:
+        build && changes && !result.timedOut && result.exitCode === 0
+          ? () =>
+              publishLocalSources(
+                workspace,
+                build.original,
+                changes,
+                MAX_BUILD_FILE_BYTES,
+              )
+          : undefined,
+    };
   } finally {
     rmSync(cwd, {recursive: true, force: true});
   }
@@ -315,13 +333,14 @@ export function publishLocalSources(
   workspace: string,
   original: ReadonlyMap<string, string | null>,
   changes: ReadonlyMap<string, string>,
+  maxBytes?: number,
 ) {
   const installed: string[] = [];
   const modes = new Map<string, number>();
   const checkOriginal = (file: string) => {
     if (
       !original.has(file) ||
-      readLocalSource(workspace, file) !== original.get(file)
+      readLocalSource(workspace, file, maxBytes) !== original.get(file)
     )
       throw Error(
         'Local source changed. Retain the isolated candidate and refresh ' +
@@ -341,7 +360,7 @@ export function publishLocalSources(
     }
     return Object.fromEntries(
       [...original.keys()].map(file => {
-        const content = readLocalSource(workspace, file);
+        const content = readLocalSource(workspace, file, maxBytes);
         if (
           content === null ||
           content !== (changes.get(file) ?? original.get(file))
@@ -354,7 +373,8 @@ export function publishLocalSources(
     const failures: unknown[] = [error];
     for (const file of installed.reverse()) {
       try {
-        if (readLocalSource(workspace, file) !== changes.get(file)) continue;
+        if (readLocalSource(workspace, file, maxBytes) !== changes.get(file))
+          continue;
         const path = join(workspace, file);
         const before = original.get(file);
         if (before === null) unlinkSync(path);

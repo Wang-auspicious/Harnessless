@@ -1,3 +1,4 @@
+import {posix} from 'node:path';
 import {parseCommandChain} from '../verification/sandbox/command-chain.ts';
 import {isConfiguredVerifyCommand} from '../../shared/repository-verification.ts';
 import {isSafeRelativeFilePath} from './scoped-file-path.ts';
@@ -37,13 +38,14 @@ export const taskPlanSchema = dslObject({
             deps: dslArray(dslIdentifier),
             scope: taskFiles,
             inputs: dslOptional(taskFiles),
+            generated: dslOptional(taskFiles),
             req: dslArray(dslString(80, 1, /^REQ-[A-Za-z0-9_-]+$/), 1),
             steps: dslArray(line, 1),
             limits: line,
             verify: dslString(MAX_VERIFY_LENGTH, 1, /^[^\r\n]+$/),
             expected: line,
           },
-          ['inputs'],
+          ['inputs', 'generated'],
         ),
         1,
       ),
@@ -149,6 +151,9 @@ export function renderTaskPlan(
           ' owner:core-builder scope:' +
           task.scope.join(',') +
           (task.inputs?.length ? ' inputs:' + task.inputs.join(',') : '') +
+          (task.generated?.length
+            ? ' generated:' + task.generated.join(',')
+            : '') +
           ' req:' +
           task.req.join(',') +
           ' cp:cp-' +
@@ -218,6 +223,7 @@ export function renderTaskPlan(
         task.verifyCommand !== source.verify ||
         task.scope?.join(',') !== source.scope.join(',') ||
         task.inputs?.join(',') !== source.inputs?.join(',') ||
+        task.generated?.join(',') !== source.generated?.join(',') ||
         task.reqIds.join(',') !== source.req.join(',') ||
         task.deps.join(',') !== source.deps.map(k => ids.get(k)).join(',')
       );
@@ -316,6 +322,12 @@ export function taskPlanErrors(
       errors.push(
         `Line ${task.lineNumber} combines existing files in one scope: ${joined}. Separate project paths with commas.`,
       );
+    if (task.generated?.length && !localBuildPlan(task, ''))
+      errors.push(
+        'Line ' +
+          task.lineNumber +
+          ' must name scoped output files and two direct build and check commands separated by &&.',
+      );
     const writable = new Set(task.scope?.map(path => path.toLowerCase()));
     for (const file of task.inputs ?? []) {
       if (!isSafeRelativeFilePath(file) || writable.has(file.toLowerCase()))
@@ -334,6 +346,81 @@ export function taskPlanErrors(
       );
   }
   return errors;
+}
+
+export type LocalBuild = {
+  root: string;
+  outputs: string[];
+  command: string;
+};
+
+function legacyBuildDeclaration(instructions: string, check: string) {
+  const files =
+    /(?:^|[。；])\s*(?:生成产物|Generated outputs?)\s*[:：]\s*([^\r\n。；，]+)/im.exec(
+      instructions,
+    )?.[1];
+  if (!files) return;
+  const section = instructions
+    .split(/^##[ \t]+(?:完成校验命令|Verification commands?)[ \t]*\r?$/im)[1]
+    ?.split(/^##[ \t]+/m)[0];
+  const commands = section
+    ?.match(
+      /^(~~~|```)(?:sh|shell|bash|powershell)?\s*\r?\n([\s\S]*?)^\1[ \t]*\r?$/m,
+    )?.[2]
+    ?.split(/\r?\n/)
+    .map(s => s.trim())
+    .filter(Boolean);
+  if (!commands || commands.length < 2 || commands.at(-1) !== check) return;
+  const outputs = Array.from(files.matchAll(/`([^`]+)`/g), entry => entry[1]!);
+  return {
+    outputs: outputs.length ? outputs : files.trim().split(/[,、]\s*/),
+    command: commands.at(-2)! + ' && ' + check,
+  };
+}
+
+export function localBuildPlan(
+  task: ParsedTaskMdItem,
+  instructions: string,
+): LocalBuild | undefined {
+  const check = task.verifyCommand?.trim();
+  if (!check || !task.scope?.length) return;
+  const plan = task.generated?.length
+    ? {outputs: [...task.generated], command: check}
+    : legacyBuildDeclaration(instructions, check);
+  if (!plan) return;
+  const {outputs, command} = plan;
+  if (
+    command.length > MAX_VERIFY_LENGTH ||
+    !outputs.length ||
+    new Set(outputs.map(file => file.toLowerCase())).size !== outputs.length ||
+    outputs.some(
+      file =>
+        !/\.(?:html?|svg|css|json)$/i.test(file) ||
+        !isSafeRelativeFilePath(file) ||
+        !task.scope?.includes(file),
+    )
+  )
+    return;
+  const steps = command.split(/\s*&&\s*/);
+  if (steps.length !== 2 || steps[0] === steps[1]) return;
+  const scripts: string[] = [];
+  for (const step of steps) {
+    const match =
+      /^(?:node (?:\.\/)?([^\s"';&|]+\.m?js)|python3? (?:\.\/)?([^\s"';&|]+\.py))$/.exec(
+        step,
+      );
+    const file = match?.[1] ?? match?.[2];
+    if (!file || !isSafeRelativeFilePath(file) || !task.scope.includes(file))
+      return;
+    scripts.push(file);
+  }
+  let root = posix.dirname(outputs[0]!);
+  while (
+    root !== '.' &&
+    [...outputs, ...scripts].some(file => !file.startsWith(root + '/'))
+  )
+    root = posix.dirname(root);
+  return {root, outputs, command};
 }
 
 export function activeTaskCards(text: string, changeId: string) {
@@ -491,6 +578,9 @@ export function taskCardUpdates(
       '对应需求：' + task.reqIds.join(', '),
       '目标文件：' + task.scope!.join(', '),
       ...(task.inputs?.length ? ['只读输入：' + task.inputs.join(', ')] : []),
+      ...(task.generated?.length
+        ? ['生成产物：' + task.generated.join(', ')]
+        : []),
       '依赖：' + (task.deps.join(', ') || '-'),
       '检查点：' + task.checkpointId,
       '',
