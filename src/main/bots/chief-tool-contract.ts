@@ -130,6 +130,16 @@ export const chiefToolSchemas = {
       model: dslOptional(dslString(160, 1)),
       modelChangeReason: dslOptional(dslString(500, 1)),
       orchTaskId: dslOptional(dslIdentifier),
+      assignments: dslOptional(
+        dslArray(
+          dslObject({
+            workflowId: dslIdentifier,
+            code: dslString(80, 1, /^[\w-]+(?:\.[\w-]+)*$/),
+          }),
+          1,
+          16,
+        ),
+      ),
       threadKind: dslOptional(
         dslChoice('engineering', 'bot_task', 'research', 'conversation'),
       ),
@@ -150,6 +160,7 @@ export const chiefToolSchemas = {
       'model',
       'modelChangeReason',
       'orchTaskId',
+      'assignments',
       'threadKind',
       'slot',
       'mode',

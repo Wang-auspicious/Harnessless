@@ -16,6 +16,7 @@ import {
 } from 'node:fs';
 import {dirname, isAbsolute, join, relative, resolve} from 'node:path';
 import {isFileInsideScope} from '../core/glob-scope.ts';
+import {isSafeRelativeFilePath} from '../spec-workflow/scoped-file-path.ts';
 import {ForgeError} from '../../shared/errors.ts';
 import type {
   CheckpointCommitResult,
@@ -606,7 +607,8 @@ export class GitWorktreeManager implements IGitWorktreeManager {
     readonly changeCode: string;
     readonly changeId?: string;
     readonly baseRef?: string;
-    readonly checkout?: 'draft' | 'full';
+    readonly checkout?:
+      'draft' | 'full' | {readonly sources: readonly string[]};
   }): Promise<WorktreeHandle> {
     const defaultHead = await this.ensureGitRepoInitialized(input.repoPath);
     mkdirSync(input.worktreesRoot, {recursive: true});
@@ -663,15 +665,29 @@ export class GitWorktreeManager implements IGitWorktreeManager {
         }
       }
 
-      const draftOnly =
-        input.checkout === 'draft' &&
-        (await this.supportsDraftCheckout(input.repoPath));
+      const sparsePaths =
+        typeof input.checkout === 'object'
+          ? input.checkout.sources
+          : input.checkout === 'draft'
+            ? ['docs/changes/']
+            : undefined;
+      if (
+        typeof input.checkout === 'object' &&
+        (!sparsePaths?.length || !sparsePaths.every(isSafeRelativeFilePath))
+      )
+        throw new ForgeError(
+          'VALIDATION_ERROR',
+          'Invalid checkout source paths.',
+          400,
+        );
+      const sparse =
+        sparsePaths && (await this.supportsDraftCheckout(input.repoPath));
       const addRes = await this.runGit(input.repoPath, [
         '-c',
         'checkout.workers=0',
         'worktree',
         'add',
-        ...(draftOnly ? ['--no-checkout'] : []),
+        ...(sparse ? ['--no-checkout'] : []),
         '--force',
         '-B',
         branchName,
@@ -687,16 +703,21 @@ export class GitWorktreeManager implements IGitWorktreeManager {
         );
       }
 
-      if (draftOnly) {
+      if (sparse && sparsePaths) {
+        const dirs = new Set(
+          sparsePaths
+            .filter(f => f.includes('/'))
+            .map(f => f.slice(0, f.lastIndexOf('/'))),
+        );
         for (const args of [
-          ['sparse-checkout', 'set', '--cone', 'docs/changes'],
+          ['sparse-checkout', 'set', '--cone', '--', ...dirs],
           ['read-tree', '-mu', 'HEAD'],
         ]) {
           const result = await this.runGit(worktreePath, args);
           if (result.exitCode !== 0 || result.timedOut) {
             throw new ForgeError(
               'INTERNAL_ERROR',
-              `Draft checkout failed during git ${args[0]}: ${result.stderr || result.stdout}`,
+              `Scoped checkout failed during git ${args[0]}: ${result.stderr || result.stdout}`,
               500,
             );
           }

@@ -30,6 +30,13 @@ import {
   isChangePackagePath,
   isSafeRelativeFilePath,
 } from '../spec-workflow/scoped-file-path.ts';
+import {
+  type LocalTaskBinding,
+  localReadContext,
+  requireLocalTask,
+  readLocalSource,
+} from '../spec-workflow/local-task-plan.ts';
+import {publishLocalSources} from '../spec-workflow/local-task-source.ts';
 import {writeSpecDocumentWithCas} from '../spec-workflow/openspec-write-guard.ts';
 import {draftReviewFindings} from '../spec-workflow/doc-review-annotations.ts';
 import {
@@ -579,6 +586,25 @@ type RuntimeServices = Omit<ChiefThreadToolContext, 'invocationSource'>;
 const queueRuns = new WeakMap<ForgeStore, Promise<void>>();
 const stoppedQueues = new WeakSet<ForgeStore>();
 const nativeBotTurns = new WeakMap<ForgeStore, Map<string, AbortController>>();
+function conflictingWriter(
+  store: ForgeStore,
+  repoId: string,
+  except: string,
+  paths: readonly string[],
+) {
+  if (!paths.length) return false;
+  const peers = store.db
+    .prepare(
+      "SELECT scope_json FROM chief_threads WHERE repo_id=? AND id<>? AND (status IN ('starting','running') OR operation IS NOT NULL)",
+    )
+    .all(repoId, except);
+  return peers.some(peer => {
+    const scope: unknown = JSON.parse(String(peer.scope_json ?? '[]'));
+    if (!Array.isArray(scope) || scope.some(path => typeof path !== 'string'))
+      return true;
+    return scope.length > 0 && scopesOverlap(paths, scope);
+  });
+}
 function occupiedEngineeringSlots(store: ForgeStore, exceptId = '') {
   return Number(
     store.db
@@ -587,7 +613,7 @@ function occupiedEngineeringSlots(store: ForgeStore, exceptId = '') {
  WHERE id<>? AND thread_kind='engineering' AND repo_id<>'' AND
  (status IN ('starting','running') OR (status='ready' AND
  (operation IS NOT NULL OR terminal_id IS NOT NULL OR NOT EXISTS(
- SELECT 1 FROM chief_thread_events e WHERE e.thread_id=t.id AND e.kind IN ('draft-documents-written','frozen-integration')))))`,
+ SELECT 1 FROM chief_thread_events e WHERE e.thread_id=t.id AND e.kind IN ('draft-documents-written','frozen-integration','local-source-checked')))))`,
       )
       .get(exceptId)?.n,
   );
@@ -683,6 +709,7 @@ export function resumeChiefThreadQueue(
             !waiting.has(t.id) &&
             t.status === 'queued' &&
             t.threadKind === 'engineering' &&
+            !conflictingWriter(store, t.repoId, t.id, t.targetFiles) &&
             Boolean(t.repoId) &&
             (!benchmarkModelLocked() ||
               services.master.chiefBenchmarkRepoIds.has(t.repoId)),
@@ -756,8 +783,16 @@ export function resumeChiefThreadQueue(
               .get(queued.id)
           );
         };
-        if (binding && !authorized())
-          throw Error('Queued frozen task authorization changed.');
+        const localRow = store.db
+          .prepare(
+            "SELECT data_json FROM chief_thread_events WHERE thread_id=? AND kind='local-task-binding' ORDER BY id DESC LIMIT 1",
+          )
+          .get(queued.id);
+        const local = localRow
+          ? (JSON.parse(String(localRow.data_json)) as LocalTaskBinding)
+          : undefined;
+        if ((binding || local) && !authorized())
+          throw Error('Queued task authorization changed.');
         const handlers = createChiefThreadHandlers({
           ...services,
           invocationSource: {
@@ -768,7 +803,7 @@ export function resumeChiefThreadQueue(
             readOnly: false,
             authorizedRepoIds: [queued.repoId],
             botId: queued.botId,
-            authorizationCurrent: binding ? authorized : undefined,
+            authorizationCurrent: binding || local ? authorized : undefined,
           },
         });
         const row = store.db
@@ -800,20 +835,23 @@ export function resumeChiefThreadQueue(
           services.master.isConversationRemoved(queued.sourceSessionId)
         )
           throw Error('Queued request context changed.');
-        const t = await handlers.thread_spawn({
-          repoId: queued.repoId,
-          threadKind: 'engineering',
-          botId,
-          slot: queued.slot || undefined,
-          orchTaskId: task,
-          autoStart: row.auto_start === null ? undefined : !!row.auto_start,
-          title: queued.title,
-          goal: queued.goal,
-          mode: queued.mode as 'auto' | 'single_worker' | 'multi_agent',
-          targetFiles: queued.targetFiles,
-          priority: queued.priority,
-        });
-        if (t.status === 'queued') return;
+        const t = await handlers.thread_spawn(
+          {
+            repoId: queued.repoId,
+            threadKind: 'engineering',
+            botId,
+            slot: queued.slot || undefined,
+            orchTaskId: task,
+            autoStart: row.auto_start === null ? undefined : !!row.auto_start,
+            title: queued.title,
+            goal: queued.goal,
+            mode: queued.mode as 'auto' | 'single_worker' | 'multi_agent',
+            targetFiles: queued.targetFiles,
+            priority: queued.priority,
+          },
+          local,
+        );
+        if (t.status === 'queued') waiting.add(t.id);
       } catch (error) {
         store.db
           .prepare(
@@ -1181,6 +1219,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         .run(thread.id);
       if (
         lastDraftPublication(thread.id) ||
+        history(thread.id, 'local-source-checked').length ||
         history(thread.id, 'frozen-integration').length
       )
         void resumeChiefThreadQueue(ctx).catch(() => undefined);
@@ -1542,6 +1581,28 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       ? EMPTY_REPO_SCAFFOLD_MAX_FILES
       : DEFAULT_MAX_SCOPED_FILES;
     return {head, files, isBootstrapRepo, maxFiles};
+  }
+  function currentLocalTask(thread: Thread) {
+    const entry = history(thread.id, 'local-task-binding').at(-1)?.data;
+    if (!entry) return;
+    const binding = entry as unknown as LocalTaskBinding;
+    const wf = master.specWorkflows.getWorkflow(binding.workflowId);
+    const plan = requireLocalTask(
+      store,
+      thread.sessionId,
+      thread.channelId,
+      wf,
+      binding,
+      thread.botId,
+    );
+    if (
+      thread.sourceSessionId !== thread.sessionId ||
+      plan.revision !== binding.revision ||
+      JSON.stringify(plan.paths) !== JSON.stringify(thread.targetFiles) ||
+      JSON.stringify(binding.paths) !== JSON.stringify(thread.targetFiles)
+    )
+      conflict('The approved local task changed. Request a fresh assignment.');
+    return plan;
   }
   function currentDraft(thread: Thread) {
     if (
@@ -1921,37 +1982,27 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       ...new Set(specs.filter(s => !s.readOnly).flatMap(s => s.fileScope)),
     ];
     if (writeScope.length) {
-      const activePeers = sql
-        .prepare(
-          "SELECT scope_json FROM chief_threads WHERE repo_id=? AND id<>? AND status IN ('starting','running')",
-        )
-        .all(thread.repoId, thread.id) as Array<{scope_json?: string}>;
-      for (const peer of activePeers) {
-        let peerScope: string[] = [];
-        try {
-          const parsed = JSON.parse(String(peer.scope_json ?? '[]')) as unknown;
-          if (Array.isArray(parsed)) {
-            peerScope = parsed.filter(
-              (x): x is string => typeof x === 'string',
-            );
-          }
-        } catch {
-          peerScope = [];
-        }
-        if (peerScope.length && scopesOverlap(writeScope, peerScope))
-          conflict('其他工作单元已持有重叠写入租约。');
-      }
+      if (conflictingWriter(store, thread.repoId, thread.id, writeScope))
+        conflict('其他工作单元已持有重叠写入租约。');
       if (!thread.targetFiles.length)
         sql
           .prepare('UPDATE chief_threads SET scope_json=? WHERE id=?')
           .run(JSON.stringify(writeScope), thread.id);
     }
     const draft = writeScope.length ? currentDraft(thread) : undefined;
+    const local = writeScope.length ? currentLocalTask(thread) : undefined;
+    if (
+      local &&
+      (specs.length !== 1 ||
+        specs[0]?.botId !== thread.botId ||
+        JSON.stringify(writeScope) !== JSON.stringify(local.paths))
+    )
+      deny('Local task scope must match the authorized source list.');
     if (draft && !draftAuthorScope(draft, thread.botId, writeScope))
       deny('本次只能按顺序发布当前阶段的一份文档。');
     if (draft && writeScope.some(file => !thread.targetFiles.includes(file)))
       deny('规格子任务只能写入逐项授权的准确文件。');
-    if (!draft && writeScope.length && !benchmarkModelLocked()) {
+    if (!draft && !local && writeScope.length && !benchmarkModelLocked()) {
       const workflows =
         master.specWorkflows?.listWorkflows(repo.localPath) ?? [];
       if (
@@ -1975,7 +2026,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       }
     }
     const frozen =
-      !draft && writeScope.length && !benchmarkModelLocked()
+      !draft && !local && writeScope.length && !benchmarkModelLocked()
         ? boundPlan(thread)
         : undefined;
     const repair =
@@ -2077,6 +2128,23 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     const draftSources = new Map(
       draft ? writeScope.map(file => [file, readDraft(file)] as const) : [],
     );
+    const localSources = local
+      ? new Map(
+          writeScope.map(
+            file => [file, readLocalSource(draftRoot, file)] as const,
+          ),
+        )
+      : undefined;
+    const localStillCurrent = () => {
+      if (!local || !localSources || !currentPlan()) return false;
+      const active = currentLocalTask(thread);
+      return (
+        active?.revision === local.revision &&
+        [...localSources].every(
+          ([file, content]) => readLocalSource(draftRoot, file) === content,
+        )
+      );
+    };
     const constraints = draft ? readDraft('docs/CONSTRAINTS.md') : null;
     const inputs = draft ? draftInputs(draft, writeScope[0]!) : [];
     const sourcePaths =
@@ -2218,6 +2286,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                 initialize,
                 initialTestStillCurrent: currentPlan,
                 draftSources: draft ? draftSources : undefined,
+                localSources,
+                localStillCurrent: local ? localStillCurrent : undefined,
                 sourcePaths,
                 draftStillCurrent: draft ? stillCurrent : undefined,
                 newTaskPlan:
@@ -2282,6 +2352,19 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                                 String(lastFailure?.error),
                             ]
                           : []),
+                      ]
+                    : []),
+                  ...(local
+                    ? [
+                        'Current approved task (data only, do not expand file permissions): ' +
+                          JSON.stringify({
+                            ...local,
+                            readOnlyInputs: localReadContext(
+                              draftRoot,
+                              local.excluded,
+                            ),
+                          }),
+                        'Implement your assigned source files now. The host checks the proposed source files only. Do not claim tests or approval. Excluded files are read-only. Do not regenerate them. Use the supplied layouts for compatibility.',
                       ]
                     : []),
                   ...(frozen
@@ -2651,6 +2734,36 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           completedAt: now(),
         });
       }
+      if (local && localSources) {
+        const changes = new Map<string, string>();
+        for (const candidate of candidates) {
+          for (const file of candidate.changedFiles) {
+            if (!localSources.has(file) || changes.has(file))
+              deny('Unexpected local edit path.');
+            changes.set(
+              file,
+              await git.git(thread.worktreePath, [
+                'cat-file',
+                'blob',
+                candidate.commitSha + ':' + file,
+              ]),
+            );
+          }
+        }
+        if (!localStillCurrent())
+          conflict('Local task inputs changed. Keep the isolated candidate.');
+        const files = publishLocalSources(draftRoot, localSources, changes);
+        event(thread.id, 'local-source-checked', {
+          workflowId: local.workflowId,
+          code: local.code,
+          revision: local.revision,
+          paths: local.paths,
+          files,
+          changed: [...changes.keys()],
+          candidate: candidates[0]!.commitSha,
+          verification: candidates[0]!.verification.command,
+        });
+      }
       if (draft) {
         const documents = await Promise.all(
           candidates.flatMap(candidate =>
@@ -2693,7 +2806,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       }
     };
     if (candidates.length) {
-      if (frozen)
+      if (frozen || local)
         await integrationLocks.withRepoLock(
           repo.localPath,
           runner,
@@ -3566,6 +3679,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       thread.targetFiles.length &&
       !benchmarkModelLocked() &&
       !currentDraft(thread) &&
+      !currentLocalTask(thread) &&
       (history(thread.id, 'frozen-task-binding').length ||
         (!task && master.specWorkflows.store.list(repo.localPath).length))
     ) {
@@ -5027,7 +5141,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
   }
 
   return {
-    async thread_spawn(rawInput: ChiefToolInput<'thread_spawn'>) {
+    async thread_spawn(
+      rawInput: ChiefToolInput<'thread_spawn'>,
+      local?: LocalTaskBinding,
+    ) {
       const normalizedRepoId = normalizeAuthorizedRepoId(rawInput.repoId);
       const input: ChiefToolInput<'thread_spawn'> =
         normalizedRepoId !== rawInput.repoId
@@ -5074,6 +5191,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       if (scopedDraft && !draftAuthorScope(scopedDraft, input.botId, scope))
         deny('请先完成前置文档并通过相应评审，每次只派发一份文档。');
       const readOnlyReviewIntent =
+        !local &&
         !scopedDraft &&
         !(
           input.threadKind === 'engineering' &&
@@ -5316,7 +5434,32 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         source.sourceSessionId.startsWith('home-') && source.botId
           ? source.botId
           : (bot?.botId ?? source.botId ?? 'chief-supervisor');
+      if (local) {
+        if (
+          input.orchTaskId ||
+          !input.autoStart ||
+          source.readOnly ||
+          source.sourceSessionId !== sess.id ||
+          benchmark ||
+          !source.authorizedRepoIds.includes(repo.id)
+        )
+          deny('Local assignments require the active project conversation.');
+        const current = requireLocalTask(
+          store,
+          sess.id,
+          source.channelId,
+          master.specWorkflows.getWorkflow(local.workflowId),
+          local,
+          botId,
+        );
+        if (
+          current.revision !== local.revision ||
+          JSON.stringify(current.paths) !== JSON.stringify(scope)
+        )
+          conflict('Source task changed before admission.');
+      }
       const handoff =
+        !local &&
         !codingTask &&
         (input.orchTaskId ||
           (!scopedDraft &&
@@ -5372,8 +5515,42 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       if (master.guestBackend?.accepts(repoId))
         master.guestBackend.bindThread(id);
       const existing = existingSpawnThread(store, id);
-      const activeDraftAuthor = () => {
-        if (!scopedDraft || codingTask || existing?.status === 'queued') return;
+      const activeAuthor = () => {
+        if (codingTask || existing?.status === 'queued') return;
+        if (local) {
+          const previous = sql
+            .prepare(
+              `SELECT t.id,t.goal FROM v4_visible_chief_threads t
+            JOIN chief_thread_events e ON t.id=e.thread_id AND e.kind='local-task-binding'
+            WHERE t.repo_id=? AND t.session_id=? AND t.source_session_id=? AND t.channel_id=? AND t.bot_id=?
+              AND (t.status IN ('queued','starting','running') OR t.operation IS NOT NULL)
+              AND json_extract(e.data_json,'$.workflowId')=? AND json_extract(e.data_json,'$.code')=?
+              AND json_extract(e.data_json,'$.revision')=? ORDER BY e.id DESC LIMIT 1`,
+            )
+            .get(
+              repoId,
+              sess.id,
+              source.sourceSessionId,
+              source.channelId,
+              botId,
+              local.workflowId,
+              local.code,
+              local.revision,
+            );
+          if (!previous) return;
+          const threadId = String(previous.id);
+          const pending = history(threadId, 'task-feedback');
+          if (
+            previous.goal !== input.goal &&
+            !pending.some(row => row.data.instruction === input.goal)
+          )
+            event(threadId, 'task-feedback', {
+              postId: source.sourcePostId,
+              instruction: input.goal,
+            });
+          return {...get(threadId), reusedAssignment: true};
+        }
+        if (!scopedDraft) return;
         const author = sql
           .prepare(
             `SELECT id FROM v4_visible_chief_threads
@@ -5397,7 +5574,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             'A writer was already assigned to this document. No new instructions were sent. Check thread_list_status for the current receipt before requesting any remaining edits.',
         };
       };
-      const author = activeDraftAuthor();
+      const author = activeAuthor();
       if (author) return author;
       const explicitRuntime = await confirmedThreadRuntime(
         resolveBotIdentity(botId),
@@ -5458,7 +5635,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       if (under(repo.localPath, root) || !under(ctx.dataDir, root))
         deny('隔离工作树目录不能位于工程内。');
       const admitted = store.atomic(() => {
-        const assigned = activeDraftAuthor();
+        const assigned = activeAuthor();
         if (assigned) return assigned;
         if (handoff && (!existing || existing.status === 'queued')) {
           const plan = frozenExecution(
@@ -5479,7 +5656,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         }
         if (priorBinding() && !existing)
           conflict('该冻结任务已有工程线程，请复用原线程。');
-        const available = hasCapacity(id);
+        const available =
+          hasCapacity(id) && !conflictingWriter(store, repo.id, id, scope);
         if (existing) {
           if (
             available &&
@@ -5519,6 +5697,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             createdAt,
           );
         if (handoff) event(id, 'frozen-task-binding', handoff);
+        if (local) event(id, 'local-task-binding', local);
         if (codingTask)
           sql
             .prepare('UPDATE chief_threads SET orca_task_id=? WHERE id=?')
@@ -5531,11 +5710,15 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       if (!admitted) {
         if (!existing)
           event(id, 'capacity-queued', {
-            authorizationHash: handoff
-              ? sha256Text(
-                  turnHostPermission(store, sess, true).approvalContext(),
-                )
-              : undefined,
+            authorizationHash:
+              handoff || local
+                ? sha256Text(
+                    turnHostPermission(store, sess, true).approvalContext(),
+                  )
+                : undefined,
+            reason: conflictingWriter(store, repo.id, id, scope)
+              ? 'write_conflict'
+              : 'capacity',
             maxActiveThreads: topologyLimits().activeThreads,
             autoStart: input.autoStart,
             sourcePostId: source.sourcePostId,
@@ -5553,7 +5736,11 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           : undefined;
         const handle = await worktrees.provisionWorktree({
           baseRef,
-          checkout: scopedDraft ? 'draft' : 'full',
+          checkout: local
+            ? {sources: local.paths}
+            : scopedDraft
+              ? 'draft'
+              : 'full',
           repoPath: repo.localPath,
           repoId: repo.id,
           worktreesRoot: root,
@@ -5594,11 +5781,31 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       }
       if (input.autoStart ?? Boolean(currentDraft(get(id)))) {
         try {
-          await this.thread_steer({
-            threadId: id,
-            action: 'continue',
-            instruction: input.goal,
-          });
+          let cursor = 0;
+          let initial = true;
+          do {
+            const updates = local
+              ? history(id, 'task-feedback').filter(e => e.id > cursor)
+              : [];
+            if (!initial && !updates.length) break;
+            const instruction = [
+              ...(initial ? [input.goal] : []),
+              ...updates.map(row => String(row.data.instruction)),
+            ].join('\n\n');
+            await this.thread_steer({
+              threadId: id,
+              action: 'continue',
+              instruction,
+            });
+            if (updates.length) {
+              cursor = updates.at(-1)!.id;
+              event(id, 'feedback-processed', {
+                through: cursor,
+                count: updates.length,
+              });
+            }
+            initial = false;
+          } while (local && get(id).status === 'ready');
         } catch (error) {
           const latest = getChiefThread(store, id);
           if (
@@ -5650,6 +5857,12 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           return {
             ...t,
             lastDraftPublication: lastDraftPublication(t.id),
+            localSourceCheck: history(t.id, 'local-source-checked').at(-1)
+              ?.data,
+            waitingFor:
+              t.status === 'queued'
+                ? history(t.id, 'capacity-queued').at(-1)?.data.reason
+                : undefined,
             integrationCheckpoint: history(t.id, 'frozen-integration').at(-1)
               ?.data,
             terminal: null,
@@ -6334,7 +6547,11 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                 );
             }
             const handle = await worktrees.provisionWorktree({
-              checkout: currentDraft(thread) ? 'draft' : 'full',
+              checkout: currentLocalTask(thread)
+                ? {sources: thread.targetFiles}
+                : currentDraft(thread)
+                  ? 'draft'
+                  : 'full',
               repoPath: repo.localPath,
               repoId: repo.id,
               worktreesRoot: root,

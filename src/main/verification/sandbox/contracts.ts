@@ -114,7 +114,8 @@ export interface IGitWorktreeManager {
     readonly changeCode: string;
     readonly changeId?: string;
     readonly baseRef?: string;
-    readonly checkout?: 'draft' | 'full';
+    readonly checkout?:
+      'draft' | 'full' | {readonly sources: readonly string[]};
   }): Promise<WorktreeHandle>;
   createCheckpoint(input: {
     readonly worktreePath: string;
