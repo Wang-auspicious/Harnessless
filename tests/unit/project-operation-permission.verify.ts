@@ -96,6 +96,30 @@ test('review cursors keep numbered TSV rows intact across page boundaries', asyn
   }
 });
 
+test('a literal near the end of a large single line is visible on a bounded review page', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'review-large-'));
+  try {
+    const path = 'reference.tsv',
+      contains = ['late needle'];
+    writeFileSync(
+      join(root, path),
+      'id\ttext\r\n1\t' +
+        '文'.repeat(1500000) +
+        'late needle\r\n2\tlate needle',
+    );
+    const read = (start: number) =>
+      readReviewPage(root, 'review_read_file', {path, contains, start});
+    const first = await read(1);
+    assert.match(first, /\n2: [^\n]*late needle/);
+    assert.ok(first.length < 16500);
+    const cursor = first.match(/nextStart: (\d+)/)?.[1];
+    const pages = cursor ? first + '\n' + (await read(Number(cursor))) : first;
+    assert.match(pages, /\n3: 2\tlate needle/);
+  } finally {
+    rmSync(root, {recursive: true, force: true});
+  }
+});
+
 test('Filtered review pages preserve original line numbers, literal matches and cursors', async () => {
   const root = mkdtempSync(join(tmpdir(), 'review-lookup-'));
   try {
