@@ -18,6 +18,8 @@ import {sha256Text} from '../core/canonical-json.ts';
 import type {ISandboxProcessRunner} from '../verification/sandbox/contracts.ts';
 import {
   readLocalSource,
+  permittedSource,
+  permittedBuildPath,
   readLocalInput,
   MAX_BUILD_FILE_BYTES,
   readCheckSource,
@@ -36,7 +38,33 @@ type LocalCheck = LocalTaskBinding & {
   readonly supportingFiles?: Readonly<Record<string, string>>;
 };
 
-function taskCommands(task: LocalCheck, command: string) {
+type CheckSpec = Pick<
+  LocalCheck,
+  'verify' | 'paths' | 'inputs' | 'build' | 'supportingFiles'
+>;
+
+function reportPath(task: CheckSpec, args: readonly string[]) {
+  if (!args.length) return;
+  const [flag, file] = args;
+  const sources = [
+    ...task.paths,
+    ...task.inputs,
+    ...Object.keys(task.supportingFiles ?? {}),
+  ];
+  if (
+    args.length !== 2 ||
+    flag !== '--out' ||
+    !file ||
+    !/^[\p{L}\p{N}._/-]+\.json$/iu.test(file) ||
+    file.startsWith('-') ||
+    !permittedBuildPath(file.replace(/^\.isolated\//, '')) ||
+    sources.some(path => path.toLowerCase() === file.toLowerCase())
+  )
+    throw Error('Expected a separate relative JSON report for this check.');
+  return file;
+}
+
+export function localCheckCommands(task: CheckSpec, command: string) {
   const steps = parseCommandChain(command);
   if (
     command !== task.verify.trim() ||
@@ -44,26 +72,31 @@ function taskCommands(task: LocalCheck, command: string) {
     (task.build && task.build.command !== command)
   )
     throw Error('Expected the exact task check command: ' + task.verify);
-  return steps.map(step => {
-    const flags = step.args.slice(0, -1);
-    const script = step.args.at(-1)?.replace(/^\.\//, '');
+  return steps.map(({executable, args}) => {
+    const flag = executable === 'node' ? '--test' : '-B';
+    const flags = args[0] === flag ? [flag] : [];
+    const script = args[flags.length]?.replace(/^\.\//, '');
+    const options = args.slice(flags.length + 1);
     if (
       !script ||
-      (task.build && !task.paths.includes(script)) ||
-      flags.length > 1 ||
-      flags.some(
-        flag => flag !== (step.executable === 'node' ? '--test' : '-B'),
-      ) ||
+      (task.build && (!task.paths.includes(script) || options.length)) ||
       !(
-        (step.executable === 'node' && /\.(?:[cm]?js|ts)$/i.test(script)) ||
-        (/^python3?$/.test(step.executable) && /\.py$/i.test(script))
+        (executable === 'node' && /\.(?:[cm]?js|ts)$/i.test(script)) ||
+        (/^python3?$/.test(executable) && /\.py$/i.test(script))
       )
     )
       throw Error('Expected a direct scoped check command: ' + task.verify);
+    if (!permittedSource(script))
+      throw Error('Not a permitted check source: ' + script);
+    const offset = ['--self-test', '--check'].includes(options[0] ?? '')
+      ? 1
+      : 0;
+    const report = reportPath(task, options.slice(offset));
     return {
-      executable: step.executable,
+      executable,
       script,
-      args: [...flags, './' + script],
+      report,
+      args: [...flags, './' + script, ...options],
     };
   });
 }
@@ -170,7 +203,7 @@ export async function verifyPublishedTask(
   command: string,
   timeoutMs = 60_000,
 ) {
-  const commands = taskCommands(task, command);
+  const commands = localCheckCommands(task, command);
   const script = commands.at(-1)!.script;
   const {files, inputs} = checkFiles(workspace, task, output, script);
   const paths = [...files.keys()];
@@ -193,8 +226,14 @@ export async function verifyPublishedTask(
     const images = build
       ? new Map<string, string>()
       : stageImages(workspace, cwd, files, task.inputs);
+    for (const {report} of commands) {
+      if (report) mkdirSync(dirname(join(cwd, report)), {recursive: true});
+    }
     const started = Date.now();
-    const run = ({executable, args}: ReturnType<typeof taskCommands>[number]) =>
+    const run = ({
+      executable,
+      args,
+    }: ReturnType<typeof localCheckCommands>[number]) =>
       runner.run({
         executable,
         args,

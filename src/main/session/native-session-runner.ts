@@ -37,6 +37,7 @@ import {
 import {turnCommunicationContract} from '../../shared/turn-communication-contract.ts';
 import {
   availableLocalTasks,
+  independentAssignments,
   localCheckRequest,
   reviewedAssignments,
 } from '../spec-workflow/local-task-plan.ts';
@@ -2219,7 +2220,15 @@ export class NativeSessionRunner {
                   (!args.workflowId || args.workflowId === wf.id)
                 : toolName === 'thread_spawn'
                   ? (Array.isArray(args.assignments) &&
-                      args.assignments.some(a => a?.workflowId === wf.id)) ||
+                      args.assignments.some(a => a?.workflowId === wf.id) &&
+                      !independentAssignments(
+                        this.store,
+                        session.id,
+                        post.channelId,
+                        wf,
+                        args.botId,
+                        args.assignments,
+                      )) ||
                     (Array.isArray(args.targetFiles) &&
                       args.targetFiles.some(
                         f =>
@@ -2287,8 +2296,12 @@ export class NativeSessionRunner {
             );
           }
         }
-        checkThreadOperation(this.store, session, toolName, args, id =>
-          this.getSpecWorkflows?.()?.store.get(id),
+        const check = checkThreadOperation(
+          this.store,
+          session,
+          toolName,
+          args,
+          id => this.getSpecWorkflows?.()?.store.get(id),
         );
         if (
           toolName === 'thread_spawn' ||
@@ -2342,6 +2355,7 @@ export class NativeSessionRunner {
             throw new Error(stageGateError);
           }
         }
+        return check;
       };
       let pendingPublication: unknown;
       let pendingReviewDecision = false;
@@ -2917,7 +2931,8 @@ export class NativeSessionRunner {
               throw Error('Workflow request superseded.');
           };
           assertToolScope();
-          checkDispatchStage(toolName, args);
+          const check = checkDispatchStage(toolName, args);
+          if (check) args = {...args, ...check};
           if (
             toolName === 'spec_workflow_run' &&
             (args.action === 'revise' || args.action === 'review') &&
@@ -4425,14 +4440,22 @@ export class NativeSessionRunner {
         )
           return [];
 
-        const pending = new Set(
-          pendingDecisions().map(e => e.payload.workflowId),
-        );
+        const pending = pendingDecisions();
         const work =
           this.getSpecWorkflows?.()
             ?.store.list(cwd)
             .filter(scoped())
-            .filter(wf => !pending.has(wf.id)) ?? [];
+            .filter(
+              wf =>
+                !pending.some(
+                  ({payload}) =>
+                    payload.workflowId === wf.id &&
+                    !(
+                      payload.repairRound === wf.reviewRounds.at(-1)?.round &&
+                      wf.reviewRounds.at(-1)?.reviewStage === 'tasks_and_test'
+                    ),
+                ),
+            ) ?? [];
         const owners = eligibleBots();
         const ready = reviewedAssignments(
           this.store,

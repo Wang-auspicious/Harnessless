@@ -10,6 +10,7 @@ import {
   localCheckRequest,
   localTaskPlan,
 } from '../spec-workflow/local-task-plan.ts';
+import {localCheckCommands} from '../spec-workflow/local-task-source.ts';
 import {inWorkflowScope} from './workflow-scope.ts';
 import {
   frozenExecution,
@@ -115,6 +116,18 @@ export function checkThreadOperation(
       workflow,
     );
     if (
+      toolName === 'thread_verify_claim' &&
+      task?.build &&
+      task.current &&
+      task.threadId === args.threadId &&
+      args.command === task.verify &&
+      args.buildRoot === undefined &&
+      args.outputs === undefined
+    ) {
+      localCheckCommands(task, task.verify);
+      return localCheckRequest(task, args.threadId);
+    }
+    if (
       task &&
       (toolName === 'verify_run_gates' ||
         (toolName === 'thread_verify_claim' &&
@@ -127,10 +140,12 @@ export function checkThreadOperation(
         JSON.stringify({
           code: 'LOCAL_TASK_CHECK_REQUIRED',
           retryable: false,
-          next: 'Use thread_verify_claim on the published task.',
+          next: 'Use this exact thread_verify_claim request for the current publication. A check alone cannot publish generated output.',
           ...localCheckRequest(task, args.threadId),
         }),
       );
+    if (task && toolName === 'thread_verify_claim')
+      localCheckCommands(task, String(args.command).trim());
   }
   if (
     (toolName === 'thread_resume' ||

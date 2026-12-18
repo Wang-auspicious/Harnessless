@@ -292,7 +292,9 @@ export function localTaskPlan(
       issues.some(
         i =>
           i.targetDoc?.split('#')[0] === card ||
-          (i.targetDoc?.split('#')[0] === dir + 'tasks.md' &&
+          (['tasks.md', 'test.md'].some(
+            name => i.targetDoc?.split('#')[0] === dir + name,
+          ) &&
             (!i.contract?.requirement ||
               task.reqIds.includes(i.contract.requirement))),
       )
@@ -453,33 +455,33 @@ export function localTaskPlan(
       }
     }
   }
-  const active = new Set<string>();
-  const done = new Set<string>();
-  function dependenciesReady(task: (typeof tasks)[number]): boolean {
-    if (done.has(task.code)) return true;
-    if (active.has(task.code)) return false;
-    active.add(task.code);
-    const ready = task.dependencies.every(id => {
+  const visiting = new Set<string>();
+  const waiting = new Map<string, string[]>();
+  function unresolved(task: (typeof tasks)[number]): string[] {
+    const known = waiting.get(task.code);
+    if (known) return known;
+    visiting.add(task.code);
+    const missing = task.dependencies.filter(id => {
       const dep = tasks.find(t => t.code === id);
       return (
-        !!dep &&
-        dep.current &&
-        !dep.active &&
-        dep.check === 'passed' &&
-        !dep.reasons.length &&
-        !dep.excluded.length &&
-        dependenciesReady(dep)
+        !dep ||
+        !dep.current ||
+        dep.active ||
+        dep.check !== 'passed' ||
+        dep.reasons.length > 0 ||
+        dep.excluded.length > 0 ||
+        visiting.has(id) ||
+        unresolved(dep).length > 0
       );
     });
-    active.delete(task.code);
-    if (ready) done.add(task.code);
-    return ready;
+    visiting.delete(task.code);
+    waiting.set(task.code, missing);
+    return missing;
   }
   for (const task of tasks) {
-    if (!dependenciesReady(task))
-      task.reasons.push(
-        'Waiting for dependencies: ' + task.dependencies.join(', '),
-      );
+    const missing = unresolved(task);
+    if (missing.length)
+      task.reasons.push('Waiting for dependencies: ' + missing.join(', '));
   }
   return tasks.map(({published: _files, receipt: _gate, ...task}) => task);
 }
@@ -541,10 +543,17 @@ export function reviewedAssignments(
           reasons,
           current,
           checked,
+          active,
           paths,
           excluded,
         }) =>
-          owner && !checked && !current && !reasons.length && paths.length
+          owner &&
+          !checked &&
+          !current &&
+          !active &&
+          !reasons.length &&
+          paths.length &&
+          !excluded.length
             ? [{workflowId, code, title, owner, excluded}]
             : [],
       );
@@ -553,6 +562,22 @@ export function reviewedAssignments(
       return [];
     }
   });
+}
+
+export function independentAssignments(
+  store: ForgeStore,
+  sessionId: string,
+  channelId: string,
+  workflow: RequirementSpecWorkflow,
+  owner: unknown,
+  assignments: readonly Reference[],
+) {
+  if (workflow.reviewRounds.at(-1)?.reviewStage !== 'tasks_and_test')
+    return false;
+  const ready = reviewedAssignments(store, sessionId, channelId, [workflow]);
+  return assignments
+    .filter(ref => ref.workflowId === workflow.id)
+    .every(ref => ready.some(t => t.owner === owner && t.code === ref.code));
 }
 
 export function localCheckRequest(

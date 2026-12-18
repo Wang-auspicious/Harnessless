@@ -192,6 +192,10 @@ test('a published task check sees its own inputs and rejects drift', async () =>
     "import {createRequire} from 'node:module';",
     "const read = createRequire(import.meta.url)('./view.js');",
     "if (read() !== 37) throw Error('wrong input');",
+    'if (process.argv.length > 2) {',
+    "  if (process.argv[2] !== '--out' || process.argv[3] !== '.isolated/stock/summary.json') process.exit(7);",
+    "  (await import('node:fs')).writeFileSync(process.argv[3], '{}');",
+    '}',
     'console.log(process.cwd());',
   ].join('\n');
   const data = 'items.json';
@@ -224,6 +228,30 @@ test('a published task check sees its own inputs and rejects drift', async () =>
     assert.equal(existsSync(check.stdout.trim()), false);
     assert.deepEqual(Object.keys(check.inputs), [data]);
     await assert.rejects(verify('node check.mjs && node other.js'), /command/i);
+    const checkWithReport = (file: string) => {
+      const verify = 'node check.mjs --out ' + file;
+      return verifyPublishedTask(
+        runner,
+        workspace,
+        {...task, verify},
+        output,
+        verify,
+      );
+    };
+    const report = '.isolated/stock/summary.json';
+    const reported = await checkWithReport(report);
+    assert.equal(reported.exitCode, 0, reported.stderr);
+    assert.equal(existsSync(join(workspace, report)), false);
+    for (const unsafe of [
+      '../out.json',
+      '/outside.json',
+      'C:/outside.json',
+      '.isolated/../../out.json',
+      'private-key.json',
+      'iTeMs.json',
+      'x.json --import y.js',
+    ])
+      await assert.rejects(checkWithReport(unsafe), /relative JSON report/);
     const outside = {...task, paths: ['view.js'], verify: 'node ../check.mjs'};
     await assert.rejects(
       verifyPublishedTask(
