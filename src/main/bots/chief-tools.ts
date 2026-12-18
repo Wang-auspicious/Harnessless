@@ -33,7 +33,11 @@ import type {
 import {createWorkspaceTask} from '../orchestration/task-context.ts';
 import {listOpenFormalDecisions} from '../orchestration/formal-decisions.ts';
 import {isBotInboxConversation} from '../../shared/bot-chat.ts';
-import {isBotHomeRoom, parseBotHomeRoomId} from '../../shared/bot-group.ts';
+import {
+  botHomeRoomId,
+  isBotHomeRoom,
+  parseBotHomeRoomId,
+} from '../../shared/bot-group.ts';
 import type {BotTurnRequester} from './bot-group-runtime.ts';
 import {
   isDemoWorkspacePath,
@@ -55,11 +59,11 @@ import {
 const description: Record<ChiefToolName, string> = {
   workspace_list_projects: '读取真实工程、当前分支、未决事项和已验证候选。',
   bot_list:
-    '列出全部专职 Bot 的身份、当前配置的原生 CLI 与模型、实时唤醒状态（awake）与在途线程数。',
+    '列出专职 Bot 的原生 CLI、模型和当前项目的唤醒状态、在途线程数、主聊执行中和排队的消息数。',
   bot_wake:
     '唤醒指定专职 Bot 的主聊并读取其模型配置。省略 cliId 和 model 即使用已保存配置。指定不同模型须给出 modelChangeReason 并经用户批准，批准后会修改默认配置。',
   bot_message:
-    '向专职 Bot 主聊发送任务消息。默认异步投递并使用目标 Bot 的模型。项目核查传当前 repoId 和 readOnly=true，使用独立只读会话，不指定目录或模型。独立审校 Bot 在这种项目范围内默认只读。按任务难度提出不同模型时填写 modelChangeReason，只有用户批准后才会投递。',
+    '向专职 Bot 主聊发送任务消息。同一项目同一主聊按顺序执行，补充消息会另排一轮。先用 bot_list 查看队列，合并同项反馈。默认异步投递并使用目标 Bot 的模型。项目核查传当前 repoId 和 readOnly=true，使用独立只读会话，不指定目录或模型。独立审校 Bot 在这种项目范围内默认只读。按任务难度提出不同模型时填写 modelChangeReason，只有用户批准后才会投递。',
   group_convene:
     '创建或复用绑定真实项目目录的多 Bot 讨论组，让多位专职 Bot 以全权限原生 CLI 真实读码并展开多视角讨论。',
   group_message:
@@ -364,17 +368,22 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
     } = {
       ...th,
       bot_list: () => {
-        const allThreads = listChiefThreads(store);
+        const projectPath = resolveProjectPathForOrchestration();
+        const allThreads = listChiefThreads(store).filter(t =>
+          ['starting', 'running', 'queued'].includes(t.status),
+        );
         return {
           bots: master.botWorkspaces
             .list()
             .filter(b => b.status === 'enabled')
             .map(b => {
-              const homeId = `home-${b.id}`;
+              const homeId = botHomeRoomId(b.id, projectPath);
               const activeThreads = allThreads.filter(
                 t =>
-                  parseBotHomeRoomId(t.sourceSessionId)?.botId === b.id &&
-                  ['starting', 'running', 'queued'].includes(t.status),
+                  t.botId === b.id &&
+                  (t.sourceSessionId === homeId ||
+                    t.sourceSessionId === ctx.sourceSessionId ||
+                    (t.repoId && t.repoId === sourceSession?.repoId)),
               ).length;
               return {
                 botId: b.id,
@@ -383,7 +392,8 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
                 primaryCli: b.primaryCli,
                 model: b.model || '',
                 homeGroupId: homeId,
-                awake: master.botGroups.isBotHomeAwake(b.id),
+                awake: master.botGroups.isGroupAwake(homeId),
+                messages: master.botGroups.store.activeOperationCounts(homeId),
                 activeThreads,
               };
             }),
@@ -562,15 +572,17 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
           };
         }
 
+        const messages = master.botGroups.store.activeOperationCounts(home.id);
         return {
           ok: true,
           mode: 'async',
+          messages,
           botId: targetBot.id,
           botName: targetBot.name,
           homeGroupId: home.id,
           messageId: sent.message.id,
           cwd: projectPath ?? home.projectPath ?? '',
-          note: `已异步投递至 ${targetBot.name} 主聊；可同轮继续并行给其他 Bot 发消息，或结束本轮等待毫秒级回执唤醒。`,
+          note: `已投递至 ${targetBot.name} 主聊。执行中 ${messages.running} 条，排队 ${messages.queued} 条。同一主聊逐条处理，请等回执后合并反馈。独立任务可交给其他成员或已交接的工程线程。`,
         };
       },
       group_convene: async a => {
@@ -1216,6 +1228,17 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
             error: turn.error,
             note: 'This is a prior receipt. No new work was dispatched.',
           };
+        if (cached.mode === 'async' && message && turn) {
+          return {
+            ...cached,
+            replayed: true,
+            status: turn.status,
+            messages: master.botGroups.store.activeOperationCounts(
+              message.groupId,
+            ),
+            note: '返回上次投递的当前状态，未重复派工。',
+          };
+        }
         return cached;
       }
       throw new ForgeError(

@@ -500,9 +500,9 @@ export class BotGroupRuntime {
     return false;
   }
 
-  isBotHomeAwake(botId: string): boolean {
+  isGroupAwake(groupId: string): boolean {
     if (!this.persistentPool) return false;
-    const roomSessionId = botRoomSessionId(`home-${botId}`);
+    const roomSessionId = botRoomSessionId(groupId);
     return Boolean(this.persistentPool.findAliveHandleByPrefix(roomSessionId));
   }
 
