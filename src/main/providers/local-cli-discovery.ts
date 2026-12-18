@@ -530,8 +530,6 @@ function unwrapWindowsDirectExeShim(candidate: string): string {
 let installedCodexPath: string | null | undefined;
 function windowsCodexDesktopPaths(): string[] {
   if (process.platform !== 'win32') return [];
-  const runtime = process.env.CODEX_APP_RUNTIME_CLI_PATH;
-  if (runtime && existsSync(runtime)) return [runtime];
   if (installedCodexPath === undefined) {
     installedCodexPath = null;
     const packages =
@@ -680,19 +678,25 @@ function isInstalledFile(path: string): boolean {
 }
 
 function resolveCliInstallation(def: CliDefinition) {
-  // An external app-server cannot use the desktop app's Windows sandbox broker.
-  if (
-    process.platform === 'win32' &&
-    def.id === 'codex' &&
-    def.npmEntryRelative &&
-    process.env.APPDATA &&
-    isAbsolute(process.env.APPDATA)
-  ) {
-    const npm = join(process.env.APPDATA, 'npm');
-    const resolvedPath = join(npm, 'codex.cmd');
-    const directNodeEntry = join(npm, ...def.npmEntryRelative);
-    if (isInstalledFile(resolvedPath) && isInstalledFile(directNodeEntry)) {
-      return {resolvedPath, directNodeEntry};
+  if (process.platform === 'win32' && def.id === 'codex') {
+    const runtime = process.env.CODEX_APP_RUNTIME_CLI_PATH?.trim();
+    if (
+      runtime &&
+      isAbsolute(runtime) &&
+      /\.exe$/i.test(runtime) &&
+      isInstalledFile(runtime)
+    ) {
+      return {resolvedPath: runtime, directNodeEntry: null};
+    }
+
+    const appData = process.env.APPDATA;
+    if (def.npmEntryRelative && appData && isAbsolute(appData)) {
+      const npm = join(appData, 'npm');
+      const resolvedPath = join(npm, 'codex.cmd');
+      const directNodeEntry = join(npm, ...def.npmEntryRelative);
+      if (isInstalledFile(resolvedPath) && isInstalledFile(directNodeEntry)) {
+        return {resolvedPath, directNodeEntry};
+      }
     }
   }
   const resolvedPath = resolveOnPath(def.command, def.extraWindowsPaths());
