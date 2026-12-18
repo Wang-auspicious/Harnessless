@@ -85,6 +85,47 @@ export interface ConsistencyGateReport {
   };
 }
 
+export function repairDiagnostics(
+  report: ConsistencyGateReport | null | undefined,
+): ConsistencyIssue[] {
+  const errors: ConsistencyIssue[] = [];
+  const gaps = new Map<string, ConsistencyIssue & {reqIds: string[]}>();
+  for (const issue of report?.issues ?? []) {
+    if (issue.severity !== 'error') continue;
+    if (
+      issue.code !== 'UNTRACED_REQUIREMENT' &&
+      issue.code !== 'UNTESTED_REQUIREMENT'
+    ) {
+      errors.push(issue);
+      continue;
+    }
+    const ids = issue.reqIds ?? extractReqIds(issue.message);
+    if (!ids.length) {
+      errors.push(issue);
+      continue;
+    }
+    const key = issue.code + ':' + issue.file;
+    let group = gaps.get(key);
+    if (!group) {
+      const task = issue.code === 'UNTRACED_REQUIREMENT';
+      group = {
+        ...issue,
+        reqIds: [],
+        message: task
+          ? 'Requirements without a task.'
+          : 'Requirements without a real-environment verification case.',
+        fixHint: task
+          ? 'Map each listed requirement to a task that implements it.'
+          : 'Add a real-environment scenario for each listed requirement.',
+      };
+      gaps.set(key, group);
+      errors.push(group);
+    }
+    group.reqIds.push(...ids);
+  }
+  return errors;
+}
+
 export interface ConsistencyHealResult {
   readonly report: ConsistencyGateReport;
   readonly healed: boolean;
@@ -412,6 +453,7 @@ export function runConsistencyGate(
       if (!coveredInTasks.includes(req)) {
         issues.push({
           code: 'UNTRACED_REQUIREMENT',
+          reqIds: [req],
           severity: 'error',
           file: taskDocs[0]!.relPath,
           message: `Requirement ${req} in spec is not referenced by any task in ${taskDocs[0]!.relPath}.`,
@@ -425,6 +467,7 @@ export function runConsistencyGate(
       if (!coveredInTests.includes(req)) {
         issues.push({
           code: 'UNTESTED_REQUIREMENT',
+          reqIds: [req],
           severity: 'error',
           file: testDocs[0]!.relPath,
           message: `Requirement ${req} in spec has no matching real-environment verification case in ${testDocs[0]!.relPath}.`,

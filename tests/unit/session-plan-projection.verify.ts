@@ -458,7 +458,11 @@ test('an unanswered repair decision holds only the matching draft and review rou
       projectSessionPlan(store, session.id, {channelId}).phases;
     ask(workflow.id, 2);
     ask('other', 3);
+    const repair = (round: number, channel = channelId) =>
+      journal.repairDecision(session.id, channel, workflow.id, round);
+    assert.equal(repair(3), undefined);
     const pending = ask(workflow.id, 3);
+    assert.equal(repair(3), 'pending');
     const held = read();
     assert.equal(held[0]!.tasks[0]!.acceptance?.state, 'held');
     assert.equal(nextNode(held), undefined);
@@ -471,6 +475,9 @@ test('an unanswered repair decision holds only the matching draft and review rou
     journal.resolveDecisionEntry(session.id, pending.entryId, {
       optionId: 'repair-once',
     });
+    assert.equal(repair(3), 'repair-once');
+    assert.equal(repair(3, 'other-channel'), undefined);
+    assert.equal(repair(4), undefined);
     assert.equal(nextNode(read())?.id, '1.1.1');
   } finally {
     cleanup();

@@ -39,6 +39,7 @@ import {
   labelToolBatches,
   type ToolBatchLabelJob,
 } from '../providers/tool-batch-labeler.ts';
+import {repairDiagnostics} from '../spec-workflow/doc-consistency-gate.ts';
 import {
   cardCompilation,
   draftAuthorScope,
@@ -2344,6 +2345,17 @@ export class NativeSessionRunner {
         this.journalStore
           .pendingDecisions(session.id, post.channelId)
           .filter(row => !scope || row.createdAt >= scope.startedAt);
+      const repairDecision = (workflow: RequirementSpecWorkflow) => {
+        const latest = workflow.reviewRounds.at(-1);
+        if (!latest) return undefined;
+        return this.journalStore.repairDecision(
+          session.id,
+          post.channelId,
+          workflow.id,
+          latest.round,
+          scope?.startedAt,
+        );
+      };
       const recordDecision = (
         args: Record<string, unknown>,
         repairRound?: number,
@@ -2359,17 +2371,18 @@ export class NativeSessionRunner {
           turnId,
           createHash('sha256')
             .update(question.trim().normalize('NFKC'))
+            .update(repairRound ? ':' + repairRound : '')
             .digest('hex'),
         );
         const summary =
           typeof args.summary === 'string' ? args.summary : undefined;
         const previous = pendingDecisions().find(
           e =>
-            (e.payload.repairRound &&
-              e.payload.workflowId === activeWorkflowId) ||
             e.itemKey === decisionKey ||
-            (e.payload.question === question &&
-              e.payload.workflowId === activeWorkflowId),
+            (e.payload.workflowId === activeWorkflowId &&
+              (repairRound
+                ? e.payload.repairRound === repairRound
+                : e.payload.repairRound || e.payload.question === question)),
         );
         if (isCurrent() && !previous) {
           const decEntry = this.journalStore.upsertStreamItem({
@@ -2411,6 +2424,8 @@ export class NativeSessionRunner {
           openBlocking.length > 0 &&
           reviewBudgetExhausted(reviewed.reviewRounds);
         if (budgetPause && receipt) {
+          const decision = repairDecision(reviewed);
+          if (decision === 'repair-once' || decision === 'pause') return false;
           activeWorkflowId = reviewed.id;
           const zh = language === 'zh-CN';
           recordDecision(
@@ -2591,6 +2606,21 @@ export class NativeSessionRunner {
           workflow.freezeManifest
         )
           return {};
+        const choice = repairDecision(workflow);
+        const decision = choice
+          ? {
+              repairDecision: {
+                round: workflow.reviewRounds.at(-1)?.round,
+                choice,
+              },
+            }
+          : {};
+        if (choice === 'pending' || choice === 'pause')
+          return {
+            ...decision,
+            repairInstructions:
+              'Keep this repair on hold. Continue independent work without dispatching or reviewing this draft.',
+          };
         const jobs = service.reviewAssignments(workflow);
         const repoId = repoIds.find(
           id =>
@@ -2606,6 +2636,7 @@ export class NativeSessionRunner {
         const awaiting = jobs.filter(job => job.action === 'recheck');
         const next = nextDraftDocument(workflow);
         return {
+          ...decision,
           repairInstructions:
             'The chief dispatches exactly one document per thread_spawn. A Bot message cannot publish a managed draft or run a formal review. Never ask a worker to locate a workflow in a user profile. An author fixes a document, the critic rechecks independently. Respect pending decisions and repair limits.',
           ...(repoId && writable.length
@@ -2627,13 +2658,17 @@ export class NativeSessionRunner {
             : {}),
           ...(awaiting.length &&
           !writable.length &&
-          !reviewBudgetExhausted(workflow.reviewRounds)
+          next.reviewStage &&
+          (next.reviewStage === 'spec' ||
+            workflow.consistencyReport?.ok !== false) &&
+          (choice === 'repair-once' ||
+            !reviewBudgetExhausted(workflow.reviewRounds))
             ? {
                 recheckDispatch: {
                   tool: 'spec_workflow_run',
                   action: 'review',
                   workflowId: workflow.id,
-                  reviewStage: next.reviewStage ?? 'spec',
+                  reviewStage: next.reviewStage,
                   instruction:
                     'Recheck registered resolutions. If new evidence contradicts a resolution, request a targeted correction from the indicated author first. Do not reassign writing to the reviewer.',
                 },
@@ -3249,15 +3284,7 @@ export class NativeSessionRunner {
                   generatedFiles: wf.generatedFiles,
                   consistencyOk: wf.consistencyReport?.ok ?? null,
                   consistencySummary: wf.consistencyReport?.summary ?? null,
-                  consistencyErrors: (wf.consistencyReport?.issues ?? [])
-                    .filter(i => i.severity === 'error')
-                    .slice(0, 12)
-                    .map(i => ({
-                      code: i.code,
-                      file: i.file,
-                      message: i.message,
-                      fixHint: i.fixHint,
-                    })),
+                  consistencyErrors: repairDiagnostics(wf.consistencyReport),
                 })),
               };
             } else if (action === 'ground' || action === 'start') {
@@ -3436,9 +3463,7 @@ export class NativeSessionRunner {
               const consistencyErrors =
                 reviewStage === 'spec'
                   ? []
-                  : (reviewed.consistencyReport?.issues.filter(
-                      i => i.severity === 'error',
-                    ) ?? []);
+                  : repairDiagnostics(reviewed.consistencyReport);
               pendingReviewDecision = Boolean(
                 reviewed.pendingAnnotationFreeze &&
                 annotations.length &&
@@ -3500,16 +3525,16 @@ export class NativeSessionRunner {
                     ? 'The pending freeze completed. Report the frozen specification.'
                     : pendingReviewDecision
                       ? 'Keep the decision in the existing freeze card. Continue unrelated internal work.'
-                      : annotations.length && !openBlocking.length
-                        ? 'Inspect revise votes and missing evidence. Fix real issues and repeat formal review, never request manual reviewer votes.'
-                        : receipt?.outcome === 'partial' ||
-                            (!openBlocking.length &&
-                              receipt?.missingReviewers.length)
-                          ? 'Inspect missing or failed reviewer receipts. Repeat the formal review for this workflow and stage in fresh read-only sessions. Include the independent critic and an author Bot; they may use the same model.'
-                          : openBlocking.length > 0
-                            ? `There are ${openBlocking.length} open BLOCKING finding(s). Steer the specialist author to fix the affected files on disk, record concrete resolutions with spec_workflow_run(action="revise", workflowId="${reviewed.id}", resolveFindings={...}), and re-run review.`
-                            : consistencyErrors.length
-                              ? 'Correct only the listed consistency errors with the document authors. Register the corrected snapshot before another review. Do not freeze or retry unchanged documents.'
+                      : consistencyErrors.length
+                        ? 'Have the affected authors correct all listed consistency errors and open findings. Register the corrected snapshot before repeating the review. Do not retry unchanged files.'
+                        : annotations.length && !openBlocking.length
+                          ? 'Inspect revise votes and missing evidence. Fix real issues and repeat formal review, never request manual reviewer votes.'
+                          : receipt?.outcome === 'partial' ||
+                              (!openBlocking.length &&
+                                receipt?.missingReviewers.length)
+                            ? 'Inspect missing or failed reviewer receipts. Repeat the formal review for this workflow and stage in fresh read-only sessions. Include the independent critic and an author Bot; they may use the same model.'
+                            : openBlocking.length > 0
+                              ? `There are ${openBlocking.length} open BLOCKING finding(s). Steer the specialist author to fix the affected files on disk, record concrete resolutions with spec_workflow_run(action="revise", workflowId="${reviewed.id}", resolveFindings={...}), and re-run review.`
                               : reviewStage === 'spec'
                                 ? `Stop here for requirements-only work. For implementation, follow draftDispatch. Compile missing cards before delegating uncovered docs/changes/${reviewed.changeId}/tasks/T*.md to pm-analyst or architect-lead, and only after those files, test.md to qa-visual-verifier, then run reviewStage="tasks_and_test" and freeze.`
                                 : `Review converged cleanly. Call spec_workflow_run(action="freeze", workflowId="${reviewed.id}") to freeze frontmatter & SHA-256 evidence and hand off tasks.`,
@@ -3562,15 +3587,7 @@ export class NativeSessionRunner {
                       : undefined,
                 consistencyOk: revised.consistencyReport?.ok ?? null,
                 consistencySummary: revised.consistencyReport?.summary ?? null,
-                consistencyErrors: (revised.consistencyReport?.issues ?? [])
-                  .filter(i => i.severity === 'error')
-                  .slice(0, 12)
-                  .map(i => ({
-                    code: i.code,
-                    file: i.file,
-                    message: i.message,
-                    fixHint: i.fixHint,
-                  })),
+                consistencyErrors: repairDiagnostics(revised.consistencyReport),
                 rework: specWorkflows.reviewAssignments(revised),
                 ...repairDispatch(revised),
                 openBlockingCount: revised.critiqueFindings.filter(

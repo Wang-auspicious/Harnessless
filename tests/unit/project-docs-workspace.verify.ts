@@ -7,6 +7,7 @@ import test from 'node:test';
 import {
   healConsistencyGate,
   parseDocFrontmatter,
+  repairDiagnostics,
   runConsistencyGate,
 } from '../../src/main/spec-workflow/doc-consistency-gate.ts';
 import {
@@ -166,6 +167,23 @@ test('ConsistencyGate enforces version lineage, REQ traceability, real-env tests
     assert.deepEqual(uncovered.traceability.reqIds, ['REQ-0', 'REQ-01']);
     assert.equal(uncovered.canDispatch, false);
     assert.ok(uncovered.issues.some(i => i.code === 'UNTRACED_REQUIREMENT'));
+    const gaps = Array.from(
+      {length: 17},
+      (_, i) => 'REQ-02-E' + (i + 1),
+    ).sort();
+    writeProjectDoc(ws, specPath, spec + gaps.join('\n'));
+    const report = runConsistencyGate(join(ws, chg));
+    assert.deepEqual(
+      repairDiagnostics(report).map(({file, code, reqIds}) => [
+        file,
+        code,
+        reqIds,
+      ]),
+      [
+        ['tasks.md', 'UNTRACED_REQUIREMENT', gaps],
+        ['test.md', 'UNTESTED_REQUIREMENT', gaps],
+      ],
+    );
     writeProjectDoc(ws, specPath, spec);
 
     // Now simulate a requirement change bumping prd.md to 1.1.0 without syncing spec.md!
