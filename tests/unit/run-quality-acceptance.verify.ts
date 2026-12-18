@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {
   appendFileSync,
+  linkSync,
   readFileSync,
   mkdirSync,
   mkdtempSync,
@@ -20,6 +21,61 @@ import {SpecWorkflowService} from '../../src/main/spec-workflow/spec-workflow-se
 import {SandboxProcessRunner} from '../../src/main/verification/sandbox/process-runner.ts';
 import {readAcceptancePlan} from '../../src/main/verification/testing/acceptance-plan.ts';
 import {RunAcceptance} from '../../src/main/verification/testing/run-acceptance.ts';
+import {
+  previewMeasurements,
+  readTableCheck,
+} from '../../src/main/verification/testing/table-check.ts';
+
+test('TSV previews count quoted records without inventing acceptance targets', () => {
+  const root = mkdtempSync(join(tmpdir(), 'hl-measure-'));
+  const query = {file: 'notes.tsv', operation: 'rows'};
+  try {
+    writeFileSync(
+      join(root, query.file),
+      'note\tqty\r\n"part\tone\r\n""continued"""\t2\r\nlast\t3\r\n',
+    );
+    const preview = previewMeasurements(root, [
+      {id: 'AC-rows', ...query},
+      {id: 'AC-total', ...query, operation: 'sum', column: 'qty'},
+    ]);
+    assert.equal(preview.admissibleForSignoff, false);
+    assert.equal(preview.ok, true);
+    assert.deepEqual(
+      preview.measurements.map(m => [m.actual, m.decision]),
+      [
+        [2, 'OBSERVED'],
+        [5, 'OBSERVED'],
+      ],
+    );
+    assert.throws(() => readTableCheck(query));
+    assert.throws(() => readTableCheck({...query, expected: null}));
+    const measured = previewMeasurements(root, [
+      {id: 'AC-zero', ...query, expected: 0},
+      {id: 'AC-value', ...query, expected: 2},
+    ]);
+    assert.deepEqual(
+      measured.measurements.map(m => m.decision),
+      ['FAIL', 'PASS'],
+    );
+    writeFileSync(join(root, 'bad.tsv'), 'value\tqty\r\n"unfinished\t2\r\n');
+    linkSync(join(root, query.file), join(root, 'linked.tsv'));
+    const failures = previewMeasurements(
+      root,
+      ['bad.tsv', 'linked.tsv', 'missing.tsv'].map((file, i) => ({
+        id: 'AC-' + i,
+        file,
+        operation: 'rows',
+      })),
+    );
+    assert.equal(failures.ok, false);
+    assert.deepEqual(
+      failures.measurements.map(m => m.decision),
+      ['BLOCKED', 'BLOCKED', 'BLOCKED'],
+    );
+  } finally {
+    rmSync(root, {recursive: true, force: true});
+  }
+});
 
 const criteria = [
   {
