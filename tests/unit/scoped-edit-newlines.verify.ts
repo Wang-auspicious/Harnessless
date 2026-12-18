@@ -2,6 +2,24 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {parseFileEdits} from '../../src/main/bots/scoped-bot-edit.ts';
 
+test('a redundant closing pair cannot extend an edit or bypass frozen scope', () => {
+  const files = new Map([['module.ts', null]]);
+  const edits = JSON.stringify([
+    {path: 'module.ts', content: 'export const value = 1;'},
+  ]);
+  const repeated = edits + '}]';
+  assert.deepEqual(parseFileEdits(repeated, files), {
+    edits: new Map([['module.ts', 'export const value = 1;']]),
+  });
+  assert.ok('reason' in parseFileEdits(repeated, files, false, true));
+  for (const invalid of [
+    edits.slice(0, -1),
+    repeated + edits,
+    repeated.replace('module.ts', 'secret.ts'),
+  ])
+    assert.ok('reason' in parseFileEdits(invalid, files));
+});
+
 test('explicit append preserves the frozen prefix and cannot target production code', () => {
   const parse = (path: string, extra = {}) =>
     parseFileEdits(

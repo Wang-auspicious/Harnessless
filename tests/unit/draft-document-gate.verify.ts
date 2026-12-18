@@ -169,6 +169,7 @@ test('structured task plans preserve dependencies and compile only unfinished, a
     title: '解析坐标',
     deps: [] as string[],
     scope: ['src/parse.ts'],
+    inputs: ['data/pages.json'],
     req: ['REQ-PDF-01'],
     steps: ['提取页面的视口矩阵'],
     limits: '不得覆盖原文',
@@ -197,6 +198,16 @@ test('structured task plans preserve dependencies and compile only unfinished, a
   const text = render();
   assert.deepEqual(taskPlanErrors(parseTasksMarkdown(text, 'pdf')), []);
   assert.deepEqual(parseTasksMarkdown(text).tasks[1]?.deps, ['1.1.1']);
+  assert.deepEqual(parseTasksMarkdown(text).tasks[0]?.inputs, [
+    'data/pages.json',
+  ]);
+  assert.ok(
+    taskPlanErrors(
+      parseTasksMarkdown(
+        text.replace('inputs:data/pages.json', 'inputs:src/parse.ts'),
+      ),
+    ).length > 0,
+  );
   const cards = taskCardUpdates(text, 'pdf', file =>
     file === 'tasks/Task-1.1.1.md'
       ? {content: 'Manual.', generated: false}

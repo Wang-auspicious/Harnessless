@@ -2648,20 +2648,43 @@ export class NativeSessionRunner {
             title,
             paths,
             excluded,
+            inputs,
             dependencies,
             current,
             checked,
             reasons,
+            check,
+            active,
+            threadId,
+            verify,
           }) => ({
             code,
             owner,
             title,
             paths,
             excluded,
+            inputs,
             dependencies,
             current,
             checked,
             reasons,
+            active,
+            ready: !checked && !current && !active && !reasons.length,
+            ...(current && threadId
+              ? {
+                  threadId,
+                  check,
+                  ...(check === 'pending' && !active && !reasons.length
+                    ? {
+                        verification: {
+                          tool: 'thread_verify_claim',
+                          threadId,
+                          command: verify,
+                        },
+                      }
+                    : {}),
+                }
+              : {}),
           }),
         );
       const repairDispatch = (workflow: RequirementSpecWorkflow) => {
@@ -3547,9 +3570,7 @@ export class NativeSessionRunner {
                 !pendingReviewDecision && pauseForBudget(reviewed);
               pendingReviewDecision ||= budgetPause;
               const localTasks = localTaskStatus(reviewed);
-              const canImplement = localTasks.some(
-                t => !t.checked && !t.current && !t.reasons.length,
-              );
+              const canImplement = localTasks.some(t => t.ready);
               result = {
                 localTasks,
                 ok:

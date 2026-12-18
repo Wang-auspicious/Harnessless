@@ -6,6 +6,7 @@ import {
   dslArray,
   dslIdentifier,
   dslObject,
+  dslOptional,
   dslString,
 } from '../core/schema-dsl.ts';
 import {
@@ -22,23 +23,28 @@ export const taskOwnership =
 
 export const taskCheckFormat = `Use one direct verify command of at most ${MAX_VERIFY_LENGTH} characters. Start with the executable. Put longer checks in a scoped project script and manual checks in test.md.`;
 const line = dslString(1200, 1, /^[^\r\n]+$/);
+const taskFiles = dslArray(dslString(200, 1, /^[^\s,;|:<>]+$/), 1);
 export const taskPlanSchema = dslObject({
   stages: dslArray(
     dslObject({
       name: dslString(80, 1, /^[^|\r\n]+$/),
       gate: dslIdentifier,
       tasks: dslArray(
-        dslObject({
-          key: dslIdentifier,
-          title: dslString(56, 1, /^[^\r\n]+$/),
-          deps: dslArray(dslIdentifier),
-          scope: dslArray(dslString(240, 1, /^[^\s,;|:<>]+$/), 1),
-          req: dslArray(dslString(80, 1, /^REQ-[A-Za-z0-9_-]+$/), 1),
-          steps: dslArray(line, 1),
-          limits: line,
-          verify: dslString(MAX_VERIFY_LENGTH, 1, /^[^\r\n]+$/),
-          expected: line,
-        }),
+        dslObject(
+          {
+            key: dslIdentifier,
+            title: dslString(56, 1, /^[^\r\n]+$/),
+            deps: dslArray(dslIdentifier),
+            scope: taskFiles,
+            inputs: dslOptional(taskFiles),
+            req: dslArray(dslString(80, 1, /^REQ-[A-Za-z0-9_-]+$/), 1),
+            steps: dslArray(line, 1),
+            limits: line,
+            verify: dslString(MAX_VERIFY_LENGTH, 1, /^[^\r\n]+$/),
+            expected: line,
+          },
+          ['inputs'],
+        ),
         1,
       ),
     }),
@@ -142,6 +148,7 @@ export function renderTaskPlan(
           (deps.join(',') || '-') +
           ' owner:core-builder scope:' +
           task.scope.join(',') +
+          (task.inputs?.length ? ' inputs:' + task.inputs.join(',') : '') +
           ' req:' +
           task.req.join(',') +
           ' cp:cp-' +
@@ -210,6 +217,7 @@ export function renderTaskPlan(
         task.scope?.some(path => !isSafeRelativeFilePath(path)) ||
         task.verifyCommand !== source.verify ||
         task.scope?.join(',') !== source.scope.join(',') ||
+        task.inputs?.join(',') !== source.inputs?.join(',') ||
         task.reqIds.join(',') !== source.req.join(',') ||
         task.deps.join(',') !== source.deps.map(k => ids.get(k)).join(',')
       );
@@ -308,6 +316,13 @@ export function taskPlanErrors(
       errors.push(
         `Line ${task.lineNumber} combines existing files in one scope: ${joined}. Separate project paths with commas.`,
       );
+    const writable = new Set(task.scope?.map(path => path.toLowerCase()));
+    for (const file of task.inputs ?? []) {
+      if (!isSafeRelativeFilePath(file) || writable.has(file.toLowerCase()))
+        errors.push(
+          `Line ${task.lineNumber} has an unsafe or writable input: ${file}`,
+        );
+    }
     const unsafe = task.scope?.filter(p => !isSafeRelativeFilePath(p));
     if (unsafe?.length)
       errors.push(
@@ -357,6 +372,7 @@ function synchronizeCard(text: string, task: ParsedTaskMdItem) {
     ['依赖', task.deps],
     ['对应需求', task.reqIds],
     ['目标文件', task.scope!],
+    ['只读输入', task.inputs ?? []],
     ['检查点', [task.checkpointId!]],
     ['主责', [task.owner]],
   ]);
@@ -364,7 +380,7 @@ function synchronizeCard(text: string, task: ParsedTaskMdItem) {
     const line = lines[i]!;
     if (/^(?:#|~~~|```)/.test(line.trimStart())) break;
     const match =
-      /^(依赖|对应需求|目标文件|检查点|主责)([：:][ \t]*)([^。；;（(\r]+)([^\n]*)$/.exec(
+      /^(依赖|对应需求|目标文件|只读输入|检查点|主责)([：:][ \t]*)([^。；;（(\r]+)([^\n]*)$/.exec(
         line,
       );
     if (!match) continue;
@@ -414,6 +430,7 @@ function structuralToken(field: string, value: string) {
       return /^\d+\.\d+\.\d+$/.test(value);
     case '对应需求':
       return /^REQ-[\w-]+$/.test(value);
+    case '只读输入':
     case '目标文件':
       return !/\s/.test(value) && isSafeRelativeFilePath(value);
     default:
@@ -473,6 +490,7 @@ export function taskCardUpdates(
       '',
       '对应需求：' + task.reqIds.join(', '),
       '目标文件：' + task.scope!.join(', '),
+      ...(task.inputs?.length ? ['只读输入：' + task.inputs.join(', ')] : []),
       '依赖：' + (task.deps.join(', ') || '-'),
       '检查点：' + task.checkpointId,
       '',
