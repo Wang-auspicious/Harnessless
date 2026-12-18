@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os';
 import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
 import {turnHostPermission} from '../../src/main/session/project-operation-permission.ts';
 import {preflightDraft} from '../../src/main/spec-workflow/acceptance-draft.ts';
+import {draftInputs} from '../../src/main/spec-workflow/draft-document-gate.ts';
 import {
   reviewDocuments,
   requirementDigest,
@@ -86,6 +87,19 @@ test('draft rejection survives restart and only corrected QA coverage can advanc
     writeFileSync(
       join(dir, 'tasks.md'),
       '- [ ] **T1** Show result <!-- id:T1 deps:- owner:core-builder scope:src/app.ts,tests/show.test.ts req:REQ-01,REQ-02 spec:tasks/T1.md verify:node --test -->',
+    );
+    const large = '文'.repeat(32_000);
+    writeFileSync(join(dir, 'tasks/T1.md'), large);
+    writeFileSync(join(dir, 'test.md'), large);
+    assert.throws(() => reviewDocuments(w), /192,000/);
+    assert.ok(currentSpecificationApproved(w));
+    assert.deepEqual(
+      draftInputs(w, 'docs/changes/demo/test.md').map(d => d.file),
+      [
+        'docs/changes/demo/prd.md',
+        'docs/changes/demo/tasks.md',
+        'docs/changes/demo/tasks/T1.md',
+      ],
     );
     writeFileSync(join(dir, 'tasks/T1.md'), 'T1 CRIT-R1-2 REQ-01 REQ-02');
     const cases = {'AC-01': 'shows result', 'AC-02': 'stores history'};
