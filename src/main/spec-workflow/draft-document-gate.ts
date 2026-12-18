@@ -2,7 +2,7 @@ import {draftScope} from './acceptance-draft.ts';
 import {
   taskDispatchErrors,
   taskPlanErrors,
-  missingTaskCards,
+  taskCardUpdates,
 } from './task-plan.ts';
 import {sha256Canonical, sha256Text} from '../core/canonical-json.ts';
 import {
@@ -106,22 +106,15 @@ export function cardCompilation(workflow: RequirementSpecWorkflow) {
   );
   if (!plan) return;
   const known = new Set(existing);
-  const cards = missingTaskCards(plan.content, [], workflow.changeId).flatMap(
-    card => {
-      const path = prefix + card.file;
-      let previous: string | undefined;
-      if (known.has(card.file)) {
-        const digest = workflow.derivedTaskCards?.[path];
-        if (!digest) return [];
-        previous = readFileSync(join(workflow.workspacePath, path), 'utf8');
-        if (sha256Text(previous) !== digest) return [];
-        const body = (value: string) =>
-          value.replace(/^updated_at:[^\n]*$/m, '');
-        if (body(previous) === body(card.content)) return [];
-      }
-      return [{...card, previous}];
-    },
-  );
+  const cards = taskCardUpdates(plan.content, workflow.changeId, file => {
+    if (!known.has(file)) return;
+    const path = prefix + file;
+    const content = readFileSync(join(workflow.workspacePath, path), 'utf8');
+    return {
+      content,
+      generated: sha256Text(content) === workflow.derivedTaskCards?.[path],
+    };
+  });
   if (!cards.length) return;
   const inputs = cards.map(c => [c.file, c.previous ?? null]);
   return {cards, digest: sha256Canonical([plan, inputs])};

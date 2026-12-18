@@ -573,7 +573,7 @@ export class SpecWorkflowService {
       current = this.registerDraftFile(
         current,
         card.path,
-        sha256Text(card.content),
+        card.generated ? sha256Text(card.content) : undefined,
       );
     }
     return cards.map(c => c.path);
@@ -904,6 +904,90 @@ export class SpecWorkflowService {
     return {round, message};
   }
 
+  reviewRetry(
+    workflow: RequirementSpecWorkflow,
+    stage: SpecReviewRound['reviewStage'],
+    snapshot?: {
+      documents: ReturnType<typeof reviewDocuments>;
+      items: readonly DocReviewAnnotation[];
+    },
+  ): 'recheck' | 'exhausted' | undefined {
+    const last = workflow.reviewRounds.at(-1);
+    const previous = workflow.reviewRounds.at(-2);
+    if (
+      !stage ||
+      workflow.pendingReview ||
+      last?.outcome !== 'partial' ||
+      previous?.outcome !== 'partial' ||
+      last.reviewStage !== stage ||
+      previous.reviewStage !== stage ||
+      previous.documentDigest !== last.documentDigest ||
+      previous.requirementDigest !== last.requirementDigest
+    )
+      return;
+    const documents = snapshot?.documents ?? reviewDocuments(workflow);
+    if (
+      last.documentDigest !== sha256Canonical(documents) ||
+      last.requirementDigest !== requirementDigest(workflow)
+    )
+      return;
+    const items =
+      snapshot?.items ??
+      pendingAnnotations(workflow.workspacePath, workflow.changeId);
+    return this.citationsRecovered(workflow, last, items, documents)
+      ? 'recheck'
+      : 'exhausted';
+  }
+
+  private citationsRecovered(
+    workflow: RequirementSpecWorkflow,
+    round: SpecReviewRound,
+    items: readonly DocReviewAnnotation[],
+    documents: ReturnType<typeof reviewDocuments>,
+  ): boolean {
+    const {annotationMessageId, diagnostics} = round;
+    if (
+      !diagnostics?.invalid.length ||
+      !diagnostics.missing.length ||
+      !annotationMessageId?.startsWith(
+        `spec-review-${workflow.id}-r${round.round}-`,
+      )
+    )
+      return false;
+    const message = this.botGroups.store.getMessage(annotationMessageId);
+    if (
+      message?.groupId !== round.groupId ||
+      message.threadId !== round.threadId
+    )
+      return false;
+    const recovered = new Set<string>();
+    for (const issue of diagnostics.invalid) {
+      const [botId, error, id, extra] = issue.split(':');
+      if (!botId || error !== 'quote' || !id || extra !== undefined)
+        return false;
+      const role = Object.entries(reviewBotByRole).find(
+        ([, bot]) => bot === botId,
+      )?.[0];
+      const turn = message.turns.find(t => t.botId === botId);
+      if (
+        !role ||
+        turn?.status !== 'completed' ||
+        !turn.coldReview ||
+        !turn.operationId ||
+        !turn.sessionId ||
+        !turn.reply ||
+        turn.reviewWorkspace !== workflow.workspacePath
+      )
+        return false;
+      const result = parseAnnotationVotes(turn.reply, items, documents);
+      if (result.invalid.length || result.votes.get(id)?.stance !== 'agree')
+        return false;
+      recovered.add(id + ':' + role);
+    }
+    // Old receipts can justify a fresh review but cannot grant approval.
+    return diagnostics.missing.every(key => recovered.has(key));
+  }
+
   async runBotGroupReview(
     workflowId: string,
     options: RunBotGroupReviewOptions = {},
@@ -1071,15 +1155,12 @@ export class SpecWorkflowService {
     const required = new Set(ballotItems.flatMap(item => item.requiredRoles));
     if (scripts.length) required.add('qa');
     if (
+      last &&
       options.skipUnchangedRejection &&
-      !existing.pendingReview &&
-      last?.reviewStage === reviewStage &&
-      last.documentDigest === documentDigest &&
-      last.requirementDigest === requestHash &&
-      last.outcome === 'partial' &&
-      existing.reviewRounds.at(-2)?.documentDigest === documentDigest &&
-      existing.reviewRounds.at(-2)?.outcome === 'partial' &&
-      existing.reviewRounds.at(-2)?.reviewStage === reviewStage
+      this.reviewRetry(existing, reviewStage, {
+        documents,
+        items: ballotItems,
+      }) === 'exhausted'
     )
       throw new ForgeError(
         'CONFLICT',
@@ -2552,7 +2633,7 @@ export class SpecWorkflowService {
     workflowId: string,
     input: ReviseSpecWorkflowInput = {},
   ): RequirementSpecWorkflow {
-    const existing = this.getWorkflow(workflowId);
+    let existing = this.getWorkflow(workflowId);
     if (this.activeReviews.has(workflowId))
       throw new ForgeError(
         'CONFLICT',
@@ -2599,6 +2680,13 @@ export class SpecWorkflowService {
     const changeRelDir = `docs/changes/${existing.changeId}`;
     const changeAbsDir = join(existing.workspacePath, changeRelDir);
 
+    if (!input.bumpVersion && input.acceptancePlan === undefined) {
+      const batch = cardCompilation(existing);
+      if (batch) {
+        this.publishTaskCards(existing, batch);
+        existing = this.getWorkflow(workflowId);
+      }
+    }
     const diskFiles = listChangePackageFiles(
       existing.workspacePath,
       existing.changeId,

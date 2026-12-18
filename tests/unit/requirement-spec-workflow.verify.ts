@@ -1362,6 +1362,22 @@ test('staged workflow skips stub dump, preserves specialist modular specs/tasks 
     assert.equal(parse(line).votes.get(item.id)?.stance, 'agree');
     assert.equal(parse(line, 'different').votes.size, 0);
     assert.equal(parse('REVIEW_VOTE {').invalid[0], 'json');
+    const anchored = {...item, lineStart: 2, lineEnd: 2};
+    const fieldVote = (content: string, quote: string) =>
+      parseAnnotationVotes(
+        'REVIEW_VOTE ' +
+          JSON.stringify({
+            id: item.id,
+            stance: 'agree',
+            quote,
+            note: 'Verified the owner on line 2.',
+          }),
+        [anchored],
+        [{file: item.filePath, content}],
+      );
+    assert.equal(fieldVote('Task\r\nID: A\r\n', 'ID: A').votes.size, 1);
+    assert.equal(fieldVote('ID: A\nID: B', 'ID: A').votes.size, 0);
+    assert.equal(fieldVote('Task\nID: ABC', 'ID: A').votes.size, 0);
     assert.equal(
       parse(line + '\n' + line.replace('CRIT-R1-1', item.id)).votes.size,
       0,
@@ -1439,6 +1455,37 @@ test('staged workflow skips stub dump, preserves specialist modular specs/tasks 
     assert.equal(
       readFileSync(join(changeDir, 'test.md'), 'utf8'),
       'Keep this acceptance draft.',
+    );
+    const legacy = handwritten
+      .replace('依赖：-', '依赖：1.1.9。Keep the safety review.')
+      .replace('检查点：cp-1.1.1', '检查点：cp-retired')
+      .replace(/\r?\n/g, '\r\n');
+    assert.match(legacy, /依赖：1\.1\.9/);
+    const note = '依赖：1.1.9 (historical objection)\r\n';
+    writeFileSync(generated, legacy + note);
+    const current = service.getWorkflow(wf.id);
+    const batch = cardCompilation(current);
+    assert.ok(batch);
+    assert.equal(readFileSync(generated, 'utf8'), legacy + note);
+    writeFileSync(generated, legacy + note + 'Concurrent edit.');
+    assert.throws(() => service.compileTaskCards(wf.id, batch.digest));
+    assert.match(readFileSync(generated, 'utf8'), /Concurrent edit\.$/);
+    const migrated = service.reviseWorkflow(wf.id);
+    const synchronized = readFileSync(generated, 'utf8');
+    assert.match(synchronized, /依赖：无。Keep the safety review\.\r\n/);
+    assert.match(synchronized, /检查点：cp-1\.1\.1\r\n/);
+    assert.ok(synchronized.endsWith(note + 'Concurrent edit.'));
+    assert.equal(
+      migrated.derivedTaskCards?.[base + 'tasks/Task-1.1.1.md'],
+      undefined,
+    );
+    assert.equal(cardCompilation(migrated), undefined);
+    service.recordDraftDocuments(wf.id, [base + 'tasks.md']);
+    assert.equal(readFileSync(generated, 'utf8'), synchronized);
+    assert.ok(
+      readFileSync(join(changeDir, 'test.md'), 'utf8').endsWith(
+        'Keep this acceptance draft.',
+      ),
     );
     writeFileSync(
       join(changeDir, 'tasks.md'),
