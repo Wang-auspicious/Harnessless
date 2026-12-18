@@ -17,7 +17,7 @@ import {
   getChiefThread,
 } from '../../src/main/bots/chief-thread-tools.ts';
 
-test('chief threads use real worktrees and PTYs, restrict writes, and advance only from tested Git trees', async () => {
+test('chief threads use real worktrees and PTYs, restrict writes, and advance only from tested Git trees', async t => {
   const temp = mkdtempSync(join(tmpdir(), 'chief-thread-v1-'));
   const root = join(temp, 'repo');
   mkdirSync(root);
@@ -304,6 +304,61 @@ test('chief threads use real worktrees and PTYs, restrict writes, and advance on
       }).thread_list_status({}),
       [],
     );
+    await runtime.master.specWorkflows.startWorkflow({
+      workspacePath: root,
+      repoId: detail.session.repoId,
+      changeId: 'search',
+      rawRequest: 'Describe a local search feature.',
+    });
+    const draft = {
+      ...spec,
+      threadKind: 'engineering' as const,
+      botId: 'pm-analyst',
+      autoStart: false,
+      targetFiles: ['docs/changes/search/proposal.md'],
+    };
+    let resume!: () => void;
+    let claimed!: () => void;
+    const hold = new Promise<void>(resolve => {
+      resume = resolve;
+    });
+    const started = new Promise<void>(resolve => {
+      claimed = resolve;
+    });
+    const provision = runtime.worktrees.provisionWorktree.bind(
+      runtime.worktrees,
+    );
+    t.mock.method(
+      runtime.worktrees,
+      'provisionWorktree',
+      async (input: Parameters<typeof provision>[0]) => {
+        claimed();
+        await hold;
+        return provision(input);
+      },
+      {times: 1},
+    );
+    const author = actions.thread_spawn({
+      ...draft,
+      title: 'Draft search',
+      goal: 'Write the proposal.',
+    });
+    const duplicate = await Promise.race([
+      started,
+      author.then(() => assert.fail('missing active author')),
+    ])
+      .then(() =>
+        actions.thread_spawn({
+          ...draft,
+          title: 'Clarify search',
+          goal: 'Clarify the proposal.',
+        }),
+      )
+      .finally(resume);
+    const initial = await author;
+    assert.equal(duplicate.id, initial.id);
+    assert.equal(duplicate.status, 'starting');
+    assert.equal(initial.status, 'ready');
     if (process.env.CHIEF_VERIFY_EVIDENCE) {
       proof.mainHeadAfter = git(root, 'rev-parse', 'HEAD');
       proof.trackedMainChanges = git(root, 'status', '--porcelain');

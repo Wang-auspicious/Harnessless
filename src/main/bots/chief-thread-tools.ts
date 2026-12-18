@@ -5372,6 +5372,33 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       if (master.guestBackend?.accepts(repoId))
         master.guestBackend.bindThread(id);
       const existing = existingSpawnThread(store, id);
+      const activeDraftAuthor = () => {
+        if (!scopedDraft || codingTask || existing?.status === 'queued') return;
+        const author = sql
+          .prepare(
+            `SELECT id FROM v4_visible_chief_threads
+          WHERE repo_id=? AND session_id=? AND source_session_id=? AND channel_id=?
+          AND thread_kind='engineering' AND orca_task_id IS NULL AND scope_json=?
+          AND (status IN ('queued','starting','running') OR operation IS NOT NULL)
+          ORDER BY created_at,id LIMIT 1`,
+          )
+          .get(
+            repoId,
+            sess.id,
+            source.sourceSessionId,
+            source.channelId,
+            JSON.stringify(scope),
+          );
+        if (!author) return;
+        return {
+          ...get(String(author.id)),
+          reusedDraftAuthor: true,
+          nextAction:
+            'A writer was already assigned to this document. No new instructions were sent. Check thread_list_status for the current receipt before requesting any remaining edits.',
+        };
+      };
+      const author = activeDraftAuthor();
+      if (author) return author;
       const explicitRuntime = await confirmedThreadRuntime(
         resolveBotIdentity(botId),
         input,
@@ -5431,6 +5458,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       if (under(repo.localPath, root) || !under(ctx.dataDir, root))
         deny('隔离工作树目录不能位于工程内。');
       const admitted = store.atomic(() => {
+        const assigned = activeDraftAuthor();
+        if (assigned) return assigned;
         if (handoff && (!existing || existing.status === 'queued')) {
           const plan = frozenExecution(
             master.specWorkflows.getWorkflow(handoff.workflowId),
@@ -5496,6 +5525,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             .run(codingTask.id, id);
         return available;
       });
+      if (typeof admitted !== 'boolean') return admitted;
       if (explicitRuntime) event(id, 'runtime-override', explicitRuntime);
       publishThreadSnapshot(store, master, id);
       if (!admitted) {
