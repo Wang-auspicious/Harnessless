@@ -222,12 +222,26 @@ it('orders unsteerable messages per native conversation without blocking other p
     await writing;
     const followUp = send(first.id, 'Also inspect the build folder.');
     await send(second.id, 'Inspect the independent folder.');
+    const queued = master.collab.getActiveTurn(first.id);
+    const independent = master.collab.getActiveTurn(second.id);
+    t.mock.method(master.sessionRunner, 'steerActiveTurn', async () => true);
+    const third = send(first.id, 'Inspect the release folder last.');
+    const lastQueued = master.collab.getActiveTurn(first.id);
     release();
-    const replies = await Promise.all([initial, followUp]);
+    const replies = await Promise.all([initial, followUp, third]);
+    assert.equal(replies[2].triggeredCommand, null);
+    assert.equal(lastQueued?.turnId, replies[2].post.id);
+    assert.equal(lastQueued?.waitingForChannel, true);
+    assert.equal(queued?.turnId, replies[1].post.id);
+    assert.equal(queued?.waitingForChannel, true);
+    assert.equal(queued?.activeToolCount, 0);
+    assert.equal(independent, null);
+    assert.equal(master.collab.getActiveTurn(first.id), null);
     assert.deepEqual(order, [
       'started',
       'independent',
       'finished',
+      'follow-up',
       'follow-up',
     ]);
     for (const reply of replies) {
