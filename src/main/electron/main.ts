@@ -658,8 +658,16 @@ async function bootstrapDesktop(): Promise<void> {
 
   const preloadPath = resolve(__dirname, 'preload.cjs');
   const savedBounds = loadWindowBounds(boundsPath);
+  const appIcon = resolve(
+    devUrl
+      ? resolve(__dirname, '../../src/renderer/public')
+      : dirname(htmlPath),
+    process.platform === 'win32' ? 'harnessless.ico' : 'harnessless.png',
+  );
+  if (isMac) app.dock?.setIcon(appIcon);
 
   mainWindow = new BrowserWindow({
+    icon: appIcon,
     width: savedBounds.width,
     height: savedBounds.height,
     x: savedBounds.x,
