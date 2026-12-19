@@ -17,6 +17,28 @@ import {
 } from './initial-verification.ts';
 import {isSafeRelativeFilePath} from './scoped-file-path.ts';
 
+export function frozenVisualCards(wf: RequirementSpecWorkflow) {
+  const manifest = wf.freezeManifest;
+  if (
+    !manifest ||
+    manifest.files.some(
+      f =>
+        f.relPath.toLowerCase() ===
+        (manifest.changeDir + '/verification.md').toLowerCase(),
+    )
+  )
+    return;
+  return new Set(
+    wf.taskBindings
+      ?.filter(
+        b =>
+          b.frozenAt === manifest.frozenAt &&
+          wf.handedOffTaskIds.includes(b.taskId),
+      )
+      .map(b => b.code),
+  );
+}
+
 export function frozenExecution(
   wf: RequirementSpecWorkflow,
   taskId: string,
@@ -47,7 +69,11 @@ export function frozenExecution(
     return text;
   };
   const markdown = read('tasks.md');
-  const parsed = parseTasksMarkdown(markdown, wf.changeId);
+  const parsed = parseTasksMarkdown(
+    markdown,
+    wf.changeId,
+    frozenVisualCards(wf),
+  );
   const rows = parsed.tasks.filter(t => !t.parentId);
   const task = rows.find(t => t.id === binding.code);
   if (
@@ -142,6 +168,26 @@ export function frozenExecution(
     entryCard,
     taskTest,
     inheritedSuite,
+    documentationTests: inheritedSuite
+      ? [
+          ...new Set(
+            rows.flatMap(row =>
+              dependencies.has(row.id)
+                ? (row.verifyCommand ?? '')
+                    .split(' && ')
+                    .filter(
+                      cmd =>
+                        cmd.startsWith('npx playwright test ') &&
+                        card.includes(cmd) &&
+                        qa.includes(cmd) &&
+                        frozenTestFiles(cmd).length === 1 &&
+                        row.scope?.includes(frozenTestFiles(cmd)[0]!),
+                    )
+                : [],
+            ),
+          ),
+        ]
+      : [],
     dependencies,
     conflictPort:
       initial && !initial.http && initial.scripts?.start === 'node server.mjs'

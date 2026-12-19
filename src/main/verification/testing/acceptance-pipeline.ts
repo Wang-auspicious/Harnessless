@@ -24,7 +24,7 @@ export async function executeAcceptancePipeline(input: {
   review: (
     data: ReviewInput,
     executions: readonly QualityExecution[],
-  ) => Promise<string>;
+  ) => Promise<string | import('./review-batches.ts').BatchReply[]>;
   signal?: AbortSignal;
 }) {
   const {workflow, sessionId, orch, acceptance, signal} = input;

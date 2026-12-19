@@ -273,6 +273,7 @@ function parseMetaPairs(raw: string): Record<string, string> {
 export function parseTasksMarkdown(
   markdown: string,
   changeId?: string,
+  frozenVisualCards?: ReadonlySet<string>,
 ): ParsedTasksMdResult {
   const lines = markdown.split(/\r?\n/);
   const stages: ParsedTaskMdStage[] = [];
@@ -428,8 +429,25 @@ export function parseTasksMarkdown(
   const byId = new Map<string, ParsedTaskMdItem>();
   for (const item of tasks) {
     if (changeId) {
-      const reserved = item.scope?.find(file =>
-        isChangePackagePath(file, changeId),
+      const report = 'docs/changes/' + changeId + '/verification.md';
+      const test = /^npx playwright test (tests\/[\w-]+\.spec\.[cm]?js)$/.exec(
+        item.verifyCommand ?? '',
+      )?.[1];
+      const legacy =
+        frozenVisualCards?.has(item.id) &&
+        item.owner === 'core-builder' &&
+        test &&
+        item.scope?.includes(test) &&
+        item.scope.some(f => f.endsWith('.png')) &&
+        item.scope.every(
+          f =>
+            f === report ||
+            f === test ||
+            /^artifacts\/(?:[\w-]+\/)*[\w-]+\.png$/.test(f),
+        );
+      const reserved = item.scope?.find(
+        file =>
+          isChangePackagePath(file, changeId) && !(legacy && file === report),
       );
       if (reserved)
         errors.push(

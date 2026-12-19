@@ -1,3 +1,5 @@
+import {verifyDocumentedStart} from '../spec-workflow/static-entry-verification.ts';
+import {visualScope, inspectVisualRun} from './visual-run.ts';
 import {isSafeRelativeFilePath} from '../spec-workflow/scoped-file-path.ts';
 import {
   taskCheckFormat,
@@ -411,6 +413,10 @@ export async function executeScopedBotEdit(input: {
     readonly previous?: ScopedEditReceipt;
     readonly persist: (receipt: ScopedEditReceipt) => void;
   };
+  readonly visualReview?: Pick<
+    Parameters<typeof inspectVisualRun>[0],
+    'store' | 'invoke' | 'signal' | 'bot' | 'thread'
+  >;
   readonly missingContext?: (reason: string) => Promise<unknown>;
   readonly beforeVerification?: (tree: string, content: string) => void;
   readonly onExchange?: (
@@ -642,16 +648,32 @@ export async function executeScopedBotEdit(input: {
     `Created isolated worktree on branch ${worktree.branchName}. Base: ${worktree.baseCommitSha}. Scope: ${paths.join(', ')}.`,
     `已创建隔离工作树，分支为 ${worktree.branchName}。基线为 ${worktree.baseCommitSha}，授权范围为 ${paths.join(', ')}。`,
   );
+  const visualScopeInfo = input.frozen
+    ? visualScope(input.frozen, paths)
+    : undefined;
+  const generated = new Map<string, Buffer>();
+  const retained = new Map<string, Buffer | null>();
   const targets = new Map<string, string>();
   const sources = new Map<string, string | null>();
   for (const path of paths) {
     const abs = worktrees.resolveInside(worktree.worktreePath, path);
     const info = lstatSync(abs, {throwIfNoEntry: false});
-    if (input.frozen && /\.png$/i.test(path))
-      return failure(
-        'PNG_CONTEXT: image requires verified evidence binding',
-        'PNG_CONTEXT: 截图需要绑定真实浏览器证据，禁止作为文本覆盖。',
-      );
+    if (visualScopeInfo?.images.includes(path)) {
+      if (
+        !input.visualReview ||
+        revalidateOnly ||
+        !samePath(abs, resolve(worktree.worktreePath, path)) ||
+        previous?.edits.some(row => row.path === path) ||
+        (info && (!info.isFile() || info.nlink !== 1 || info.size > 9000000))
+      )
+        throw Error('PNG_CONTEXT: unsafe evidence path or unbound image');
+      const bytes = info ? readFileSync(abs) : null;
+      if (bytes && bytes.toString('hex', 0, 8) !== '89504e470d0a1a0a')
+        throw Error('PNG_CONTEXT: invalid existing PNG');
+      retained.set(path, bytes);
+      targets.set(path, abs);
+      continue;
+    }
     if (
       !samePath(abs, resolve(worktree.worktreePath, path)) ||
       (info && (!info.isFile() || info.size > MAX_FILE_BYTES))
@@ -912,9 +934,14 @@ export async function executeScopedBotEdit(input: {
     const planning = input.draftSources && paths[0]?.endsWith('/tasks.md');
     const userPrompt = [
       testGuidance.trimEnd(),
+      visualScopeInfo
+        ? 'Host-only PNG outputs: ' +
+          JSON.stringify(visualScopeInfo.images) +
+          '. Never return image edits. Attach each real screenshot under its exact basename using the registered Playwright test. The host appends independent observations to the report. Do not claim unobserved outcomes.'
+        : '',
       input.frozen && !input.repair
         ? 'Write allowlist (unchanged existing files may be omitted): ' +
-          JSON.stringify(paths)
+          JSON.stringify([...sources.keys()])
         : '',
       initialization?.scripts
         ? 'Initialize package.json with exactly these scripts: ' +
@@ -1229,7 +1256,8 @@ export async function executeScopedBotEdit(input: {
     writeFileSync(target, content, 'utf8');
   }
   const scopeMatches = (files: readonly string[]) =>
-    files.length === edits.size && files.every(file => edits.has(file));
+    files.length === edits.size + generated.size &&
+    files.every(file => edits.has(file) || generated.has(file));
   const scopedChanges = async () => {
     const files = await worktrees.snapshotWorkingTree(worktree.worktreePath);
     return scopeMatches(files);
@@ -1249,6 +1277,21 @@ export async function executeScopedBotEdit(input: {
     }
   };
   const proposalStillIntact = () =>
+    [...retained].every(([file, original]) => {
+      const target = targets.get(file)!;
+      if (
+        !samePath(worktrees.resolveInside(worktree.worktreePath, file), target)
+      )
+        return false;
+      const bytes = generated.get(file) ?? original;
+      const info = lstatSync(target, {throwIfNoEntry: false});
+      return bytes
+        ? info?.isFile() &&
+            info.nlink === 1 &&
+            info.size === bytes.length &&
+            bytes.equals(readFileSync(target))
+        : !info;
+    }) &&
     [...sources].every(([path, original]) => {
       const target = targets.get(path);
       if (
@@ -1289,7 +1332,7 @@ export async function executeScopedBotEdit(input: {
       'Git 暂存结果与完整提案不符。',
     );
   }
-  const verifiedTree = (await git.git(path, ['write-tree'])).trim();
+  let verifiedTree = (await git.git(path, ['write-tree'])).trim();
   const patch = await git.git(path, [
     '-c',
     'core.quotepath=false',
@@ -1348,6 +1391,144 @@ export async function executeScopedBotEdit(input: {
       'Candidate rejected: ' + violations.join(' / '),
       '候选门禁拒绝：' + violations.join(' / '),
     );
+  let visualRun: Awaited<ReturnType<typeof inspectVisualRun>> | undefined;
+  if (visualScopeInfo) {
+    const visual = input.visualReview!;
+    const {
+      images: visualFiles,
+      test: visualTest,
+      doc: visualDoc,
+      command,
+    } = visualScopeInfo;
+    if (
+      !builderAttestedModel ||
+      !builderSessionHash ||
+      !input.builderBotId ||
+      !input.receipt ||
+      !(edits.get(visualDoc) ?? sources.get(visualDoc)) ||
+      !(edits.get(visualTest) ?? sources.get(visualTest))
+    )
+      throw Error('Missing bound visual review inputs');
+    const fingerprint = semanticEdits(edits, sources);
+    if (!fingerprint) throw Error('NO_PROGRESS: no substantive change');
+    input.beforeVerification?.(verifiedTree, fingerprint);
+    const pre = await git.verifyTree(
+      repositoryRoot,
+      worktreesRoot,
+      baseCommit,
+      verifiedTree,
+      async cwd =>
+        runCandidateTestSuite({
+          runner,
+          cwd,
+          blockedCommandPatterns: [],
+          signal: visual.signal,
+          plan: {
+            framework: 'playwright',
+            level: 'integration',
+            files: [visualTest],
+            afterCoding: true,
+            acceptanceCases: {},
+            timeoutMs: 135000,
+          },
+        }),
+    );
+    visual.store.setMeta('visual-pre:' + threadId + ':' + verifiedTree, {
+      report: pre.result,
+      inputsChanged: pre.inputsChanged,
+    });
+    if (pre.inputsChanged || !pre.result.passed || !verificationStillCurrent())
+      throw Error(
+        '当前浏览器测试未通过 ' +
+          JSON.stringify(pre.result.cases).slice(-1200) +
+          ' ' +
+          pre.result.log.slice(-1700),
+      );
+    visualRun = await inspectVisualRun({
+      ...visual,
+      visualFiles,
+      command,
+      repo: repo.id,
+      session: input.receipt!.sessionId,
+      task: input.frozen!.taskId,
+      workflow: input.frozen!.workflowId,
+      executor: {
+        botId: input.builderBotId!,
+        model: builderAttestedModel,
+        workerId: threadId,
+        sessionHash: builderSessionHash,
+      },
+      tree: verifiedTree,
+      report: pre.result,
+    });
+    if (
+      !proposalStillIntact() ||
+      !(await scopedChanges()) ||
+      !verificationStillCurrent()
+    )
+      throw Error('视觉验收候选漂移');
+    for (const f of visualRun.files) {
+      const target = targets.get(f.path)!;
+      if (!samePath(worktrees.resolveInside(path, f.path), target))
+        throw Error('截图目标漂移');
+      mkdirSync(dirname(target), {recursive: true});
+      if (retained.get(f.path)) {
+        if (
+          !lstatSync(target).isFile() ||
+          !readFileSync(target).equals(retained.get(f.path)!)
+        )
+          throw Error('stale image');
+        if (f.b.equals(retained.get(f.path)!)) continue;
+      }
+      writeFileSync(target, f.b, {flag: retained.get(f.path) ? 'w' : 'wx'});
+      generated.set(f.path, f.b);
+    }
+    if (!proposalStillIntact() || !verificationStillCurrent())
+      throw Error('Stale screenshot destination');
+    const finalDoc =
+      (edits.get(visualDoc) ?? sources.get(visualDoc)!) +
+      '\n' +
+      visualRun.summary;
+    if (Buffer.byteLength(finalDoc) > MAX_FILE_BYTES)
+      throw Error('Report size exceeds the text limit');
+    edits.set(visualDoc, finalDoc);
+    writeFileSync(targets.get(visualDoc)!, finalDoc, 'utf8');
+    await git.git(path, [
+      '--literal-pathspecs',
+      'add',
+      '--',
+      visualDoc,
+      ...visualFiles,
+    ]);
+    staged.push(...generated.keys());
+    if (!staged.includes(visualDoc)) staged.push(visualDoc);
+    verifiedTree = (await git.git(path, ['write-tree'])).trim();
+    const actual = (
+      await git.git(path, ['diff', '--cached', '--name-only', '-z', baseCommit])
+    )
+      .split('\0')
+      .filter(Boolean);
+    if (!scopeMatches(actual) || !proposalStillIntact())
+      throw Error('视觉交付范围不完整');
+    const finalPatch = await git.git(path, [
+      'diff',
+      '--no-ext-diff',
+      '--no-textconv',
+      '--no-renames',
+      baseCommit,
+      verifiedTree,
+    ]);
+    const issues = guardCandidatePatch(
+      finalPatch,
+      actual,
+      paths,
+      'engineer',
+      false,
+    );
+    if (protectedTestChanges(actual, testPolicy.values()).length)
+      throw Error('Protected verification file changed');
+    if (issues.length) throw Error(issues.join(' / '));
+  }
   const branchRef = `refs/heads/${worktree.branchName}`;
   const verifiedCandidateIntact = async () => {
     try {
@@ -1390,7 +1571,7 @@ export async function executeScopedBotEdit(input: {
   const timeoutMs = benchmarkModelLocked()
     ? benchmarkTimeoutMs('verify')
     : 120_000;
-  let checked = false;
+  let checked = !!visualRun;
   let verifyTouchedFiles = false;
   const runCommand = async (checkout: string) => {
     if (!verificationStillCurrent()) {
@@ -1421,22 +1602,82 @@ export async function executeScopedBotEdit(input: {
       input.beforeVerification(verifiedTree, fingerprint);
       checked = true;
     }
-    const observed = await observeScopedFiles(checkout, paths, () =>
-      runFrozenChecks(
-        runner,
-        checkout,
-        repositoryRoot,
-        verifyCommand,
-        timeoutMs,
-        input.frozen,
-        [],
-        undefined,
-        undefined,
-        (cmd, report) => input.capture?.(verifiedTree, cmd, report),
-      ),
-    );
+    const observed = {
+      ...(await observeScopedFiles(checkout, paths, () =>
+        runFrozenChecks(
+          runner,
+          checkout,
+          repositoryRoot,
+          verifyCommand,
+          timeoutMs,
+          input.frozen,
+          input.frozen?.documentationTests ?? [],
+          undefined,
+          undefined,
+          (cmd, report) => {
+            if (
+              visualRun &&
+              visualScopeInfo &&
+              cmd === visualScopeInfo.command
+            ) {
+              const images = visualRun.files.map(f => f.a);
+              if (
+                !images.every(a =>
+                  report.artifacts?.some(
+                    x =>
+                      x.mediaType === 'image/png' &&
+                      x.name.split('/').at(-1) === a.name.split('/').at(-1),
+                  ),
+                )
+              )
+                throw Error('Missing final screenshot');
+              input.visualReview!.store.setMeta(
+                'visual-files:' + threadId + ':' + verifiedTree,
+                {
+                  receipt: visualRun.receipt,
+                  images: visualRun.files.map(f => ({
+                    path: f.path,
+                    sha256: f.a.sha256,
+                  })),
+                  finalCases: report.cases,
+                },
+              );
+              input.capture?.(verifiedTree, cmd, {
+                ...report,
+                artifacts: images,
+              });
+            } else input.capture?.(verifiedTree, cmd, report);
+          },
+        ),
+      )),
+    };
     verifyTouchedFiles ||= observed.touched;
     if (observed.result.exitCode === 0 && !observed.result.timedOut) {
+      const plan = input.frozen;
+      const start = plan?.entry?.scripts?.start;
+      if (
+        plan?.inheritedSuite &&
+        start &&
+        plan.card.includes(start) &&
+        !plan.entry?.http &&
+        /^node (?:[\w-]+\/)*[\w-]+\.[cm]?js$/.test(start) &&
+        plan.rows.some(
+          row =>
+            plan.dependencies.has(row.id) &&
+            row.scope?.includes(start.slice(5)),
+        )
+      ) {
+        const result = await verifyDocumentedStart(
+          runner,
+          checkout,
+          start.slice(5),
+        );
+        if (result.exitCode !== 0 || result.timedOut) return result;
+        observed.result = {
+          ...observed.result,
+          stdout: observed.result.stdout + '\n' + result.stdout,
+        };
+      }
       for (const [name, plan] of testPolicy) {
         const report = await runCandidateTestSuite({
           cwd: checkout,

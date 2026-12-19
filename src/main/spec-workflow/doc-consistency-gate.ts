@@ -349,7 +349,10 @@ function dependencyVersions(
 
 export function runConsistencyGate(
   changeDir: string,
-  options?: {readonly checkSiblingChanges?: boolean},
+  options?: {
+    readonly checkSiblingChanges?: boolean;
+    readonly frozenVisualCards?: ReadonlySet<string>;
+  },
 ): ConsistencyGateReport {
   const allFiles = collectMarkdownFiles(changeDir, changeDir);
   const active = allFiles.includes('tasks.md')
@@ -487,7 +490,11 @@ export function runConsistencyGate(
 
   // 3. Task Graph Validity
   for (const td of taskDocs) {
-    const parsed = parseTasksMarkdown(td.body, basename(resolve(changeDir)));
+    const parsed = parseTasksMarkdown(
+      td.body,
+      basename(resolve(changeDir)),
+      options?.frozenVisualCards,
+    );
     for (const err of parsed.errors) {
       issues.push({
         code: 'TASK_GRAPH_ERROR',

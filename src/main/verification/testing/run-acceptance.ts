@@ -1,3 +1,13 @@
+import {
+  boundTaskExecution,
+  frozenExecution,
+  integrationState,
+} from '../../spec-workflow/frozen-execution.ts';
+import {
+  checkBatchReview,
+  reviewParts,
+  type BatchReply,
+} from './review-batches.ts';
 import {codingBudget} from '../../orchestration/coding-budget.ts';
 import {randomUUID} from 'node:crypto';
 import {lstatSync, realpathSync} from 'node:fs';
@@ -30,7 +40,6 @@ import type {
 import {
   testFindings,
   screenshotGaps,
-  reviewFindings,
   redactEvidence as redact,
 } from './quality-findings.ts';
 import {measureTables} from './table-check.ts';
@@ -225,6 +234,93 @@ export class RunAcceptance {
       '--porcelain=v1',
       '--untracked-files=all',
     ]);
+    const wf = this.specs.getWorkflow(binding.workflowId);
+    const manifest = wf.freezeManifest;
+    const session = this.store.v4.getSession(sessionId);
+    if (manifest && session?.repoId && wf.taskBindings?.length) {
+      const last = this.store.db
+        .prepare(
+          `SELECT t.id,t.worktree_path,t.scope_json,c.data_json,d.status,d.task_id,t.orca_task_id FROM chief_thread_events c JOIN chief_threads t ON t.id=c.thread_id LEFT JOIN orch_dispatches d ON d.id=t.dispatch_id
+        WHERE c.kind='frozen-integration' AND t.repo_id=? AND t.session_id=? AND json_extract(c.data_json,'$.workflowId')=? AND json_extract(c.data_json,'$.frozenAt')=? ORDER BY c.id DESC LIMIT 1`,
+        )
+        .get(session.repoId, sessionId, wf.id, manifest.frozenAt);
+      if (last) {
+        const repo = this.store.getRepository(session.repoId);
+        if (
+          !repo ||
+          rootKey(root) !== rootKey(repo.localPath) ||
+          !wf.integrity?.ok ||
+          last.status !== 'completed' ||
+          last.task_id !== last.orca_task_id ||
+          typeof last.worktree_path !== 'string'
+        )
+          return conflict('Missing completed frozen dispatch');
+        const cp = JSON.parse(String(last.data_json));
+        const frozen = frozenExecution(
+          wf,
+          cp.taskId,
+          JSON.parse(String(last.scope_json)),
+          repo.verifyCommand,
+        );
+        const state = integrationState(
+          this.store,
+          repo.id,
+          sessionId,
+          frozen,
+          repo.verifyCommandRevision ?? 0,
+          repo.verifyCommand,
+        );
+        const bound = boundTaskExecution(this.store, sessionId, {
+          workflowId: wf.id,
+          code: frozen.task.id,
+          taskId: frozen.taskId,
+          frozenAt: frozen.frozenAt,
+        });
+        const path = last.worktree_path;
+        const allowed = new Set(manifest.files.map(f => '?? ' + f.relPath));
+        if (
+          !bound?.receipt ||
+          bound.id !== last.id ||
+          bound.receipt.raw !== last.data_json ||
+          state.latest?.commit !== cp.commit ||
+          !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(cp.commit) ||
+          state.checkpoints.some(item => item.origin !== revision) ||
+          dirty.split(/\r?\n/).some(line => line && !allowed.has(line)) ||
+          rootKey(await this.git.commonDirectory(path)) !==
+            rootKey(await this.git.commonDirectory(root)) ||
+          (await this.git.git(path, ['rev-parse', 'HEAD'])).trim() !==
+            cp.commit ||
+          (
+            await this.git.git(path, [
+              'status',
+              '--porcelain=v1',
+              '--untracked-files=all',
+            ])
+          ).trim() ||
+          (
+            await this.git.git(root, ['rev-parse', cp.commit + '^{tree}'])
+          ).trim() !== cp.tree
+        )
+          return conflict('Frozen integration receipt, base or tree changed');
+        await this.git.git(root, [
+          'merge-base',
+          '--is-ancestor',
+          revision,
+          cp.commit,
+        ]);
+        return {
+          revision: bound.receipt.commitSha,
+          tree: bound.receipt.tree,
+          integrated: {
+            executor: bound.receipt.executor,
+            command: bound.receipt.command,
+            taskTest: bound.receipt.taskTest,
+            output: redact(bound.receipt.output ?? ''),
+            event: bound.receipt.eventId,
+          },
+        };
+      }
+    }
     if (dirty)
       return conflict('Candidate has staged, unstaged or untracked changes.');
     return {revision, tree};
@@ -590,7 +686,7 @@ export class RunAcceptance {
     const binding = this.orch.getTaskQuality(taskId);
     if (!task || binding?.stage !== 'review') return null;
     const {workflow, session, specDigest, plan} = this.admit(task, binding);
-    const {revision, tree} = await this.identity(
+    const {revision, tree, integrated} = await this.identity(
       workflow.workspacePath,
       session.id,
       binding,
@@ -606,17 +702,18 @@ export class RunAcceptance {
         `${base}^{commit}`,
       ])
     ).trim();
-    const diff = await this.git.git(workflow.workspacePath, [
-      'diff',
-      '--no-ext-diff',
-      '--no-textconv',
+    const parts = await reviewParts(
+      args => this.git.git(workflow.workspacePath, args),
       baseline,
       revision,
-    ]);
-    if (!diff.trim() || diff.length > 30_000 || /output truncated/i.test(diff))
-      return conflict(
-        'The candidate requires a nonempty, bounded independent review diff.',
-      );
+    );
+    const visual = integrated
+      ? this.store.getMeta<{
+          receipt: unknown;
+          images: unknown;
+          finalCases: unknown;
+        }>('visual-files:' + integrated.executor.workerId + ':' + tree)
+      : undefined;
     const previous = this.previousEvidence(session.id, binding, specDigest);
     const openFindings = previous?.findings?.filter(f => !f.verification) ?? [];
     const repairs: Record<string, string> = {};
@@ -658,7 +755,10 @@ export class RunAcceptance {
       revision,
       tree,
       specDigest,
-      diff: redact(diff),
+      diff: parts[0]!,
+      parts,
+      integrated,
+      visual,
       criteria: plan.criteria,
     };
   }
@@ -667,7 +767,7 @@ export class RunAcceptance {
     taskId: string,
     dispatchId: string,
     input: NonNullable<Awaited<ReturnType<RunAcceptance['reviewInput']>>>,
-    response: string,
+    response: string | BatchReply[],
     startedAt: string,
   ) {
     const current = await this.reviewInput(taskId);
@@ -676,8 +776,9 @@ export class RunAcceptance {
       current?.revision === input.revision &&
       current.tree === input.tree &&
       current.specDigest === input.specDigest &&
-      current.previousEvidenceId === input.previousEvidenceId;
-    const {approved, valid, findings} = reviewFindings(
+      current.previousEvidenceId === input.previousEvidenceId &&
+      sha256Canonical(current) === sha256Canonical(input);
+    const {approved, valid, findings} = checkBatchReview(
       id,
       current ?? input,
       matches ? response : '',
