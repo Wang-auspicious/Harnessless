@@ -1,3 +1,4 @@
+import {codingBudget} from '../../orchestration/coding-budget.ts';
 import {randomUUID} from 'node:crypto';
 import {lstatSync, realpathSync} from 'node:fs';
 import {join} from 'node:path';
@@ -307,6 +308,12 @@ export class RunAcceptance {
     const group = plan.policy.groups.find(
       item => `@integration/${item.id}` === binding.suite,
     );
+    if (binding.stage === 'coding' && !group) {
+      const budget = codingBudget(this.orch.db, task.id);
+      if (budget?.reason)
+        return conflict('Frozen coding budget: ' + JSON.stringify(budget));
+      if (budget) return;
+    }
     // A completed coding dispatch can only reopen via the separately bounded failed-checkpoint repair.
     if (binding.stage === 'coding' && task.status === 'completed') return;
     const latestPass = this.attempts(task.id).find(

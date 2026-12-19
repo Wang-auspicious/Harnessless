@@ -1,0 +1,274 @@
+import type {DatabaseSync} from 'node:sqlite';
+import {createHash} from 'node:crypto';
+
+export type FrozenCard = {
+  repo: string;
+  workflow: string;
+  card: string;
+  fingerprint: string;
+  owner: string;
+  lane: 'business' | 'acceptance';
+};
+export type FailureClass =
+  | 'context'
+  | 'protocol'
+  | 'edit'
+  | 'infrastructure'
+  | 'verification'
+  | 'blocked'
+  | 'interrupted';
+export function classifyFailure(
+  error: string,
+  verified: boolean,
+): FailureClass {
+  if (/NO_PROGRESS|ANCHOR_MISMATCH/.test(error) && !verified) return 'edit';
+  if (verified) return 'verification';
+  if (/NO_CHANGE_NEEDED/.test(error)) return 'edit';
+  if (
+    /MISSING_CONTEXT|MISSING_SOURCE_FILE|SOURCE_LIMIT|128,000|PNG_CONTEXT/.test(
+      error,
+    )
+  )
+    return 'context';
+  if (/原仓库基线相同|提案没有修改/.test(error)) return 'edit';
+  if (/EMPTY_PROPOSAL|INVALID_EDIT_FORMAT|OUTPUT_TRUNCATED/.test(error))
+    return 'protocol';
+  if (/ECONNRESET|ETIMEDOUT|EAI_AGAIN|spawn .*ENOENT/.test(error))
+    return 'infrastructure';
+  return 'blocked';
+}
+
+export function installCodingBudget(db: DatabaseSync) {
+  db.exec(`CREATE TABLE IF NOT EXISTS orch_coding_budget (
+ dispatch TEXT PRIMARY KEY REFERENCES orch_dispatches(id) ON DELETE CASCADE,
+ task TEXT NOT NULL, project TEXT NOT NULL, workflow TEXT NOT NULL, card TEXT NOT NULL,
+ fingerprint TEXT NOT NULL,owner TEXT NOT NULL,lane TEXT NOT NULL,
+ candidate TEXT, tree TEXT, failure TEXT, grant_reason TEXT, grant_detail TEXT,
+ UNIQUE(project,workflow,card,candidate));
+ CREATE INDEX IF NOT EXISTS coding_budget_task ON orch_coding_budget(task);`);
+}
+
+type Attempt = {
+  dispatch: string;
+  task: string;
+  lane: FrozenCard['lane'];
+  candidate: string | null;
+  failure: FailureClass | null;
+  grant_reason: string | null;
+  status: string;
+};
+export function budgetState(rows: Attempt[], total: number) {
+  const last = rows.at(-1);
+  const candidates = rows.filter(r => r.candidate).length;
+  const lane = last?.lane ?? 'business';
+  const failures = (kind: FailureClass) =>
+    rows.filter(r => r.failure === kind).length;
+  const extra = rows.filter(r => r.grant_reason === 'revision').length;
+  const remaining = {
+    initial: Number(!candidates),
+    business: 3,
+    acceptance: 2,
+    context: Math.max(0, 2 - failures('context')),
+    infrastructure: Math.max(0, 2 - failures('infrastructure')),
+    task: Math.max(0, 10 - rows.length),
+    workflow: Math.max(0, 80 - total),
+  };
+  remaining[lane] = Math.max(
+    0,
+    remaining[lane] + extra - Math.max(0, candidates - 1),
+  );
+  const repeated =
+    last?.failure &&
+    ['protocol', 'edit', 'context'].includes(last.failure) &&
+    rows.at(-2)?.failure === last.failure;
+  const reason =
+    !remaining.workflow || !remaining.task
+      ? 'RESOURCE_LIMIT'
+      : last && ['pending', 'dispatched'].includes(last.status)
+        ? 'ACTIVE_DISPATCH'
+        : (last?.failure === 'blocked' ||
+              (last?.failure === 'infrastructure' &&
+                failures('infrastructure') >= 3)) &&
+            !last?.grant_reason &&
+            last?.status !== 'circuit_broken'
+          ? 'MANUAL_DIAGNOSIS'
+          : repeated && !last?.grant_reason
+            ? 'NO_PROGRESS'
+            : candidates && !remaining[lane]
+              ? 'REVISION_LIMIT'
+              : null;
+  return {lane, remaining, candidates, reason};
+}
+
+function attempts(db: DatabaseSync, task: string) {
+  return db
+    .prepare(
+      'SELECT b.*,d.status FROM orch_coding_budget b JOIN orch_dispatches d ON d.id=b.dispatch WHERE b.task=? ORDER BY d.attempt_number',
+    )
+    .all(task) as unknown as Attempt[];
+}
+export function codingBudget(db: DatabaseSync, task: string) {
+  const rows = attempts(db, task);
+  if (!rows.length) return;
+  const total = Number(
+    db
+      .prepare(
+        'SELECT count(*) n FROM orch_coding_budget WHERE (project,workflow)=(SELECT project,workflow FROM orch_coding_budget WHERE task=? LIMIT 1)',
+      )
+      .get(task)?.n,
+  );
+  return budgetState(rows, total);
+}
+
+export function reserveCoding(
+  db: DatabaseSync,
+  task: string,
+  dispatch: string,
+  attempt: number,
+  key?: FrozenCard,
+) {
+  const prior = db
+    .prepare('SELECT * FROM orch_coding_budget WHERE task=? LIMIT 1')
+    .get(task);
+  if (!key) {
+    if (prior) throw Error('Frozen coding identity required');
+    return;
+  }
+  const bound = db
+    .prepare(
+      'SELECT task FROM orch_coding_budget WHERE project=? AND workflow=? AND card=? LIMIT 1',
+    )
+    .get(key.repo, key.workflow, key.card);
+  if (bound && bound.task !== task)
+    throw Error('Resume the original frozen task');
+  if (attempt > 1 && !prior) return;
+  if (
+    prior &&
+    (prior.project !== key.repo ||
+      prior.workflow !== key.workflow ||
+      prior.card !== key.card ||
+      prior.fingerprint !== key.fingerprint ||
+      prior.owner !== key.owner ||
+      prior.lane !== key.lane)
+  )
+    throw Error('Frozen coding identity changed');
+  const limit = codingBudget(db, task);
+  if (limit?.reason) throw Error(JSON.stringify(limit));
+  if (
+    Number(
+      db
+        .prepare(
+          'SELECT count(*) n FROM orch_coding_budget WHERE project=? AND workflow=?',
+        )
+        .get(key.repo, key.workflow)?.n,
+    ) >= 80
+  )
+    throw Error('RESOURCE_LIMIT');
+  db.prepare(
+    'INSERT INTO orch_coding_budget(dispatch,task,project,workflow,card,fingerprint,owner,lane) VALUES(?,?,?,?,?,?,?,?)',
+  ).run(
+    dispatch,
+    task,
+    key.repo,
+    key.workflow,
+    key.card,
+    key.fingerprint,
+    key.owner,
+    key.lane,
+  );
+}
+
+export function verificationStarted(
+  db: DatabaseSync,
+  dispatch: string,
+  tree: string,
+  content: string,
+) {
+  if (!content.trim() || !tree.trim())
+    throw Error('NO_PROGRESS: missing candidate');
+  const digest = createHash('sha256').update(content).digest('hex');
+  const row = db
+    .prepare('SELECT * FROM orch_coding_budget WHERE dispatch=?')
+    .get(dispatch);
+  if (!row) return;
+  if (row.candidate === digest && row.tree === tree) return;
+  const result = db
+    .prepare(
+      "UPDATE OR IGNORE orch_coding_budget SET candidate=?,tree=? WHERE dispatch=? AND candidate IS NULL AND failure IS NULL AND EXISTS(SELECT 1 FROM orch_dispatches WHERE id=? AND status='dispatched')",
+    )
+    .run(digest, tree, dispatch, dispatch);
+  if (!result.changes) throw Error('NO_PROGRESS: repeated or stale candidate');
+}
+
+export function codingFailure(
+  db: DatabaseSync,
+  dispatch: string,
+  error: string,
+) {
+  const row = db
+    .prepare('SELECT candidate FROM orch_coding_budget WHERE dispatch=?')
+    .get(dispatch);
+  if (!row) return;
+  const failure = classifyFailure(error, !!row.candidate);
+  db.prepare(
+    'UPDATE orch_coding_budget SET failure=? WHERE dispatch=? AND failure IS NULL',
+  ).run(failure, dispatch);
+  return failure;
+}
+
+export function authorizeCodingRetry(
+  db: DatabaseSync,
+  session: string,
+  task: string,
+  expected: string,
+  reason: string,
+) {
+  const state = codingBudget(db, task);
+  if (
+    !reason.trim() ||
+    !state ||
+    !['NO_PROGRESS', 'REVISION_LIMIT', 'MANUAL_DIAGNOSIS'].includes(
+      state.reason ?? '',
+    )
+  )
+    return false;
+  return (
+    db
+      .prepare(
+        `UPDATE orch_coding_budget SET grant_reason=?,grant_detail=? WHERE dispatch=? AND task=? AND grant_reason IS NULL AND dispatch=(
+ SELECT d.id FROM orch_dispatches d JOIN orch_runs r ON r.id=d.run_id WHERE d.task_id=? AND r.session_id=? AND r.status='active' ORDER BY d.attempt_number DESC LIMIT 1)
+ AND EXISTS(SELECT 1 FROM orch_dispatches WHERE id=? AND status='failed')`,
+      )
+      .run(
+        state.reason === 'REVISION_LIMIT' ? 'revision' : 'progress',
+        reason.trim().slice(0, 512),
+        expected,
+        task,
+        task,
+        session,
+        expected,
+      ).changes === 1
+  );
+}
+export function recoveryStep(
+  category: string,
+  error: string,
+  candidate: boolean,
+) {
+  if (
+    category === 'verification' &&
+    candidate &&
+    /^(验证失败。分支|Verification failed on )/.test(error) &&
+    !/超时：是|timeout true/.test(error)
+  )
+    return '沿用原提案和通过项，定位失败测试，只修复授权范围内的实现，重新执行原验证。';
+  if (category === 'edit' && !candidate && /ANCHOR_MISMATCH/.test(error))
+    return '重新读取当前基线，改用唯一完整锚点，保留其余内容。';
+  if (
+    category === 'protocol' &&
+    !candidate &&
+    /EMPTY_PROPOSAL|INVALID_EDIT_FORMAT/.test(error)
+  )
+    return '核对只读依赖，按编辑协议仅提交必要修改，缺少材料时列出路径。';
+  return null;
+}

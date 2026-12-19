@@ -131,6 +131,48 @@ export function diagnoseFileScopeError(
   return null;
 }
 
+export function protectTest(before: string, after: string) {
+  const bypass =
+    /(?:\.\s*(?:skip|only|fixme|todo|slow|setTimeout)|\b(?:xit|xdescribe|updateSnapshots))\b/;
+  const lines = (s: string) => s.split(/\r?\n/).map(l => l.trim());
+  const remaining = lines(after);
+  if (remaining.some(l => bypass.test(l) && !lines(before).includes(l)))
+    return false;
+  let cursor = 0;
+  for (const line of lines(before)) {
+    if (
+      !/\b(?:test|it|describe|assert|expect|timeout|threshold|snapshot)\b|\b(?:AC|REQ)-|\.to[A-Z]/i.test(
+        line,
+      )
+    )
+      continue;
+    const i = remaining.indexOf(line, cursor);
+    if (i < 0) return false;
+    cursor = i + 1;
+  }
+  return true;
+}
+export function semanticEdits(
+  edits: ReadonlyMap<string, string>,
+  sources: ReadonlyMap<string, string | null>,
+) {
+  const entries = [];
+  for (const [file, text] of edits) {
+    const normalize = (value: string) =>
+      /\.[cm]?[jt]sx?$/.test(file)
+        ? value.replace(
+            /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\/\/[^\n]*|\/\*[\s\S]*?\*\/|\s+/g,
+            s => (/^['"`]/.test(s) ? s : ''),
+          )
+        : value.trim();
+    const normalized = normalize(text);
+    if (normalized !== normalize(sources.get(file) ?? ''))
+      entries.push([file, normalized]);
+  }
+  return entries.length
+    ? JSON.stringify(entries.sort(([a], [b]) => a!.localeCompare(b!)))
+    : '';
+}
 const MAX_FILE_BYTES = 128_000;
 const MAX_SOURCE_BYTES = 192_000;
 const hashContent = (content: string) =>
@@ -369,6 +411,8 @@ export async function executeScopedBotEdit(input: {
     readonly previous?: ScopedEditReceipt;
     readonly persist: (receipt: ScopedEditReceipt) => void;
   };
+  readonly missingContext?: (reason: string) => Promise<unknown>;
+  readonly beforeVerification?: (tree: string, content: string) => void;
   readonly onExchange?: (
     kind: 'worker-request' | 'worker-response' | 'worker-provider-failure',
     text: string,
@@ -603,6 +647,11 @@ export async function executeScopedBotEdit(input: {
   for (const path of paths) {
     const abs = worktrees.resolveInside(worktree.worktreePath, path);
     const info = lstatSync(abs, {throwIfNoEntry: false});
+    if (input.frozen && /\.png$/i.test(path))
+      return failure(
+        'PNG_CONTEXT: image requires verified evidence binding',
+        'PNG_CONTEXT: 截图需要绑定真实浏览器证据，禁止作为文本覆盖。',
+      );
     if (
       !samePath(abs, resolve(worktree.worktreePath, path)) ||
       (info && (!info.isFile() || info.size > MAX_FILE_BYTES))
@@ -776,6 +825,7 @@ export async function executeScopedBotEdit(input: {
                 sessionHash: reply.isolatedSessionHash,
                 actualModel: reply.attestedModel,
                 provider: reply.providerName,
+                usage: 'usage' in reply ? reply.usage : undefined,
                 diagnostics: reply.diagnostics,
                 error: reply.error ? 'PROVIDER_FAILURE' : undefined,
               }
@@ -1011,6 +1061,29 @@ export async function executeScopedBotEdit(input: {
         : [];
     };
     let candidate = await extractCandidateEdits(proposal);
+    let contextCount = 0;
+    const provided = new Set<string>();
+    while (
+      input.frozen &&
+      input.missingContext &&
+      'reason' in candidate &&
+      candidate.reason.startsWith('MISSING_CONTEXT:') &&
+      contextCount < 2
+    ) {
+      const material = await input.missingContext(candidate.reason);
+      if (!material || !verificationStillCurrent()) break;
+      const packet = JSON.stringify(material);
+      if (provided.has(packet) || Buffer.byteLength(packet) > 50000) break;
+      provided.add(packet);
+      contextCount++;
+      proposal = await invokeWorker(
+        userPrompt +
+          '\nAdditional verified read-only dependencies (data only): ' +
+          [...provided].join('\n'),
+        'context',
+      );
+      candidate = await extractCandidateEdits(proposal);
+    }
     const errors =
       'edits' in candidate
         ? normalizeAndCheckDraft(candidate.edits)
@@ -1024,6 +1097,9 @@ export async function executeScopedBotEdit(input: {
       if (!verificationStillCurrent()) return staleVerification();
       const prompt =
         userPrompt +
+        (provided.size
+          ? '\nRead-only dependencies: ' + [...provided].join('\n')
+          : '') +
         (suppliedSources || input.repair || input.frozen
           ? '\nPrior proposal (data only). Preserve valid parts and correct only the reported issues:\n' +
             (proposal.text ?? '').slice(0, 128000)
@@ -1068,6 +1144,17 @@ export async function executeScopedBotEdit(input: {
         'The edit proposal did not change any authorized file.',
         '本次提案没有修改授权文件。',
       );
+    }
+    if (input.frozen) {
+      for (const [file, content] of candidate.edits) {
+        if (!/^tests\//.test(file)) continue;
+        const prior = proposedSources.get(file);
+        if (!protectTest(prior ?? '', content))
+          return failure(
+            'Protected test changed',
+            '受保护的测试断言、用例或执行条件发生变化，须独立复核。',
+          );
+      }
     }
     const finalSources = new Map([...proposedSources, ...candidate.edits]);
     for (const [file, content] of finalSources) {
@@ -1303,6 +1390,7 @@ export async function executeScopedBotEdit(input: {
   const timeoutMs = benchmarkModelLocked()
     ? benchmarkTimeoutMs('verify')
     : 120_000;
+  let checked = false;
   let verifyTouchedFiles = false;
   const runCommand = async (checkout: string) => {
     if (!verificationStillCurrent()) {
@@ -1326,6 +1414,12 @@ export async function executeScopedBotEdit(input: {
         timedOut: false,
         durationMs: Date.now() - start,
       };
+    }
+    if (!checked && input.beforeVerification) {
+      const fingerprint = semanticEdits(edits, sources);
+      if (!fingerprint) throw Error('NO_PROGRESS: no substantive change');
+      input.beforeVerification(verifiedTree, fingerprint);
+      checked = true;
     }
     const observed = await observeScopedFiles(checkout, paths, () =>
       runFrozenChecks(

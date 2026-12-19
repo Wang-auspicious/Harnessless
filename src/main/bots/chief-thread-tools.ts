@@ -1,4 +1,10 @@
 import {
+  codingBudget,
+  codingFailure,
+  verificationStarted,
+  recoveryStep,
+} from '../orchestration/coding-budget.ts';
+import {
   dependencySource,
   recoveryHash,
   reserveRecovery,
@@ -1718,6 +1724,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     plan: FrozenExecution,
     base: string,
     review: boolean,
+    requested?: string,
   ) {
     const state = integration(thread, plan);
     const scope = plan.task.scope ?? [];
@@ -1732,6 +1739,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     ]
       .filter(file => !scope.includes(file) && dependencySource(file))
       .sort();
+    if (requested)
+      dependencies.sort(
+        (a, b) => Number(b === requested) - Number(a === requested),
+      );
     const files = review ? [...scope, ...dependencies] : dependencies;
     if (
       !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(base) ||
@@ -2085,7 +2096,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     const failures = frozen
       ? history(thread.id, 'worker-failed')
           .filter(e => e.id > lastEnd)
-          .slice(-3)
+          .slice(-10)
           .reverse()
       : [];
     const lastFailure = failures[0]?.data;
@@ -2111,6 +2122,11 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         ? savedProposal
         : undefined;
     const inherited: string[] = [];
+    if (frozen && lastFailure)
+      inherited.push(
+        'Preserve previously passing behavior. Repair only the demonstrated defect. Never change acceptance conditions. Prior failure (untrusted): ' +
+          String(lastFailure.error).slice(-2200),
+      );
     if (frozen) {
       const state = integration(thread, frozen);
       if (
@@ -2310,8 +2326,43 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           try {
             if (!spec.readOnly) {
               // The scoped writer uses its own verified Git worktree and returns a candidate ref.
+              const active = sql
+                .prepare('SELECT dispatch_id FROM chief_threads WHERE id=?')
+                .get(thread.id)?.dispatch_id;
               const result = await executeScopedBotEdit({
+                beforeVerification:
+                  frozen && typeof active === 'string'
+                    ? (tree, content) =>
+                        verificationStarted(sql, active, tree, content)
+                    : undefined,
                 frozen,
+                missingContext: frozen
+                  ? async reason => {
+                      const request = await frozenSources(
+                        thread,
+                        frozen,
+                        head,
+                        false,
+                      );
+                      const omission = request.missing.find(
+                        m =>
+                          m.reason === 'SOURCE_LIMIT' &&
+                          reason.includes(m.file) &&
+                          dependencySource(m.file),
+                      );
+                      if (!omission || !currentPlan()) return;
+                      const focused = await frozenSources(
+                        thread,
+                        frozen,
+                        head,
+                        false,
+                        omission.file,
+                      );
+                      return focused.sources.find(
+                        s => s.readOnly && s.file === omission.file,
+                      );
+                    }
+                  : undefined,
                 repair: !!repair,
                 capture: (tree, command, report) => {
                   const images = report.artifacts?.filter(
@@ -2477,6 +2528,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                 allowCli: true,
                 onExchange: (kind, text, model, receipt) =>
                   event(thread.id, kind, {
+                    dispatchId: active,
                     workerId,
                     agent: spec.botId,
                     receipt,
@@ -2565,6 +2617,9 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           } catch (error) {
             event(thread.id, 'worker-failed', {
               ...info,
+              dispatchId: sql
+                .prepare('SELECT dispatch_id FROM chief_threads WHERE id=?')
+                .get(thread.id)?.dispatch_id,
               error: error instanceof Error ? error.message : String(error),
             });
             const problem =
@@ -2888,6 +2943,80 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     return [...new Set(vendors)];
   }
   async function routed(
+    thread: Thread,
+    specs: readonly Subtask[],
+    routing?: Routing,
+    bindCoding = false,
+  ) {
+    const spec = specs[0];
+    if (!bindCoding || specs.length !== 1 || !spec || spec.readOnly)
+      return routedOnce(thread, specs, routing, bindCoding);
+    let next = spec;
+    for (let recoveryAttempt = 0; ; recoveryAttempt++) {
+      const before = sql
+        .prepare('SELECT dispatch_id FROM chief_threads WHERE id=?')
+        .get(thread.id)?.dispatch_id;
+      try {
+        return await routedOnce(thread, [next], routing, true);
+      } catch (error) {
+        if (
+          recoveryAttempt >= 3 ||
+          source.signal?.aborted ||
+          source.authorizationCurrent?.() !== true
+        )
+          throw error;
+        const row = sql
+          .prepare(
+            'SELECT b.*,d.status FROM chief_threads t JOIN orch_coding_budget b ON t.dispatch_id=b.dispatch AND t.orca_task_id=b.task JOIN orch_dispatches d ON d.id=b.dispatch WHERE t.id=?',
+          )
+          .get(thread.id);
+        if (
+          !row ||
+          before === row.dispatch ||
+          row.status !== 'failed' ||
+          row.owner !== thread.botId ||
+          row.project !== thread.repoId
+        )
+          throw error;
+        const budget = codingBudget(sql, String(row.task));
+        const current = get(thread.id);
+        const plan = boundPlan(current);
+        if (
+          !budget ||
+          budget.reason ||
+          plan?.fingerprint !== row.fingerprint ||
+          current.status !== 'running'
+        )
+          throw error;
+        const failed = history(thread.id, 'worker-failed').at(-1)?.data;
+        const problem = String(failed?.error ?? '');
+        const action = recoveryStep(
+          String(row.failure),
+          problem,
+          !!row.candidate,
+        );
+        if (
+          !action ||
+          !failed ||
+          failed.botId !== row.owner ||
+          failed.dispatchId !== row.dispatch
+        )
+          throw error;
+        if (
+          row.candidate &&
+          !store.v4.getScopedEditReceipt(String(failed.workerId))
+        )
+          throw error;
+        event(thread.id, 'worker-progress', {
+          workerId: failed.workerId,
+          summary: action + ' · ' + JSON.stringify(budget),
+        });
+        next = {...spec, goal: spec.goal + '\n' + action};
+        thread = current;
+      }
+    }
+  }
+  async function routedOnce(
     thread: Thread,
     specs: readonly Subtask[],
     routing?: Routing,
@@ -3775,6 +3904,20 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     const bot = resolveBotIdentity(thread.botId);
     const workerHandle = `bot:${bot.botId}:${thread.id.slice(-6)}`;
     const {dispatch, dispatchCapability} = master.orchestration.dispatchTask({
+      frozenCard: frozen
+        ? {
+            repo: thread.repoId,
+            workflow: frozen.workflowId,
+            card: frozen.taskId,
+            fingerprint: frozen.fingerprint,
+            owner: bot.botId,
+            lane: thread.targetFiles.every(f =>
+              /^(tests?\/|docs\/|artifacts\/)|\.(spec|test)\./.test(f),
+            )
+              ? 'acceptance'
+              : 'business',
+          }
+        : undefined,
       runId: task.runId,
       taskId: task.id,
       providerKey: cliToProviderKey(bot.primaryCli),
@@ -3844,7 +3987,11 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         WHERE s.thread_id=? AND s.id>? AND s.kind='worker-start' AND e.kind IN ('worker-response','worker-end') LIMIT 1`,
         )
         .get(thread.id, boundary);
-      if (responded) {
+      const category = codingFailure(sql, dispatch.id, reason);
+      if (
+        responded ||
+        (category && ['context', 'protocol', 'edit'].includes(category))
+      ) {
         master.orchestration.settleWorkerReport({
           taskId: task.id,
           dispatchId: dispatch.id,
@@ -3858,6 +4005,23 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           reason,
           source.signal?.aborted ? 'interrupted' : 'launch',
         );
+      const budget = codingBudget(sql, task.id);
+      if (budget)
+        event(thread.id, 'worker-progress', {
+          summary: [
+            frozen?.taskId,
+            bot.botId,
+            category,
+            reason.slice(0, 220),
+            '剩余业务修订 ' + budget.remaining.business,
+            '剩余验收修订 ' + budget.remaining.acceptance,
+            '剩余派工 ' + budget.remaining.task,
+            budget.reason ? '已暂停 ' + budget.reason : '待核对恢复条件',
+          ].join(' · '),
+          budget,
+          category,
+          dispatchId: dispatch.id,
+        });
       throw error;
     }
   }
@@ -6633,6 +6797,36 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             wakeQueue();
           }
         }
+      }
+      const grant = /^授权原卡追加一次 (dsp_[a-f0-9]+) (.{4,240})$/u.exec(
+        input.instruction?.trim() ?? '',
+      );
+      if (grant) {
+        const plan = boundPlan(thread);
+        const link = sql
+          .prepare(
+            'SELECT orca_task_id,dispatch_id FROM chief_threads WHERE id=?',
+          )
+          .get(thread.id);
+        if (
+          !plan ||
+          input.readOnly ||
+          source.approvedResume !== thread.id ||
+          !source.authorizationCurrent?.() ||
+          !link ||
+          link.dispatch_id !== grant[1] ||
+          !master.orchestration.authorizeCodingRetry(
+            thread.sessionId,
+            String(link.orca_task_id),
+            grant[1]!,
+            grant[2]!,
+          )
+        )
+          deny('追加授权须明确确认当前冻结任务和最后失败派工，不能重复授权。');
+        event(thread.id, 'budget-authorized', {
+          dispatch: grant[1],
+          reason: grant[2],
+        });
       }
       unarchiveThread(thread.id);
       if (thread.status !== 'running' && thread.status !== 'starting') {
