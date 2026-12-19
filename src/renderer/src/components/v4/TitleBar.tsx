@@ -142,7 +142,13 @@ export function TitleBar({
           aria-expanded={menuOpen}
           onClick={() => setMenuOpen(prev => !prev)}
         >
-          <CdsIcon name="Menu" size="small" />
+          <img
+            src="./harnessless.png"
+            alt=""
+            width={20}
+            height={20}
+            draggable={false}
+          />
         </button>
 
         <button

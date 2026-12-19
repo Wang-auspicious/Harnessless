@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="./src/renderer/public/harnessless.png" width="112" height="112" alt="Harnessless" />
+</p>
+
 <h1 align="center">
   Harnessless
 </h1>
