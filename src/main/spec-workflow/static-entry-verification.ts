@@ -151,3 +151,42 @@ try {
 `,
   });
 }
+
+export function verifyDocumentedStart(
+  runner: ISandboxProcessRunner,
+  cwd: string,
+  file: string,
+) {
+  return runner.run({
+    executable: 'node',
+    args: ['--input-type=module', '-', file],
+    cwd,
+    timeoutMs: 18000,
+    stdinText: String.raw`
+import {spawn} from 'node:child_process';
+import {readFileSync,realpathSync} from 'node:fs';
+import {resolve} from 'node:path';
+import {once} from 'node:events';
+import {createServer} from 'node:net';
+import assert from 'node:assert/strict';
+const entry=process.argv[2];
+assert.equal(realpathSync(entry),resolve(entry));
+assert.equal(JSON.parse(readFileSync('package.json','utf8')).scripts.start,'node '+entry);
+const probe=createServer();
+probe.listen(0,'127.0.0.1');
+await once(probe,'listening');
+const port=probe.address().port;
+await new Promise(done=>probe.close(done));
+const child=spawn(process.execPath,[entry],{env:{...process.env,PORT:String(port)},windowsHide:true,timeout:12000,stdio:['ignore','pipe','inherit']});
+try {
+ const url='http://127.0.0.1:'+port;
+ const text=(await once(child.stdout,'data',{signal:AbortSignal.timeout(7000)}))[0].toString();
+ assert.ok(text.includes(url));
+ const r=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(3000)});
+ assert.equal(r.status,200);
+ assert.equal(child.exitCode,null);
+ console.log(JSON.stringify({start:'node '+entry,node:process.version,url,status:r.status}));
+}finally{child.kill()}
+`,
+  });
+}

@@ -2056,7 +2056,25 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         master.specWorkflows?.listWorkflows(repo.localPath) ?? [];
       if (
         workflows.some(w =>
-          writeScope.some(file => isChangePackagePath(file, w.changeId)),
+          writeScope.some(file => {
+            if (!isChangePackagePath(file, w.changeId)) return false;
+            if (
+              !w.freezeManifest ||
+              !w.integrity?.ok ||
+              file !== w.freezeManifest.changeDir + '/verification.md' ||
+              w.freezeManifest.files.some(
+                f => f.relPath.toLowerCase() === file.toLowerCase(),
+              )
+            )
+              return true;
+            const bound = boundPlan(thread);
+            return (
+              !bound ||
+              bound.workflowId !== w.id ||
+              bound.frozenAt !== w.freezeManifest.frozenAt ||
+              !bound.task.scope?.includes(file)
+            );
+          }),
         )
       ) {
         deny('规格写入需要同一可编辑工作流及明确的文档范围。');
@@ -2336,6 +2354,16 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                         verificationStarted(sql, active, tree, content)
                     : undefined,
                 frozen,
+                visualReview:
+                  frozen && spec.fileScope.some(f => /\.png$/i.test(f))
+                    ? {
+                        bot: master.botWorkspaces.get('qa-visual-verifier'),
+                        store,
+                        invoke: req => invokeLocalCli(req),
+                        signal: source.signal,
+                        thread: thread.id,
+                      }
+                    : undefined,
                 missingContext: frozen
                   ? async reason => {
                       const request = await frozenSources(
@@ -2794,6 +2822,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           revision,
           commandHash: sha256Text(live.verifyCommand),
           candidate: candidate.commitSha,
+          documentationTests: frozen.documentationTests,
           taskTest: frozen.taskTest,
         };
         store.atomic(() => {

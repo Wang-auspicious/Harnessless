@@ -1,3 +1,4 @@
+import {frozenVisualCards} from './frozen-execution.ts';
 import {compileDraft, draftScope} from './acceptance-draft.ts';
 import {taskCheckFormat, taskOwnership} from './task-plan.ts';
 import {
@@ -3335,7 +3336,11 @@ export class SpecWorkflowService {
     const report =
       !missingFiles.length &&
       packageEntry(wf.workspacePath, wf.freezeManifest.changeDir, true)
-        ? runConsistencyGate(changeAbsDir)
+        ? runConsistencyGate(changeAbsDir, {
+            frozenVisualCards: modifiedFiles.length
+              ? undefined
+              : frozenVisualCards(wf),
+          })
         : null;
     const consistencyOk = report?.ok === true;
     const ok =

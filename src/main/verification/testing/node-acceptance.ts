@@ -848,10 +848,46 @@ export async function verifyPlanNode(input: {
       }),
     });
   }
+  const docsOnly =
+    tree &&
+    owner.fileScope?.length &&
+    owner.fileScope.every(f => /\.md$/i.test(f));
+  if (docsOnly && checkpoint) {
+    const entry = await git.git(scope.workspace, [
+      'ls-tree',
+      tree,
+      '--',
+      'package.json',
+    ]);
+    if (/^100(?:644|755) blob /.test(entry)) {
+      const blob = tree + ':package.json';
+      const size = Number(
+        await git.git(scope.workspace, ['cat-file', '-s', blob]),
+      );
+      if (size > 0 && size <= 48000) {
+        const pkg = JSON.parse(
+          await git.git(scope.workspace, ['cat-file', 'blob', blob]),
+        );
+        supporting.push({
+          file: 'package.json',
+          excerpt: JSON.stringify({
+            scripts: {
+              start: pkg.scripts?.start,
+              test: pkg.scripts?.test,
+              browser: pkg.scripts?.['test:browser'],
+            },
+            engines: pkg.engines,
+          }).slice(0, 4000),
+        });
+      }
+    }
+  }
   const claim = (task: SessionPlanTaskItem) =>
-    tree && owner.fileScope?.includes('package.json')
-      ? task.title.replace(/浏览器测试入口|后续(?:集成|接线)时由浏览器/g, '')
-      : task.title;
+    docsOnly
+      ? task.title.replace(/浏览器测试(?:命令|入口)|browser test command/gi, '')
+      : tree && owner.fileScope?.includes('package.json')
+        ? task.title.replace(/浏览器测试入口|后续(?:集成|接线)时由浏览器/g, '')
+        : task.title;
   const needsVisualEvidence = (task: SessionPlanTaskItem) =>
     /视觉验收|截图|交互|浏览器|页面|界面|弹窗|visual (?:check|acceptance)|screenshot|browser interaction|\bUI\b/i.test(
       claim(task),
@@ -920,7 +956,10 @@ export async function verifyPlanNode(input: {
     const captures =
       evidence &&
       evidence.threadId === owner.linkedThreadId &&
-      String(checkpoint?.taskTest).split(' && ').includes(evidence.command)
+      (String(checkpoint.taskTest).split(' && ').includes(evidence.command) ||
+        JSON.parse(checkpoint.raw).documentationTests?.includes(
+          evidence.command,
+        ))
         ? evidence.images
         : [];
     const dir = captures.length
