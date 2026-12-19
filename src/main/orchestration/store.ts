@@ -1,3 +1,9 @@
+import {
+  installCodingBudget,
+  reserveCoding,
+  authorizeCodingRetry,
+  type FrozenCard,
+} from './coding-budget.ts';
 import {createHash, randomBytes, timingSafeEqual} from 'node:crypto';
 import type {DatabaseSync} from 'node:sqlite';
 import type {QualityTaskBinding} from '../../shared/quality-acceptance.ts';
@@ -362,6 +368,7 @@ export class OrchestrationStore {
     if (options.onMailArrived) this.mailListeners.add(options.onMailArrived);
     this.cliCommand = options.cliCommand ?? 'harnessless';
     initOrchestrationSchema(this.db);
+    installCodingBudget(this.db);
   }
 
   subscribeMailArrived(
@@ -710,7 +717,18 @@ export class OrchestrationStore {
     );
   }
 
+  authorizeCodingRetry(
+    session: string,
+    task: string,
+    expected: string,
+    reason: string,
+  ) {
+    return this.withImmediateTxn(() =>
+      authorizeCodingRetry(this.db, session, task, expected, reason),
+    );
+  }
   dispatchTask(params: {
+    readonly frozenCard?: FrozenCard;
     readonly runId: string;
     readonly taskId: string;
     readonly providerKey: ProviderKey;
@@ -778,6 +796,12 @@ export class OrchestrationStore {
         );
       }
       const attemptNumber = (previous?.attemptNumber ?? 0) + 1;
+      if (
+        params.frozenCard &&
+        (quality?.stage !== 'coding' ||
+          quality.workflowId !== params.frozenCard.workflow)
+      )
+        throw Error('Frozen workflow mismatch');
       const priorFailures =
         previous?.status === 'failed' ? previous.failureCount : 0;
 
@@ -842,6 +866,14 @@ export class OrchestrationStore {
           ts,
         );
 
+      if (quality?.stage === 'coding')
+        reserveCoding(
+          this.db,
+          task.id,
+          dispatchId,
+          attemptNumber,
+          params.frozenCard,
+        );
       this.db
         .prepare(
           "UPDATE orch_tasks SET status = 'dispatched', completed_at=NULL,result_json=NULL, assigned_provider = ? WHERE id = ?",

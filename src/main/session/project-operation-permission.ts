@@ -1,3 +1,4 @@
+import {codingBudget} from '../orchestration/coding-budget.ts';
 import {validReviewFilter} from '../codex/codex-review-files.ts';
 import {failedIntegratedNode} from './session-plan-projection.ts';
 import {validDraft} from '../spec-workflow/acceptance-draft.ts';
@@ -476,6 +477,10 @@ function routineOperation(
           )
           .get(row.orca_task_id, session.id, threadId, binding.workflowId);
       if (!beforeDispatch && (row.orca_task_id || row.dispatch_id)) {
+        const budget = row.orca_task_id
+          ? codingBudget(store.db, String(row.orca_task_id))
+          : undefined;
+        if (budget?.reason) return false;
         if (
           !row.orca_task_id ||
           !row.dispatch_id ||
@@ -486,8 +491,8 @@ function routineOperation(
            JOIN orch_task_quality q ON q.task_id=t.id
            JOIN orch_dispatches d ON d.task_id=t.id AND d.run_id=t.run_id
            WHERE t.id=? AND r.session_id=? AND r.status='active' AND d.id=? AND d.worktree_path=?
-           AND ((t.status IN ('ready','failed') AND ((d.status='failed' AND d.failure_count<3 AND d.attempt_number<3+COALESCE(
-              (SELECT MAX(x.attempt_number) FROM orch_dispatches x WHERE x.task_id=t.id AND x.breaker_reset_at IS NOT NULL),0))
+           AND ((t.status IN ('ready','failed') AND ((d.status='failed' AND d.failure_count<3 AND (?=1 OR d.attempt_number<3+COALESCE(
+              (SELECT MAX(x.attempt_number) FROM orch_dispatches x WHERE x.task_id=t.id AND x.breaker_reset_at IS NOT NULL),0)))
               OR (d.status='circuit_broken' AND d.breaker_reset_at IS NOT NULL)))
              OR (?=1 AND t.status='completed' AND d.status='completed'))
            AND d.completed_at IS NOT NULL AND d.capability_revoked_at IS NOT NULL
@@ -500,6 +505,7 @@ function routineOperation(
               session.id,
               row.dispatch_id,
               row.worktree_path,
+              budget ? 1 : 0,
               repair ? 1 : 0,
               binding.workflowId,
             )
