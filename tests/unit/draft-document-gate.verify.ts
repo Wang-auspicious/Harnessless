@@ -5,6 +5,7 @@ import {
   checkDraftDocument,
   normalizeDraftHeader,
   reviewBudgetExhausted,
+  reviewRepairCount,
 } from '../../src/main/spec-workflow/draft-document-gate.ts';
 test('only exact documents of the mutable change can use the Phase 1 gate', () => {
   const draft = {
@@ -62,6 +63,15 @@ test('two distinct rejected repairs exhaust the same stage across partial receip
     {...first, round: 9, documentDigest: 'b'},
     {...first, round: 10, documentDigest: 'c', outcome: 'partial'},
   ] as const;
+  assert.equal(
+    reviewRepairCount([
+      ...history,
+      {...first, round: 11, documentDigest: 'c'},
+      {...first, round: 12, documentDigest: 'c'},
+      {...first, round: 13, documentDigest: 'd'},
+    ]),
+    3,
+  );
   assert.equal(
     reviewBudgetExhausted([
       ...history,
@@ -156,6 +166,7 @@ test('initial verification is restricted to the exact frozen scaffold scope and 
 });
 
 import {
+  bootstrapRevision,
   taskCardUpdates,
   taskPlanSchema,
   renderTaskPlan,
@@ -338,5 +349,121 @@ test('structured task plans preserve dependencies and compile only unfinished, a
   assert.throws(
     render,
     /draw scope must name exact relative files.*\.\.\/outside/,
+  );
+});
+
+test('a scoped task revision preserves the DAG, unedited cards, and prior obligations', () => {
+  const base = {
+    key: 'lib',
+    title: 'Library',
+    scope: ['package.json', 'src/lib.mjs', 'tests/lib.test.mjs'],
+    deps: [],
+    req: ['REQ-01'],
+    steps: ['Implement library'],
+    limits: 'local',
+    verify: 'node --test tests/lib.test.mjs',
+    expected: 'exports work',
+  };
+  const md = renderTaskPlan(
+    {
+      stages: [
+        {
+          name: 'Build',
+          gate: 'unit',
+          tasks: [
+            base,
+            {
+              ...base,
+              key: 'app',
+              deps: ['lib'],
+              title: 'App',
+              scope: ['app.js', 'tests/app.test.mjs'],
+              verify: 'node --test tests/app.test.mjs',
+            },
+          ],
+        },
+      ],
+    },
+    {
+      changeId: 'demo',
+      project: 'demo',
+      dependencies: ['spec@1.0.0'],
+      needsBootstrap: true,
+      formal: true,
+    },
+  );
+  const options = {
+    id: '1.1.2',
+    title: 'App',
+    scope: ['app.js', 'tests/app.test.mjs'],
+    verify: 'node --test tests/app.test.mjs',
+    steps: base.steps,
+    limits: base.limits,
+    expected: base.expected,
+    req: base.req,
+  };
+  const roles = 'owner:core-builder verifier:qa-visual-verifier';
+  const assignment = parseTasksMarkdown(md).tasks[1]!;
+  assert.equal(assignment.owner, 'core-builder');
+  assert.equal(assignment.verifier, 'qa-visual-verifier');
+  for (const bad of [
+    'owner:qa-visual-verifier',
+    'owner:core-builder verifier:core-builder',
+    'owner:qa-visual-verifier ' + roles,
+    roles + ' verifier:qa-visual-verifier',
+  ])
+    assert.ok(
+      taskPlanErrors(parseTasksMarkdown(md.replace(roles, bad))).length,
+    );
+  const card = taskCardUpdates(md, 'demo')[1]!;
+  const row = md.split('\n')[assignment.lineNumber - 1]!.split('<!--')[1]!;
+  const authored =
+    card.content.replace(
+      '对应需求：',
+      '<!--' + row.replace(roles, 'owner:qa-visual-verifier') + '\n对应需求：',
+    ) + '\n## Notes\nQA verifies, builder implements.\n';
+  const [update] = taskCardUpdates(md, 'demo', file => ({
+    generated: false,
+    content: file === card.file ? authored : 'Manual.',
+  }));
+  assert.equal(
+    update?.content,
+    authored.replace('owner:qa-visual-verifier', roles),
+  );
+  assert.equal(update?.generated, false);
+  const legacy = md.replaceAll(' verifier:qa-visual-verifier', '');
+  const originalCard = authored.replace(
+    'owner:qa-visual-verifier',
+    'owner:core-builder',
+  );
+  const compile = (content: string) =>
+    taskCardUpdates(legacy, 'demo', file => ({
+      generated: false,
+      content: file === card.file ? content : 'Manual.',
+    }));
+  assert.equal(compile(authored)[0]?.content, originalCard);
+  assert.deepEqual(compile(originalCard), []);
+  assert.equal(bootstrapRevision(md, 'demo', 4), undefined);
+  const broken = md.replace(
+    'verify:node --test tests/app.test.mjs',
+    'verify:node scripts/build.mjs',
+  );
+  const revision = bootstrapRevision(broken, 'demo', 4);
+  assert.ok(revision);
+  assert.equal(revision.render({revisions: [options]}), md);
+  assert.throws(() => revision.render({revisions: [options, options]}), /once/);
+  assert.throws(
+    () => revision.render({revisions: [{...options, req: ['REQ-02']}]}),
+    /requirements/,
+  );
+  assert.throws(() => revision.render({revisions: [{...options, deps: []}]}));
+  assert.throws(
+    () => revision.render({revisions: [{...options, scope: ['../app.js']}]}),
+    /round-trip/,
+  );
+  assert.throws(
+    () =>
+      revision.render({revisions: [{...options, steps: ['<!-- done -->']}]}),
+    /metadata/,
   );
 });

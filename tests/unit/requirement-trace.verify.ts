@@ -1,4 +1,8 @@
 import {
+  acceptanceRevision,
+  acceptancePlanBlock,
+} from '../../src/main/spec-workflow/acceptance-draft.ts';
+import {
   readSourceCheck,
   reviewToken,
 } from '../../src/main/spec-workflow/source-review.ts';
@@ -165,6 +169,119 @@ test('source decisions, atomic coverage and evidence are bound to the original p
       content,
     }));
     const w = map(['S1.1', 'S1.2']);
+    const {probes} = w.grounding;
+    const rejected = {
+      ...w,
+      status: 'changes_requested' as const,
+      humanConfirmed: false,
+      triage: {...w.triage!, requiresHumanSignOff: true},
+      grounding: {
+        ...w.grounding,
+        probes: {
+          ...probes,
+          testsAndVcs: {
+            ...probes.testsAndVcs,
+            isGitRepo: true,
+            otherFileCount: 0,
+          },
+        },
+      },
+      reviewRounds: [
+        {
+          round: 2,
+          reviewStage: 'tasks_and_test' as const,
+          outcome: 'changes_requested' as const,
+          startedAt: w.createdAt,
+          completedAt: w.createdAt,
+          groupId: 'group',
+          threadId: 'review',
+          participants: [],
+          replies: [],
+          crossVendor: false,
+          blockingCount: 1,
+          advisoryCount: 0,
+        },
+      ],
+    };
+    const header = '---\ntype: test\nstatus: draft\n---\n';
+    const content =
+      header +
+      'Queue\n\x60\x60\x60acceptance-plan\n' +
+      JSON.stringify(w.acceptancePlan) +
+      '\n\x60\x60\x60\n';
+    const revision = acceptanceRevision(rejected, content);
+    assert.ok(revision);
+    const suite = {
+      name: 'Queue/Privacy',
+      framework: 'node',
+      level: 'unit',
+      files: ['tests/queue.test.mjs'],
+      cases: [{id: 'AC-01', title: 'retains slots without external output'}],
+    };
+    const patch = {
+      narrative: 'Updated checks',
+      conditions: [],
+      additions: [],
+      suites: [suite],
+    };
+    assert.throws(
+      () =>
+        revision.render({
+          ...patch,
+          additions: [
+            {
+              ...w.acceptancePlan.criteria[0],
+              id: 'AC-02',
+              kind: 'visual-evidence',
+            },
+          ],
+        }),
+      /kind.*human_visual/,
+    );
+    const updated = revision.render(patch);
+    assert.ok(updated.startsWith(header + 'Updated checks\n'));
+    assert.deepEqual(acceptancePlanBlock(updated), w.acceptancePlan);
+    assert.throws(
+      () =>
+        revision.render({
+          ...patch,
+          conditions: [{id: 'AC-01', condition: 'Any result'}],
+        }),
+      /disputed/,
+    );
+    assert.deepEqual(
+      acceptancePlanBlock(
+        revision.render({...patch, suites: [{...suite, cases: []}]}),
+      ),
+      w.acceptancePlan,
+    );
+    assert.throws(
+      () =>
+        revision.render({...patch, suites: [{...suite, level: 'integration'}]}),
+      /Retain/,
+    );
+    assert.throws(
+      () =>
+        revision.render({...patch, suites: [{...suite, name: 'Queue/Other'}]}),
+      /Retain/,
+    );
+    assert.throws(
+      () =>
+        revision.render({
+          ...patch,
+          suites: [{...suite, cases: [{id: 'AC-01', title: 'different'}]}],
+        }),
+      /original test title/,
+    );
+    assert.throws(() => revision.render({...patch, narrative: content}));
+    assert.equal(
+      acceptanceRevision(rejected, content.replace('S1.1', 'S1.3')),
+      undefined,
+    );
+    assert.equal(
+      acceptanceRevision({...rejected, humanConfirmed: true}, content),
+      undefined,
+    );
     const result = requireTrace(w, docs, 'tasks_and_test')!;
     assert.deepEqual(
       result.rows.map(r => r.id),

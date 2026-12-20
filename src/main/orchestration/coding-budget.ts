@@ -326,7 +326,7 @@ export function recoveryStep(
     /^(验证失败。分支|Verification failed on )/.test(error) &&
     !/超时：是|timeout true/.test(error)
   )
-    return '沿用原提案和通过项，定位失败测试，只修复授权范围内的实现，重新执行原验证。';
+    return '沿用原提案和通过项，定位失败原因。仅修复授权实现或新测试草稿中已证实错误的前置条件，保留所有断言，重新执行原验证。';
   if (category === 'edit' && !candidate && /ANCHOR_MISMATCH/.test(error))
     return '重新读取当前基线，改用唯一完整锚点，保留其余内容。';
   if (

@@ -42,6 +42,7 @@ export function parseTestResult(
   plan: TestPlan,
   data: unknown,
   coverageData?: unknown,
+  screenshot?: (name: unknown, body: unknown) => void,
 ) {
   const report = object(data);
   const {framework} = plan;
@@ -100,10 +101,17 @@ export function parseTestResult(
       for (const spec of rows(suite['specs'])) {
         for (const test of rows(spec['tests'])) {
           const outcome = test['status'];
-          const finalRun = rows(test['results']).at(-1);
-          for (const attempt of rows(test['results'])) {
+          const attempts = rows(test['results']);
+          const finalRun = attempts.at(-1);
+          for (const attempt of attempts) {
             for (const attachment of rows(attempt['attachments'])) {
               const body = attachment['body'];
+              if (
+                attempt === finalRun &&
+                attachment['contentType'] === 'image/png' &&
+                body !== undefined
+              )
+                screenshot?.(attachment['name'], body);
               if (
                 attachment['name'] !== 'harnessless-browser-diagnostics' ||
                 attachment['contentType'] !== 'application/json' ||

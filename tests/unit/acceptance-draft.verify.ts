@@ -179,6 +179,23 @@ test('draft rejection survives restart and only corrected QA coverage can advanc
         '\n```',
     };
     assert.equal(draftDiagnostic(w, [...upstream, candidate]), undefined);
+    const invalidBlock = (content: string) =>
+      draftDiagnostic(w, [...upstream, {...candidate, content}]);
+    assert.equal(
+      invalidBlock(candidate.content.slice(0, -3))?.errorCode,
+      'UNCLOSED_PLAN',
+    );
+    assert.equal(
+      invalidBlock(candidate.content + '\n' + candidate.content)?.errorCode,
+      'MULTIPLE_PLANS',
+    );
+    assert.match(
+      String(
+        invalidBlock(candidate.content.replace('}\n```', '\n```'))
+          ?.suggestedRepair,
+      ),
+      /JSON/,
+    );
     assert.equal(
       draftDiagnostic(w, [
         ...upstream,

@@ -1,3 +1,4 @@
+import {MAX_TEST_ARTIFACTS} from './executor.ts';
 import {dependencySource} from '../../bots/frozen-recovery.ts';
 import {
   diagnoseAssertion,
@@ -41,7 +42,11 @@ import {randomUUID} from 'node:crypto';
 import {lstatSync, realpathSync, statSync} from 'node:fs';
 import {join} from 'node:path';
 import type {FrozenExecution} from '../../spec-workflow/frozen-execution.ts';
-import {frozenTestFiles} from '../../spec-workflow/initial-verification.ts';
+import {
+  bootstrapTestFile,
+  frozenTestFiles,
+  protectedTestPath,
+} from '../../spec-workflow/initial-verification.ts';
 import {sha256Canonical} from '../../core/canonical-json.ts';
 import {TaskGitCandidate} from '../../git/task-git-candidate.ts';
 import {scopesOverlap} from '../../core/glob-scope.ts';
@@ -465,7 +470,7 @@ export class RunAcceptance {
         !taskTests.includes(file) ||
         !tests.includes(file) ||
         !frozen?.task.scope?.includes(file) ||
-        !/^tests\/[\w-]+\.(?:test|spec)\.[cm]?js$/.test(file)
+        !bootstrapTestFile(file)
       )
         return true;
       const owners = frozen.rows.filter(
@@ -500,11 +505,7 @@ export class RunAcceptance {
       binding.stage !== 'coding' ||
       !production.length ||
       scopesOverlap(production, tests) ||
-      production.some(path =>
-        /(?:^|\/)(?:tests?|__tests__|e2e|(?:vitest|vite|jest|playwright)\.config\.[^/]+|pytest\.ini|conftest\.py|setup\.cfg|\.coveragerc)(?:\/|$)/i.test(
-          path,
-        ),
-      )
+      production.some(protectedTestPath)
     )
       return conflict(
         'Coding tasks require a production file scope outside independent tests and their configuration.',
@@ -607,6 +608,7 @@ export class RunAcceptance {
     const reports: Array<QualityExecution['reports'][number]> = [];
     const files: Array<QualityExecution['files'][number]> = [];
     const bytes: Buffer[] = [];
+    const overflow = new Set<string>();
     let revision = '';
     let tree = '';
     let decision: QualityExecution['decision'] = 'BLOCKED';
@@ -722,16 +724,25 @@ export class RunAcceptance {
             };
             reports.push({key, testDigest: digest, report: safeReport});
             for (const artifact of artifacts ?? []) {
-              if (files.length >= 16) break;
-              files.push({
-                index: files.length,
+              const index =
+                files.length < MAX_TEST_ARTIFACTS
+                  ? files.length
+                  : artifact.mediaType === 'image/png'
+                    ? files.findIndex(f => f.mediaType === 'application/zip')
+                    : -1;
+              if (index < 0) {
+                if (artifact.mediaType === 'image/png') overflow.add(key);
+                continue;
+              }
+              files[index] = {
+                index,
                 name: redact(artifact.name),
                 mediaType: artifact.mediaType,
                 sha256: artifact.sha256,
                 suite: key,
                 criteria: Object.keys(suite.acceptanceCases),
-              });
-              bytes.push(Buffer.from(artifact.base64, 'base64'));
+              };
+              bytes[index] = Buffer.from(artifact.base64, 'base64');
             }
           }
         },
@@ -775,6 +786,11 @@ export class RunAcceptance {
           : [],
         files,
       );
+      for (const key of overflow)
+        missingScreens.set(
+          key,
+          'Missing visual evidence. The execution exceeded the 16-file screenshot limit.',
+        );
       findings = testFindings(
         id,
         reports,

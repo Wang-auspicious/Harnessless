@@ -580,6 +580,20 @@ test('managed MCP reads and independent requests cannot revive a displaced chang
     assert.ok(!permission.blockedReview(list, {path: 'tests'}));
     assert.ok(permission.consume(list, {path: 'tests'}));
     assert.ok(!permission.consume(list, {path: 'tests', command: 'run'}));
+    writeFileSync(join(project, '.env'), 'private');
+    mkdirSync(join(project, 'unrelated'));
+    assert.ok(permission.consume(list, {path: '.'}));
+    assert.ok(!permission.consume(list, {path: '.', command: 'run'}));
+    assert.ok(!permission.consume(list, {path: '.', contains: ['private']}));
+    assert.ok(!permission.consume(tool, {path: '.'}));
+    const index = JSON.parse(
+      await readReviewPage(project, list, {path: '.'}, (name, isDir) =>
+        permission.visibleEntry('.', name, isDir),
+      ),
+    );
+    assert.ok(index.entries.includes('tests/'));
+    assert.ok(!index.entries.includes('.env'));
+    assert.ok(!index.entries.includes('unrelated/'));
     const source = 'tests/example.test.mjs';
     writeFileSync(join(project, source), 'export const value = 42;');
     assert.ok(permission.consume(tool, {path: source}));
@@ -593,6 +607,17 @@ test('managed MCP reads and independent requests cannot revive a displaced chang
     requestRead(missing);
     assert.ok(permission.blockedReview(tool, {path: missing}));
     assert.ok(!permission.consume(tool, {path: missing}));
+    writeFileSync(join(project, missing), 'Published in this turn');
+    service.store.save({
+      ...original,
+      status: 'changes_requested',
+      generatedFiles: [path, missing],
+    });
+    assert.ok(permission.consume(tool, {path: missing}));
+    assert.match(
+      await readReviewPage(project, tool, {path: missing}),
+      /Published in this turn/,
+    );
     assert.ok(!permission.consume(tool, {path, start: 0}));
     assert.ok(
       !permission.consume(tool, {path: 'docs/changes/practice/../proposal.md'}),

@@ -247,6 +247,27 @@ function collectMarkdownFiles(dir: string, rootDir: string): string[] {
 }
 
 function extractReqIds(text: string, specification = false): string[] {
+  if (text.includes('REQ-ID')) {
+    const lines = text.split(/\r?\n/);
+    text = lines
+      .map((line, i) => {
+        if (
+          /^\s*#{1,6}\s+REQ-ID\s+(?:追踪|追溯|映射|对照|traceability|mapping)\s*$/i.test(
+            line,
+          )
+        )
+          return '';
+        if (
+          line.includes('|') &&
+          /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(
+            lines[i + 1] ?? '',
+          )
+        )
+          return line.replace(/\bREQ-ID\b(?!-)/g, '');
+        return line;
+      })
+      .join('\n');
+  }
   const ids = new Set(text.match(/\bREQ-[A-Za-z0-9_-]+\b/g) ?? []);
   // REQ-ID is also the column label used in the authoring protocol.
   if (

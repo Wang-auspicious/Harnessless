@@ -132,6 +132,7 @@ export interface ParsedTaskMdItem {
   readonly parentId: string | null;
   readonly deps: readonly string[];
   readonly owner: string;
+  readonly verifier?: string;
   readonly checkpointId: string | null;
   readonly reqIds: readonly string[];
   readonly scope?: readonly string[];
@@ -243,7 +244,11 @@ function findLedgerTask(
   return matching.length === 1 ? matching[0]! : null;
 }
 
-function parseMetaPairs(raw: string): Record<string, string> {
+function parseMetaPairs(
+  raw: string,
+  errors: string[],
+  line: number,
+): Record<string, string> {
   const out: Record<string, string> = {};
   const tokenRe = /(?:^|[\s|])([a-zA-Z0-9_-]+)\s*:\s*([^\s|]+)/g;
   let match: RegExpExecArray | null;
@@ -251,7 +256,7 @@ function parseMetaPairs(raw: string): Record<string, string> {
     const key = match[1]!.toLowerCase();
     if (
       (key === 'inputs' || key === 'generated') &&
-      /^(?:id|parent|deps|owner|scope|inputs|generated|req|cp|checkpoint|spec|verify):/i.test(
+      /^(?:id|parent|deps|owner|verifier|scope|inputs|generated|req|cp|checkpoint|spec|verify):/i.test(
         match[2]!,
       ) &&
       /:\s+$/.test(match[0].slice(0, -match[2]!.length))
@@ -259,6 +264,8 @@ function parseMetaPairs(raw: string): Record<string, string> {
       tokenRe.lastIndex -= match[2]!.length + 1;
       continue;
     }
+    if ((key === 'owner' || key === 'verifier') && out[key] !== undefined)
+      errors.push('Duplicate ' + key + ' at line ' + line);
     if (key !== 'verify') {
       out[key] = match[2]!;
       continue;
@@ -270,7 +277,7 @@ function parseMetaPairs(raw: string): Record<string, string> {
       value => '_'.repeat(value.length),
     );
     const next = unquoted.search(
-      /(?:\s|\|\s*)(?:id|parent|deps|owner|scope|inputs|generated|req|cp|checkpoint|spec)\s*:/i,
+      /(?:\s|\|\s*)(?:id|parent|deps|owner|verifier|scope|inputs|generated|req|cp|checkpoint|spec)\s*:/i,
     );
     const end = next < 0 ? raw.length : start + next;
     out.verify = raw.slice(start, end).trim();
@@ -346,7 +353,9 @@ export function parseTasksMarkdown(
     const checked = taskMatch[2]!.toLowerCase() === 'x';
     const rawBody = taskMatch[3]!;
     const commentMatch = rawBody.match(/<!--([\s\S]*?)-->/);
-    const meta = commentMatch ? parseMetaPairs(commentMatch[1]!) : {};
+    const meta = commentMatch
+      ? parseMetaPairs(commentMatch[1]!, errors, lineNumber)
+      : {};
     const visibleBody = rawBody.replace(/<!--[\s\S]*?-->/g, '').trim();
 
     const boldIdMatch = visibleBody.match(
@@ -418,6 +427,7 @@ export function parseTasksMarkdown(
       parentId,
       deps,
       owner: meta.owner || '',
+      ...(meta.verifier ? {verifier: meta.verifier} : {}),
       checkpointId:
         meta.cp && meta.cp !== '-' && meta.cp !== 'none'
           ? meta.cp

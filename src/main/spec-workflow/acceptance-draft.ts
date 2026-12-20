@@ -1,3 +1,21 @@
+import {acceptanceKinds} from '../../shared/quality-acceptance.ts';
+import {
+  dslArray,
+  dslBoolean,
+  dslChoice,
+  dslObject,
+  dslString,
+} from '../core/schema-dsl.ts';
+import {
+  bootstrapTaskIssues,
+  taskDependencies,
+  usesNodeBootstrap,
+  formalBootstrap,
+  frozenTestFiles,
+  initialTask,
+  initialScriptIssues,
+  initialVerification,
+} from './initial-verification.ts';
 import {requireTrace, extractAtoms} from './requirement-trace.ts';
 import {suiteIssues} from '../verification/testing/qa-lead.ts';
 import type {ForgeStore} from '../persistence/database.ts';
@@ -13,7 +31,7 @@ import {
 import {requiredAcceptance, requiredBindings} from './review-scope.ts';
 
 export const planInstructions =
-  'QA: preserve existing test.md. Include one fenced acceptance-plan JSON block (opening line three backticks immediately followed by acceptance-plan). Shape: {"criteria":[{"id":"AC-01","requirementId":"REQ-01","taskId":"1.1.1","required":true,"kind":"ui","condition":"observable assertion"}],"policy":{"schemaVersion":2,"tasks":{"Browser/Visual":{"framework":"playwright","level":"acceptance","files":["tests/visual.spec.mjs"],"acceptanceCases":{"AC-01":"exact test title"}}},"integrationGroups":[]}}. Replace example values with current IDs and real assertions. Cover EVERY registered requirement, link each AC to a card for that requirement. Preserve existing AC IDs and REQUIRED rows. Use functional, integration, nonfunctional, ui or human_visual. Use framework exactly playwright for UI (@playwright/test), node for node:test, or pytest/vitest/jest. Suite keys Module/Name without spaces, files only under tests/, test/, __tests__/ or e2e/. Manual checks remain in the narrative. No manual framework, no human_visual in automated mappings. Only when no browser suite exists, supply a top-level visualNotApplicable string. No commands or setup fields. Register with revise acceptancePlan={"fromTest":true}.';
+  'QA: preserve existing test.md. Include one fenced acceptance-plan JSON block (opening line three backticks immediately followed by acceptance-plan, closing line three backticks alone). Each file belongs to a single suite. Keep exact executable task commands in the narrative, outside the JSON. Shape: {"criteria":[{"id":"AC-01","requirementId":"REQ-01","taskId":"1.1.1","required":true,"kind":"ui","condition":"observable assertion"}],"policy":{"schemaVersion":2,"tasks":{"Browser/Visual":{"framework":"playwright","level":"acceptance","files":["tests/visual.spec.mjs"],"acceptanceCases":{"AC-01":"exact test title"}}},"integrationGroups":[]}}. Replace example values with current IDs and real assertions. Cover EVERY registered requirement, link each AC to a card for that requirement. Preserve existing AC IDs and REQUIRED rows. Use functional, integration, nonfunctional, ui or human_visual. Use framework exactly playwright for UI (@playwright/test), node for node:test, or pytest/vitest/jest. Suite keys Module/Name without spaces, files only under tests/, test/, __tests__/ or e2e/. Manual checks remain in the narrative. No manual framework, no human_visual in automated mappings. Only when no browser suite exists, supply a top-level visualNotApplicable string. No commands or setup fields. Register with revise acceptancePlan={"fromTest":true}.';
 
 export function draftScope(w: RequirementSpecWorkflow) {
   return (
@@ -68,19 +86,18 @@ function keys(obj: Fields, allowed: string, path: string) {
     });
 }
 type DraftFiles = ReturnType<typeof reviewDocuments>;
+function taskCardFile(t: {specFile?: string | null; id: string}) {
+  return (
+    t.specFile || 'tasks/' + (/^T/i.test(t.id) ? t.id : 'Task-' + t.id) + '.md'
+  );
+}
 function linkedCards(w: RequirementSpecWorkflow, docs: DraftFiles) {
   const tasks = parseTasksMarkdown(
     docs.find(d => d.file.endsWith('/tasks.md'))?.content ?? '',
     w.changeId,
   );
   const cards = tasks.tasks.filter(t =>
-    docs.some(d =>
-      d.file.endsWith(
-        '/' +
-          (t.specFile ||
-            'tasks/' + (/^T/i.test(t.id) ? t.id : 'Task-' + t.id) + '.md'),
-      ),
-    ),
+    docs.some(d => d.file.endsWith('/' + taskCardFile(t))),
   );
   return {tasks, cards};
 }
@@ -140,24 +157,362 @@ export function disputedChecks(w: RequirementSpecWorkflow) {
           r.sourceCheck.operationId &&
           r.replies.some(
             reply =>
+              reply.botId === f.authorBotId && reply.status === 'completed',
+          ) &&
+          r.replies.some(
+            reply =>
               reply.botId === 'independent-critic' &&
               reply.status === 'completed',
           ),
       ) ||
       f.status !== 'open' ||
       f.severity !== 'blocking' ||
-      f.authorBotId !== 'independent-critic' ||
-      f.targetDoc.split('#')[0] !== 'docs/changes/' + w.changeId + '/test.md' ||
+      !['independent-critic', 'pm-analyst'].includes(f.authorBotId) ||
+      !w.generatedFiles.some(
+        path =>
+          path === f.targetDoc.split('#')[0] &&
+          path.startsWith('docs/changes/' + w.changeId + '/') &&
+          /\/(?:test|tasks\/T[\w.-]+)\.md$/.test(path),
+      ) ||
       f.contract?.category !== 'test' ||
-      f.contract.owner !== 'qa-visual-verifier' ||
+      !['qa-visual-verifier', 'core-builder'].includes(f.contract.owner) ||
       !f.contract.closure.trim()
     )
       continue;
-    for (const ac of f.contract.evidence.match(/\bAC-[\w-]+(?:\.[\w-]+)*/g) ??
-      [])
+    const references = [f.contract.evidence, f.contract.closure].join(' ');
+    for (const ac of references.match(/\bAC-[\w-]+(?:\.[\w-]+)*/g) ?? [])
       ids.set(ac, f.contract.requirement);
   }
   return ids;
+}
+
+function checkBootstrapBindings(
+  w: RequirementSpecWorkflow,
+  docs: DraftFiles,
+  test: string,
+  suites: Fields[],
+) {
+  if (!formalBootstrap(w)) return;
+  const markdown = docs.find(d => d.file.endsWith('/tasks.md'))?.content ?? '';
+  const {tasks, cards} = linkedCards(w, docs);
+  if (!usesNodeBootstrap(tasks.tasks)) return;
+  const structural = bootstrapTaskIssues(markdown, tasks.tasks, true);
+  if (structural.length)
+    reject(
+      'INVALID_TASK_PLAN',
+      'tasks.md',
+      {issues: structural},
+      'Send the task errors to the architect. Recompile affected cards before retrying QA.',
+    );
+  const rows = cards.filter(t => !t.parentId);
+  const first = initialTask(rows);
+  const cardText = (t: (typeof rows)[number]) =>
+    docs.find(d => d.file.endsWith('/' + taskCardFile(t)))?.content ?? '';
+  const card = first && cardText(first);
+  const issues: string[] = [];
+  if (
+    !first?.scope ||
+    !card ||
+    !initialVerification(markdown, first.scope, card, test)
+  )
+    issues.push(
+      'Match the exact bootstrap command in tasks.md, its card and the test.md environment section: ' +
+        first?.verifyCommand,
+    );
+  if (first?.scope?.includes('package.json') && card && first.verifyCommand) {
+    const scriptIssues = initialScriptIssues(
+      markdown,
+      first.scope,
+      card,
+      first.verifyCommand,
+    );
+    if (scriptIssues.length)
+      reject(
+        'INVALID_TASK_PLAN',
+        taskCardFile(first),
+        {issues: scriptIssues},
+        'Ask the architect to align the initial task card with the declared verification commands.',
+      );
+  }
+  const files = new Map<string, string>();
+  for (const t of rows) {
+    const command = t.verifyCommand ?? '';
+    if (
+      t.scope?.every(file => file.endsWith('.md')) &&
+      command
+        .split(' && ')
+        .some(step => !test.includes(step) || !cardText(t).includes(step))
+    )
+      issues.push(
+        t.id +
+          ' requires inherited test steps in both the task card and QA plan: ' +
+          command,
+      );
+    for (const file of frozenTestFiles(t.verifyCommand ?? ''))
+      if (t.scope?.includes(file))
+        files.set(file, file.includes('.spec.') ? 'playwright' : 'node');
+  }
+  for (const suite of suites) {
+    if (!Array.isArray(suite.files)) continue;
+    for (const file of suite.files) {
+      const expected = files.get(file);
+      if (!expected || expected !== suite.framework)
+        issues.push(
+          file + ' must match a scoped frozen test and its framework.',
+        );
+      else files.delete(file);
+    }
+  }
+  for (const file of files.keys())
+    issues.push('No TestPilot suite for ' + file);
+  if (issues.length)
+    reject(
+      'INCOMPATIBLE_EXECUTION',
+      'test.md',
+      {issues, tasks: planReferences(w, docs).tasks},
+      'Keep required criteria and exact titles. Map every test file once under the matching framework. Align the narrative with the approved task commands.',
+    );
+}
+
+export function acceptancePlanBlock(test: string) {
+  const blocks = [
+    ...test.matchAll(
+      /^\s*\x60{3}acceptance-plan[ \t]*\r?\n([\s\S]*?)^\s*\x60{3}[ \t]*\r?$/gm,
+    ),
+  ];
+  const openings =
+    test.match(/^[ \t]*\x60{3}acceptance-plan[ \t]*\r?$/gm)?.length ?? 0;
+  if (openings > 1)
+    reject(
+      'MULTIPLE_PLANS',
+      'test.md',
+      {openings},
+      'Keep exactly one authoritative acceptance-plan block. Preserve the existing cases.',
+    );
+  if (openings === 1 && !blocks.length)
+    reject(
+      'UNCLOSED_PLAN',
+      'test.md',
+      {},
+      'End the acceptance-plan JSON with a separate line of three backticks. Preserve all assertions.',
+    );
+  let source: unknown;
+  if (blocks.length === 1) {
+    try {
+      source = JSON.parse(blocks[0]![1]!);
+    } catch (error) {
+      const position =
+        error instanceof SyntaxError
+          ? /position (\d+)/.exec(error.message)?.[1]
+          : undefined;
+      const length = blocks[0]![1]!.length;
+      reject(
+        'INVALID_JSON',
+        'test.md',
+        {
+          position: position === undefined ? undefined : Number(position),
+          length,
+        },
+        'Correct the JSON syntax in the acceptance-plan block. Check balanced braces, arrays and quotes' +
+          (Number(position) === length ? ' at the end of the block' : '') +
+          '. Preserve the existing plan and assertion text.',
+      );
+    }
+  }
+  return source;
+}
+
+const ac = dslString(64, 1, /^AC-[A-Za-z0-9][\w.-]*$/);
+const condition = dslString(1000, 1);
+const planRevision = dslObject({
+  narrative: dslString(64000, 1),
+  conditions: dslArray(dslObject({id: ac, condition}), 0, 100),
+  additions: dslArray(
+    dslObject({
+      id: ac,
+      condition,
+      taskId: dslString(80, 1),
+      requirementId: dslString(80, 1),
+      sourceIds: dslArray(
+        dslString(
+          80,
+          1,
+          /^(S[1-9]\d*\.[1-9]\d*|U[1-9]\d*\.[1-9]\d*\.[1-9]\d*)$/,
+        ),
+        1,
+        512,
+      ),
+      required: dslBoolean,
+      kind: dslChoice(...acceptanceKinds),
+    }),
+    0,
+    100,
+  ),
+  suites: dslArray(
+    dslObject({
+      name: dslString(120, 1, /^[\w.-]+\/[\w.-]+$/),
+      framework: dslChoice('node', 'playwright'),
+      level: dslChoice(
+        'unit',
+        'integration',
+        'system',
+        'acceptance',
+        'regression',
+      ),
+      files: dslArray(dslString(200, 1), 1, 20),
+      cases: dslArray(dslObject({id: ac, title: dslString(250, 1)}), 0, 100),
+    }),
+    1,
+    40,
+  ),
+});
+
+export function acceptanceRevision(w: RequirementSpecWorkflow, text: string) {
+  if (
+    !draftScope(w) ||
+    !w.acceptancePlan ||
+    w.status !== 'changes_requested' ||
+    !formalBootstrap(w) ||
+    w.reviewRounds.at(-1)?.reviewStage !== 'tasks_and_test' ||
+    w.reviewRounds.at(-1)?.outcome !== 'changes_requested'
+  )
+    return;
+  const header = /^---\r?\n[\s\S]*?\r?\n---\r?\n/.exec(text)?.[0];
+  if (!header) return;
+  let prior: unknown;
+  try {
+    prior = acceptancePlanBlock(text);
+  } catch {
+    return;
+  }
+  if (!prior || sha256Canonical(prior) !== sha256Canonical(w.acceptancePlan))
+    return;
+  const previous = record(prior);
+  const policy = record(previous.policy);
+  const tasks = record(policy.tasks);
+  const criteria = previous.criteria;
+  if (
+    !Array.isArray(criteria) ||
+    !criteria.every(
+      c =>
+        typeof record(c).id === 'string' &&
+        typeof record(c).requirementId === 'string',
+    ) ||
+    !Array.isArray(policy.integrationGroups) ||
+    policy.integrationGroups.length ||
+    !Object.values(tasks).every(s =>
+      ['node', 'playwright'].includes(String(record(s).framework)),
+    )
+  )
+    return;
+  const disputed = disputedChecks(w);
+  return {
+    schema: planRevision.json,
+    instructions:
+      'Revise the existing QA draft as structured JSON. Author the complete Markdown narrative without YAML or an acceptance-plan block. Include exact verification commands, independent responsibilities, executable assertions and evidence. The host preserves the header, IDs, original source links, all registered criteria and policy settings. Supply conditions only for disputed AC IDs ' +
+      JSON.stringify([...disputed.keys()]) +
+      '. Keep each existing test title verbatim. An AC can have additional checks in downstream integration suites for the same requirement. Use [] when unchanged. For a new obligation add an explicit criterion with sourceIds under additions, otherwise []. Return all original suites under their exact names, framework and level with the current task file paths. The host retains their original AC mappings and titles in each suite. Use cases:[] for no additions; list only additional checks with exact IDs and test titles. Additional Module/Name suites may have empty cases for supplementary checks. Map ui only to Playwright. Keep independent human_visual checks out of automatic case mappings; describe their actual inspection procedure in the narrative. Do not move or rename existing assertions. Never invent evidence. No tools. Schema: ' +
+      JSON.stringify(planRevision.json),
+    render(raw: unknown) {
+      const {narrative, conditions, additions, suites} =
+        planRevision.parse(raw);
+      if (
+        /^---\s*$/m.test(narrative.split('\n')[0]!) ||
+        /^\s*\x60{3}acceptance-plan/m.test(narrative)
+      )
+        throw Error(
+          'Return only the narrative in narrative. The host renders the acceptance plan.',
+        );
+      const corrections = new Map(conditions.map(c => [c.id, c.condition]));
+      if (
+        corrections.size !== conditions.length ||
+        conditions.some(
+          c =>
+            !criteria.some(
+              old =>
+                old.id === c.id && disputed.get(c.id) === old.requirementId,
+            ),
+        )
+      )
+        throw Error(
+          'Only explicitly disputed draft conditions can be corrected: ' +
+            JSON.stringify([...disputed.keys()]),
+        );
+      const entries = suites.map(({name, framework, level, files, cases}) => {
+        const prior = record(tasks[name]);
+        if (
+          Object.hasOwn(tasks, name) &&
+          (prior.framework !== framework || prior.level !== level)
+        )
+          throw Error(
+            'Retain the registered suite framework and level: ' +
+              JSON.stringify({
+                name,
+                framework: prior.framework,
+                level: prior.level,
+              }),
+          );
+        const previousCases = record(prior.acceptanceCases);
+        const updates = Object.fromEntries(cases.map(c => [c.id, c.title]));
+        if (Object.keys(updates).length !== cases.length)
+          throw Error('Duplicate case ID in ' + name);
+        for (const {id, title} of cases) {
+          if (Object.hasOwn(previousCases, id) && previousCases[id] !== title)
+            throw Error(
+              'Keep the original test title: ' +
+                JSON.stringify({name, id, title: previousCases[id]}),
+            );
+        }
+        return [
+          name,
+          {
+            ...prior,
+            framework,
+            level,
+            files,
+            acceptanceCases: {...previousCases, ...updates},
+          },
+        ];
+      });
+      const replacement = Object.fromEntries(entries);
+      if (Object.keys(replacement).length !== suites.length)
+        throw Error('Duplicate suite name.');
+      const missing = Object.keys(tasks).filter(
+        name => !Object.hasOwn(replacement, name),
+      );
+      if (missing.length)
+        throw Error(
+          'Retain the registered suites with their current executable files: ' +
+            JSON.stringify(missing),
+        );
+      const plan = {
+        ...previous,
+        criteria: [
+          ...criteria.map(c =>
+            corrections.has(c.id)
+              ? {...c, condition: corrections.get(c.id)}
+              : c,
+          ),
+          ...additions,
+        ],
+        policy: {...policy, tasks: replacement},
+      };
+      const nl = header.includes('\r\n') ? '\r\n' : '\n';
+      return (
+        header +
+        [
+          narrative,
+          '',
+          '\x60\x60\x60acceptance-plan',
+          JSON.stringify(plan),
+          '\x60\x60\x60',
+          '',
+        ]
+          .join('\n')
+          .replace(/\r?\n/g, nl)
+      );
+    },
+  };
 }
 
 export function compileDraft(
@@ -176,21 +531,9 @@ export function compileDraft(
   const test = docs.find(d => d.file.endsWith('/test.md'))?.content ?? '';
   if (!test.trim())
     reject('MISSING_TEST', 'test.md', {expectedSchema: planInstructions});
-  const blocks = [
-    ...test.matchAll(
-      /^\s*\x60{3}acceptance-plan[ \t]*\r?\n([\s\S]*?)^\s*\x60{3}[ \t]*\r?$/gm,
-    ),
-  ];
   const fromTest = record(input).fromTest === true;
   if (fromTest) keys(record(input), 'fromTest', 'acceptancePlan');
-  let source: unknown;
-  if (blocks.length === 1) {
-    try {
-      source = JSON.parse(blocks[0]![1]!);
-    } catch {
-      reject('INVALID_JSON', 'test.md', {expectedSchema: planInstructions});
-    }
-  }
+  const source = acceptancePlanBlock(test);
   const plan = record(fromTest ? source : structuredClone(input));
   const policy = record(plan.policy);
   const groups = Array.isArray(policy.integrationGroups)
@@ -450,6 +793,7 @@ export function compileDraft(
       expectedSchema: planInstructions,
     });
   }
+  checkBootstrapBindings(w, docs, test, suites);
   if (
     !source ||
     (!fromTest && sha256Canonical(source) !== sha256Canonical(input))
@@ -472,40 +816,68 @@ export function compileDraft(
       );
     const hasCase = (suite: Fields, id: string) =>
       Object.hasOwn(record(suite.acceptanceCases), id);
-    const scoped = (id: string, s: Fields) =>
-      cards.some(
-        t =>
-          t.id === criteria.find(c => c.id === id)?.taskId &&
-          Array.isArray(s.files) &&
-          s.files.every(file => t.scope?.includes(file)),
+    const scoped = (id: string, s: Fields) => {
+      const check = criteria.find(c => c.id === id);
+      const files = s.files;
+      return (
+        !!check &&
+        Array.isArray(files) &&
+        files.length > 0 &&
+        cards.some(
+          t =>
+            (t.id === check.taskId ||
+              (formalBootstrap(w) &&
+                t.reqIds.includes(String(check.requirementId)) &&
+                taskDependencies(t, cards).has(String(check.taskId)))) &&
+            files.every(file => t.scope?.includes(file)),
+        )
       );
-    const changed = entries.some(([id, old]) => {
+    };
+    const originalChecks: Fields[] = [];
+    for (const [id, old] of entries) {
       if (
         sha256Canonical(old) ===
         sha256Canonical(record(policy.tasks)[id] ?? null)
       )
-        return false;
+        continue;
       const prior = record(old);
       const cases = Object.keys(record(prior.acceptanceCases));
-      if (!remap || !cases.length) return true;
-      return cases.some(
-        ac =>
-          !suites.some(s => {
-            if (!hasCase(s, ac) || !scoped(ac, s)) return false;
-            const {
-              files: _files,
-              acceptanceCases: _cases,
-              framework,
-              ...constraints
-            } = prior;
-            return (
-              (s.framework === framework ||
-                (framework === 'node' && s.framework === 'playwright')) &&
-              Object.entries(constraints).every(([k, v]) => s[k] === v)
-            );
-          }),
-      );
-    });
+      const missing = !remap
+        ? cases
+        : cases.filter(
+            ac =>
+              !suites.some(s => {
+                if (!hasCase(s, ac) || !scoped(ac, s)) return false;
+                if (
+                  formalBootstrap(w) &&
+                  record(s.acceptanceCases)[ac] !==
+                    record(prior.acceptanceCases)[ac]
+                )
+                  return false;
+                const {
+                  files: _files,
+                  acceptanceCases: _cases,
+                  framework,
+                  ...constraints
+                } = prior;
+                return (
+                  (s.framework === framework ||
+                    (framework === 'node' && s.framework === 'playwright')) &&
+                  Object.entries(constraints).every(([k, v]) => s[k] === v)
+                );
+              }),
+          );
+      if (!cases.length || missing.length)
+        originalChecks.push({
+          suite: id,
+          framework: prior.framework,
+          level: prior.level,
+          cases: missing.map(ac => ({
+            id: ac,
+            title: record(prior.acceptanceCases)[ac],
+          })),
+        });
+    }
     const disputed = disputedChecks(w);
     const preserve = Array.isArray(previous.criteria)
       ? previous.criteria.map(record).flatMap(old => {
@@ -528,7 +900,7 @@ export function compileDraft(
                 )
               )
                 before.condition = current.condition;
-              before.taskId = current.taskId;
+              if (!formalBootstrap(w)) before.taskId = current.taskId;
               const files = dest.files;
               if (
                 Array.isArray(files) &&
@@ -558,7 +930,7 @@ export function compileDraft(
       : [];
     if (
       preserve.length ||
-      changed ||
+      originalChecks.length ||
       sha256Canonical(oldPolicy.integrationGroups ?? []) !==
         sha256Canonical(policy.integrationGroups ?? [])
     )
@@ -567,7 +939,8 @@ export function compileDraft(
         'acceptancePlan',
         {
           preserve,
-          changedSuites: changed,
+          changedSuites: originalChecks.length > 0,
+          originalChecks,
           disputedConditions: [...disputed.keys()],
         },
         remap

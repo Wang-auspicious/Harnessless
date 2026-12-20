@@ -230,13 +230,22 @@ test(
         join(root, 'tests/registration.spec.cjs'),
         [
           "const {expect,test}=require('@playwright/test');",
-          "test('rejects an empty registration',async({page})=>{",
+          "test('rejects an empty registration',async({page},info)=>{",
           "  await page.goto('/');",
           "  await page.getByRole('button',{name:'Register'}).click();",
           "  await expect(page.getByRole('status')).toHaveText('Enter your name',{timeout:2000});",
           "  await page.getByLabel('Student').fill('Ada');",
           "  await page.getByRole('button',{name:'Register'}).click();",
           "  await expect(page.getByRole('status')).toHaveText('Registered');",
+          '  for (const width of [390,768,1280]) {',
+          '    await page.setViewportSize({width,height:600});',
+          "    for (const value of ['Ada','Alan','Mary','Max']) {",
+          "      await page.getByLabel('Student').fill(value);",
+          "      const file=width+'-'+value+'.png';",
+          '      if (width===768) await page.screenshot({path:info.outputPath(file)});',
+          "      else await info.attach(file,{body:await page.screenshot(),contentType:'image/png'});",
+          '    }',
+          '  }',
           '});',
         ].join('\n'),
       );
@@ -260,7 +269,13 @@ test(
         true,
         JSON.stringify({...report, artifacts: undefined}),
       );
-      assert.ok(report.artifacts?.some(item => item.mediaType === 'image/png'));
+      const captures = report.artifacts?.filter(
+        item =>
+          item.mediaType === 'image/png' &&
+          /(?:390|768|1280)-(?:Ada|Alan|Mary|Max)\.png$/.test(item.name),
+      );
+      assert.equal(captures?.length, 12);
+      assert.equal(new Set(captures.map(item => item.sha256)).size, 12);
       assert.ok(
         report.artifacts?.some(item => item.mediaType === 'application/zip'),
       );

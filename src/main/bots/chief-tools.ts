@@ -84,7 +84,7 @@ const description: Record<ChiefToolName, string> = {
     '向已有 Bot 讨论组发送消息（支持 @成员名 或全员讨论），可选等待本轮各成员回复完成。',
   workspace_probe_repo: '只读探测一个已登记工程的文件、模块和验收命令。',
   thread_spawn:
-    '派发原生 CLI Worker。已有规格内可独立执行的本地任务用 assignments 一次提交多组 workflowId 和 code，指定同一 botId、当前 repoId、threadKind=engineering、autoStart=true，不再填 targetFiles 或模型。其他工程工作使用现有冻结交接，文档按单份作者发出。',
+    '派发原生 CLI Worker。已有规格内可独立执行的本地任务用 assignments 一次提交多组 workflowId 和 code，指定同一 botId、当前 repoId、threadKind=engineering、autoStart=true，不再填 targetFiles 或模型。正式冻结交接仅用 orchTaskId，不能同时传 assignments 或 targetFiles。文档按单份作者发出。',
   thread_list_status: '查询实际线程、工作树、执行状态和终端。',
   thread_read_report:
     '读取本次编排已结算回执的后续正文。offset 使用返回的 nextOffset。',

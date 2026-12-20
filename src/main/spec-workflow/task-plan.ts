@@ -5,7 +5,10 @@ import {isConfiguredVerifyCommand} from '../../shared/repository-verification.ts
 import {isSafeRelativeFilePath} from './scoped-file-path.ts';
 import {eligibleData, permittedSource} from './local-task-files.ts';
 import {localCheckCommands} from './local-task-command.ts';
-import {plannedInitialTest} from './initial-verification.ts';
+import {
+  bootstrapTaskIssues,
+  usesNodeBootstrap,
+} from './initial-verification.ts';
 import {
   dslArray,
   dslIdentifier,
@@ -23,7 +26,7 @@ import {extractFrontmatterMap} from './openspec-write-guard.ts';
 const MAX_VERIFY_LENGTH = 500;
 
 export const taskOwnership =
-  'Each tasks.md row assigns an implementation deliverable to core-builder. Independent QA belongs in test.md under the same task ID. The builder can produce evidence but cannot approve it.';
+  'In tasks.md owner grants write responsibility for implementation only. Use owner:core-builder verifier:qa-visual-verifier to distinguish independent acceptance on the same row. Never change owner to QA, even on a task that includes tests. Roles must agree across the plan, cards and test.md. An explicit assignment applies to linked artifacts without restating it on every line. Missing repetition alone is not a conflict. QA independently checks, reports and retests. A builder cannot sign its own evidence. Metadata never grants approval.';
 
 const taskInputs =
   'Use inputs only for existing read-only project data, source files or check scripts. Never list change documents, package manifests or writable files there. Specifications are provided separately. In JSON use [] for absent inputs or generated outputs. In Markdown omit empty inputs and generated tags.';
@@ -31,6 +34,27 @@ export const taskCheckFormat = `${taskInputs} Use one direct verify command of a
 const line = dslString(1200, 1, /^[^\r\n]+$/);
 const taskFile = dslString(200, 1, /^[^\s,;|:<>]+$/);
 const fileList = dslOptional(dslArray(taskFile));
+const taskFields = {
+  title: dslString(56, 1, /^[^\r\n]+$/),
+  scope: dslArray(taskFile, 1),
+  req: dslArray(dslString(80, 1, /^REQ-[A-Za-z0-9_-]+$/), 1),
+  steps: dslArray(line, 1),
+  limits: line,
+  verify: dslString(MAX_VERIFY_LENGTH, 1, /^[^\r\n]+$/),
+  expected: line,
+};
+const taskRevisionSchema = dslObject({
+  revisions: dslArray(
+    dslObject({id: dslString(80, 1, /^\d+\.\d+\.\d+$/), ...taskFields}),
+    1,
+  ),
+});
+type TaskFields = ReturnType<
+  typeof taskRevisionSchema.parse
+>['revisions'][number] & {
+  inputs?: readonly string[];
+  generated?: readonly string[];
+};
 export const taskPlanSchema = dslObject({
   stages: dslArray(
     dslObject({
@@ -39,16 +63,10 @@ export const taskPlanSchema = dslObject({
       tasks: dslArray(
         dslObject({
           key: dslIdentifier,
-          title: dslString(56, 1, /^[^\r\n]+$/),
           deps: dslArray(dslIdentifier),
-          scope: dslArray(taskFile, 1),
           inputs: fileList,
           generated: fileList,
-          req: dslArray(dslString(80, 1, /^REQ-[A-Za-z0-9_-]+$/), 1),
-          steps: dslArray(line, 1),
-          limits: line,
-          verify: dslString(MAX_VERIFY_LENGTH, 1, /^[^\r\n]+$/),
-          expected: line,
+          ...taskFields,
         }),
         1,
       ),
@@ -79,6 +97,150 @@ function header(
   ];
 }
 
+function taskLines(
+  task: TaskFields,
+  deps: readonly string[],
+  independentQA = false,
+) {
+  const {id} = task;
+  return [
+    '- [ ] **Task ' +
+      id +
+      '** ' +
+      task.title +
+      ' <!-- id:' +
+      id +
+      ' parent:- deps:' +
+      (deps.join(',') || '-') +
+      ' owner:core-builder' +
+      (independentQA ? ' verifier:qa-visual-verifier' : '') +
+      ' scope:' +
+      task.scope.join(',') +
+      (task.inputs?.length ? ' inputs:' + task.inputs.join(',') : '') +
+      (task.generated?.length ? ' generated:' + task.generated.join(',') : '') +
+      ' req:' +
+      task.req.join(',') +
+      ' cp:cp-' +
+      id +
+      ' verify:' +
+      task.verify +
+      ' -->',
+    ...task.steps.map(step => '  - ' + step),
+    '  - 限制：' + task.limits,
+    '  - 验收：' + task.expected,
+  ];
+}
+
+function sameTask(
+  task: ParsedTaskMdItem,
+  source: TaskFields,
+  deps: readonly string[],
+) {
+  return (
+    task.id === source.id &&
+    task.title === source.title &&
+    task.owner === 'core-builder' &&
+    task.parentId === null &&
+    !task.specFile &&
+    task.checkpointId === 'cp-' + task.id &&
+    !task.scope?.some(path => !isSafeRelativeFilePath(path)) &&
+    task.verifyCommand === source.verify &&
+    task.scope?.join(',') === source.scope.join(',') &&
+    (task.inputs ?? []).join(',') === (source.inputs ?? []).join(',') &&
+    (task.generated ?? []).join(',') === (source.generated ?? []).join(',') &&
+    task.reqIds.join(',') === source.req.join(',') &&
+    task.deps.join(',') === deps.join(',')
+  );
+}
+
+export function bootstrapRevision(
+  markdown: string,
+  changeId: string,
+  maxFiles: number,
+) {
+  const baseline = parseTasksMarkdown(markdown, changeId);
+  const lines = markdown.split(/\r?\n/);
+  if (
+    baseline.errors.length ||
+    !bootstrapTaskIssues(markdown, baseline.tasks, true).length ||
+    !baseline.tasks.every(
+      t =>
+        !t.parentId &&
+        !t.checked &&
+        !t.specFile &&
+        t.owner === 'core-builder' &&
+        /^\d+\.\d+\.\d+$/.test(t.id) &&
+        t.checkpointId === 'cp-' + t.id &&
+        lines[t.lineNumber - 1]?.startsWith('- [ ] **Task ' + t.id + '** ') &&
+        /^ {2}- /.test(lines[t.lineNumber] ?? ''),
+    )
+  )
+    return;
+  return {
+    schema: taskRevisionSchema.json,
+    instructions:
+      'Repair only the affected task rows. Return JSON revisions using the exact existing numeric id for each row. Keep each assigned req and all obligations. The host preserves dependencies, inputs, IDs, checkpoints and all other rows and renders Markdown. Specify only actual source files and the exact test file in scope (max ' +
+      maxFiles +
+      '). Use no directory, generated build output, script prefix or npm alias. Build inside the scoped test if needed. For each verify value use node --test tests/<name>.test.mjs or npx playwright test tests/<name>.spec.mjs. A task needs an actual deliverable outside tests. Use plain text in steps, limits and expected. No tools. Schema: ' +
+      JSON.stringify(taskRevisionSchema.json),
+    render(raw: unknown) {
+      const {revisions} = taskRevisionSchema.parse(raw);
+      const changes = new Map(revisions.map(t => [t.id, t]));
+      if (
+        changes.size !== revisions.length ||
+        revisions.some(t => !baseline.tasks.some(old => old.id === t.id))
+      )
+        throw Error('Use existing task IDs once per revision.');
+      const output = [...lines];
+      for (const row of [...baseline.tasks].reverse()) {
+        const next = changes.get(row.id);
+        if (!next) continue;
+        if (
+          next.scope.length > maxFiles ||
+          row.reqIds.some(id => !next.req.includes(id))
+        )
+          throw Error(
+            row.id +
+              ' must keep its requirements and stay within the file limit.',
+          );
+        const start = row.lineNumber - 1;
+        let end = start + 1;
+        while (/^ {2}- /.test(lines[end] ?? '')) end++;
+        const replacement = taskLines(
+          {...next, inputs: row.inputs},
+          row.deps,
+          true,
+        );
+        if (
+          replacement.join('\n').split('<!--').length !== 2 ||
+          replacement.join('\n').split('-->').length !== 2
+        )
+          throw Error('Use plain text without embedded metadata.');
+        output.splice(start, end - start, ...replacement);
+      }
+      const text = output.join(markdown.includes('\r\n') ? '\r\n' : '\n');
+      const parsed = parseTasksMarkdown(text, changeId);
+      if (
+        parsed.tasks.length !== baseline.tasks.length ||
+        parsed.tasks.some((row, i) => {
+          const prior = baseline.tasks[i]!;
+          const edit = changes.get(prior.id);
+          return (
+            row.id !== prior.id ||
+            row.stageId !== prior.stageId ||
+            (edit &&
+              !sameTask(row, {...edit, inputs: prior.inputs}, prior.deps))
+          );
+        })
+      )
+        throw Error(
+          'Task revision failed to round-trip with unchanged identifiers and dependencies.',
+        );
+      return text;
+    },
+  };
+}
+
 export function renderTaskPlan(
   raw: unknown,
   input: {
@@ -86,6 +248,7 @@ export function renderTaskPlan(
     project: string;
     dependencies: string[];
     needsBootstrap?: boolean;
+    formal?: boolean;
     maxFiles?: number;
   },
 ) {
@@ -143,33 +306,7 @@ export function renderTaskPlan(
       const node = (code: string) => 'T' + code.replaceAll('.', '_');
       graph.push('  ' + node(id) + '[Task ' + id + '] --> ' + checkpoint);
       for (const dep of deps) graph.push('  ' + node(dep) + ' --> ' + node(id));
-      lines.push(
-        '- [ ] **Task ' +
-          id +
-          '** ' +
-          task.title +
-          ' <!-- id:' +
-          id +
-          ' parent:- deps:' +
-          (deps.join(',') || '-') +
-          ' owner:core-builder scope:' +
-          task.scope.join(',') +
-          (task.inputs?.length ? ' inputs:' + task.inputs.join(',') : '') +
-          (task.generated?.length
-            ? ' generated:' + task.generated.join(',')
-            : '') +
-          ' req:' +
-          task.req.join(',') +
-          ' cp:cp-' +
-          id +
-          ' verify:' +
-          task.verify +
-          ' -->',
-        ...task.steps.map(step => '  - ' + step),
-        '  - 限制：' + task.limits,
-        '  - 验收：' + task.expected,
-        '',
-      );
+      lines.push(...taskLines({...task, id}, deps, input.formal), '');
     }
   }
   const body = lines.join('\n');
@@ -182,7 +319,11 @@ export function renderTaskPlan(
     );
   const text = [body, ...graph, '```', ''].join('\n');
   const parsed = parseTasksMarkdown(text, input.changeId);
-  const errors = taskPlanErrors(parsed);
+  const errors = taskPlanErrors(
+    parsed,
+    [],
+    input.needsBootstrap ? {markdown: text, formal: !!input.formal} : undefined,
+  );
   if (errors.length) throw Error(errors.join('\n'));
   if (
     parsed.stages.length !== stages.length ||
@@ -194,43 +335,13 @@ export function renderTaskPlan(
     throw Error('Stage names and gates must survive Markdown parsing.');
   const planned = stages.flatMap(stage => stage.tasks);
   if (
-    input.needsBootstrap &&
-    (planned.some(task => task.scope.includes('package.json')) ||
-      planned[0]?.verify.startsWith('node --test '))
-  ) {
-    const first = planned[0]!;
-    if (planned.slice(1).some(t => t.scope.includes('package.json')))
-      throw Error(
-        'Declare all scripts in the initial package.json task, including start if needed. Later tasks cannot replace verification scripts. Use explicit test file commands.',
-      );
-    if (planned.slice(1).some(t => !t.deps.length))
-      throw Error(
-        'Every later task must depend directly or transitively on the initial Node task.',
-      );
-    if (first.deps.length || !plannedInitialTest(text, first.scope))
-      throw Error(
-        'First Node task must have no deps and include the actual test file. Set verify to node --test <scoped-file>.test.js (.mjs and .cjs also supported). If using package.json, include it here and match scripts.test to verify.',
-      );
-  }
-  if (
     parsed.tasks.length !== planned.length ||
     parsed.tasks.some((task, i) => {
       const source = planned[i]!;
-      return (
-        task.id !== ids.get(source.key) ||
-        task.title !== source.title ||
-        task.owner !== 'core-builder' ||
-        task.parentId !== null ||
-        task.specFile ||
-        task.checkpointId !== 'cp-' + task.id ||
-        task.scope?.some(path => !isSafeRelativeFilePath(path)) ||
-        task.verifyCommand !== source.verify ||
-        task.scope?.join(',') !== source.scope.join(',') ||
-        (task.inputs ?? []).join(',') !== (source.inputs ?? []).join(',') ||
-        (task.generated ?? []).join(',') !==
-          (source.generated ?? []).join(',') ||
-        task.reqIds.join(',') !== source.req.join(',') ||
-        task.deps.join(',') !== source.deps.map(k => ids.get(k)).join(',')
+      return !sameTask(
+        task,
+        {...source, id: ids.get(source.key)!},
+        source.deps.map(k => ids.get(k)!),
       );
     })
   )
@@ -257,6 +368,13 @@ export function taskDispatchErrors(parsed: ParsedTasksMdResult) {
       'No executable tasks. Supply a task list, never a blocker report.',
     );
   for (const task of parsed.tasks) {
+    if (
+      task.verifier !== undefined &&
+      (task.verifier !== 'qa-visual-verifier' || task.owner !== 'core-builder')
+    )
+      errors.push(
+        `Line ${task.lineNumber} has conflicting roles. ${taskOwnership}`,
+      );
     if (task.parentId || task.checked || !task.verifyCommand) continue;
     for (const file of task.inputs ?? []) {
       if (!eligibleData(file) && !permittedSource(file))
@@ -302,9 +420,19 @@ export function normalizeTaskScope(
 export function taskPlanErrors(
   parsed: ParsedTasksMdResult,
   sourcePaths: readonly string[] = [],
+  bootstrap?: {markdown: string; formal: boolean},
 ) {
+  const nodePlan = bootstrap?.formal && usesNodeBootstrap(parsed.tasks);
   const existing = new Set(sourcePaths);
   const errors = taskDispatchErrors(parsed);
+  if (bootstrap)
+    errors.push(
+      ...bootstrapTaskIssues(
+        bootstrap.markdown,
+        parsed.tasks,
+        bootstrap.formal,
+      ),
+    );
   for (const task of parsed.tasks) {
     if (task.parentId) continue;
     const missing = ['owner', 'scope', 'req', 'cp', 'verify'].filter(
@@ -333,7 +461,7 @@ export function taskPlanErrors(
       errors.push(
         `Line ${task.lineNumber} combines existing files in one scope: ${joined}. Separate project paths with commas.`,
       );
-    if (task.generated?.length && !localBuildPlan(task, ''))
+    if (!nodePlan && task.generated?.length && !localBuildPlan(task, ''))
       errors.push(
         'Line ' +
           task.lineNumber +
@@ -485,6 +613,21 @@ function synchronizeCard(text: string, task: ParsedTaskMdItem) {
   for (let i = start + 1; i < lines.length; i++) {
     const line = lines[i]!;
     if (/^(?:#|~~~|```)/.test(line.trimStart())) break;
+    if (
+      task.owner === 'core-builder' &&
+      line.trimStart().startsWith('<!-- id:' + task.id + ' ') &&
+      /^\s*<!--[^<>]+-->\s*$/.test(line) &&
+      (line.match(/\sowner:/g) ?? []).length === 1 &&
+      !/\sverifier:/.test(line)
+    ) {
+      lines[i] = line.replace(
+        / owner:(?:core-builder|qa-visual-verifier)(?=\s)/,
+        ' owner:' +
+          task.owner +
+          (task.verifier ? ' verifier:' + task.verifier : ''),
+      );
+      continue;
+    }
     const match =
       /^(依赖|对应需求|目标文件|只读输入|检查点|主责)([：:][ \t]*)([^。；;（(\r]+)([^\n]*)$/.exec(
         line,
@@ -622,6 +765,9 @@ export function taskCardUpdates(
       ),
       '# Task ' + task.id + ' ' + task.title,
       '',
+      ...(task.verifier
+        ? ['实现：' + task.owner, '独立验收：' + task.verifier]
+        : []),
       '对应需求：' + task.reqIds.join(', '),
       '目标文件：' + task.scope!.join(', '),
       ...(task.inputs?.length ? ['只读输入：' + task.inputs.join(', ')] : []),

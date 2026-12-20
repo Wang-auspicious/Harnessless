@@ -25,6 +25,7 @@ import {
   indexedImages,
 } from './local-task-files.ts';
 import {localBuildPlan} from './task-plan.ts';
+import {sourceMessages} from './user-input.ts';
 import {localCheckCommands} from './local-task-command.ts';
 import {checkInputStamp} from './local-task-source.ts';
 import {buildInputStamp, documentedBuildData} from './local-build-inputs.ts';
@@ -330,6 +331,20 @@ function commonInputDirectory(files: readonly string[]) {
   return root;
 }
 
+function requestsFrozenHandoff(workflow: RequirementSpecWorkflow) {
+  return sourceMessages(workflow).some(({text}) =>
+    text.split(/[。！？；;\n]/).some(clause => {
+      const affirmative = clause.replace(
+        /(?:无需|无须|不要|不必|不需要|禁止|不要求)\s*(?:正式)?(?:冻结交接|冻结规格|规格冻结|正式交接)|\b(?:without|no|skip)\s+(?:a\s+)?formal hand[ -]?off\b/gi,
+        '',
+      );
+      return /冻结(?:后|并|与|和|、|再|并且)?交接|(?:规格冻结|冻结规格)(?:后|完成后)(?:再|才|方可)?(?:派工|交接|开发|实现|编码)|正式交接|\bformal hand[ -]?off\b|\bfreeze (?:the )?(?:specs?|specifications?) (?:and hand off|before (?:dispatch|implementation|coding))\b/i.test(
+        affirmative,
+      );
+    }),
+  );
+}
+
 export function localTaskPlan(
   wf: RequirementSpecWorkflow,
   history: readonly LocalTaskOutput[] = [],
@@ -346,7 +361,8 @@ export function localTaskPlan(
     wf.handedOffTaskIds.length ||
     !['drafting', 'changes_requested', 'ready_to_freeze'].includes(wf.status) ||
     wf.openQuestions.some(q => q.status === 'open') ||
-    !/^[\w-][\w.-]*$/.test(wf.changeId)
+    !/^[\w-][\w.-]*$/.test(wf.changeId) ||
+    requestsFrozenHandoff(wf)
   )
     return [];
   const root = wf.workspacePath;

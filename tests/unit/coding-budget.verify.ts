@@ -1,6 +1,8 @@
 import {initChiefThreadSchema} from '../../src/main/persistence/chief-thread-schema.ts';
 import {
   protectTest,
+  failedDraftCase,
+  preservesDraftCase,
   semanticEdits,
 } from '../../src/main/bots/scoped-bot-edit.ts';
 import {
@@ -138,6 +140,64 @@ test('test edits cannot remove assertions, lower thresholds or skip failures', (
     null,
   );
 });
+test('only an actual failed new test can correct its fixture without losing a check', () => {
+  const path = 'tests/store.test.mjs';
+  const testSource =
+    "import test from 'node:test';\ntest('reset', () => {\n  const store = empty();\n  store.clear();\n  assert.equal(store.size, 2);\n  assert.equal(store.size, 0);\n});\ntest('other', check);";
+  const command = 'node --test ' + path;
+  const log =
+    'Verification failed on fixture\n' +
+    command +
+    '\ntest at tests\\store.test.mjs:2:1\nAssertionError [ERR_ASSERTION]';
+  const span = failedDraftCase(path, testSource, command, log);
+  assert.ok(span);
+  assert.equal(
+    failedDraftCase(path, testSource, command, log.replace('2:1', '3:1')),
+    undefined,
+  );
+  assert.equal(
+    failedDraftCase(
+      path,
+      testSource,
+      command,
+      log
+        .replace('store.test', 'different.test')
+        .replace('store.test', 'different.test'),
+    ),
+    undefined,
+  );
+  assert.equal(
+    failedDraftCase(path, testSource, 'node --test tests/other.test.mjs', log),
+    undefined,
+  );
+  assert.equal(
+    failedDraftCase(path, testSource, command, log + '\ntimeout true'),
+    undefined,
+  );
+  const fixed = testSource
+    .replace('empty();\n  store.clear();', 'populated();')
+    .replace('size, 2);', 'size, 2);\n  store.clear();');
+  assert.ok(preservesDraftCase(testSource, fixed, span));
+  for (const changed of [
+    fixed.replace('size, 2', 'size, 0'),
+    fixed.replace('store.clear();', 'return;'),
+    fixed.replace('  store.clear();', ''),
+    fixed.replace(
+      '  assert.equal(store.size, 2);',
+      '  if (false) {\n  assert.equal(store.size, 2);\n  }',
+    ),
+    fixed.replace(
+      '  assert.equal(store.size, 0);',
+      '  const text = \x60\n  assert.equal(store.size, 0);\n\x60;',
+    ),
+    fixed.replace('other', 'unrelated'),
+    fixed.replace("test('reset", "test.skip('reset"),
+    fixed.replace('  assert.equal(store.size, 2);', ''),
+    fixed.replace('  store.clear();', '  if (false) {'),
+  ])
+    assert.ok(!preservesDraftCase(testSource, changed, span));
+});
+
 test('acceptance corrections and workflow ceiling remain separate from business', () => {
   const rows = ['initial', 'one', 'two'].map(candidate => ({
     dispatch: candidate,

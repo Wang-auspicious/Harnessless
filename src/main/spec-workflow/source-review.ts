@@ -159,7 +159,7 @@ export function sourceChecks(
 
 export function sourceVerdictInstruction(token: string, pending: boolean) {
   return [
-    'Independent-critic only: confirm the source version you inspected by putting the exact line below FIRST. Do not append any verdict to this line.',
+    'Independent-critic only: confirm the source version you inspected by putting the exact line below FIRST. Copy all 12 characters directly, including the last one. A different identifier invalidates the whole receipt. Do not append any verdict to this line.',
     'SOURCE_CHECK ' + token,
     'Then give the normal votes and verdict. Only independent-critic must supply this receipt. Do not use NO_REPLY as critic.',
     pending

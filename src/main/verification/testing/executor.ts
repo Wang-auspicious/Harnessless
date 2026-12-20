@@ -67,12 +67,64 @@ function readJson(file: string): unknown {
   return JSON.parse(readFileSync(file, 'utf8'));
 }
 
+export const MAX_TEST_ARTIFACTS = 16;
+
 export class BrowserArtifacts {
   readonly files: TestArtifact[] = [];
   private available = 8 * 1024 * 1024;
+  private readonly limit: number;
+  error?: string;
+
+  constructor(mode: 'preview' | 'test' = 'preview') {
+    this.limit = mode === 'test' ? MAX_TEST_ARTIFACTS : 8;
+  }
+
+  screenshot(name: unknown, body: unknown) {
+    if (
+      typeof name !== 'string' ||
+      !/^[\p{L}\p{N}_][\p{L}\p{N} ._-]{0,154}$/u.test(name) ||
+      name.includes('..') ||
+      typeof body !== 'string' ||
+      !this.canFit(
+        Math.floor(body.length / 4) * 3 -
+          (body.endsWith('==') ? 2 : body.endsWith('=') ? 1 : 0),
+      )
+    ) {
+      this.error =
+        'Invalid or oversized inline Playwright screenshot. Use a short filename, up to 16 files and 8 MiB in total.';
+      return;
+    }
+    const bytes = Buffer.from(body, 'base64');
+    if (
+      bytes.toString('base64') !== body ||
+      bytes.length < 33 ||
+      bytes.toString('hex', 0, 16) !== '89504e470d0a1a0a0000000d49484452' ||
+      !bytes.readUInt32BE(16) ||
+      !bytes.readUInt32BE(20)
+    ) {
+      this.error = 'Invalid inline Playwright PNG.';
+      return;
+    }
+    this.add(
+      'inline/' +
+        (this.files.length + 1) +
+        '/' +
+        (name.endsWith('.png') ? name : name + '.png'),
+      'image/png',
+      bytes,
+    );
+  }
+
+  overflow() {
+    if (this.limit === MAX_TEST_ARTIFACTS)
+      this.error =
+        'Playwright screenshots exceed 16 files or 8 MiB. Preserve every required view in smaller captures or separate suites.';
+  }
 
   canFit(bytes: number) {
-    return this.files.length < 8 && bytes <= this.available;
+    return (
+      this.files.length < this.limit && bytes >= 0 && bytes <= this.available
+    );
   }
 
   add(name: string, mediaType: TestArtifact['mediaType'], bytes: Buffer) {
@@ -111,8 +163,8 @@ function pngWidth(path: string) {
 export function browserArtifacts(
   root: string,
   selected?: ReadonlySet<string>,
+  artifacts = new BrowserArtifacts(),
 ): TestArtifact[] {
-  const artifacts = new BrowserArtifacts();
   const counts = new Map<number, number>();
   const candidates: {
     name: string;
@@ -124,7 +176,10 @@ export function browserArtifacts(
     if (depth > 3 || !lstatSync(dir, {throwIfNoEntry: false})?.isDirectory())
       return;
     for (const entry of readdirSync(dir, {withFileTypes: true})) {
-      if (candidates.length >= 512) break;
+      if (candidates.length >= 512) {
+        artifacts.overflow();
+        break;
+      }
       const path = join(dir, entry.name);
       const name = prefix + entry.name;
       if (entry.isDirectory()) visit(path, name + '/', depth + 1);
@@ -136,8 +191,11 @@ export function browserArtifacts(
           : null;
       if (!mediaType) continue;
       const info = lstatSync(path);
-      if (!info.isFile() || info.nlink !== 1 || !artifacts.canFit(info.size))
+      if (!info.isFile() || info.nlink !== 1) continue;
+      if (!artifacts.canFit(info.size)) {
+        if (mediaType === 'image/png') artifacts.overflow();
         continue;
+      }
       const width = mediaType === 'image/png' ? pngWidth(path) : 0;
       const rank =
         mediaType === 'image/png'
@@ -153,8 +211,12 @@ export function browserArtifacts(
     (a, b) => a.rank - b.rank,
   )) {
     const info = lstatSync(path);
-    if (info.isFile() && info.nlink === 1 && artifacts.canFit(info.size))
-      artifacts.add(name, mediaType, readFileSync(path));
+    if (!info.isFile() || info.nlink !== 1) continue;
+    if (!artifacts.canFit(info.size)) {
+      if (mediaType === 'image/png') artifacts.overflow();
+      continue;
+    }
+    artifacts.add(name, mediaType, readFileSync(path));
   }
   return artifacts.files;
 }
@@ -359,6 +421,9 @@ export async function executeTestSuite(input: {
     let log = stripVTControlCharacters(
       [run.stdout, run.stderr].filter(Boolean).join('\n'),
     ).slice(-8_000);
+    const evidence = new BrowserArtifacts(
+      plan.framework === 'playwright' ? 'test' : 'preview',
+    );
     let reportError: string | undefined;
     let result: ReturnType<typeof parseTestResult> = {
       cases: [],
@@ -380,11 +445,19 @@ export async function executeTestSuite(input: {
           : plan.framework === 'node'
             ? (json as {coverage?: unknown})?.coverage
             : undefined;
-      result = parseTestResult(plan, json, coverage);
+      result = parseTestResult(plan, json, coverage, (name, body) =>
+        evidence.screenshot(name, body),
+      );
     } catch {
       reportError =
         'Missing, invalid or oversized structured framework output.';
     }
+    const collectedArtifacts = browserArtifacts(
+      join(dir, 'browser'),
+      undefined,
+      evidence,
+    );
+    reportError ??= evidence.error;
     const outcome = {
       plan,
       ...result,
@@ -393,7 +466,6 @@ export async function executeTestSuite(input: {
       timedOut: run.timedOut,
       log,
     };
-    const collectedArtifacts = browserArtifacts(join(dir, 'browser'));
     const artifacts =
       plan.framework === 'playwright' || collectedArtifacts.length > 0
         ? collectedArtifacts

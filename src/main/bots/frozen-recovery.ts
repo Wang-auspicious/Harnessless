@@ -16,6 +16,48 @@ export function dependencySource(file: string) {
   );
 }
 
+export function uncommittedProposal(
+  db: DatabaseSync,
+  threadId: string,
+  base: string,
+  plan: {workflowId: string; taskId: string; fingerprint: string},
+) {
+  if (
+    !db
+      .prepare("SELECT 1 FROM sqlite_master WHERE name='native_attempts'")
+      .get()
+  )
+    return;
+  const row = db
+    .prepare(
+      `SELECT e.id,json_extract(e.data_json,'$.text') AS text FROM chief_threads t
+    JOIN chief_thread_events e ON e.thread_id=t.id AND e.kind='worker-response'
+    JOIN orch_coding_budget b ON b.task=t.orca_task_id AND b.owner=t.bot_id AND b.project=t.repo_id
+      AND b.dispatch=json_extract(e.data_json,'$.dispatchId')
+    JOIN orch_dispatches d ON d.id=b.dispatch AND d.task_id=b.task AND d.status='failed' AND d.worktree_path=t.worktree_path
+    JOIN native_attempts n ON n.thread=t.id AND n.session=t.session_id AND n.role=b.owner
+      AND n.session_hash=json_extract(e.data_json,'$.receipt.sessionHash')
+      AND n.attested=json_extract(e.data_json,'$.receipt.actualModel')
+      AND n.cli=json_extract(e.data_json,'$.receipt.provider') AND n.ok=1
+    WHERE t.id=? AND t.session_id=t.source_session_id AND t.base_commit=?
+      AND t.bot_id=json_extract(e.data_json,'$.agent')
+      AND json_extract(e.data_json,'$.receipt.baseCommit')=t.base_commit
+      AND json_extract(e.data_json,'$.receipt.phase')='initial'
+      AND json_extract(e.data_json,'$.receipt.toolFree')=1
+      AND b.workflow=? AND b.card=? AND b.fingerprint=? AND b.failure='protocol'
+      AND NOT EXISTS (SELECT 1 FROM orch_coding_budget x WHERE x.task=b.task
+        AND (x.candidate IS NOT NULL OR x.tree IS NOT NULL OR x.failure NOT IN ('protocol','context')))
+    ORDER BY e.id DESC LIMIT 1`,
+    )
+    .get(threadId, base, plan.workflowId, plan.taskId, plan.fingerprint);
+  if (
+    row &&
+    typeof row.text === 'string' &&
+    Buffer.byteLength(row.text) <= 48000
+  )
+    return {eventId: Number(row.id), text: row.text};
+}
+
 export function recoveryHash(facts: object) {
   return createHash('sha256').update(JSON.stringify(facts)).digest('hex');
 }
