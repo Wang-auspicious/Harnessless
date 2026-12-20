@@ -182,7 +182,11 @@ export function checkThreadOperation(
         throw Error(
           'Wait for a current publication from this task before checking it.',
         );
-      return {request, receipt: task.previousCheck};
+      return {
+        request,
+        publication: task.publicationId,
+        receipt: task.previousCheck,
+      };
     }
   }
   if (

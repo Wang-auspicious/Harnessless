@@ -736,7 +736,17 @@ export function localTaskPlan(
     if (missing.length)
       task.reasons.push('Waiting for dependencies: ' + missing.join(', '));
   }
+  const byCode = new Map(tasks.map(task => [task.code, task]));
+  function prerequisites(codes: readonly string[]) {
+    const result = new Set(codes);
+    for (const code of result) {
+      for (const parent of byCode.get(code)?.dependencies ?? [])
+        result.add(parent);
+    }
+    return [...result];
+  }
   return tasks.map(({published: _files, receipt, checkFiles, ...task}) => ({
+    prerequisites: prerequisites(task.dependencies),
     ...task,
     supportingFiles: {...checkFiles, ...task.dependencyFiles},
     waitingFor: waiting.get(task.code) ?? [],
@@ -893,7 +903,7 @@ export function independentAssignments(
   channelId: string,
   workflow: RequirementSpecWorkflow,
   owner: unknown,
-  assignments: readonly Reference[],
+  assignments: readonly LocalTaskReference[],
 ) {
   if (workflow.reviewRounds.at(-1)?.reviewStage !== 'tasks_and_test')
     return false;
@@ -1056,7 +1066,10 @@ export function boundLocalTask(
   return task;
 }
 
-type Reference = Pick<LocalTaskBinding, 'workflowId' | 'code'> & {
+export type LocalTaskReference = Pick<
+  LocalTaskBinding,
+  'workflowId' | 'code'
+> & {
   readonly correction?: {
     readonly threadId: string;
     readonly publication: number;
@@ -1065,12 +1078,12 @@ type Reference = Pick<LocalTaskBinding, 'workflowId' | 'code'> & {
 };
 export type SourceTask = ReturnType<typeof requireLocalTask>;
 export async function dispatchLocalTasks<T>(
-  requests: readonly Reference[],
-  lookup: (ref: Reference) => SourceTask,
-  start: (task: SourceTask, ref: Reference) => Promise<T>,
+  requests: readonly LocalTaskReference[],
+  lookup: (ref: LocalTaskReference) => SourceTask,
+  start: (task: SourceTask, ref: LocalTaskReference) => Promise<T>,
   capacity: number,
 ) {
-  const waiting = new Map<string, Reference>();
+  const waiting = new Map<string, LocalTaskReference>();
   const feedback = new Map<string, Set<string>>();
   const invalid = new Set<string>();
   for (const ref of requests) {
@@ -1134,6 +1147,21 @@ export async function dispatchLocalTasks<T>(
           throw Error(
             'Refresh the task and submit feedback only for the current idle publication.',
           );
+        const dependencies = task.prerequisites.filter(
+          code =>
+            task.waitingFor.includes(code) ||
+            feedback.has(JSON.stringify([ref.workflowId, code])),
+        );
+        if (dependencies.length) {
+          waiting.delete(key);
+          output.set(key, {
+            workflowId: ref.workflowId,
+            task: ref.code,
+            status: 'waiting',
+            waitingFor: dependencies,
+          });
+          continue;
+        }
       } catch (error) {
         output.set(key, {
           workflowId: ref.workflowId,
