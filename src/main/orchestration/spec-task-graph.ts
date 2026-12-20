@@ -117,6 +117,10 @@ export interface ParsedTaskMdStage {
   readonly gate?: string;
 }
 
+export function taskCardFile(id: string, explicit?: string | null) {
+  return explicit || 'tasks/' + (/^T/i.test(id) ? id : 'Task-' + id) + '.md';
+}
+
 export interface ParsedTaskMdItem {
   readonly acceptance?: import('../../shared/session-plan-types.ts').NodeAcceptance;
   readonly localCheck?: import('../../shared/session-plan-types.ts').SessionPlanTaskItem['localCheck'];

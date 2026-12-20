@@ -1,3 +1,4 @@
+import {isSafeRelativeFilePath} from '../spec-workflow/scoped-file-path.ts';
 import {isPublicTool} from '../../shared/tool-identifier.ts';
 import type {PostAttachment} from '../../shared/v4-types.ts';
 import type {TurnToolObservation} from '../session/native-session-runner.ts';
@@ -205,6 +206,22 @@ export function settledWorkflowResult(
   }
 }
 
+function publishedFiles(record: Record<string, unknown>) {
+  const files = record.generated;
+  if (
+    record.scope !== 'local-source' ||
+    record.passed !== true ||
+    record.exitCode !== 0 ||
+    !files ||
+    typeof files !== 'object' ||
+    Array.isArray(files)
+  )
+    return;
+  return compactStringList(
+    Object.keys(files).filter(file => isSafeRelativeFilePath(file)),
+  );
+}
+
 export function chiefToolOutput(result: unknown): string | undefined {
   if (Array.isArray(result)) {
     const rows = result.slice(0, 32).flatMap(entry => {
@@ -299,11 +316,15 @@ export function chiefToolOutput(result: unknown): string | undefined {
         if (typeof value === 'number' || typeof value === 'boolean')
           entry[key] = value;
       }
+      const files = publishedFiles(row);
+      if (files) entry.publishedFiles = files;
       const waiting = compactStringList(row.waitingFor);
       if (waiting) entry.waitingFor = waiting;
       return Object.keys(entry).length ? [entry] : [];
     });
   }
+  const files = publishedFiles(record);
+  if (files) selected.publishedFiles = files;
   const publication = publicationSummary(
     record.draftPublication ?? record.lastDraftPublication,
   );

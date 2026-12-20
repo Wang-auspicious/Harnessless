@@ -4,7 +4,10 @@ import type {
   SpecReviewRound,
 } from '../../shared/spec-workflow.ts';
 import {ForgeError} from '../../shared/errors.ts';
-import {parseTasksMarkdown} from '../orchestration/spec-task-graph.ts';
+import {
+  parseTasksMarkdown,
+  taskCardFile,
+} from '../orchestration/spec-task-graph.ts';
 import type {QualityExecution} from '../../shared/quality-acceptance.ts';
 import {readAcceptancePlan} from '../verification/testing/acceptance-plan.ts';
 
@@ -113,11 +116,8 @@ export function requiredBindings(
     const task = tasks.find(t =>
       docs.some(
         d =>
-          d.file.endsWith(
-            '/' +
-              (t.specFile ||
-                'tasks/' + (/^T/i.test(t.id) ? t.id : 'Task-' + t.id) + '.md'),
-          ) && tokens(d.content).includes(f.id),
+          d.file.endsWith('/' + taskCardFile(t.id, t.specFile)) &&
+          tokens(d.content).includes(f.id),
       ),
     );
     const test = tests

@@ -37,6 +37,7 @@ import type {
   VendorBrandId,
 } from '../../shared/workspace-suite-types.ts';
 import {createWorkspaceTask} from '../orchestration/task-context.ts';
+import {executionBudget} from '../orchestration/execution-topology-router.ts';
 import {listOpenFormalDecisions} from '../orchestration/formal-decisions.ts';
 import {isBotInboxConversation} from '../../shared/bot-chat.ts';
 import {
@@ -158,6 +159,7 @@ export interface ChiefTools {
     parameters: Record<string, unknown>;
   }[];
   execute(name: string, args: unknown, ctx: ChiefToolContext): Promise<unknown>;
+  waitForThreadCalls(): Promise<void>;
 }
 export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
   const {master, store, worktrees, runner} = base;
@@ -418,6 +420,7 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
             master.specWorkflows.getWorkflow(ref.workflowId),
             ref,
             botId,
+            ref.correction?.threadId,
           );
         const completed = await dispatchLocalTasks(
           assignments,
@@ -1426,5 +1429,24 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
       throw error;
     }
   }
-  return {definitions, execute};
+  const pending = new Set<Promise<unknown>>();
+  const budget = executionBudget(store);
+  return {
+    definitions,
+    async execute(name, args, ctx) {
+      budget.shutdownSignal.throwIfAborted();
+      const call = execute(name, args, ctx);
+      if (!name.startsWith('thread_') && name !== 'verify_run_gates')
+        return call;
+      pending.add(call);
+      try {
+        return await call;
+      } finally {
+        pending.delete(call);
+      }
+    },
+    async waitForThreadCalls() {
+      await Promise.allSettled(pending);
+    },
+  };
 }

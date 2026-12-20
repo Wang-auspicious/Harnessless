@@ -22,7 +22,10 @@ import type {ForgeStore} from '../persistence/database.ts';
 import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
 import {ForgeError} from '../../shared/errors.ts';
 import {sha256Canonical} from '../core/canonical-json.ts';
-import {parseTasksMarkdown} from '../orchestration/spec-task-graph.ts';
+import {
+  parseTasksMarkdown,
+  taskCardFile,
+} from '../orchestration/spec-task-graph.ts';
 import {readAcceptancePlan} from '../verification/testing/acceptance-plan.ts';
 import {
   currentSpecificationApproved,
@@ -86,18 +89,13 @@ function keys(obj: Fields, allowed: string, path: string) {
     });
 }
 type DraftFiles = ReturnType<typeof reviewDocuments>;
-function taskCardFile(t: {specFile?: string | null; id: string}) {
-  return (
-    t.specFile || 'tasks/' + (/^T/i.test(t.id) ? t.id : 'Task-' + t.id) + '.md'
-  );
-}
 function linkedCards(w: RequirementSpecWorkflow, docs: DraftFiles) {
   const tasks = parseTasksMarkdown(
     docs.find(d => d.file.endsWith('/tasks.md'))?.content ?? '',
     w.changeId,
   );
   const cards = tasks.tasks.filter(t =>
-    docs.some(d => d.file.endsWith('/' + taskCardFile(t))),
+    docs.some(d => d.file.endsWith('/' + taskCardFile(t.id, t.specFile))),
   );
   return {tasks, cards};
 }
@@ -207,7 +205,8 @@ function checkBootstrapBindings(
   const rows = cards.filter(t => !t.parentId);
   const first = initialTask(rows);
   const cardText = (t: (typeof rows)[number]) =>
-    docs.find(d => d.file.endsWith('/' + taskCardFile(t)))?.content ?? '';
+    docs.find(d => d.file.endsWith('/' + taskCardFile(t.id, t.specFile)))
+      ?.content ?? '';
   const card = first && cardText(first);
   const issues: string[] = [];
   if (
@@ -229,7 +228,7 @@ function checkBootstrapBindings(
     if (scriptIssues.length)
       reject(
         'INVALID_TASK_PLAN',
-        taskCardFile(first),
+        taskCardFile(first.id, first.specFile),
         {issues: scriptIssues},
         'Ask the architect to align the initial task card with the declared verification commands.',
       );

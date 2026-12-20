@@ -9,7 +9,7 @@ import {BotMailboxWakeup} from '../bots/bot-mailbox-wakeup.ts';
 import {
   listChiefThreads,
   resumeChiefThreadQueue,
-  stopChiefThreadQueue,
+  waitForChiefThreadQueue,
 } from '../bots/chief-thread-tools.ts';
 import {MasterAgentEngine} from '../bots/master-agent.ts';
 import {replayCheckpointRetractions} from '../memory/checkpoint-memory.ts';
@@ -74,7 +74,7 @@ export class ForgeRuntime {
   private readonly activeDaemonPromises = new Set<Promise<unknown>>();
   private ownership: DatabaseSync | null = null;
   private unregisterWorktreeHold: (() => void) | null = null;
-  private shuttingDown = false;
+  private shuttingDown?: Promise<void>;
 
   constructor(options: ForgeRuntimeOptions) {
     benchmarkModelLocked();
@@ -307,11 +307,12 @@ export class ForgeRuntime {
     setActiveWalCheckpointWorker(this.store.walWorker);
   }
 
-  async stop(): Promise<void> {
-    if (this.shuttingDown) {
-      return;
-    }
-    this.shuttingDown = true;
+  stop(): Promise<void> {
+    this.shuttingDown ??= Promise.resolve().then(() => this.finishStop());
+    return this.shuttingDown;
+  }
+
+  private async finishStop(): Promise<void> {
     const ownership = this.ownership;
     try {
       this.master.sessionRunner.detachRestoredPrompts();
@@ -343,7 +344,10 @@ export class ForgeRuntime {
     await closeClaudeTerminals();
     this.botMailboxWakeup.stop();
     await this.master.chiefHeartbeat.stop();
-    await stopChiefThreadQueue(this.store);
+    await Promise.all([
+      waitForChiefThreadQueue(this.store),
+      this.master.chiefTools.waitForThreadCalls(),
+    ]);
     for (const timer of this.daemonTimers) {
       clearInterval(timer);
     }

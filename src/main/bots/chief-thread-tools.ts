@@ -5,6 +5,7 @@ import {sourcePacket, inputPolicy} from '../spec-workflow/user-input.ts';
 import {
   checkDiagnostic,
   checkExcerpt,
+  repeatedBrowserFailure,
 } from '../verification/testing/check-diagnostic.ts';
 import {
   codingBudget,
@@ -124,6 +125,7 @@ import type {MasterAgentEngine} from './master-agent.ts';
 import type {
   IGitWorktreeManager,
   ISandboxProcessRunner,
+  WorktreeHandle,
 } from '../verification/sandbox/contracts.ts';
 import type {ChiefToolContext, ChiefToolInput} from './chief-tool-contract.ts';
 import {isPlanningBot} from './chief-stage-routing.ts';
@@ -610,7 +612,6 @@ function under(root: string, path: string) {
 type RuntimeServices = Omit<ChiefThreadToolContext, 'invocationSource'>;
 const queueRuns = new WeakMap<ForgeStore, Promise<void>>();
 const queueWakeups = new WeakSet<ForgeStore>();
-const stoppedQueues = new WeakSet<ForgeStore>();
 const nativeBotTurns = new WeakMap<ForgeStore, Map<string, AbortController>>();
 function conflictingWriter(
   store: ForgeStore,
@@ -725,7 +726,8 @@ export function resumeChiefThreadQueue(
   services: RuntimeServices,
 ): Promise<void> {
   const {store} = services;
-  if (stoppedQueues.has(store)) return Promise.resolve();
+  const budget = executionBudget(store);
+  if (budget.isClosed) return Promise.resolve();
   const active = queueRuns.get(store);
   if (active) {
     queueWakeups.add(store);
@@ -734,7 +736,7 @@ export function resumeChiefThreadQueue(
   const drain = async () => {
     schema(store);
     const waiting = new Set<string>();
-    while (!stoppedQueues.has(store)) {
+    while (!budget.isClosed) {
       const rows = listChiefThreads(store);
       if (availableEngineeringSlots(store) <= 0) return;
       const queued = rows
@@ -904,7 +906,7 @@ export function resumeChiefThreadQueue(
       do {
         queueWakeups.delete(store);
         await drain();
-      } while (!stoppedQueues.has(store) && queueWakeups.has(store));
+      } while (!budget.isClosed && queueWakeups.has(store));
     } finally {
       queueRuns.delete(store);
       queueWakeups.delete(store);
@@ -913,12 +915,18 @@ export function resumeChiefThreadQueue(
   queueRuns.set(store, pending);
   return pending;
 }
-export async function stopChiefThreadQueue(store: ForgeStore) {
-  stoppedQueues.add(store);
+export async function waitForChiefThreadQueue(store: ForgeStore) {
   await queueRuns.get(store);
 }
 export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
-  const {store, master, runner, worktrees, invocationSource: source} = ctx;
+  const {store, master, runner, worktrees, invocationSource} = ctx;
+  const shutdown = executionBudget(store).shutdownSignal;
+  const source = {
+    ...invocationSource,
+    signal: invocationSource.signal
+      ? AbortSignal.any([shutdown, invocationSource.signal])
+      : shutdown,
+  };
   schema(store);
   const sql = store.db;
   const git = new TaskGitCandidate(runner);
@@ -1344,7 +1352,11 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     await checkout(thread);
   }
 
-  async function releaseScopedCheckout(id: string, operation: string) {
+  async function releaseScopedCheckout(
+    id: string,
+    operation: string,
+    created?: WorktreeHandle,
+  ) {
     const current = getChiefThread(store, id);
     if (
       !current ||
@@ -1358,7 +1370,14 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     )
       return;
     const repo = store.getRepository(current.repoId);
-    const checkpoint = history(id, 'checkpoint').at(-1)?.data;
+    const checkpoint =
+      history(id, 'checkpoint').at(-1)?.data ??
+      (operation === 'spawn' &&
+      created?.worktreePath === current.worktreePath &&
+      created.repoId === current.repoId &&
+      created.changeCode === id
+        ? {commitSha: created.baseCommitSha, branch: created.branchName}
+        : undefined);
     if (
       !repo ||
       !checkpoint ||
@@ -1382,6 +1401,33 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     });
     event(id, 'checkout-released', {commitSha: checkpoint.commitSha});
   }
+
+  async function finishOperation(
+    id: string,
+    operation?: string,
+    created?: WorktreeHandle,
+  ) {
+    try {
+      if (operation) await releaseScopedCheckout(id, operation, created);
+    } catch (error) {
+      event(id, 'checkout-retained', {reason: String(error).slice(0, 320)});
+    } finally {
+      releaseOperation(id);
+    }
+  }
+  async function withWorkerWait<T>(
+    operation: string | undefined,
+    run: () => Promise<T>,
+  ): Promise<T> {
+    if (!operation || !source.onWorkerWait) return run();
+    source.onWorkerWait(operation, true);
+    try {
+      return await run();
+    } finally {
+      source.onWorkerWait(operation, false);
+    }
+  }
+
   async function claimed<T>(
     thread: Thread,
     kind:
@@ -1434,15 +1480,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       }
       throw error;
     } finally {
-      try {
-        if (!published) await releaseScopedCheckout(thread.id, operation);
-      } catch (error) {
-        event(thread.id, 'checkout-retained', {
-          reason: String(error).slice(0, 320),
-        });
-      } finally {
-        releaseOperation(thread.id);
-      }
+      await finishOperation(thread.id, published ? undefined : operation);
     }
   }
   async function autoCommitCheckpointChanges(
@@ -2008,6 +2046,25 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(cp.base)
       ? cp.base
       : thread.baseCommit;
+  }
+  function pendingFeedback(threadId: string) {
+    const cursor = Number(
+      history(threadId, 'feedback-processed').at(-1)?.data.through ?? 0,
+    );
+    return history(threadId, 'task-feedback').filter(row => row.id > cursor);
+  }
+  function queueFeedback(threadId: string, instruction: string) {
+    const note = instruction.trim();
+    const duplicate = pendingFeedback(threadId).find(
+      row => row.data.instruction === note,
+    );
+    return (
+      duplicate?.id ??
+      event(threadId, 'task-feedback', {
+        postId: source.sourcePostId,
+        instruction: note,
+      })
+    );
   }
   function localPublication(thread: Thread, after = 0) {
     const entry = history(thread.id, 'local-source-checked').at(-1);
@@ -2642,20 +2699,20 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                 invokeAgentModel: async (
                   input: Parameters<ModelGatewayEngine['invokeAgentModel']>[0],
                 ) => {
-                  const wait =
-                    (draft || frozen) && !spec.readOnly && input.cliTimeoutMs
-                      ? source.onDraftInferenceWait
-                      : undefined;
-                  wait?.(workerId, true);
-                  try {
-                    return await master.gateway.invokeAgentModel({
+                  const bounded =
+                    (draft || frozen || local) &&
+                    !spec.readOnly &&
+                    input.cliTimeoutMs;
+                  return withWorkerWait(bounded ? workerId : undefined, () =>
+                    master.gateway.invokeAgentModel({
                       ...input,
+                      signal: input.signal
+                        ? AbortSignal.any([input.signal, source.signal])
+                        : source.signal,
                       composerRun: workerRun,
                       permissionMode: workerPermission,
-                    });
-                  } finally {
-                    wait?.(workerId, false);
-                  }
+                    }),
+                  );
                 },
               };
           const workerAgentId = bot.gatewayAgentId;
@@ -2861,6 +2918,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                               draftRoot,
                               local.inputs,
                               local.build,
+                              localSources,
+                              local.generatedInputs,
                             ),
                           }),
                         ...(local.build
@@ -6201,15 +6260,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             );
           if (!previous) return;
           const threadId = String(previous.id);
-          const pending = history(threadId, 'task-feedback');
-          if (
-            previous.goal !== input.goal &&
-            !pending.some(row => row.data.instruction === input.goal)
-          )
-            event(threadId, 'task-feedback', {
-              postId: source.sourcePostId,
-              instruction: input.goal,
-            });
+          if (previous.goal !== input.goal) queueFeedback(threadId, input.goal);
           return {...get(threadId), reusedAssignment: true};
         }
         if (!scopedDraft) return;
@@ -6388,6 +6439,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           });
         return get(id);
       }
+      let created: WorktreeHandle | undefined;
       try {
         const plan = handoff ? boundPlan(get(id)) : undefined;
         const baseRef = plan
@@ -6397,6 +6449,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
               integration(get(id), plan),
             )
           : undefined;
+        source.signal.throwIfAborted();
         const handle = await worktrees.provisionWorktree({
           baseRef,
           checkout: local
@@ -6420,6 +6473,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             handle.baseCommitSha,
             id,
           );
+        created = handle;
         await ensureTerminal(get(id));
         await serverCheckpoint(
           get(id),
@@ -6437,36 +6491,18 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         );
         throw error;
       } finally {
-        releaseOperation(id);
+        if (created && getChiefThread(store, id)?.status === 'failed')
+          await finishOperation(id, 'spawn', created);
+        else releaseOperation(id);
         publishThreadSnapshot(store, master, id);
       }
       if (input.autoStart ?? Boolean(currentDraft(get(id)))) {
         try {
-          let cursor = 0;
-          let initial = true;
-          do {
-            const updates = local
-              ? history(id, 'task-feedback').filter(e => e.id > cursor)
-              : [];
-            if (!initial && !updates.length) break;
-            const instruction = [
-              ...(initial ? [input.goal] : []),
-              ...updates.map(row => String(row.data.instruction)),
-            ].join('\n\n');
-            await this.thread_steer({
-              threadId: id,
-              action: 'continue',
-              instruction,
-            });
-            if (updates.length) {
-              cursor = updates.at(-1)!.id;
-              event(id, 'feedback-processed', {
-                through: cursor,
-                count: updates.length,
-              });
-            }
-            initial = false;
-          } while (local && get(id).status === 'ready');
+          await this.thread_steer({
+            threadId: id,
+            action: 'continue',
+            instruction: input.goal,
+          });
         } catch (error) {
           const latest = getChiefThread(store, id);
           if (
@@ -6584,7 +6620,47 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         (!input.instruction?.trim() || !failedCheckpoint(thread))
       )
         return thread;
-      if (input.action === 'continue') currentLocalTask(thread);
+      const localTask =
+        input.action === 'continue' ? currentLocalTask(thread) : undefined;
+      if (localTask && thread.operation === 'continue') {
+        if (
+          expectedPublication !== undefined ||
+          thread.status !== 'running' ||
+          thread.sourceSessionId !== source.sourceSessionId ||
+          thread.channelId !== source.channelId ||
+          !input.instruction.trim() ||
+          source.readOnly ||
+          source.signal?.aborted ||
+          source.authorizationCurrent?.() === false ||
+          Object.keys(input).some(
+            key => !['threadId', 'instruction', 'action'].includes(key),
+          )
+        )
+          conflict(
+            'The running author only accepts feedback for the same authorized task.',
+          );
+        const current = history(thread.id, 'instruction').at(-1);
+        if (current?.data.instruction === input.instruction)
+          return {
+            threadId: thread.id,
+            status: 'running',
+            workflowId: localTask.workflowId,
+            task: localTask.code,
+            reused: true,
+          };
+        const feedbackId = queueFeedback(thread.id, input.instruction);
+        return {
+          threadId: thread.id,
+          status: 'queued',
+          feedbackId,
+          workflowId: localTask.workflowId,
+          task: localTask.code,
+          nextAction:
+            source.language === 'en'
+              ? 'Feedback queued for the active author. Wait for the next publication.'
+              : '补充意见已排队，原作者完成当前工作后会继续处理。',
+        };
+      }
       const explicitSteerRuntime =
         input.action === 'continue'
           ? await confirmedThreadRuntime(
@@ -6739,6 +6815,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       }
       const guestWrite =
         !readOnly && master.guestBackend?.accepts(thread.repoId);
+      let instruction = input.instruction;
       const proceed = () =>
         routed(
           thread,
@@ -6747,7 +6824,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
               role: 'worker',
               botId: thread.botId,
               title: thread.title,
-              goal: input.instruction,
+              goal: instruction,
               fileScope: thread.targetFiles,
               readOnly,
             },
@@ -6757,11 +6834,43 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         );
       const before = history(thread.id, 'local-source-checked').at(-1)?.id ?? 0;
       const lastDraft = lastDraftPublication(thread.id)?.eventId;
-      const continued = await claimed(
-        thread,
-        'continue',
-        guestWrite ? () => runBoundCoding(thread, proceed) : proceed,
-      );
+      const localWriter = localTask && !readOnly && !guestWrite;
+      let notes = localWriter ? pendingFeedback(thread.id) : [];
+      let continued;
+      do {
+        if (notes.length) {
+          instruction = [
+            ...new Set(
+              [
+                instruction,
+                ...notes.map(row => String(row.data.instruction)),
+              ].filter(Boolean),
+            ),
+          ].join('\n\n');
+        }
+        continued = await claimed(
+          thread,
+          'continue',
+          guestWrite ? () => runBoundCoding(thread, proceed) : proceed,
+        );
+        if (!localWriter) break;
+        if (notes.length)
+          event(thread.id, 'feedback-processed', {
+            through: notes.at(-1)!.id,
+            count: notes.length,
+          });
+        thread = get(thread.id);
+        if (thread.status !== 'ready') break;
+        notes = pendingFeedback(thread.id);
+        if (!notes.length) break;
+        source.signal?.throwIfAborted();
+        if (
+          source.authorizationCurrent?.() === false ||
+          !currentLocalTask(thread)
+        )
+          conflict('The task authorization changed before feedback could run.');
+        instruction = '';
+      } while (notes.length);
       const draftPublication = lastDraftPublication(thread.id);
       if (draftPublication && draftPublication.eventId !== lastDraft)
         return {...continued, draftPublication};
@@ -7534,16 +7643,19 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           return local.previousCheck;
         const kind = local.build?.outputs.length ? 'publish' : 'check-source';
         return claimed(thread, kind, async () => {
-          const result = await verifyPublishedTask(
-            runner,
-            workspace,
-            local,
-            {
-              ...output.data,
-              ...(local.refreshedFiles ? {files: local.refreshedFiles} : {}),
-            } as unknown as LocalTaskOutput,
-            cmd,
-            input.timeoutMs,
+          const result = await withWorkerWait('check-' + thread.id, () =>
+            verifyPublishedTask(
+              runner,
+              workspace,
+              local,
+              {
+                ...output.data,
+                ...(local.refreshedFiles ? {files: local.refreshedFiles} : {}),
+              } as unknown as LocalTaskOutput,
+              cmd,
+              input.timeoutMs,
+              source.signal,
+            ),
           );
           const active = currentLocalTask(thread);
           if (
@@ -7555,6 +7667,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             active.revision !== local.revision ||
             active.sourceStamp !== local.sourceStamp ||
             JSON.stringify(active.build) !== JSON.stringify(local.build) ||
+            JSON.stringify(active.inputHashes) !==
+              JSON.stringify(local.inputHashes) ||
             JSON.stringify(active.inputs) !== JSON.stringify(local.inputs) ||
             JSON.stringify(active.readFiles) !==
               JSON.stringify(local.readFiles) ||
@@ -7570,7 +7684,9 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           const images = result.report?.images ?? [];
 
           const reason = result.report?.error;
-          const receipt = {
+          const generated = passed ? result.publish?.() : undefined;
+          const delivered = generated && Object.keys(generated).length > 0;
+          const verification = {
             threadId: thread.id,
             workflowId: local.workflowId,
             task: local.code,
@@ -7578,6 +7694,14 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             screenshots: images.map(({name, sha256}) => ({name, sha256})),
             command: cmd,
             passed,
+            ...(reason && !result.timedOut && result.exitCode === 0
+              ? {
+                  reason:
+                    source.language === 'en'
+                      ? 'The command succeeded, but the output failed validation.'
+                      : '命令执行成功，但产物检查未通过。',
+                }
+              : {}),
             scope: 'local-source',
             publication: output.id,
             sourceStamp: local.sourceStamp,
@@ -7588,7 +7712,22 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             preparationFailed: result.preparationFailed || undefined,
             browserStepFailed: result.browserStepFailed || undefined,
             inputStamp: result.inputStamp,
-            generated: result.publish?.(),
+            generated,
+            ...(delivered
+              ? {
+                  note:
+                    source.language === 'en'
+                      ? 'The registered outputs are in the workspace. Inspect them directly. No further publication is needed.'
+                      : '已写入项目目录，可直接检查成品，无需再派人生成同一版。',
+                }
+              : passed && local.build && !local.build.outputs.length
+                ? {
+                    note:
+                      source.language === 'en'
+                        ? 'The isolated check passed. No workspace output was published.'
+                        : '隔离检查通过，未写入项目成品。',
+                  }
+                : {}),
             exitCode: result.exitCode,
             timedOut: result.timedOut,
             durationMs: result.durationMs,
@@ -7600,6 +7739,20 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
               2000,
             ),
           };
+          const previous =
+            !passed && local.build?.siteInput && images.length
+              ? history(thread.id, 'gate').at(-1)?.data
+              : undefined;
+          const receipt = repeatedBrowserFailure(previous, verification)
+            ? {
+                ...verification,
+                diagnosisRequired: true,
+                note:
+                  source.language === 'en'
+                    ? 'The same browser check returned identical screenshots and errors. Inspect the failing action, data and check before assigning a specific correction. No automatic rewrite was requested.'
+                    : '同一浏览器检查的截图和错误均未变化。先核对失败操作、输入数据和检查脚本，再把具体缺陷派给对应作者。本次未自动重复改写。',
+              }
+            : verification;
           const cacheKey = browserCheckKey(
             thread,
             local.workflowId,

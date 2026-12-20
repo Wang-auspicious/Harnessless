@@ -1,7 +1,10 @@
 import {previousNativeSelection} from './previous-native-selection.ts';
 import {currentRepository} from '../persistence/project-identity.ts';
 import {sessionWorkflowScope} from './workflow-scope.ts';
-import {availableLocalTasks} from '../spec-workflow/local-task-plan.ts';
+import {
+  availableLocalTasks,
+  localTaskAuthor,
+} from '../spec-workflow/local-task-plan.ts';
 import {
   frozenPlan,
   frozenProgress,
@@ -19,7 +22,10 @@ import {boundTaskExecution} from '../spec-workflow/frozen-execution.ts';
 import {parseBotRoomSessionId} from '../../shared/bot-group.ts';
 import type {SessionJournalEntry} from '../../shared/session-journal-types.ts';
 import type {ForgeStore} from '../persistence/database.ts';
-import {parseTasksMarkdown} from '../orchestration/spec-task-graph.ts';
+import {
+  parseTasksMarkdown,
+  taskCardFile,
+} from '../orchestration/spec-task-graph.ts';
 import {
   normalizePlanTaskStatus,
   normalizePlanTaskTitle,
@@ -621,11 +627,8 @@ function readTaskSpecMarkdown(
 ): {readonly specFile?: string; readonly markdown?: string} {
   if (!tasksFilePath) return {};
   const changeDir = dirname(tasksFilePath);
-  const candidates: string[] = [];
-  if (explicitSpecFile) {
-    candidates.push(explicitSpecFile);
-  }
   const cleanId = taskId.replace(/[^a-zA-Z0-9._-]+/g, '');
+  const candidates = [taskCardFile(cleanId, explicitSpecFile)];
   const tasksSubDir = join(changeDir, 'tasks');
   if (existsSync(tasksSubDir)) {
     try {
@@ -1538,6 +1541,10 @@ export function projectSessionPlan(
           linkedThreadId: current.threadId,
           writerBusy: current.active,
           localCheck: current.active ? undefined : check,
+          localReceipt:
+            current.reviewStamp && localTaskAuthor(store, current)
+              ? current.reviewStamp
+              : undefined,
           status: current.active
             ? 'in_progress'
             : check === 'passed'
@@ -1560,6 +1567,11 @@ export function projectSessionPlan(
     tasks: phase.tasks.flatMap(task => {
       if (parents.has(task.id)) return [task];
       const steps = taskCardSteps(task);
+      if (steps.length && task.localReceipt)
+        return [
+          {...task, stepReview: 'batch' as const},
+          ...steps.map(step => ({...step, deps: undefined})),
+        ];
       if (
         steps.length > 1 &&
         frozen &&

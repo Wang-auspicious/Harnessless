@@ -2,6 +2,7 @@ import {checkDiagnostic} from '../verification/testing/check-diagnostic.ts';
 import {
   LocalTaskChanged,
   localCheckRequest,
+  type LocalTaskReference,
   type SourceTask,
 } from '../spec-workflow/local-task-plan.ts';
 
@@ -20,7 +21,7 @@ export function localDispatch(
   repoId: string,
   botId: string,
   title: string,
-  assignments: readonly {workflowId: string; code: string}[],
+  assignments: readonly LocalTaskReference[],
 ) {
   return {
     repoId,
@@ -127,6 +128,7 @@ async function advanceWorkflow(
   workflowId: string,
   requested: Map<string, string | undefined>,
   steps: Args[],
+  corrections: readonly LocalTaskReference[],
   direct?: Args,
 ) {
   const read = () => host.plan(workflowId);
@@ -146,6 +148,7 @@ async function advanceWorkflow(
   const checked = new Set<string>();
   const checkKey = (task: SourceTask) =>
     JSON.stringify([
+      task.threadId,
       task.publicationId,
       task.build?.siteInput?.digest,
       task.sourceStamp,
@@ -167,7 +170,21 @@ async function advanceWorkflow(
       .filter(t => selected.has(t.code) && !requested.get(t.code) && !t.current)
       .map(t => [t.code, t.revision]),
   );
-  const revisions = new Map(initial.map(t => [t.code, t.revision]));
+  const baseline = new Map(initial.map(t => [t.code, t]));
+  const unchanged = (task: SourceTask) => {
+    const before = baseline.get(task.code);
+    return before?.revision === task.revision && before.owner === task.owner;
+  };
+  const deferred = new Set(
+    corrections
+      .filter(
+        ref =>
+          ref.workflowId === workflowId &&
+          !requested.get(ref.code) &&
+          ref.correction,
+      )
+      .map(ref => ref.code),
+  );
   for (;;) {
     host.assertCurrent();
     const plan = read().filter(
@@ -178,7 +195,8 @@ async function advanceWorkflow(
         t.owner &&
         !t.reasons.length &&
         !t.excluded.length &&
-        t.revision === revisions.get(t.code),
+        unchanged(t) &&
+        t.prerequisites.every(code => !deferred.has(code)),
     );
     for (const task of plan) {
       if (task.dependencies.some(id => satisfied.has(id))) {
@@ -186,11 +204,60 @@ async function advanceWorkflow(
         candidates.add(task.code);
       }
     }
+    const repair = plan.find(
+      t =>
+        deferred.has(t.code) &&
+        requested.has(t.code) &&
+        t.current &&
+        !issued.has(t.code),
+    );
+    if (repair?.owner) {
+      const assignments = corrections.filter(
+        ref =>
+          ref.workflowId === workflowId &&
+          ref.code === repair.code &&
+          ref.correction,
+      );
+      if (
+        assignments.some(
+          ref =>
+            !ref.correction ||
+            ref.correction.threadId !== repair.threadId ||
+            ref.correction.publication !== repair.publicationId,
+        )
+      )
+        throw Error(
+          'The waiting publication changed. Refresh the task before returning feedback.',
+        );
+      issued.add(repair.code);
+      const result = await host.execute(
+        'thread_spawn',
+        localDispatch(host.repoId, repair.owner, repair.title, assignments),
+      );
+      steps.push({tool: 'thread_spawn', result});
+      if (
+        !record(result) ||
+        result.ok !== true ||
+        !Array.isArray(result.assignments) ||
+        !result.assignments.some(
+          row =>
+            record(row) &&
+            row.status === 'published' &&
+            row.threadId === repair.threadId &&
+            row.task === repair.code &&
+            row.workflowId === workflowId,
+        )
+      )
+        break;
+      deferred.delete(repair.code);
+      continue;
+    }
     const check = plan.find(
       t =>
         t.current &&
         t.threadId &&
         t.publicationId &&
+        !deferred.has(t.code) &&
         !checked.has(checkKey(t)) &&
         (t.check === 'pending' || receiptFor(t)) &&
         candidates.has(t.code),
@@ -221,6 +288,7 @@ async function advanceWorkflow(
       if (
         receipt.passed !== false ||
         receipt.reused ||
+        receipt.diagnosisRequired ||
         receipt.timedOut ||
         !selected.has(check.code)
       )
@@ -266,7 +334,7 @@ async function advanceWorkflow(
             !t.paused &&
             !t.excluded.length &&
             !t.reasons.length &&
-            revisions.get(t.code) === t.revision,
+            unchanged(t),
         );
         if (
           !parent ||
@@ -312,6 +380,7 @@ async function advanceWorkflow(
     const ready = plan.filter(
       t =>
         t.ready &&
+        !deferred.has(t.code) &&
         !issued.has(t.code) &&
         (waiting.get(t.code) === t.revision ||
           t.dependencies.some(code => satisfied.has(code))),
@@ -333,7 +402,11 @@ async function advanceWorkflow(
   }
 }
 
-export async function advancePublications(result: unknown, host: LocalHandoff) {
+export async function advancePublications(
+  result: unknown,
+  host: LocalHandoff,
+  requests: readonly LocalTaskReference[] = [],
+) {
   if (!record(result)) return result;
   const steps: Args[] = [];
   for (const [workflowId, requested] of requestedTasks(result)) {
@@ -343,6 +416,7 @@ export async function advancePublications(result: unknown, host: LocalHandoff) {
         workflowId,
         requested,
         steps,
+        requests,
         result.scope === 'local-source' ? result : undefined,
       );
     } catch (error) {
@@ -374,7 +448,12 @@ export async function advancePublications(result: unknown, host: LocalHandoff) {
   return {
     ...result,
     ...(assignments
-      ? {assignments, ok: assignments.every(row => record(row) && !row.error)}
+      ? {
+          assignments,
+          ok: assignments.every(
+            row => record(row) && !row.error && !row.waitingFor,
+          ),
+        }
       : {}),
     handoff: steps,
     nextStep:

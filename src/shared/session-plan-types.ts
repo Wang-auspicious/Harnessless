@@ -26,6 +26,7 @@ export interface SessionPlanTaskItem {
   readonly stepReview?: 'awaiting_execution' | 'batch';
   readonly reportedComplete?: boolean;
   readonly localCheck?: 'pending' | 'failed' | 'passed';
+  readonly localReceipt?: string;
   readonly integratedTree?: string;
   readonly id: string;
   readonly code: string;

@@ -2273,6 +2273,9 @@ export class RequirementsCollabEngine {
       if (
         activeTurn?.state === 'running' &&
         !activeTurn.waitingForChannel &&
+        input.allowCli !== false &&
+        !input.composerRun?.providerId &&
+        !input.composerRun?.claudeTerminal &&
         trimmed &&
         !input.attachments?.length
       ) {
@@ -2280,6 +2283,13 @@ export class RequirementsCollabEngine {
           sessionId,
           channelId,
           trimmed,
+          {
+            ...input.composerRun,
+            permissionMode:
+              input.composerRun?.permissionMode ?? session.permissionMode,
+            thinkingLevel:
+              input.composerRun?.thinkingLevel ?? input.thinkingLevel,
+          },
         );
         if (steered) {
           return {

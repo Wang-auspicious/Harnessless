@@ -169,11 +169,61 @@ import {
   bootstrapRevision,
   taskCardUpdates,
   taskPlanSchema,
+  activeTaskCards,
   renderTaskPlan,
   taskPlanErrors,
   normalizeTaskScope,
 } from '../../src/main/spec-workflow/task-plan.ts';
 import {parseTasksMarkdown} from '../../src/main/orchestration/spec-task-graph.ts';
+
+test('short task IDs retain hand-written notes and bind verification to the active plan', () => {
+  const check = 'python count.py --out .isolated/check.json';
+  const plan = [
+    '---',
+    'project: inventory',
+    'version: 1.0.0',
+    '---',
+    '<!-- stage: S1 | name: Inventory | gate: verify -->',
+    '- [ ] **T04** Count copies <!-- id:T04 parent:- deps:- owner:core-builder scope:count.py req:REQ-01 cp:cp-4 verify:' +
+      check +
+      ' -->',
+    '  - Read every row',
+    '  - Acceptance: Report the remaining units',
+  ].join('\n');
+  const original = [
+    '---',
+    'type: tasks',
+    'status: draft',
+    '---',
+    '# T04 Inventory',
+    '## 任务信息',
+    '| 前置任务 | T02；保留这条人工异议 |',
+    '## 执行与交接',
+    '~~~sh',
+    'python count.py --out .isolated/old.json',
+    '~~~',
+    '~~~sh',
+    'python count.py --mixed-self-test --out .isolated/extra.json',
+    '~~~',
+  ].join('\n');
+  const read = (content: string) => (file: string) =>
+    file === 'tasks/T04.md' ? {content, generated: false} : undefined;
+  const cards = taskCardUpdates(plan, 'inventory', read(original));
+  const content = original
+    .replace('T02；', '无；')
+    .replace('.isolated/old.json', '.isolated/check.json');
+  assert.deepEqual(cards, [
+    {file: 'tasks/T04.md', content, previous: original, generated: false},
+  ]);
+  assert.deepEqual(taskCardUpdates(plan, 'inventory', read(content)), []);
+  assert.equal(activeTaskCards(plan, 'inventory')?.('tasks/T02.md'), false);
+  assert.equal(activeTaskCards(plan, 'inventory')?.('tasks/review.md'), true);
+  assert(
+    taskPlanErrors(
+      parseTasksMarkdown(plan.replace('.isolated/check.json', '../check.json')),
+    ).length > 0,
+  );
+});
 
 test('structured task plans preserve dependencies and compile only unfinished, absent cards', () => {
   const first = {

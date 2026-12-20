@@ -16,7 +16,10 @@ import {
 } from './change-package-documents.ts';
 import {readFileSync} from 'node:fs';
 import {basename, dirname, join} from 'node:path';
-import {parseTasksMarkdown} from '../orchestration/spec-task-graph.ts';
+import {
+  parseTasksMarkdown,
+  taskCardFile,
+} from '../orchestration/spec-task-graph.ts';
 import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
 import {
   extractFrontmatterMap,
@@ -226,9 +229,7 @@ export function nextDraftDocument(workflow: RequirementSpecWorkflow) {
     };
   for (const task of tasks) {
     if (task.checked || (task.parentId && !task.specFile)) continue;
-    const file =
-      task.specFile ??
-      'tasks/' + (/^T/i.test(task.id) ? task.id : 'Task-' + task.id) + '.md';
+    const file = taskCardFile(task.id, task.specFile);
     if (!files.includes(file)) return {botId: 'architect-lead', file};
   }
   if (!files.includes('test.md'))

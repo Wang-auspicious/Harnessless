@@ -1,6 +1,9 @@
 import {readAcceptancePlan} from '../verification/testing/acceptance-plan.ts';
 import {workerObligations} from './requirement-trace.ts';
-import {hasExecutionReceipt} from '../verification/independent-review.ts';
+import {
+  hasExecutionReceipt,
+  workerExecutionIdentity,
+} from '../verification/independent-review.ts';
 import {readFileSync, realpathSync} from 'node:fs';
 import {join, relative} from 'node:path';
 import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
@@ -8,7 +11,10 @@ import {isConfiguredVerifyCommand} from '../../shared/repository-verification.ts
 import type {ForgeStore} from '../persistence/database.ts';
 import {sha256Text, sha256Canonical} from '../core/canonical-json.ts';
 import {scopesOverlap} from '../core/glob-scope.ts';
-import {parseTasksMarkdown} from '../orchestration/spec-task-graph.ts';
+import {
+  parseTasksMarkdown,
+  taskCardFile,
+} from '../orchestration/spec-task-graph.ts';
 import {fixedLoopbackPort} from './static-entry-verification.ts';
 import {
   initialTask,
@@ -105,14 +111,14 @@ export function frozenExecution(
     !scope.every(p => task.scope?.includes(p))
   )
     throw Error('Frozen task scope mismatch.');
-  const card = read(task.specFile || 'tasks/Task-' + task.id + '.md');
+  const card = read(taskCardFile(task.id, task.specFile));
   const qa = read('test.md');
   const first = initialTask(rows);
   const entryCard =
     first === task
       ? card
       : first
-        ? read(first.specFile || 'tasks/Task-' + first.id + '.md')
+        ? read(taskCardFile(first.id, first.specFile))
         : '';
   const proposed = first?.scope
     ? initialVerification(markdown, first.scope, entryCard, qa)
@@ -305,27 +311,22 @@ export function boundTaskExecution(
       cp.verification?.exitCode !== 0 ||
       cp.verification.command !== repo.verifyCommand.trim() ||
       !GIT_ID.test(cp.tree) ||
-      !GIT_ID.test(cp.candidate) ||
-      worker?.readOnly !== false ||
-      worker.botId !== row.bot_id ||
-      worker.artifact?.commitSha !== cp.candidate ||
-      (worker.artifact.builderBotId !== undefined &&
-        worker.artifact.builderBotId !== worker.botId) ||
-      worker.artifact.verification?.exitCode !== 0
+      !GIT_ID.test(cp.candidate)
     )
       return;
-    const executor = {
-      botId: worker.botId,
-      workerId: worker.workerId,
-      model: worker.artifact.builderAttestedModel,
-      sessionHash:
-        worker.artifact.builderSessionHash ??
-        (row.provider_session_id
-          ? sha256Text(String(row.provider_session_id))
-          : undefined),
-    };
+    const executor = workerExecutionIdentity(
+      worker,
+      String(row.bot_id),
+      cp.candidate,
+      row.provider_session_id ? String(row.provider_session_id) : undefined,
+    );
     if (!hasExecutionReceipt(executor)) {
-      if (!executor.sessionHash && executor.workerId && executor.model)
+      if (
+        executor &&
+        !executor.sessionHash &&
+        executor.workerId &&
+        executor.model
+      )
         legacyTree = cp.tree;
       return;
     }

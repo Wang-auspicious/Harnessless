@@ -60,6 +60,35 @@ export function isNewRequirementOrGreenfieldRequest(
   return true;
 }
 
+export function limitsExecution(text: string): boolean {
+  return /(?:只(?:做|写|到|看|需|分析|输出|查|读|检查)|(?:先)?(?:别|不要)改|等我(?:确认|决定|回复)|先停|暂停|不要继续|到此为止|stop (?:at|after|here)|wait for (?:me|my)|\bonly\b)/i.test(
+    text,
+  );
+}
+
+export function permitsLocalHandoff(instruction: string): boolean {
+  if (
+    /(?:只读|仅(?:查|看|做|写|验|限|检查|分析)|只验|不要(?:执行|验证|派工|构建|集成)|(?:不要|别|禁止|不许|暂不)(?:再)?(?:动|写|改|跑|派|开发|继续|发布|交付)|不(?:改|写|重建|接入|集成)|[?？]|\b(?:status|readonly|read only|do not|don't)\b)/i.test(
+      instruction,
+    )
+  )
+    return false;
+  if (!limitsExecution(instruction)) return true;
+  if (
+    !/(?:^|[，。；！\n])\s*(?:请|现在|继续|先|这次先)*(?:交付|发布|修复|实现|构建|更新|接入|重建)/.test(
+      instruction,
+    )
+  )
+    return false;
+  // A label can constrain the rendered text while another clause requests delivery.
+  return !limitsExecution(
+    instruction.replace(
+      /(?:预览|页面|界面|弹窗|标题|按钮|标签|提示语|文案)(?:里|内|上)?(?:均|都)?只写(?!入|代码|方案|文档|需求|测试|文件|报告|计划|草稿)/g,
+      '',
+    ),
+  );
+}
+
 export function requestsReadyImplementation(instruction: string): boolean {
   const text = instruction.trim().replace(/[。.!！]$/, '');
   const chinese =

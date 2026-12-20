@@ -108,6 +108,36 @@ export function projectPermission(
     : null;
 }
 
+export function activeFeedbackAuthor(
+  store: ForgeStore,
+  session: MasterSession,
+  tool: string,
+  args: Args,
+) {
+  if (
+    tool !== 'thread_steer' ||
+    args.action !== 'continue' ||
+    typeof args.threadId !== 'string' ||
+    typeof args.instruction !== 'string' ||
+    !args.instruction.trim() ||
+    Object.keys(args).some(
+      k => !['threadId', 'instruction', 'action', 'description'].includes(k),
+    )
+  )
+    return;
+  const row = store.db
+    .prepare(
+      `SELECT t.bot_id FROM v4_visible_chief_threads t
+     WHERE t.id=? AND t.session_id=? AND t.source_session_id=? AND t.repo_id=?
+       AND t.thread_kind='engineering' AND t.status='running' AND t.operation='continue'
+       AND t.mode='single_worker' AND t.orca_task_id IS NULL AND t.dispatch_id IS NULL
+       AND EXISTS(SELECT 1 FROM chief_thread_events WHERE thread_id=t.id AND kind='local-task-binding')
+       AND NOT EXISTS(SELECT 1 FROM chief_thread_events WHERE thread_id=t.id AND kind='runtime-override')`,
+    )
+    .get(args.threadId, session.id, session.id, session.repoId);
+  return typeof row?.bot_id === 'string' ? row.bot_id : undefined;
+}
+
 export function checkThreadOperation(
   store: ForgeStore,
   session: MasterSession,
@@ -130,6 +160,7 @@ export function checkThreadOperation(
       session.repoId,
       workflow,
     );
+    if (task && activeFeedbackAuthor(store, session, toolName, args)) return;
     if (
       task &&
       (toolName === 'thread_verify_claim' || toolName === 'verify_run_gates')
@@ -165,7 +196,11 @@ export function checkThreadOperation(
         throw Error(
           'Wait for a current publication from this task before checking it.',
         );
-      return {request, receipt: task.previousCheck};
+      return {
+        request,
+        publication: task.publicationId,
+        receipt: task.previousCheck,
+      };
     }
   }
   if (
@@ -281,6 +316,7 @@ interface AutoScope {
   repairDecision?(
     workflow: RequirementSpecWorkflow,
   ): 'pending' | 'pause' | 'repair-once' | undefined;
+  canReviewLocal?(workflowId: string, taskId: string): boolean;
   workflows(): readonly RequirementSpecWorkflow[];
   enabled(botId: string): boolean;
   ownsFrozenTask?(id: string, owner?: string): boolean;
@@ -441,8 +477,9 @@ function routineOperation(
           .some(
             w =>
               w.id === args.workflowId &&
-              w.status === 'handed_off' &&
-              w.integrity?.ok,
+              ((w.status === 'handed_off' && w.integrity?.ok) ||
+                (typeof args.taskId === 'string' &&
+                  scope.canReviewLocal?.(w.id, args.taskId))),
           )) &&
       typeof args.taskId === 'string' &&
       (args.artifacts === undefined ||
@@ -597,6 +634,14 @@ function routineOperation(
       return false;
     try {
       const {threadId} = chiefToolSchemas[tool].parse(args);
+      const author = activeFeedbackAuthor(store, session, tool, args);
+      if (author)
+        return (
+          scope.enabled(author) &&
+          !!boundLocalTask(store, threadId, session.id, session.repoId, id =>
+            scope.workflows().find(w => w.id === id),
+          )
+        );
       const row = store.db
         .prepare(
           `SELECT bot_id,scope_json,session_id,base_commit,dispatch_id,orca_task_id,mode,worktree_path FROM v4_visible_chief_threads WHERE id=? AND repo_id=? AND source_session_id=?

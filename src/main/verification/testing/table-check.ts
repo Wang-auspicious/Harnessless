@@ -1,3 +1,4 @@
+import {delimitedTable} from '../../core/delimited-table.ts';
 import {createHash} from 'node:crypto';
 import {
   closeSync,
@@ -96,53 +97,6 @@ export function readTableCheck(value: unknown): TableCheck {
   return {...query, expected};
 }
 
-function* tableRecords(text: string) {
-  let cursor = 0;
-  let line = 1;
-  while (cursor < text.length) {
-    const firstLine = line;
-    if (text[cursor] === '\n' || text[cursor] === '\r') throw Error();
-    const cells: string[] = [];
-    for (;;) {
-      if (cells.length === 256) throw Error();
-      if (text[cursor] === '"') {
-        const start = ++cursor;
-        for (;;) {
-          if (cursor >= text.length) throw Error();
-          if (text[cursor] === '"') {
-            if (text[cursor + 1] !== '"') break;
-            cursor++;
-          } else if (text[cursor] === '\n') line++;
-          cursor++;
-        }
-        cells.push(text.slice(start, cursor).replaceAll('""', '"'));
-        cursor++;
-      } else {
-        const start = cursor;
-        while (
-          cursor < text.length &&
-          text[cursor] !== '\t' &&
-          text[cursor] !== '\r' &&
-          text[cursor] !== '\n'
-        ) {
-          if (text[cursor] === '"') throw Error();
-          cursor++;
-        }
-        cells.push(text.slice(start, cursor));
-      }
-      if (text[cursor] !== '\t') break;
-      cursor++;
-    }
-    if (cursor < text.length) {
-      if (text[cursor] === '\r') cursor++;
-      if (text[cursor] !== '\n') throw Error();
-      cursor++;
-      line++;
-    }
-    yield {cells, firstLine};
-  }
-}
-
 function readTableBytes(workspace: string, file: string, remaining: number) {
   const root = realpathSync.native(workspace);
   const path = resolve(root, file);
@@ -201,17 +155,7 @@ function readTables<T extends TableQuery>(
       remaining -= bytes.length;
       const sha256 = createHash('sha256').update(bytes).digest('hex');
       const text = new TextDecoder('utf-8', {fatal: true}).decode(bytes);
-      if (!text || text.includes('\0') || /\r(?!\n)/.test(text)) throw Error();
-      const records = tableRecords(text);
-      const header = records.next();
-      if (header.done) throw Error();
-      const columns = header.value.cells;
-      if (
-        columns.join('\t').length > 8192 ||
-        columns.some(s => !s.trim() || s.length > 128 || /[\r\n\t]/.test(s)) ||
-        new Set(columns).size !== columns.length
-      )
-        throw Error();
+      const {columns, records} = delimitedTable(text, '\t');
       const fields = group.map(({check}) =>
         check.column === undefined ? -1 : columns.indexOf(check.column),
       );
@@ -225,7 +169,6 @@ function readTables<T extends TableQuery>(
       const mismatches = group.map((): number[] => []);
       for (const {cells, firstLine} of records) {
         rows++;
-        if (rows > 250000 || cells.length !== columns.length) throw Error();
         group.forEach(({check}, i) => {
           if (!('column' in check)) return;
           const value = cells[fields[i]!]?.trim();

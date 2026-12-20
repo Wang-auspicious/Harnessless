@@ -790,6 +790,7 @@ export class PiPersistentSession implements PersistentCliHandle {
       type === 'turn_start' ||
       type === 'message_start'
     ) {
+      if (!turn.started) turn.req.onSteerReady?.();
       turn.started = true;
       for (const [id, pending] of this.pendingReplies) {
         if (pending.command === 'prompt') {
@@ -802,6 +803,7 @@ export class PiPersistentSession implements PersistentCliHandle {
     }
 
     if (type === 'message_update') {
+      if (!turn.started) turn.req.onSteerReady?.();
       turn.started = true;
       const ev =
         record.assistantMessageEvent &&

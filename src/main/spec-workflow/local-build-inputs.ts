@@ -17,7 +17,10 @@ import {
   readBuildInput,
   readLocalSource,
 } from './local-task-files.ts';
-import {checkInlineScripts} from './inline-script-check.ts';
+import {
+  checkInlineScripts,
+  generatedPathLocation,
+} from './inline-script-check.ts';
 import {sha256Canonical, sha256Text} from '../core/canonical-json.ts';
 import type {LocalBuild} from './task-plan.ts';
 
@@ -68,18 +71,29 @@ function buildInputs(
   return paths.sort();
 }
 
-export function checkGeneratedPage(cwd: string, file: string, html: string) {
-  if (html.includes(basename(cwd))) {
-    const normalized = html.replaceAll(/\\+/g, '/');
-    if (
-      normalized.includes(cwd.replaceAll('\\', '/')) ||
-      normalized.includes(pathToFileURL(cwd).href)
-    )
+function checkGeneratedPaths(cwd: string, file: string, content: string) {
+  if (content.includes(basename(cwd))) {
+    const directory = cwd.replaceAll('\\', '/');
+    const uri = pathToFileURL(cwd).href;
+    const contains = (text: string) => {
+      const normalized = text.replaceAll(/\\+/g, '/');
+      return normalized.includes(directory) || normalized.includes(uri);
+    };
+    if (contains(content)) {
+      const location = generatedPathLocation(file, content, contains);
       throw Error(
-        'Generated page contains its temporary build path. Use a relative reference or omit local diagnostics: ' +
-          file,
+        'Generated page contains its temporary build path in ' +
+          location +
+          ' (' +
+          file +
+          '). Use relative links and keep build diagnostics out of delivered content.',
       );
+    }
   }
+}
+
+export function checkGeneratedPage(cwd: string, file: string, html: string) {
+  checkGeneratedPaths(cwd, file, html);
   return checkInlineScripts(file, html);
 }
 
@@ -117,6 +131,8 @@ export function checkIsolatedSite(cwd: string, location: string) {
       if (!/\.html?$/i.test(path)) {
         const content = readBuildInput(root, path, location);
         if (!content) throw Error('Missing generated asset: ' + path);
+        if (/\.json$/i.test(path))
+          checkGeneratedPaths(cwd, path, content.toString('utf8'));
         hashes[path] = createHash('sha256').update(content).digest('hex');
         continue;
       }
@@ -143,24 +159,53 @@ export function documentedBuildData(
   root: string,
   plan: LocalBuild,
   known: ReadonlySet<string>,
+  sources: ReadonlyMap<string, string | null>,
 ) {
   const readme = posix.join(plan.root, 'README.md');
   let instructions: string | null;
   try {
     instructions = readLocalSource(root, readme);
   } catch {
-    return [];
+    instructions = null;
   }
-  if (!instructions) return [];
-  const inputs = [];
-  for (const file of buildInputs(root, plan, known)) {
-    if (!eligibleData(file) || !/\.jsonl?$/i.test(file)) continue;
-    const name = posix.relative(plan.root, file);
-    if (!mentionsFile(instructions, name)) continue;
-    inputs.push(file);
-    if (inputs.length === 4) break;
+  const code = [...sources].flatMap(([file, body]) =>
+    body &&
+    permittedBuildPath(file) &&
+    /\.(?:py|[cm]?js|tsx?|jsx)$/i.test(file) &&
+    (plan.root === '.' || file.startsWith(plan.root + '/'))
+      ? [body]
+      : [],
+  );
+  if (!instructions && !code.length) return [];
+  const files = buildInputs(root, plan, known).filter(eligibleData);
+  const names = new Map<string, number>();
+  for (const file of [...files, ...known]) {
+    const name = posix.basename(file);
+    names.set(name, (names.get(name) ?? 0) + 1);
   }
-  return inputs;
+  const inputs: string[] = [];
+  const tables: string[] = [];
+  for (const file of files) {
+    const path = posix.relative(plan.root, file);
+    const documented = !!instructions && mentionsFile(instructions, path);
+    if (/\.jsonl?$/i.test(file)) {
+      if (documented && inputs.length < 4) inputs.push(file);
+      continue;
+    }
+    if (tables.length >= 12) continue;
+    const name = posix.basename(file);
+    if (
+      documented ||
+      code.some(
+        body =>
+          mentionsFile(body, path) ||
+          mentionsFile(body, file) ||
+          (names.get(name) === 1 && mentionsFile(body, name)),
+      )
+    )
+      tables.push(file);
+  }
+  return [...inputs, ...tables];
 }
 
 export function buildInputStamp(root: string, plan: LocalBuild) {

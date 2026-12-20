@@ -4,6 +4,11 @@ import {
   type ExecutionIdentity,
 } from '../independent-review.ts';
 import {boundTaskExecution} from '../../spec-workflow/frozen-execution.ts';
+import {
+  boundLocalCheck,
+  localTaskAuthor,
+} from '../../spec-workflow/local-task-plan.ts';
+import {checkedScreens} from '../../bots/visual-run.ts';
 import {TaskGitCandidate} from '../../git/task-git-candidate.ts';
 import {SandboxProcessRunner} from '../sandbox/process-runner.ts';
 import {isSafeRelativeFilePath} from '../../spec-workflow/scoped-file-path.ts';
@@ -309,7 +314,16 @@ export function nodeAcceptancePlan(
     if (group?.length) {
       const subs = group.map(assess);
       const failed = subs.find(s => s.state === 'failed');
-      if (failed) return {state: 'failed', reason: failed.reason};
+      if (failed)
+        return {
+          state: 'failed',
+          reason: failed.reason,
+          problems: group.flatMap((step, index) =>
+            subs[index]?.state === 'failed'
+              ? [step.id + ' · ' + subs[index]!.reason]
+              : [],
+          ),
+        };
       const passed = subs.filter(s => s.state === 'passed');
       return passed.length === group.length
         ? {
@@ -352,6 +366,13 @@ export function nodeAcceptancePlan(
       t.verifyCommand ?? null,
       t.specFile ?? null,
       t.markdown ?? parent?.markdown ?? null,
+      ...((parent ?? t).localReceipt
+        ? [
+            (parent ?? t).localReceipt,
+            (parent ?? t).workflowId,
+            (parent ?? t).linkedThreadId,
+          ]
+        : []),
       ...((parent ?? t).integratedTree
         ? [
             (parent ?? t).integratedTree,
@@ -423,7 +444,7 @@ export function nodeAcceptancePlan(
             proof.systemTree ?? '',
           )) &&
       fresh(proof, scope.workspace, cache) &&
-      (!(parent ?? t).integratedTree ||
+      ((!(parent ?? t).integratedTree && !(parent ?? t).localReceipt) ||
         (proof.reviews &&
           validReviewPair(
             store,
@@ -552,6 +573,17 @@ export function nodeDispatchBlock(phases: readonly Phase[], code: string) {
 function reviewAction(
   owner: SessionPlanTaskItem,
 ): 'inspect' | 'execute' | 'verify' | 'repair' {
+  if (
+    owner.workflowId &&
+    owner.localCheck === 'passed' &&
+    owner.localReceipt &&
+    owner.linkedThreadId &&
+    !owner.writerBusy &&
+    !owner.stale &&
+    !owner.bindingId &&
+    !owner.integratedTree
+  )
+    return owner.acceptance?.state === 'failed' ? 'repair' : 'verify';
   if (!owner.workflowId || !owner.bindingId) return 'inspect';
   if (
     owner.stepReview === 'awaiting_execution' ||
@@ -711,6 +743,8 @@ export function independentReviewTarget(
 ) {
   const target = reviewTarget(phases, taskId);
   const action = reviewAction(target.owner);
+  if (action === 'repair')
+    throw Error('当前交付已有未通过记录。原作者修复前不重复复验。');
   if (action === 'inspect')
     throw Error(
       '这项未绑定已交接的任务。先核对实际产物，表格可用 measure 核算。交接前不要重复申请节点验收。',
@@ -868,10 +902,84 @@ export interface EntryPreview {
   images: import('../../../shared/testing-types.ts').TestArtifact[];
 }
 
+function localDelivery(
+  store: ForgeStore,
+  scope: NodeScope,
+  repoId: string,
+  owner: SessionPlanTaskItem,
+  workflow: Parameters<typeof boundLocalCheck>[1],
+  reviewer: string,
+) {
+  if (
+    !owner.workflowId ||
+    !owner.linkedThreadId ||
+    owner.integratedTree ||
+    owner.bindingId
+  )
+    throw Error('未找到当前本地任务。');
+  const request = {
+    sessionId: scope.sessionId,
+    channelId: scope.channelId,
+    repoId,
+    threadId: owner.linkedThreadId,
+  };
+  const check = boundLocalCheck(
+    store,
+    id => {
+      const wf = workflow(id);
+      return wf?.changeId === scope.changeId && id === owner.workflowId
+        ? wf
+        : undefined;
+    },
+    request,
+    scope.workspace,
+    reviewer,
+  );
+  const {task, receipt} = check;
+  const author = localTaskAuthor(store, task);
+  if (
+    !author ||
+    task.code !== owner.id ||
+    !task.reviewStamp ||
+    task.reviewStamp !== owner.localReceipt ||
+    !receipt.passed ||
+    receipt.exitCode !== 0 ||
+    receipt.timedOut !== false
+  )
+    throw Error('本地交付已变化，请先重读计划并完成登记检查。');
+  const files = {
+    ...(task.refreshedFiles ?? author.files),
+    ...receipt.generated,
+  };
+  const paths = [...task.paths, ...(task.build?.outputs ?? [])];
+  if (
+    Object.keys(files).length !== paths.length ||
+    paths.some(file => !Object.hasOwn(files, file) || !textArtifact.test(file))
+  )
+    throw Error('本地复验范围与登记产物不匹配。');
+  return {
+    executor: author.executor,
+    command: receipt.command,
+    files,
+    raw: task.reviewStamp,
+    generated: Object.keys(receipt.generated ?? {}),
+    output: receipt.stdout?.slice(-2000),
+    evidence: receipt.screenshots?.length
+      ? {
+          threadId: request.threadId,
+          command: receipt.command,
+          cases: undefined,
+          images: checkedScreens(store, request, check).images,
+        }
+      : undefined,
+  };
+}
+
 export async function verifyPlanNode(input: {
   store: ForgeStore;
   scope: NodeScope;
   readPlan: () => readonly Phase[];
+  workflow?: Parameters<typeof boundLocalCheck>[1];
   taskId: string;
   artifacts?: readonly string[];
   reviewer: string;
@@ -919,8 +1027,20 @@ export async function verifyPlanNode(input: {
     : undefined;
   if (session && relative(scope.workspace, session.workspacePath))
     throw Error('验收工作区不匹配。');
-  if (tree && !input.independently) throw Error('缺少独立验收身份。');
-  if ((tree || input.independently) && !checkpoint)
+  if ((tree || owner.localReceipt) && !input.independently)
+    throw Error('缺少独立验收身份。');
+  const local =
+    owner.localReceipt && session && input.workflow
+      ? localDelivery(
+          store,
+          scope,
+          session.repoId,
+          owner,
+          input.workflow,
+          reviewer,
+        )
+      : undefined;
+  if ((tree || input.independently) && !checkpoint && !local)
     throw Error(
       '当前任务尚无匹配的执行与集成回执。先核对原线程，补齐执行后再验收。',
     );
@@ -946,7 +1066,9 @@ export async function verifyPlanNode(input: {
         '请选择当前可执行的具体步骤。',
     );
   const prefix = 'docs/changes/' + scope.changeId + '/';
-  const targets = declaredOutputs(selected, parent);
+  const targets = local
+    ? Object.keys(local.files)
+    : declaredOutputs(selected, parent);
   const testFiles =
     batch && tree && targets.length
       ? (owner.fileScope ?? []).filter(file => taskTestFile.test(file))
@@ -963,6 +1085,8 @@ export async function verifyPlanNode(input: {
     )
   )
     throw Error('请传入实际产物，不能只交单测或自检报告。');
+  if (local && supplied.some(file => !Object.hasOwn(local.files, file)))
+    throw Error('仅可复验本次登记的本地交付文件。');
   const outputs = [...new Set([...targets, ...supplied])];
   if (!outputs.length)
     throw Error('缺少可核对的产物。用 artifacts 提供项目相对路径。');
@@ -974,12 +1098,12 @@ export async function verifyPlanNode(input: {
     );
   const files: Record<string, string> = {};
   let remaining = 64 * 1024 * 1024;
-  const read = (file: string) => {
+  const read = (file: string, limit = 5600) => {
     const result = readArtifact(scope.workspace, file);
     remaining -= result.bytes.length;
     if (remaining < 0) throw Error('本次验收范围过大，请拆分任务。');
     files[file] = result.sha;
-    return {file, excerpt: sample(result.bytes)};
+    return {file, excerpt: sample(result.bytes, limit)};
   };
   const originals = ['checklist.md', prefix + 'prd.md', prefix + 'test.md'];
   const sources = originals
@@ -987,13 +1111,13 @@ export async function verifyPlanNode(input: {
       file =>
         !outputs.includes(file) && existsSync(resolve(scope.workspace, file)),
     )
-    .map(read);
+    .map(file => read(file));
   if (
-    (!sources.length || owner.integratedTree) &&
+    (!sources.length || owner.integratedTree || local) &&
     (parent?.specFile || selected.specFile)
   ) {
     const file = prefix + (parent?.specFile ?? selected.specFile);
-    if (!outputs.includes(file)) sources.push(read(file));
+    if (!outputs.includes(file)) sources.push(read(file, local ? 16000 : 5600));
   }
   if (!sources.length)
     throw Error('找不到独立的原始需求或验收依据，先补齐任务卡。');
@@ -1022,7 +1146,9 @@ export async function verifyPlanNode(input: {
   const git = new TaskGitCandidate(new SandboxProcessRunner());
   for (const file of [...outputs, ...testFiles.slice(0, 16 - outputs.length)]) {
     if (!tree) {
-      samples.push(read(file));
+      samples.push(read(file, local && !/\.html?$/i.test(file) ? 22000 : 5600));
+      if (local && files[file] !== local.files[file])
+        throw Error('本地交付文件与执行记录不一致。');
       continue;
     }
     checkArtifactName(file);
@@ -1365,6 +1491,12 @@ export async function verifyPlanNode(input: {
     supportingContextOnly: supporting.length ? supporting : undefined,
     changedFromBaseline: changes,
     integratedTree: tree,
+    localCheck: local && {
+      command: local.command,
+      exitCode: 0,
+      source: 'host verified local delivery',
+      generated: local.generated,
+    },
     integratedCheck: checkpoint
       ? {
           command: checkpoint.command,
@@ -1380,7 +1512,7 @@ export async function verifyPlanNode(input: {
     hostCheckExcerpt:
       typeof checkpoint?.output === 'string'
         ? checkpoint.output.slice(-2000)
-        : undefined,
+        : local?.output,
   });
   const instructions = batch ? taskReviewInstructions : nodeReviewInstructions;
   let reviews: ReviewReceipt[] | undefined;
@@ -1388,8 +1520,9 @@ export async function verifyPlanNode(input: {
   let visualEvidence: string[] = [];
   let screenshotNames: string[] = [];
   let answers: string[];
-  if (checkpoint && session && input.independently) {
-    const executor = checkpoint.executor;
+  const verified = checkpoint ?? local;
+  if (verified && session && input.independently) {
+    const executor = verified.executor;
     const binding = sha256Canonical([
       scopeKey(scope),
       session.repoId,
@@ -1398,7 +1531,7 @@ export async function verifyPlanNode(input: {
       owner.linkedThreadId,
       taskId,
       tree,
-      checkpoint.raw,
+      verified.raw,
       regression ?? null,
       ...(startup
         ? [startup.command, startup.browser, startup.images.map(f => f.sha256)]
@@ -1415,12 +1548,16 @@ export async function verifyPlanNode(input: {
       pending.map(t => [t.id, t.acceptance?.basis]),
     ]);
     execution = executor;
-    const evidence = store.getMeta<{
-      threadId: string;
-      command: string;
-      cases: unknown;
-      images: import('../../../shared/testing-types.ts').TestArtifact[];
-    }>('node-browser:' + executor.workerId + ':' + tree);
+    const evidence =
+      local?.evidence ??
+      (checkpoint
+        ? store.getMeta<{
+            threadId: string;
+            command: string;
+            cases: unknown;
+            images: import('../../../shared/testing-types.ts').TestArtifact[];
+          }>('node-browser:' + executor.workerId + ':' + tree)
+        : undefined);
     const captures = currentSystem
       ? currentSystem.files
           .filter(f => f.mediaType === 'image/png')
@@ -1438,12 +1575,15 @@ export async function verifyPlanNode(input: {
           })
       : evidence &&
           evidence.threadId === owner.linkedThreadId &&
-          (String(checkpoint.taskTest)
-            .split(' && ')
-            .includes(evidence.command) ||
-            JSON.parse(checkpoint.raw).documentationTests?.includes(
-              evidence.command,
-            ))
+          (local
+            ? local.command === evidence.command
+            : checkpoint &&
+              (String(checkpoint.taskTest)
+                .split(' && ')
+                .includes(evidence.command) ||
+                JSON.parse(checkpoint.raw).documentationTests?.includes(
+                  evidence.command,
+                )))
         ? evidence.images
         : (startup?.images ?? []);
     const review = async (dir?: string) => {
@@ -1664,7 +1804,7 @@ export async function verifyPlanNode(input: {
       const intermediate =
         visualEvidence.length > 0 &&
         screenshotNames.some(name => reason.includes(name)) &&
-        tree &&
+        (tree || local) &&
         !explicitVisual(task);
       if (!intermediate) {
         cards ??= (await input.acceptance?.()) ?? [];
@@ -1740,6 +1880,7 @@ export async function verifyPlanNode(input: {
         systemEvidence: currentSystem?.id,
         systemTree: currentSystem?.tree,
         executionTree: tree,
+        localReceipt: owner.localReceipt,
         workflowId: owner.workflowId,
         bindingId: owner.bindingId,
         thread: owner.linkedThreadId,
@@ -1770,6 +1911,7 @@ export async function verifyPlanNode(input: {
     if (
       !live ||
       live.integratedTree !== tree ||
+      live.localReceipt !== owner.localReceipt ||
       (checkpoint && currentReceipt()?.eventId !== checkpoint.eventId) ||
       live.linkedThreadId !== owner.linkedThreadId ||
       JSON.stringify(readRecheck()) !== JSON.stringify(recheck) ||

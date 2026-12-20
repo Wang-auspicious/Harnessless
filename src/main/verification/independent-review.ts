@@ -42,6 +42,50 @@ function isSessionHash(value: unknown): value is string {
   return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 }
 
+export function workerExecutionIdentity(
+  worker: {
+    readonly readOnly: boolean;
+    readonly botId: string;
+    readonly workerId: string;
+    readonly artifact?: {
+      readonly commitSha: string;
+      readonly builderBotId?: string;
+      readonly builderSessionHash?: string;
+      readonly builderAttestedModel: string;
+      readonly verification?: {readonly exitCode: number | null};
+    };
+  },
+  botId: string,
+  candidate: string,
+  providerSessionId?: string,
+) {
+  const artifact = worker?.artifact;
+  if (
+    !candidate ||
+    worker?.readOnly !== false ||
+    worker.botId !== botId ||
+    artifact?.commitSha !== candidate ||
+    (artifact.builderBotId !== undefined && artifact.builderBotId !== botId) ||
+    artifact.verification?.exitCode !== 0
+  )
+    return;
+  return {
+    botId,
+    workerId: worker.workerId,
+    model: artifact.builderAttestedModel,
+    sessionHash:
+      artifact.builderSessionHash ??
+      (providerSessionId ? sha256Text(providerSessionId) : undefined),
+  };
+}
+
+export function verifiedWorker(
+  ...args: Parameters<typeof workerExecutionIdentity>
+) {
+  const identity = workerExecutionIdentity(...args);
+  return hasExecutionReceipt(identity) ? identity : undefined;
+}
+
 export function reviewerIssue(
   bot: BotManifest,
   role: ReviewRole,
