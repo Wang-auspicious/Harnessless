@@ -482,6 +482,7 @@ export function localTaskPlan(
   history: readonly LocalTaskOutput[] = [],
   scheduled: ReadonlySet<string> = new Set(),
   replacement?: (file: string, after: number) => string | undefined,
+  publishedPage?: (file: string) => string | undefined,
 ) {
   if (
     wf.triage?.tier !== 'T1' ||
@@ -625,9 +626,33 @@ export function localTaskPlan(
       })
     )
       reasons.push('Resolve the blocking finding on this task first.');
+    const generatedInputs: Record<string, string> = {};
+    if (
+      publishedPage &&
+      !build &&
+      !task.generated?.length &&
+      !reasons.length &&
+      !task.deps.length &&
+      task.inputs?.some(file => /\.html?$/i.test(file)) &&
+      independentCheck(paths, inputs, verify)
+    ) {
+      for (const file of task.inputs) {
+        if (
+          !/\.html?$/i.test(file) ||
+          !permittedBuildPath(file) ||
+          generatedPage(file) ||
+          roots.some(
+            other => other.scope?.length && scopesOverlap(other.scope, [file]),
+          )
+        )
+          continue;
+        const digest = publishedPage(file);
+        if (digest) generatedInputs[file] = digest;
+      }
+    }
     const inputHashes = inputs.some(generatedPage)
       ? {}
-      : inputDigests(root, inputs, reasons);
+      : inputDigests(root, inputs, reasons, generatedInputs);
     const facts = [
       reviewed.specDigest,
       reviewed.requirementDigest,
@@ -804,7 +829,7 @@ export function localTaskPlan(
       readFiles,
       inputs,
       inputHashes,
-      generatedInputs: {} as Record<string, string>,
+      generatedInputs,
       fingerprint,
       dependencies: task.deps,
       instructions: detail,
@@ -1006,6 +1031,65 @@ export function localTaskPlan(
   }));
 }
 
+// A check in another workflow can inspect the delivered bytes, not claim the producer's approval.
+function publishedPageDigest(
+  store: ForgeStore,
+  scope: {
+    sessionId: string;
+    repoId: string;
+    channelId: string;
+    workflowId: string;
+  },
+  file: string,
+) {
+  const row = store.db
+    .prepare(
+      `SELECT g.data_json AS receipt, p.data_json AS publication, t.id AS thread,
+      t.status,t.operation,page.value AS digest
+     FROM v4_visible_chief_threads t
+     JOIN chief_thread_events g ON g.thread_id=t.id AND g.kind='gate'
+     JOIN json_each(g.data_json,'$.generated') page ON page.key=?
+     LEFT JOIN chief_thread_events p ON p.id=json_extract(g.data_json,'$.publication')
+       AND p.thread_id=t.id AND p.id<g.id AND p.kind='local-source-checked'
+     WHERE t.repo_id=? AND t.session_id=? AND t.source_session_id=? AND t.channel_id=?
+     ORDER BY g.id DESC LIMIT 1`,
+    )
+    .get(file, scope.repoId, scope.sessionId, scope.sessionId, scope.channelId);
+  if (
+    !row?.publication ||
+    row.operation ||
+    !['ready', 'done'].includes(String(row.status)) ||
+    typeof row.digest !== 'string' ||
+    !/^[a-f0-9]{64}$/.test(row.digest)
+  )
+    return;
+  const receipt = JSON.parse(String(row.receipt)) as NonNullable<
+    LocalTaskOutput['receipt']
+  > & {scope?: string};
+  const publication = JSON.parse(String(row.publication)) as LocalTaskOutput & {
+    checkCommand?: string;
+    build?: ReturnType<typeof localBuildPlan>;
+  };
+  if (
+    receipt.scope !== 'local-source' ||
+    receipt.passed !== true ||
+    receipt.exitCode !== 0 ||
+    receipt.timedOut !== false ||
+    receipt.threadId !== row.thread ||
+    !receipt.workflowId ||
+    receipt.workflowId === scope.workflowId ||
+    receipt.workflowId !== publication.workflowId ||
+    receipt.task !== publication.code ||
+    !receipt.command ||
+    receipt.command !== publication.checkCommand ||
+    receipt.command !== publication.build?.command ||
+    !Array.isArray(publication.build?.outputs) ||
+    !publication.build.outputs.includes(file)
+  )
+    return;
+  return row.digest;
+}
+
 export function availableLocalTasks(
   store: ForgeStore,
   sessionId: string,
@@ -1021,6 +1105,12 @@ export function availableLocalTasks(
     !inWorkflowScope(store, sessionId, session.repoId)(wf)
   )
     return [];
+  const pageScope = {
+    sessionId,
+    repoId: session.repoId,
+    channelId,
+    workflowId: wf.id,
+  };
   const previous = store.db
     .prepare(
       `SELECT e.id AS publication, e.data_json, t.id, t.status, t.operation,
@@ -1078,6 +1168,7 @@ export function availableLocalTasks(
         .get(after, sessionId, sessionId, channelId, session.repoId, file);
       return typeof row?.digest === 'string' ? row.digest : undefined;
     },
+    file => publishedPageDigest(store, pageScope, file),
   );
 }
 
