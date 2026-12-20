@@ -1,6 +1,9 @@
 import {createHash} from 'node:crypto';
 import {
+  closeSync,
   lstatSync,
+  openSync,
+  readSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
@@ -66,51 +69,96 @@ function readJson(file: string): unknown {
   return JSON.parse(readFileSync(file, 'utf8'));
 }
 
+export class BrowserArtifacts {
+  readonly files: TestArtifact[] = [];
+  private available = 8 * 1024 * 1024;
+
+  canFit(bytes: number) {
+    return this.files.length < 8 && bytes <= this.available;
+  }
+
+  add(name: string, mediaType: TestArtifact['mediaType'], bytes: Buffer) {
+    const magic = mediaType === 'image/png' ? '89504e470d0a1a0a' : '504b0304';
+    if (
+      !this.canFit(bytes.length) ||
+      !bytes.subarray(0, magic.length / 2).equals(Buffer.from(magic, 'hex'))
+    )
+      return;
+    this.available -= bytes.length;
+    this.files.push({
+      name,
+      mediaType,
+      size: bytes.length,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+      base64: bytes.toString('base64'),
+    });
+  }
+}
+
+function pngWidth(path: string) {
+  const header = Buffer.alloc(24);
+  const fd = openSync(path, 'r');
+  try {
+    if (
+      readSync(fd, header, 0, header.length, 0) !== header.length ||
+      header.toString('hex', 0, 16) !== '89504e470d0a1a0a0000000d49484452'
+    )
+      return 0;
+    return header.readUInt32BE(16);
+  } finally {
+    closeSync(fd);
+  }
+}
+
 export function browserArtifacts(
   root: string,
   selected?: ReadonlySet<string>,
 ): TestArtifact[] {
-  const artifacts: TestArtifact[] = [];
-  let remainingBytes = 8 * 1024 * 1024;
-  const visit = (dir: string, prefix: string, depth: number, png: boolean) => {
+  const artifacts = new BrowserArtifacts();
+  const counts = new Map<number, number>();
+  const candidates: {
+    name: string;
+    path: string;
+    mediaType: TestArtifact['mediaType'];
+    rank: number;
+  }[] = [];
+  const visit = (dir: string, prefix: string, depth: number) => {
     if (depth > 3 || !lstatSync(dir, {throwIfNoEntry: false})?.isDirectory())
       return;
     for (const entry of readdirSync(dir, {withFileTypes: true})) {
-      if (artifacts.length >= 8 || remainingBytes <= 0) break;
+      if (candidates.length >= 512) break;
       const path = join(dir, entry.name);
       const name = prefix + entry.name;
-      if (entry.isDirectory()) visit(path, `${name}/`, depth + 1, png);
+      if (entry.isDirectory()) visit(path, name + '/', depth + 1);
       if (!entry.isFile() || (selected && !selected.has(name))) continue;
       const mediaType = entry.name.endsWith('.png')
         ? 'image/png'
         : entry.name === 'trace.zip'
           ? 'application/zip'
           : null;
-      if (!mediaType || (mediaType === 'image/png') !== png) continue;
+      if (!mediaType) continue;
       const info = lstatSync(path);
-      if (!info.isFile() || info.nlink !== 1 || info.size > remainingBytes)
+      if (!info.isFile() || info.nlink !== 1 || !artifacts.canFit(info.size))
         continue;
-      const bytes = readFileSync(path);
-      if (bytes.length > remainingBytes) continue;
-      const magic = mediaType === 'image/png' ? '89504e470d0a1a0a' : '504b0304';
-      if (
-        !bytes.subarray(0, magic.length / 2).equals(Buffer.from(magic, 'hex'))
-      )
-        continue;
-      remainingBytes -= bytes.length;
-      artifacts.push({
-        name,
-        mediaType,
-        size: bytes.length,
-        sha256: createHash('sha256').update(bytes).digest('hex'),
-        base64: bytes.toString('base64'),
-      });
+      const width = mediaType === 'image/png' ? pngWidth(path) : 0;
+      const rank =
+        mediaType === 'image/png'
+          ? (counts.get(width) ?? 0)
+          : Number.MAX_SAFE_INTEGER;
+      if (mediaType === 'image/png') counts.set(width, rank + 1);
+      candidates.push({name, path, mediaType, rank});
     }
   };
-  // Trace archives must not crowd out the screenshots needed by independent review.
-  visit(root, '', 0, true);
-  visit(root, '', 0, false);
-  return artifacts;
+  visit(root, '', 0);
+  // Give each capture width a turn before retaining more frames of the same size.
+  for (const {name, mediaType, path} of candidates.sort(
+    (a, b) => a.rank - b.rank,
+  )) {
+    const info = lstatSync(path);
+    if (info.isFile() && info.nlink === 1 && artifacts.canFit(info.size))
+      artifacts.add(name, mediaType, readFileSync(path));
+  }
+  return artifacts.files;
 }
 
 function frameworkCommand(plan: TestPlan, cwd: string, dir: string) {

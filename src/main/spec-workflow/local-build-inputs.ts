@@ -175,6 +175,7 @@ export function stageBuildInputs(
     original,
     digest,
     stamp,
+    inputs: new Set([...known, ...paths, ...plan.outputs]),
     validate() {
       if (
         stamp !== buildInputStamp(root, plan) ||
