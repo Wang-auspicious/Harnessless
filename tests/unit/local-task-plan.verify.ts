@@ -455,8 +455,10 @@ test('a published task check sees its own inputs and rejects drift', async () =>
     "const read = createRequire(import.meta.url)('./view.js');",
     "if (read() !== 37) throw Error('wrong input');",
     'if (process.argv.length > 2) {',
-    "  if (process.argv[2] !== '--out' || process.argv[3] !== '.isolated/stock/summary.json') process.exit(7);",
-    "  const report = {passed: false, error: 'input mismatch'};",
+    "  if (process.argv[2] !== '--out' || !['.isolated/stock/summary.json', '.isolated/stock/partial.json'].includes(process.argv[3])) process.exit(7);",
+    "  const report = process.argv[3].endsWith('partial.json')",
+    "    ? {passed: true, steps: [{name:'Open stock row', status:'fail', reason:'overlay intercepts pointer events'}]}",
+    "    : {passed: false, error: 'input mismatch'};",
     "  (await import('node:fs')).writeFileSync(process.argv[3], JSON.stringify(report));",
     '}',
     'console.log(process.cwd());',
@@ -544,6 +546,12 @@ test('a published task check sees its own inputs and rejects drift', async () =>
     const reported = await checkWithReport(report);
     assert.equal(reported.exitCode, 0, reported.stderr);
     assert.equal(reported.report?.error, 'input mismatch');
+    const partial = await checkWithReport('.isolated/stock/partial.json');
+    assert.equal(partial.exitCode, 0);
+    assert.match(
+      partial.report?.error ?? '',
+      /Open stock row.*overlay intercepts pointer events/,
+    );
     const inputStamp = () =>
       checkInputStamp(workspace, check.inputs, task.paths, task.verify);
     assert.equal(check.inputStamp, inputStamp());

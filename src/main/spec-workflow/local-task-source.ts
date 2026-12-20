@@ -1,5 +1,9 @@
 import {createHash} from 'node:crypto';
-import {checkDiagnostic} from '../verification/testing/check-diagnostic.ts';
+import {stripVTControlCharacters} from 'node:util';
+import {
+  checkDiagnostic,
+  checkExcerpt,
+} from '../verification/testing/check-diagnostic.ts';
 import {checkInlineScripts} from './inline-script-check.ts';
 import {
   checkGeneratedPage,
@@ -154,7 +158,48 @@ function moduleTypes(root: string, paths: readonly string[]) {
   return manifests;
 }
 
+function failedStepDetails(steps: unknown) {
+  if (!Array.isArray(steps)) return '';
+  const causes = new Map<string, Set<string>>();
+  for (const [index, item] of steps.entries()) {
+    if (!item || typeof item !== 'object') continue;
+    const step = item as Record<string, unknown>;
+    if (
+      step.passed !== false &&
+      (typeof step.status !== 'string' ||
+        !['failed', 'fail', 'error', 'timed_out'].includes(step.status))
+    )
+      continue;
+    const name = typeof step.name === 'string' ? step.name.trim() : '';
+    const reason = [step.reason, step.error, step.message].find(
+      (s): s is string => typeof s === 'string' && !!s.trim(),
+    );
+
+    const detail = stripVTControlCharacters(reason ?? '').trim();
+    const first = detail.split('\n', 1)[0] ?? '';
+    const action = detail
+      .match(
+        /^.*(?:intercepts pointer events|element is not (?:visible|enabled|stable)|strict mode violation|[Ff]ile not found).*$/m,
+      )?.[0]
+      ?.trim();
+    const outcome =
+      action && !first.includes(action) ? first + ' ' + action : detail;
+    const why = checkExcerpt(outcome || 'Failed', 330);
+    const names = causes.get(why) ?? new Set<string>();
+    names.add(
+      checkExcerpt(stripVTControlCharacters(name) || 'Step ' + (index + 1), 96),
+    );
+    causes.set(why, names);
+  }
+  return [...causes]
+    .slice(0, 4)
+    .map(([why, names]) => [...names].slice(0, 4).join(', ') + ': ' + why)
+    .join('\n');
+}
+
 function reportFailure(value: Record<string, unknown>) {
+  const detail = failedStepDetails(value.steps);
+  if (detail) return checkExcerpt('Failed steps: ' + detail, 1200);
   if (value.passed === false) {
     return typeof value.error === 'string' && value.error.trim()
       ? value.error
@@ -256,9 +301,10 @@ export async function verifyPublishedTask(
   task: LocalCheck,
   output: LocalTaskOutput,
   command: string,
-  timeoutMs = 60_000,
+  timeoutMs?: number,
 ) {
   const commands = localCheckCommands(task, command);
+  const budget = timeoutMs ?? 60_000 * commands.length;
   const script = commands.at(-1)!.script;
   const {files, inputs} = checkFiles(workspace, task, output, script);
   const paths = [...files.keys()];
@@ -320,7 +366,7 @@ export async function verifyPublishedTask(
         args,
         cwd,
         extraEnv,
-        timeoutMs: Math.max(1, timeoutMs - (Date.now() - started)),
+        timeoutMs: Math.max(1, budget - (Date.now() - started)),
       });
     let result = await run(commands[0]!);
     let changes: Map<string, string> | undefined;
@@ -415,7 +461,7 @@ export async function verifyPublishedTask(
                 cwd,
                 inputs,
                 pages,
-                started + timeoutMs,
+                started + budget,
                 site,
               )
             : [];
