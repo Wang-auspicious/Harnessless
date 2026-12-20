@@ -199,7 +199,7 @@ second paragraph ${legacyMarker} [${legacy.id}]
         {query: 'test2'},
         bContext,
       ),
-      {threads: [], orchestration: []},
+      {threads: [], orchestration: [], reports: []},
     );
     assert.deepEqual(
       await runtime.master.chiefTools.execute(
