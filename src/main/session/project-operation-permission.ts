@@ -696,7 +696,12 @@ function routineOperation(
           'message',
           'waitForReply',
           'readOnly',
+          'evidenceThreadId',
         ) &&
+        (args.evidenceThreadId === undefined ||
+          (args.readOnly === true &&
+            typeof args.evidenceThreadId === 'string' &&
+            !!args.evidenceThreadId)) &&
         typeof args.message === 'string' &&
         !!args.message.trim() &&
         (args.waitForReply === undefined ||
