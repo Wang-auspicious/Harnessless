@@ -14,6 +14,7 @@ import {
 } from '../core/schema-dsl.ts';
 import {
   parseTasksMarkdown,
+  taskCardFile,
   type ParsedTasksMdResult,
   type ParsedTaskMdItem,
 } from '../orchestration/spec-task-graph.ts';
@@ -256,7 +257,29 @@ export function taskDispatchErrors(parsed: ParsedTasksMdResult) {
   for (const task of parsed.tasks) {
     if (task.parentId || task.checked || !task.verifyCommand) continue;
     const issue = verifyCommandIssue(task.verifyCommand);
-    if (issue) errors.push(`Line ${task.lineNumber} verify command: ${issue}`);
+    if (issue) {
+      errors.push(`Line ${task.lineNumber} verify command: ${issue}`);
+      continue;
+    }
+    const command = task.verifyCommand;
+    const last = parseCommandChain(command).at(-1);
+    if (
+      !task.generated?.length &&
+      last &&
+      /^(?:python3?|node)$/.test(last.executable) &&
+      last.args.includes('--out')
+    ) {
+      try {
+        localCheckCommands(
+          {verify: command, paths: task.scope ?? [], inputs: task.inputs ?? []},
+          command,
+        );
+      } catch (error) {
+        errors.push(
+          `Line ${task.lineNumber} verify command: ${String(error)} Use a separate JSON report in a project-relative directory such as .isolated/check.json.`,
+        );
+      }
+    }
   }
   return errors;
 }
@@ -432,16 +455,11 @@ export function localBuildPlan(
 export function activeTaskCards(text: string, changeId: string) {
   const parsed = parseTasksMarkdown(text, changeId);
   if (parsed.errors.length || !parsed.tasks.some(t => !t.parentId)) return;
-  const cards = new Set(
-    parsed.tasks.map(
-      t =>
-        t.specFile ??
-        'tasks/' + (/^T/i.test(t.id) ? t.id : 'Task-' + t.id) + '.md',
-    ),
-  );
+  const cards = new Set(parsed.tasks.map(t => taskCardFile(t.id, t.specFile)));
   // Only canonical card names can be retired by removing their task.
   return (file: string) =>
-    !/^tasks\/Task-\d+(?:\.\d+){2}\.md$/i.test(file) || cards.has(file);
+    !/^tasks\/(?:Task-\d+(?:\.\d+){2}|T\d+)\.md$/i.test(file) ||
+    cards.has(file);
 }
 
 type TaskCard = {
@@ -459,10 +477,10 @@ function synchronizeCard(text: string, task: ParsedTaskMdItem) {
   const header = extractFrontmatterMap(text);
   if (header?.fields.type !== 'tasks' || header.fields.status !== 'draft')
     return text;
-  const lines = text.split('\n');
-  const title = '# Task ' + task.id;
+  const lines = text.split(/(\r?\n)/);
   const start = lines.findIndex(
-    line => line.trim() === title || line.startsWith(title + ' '),
+    line =>
+      /^#\s+(?:Task\s+)?([\w.-]+)(?:\s|$)/i.exec(line.trim())?.[1] === task.id,
   );
   if (start < 0) return text;
   const fields = new Map<string, readonly string[]>([
@@ -473,33 +491,104 @@ function synchronizeCard(text: string, task: ParsedTaskMdItem) {
     ['检查点', [task.checkpointId!]],
     ['主责', [task.owner]],
   ]);
-  for (let i = start + 1; i < lines.length; i++) {
-    const line = lines[i]!;
-    if (/^(?:#|~~~|```)/.test(line.trimStart())) break;
-    const match =
-      /^(依赖|对应需求|目标文件|只读输入|检查点|主责)([：:][ \t]*)([^。；;（(\r]+)([^\n]*)$/.exec(
-        line,
-      );
-    if (!match) continue;
-    const [, key = '', colon = '', raw = '', note = ''] = match;
+  const aliases = new Map([
+    ['前置任务', '依赖'],
+    ['前置', '依赖'],
+    ['需求', '对应需求'],
+    ['责任', '主责'],
+  ]);
+  function fieldValue(name: string, raw: string) {
+    const key = aliases.get(name) ?? name;
     const field = fields.get(key);
-    if (!field) continue;
-    const tokens = raw
+    if (!field) return raw;
+    const match = /^(\s*)([^。；;（(\r]*?)(\s*[。；;（(].*|\s*)$/.exec(raw);
+    if (!match) return raw;
+    const [, lead = '', body = '', note = ''] = match;
+    const tokens = body
       .trim()
       .split(/\s*[,，、]\s*/)
-      .map(s => s.replace(/^`([^`]+)`$/, '$1'));
-    if (key === '依赖' && /^(?:无|-|none)$/i.test(raw.trim()))
+      .map(s => s.replace(/^`([^`]+)`$/g, '$1'));
+    if (key === '依赖' && /^(?:无|-|none)$/i.test(body.trim()))
       tokens.length = 0;
-    if (tokens.some(id => !structuralToken(key, id))) continue;
+    if (tokens.some(id => !structuralToken(key, id))) return raw;
     const expected = cardFieldValues(key, field, tokens, note);
     if (
       tokens.length === expected.length &&
-      expected.every(t => tokens.includes(t))
+      expected.every(id => tokens.includes(id))
     )
-      continue;
-    lines[i] = key + colon + (expected.join(', ') || '无') + note;
+      return raw;
+    return lead + (expected.join(', ') || '无') + note;
   }
-  return lines.join('\n');
+  let section = '';
+  let fence = '';
+  // Keep each original line ending, including mixed endings in older cards.
+  for (let i = start + 2; i < lines.length; i += 2) {
+    const line = lines[i]!;
+    const marker = /^\s*(```|~~~)/.exec(line)?.[1];
+    if (marker) {
+      if (fence === marker) fence = '';
+      else if (!fence) fence = marker;
+      continue;
+    }
+    if (fence) {
+      if (
+        /^(?:完成校验命令|执行与交接|执行与交付|执行检查|验证命令|Verification commands?)$/i.test(
+          section,
+        ) &&
+        task.verifyCommand &&
+        sameCheckScript(line, task.verifyCommand)
+      )
+        lines[i] = task.verifyCommand;
+      continue;
+    }
+    if (/^#\s/.test(line)) break;
+    const heading = /^#{2,6}\s+(.+)$/.exec(line);
+    if (heading) section = heading[1]!.trim();
+    if (!section) {
+      lines[i] = line.replace(
+        /^(依赖|对应需求|目标文件|只读输入|检查点|主责)([：:])(.*)$/,
+        (_, key: string, colon: string, value: string) =>
+          key + colon + fieldValue(key, value),
+      );
+    } else if (
+      /^(?:任务信息|任务属性|任务元数据|任务概览|任务边界|Task (?:details|metadata))$/i.test(
+        section,
+      )
+    ) {
+      lines[i] = line.replace(
+        /^(\|\s*([^|]+?)\s*\|)([^|]+)(\|\s*)$/,
+        (_, left: string, key: string, value: string, right: string) =>
+          left + fieldValue(key, value) + right,
+      );
+    }
+  }
+  return lines.join('');
+}
+
+function sameCheckScript(line: string, registered: string) {
+  if (
+    line.trim() === registered ||
+    (!line.includes('--out') && !registered.includes('--out'))
+  )
+    return false;
+  const signature = (command: string) => {
+    const steps = parseCommandChain(command);
+    const step = steps[0];
+    if (steps.length !== 1 || !step || !step.args.length) return;
+    const args = step.args.slice();
+    const flag = args.indexOf('--out');
+    if (flag >= 0) {
+      if (!args[flag + 1] || args[flag + 1]!.startsWith('-')) return;
+      args.splice(flag, 2);
+    }
+    return JSON.stringify([step.executable, args]);
+  };
+  try {
+    const expected = signature(registered);
+    return !!expected && expected === signature(line);
+  } catch {
+    return false;
+  }
 }
 
 function cardFieldValues(
@@ -524,7 +613,7 @@ function cardFieldValues(
 function structuralToken(field: string, value: string) {
   switch (field) {
     case '依赖':
-      return /^\d+\.\d+\.\d+$/.test(value);
+      return /^(?:\d+\.\d+\.\d+|T\d+)$/i.test(value);
     case '对应需求':
       return /^REQ-[\w-]+$/.test(value);
     case '只读输入':
@@ -576,9 +665,13 @@ export function taskCardUpdates(
   const {project, version} = fields;
   const lines = text.split(/\r?\n/);
   return parsed.tasks.flatMap<CardUpdate>(task => {
-    if (task.parentId || task.checked || !/^\d+\.\d+\.\d+$/.test(task.id))
+    if (
+      task.parentId ||
+      task.checked ||
+      !/^(?:\d+\.\d+\.\d+|T\d+)$/i.test(task.id)
+    )
       return [];
-    const file = 'tasks/Task-' + task.id + '.md';
+    const file = taskCardFile(task.id);
     if (task.specFile && task.specFile !== file) return [];
     const prior = read(file);
     const previous = prior?.content;

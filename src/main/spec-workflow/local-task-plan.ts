@@ -8,7 +8,10 @@ import {scopesOverlap} from '../core/glob-scope.ts';
 import type {ForgeStore} from '../persistence/database.ts';
 import {sameWorkspacePath} from '../persistence/workspace-path.ts';
 import {inWorkflowScope} from '../session/workflow-scope.ts';
-import {parseTasksMarkdown} from '../orchestration/spec-task-graph.ts';
+import {
+  parseTasksMarkdown,
+  taskCardFile,
+} from '../orchestration/spec-task-graph.ts';
 import {
   currentSpecificationApproved,
   listChangePackageFiles,
@@ -448,7 +451,7 @@ export function localTaskPlan(
     const readOnly = [...(task.inputs ?? [])];
     if (readOnly.length && scopesOverlap(scope, readOnly))
       reasons.push('An input is also in the write scope.');
-    const card = dir + (task.specFile || 'tasks/Task-' + task.id + '.md');
+    const card = dir + taskCardFile(task.id, task.specFile);
     if (
       !task.owner ||
       !task.reqIds.length ||

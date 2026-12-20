@@ -21,7 +21,10 @@ import {boundTaskExecution} from '../spec-workflow/frozen-execution.ts';
 import {parseBotRoomSessionId} from '../../shared/bot-group.ts';
 import type {SessionJournalEntry} from '../../shared/session-journal-types.ts';
 import type {ForgeStore} from '../persistence/database.ts';
-import {parseTasksMarkdown} from '../orchestration/spec-task-graph.ts';
+import {
+  parseTasksMarkdown,
+  taskCardFile,
+} from '../orchestration/spec-task-graph.ts';
 import {
   normalizePlanTaskStatus,
   normalizePlanTaskTitle,
@@ -621,11 +624,8 @@ function readTaskSpecMarkdown(
 ): {readonly specFile?: string; readonly markdown?: string} {
   if (!tasksFilePath) return {};
   const changeDir = dirname(tasksFilePath);
-  const candidates: string[] = [];
-  if (explicitSpecFile) {
-    candidates.push(explicitSpecFile);
-  }
   const cleanId = taskId.replace(/[^a-zA-Z0-9._-]+/g, '');
+  const candidates = [taskCardFile(cleanId, explicitSpecFile)];
   const tasksSubDir = join(changeDir, 'tasks');
   if (existsSync(tasksSubDir)) {
     try {
