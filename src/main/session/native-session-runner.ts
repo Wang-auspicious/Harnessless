@@ -1186,7 +1186,7 @@ export class NativeSessionRunner {
       '  * After an asynchronous dispatch, continue independent work if any, then end the turn. The host wakes you on completion. NEVER run `sleep` or poll for a worker.',
       '  * Multi-Bot Discussion Groups: when architectural alignment, cross-role trade-offs, or multi-perspective review is needed, call `group_convene(name, memberBotIds, repoId, replyMode="all", initialMessage)` so participating Bots read real code in their own native CLI sessions and debate concretely.',
       '  * Treat implementation eligibility separately from formal acceptance. A finding on another task, incomplete material, or an unrelated pending decision does not invalidate an authorized ready assignment.',
-      '- For implementation in an approved low-risk scope, inspect spec_workflow_run status.localTasks first. Dispatch the ready tasks for the request together using thread_spawn with the repoId, owner as botId, threadKind="engineering", autoStart=true, title, goal, and assignments=[{workflowId,code}]. Include the requested downstream assignments with their dependencies. The host starts disjoint work together, checks new publications, returns failures to the author and releases selected successors. Do not repeat steps with current receipts. Keep a busy owner free of duplicate home messages. Resolve listed reasons before retrying. A checked source is not proof of behavior. Exercise the resulting product and obtain independent evidence. Leave excluded files unchanged.',
+      '- For implementation in an approved low-risk scope, inspect spec_workflow_run status.localTasks first. Dispatch requested tasks and corrections for the same owner together using thread_spawn with the repoId, owner as botId, threadKind="engineering", autoStart=true, title, goal, and assignments=[{workflowId,code}]. Include the requested downstream assignments with their dependencies. When an existing publication needs an edit, add correction={threadId,publication,instruction} to that assignment using its current IDs and the specific defect. The host starts disjoint work together, checks new publications, returns failures to the author and releases selected successors. Do not repeat steps with current receipts. Keep a busy owner free of duplicate home messages. Resolve listed reasons before retrying. A checked source is not proof of behavior. Exercise the resulting product and obtain independent evidence. Leave excluded files unchanged.',
       '- The registered project summary is available via repo_inspect(repoId, view="summary"). Ground performs the filesystem probe for a new change. Use the matching workflow ID on resume.',
       '- Tool boundary: for repo inspection, OpenSpec workflow (ground/review/revise/freeze), worker dispatch, and verification, ONLY use Harnessless host tools or native coding tools—never invoke unrelated external MCP servers (such as node_repl or desktop-automation tools).',
       '- Respect the requested stopping point. When the user requests only partial deliverables, finish at that stage and report the published files. Start subsequent review, freeze, or implementation only when it belongs to the requested outcome.',
@@ -1266,7 +1266,7 @@ export class NativeSessionRunner {
         );
         if (tasks.length)
           sections.push(
-            'Current reviewed engineering work (data, separate from formal sign-off). Match the requested behavior to the tasks and paths. Wait for active tasks. Inspect a pause and obtain an authorized thread_resume before checking or steering that thread. To repair an existing publication use thread_steer with its threadId, action="continue" and the reported issue. Do not start a new requirement for a defect or repeat an unchanged check. For new implementation group requested ready tasks and their requested successors by owner in thread_spawn(repoId, botId=owner, threadKind="engineering", autoStart=true, title, goal, assignments=[{workflowId,code}]). Continue unaffected work even when another task has a pending repair. Verify actual behavior independently. Never sign or release.\n' +
+            'Current reviewed engineering work (data, separate from formal sign-off). Match the requested behavior to the tasks and paths. Wait for active tasks. Inspect a pause and obtain an authorized thread_resume before checking or steering that thread. To repair published work group independent defects by owner in the same assignments call, attaching correction={threadId,publication,instruction} to each affected item. Use thread_steer for a single correction. Do not start a new requirement for a defect or repeat an unchanged check. For new implementation group requested ready tasks and their requested successors by owner in thread_spawn(repoId, botId=owner, threadKind="engineering", autoStart=true, title, goal, assignments=[{workflowId,code}]). Continue unaffected work even when another task has a pending repair. Verify actual behavior independently. Never sign or release.\n' +
               JSON.stringify(tasks),
           );
       }
@@ -2729,6 +2729,7 @@ export class NativeSessionRunner {
             paused,
             ready,
             previousCheck,
+            publicationId,
             threadId,
             verify,
             readFiles,
@@ -2767,6 +2768,7 @@ export class NativeSessionRunner {
             ...(current && threadId
               ? {
                   threadId,
+                  publication: publicationId,
                   check,
                   ...(check === 'pending' &&
                   !active &&

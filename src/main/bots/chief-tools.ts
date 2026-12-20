@@ -14,6 +14,7 @@ import {createHash} from 'node:crypto';
 import {stat} from 'node:fs/promises';
 import type {MasterAgentEngine} from './master-agent.ts';
 import {
+  availableEngineeringSlots,
   createChiefThreadHandlers,
   getChiefThread,
   listChiefThreads,
@@ -77,14 +78,14 @@ const description: Record<ChiefToolName, string> = {
   bot_wake:
     '唤醒指定专职 Bot 的主聊并读取其模型配置。省略 cliId 和 model 即使用已保存配置。指定不同模型须给出 modelChangeReason 并经用户批准，批准后会修改默认配置。',
   bot_message:
-    '向专职 Bot 咨询或发起独立核查。项目实现用 thread_spawn 绑定任务，返修用 thread_steer。先用 bot_list 查看队列，合并同项反馈。默认异步投递并使用目标 Bot 的模型。项目核查传当前 repoId 和 readOnly=true，使用独立只读会话，不指定目录或模型。独立审校 Bot 在这种项目范围内默认只读。复核当前任务生成的浏览器截图，传 readOnly=true 和对应工程线程的 evidenceThreadId。按任务难度提出不同模型时填写 modelChangeReason，只有用户批准后才会投递。',
+    '向专职 Bot 咨询或发起独立核查。项目实现或批量返修用 thread_spawn 绑定任务。先用 bot_list 查看队列，合并同项反馈。默认异步投递并使用目标 Bot 的模型。项目核查传当前 repoId 和 readOnly=true，使用独立只读会话，不指定目录或模型。独立审校 Bot 在这种项目范围内默认只读。复核当前任务生成的浏览器截图，传 readOnly=true 和对应工程线程的 evidenceThreadId。按任务难度提出不同模型时填写 modelChangeReason，只有用户批准后才会投递。',
   group_convene:
     '创建或复用绑定真实项目目录的多 Bot 讨论组，让多位专职 Bot 以全权限原生 CLI 真实读码并展开多视角讨论。',
   group_message:
     '向已有 Bot 讨论组发送消息（支持 @成员名 或全员讨论），可选等待本轮各成员回复完成。',
   workspace_probe_repo: '只读探测一个已登记工程的文件、模块和验收命令。',
   thread_spawn:
-    '派发原生 CLI Worker。已有规格内可独立执行的本地任务用 assignments 一次提交多组 workflowId 和 code，指定同一 botId、当前 repoId、threadKind=engineering、autoStart=true，不再填 targetFiles 或模型。其他工程工作使用现有冻结交接，文档按单份作者发出。',
+    '派发原生 CLI Worker。已有规格内可独立执行的本地任务用 assignments 一次提交多组 workflowId 和 code，指定同一 botId、当前 repoId、threadKind=engineering、autoStart=true，不再填 targetFiles 或模型。对已发布任务返修时在该项中附 correction，包含原 threadId、当前 publication 和本项 instruction。其他工程工作使用现有冻结交接，文档按单份作者发出。',
   thread_list_status: '查询实际线程、工作树、执行状态和终端。',
   thread_read_report:
     '读取本次编排已结算回执的后续正文。offset 使用返回的 nextOffset。',
@@ -421,7 +422,29 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
         const completed = await dispatchLocalTasks(
           assignments,
           lookup,
-          async task => {
+          async (task, {correction}) => {
+            if (correction) {
+              const steer = chiefToolSchemas.thread_steer.parse({
+                threadId: correction.threadId,
+                action: 'continue',
+                instruction: correction.instruction,
+              });
+              const result = await th.thread_steer(
+                steer,
+                correction.publication,
+              );
+              if (!('localPublication' in result) || !result.localPublication)
+                throw Error(
+                  'The author did not publish a new revision. Inspect the original thread.',
+                );
+              return {
+                threadId: correction.threadId,
+                workflowId: task.workflowId,
+                task: task.code,
+                status: 'published',
+                localPublication: result.localPublication,
+              };
+            }
             if (task.current && !task.active && task.threadId)
               return {
                 threadId: task.threadId,
@@ -464,12 +487,13 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
               excluded: task.excluded,
             };
           },
+          availableEngineeringSlots(store),
         );
         return {
           ok: completed.every(t => !('error' in t)),
           assignments: completed,
           nextStep:
-            'Review the host check receipts. Use thread_steer for a requested change to an existing publication. Verify the behavior independently before acceptance.',
+            'Review the host check receipts. Group requested corrections by owner using the latest publication records. Verify the behavior independently before acceptance.',
         };
       },
       bot_list: () => {

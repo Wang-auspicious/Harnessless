@@ -625,7 +625,8 @@ export function localTaskPlan(
       refreshedFiles: sourceStamp ? sources : undefined,
       published: current ? sources : undefined,
       receipt,
-      supportingFiles: {} as Record<string, string>,
+      dependencyFiles: {} as Record<string, string>,
+      checkFiles: {} as Record<string, string>,
       checked: task.checked,
     };
   });
@@ -639,7 +640,8 @@ export function localTaskPlan(
       if (!dependency && !sharedCheck) continue;
       for (const [file, digest] of Object.entries(other.published)) {
         if (task.paths.includes(file)) continue;
-        task.supportingFiles[file] = digest;
+        const files = dependency ? task.dependencyFiles : task.checkFiles;
+        files[file] = digest;
         if (task.receipt?.inputs?.[file] !== digest) task.check = 'pending';
       }
     }
@@ -674,7 +676,7 @@ export function localTaskPlan(
       command,
       task.receipt,
       task.build,
-      {...task.inputHashes, ...task.supportingFiles},
+      {...task.inputHashes, ...task.dependencyFiles, ...task.checkFiles},
     );
   }
   const visiting = new Set<string>();
@@ -705,8 +707,9 @@ export function localTaskPlan(
     if (missing.length)
       task.reasons.push('Waiting for dependencies: ' + missing.join(', '));
   }
-  return tasks.map(({published: _files, receipt, ...task}) => ({
+  return tasks.map(({published: _files, receipt, checkFiles, ...task}) => ({
     ...task,
+    supportingFiles: {...checkFiles, ...task.dependencyFiles},
     waitingFor: waiting.get(task.code) ?? [],
     ready: Boolean(
       task.owner &&
@@ -839,6 +842,7 @@ export function reviewedLocalWork(
               ...(task.current
                 ? {
                     threadId: task.threadId,
+                    publication: task.publicationId,
                     check: task.check,
                     paths: [...task.paths, ...(task.build?.outputs ?? [])],
                   }
@@ -1023,16 +1027,44 @@ export function boundLocalTask(
   return task;
 }
 
-type Reference = Pick<LocalTaskBinding, 'workflowId' | 'code'>;
+type Reference = Pick<LocalTaskBinding, 'workflowId' | 'code'> & {
+  readonly correction?: {
+    readonly threadId: string;
+    readonly publication: number;
+    readonly instruction: string;
+  };
+};
 export type SourceTask = ReturnType<typeof requireLocalTask>;
 export async function dispatchLocalTasks<T>(
   requests: readonly Reference[],
   lookup: (ref: Reference) => SourceTask,
-  start: (task: SourceTask) => Promise<T>,
+  start: (task: SourceTask, ref: Reference) => Promise<T>,
+  capacity: number,
 ) {
-  const waiting = new Map(
-    requests.map(ref => [JSON.stringify([ref.workflowId, ref.code]), ref]),
-  );
+  const waiting = new Map<string, Reference>();
+  const feedback = new Map<string, Set<string>>();
+  const invalid = new Set<string>();
+  for (const ref of requests) {
+    const key = JSON.stringify([ref.workflowId, ref.code]);
+    const prior = waiting.get(key)?.correction;
+    if (!prior) waiting.set(key, ref);
+    if (!ref.correction) continue;
+    const {threadId, publication, instruction} = ref.correction;
+    if (
+      prior &&
+      (prior.threadId !== threadId || prior.publication !== publication)
+    ) {
+      invalid.add(key);
+      continue;
+    }
+    const notes = feedback.get(key) ?? new Set<string>();
+    notes.add(instruction.trim());
+    feedback.set(key, notes);
+    waiting.set(key, {
+      ...ref,
+      correction: {...ref.correction, instruction: [...notes].join('\n')},
+    });
+  }
   const running = new Map<
     string,
     {paths: readonly string[]; result: Promise<void>}
@@ -1051,30 +1083,45 @@ export async function dispatchLocalTasks<T>(
   const order = [...waiting.keys()];
   while (waiting.size || running.size) {
     for (const [key, ref] of waiting) {
+      if (running.size >= Math.max(1, capacity)) break;
       let task: SourceTask;
       try {
+        if (invalid.has(key))
+          throw Error(
+            'Corrections refer to different publications. Refresh the task.',
+          );
         task = lookup(ref);
+        const repair = ref.correction;
+        if (
+          repair &&
+          (!repair.instruction ||
+            !task.current ||
+            task.active ||
+            task.paused ||
+            task.excluded.length ||
+            task.threadId !== repair.threadId ||
+            task.publicationId !== repair.publication)
+        )
+          throw Error(
+            'Refresh the task and submit feedback only for the current idle publication.',
+          );
       } catch (error) {
         output.set(key, {
           workflowId: ref.workflowId,
           task: ref.code,
-          ...(error instanceof WaitingForSources
+          ...(error instanceof WaitingForSources && !ref.correction
             ? {status: 'waiting' as const, waitingFor: error.dependencies}
             : {error: String(error)}),
         });
         continue;
       }
+      const paths = [...task.paths, ...(task.build?.outputs ?? [])];
       if (
-        [...running.values()].some(other =>
-          scopesOverlap(other.paths, [
-            ...task.paths,
-            ...(task.build?.outputs ?? []),
-          ]),
-        )
+        [...running.values()].some(other => scopesOverlap(other.paths, paths))
       )
         continue;
       waiting.delete(key);
-      const result = start(task)
+      const result = start(task, ref)
         .then(
           value => {
             output.set(key, value);
@@ -1090,10 +1137,7 @@ export async function dispatchLocalTasks<T>(
         .finally(() => {
           running.delete(key);
         });
-      running.set(key, {
-        paths: [...task.paths, ...(task.build?.outputs ?? [])],
-        result,
-      });
+      running.set(key, {paths, result});
     }
     if (!running.size) break;
     await Promise.race([...running.values()].map(r => r.result));
