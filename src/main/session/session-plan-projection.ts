@@ -1,6 +1,7 @@
 import {previousNativeSelection} from './previous-native-selection.ts';
 import {currentRepository} from '../persistence/project-identity.ts';
 import {sessionWorkflowScope} from './workflow-scope.ts';
+import {availableLocalTasks} from '../spec-workflow/local-task-plan.ts';
 import {
   frozenPlan,
   frozenProgress,
@@ -508,6 +509,8 @@ function resolveSessionWorkspacePath(
 function findActiveTasksMarkdownFile(
   store: ForgeStore,
   workspacePath: string,
+  sessionId: string,
+  channelId: string,
   onlyChange?: string,
   snapshotChange?: string,
 ): {readonly path: string; readonly mtimeMs: number} | null {
@@ -553,6 +556,36 @@ function findActiveTasksMarkdownFile(
   if (snapshotChange)
     return candidates.find(c => c.changeId === snapshotChange) ?? null;
   if (candidates.length > 1 && tableExists(store, 'req_spec_workflows')) {
+    if (tableExists(store, 'chief_thread_events')) {
+      const recent = store.db
+        .prepare(
+          `SELECT w.change_id, MAX(e.id) AS latest FROM chief_thread_events e
+         JOIN v4_visible_chief_threads t ON t.id=e.thread_id
+         JOIN req_spec_workflows w ON w.id=json_extract(e.data_json,'$.workflowId')
+         WHERE t.session_id=? AND t.source_session_id=? AND t.channel_id=?
+         AND w.workspace_path=? AND e.kind IN ('local-task-binding','local-source-checked')
+         GROUP BY w.change_id ORDER BY latest DESC`,
+        )
+        .all(sessionId, sessionId, channelId, workspacePath);
+      for (const row of recent) {
+        const file = candidates.find(
+          c => c.managedRoot && c.changeId === row.change_id,
+        );
+        if (!file) continue;
+        const workflow = SpecWorkflowStore.readByChangeId(
+          store.db,
+          workspacePath,
+          file.changeId,
+        );
+        if (
+          workflow &&
+          availableLocalTasks(store, sessionId, channelId, workflow).some(
+            t => t.current || t.active,
+          )
+        )
+          return file;
+      }
+    }
     const registered = candidates.find(candidate => {
       if (!candidate.managedRoot) return false;
       const workflow = SpecWorkflowStore.readByChangeId(
@@ -1303,6 +1336,8 @@ export function projectSessionPlan(
       ? findActiveTasksMarkdownFile(
           store,
           ws,
+          sessionId,
+          resolvedChannelId ?? snapshot?.channelId ?? DEFAULT_CHANNEL_ID,
           scope?.changeId,
           typeof snapshot?.payload.changeId === 'string'
             ? snapshot.payload.changeId
@@ -1474,6 +1509,44 @@ export function projectSessionPlan(
     phases = [threadPhase(threads)];
   }
 
+  if (
+    managedDraft &&
+    source === 'spec_tasks' &&
+    tableExists(store, 'chief_thread_events')
+  ) {
+    const progress = new Map(
+      availableLocalTasks(store, sessionId, channelId, draft)
+        .filter(t => !t.checked && (t.current || t.active))
+        .map(t => [t.code, t]),
+    );
+    phases = phases.map(phase => ({
+      ...phase,
+      tasks: phase.tasks.map((task): SessionPlanTaskItem => {
+        const current = progress.get(task.id);
+        if (!current || task.parentId || task.stale) return task;
+        const check =
+          current.waitingFor.length ||
+          current.reasons.length ||
+          current.excluded.length
+            ? 'pending'
+            : current.check;
+        return {
+          ...task,
+          workflowId: draft.id,
+          linkedThreadId: current.threadId,
+          writerBusy: current.active,
+          localCheck: current.active ? undefined : check,
+          status: current.active
+            ? 'in_progress'
+            : check === 'passed'
+              ? 'completed'
+              : check === 'failed'
+                ? 'failed'
+                : 'pending',
+        };
+      }),
+    }));
+  }
   const missingTaskCards = activeChangeId
     ? diskSpecPhases.flatMap(p =>
         p.tasks.filter(t => !t.parentId && !t.markdown?.trim()).map(t => t.id),

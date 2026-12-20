@@ -190,8 +190,8 @@ export function CenterEdgeTaskDrawer({
 
   if (!plan || plan.totalCount === 0) return null;
 
-  const {doneCount, totalCount, phases} = displayedPlanProgress(plan);
-  const frozen = plan.source === 'spec_tasks' && !plan.authoringPhase;
+  const {doneCount, totalCount, phases, drafting} = displayedPlanProgress(plan);
+  const showAcceptance = plan.source !== 'threads' && !drafting;
   const pct = Math.round((doneCount / totalCount) * 100);
 
   const handleEnter = (): void => {
@@ -283,13 +283,13 @@ export function CenterEdgeTaskDrawer({
             data-testid="center-edge-task-summary"
           >
             <span>
-              {plan.authoringPhase
+              {drafting
                 ? t(
                     language,
                     `规格编写 ${doneCount}/${totalCount} · 开发计划 ${plan.totalCount} 项`,
                     `Drafts ${doneCount}/${totalCount} · ${plan.totalCount} planned`,
                   )
-                : frozen
+                : showAcceptance
                   ? t(
                       language,
                       `开发完成 ${doneCount}/${totalCount} · 独立验收 ${plan.completedCount}/${totalCount}`,
@@ -314,7 +314,7 @@ export function CenterEdgeTaskDrawer({
             </span>
             <strong>{pct}%</strong>
           </div>
-          {frozen && (
+          {showAcceptance && (
             <div className="ced-progress-meta">
               <span>
                 {t(
@@ -406,8 +406,7 @@ export function CenterEdgeTaskDrawer({
                           <span className="ced-task-name">
                             {`${formatFullTaskCode(task.code)} ${task.title}`}
                           </span>
-                          {task.status === 'in_progress' &&
-                          (isAuthoring || plan.source === 'threads') ? (
+                          {task.status === 'in_progress' ? (
                             <span className="ced-task-code">
                               {t(language, '执行中', 'Active')}
                             </span>
