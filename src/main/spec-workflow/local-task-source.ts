@@ -15,10 +15,11 @@ import {
 import {tmpdir} from 'node:os';
 import {dirname, join, posix, relative, resolve} from 'node:path';
 import {browserCheckRuntime} from '../verification/sandbox/chromium.ts';
+import {reviewGeneratedPages} from '../verification/testing/generated-page-review.ts';
 import {browserArtifacts} from '../verification/testing/executor.ts';
 import {localCheckCommands} from './local-task-command.ts';
 import {atomicWriteFileSync} from '../persistence/atomic-file-write.ts';
-import {sha256Text} from '../core/canonical-json.ts';
+import {sha256Canonical, sha256Text} from '../core/canonical-json.ts';
 import type {ISandboxProcessRunner} from '../verification/sandbox/contracts.ts';
 import {
   readLocalSource,
@@ -305,34 +306,6 @@ export async function verifyPublishedTask(
         }
       }
     }
-    build?.validate();
-
-    for (const [file, digest] of images) {
-      for (const root of [workspace, cwd]) {
-        const bytes = readIndexedImage(root, file);
-        if (
-          !bytes ||
-          createHash('sha256').update(bytes).digest('hex') !== digest
-        )
-          throw Error('Image input changed during the check: ' + file);
-      }
-      inputs[file] = digest;
-    }
-    const current = checkFiles(workspace, task, output, script);
-    const types = moduleTypes(workspace, paths);
-    if (
-      manifests.size !== types.size ||
-      [...manifests].some(
-        ([name, type]) =>
-          types.get(name) !== type || readLocalSource(cwd, name) !== type,
-      ) ||
-      [...files].some(
-        ([name, content]) =>
-          current.files.get(name) !== content ||
-          readLocalSource(cwd, name, 16 * 1024 * 1024) !== content,
-      )
-    )
-      throw Error('Task inputs changed during the check.');
     const {report: reportFile, site} = commands.at(-1)!;
     let report = reportFile ? readCheckReport(cwd, reportFile) : undefined;
     if (
@@ -363,25 +336,63 @@ export async function verifyPublishedTask(
       }
     }
     if (
+      build &&
       changes &&
       result.exitCode === 0 &&
       !result.timedOut &&
       !report?.error
     ) {
-      for (const [file, content] of changes) {
-        if (!/\.html?$/i.test(file)) continue;
-        try {
-          checkInlineScripts(file, content);
-        } catch (error) {
-          report = {
-            error: String(error),
-            digest: sha256Text(content),
-            images: [],
-          };
-          break;
+      const hashes = new Map<string, string>();
+      try {
+        for (const [file, content] of changes) {
+          if (/\.html?$/i.test(file) && checkInlineScripts(file, content))
+            hashes.set(file, sha256Text(content));
         }
+        if (hashes.size) {
+          const captures = await reviewGeneratedPages(
+            cwd,
+            build.inputs,
+            [...hashes.keys()],
+            started + timeoutMs,
+          );
+          report = {
+            digest: sha256Canonical([...hashes]),
+            images: captures,
+            error: undefined,
+          };
+        }
+      } catch (error) {
+        report = {error: String(error)};
       }
     }
+    build?.validate();
+
+    for (const [file, digest] of images) {
+      for (const root of [workspace, cwd]) {
+        const bytes = readIndexedImage(root, file);
+        if (
+          !bytes ||
+          createHash('sha256').update(bytes).digest('hex') !== digest
+        )
+          throw Error('Image input changed during the check: ' + file);
+      }
+      inputs[file] = digest;
+    }
+    const current = checkFiles(workspace, task, output, script);
+    const types = moduleTypes(workspace, paths);
+    if (
+      manifests.size !== types.size ||
+      [...manifests].some(
+        ([name, type]) =>
+          types.get(name) !== type || readLocalSource(cwd, name) !== type,
+      ) ||
+      [...files].some(
+        ([name, content]) =>
+          current.files.get(name) !== content ||
+          readLocalSource(cwd, name, 16 * 1024 * 1024) !== content,
+      )
+    )
+      throw Error('Task inputs changed during the check.');
     return {
       ...result,
       report,

@@ -7275,14 +7275,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           const passed =
             !result.timedOut && result.exitCode === 0 && !result.report?.error;
           const images = result.report?.images ?? [];
-          if (images.length)
-            store.setMeta('local-check:' + thread.id + ':' + output.id, {
-              threadId: thread.id,
-              publication: output.id,
-              command: cmd,
-              reportDigest: result.report?.digest,
-              images,
-            });
+
           const reason = result.report?.error;
           const receipt = {
             threadId: thread.id,
@@ -7311,6 +7304,29 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
               2000,
             ),
           };
+          const cacheKey =
+            'local-check:' +
+            sha256Text(
+              JSON.stringify([
+                thread.repoId,
+                thread.sessionId,
+                thread.channelId,
+                local.workflowId,
+                local.code,
+              ]),
+            );
+          store.setMeta(
+            cacheKey,
+            images.length
+              ? {
+                  threadId: thread.id,
+                  publication: output.id,
+                  command: cmd,
+                  reportDigest: receipt.reportDigest,
+                  images,
+                }
+              : null,
+          );
           event(thread.id, 'gate', {
             ...receipt,
             tool: 'thread_verify_claim',
