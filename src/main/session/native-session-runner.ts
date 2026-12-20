@@ -1633,9 +1633,11 @@ export class NativeSessionRunner {
       /(?:继续|往下[推做]|接着[做干跑修改]|别.{0,6}就停|不要停|别停|别问|做完为止|keep going|\bcontinue\b|until (?:done|complete))/i.test(
         post.content,
       );
-    const frozenTasks = initialPlan.phases
-      .flatMap(p => p.tasks)
-      .filter(t => t.bindingId && t.workflowId);
+    const frozenBindings = (view: ReturnType<typeof currentPlan>) =>
+      view.phases
+        .flatMap(p => p.tasks)
+        .filter(t => t.bindingId && t.workflowId);
+    const frozenTasks = frozenBindings(initialPlan);
     const requestedWorkflow = post.content.match(/reqwf-[\w-]+/i)?.[0];
     const matchingWorkflow =
       !requestedWorkflow || requestedWorkflow === frozenTasks[0]?.workflowId;
@@ -1709,9 +1711,7 @@ export class NativeSessionRunner {
                 /^(?:请(?:你)?|帮我)?(?:开始|执行|实施|开发|跑通|推进|实现|做完|go ahead|execute|implement)\s*[。.!！]*$/i.test(
                   post.content.trim(),
                 ))))));
-    let deliveryBaseline = initialPlan.phases
-      .flatMap(p => p.tasks)
-      .filter(t => t.workflowId);
+    let deliveryBaseline = frozenTasks;
     // Project answers stay private until the same frozen checklist is re-read after tool calls.
     const guardOutput = () => projectExecution && deliveryBaseline.length > 0;
     const eligibleBots = () =>
@@ -4080,9 +4080,7 @@ export class NativeSessionRunner {
                   );
                 }
                 if (handedOff && projectExecution)
-                  deliveryBaseline = currentPlan()
-                    .phases.flatMap(p => p.tasks)
-                    .filter(t => t.workflowId);
+                  deliveryBaseline = frozenBindings(currentPlan());
                 result = {
                   ok: true,
                   workflowId: (handedOff?.workflow ?? frozen).id,
