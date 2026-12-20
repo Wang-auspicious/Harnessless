@@ -1447,9 +1447,34 @@ test('staged workflow skips stub dump, preserves specialist modular specs/tasks 
     const refreshed = readFileSync(generated, 'utf8');
     assert.match(refreshed, /Sum both numbers exactly/);
     assert.doesNotMatch(refreshed, /Add the two operands/);
-    const handwritten = refreshed + '\nA manual constraint.\n';
-    writeFileSync(generated, handwritten);
+    const upgraded = refreshed
+      .replace('version: 1.0.0', 'version: 1.2.0')
+      .replace('depends_on: [tasks@1.0.0]', 'depends_on: [tasks@1.2.0]');
+    writeFileSync(generated, upgraded);
     writeFileSync(path, plan);
+    const oldReview = reviewed.reviewRounds.at(-1)!;
+    const restored = {
+      ...reviewed,
+      derivedTaskCards: undefined,
+      reviewRounds: [
+        {
+          ...oldReview,
+          baseline: [
+            ...(oldReview.baseline ?? []),
+            {file: base + 'tasks.md', content: corrected},
+          ],
+        },
+      ],
+    };
+    for (const state of [restored, service.getWorkflow(wf.id)]) {
+      const refresh = cardCompilation(state)?.cards[0];
+      assert.ok(refresh?.generated);
+      assert.match(refresh.content, /Add the two operands/);
+      assert.match(refresh.content, /version: 1\.2\.0/);
+    }
+    const handwritten = upgraded + '\nA manual constraint.\n';
+    writeFileSync(generated, handwritten);
+    assert.equal(cardCompilation(restored), undefined);
     service.recordDraftDocuments(wf.id, [base + 'tasks.md']);
     assert.equal(readFileSync(generated, 'utf8'), handwritten);
     assert.equal(

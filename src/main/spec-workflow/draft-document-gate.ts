@@ -3,6 +3,7 @@ import {
   taskDispatchErrors,
   taskPlanErrors,
   taskCardUpdates,
+  taskCardDigest,
 } from './task-plan.ts';
 import {sha256Canonical, sha256Text} from '../core/canonical-json.ts';
 import {
@@ -86,6 +87,22 @@ export function draftInputs(workflow: RequirementSpecWorkflow, target: string) {
   });
 }
 
+function reviewedTemplates(workflow: RequirementSpecWorkflow, prefix: string) {
+  const templates = new Map<string, string[]>();
+  const plans = new Set<string>();
+  for (const round of workflow.reviewRounds) {
+    const plan = round.baseline?.find(d => d.file === prefix + 'tasks.md');
+    if (!plan || plans.has(plan.content)) continue;
+    plans.add(plan.content);
+    for (const card of taskCardUpdates(plan.content, workflow.changeId)) {
+      const versions = templates.get(card.file) ?? [];
+      versions.push(card.content);
+      templates.set(card.file, versions);
+    }
+  }
+  return templates;
+}
+
 export function cardCompilation(workflow: RequirementSpecWorkflow) {
   if (
     !draftScope(workflow) ||
@@ -106,14 +123,16 @@ export function cardCompilation(workflow: RequirementSpecWorkflow) {
   );
   if (!plan) return;
   const known = new Set(existing);
+  let templates: ReturnType<typeof reviewedTemplates> | undefined;
   const cards = taskCardUpdates(plan.content, workflow.changeId, file => {
     if (!known.has(file)) return;
     const path = prefix + file;
     const content = readFileSync(join(workflow.workspacePath, path), 'utf8');
-    return {
-      content,
-      generated: sha256Text(content) === workflow.derivedTaskCards?.[path],
-    };
+    const saved = workflow.derivedTaskCards?.[path];
+    const generated =
+      saved === taskCardDigest(content) || saved === sha256Text(content);
+    if (!generated) templates ??= reviewedTemplates(workflow, prefix);
+    return {content, generated, previousTemplates: templates?.get(file)};
   });
   if (!cards.length) return;
   const inputs = cards.map(c => [c.file, c.previous ?? null]);
