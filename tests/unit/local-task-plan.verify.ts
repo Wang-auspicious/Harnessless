@@ -140,7 +140,7 @@ test('a private site check requires fresh, valid pages and cannot publish them',
       /temporary build path/,
     );
     const report = await check(
-      "fs.writeFileSync(dir+'/index.html','<main>Inventory</main>')",
+      "fs.writeFileSync(dir+'/index.html','<main>Inventory</main>');fs.writeFileSync(dir+'/item.json','{}')",
     );
     assert.ok(report?.digest);
     assert.equal(report.error, undefined);
@@ -186,6 +186,12 @@ test('a private site check requires fresh, valid pages and cannot publish them',
       return run.report?.error;
     };
     assert.equal(await inspect('result.passed=true;'), undefined);
+    assert.match(
+      (await inspect(
+        "fs.writeFileSync(process.env.HARNESSLESS_TEST_SITE_DIR+'/item.json','changed');",
+      )) ?? '',
+      /differ/,
+    );
     assert.match(
       (await inspect("fs.writeFileSync(page,'edited');")) ?? '',
       /differ/,

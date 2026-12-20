@@ -33,20 +33,32 @@ async function serveInput(
   route: Route,
   root: string,
   inputs: ReadonlySet<string>,
+  errors: string[],
+  site?: string,
 ) {
   const request = route.request();
   const url = new URL(request.url());
-  if (url.origin !== ORIGIN || request.method() !== 'GET') return route.abort();
+  const reject = (path?: string) => {
+    const kind = request.resourceType();
+    if ((kind === 'script' || kind === 'stylesheet') && errors.length < 3)
+      errors.push(
+        'Missing or unauthorized ' +
+          kind +
+          (path ? ': ' + path.slice(-180) : ''),
+      );
+    return path ? route.fulfill({status: 404}) : route.abort();
+  };
+  if (url.origin !== ORIGIN || request.method() !== 'GET') return reject();
   let path: string;
   try {
     path = decodeURIComponent(url.pathname.slice(1));
   } catch {
-    return route.abort();
+    return reject();
   }
   const contentType = CONTENT_TYPES.get(extname(path).toLowerCase());
-  if (!contentType || !inputs.has(path)) return route.fulfill({status: 404});
-  const body = readBuildInput(root, path);
-  if (!body) return route.fulfill({status: 404});
+  if (!contentType || !inputs.has(path)) return reject(path);
+  const body = readBuildInput(root, path, site);
+  if (!body) return reject(path);
   return route.fulfill({contentType, body});
 }
 
@@ -57,6 +69,7 @@ async function inspectPage(
   file: string,
   viewport: (typeof VIEWPORTS)[number],
   remaining: () => number,
+  site?: string,
 ) {
   const {width, height, mobile} = viewport;
   const context = await browser.newContext({
@@ -71,7 +84,7 @@ async function inspectPage(
   try {
     await context.route('**/*', async route => {
       try {
-        await serveInput(route, root, inputs);
+        await serveInput(route, root, inputs, errors, site);
       } catch {
         if (errors.length < 3)
           errors.push('Could not load an authorized preview resource.');
@@ -108,6 +121,7 @@ export async function reviewGeneratedPages(
   inputs: ReadonlySet<string>,
   pages: readonly string[],
   deadline: number,
+  site?: string,
 ) {
   const remaining = () => {
     const ms = deadline - Date.now();
@@ -139,6 +153,7 @@ export async function reviewGeneratedPages(
           file,
           viewport,
           remaining,
+          site,
         );
         images.add(
           'page-' + (index + 1) + '-' + viewport.width + '.png',
