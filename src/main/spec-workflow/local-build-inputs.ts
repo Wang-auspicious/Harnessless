@@ -6,7 +6,8 @@ import {
   realpathSync,
   lstatSync,
 } from 'node:fs';
-import {join, dirname, posix, relative} from 'node:path';
+import {basename, join, dirname, posix, relative} from 'node:path';
+import {pathToFileURL} from 'node:url';
 import {
   MAX_BUILD_FILE_BYTES,
   eligibleData,
@@ -67,6 +68,21 @@ function buildInputs(
   return paths.sort();
 }
 
+export function checkGeneratedPage(cwd: string, file: string, html: string) {
+  if (html.includes(basename(cwd))) {
+    const normalized = html.replaceAll(/\\+/g, '/');
+    if (
+      normalized.includes(cwd.replaceAll('\\', '/')) ||
+      normalized.includes(pathToFileURL(cwd).href)
+    )
+      throw Error(
+        'Generated page contains its temporary build path. Use a relative reference or omit local diagnostics: ' +
+          file,
+      );
+  }
+  return checkInlineScripts(file, html);
+}
+
 export function checkIsolatedSite(cwd: string, location: string) {
   const root = realpathSync.native(cwd);
   const pending = [location];
@@ -99,7 +115,7 @@ export function checkIsolatedSite(cwd: string, location: string) {
       if (!/\.html?$/i.test(path)) continue;
       const html = readLocalSource(root, path, MAX_BUILD_FILE_BYTES);
       if (!html?.trim()) throw Error('Empty generated page: ' + path);
-      checkInlineScripts(path, html);
+      checkGeneratedPage(cwd, path, html);
       pages[path] = sha256Text(html);
     }
   }

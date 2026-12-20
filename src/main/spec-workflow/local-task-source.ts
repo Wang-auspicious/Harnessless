@@ -1,6 +1,11 @@
 import {createHash} from 'node:crypto';
+import {checkDiagnostic} from '../verification/testing/check-diagnostic.ts';
 import {checkInlineScripts} from './inline-script-check.ts';
-import {checkIsolatedSite, stageBuildInputs} from './local-build-inputs.ts';
+import {
+  checkGeneratedPage,
+  checkIsolatedSite,
+  stageBuildInputs,
+} from './local-build-inputs.ts';
 import {isSafeRelativeFilePath} from './scoped-file-path.ts';
 import type {LocalBuild} from './task-plan.ts';
 import {
@@ -331,8 +336,12 @@ export async function verifyPublishedTask(
       const checked = await run(commands[1]!);
       result = {
         ...checked,
-        stdout: result.stdout + '\n' + checked.stdout,
-        stderr: result.stderr + '\n' + checked.stderr,
+        stdout: [result.stdout, checked.stdout]
+          .filter(text => text.trim())
+          .join('\n'),
+        stderr: [result.stderr, checked.stderr]
+          .filter(text => text.trim())
+          .join('\n'),
         durationMs: result.durationMs + checked.durationMs,
       };
       siteError = checkSite();
@@ -387,7 +396,7 @@ export async function verifyPublishedTask(
       const hashes = new Map<string, string>();
       try {
         for (const [file, content] of changes) {
-          if (/\.html?$/i.test(file) && checkInlineScripts(file, content))
+          if (/\.html?$/i.test(file) && checkGeneratedPage(cwd, file, content))
             hashes.set(file, sha256Text(content));
         }
         if (hashes.size) {
@@ -515,12 +524,7 @@ async function checkSourceSyntax(
           timeoutMs: 15_000,
         });
         if (result.timedOut || result.exitCode !== 0)
-          throw Error(
-            (result.stderr || result.stdout || 'Syntax check failed.').slice(
-              0,
-              1200,
-            ),
-          );
+          throw Error(checkDiagnostic(result, 1200) || 'Syntax check failed.');
         checked.push(file + ' (syntax)');
       } else if (/\.html?$/i.test(file)) {
         checkInlineScripts(file, content);

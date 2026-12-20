@@ -1,4 +1,8 @@
 import {
+  checkDiagnostic,
+  checkExcerpt,
+} from '../verification/testing/check-diagnostic.ts';
+import {
   codingBudget,
   codingFailure,
   verificationStarted,
@@ -171,14 +175,6 @@ export interface ChiefThreadToolContext {
 
 const initialized = new WeakSet<ForgeStore>();
 const integrationLocks = new WorktreeLockManager();
-function checkExcerpt(output: string, limit: number) {
-  if (output.length <= limit) return output;
-  const failure = output.match(/^\s*at .+(?::\d+){2}\b.*$/m)?.[0]?.trim();
-  const separator = failure ? '\n…\n' + failure.slice(-300) + '\n…\n' : '\n…\n';
-  const margin = Math.floor((limit - separator.length) / 2);
-  return output.slice(0, margin) + separator + output.slice(-margin);
-}
-
 function schema(store: ForgeStore) {
   if (initialized.has(store)) return;
   store.db.exec(`
@@ -6849,7 +6845,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             kind: receipt.passed ? 'verified' : 'failed',
             detail: receipt.passed
               ? command
-              : (receipt.stderr || receipt.stdout || '验收失败').slice(-600),
+              : checkDiagnostic(receipt, 600) || '验收失败',
           });
           if (!moduleBaseline && receipt.passed && sha !== thread.baseCommit) {
             const prior = history(thread.id, 'review-required').some(

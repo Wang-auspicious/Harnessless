@@ -1,3 +1,4 @@
+import {checkDiagnostic} from '../verification/testing/check-diagnostic.ts';
 import {
   independentRead,
   validateReviewer,
@@ -2759,7 +2760,7 @@ export class NativeSessionRunner {
                 }
               : {}),
             ...(previousCheck?.passed === false
-              ? {failure: previousCheck.stderr || previousCheck.stdout}
+              ? {failure: checkDiagnostic(previousCheck)}
               : {}),
             ...(current && threadId
               ? {
