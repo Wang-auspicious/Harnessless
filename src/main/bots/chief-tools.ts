@@ -76,7 +76,7 @@ const description: Record<ChiefToolName, string> = {
   bot_wake:
     '唤醒指定专职 Bot 的主聊并读取其模型配置。省略 cliId 和 model 即使用已保存配置。指定不同模型须给出 modelChangeReason 并经用户批准，批准后会修改默认配置。',
   bot_message:
-    '向专职 Bot 派工。主聊共用一个写入会话，独立只读核查可与同一成员的其他工作并行。先用 bot_list 查看队列，合并同项反馈。默认异步投递并使用目标 Bot 的模型。项目核查传当前 repoId 和 readOnly=true，使用独立只读会话，不指定目录或模型。独立审校 Bot 在这种项目范围内默认只读。按任务难度提出不同模型时填写 modelChangeReason，只有用户批准后才会投递。',
+    '向专职 Bot 咨询或发起独立核查。项目实现用 thread_spawn 绑定任务，返修用 thread_steer。先用 bot_list 查看队列，合并同项反馈。默认异步投递并使用目标 Bot 的模型。项目核查传当前 repoId 和 readOnly=true，使用独立只读会话，不指定目录或模型。独立审校 Bot 在这种项目范围内默认只读。按任务难度提出不同模型时填写 modelChangeReason，只有用户批准后才会投递。',
   group_convene:
     '创建或复用绑定真实项目目录的多 Bot 讨论组，让多位专职 Bot 以全权限原生 CLI 真实读码并展开多视角讨论。',
   group_message:
@@ -421,6 +421,17 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
           assignments,
           lookup,
           async task => {
+            if (task.current && !task.active && task.threadId)
+              return {
+                threadId: task.threadId,
+                status: 'published',
+                reused: true,
+                workflowId: task.workflowId,
+                task: task.code,
+                files: task.paths,
+                excluded: task.excluded,
+                check: task.check,
+              };
             const binding = {
               workflowId: task.workflowId,
               code: task.code,
@@ -457,7 +468,7 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
           ok: completed.every(t => !('error' in t)),
           assignments: completed,
           nextStep:
-            'For each local publication use its thread_verify_claim command. One shared check can cover the current published modules. Verify behavior independently. Never run frozen gates for local work or claim acceptance from source checks.',
+            'Review the host check receipts. Use thread_steer for a requested change to an existing publication. Verify the behavior independently before acceptance.',
         };
       },
       bot_list: () => {

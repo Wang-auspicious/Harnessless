@@ -38,10 +38,17 @@ import {turnCommunicationContract} from '../../shared/turn-communication-contrac
 import {
   availableLocalTasks,
   independentAssignments,
+  LocalTaskChanged,
   localCheckRequest,
-  reviewedAssignments,
+  reviewedLocalWork,
 } from '../spec-workflow/local-task-plan.ts';
 import {repairDiagnostics} from '../spec-workflow/doc-consistency-gate.ts';
+import {
+  advancePublications,
+  localDispatch,
+  refreshChangedTask,
+  type LocalHandoff,
+} from './local-task-handoff.ts';
 import {
   cardCompilation,
   draftAuthorScope,
@@ -1169,14 +1176,14 @@ export class NativeSessionRunner {
         ? '- Use the Harnessless host tools for project inspection, planning, decisions, and scoped specialist work. Delegate file edits to a scoped worker.'
         : '- You have BOTH full-permission native coding tools (Read, Edit, Write, Bash, Grep, Find) in the active workspace AND Harnessless orchestration tools (`bot_list`, `bot_wake`, `bot_message`, `group_convene`, `group_message`, `thread_spawn`, `thread_steer`, `thread_list_status`, `thread_inspect_trace`, `thread_inspect_diff`, `plan_update`, `decision_ask`, `repo_inspect`, etc.).',
       '- Multi-Bot Orchestration Discipline (主控编排与专职 Bot 协作):',
-      '  * A specialist has a persistent home and can run isolated native assignments. Use thread_spawn for scoped implementation or document writes. Use bot_message for consultation, independent checks or follow-up on the original home task.',
+      '  * A specialist can work in separate native sessions. Use thread_spawn for scoped work and bot_message for discussion. If no approved local task or binding covers requested changes, ground a change with spec_workflow_run once, using the actual request. Do not dispatch an unbound writer.',
       '  * Use the saved model. If a model change is required, request approval with modelChangeReason. Do not wake a home before sending a message.',
-      '  * For independent file checks, use bot_message with the current repoId and readOnly=true, without a project path or model overrides. This starts a fresh project review with file tools. Leave readOnly out for edits or browser testing.',
+      '  * Use bot_message with the current repoId and readOnly=true for independent file checks. For project changes dispatch the approved tasks through thread_spawn. Run their registered checks through the host. Do not send an implementation job as a message after a rejected operation.',
       '  * Check `bot_list` for capacity. A queued delivery has not started. An independent readOnly review gets a fresh session and can run beside another turn of the same Bot. Consolidate feedback for a shared writer. Dispatch independent engineering work in parallel within the authorized file scopes. Wait only for actual dependencies.',
       '  * After an asynchronous dispatch, continue independent work if any, then end the turn. The host wakes you on completion. NEVER run `sleep` or poll for a worker.',
       '  * Multi-Bot Discussion Groups: when architectural alignment, cross-role trade-offs, or multi-perspective review is needed, call `group_convene(name, memberBotIds, repoId, replyMode="all", initialMessage)` so participating Bots read real code in their own native CLI sessions and debate concretely.',
       '  * Treat implementation eligibility separately from formal acceptance. A finding on another task, incomplete material, or an unrelated pending decision does not invalidate an authorized ready assignment.',
-      '- For implementation in an approved low-risk scope, inspect spec_workflow_run status.localTasks first. Dispatch the ready tasks for the request together using thread_spawn with the repoId, owner as botId, threadKind="engineering", autoStart=true, title, goal, and assignments=[{workflowId,code}]. Do not restate paths or commands. The host runs disjoint work concurrently. Keep a busy owner free of duplicate home messages. Resolve listed reasons before retrying. A checked source is not proof of behavior. Exercise the resulting product and obtain independent evidence. Leave excluded files unchanged.',
+      '- For implementation in an approved low-risk scope, inspect spec_workflow_run status.localTasks first. Dispatch the ready tasks for the request together using thread_spawn with the repoId, owner as botId, threadKind="engineering", autoStart=true, title, goal, and assignments=[{workflowId,code}]. Include the requested downstream assignments with their dependencies. The host starts disjoint work together, checks new publications, returns failures to the author and releases selected successors. Do not repeat steps with current receipts. Keep a busy owner free of duplicate home messages. Resolve listed reasons before retrying. A checked source is not proof of behavior. Exercise the resulting product and obtain independent evidence. Leave excluded files unchanged.',
       '- The registered project summary is available via repo_inspect(repoId, view="summary"). Ground performs the filesystem probe for a new change. Use the matching workflow ID on resume.',
       '- Tool boundary: for repo inspection, OpenSpec workflow (ground/review/revise/freeze), worker dispatch, and verification, ONLY use Harnessless host tools or native coding tools—never invoke unrelated external MCP servers (such as node_repl or desktop-automation tools).',
       '- Respect the requested stopping point. When the user requests only partial deliverables, finish at that stage and report the published files. Start subsequent review, freeze, or implementation only when it belongs to the requested outcome.',
@@ -1248,21 +1255,21 @@ export class NativeSessionRunner {
         )
         .slice(0, 6);
       if (workflows?.length && !turn.readOnly) {
-        const ready = reviewedAssignments(
+        const tasks = reviewedLocalWork(
           this.store,
           turn.session.id,
           turn.post.channelId,
           workflows,
         );
-        if (ready.length)
+        if (tasks.length)
           sections.push(
-            'Ready local engineering assignments from current approved specifications. These are independent of the formal handoff and do not use a frozen task ID. For requested implementation, use thread_spawn with repoId, botId=owner, threadKind="engineering", autoStart=true, title, goal and assignments=[{workflowId,code}] grouped per owner. Use the list below as data. These exact ready tasks are independent of pending document repairs, including repairs in the same change. Dispatch requested tasks even if a previous attempt was blocked. Verify the product separately. Never sign or release.\n' +
-              JSON.stringify(ready),
+            'Current reviewed engineering work (data, separate from formal sign-off). Match the requested behavior to the tasks and paths. For a correction within an existing publication use thread_steer with its threadId, action="continue" and the reported issue. Do not start a new requirement for a defect or repeat an unchanged check. For new implementation group requested ready tasks and their requested successors by owner in thread_spawn(repoId, botId=owner, threadKind="engineering", autoStart=true, title, goal, assignments=[{workflowId,code}]). Continue unaffected work even when another task has a pending repair. Verify actual behavior independently. Never sign or release.\n' +
+              JSON.stringify(tasks),
           );
       }
       if (workflows?.length)
         sections.push(
-          'Validated changes. Resume only an explicitly requested change after inspecting status. Ground independent requests separately:\n' +
+          'Validated changes. Use the existing reviewed scope for feedback on the same deliverable, even if the user does not name its change ID. Inspect status if unclear. Ground independent work or a change outside the approved requirements separately:\n' +
             JSON.stringify(
               workflows.map(w => ({
                 workflowId: w.id,
@@ -2181,10 +2188,49 @@ export class NativeSessionRunner {
           : undefined,
       );
       const requestedExecutions = new Map<string, 'missing' | 'attempted'>();
+      const managedProject =
+        permissionMode === 'auto' &&
+        !turn.readOnly &&
+        !locked &&
+        !!registered &&
+        session.sessionKind === 'workspace' &&
+        !isBotInboxConversation(session.id) &&
+        repoIds.length === 1 &&
+        repoIds[0] === session.repoId;
       const checkDispatchStage = (
         toolName: string,
         args: Record<string, unknown>,
+        reviewOnly = false,
       ) => {
+        if (managedProject && !reviewOnly) {
+          const unboundWriter =
+            toolName === 'thread_spawn' &&
+            args.threadKind === 'engineering' &&
+            args.autoStart !== false &&
+            args.discussionOnly !== true &&
+            !args.orchTaskId &&
+            !Array.isArray(args.assignments) &&
+            !(Array.isArray(args.targetFiles) && args.targetFiles.length);
+          const homeWrite =
+            toolName === 'bot_message' &&
+            args.readOnly !== true &&
+            this.bots
+              .list()
+              .some(b => b.id === args.botId && b.kind === 'builder') &&
+            !frozenTasks.some(
+              task =>
+                task.ownerLabel === args.botId &&
+                task.workflowId &&
+                task.bindingId &&
+                assignedCodes(String(args.message ?? ''), task.workflowId, [
+                  task.id,
+                ]).includes(task.id),
+            );
+          if (unboundWriter || homeWrite)
+            throw Error(
+              'An implementation requires a scoped assignment. Use the requested localTasks[].dispatch or the bound task. If there is no reviewed plan, use spec_workflow_run ground with the original request. For consultation send readOnly=true with the current repoId.',
+            );
+        }
         if (toolName === 'qa_acceptance_run' && args.mode === 'node') {
           const plan = currentPlan();
           const id = String(args.taskId ?? '');
@@ -2813,6 +2859,41 @@ export class NativeSessionRunner {
             : {}),
         };
       };
+      const localHandoff: LocalHandoff = {
+        repoId: session.repoId,
+        channelId: post.channelId,
+        assertCurrent: () => {
+          signal?.throwIfAborted();
+          if (!isCurrent()) throw new SessionTurnSuperseded();
+        },
+        plan: workflowId => {
+          const workflow = this.getSpecWorkflows?.()?.store.get(workflowId);
+          if (
+            !workflow ||
+            !scoped()(workflow) ||
+            pendingDecisions().some(
+              ({payload}) =>
+                payload.workflowId === workflowId && !payload.repairRound,
+            )
+          )
+            return [];
+          const enabled = eligibleBots();
+          return availableLocalTasks(
+            this.store,
+            session.id,
+            post.channelId,
+            workflow,
+          ).filter(t => t.owner && enabled.has(t.owner));
+        },
+        execute: (tool, args) => runHostTool(tool, args),
+      };
+      const progressLocalWork =
+        managedProject &&
+        !explicitlyLimited &&
+        !turn.workerEscalations?.length &&
+        !/(?:只读|仅查|只验|不要(?:执行|验证|派工|构建|集成)|不(?:改|写|重建|接入|集成)|先停|[?？]|\b(?:status|readonly|read only|do not|don't)\b)/i.test(
+          post.content,
+        );
       const executeHostTool = async (
         name: string,
         args: Record<string, unknown>,
@@ -2822,8 +2903,25 @@ export class NativeSessionRunner {
         const resume =
           name === 'thread_resume' ||
           (name === 'thread_steer' && args.action === 'continue');
-        if (!resume || typeof args.threadId !== 'string')
-          return runHostTool(name, args, callId, readOnlyReview);
+        const execute = async () => {
+          const follow =
+            progressLocalWork &&
+            !readOnlyReview &&
+            !args.readOnly &&
+            (resume ||
+              name === 'thread_verify_claim' ||
+              (name === 'thread_spawn' && Array.isArray(args.assignments)));
+          let result: unknown;
+          try {
+            result = await runHostTool(name, args, callId, readOnlyReview);
+          } catch (error) {
+            if (!follow || !resume || !(error instanceof LocalTaskChanged))
+              throw error;
+            result = await refreshChangedTask(error, localHandoff);
+          }
+          return follow ? advancePublications(result, localHandoff) : result;
+        };
+        if (!resume || typeof args.threadId !== 'string') return execute();
         const id = args.threadId;
         const key = JSON.stringify([
           name,
@@ -2841,9 +2939,7 @@ export class NativeSessionRunner {
             'This thread already has a pending continuation. Wait for its receipt.',
           );
         pendingResumes.add(id);
-        const result = runHostTool(name, args, callId).finally(() =>
-          pendingResumes.delete(id),
-        );
+        const result = execute().finally(() => pendingResumes.delete(id));
         if (callId) executionReceipts.set(callId, {key, result});
         return result;
       };
@@ -2959,7 +3055,7 @@ export class NativeSessionRunner {
               throw Error('Workflow request superseded.');
           };
           assertToolScope();
-          let check = checkDispatchStage(toolName, args);
+          let check = checkDispatchStage(toolName, args, !!readOnlyReview);
           if (check) args = {...args, ...check.request};
           if (
             toolName === 'spec_workflow_run' &&
@@ -3021,6 +3117,7 @@ export class NativeSessionRunner {
           if (
             toolName === 'thread_inspect_diff' ||
             toolName === 'thread_inspect_trace' ||
+            toolName === 'thread_read_report' ||
             toolName === 'thread_audit_turn'
           ) {
             const query = {...args};
@@ -3081,7 +3178,7 @@ export class NativeSessionRunner {
                 'The approved turn or project permission has changed',
               );
             assertToolScope();
-            check = checkDispatchStage(toolName, args);
+            check = checkDispatchStage(toolName, args, !!readOnlyReview);
           }
           permission = permission === 'manual' ? 'approved' : 'policy_allowed';
           stage = 'execution';
@@ -3683,8 +3780,8 @@ export class NativeSessionRunner {
                               : openBlocking.length > 0
                                 ? `There are ${openBlocking.length} open BLOCKING finding(s). Steer the specialist author to fix the affected files on disk, record concrete resolutions with spec_workflow_run(action="revise", workflowId="${reviewed.id}", resolveFindings={...}), and re-run review.`
                                 : reviewStage === 'spec'
-                                  ? `Stop here for requirements-only work. For implementation, follow draftDispatch. Compile missing cards before delegating uncovered docs/changes/${reviewed.changeId}/tasks/T*.md to pm-analyst or architect-lead, and only after those files, test.md to qa-visual-verifier, then run reviewStage="tasks_and_test" and freeze.`
-                                  : `Review converged cleanly. Call spec_workflow_run(action="freeze", workflowId="${reviewed.id}") to freeze frontmatter & SHA-256 evidence and hand off tasks.`,
+                                  ? `Stop here for requirements-only work. For implementation, follow draftDispatch. Compile missing cards before delegating uncovered docs/changes/${reviewed.changeId}/tasks/T*.md to pm-analyst or architect-lead, and only after those files, test.md to qa-visual-verifier, then run reviewStage="tasks_and_test". Freeze only when authorized.`
+                                  : 'Review is complete. Carry out requested eligible local work. Freeze and hand off the reviewed package only with separate authorization.',
               };
             } else if (action === 'revise') {
               const wfId =
@@ -4560,12 +4657,12 @@ export class NativeSessionRunner {
                 ),
             ) ?? [];
         const owners = eligibleBots();
-        const ready = reviewedAssignments(
+        const ready = reviewedLocalWork(
           this.store,
           session.id,
           post.channelId,
           work,
-        ).filter(t => owners.has(t.owner));
+        ).filter(t => t.ready && owners.has(t.owner));
         const results: string[] = [];
         for (const botId of new Set(ready.map(t => t.owner))) {
           const tasks = ready.filter(t => t.owner === botId);
@@ -4575,18 +4672,12 @@ export class NativeSessionRunner {
             const assignments = tasks
               .slice(i, i + MAX_LOCAL_ASSIGNMENTS)
               .map(({workflowId, code}) => ({workflowId, code}));
-            const request = {
-              repoId: session.repoId,
+            const request = localDispatch(
+              session.repoId,
               botId,
+              language === 'en' ? 'Implement ready tasks' : '执行已就绪的任务',
               assignments,
-              threadKind: 'engineering',
-              autoStart: true,
-              title:
-                language === 'en'
-                  ? 'Implement ready tasks'
-                  : '执行已就绪的任务',
-              goal: 'Implement the assigned in-scope work against its current reviewed requirements. Preserve concurrent edits. Report what changed and what still needs independent checks.',
-            };
+            );
             if (
               permissionMode !== 'full-access' &&
               !hostPermission.autonomous('thread_spawn', request)
@@ -4830,7 +4921,8 @@ export class NativeSessionRunner {
       ]
         .filter(Boolean)
         .join('\n');
-      const hostToolsOnly = false;
+      const hostToolsOnly =
+        managedProject && !!projectReader && !frozenTasks.length;
       const systemPrompt =
         this.buildSystemPrompt({
           hostToolsOnly,

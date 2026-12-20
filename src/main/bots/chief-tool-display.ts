@@ -273,6 +273,37 @@ export function chiefToolOutput(result: unknown): string | undefined {
     if (lines.length) return lines.join('\n').slice(0, 8000);
   }
   const selected: Record<string, unknown> = {};
+  for (const field of ['assignments', 'handoff'] as const) {
+    const rows = record[field];
+    if (!Array.isArray(rows)) continue;
+    selected[field] = rows.slice(0, 16).flatMap(row => {
+      if (!row || typeof row !== 'object') return [];
+      const entry: Record<string, unknown> = {};
+      for (const key of [
+        'workflowId',
+        'task',
+        'code',
+        'threadId',
+        'status',
+        'check',
+        'error',
+        'tool',
+        'blocked',
+        'passed',
+        'exitCode',
+        'submitted',
+        'reused',
+      ]) {
+        const value: unknown = row[key];
+        if (typeof value === 'string') entry[key] = value.slice(0, 350);
+        if (typeof value === 'number' || typeof value === 'boolean')
+          entry[key] = value;
+      }
+      const waiting = compactStringList(row.waitingFor);
+      if (waiting) entry.waitingFor = waiting;
+      return Object.keys(entry).length ? [entry] : [];
+    });
+  }
   const publication = publicationSummary(
     record.draftPublication ?? record.lastDraftPublication,
   );

@@ -98,6 +98,14 @@ export function permittedSource(file: string) {
   return SOURCE.test(file) && permittedBuildPath(file);
 }
 
+export function mentionsFile(text: string, file: string) {
+  const escaped = file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(
+    '(?:^|[^\\w./\\\\-])(?:\\./)?' + escaped + '(?![\\w/\\\\-]|\\.[\\w.-])',
+    'u',
+  ).test(text);
+}
+
 export function eligibleData(file: string) {
   return (
     isSafeRelativeFilePath(file) &&
@@ -113,6 +121,8 @@ export function readCheckSource(root: string, file: string) {
 }
 
 export function readLocalInput(root: string, file: string) {
+  if (permittedSource(file) && !eligibleData(file))
+    return readCheckSource(root, file);
   if (!eligibleData(file)) throw Error('Not a permitted local input: ' + file);
   return readLocalSource(root, file, 16 * 1024 * 1024);
 }

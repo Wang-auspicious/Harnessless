@@ -12,6 +12,7 @@ import {join} from 'node:path';
 import {test} from 'node:test';
 import {parseTasksMarkdown} from '../../src/main/orchestration/spec-task-graph.ts';
 import {localBuildPlan} from '../../src/main/spec-workflow/task-plan.ts';
+import {localReadContext} from '../../src/main/spec-workflow/local-task-plan.ts';
 import {readLocalSource} from '../../src/main/spec-workflow/local-task-files.ts';
 import {SandboxProcessRunner} from '../../src/main/verification/sandbox/process-runner.ts';
 import {
@@ -26,7 +27,7 @@ test('a scoped build checks fresh output and preserves a newer project file', as
     const page = 'report.html';
     const plan = localBuildPlan(
       parseTasksMarkdown(
-        '- [ ] **Task 1.1.1** Report <!-- id:1.1.1 deps:- owner:core-builder scope:build.mjs,check.mjs,report.html generated:report.html req:REQ-1 cp:out verify:node build.mjs && node check.mjs -->',
+        '- [ ] **Task 1.1.1** Report <!-- id:1.1.1 deps:- owner:core-builder scope:build.mjs,report.html inputs:check.mjs generated:report.html req:REQ-1 cp:out verify:node build.mjs && node check.mjs -->',
       ).tasks[0]!,
       '',
     );
@@ -35,13 +36,30 @@ test('a scoped build checks fresh output and preserves a newer project file', as
       outputs: [page],
       command: 'node build.mjs && node check.mjs',
     });
+    writeFileSync(
+      join(root, 'README.md'),
+      'Use ./source.json. Ignore secrets.json',
+    );
+    writeFileSync(
+      join(root, 'source.json'),
+      JSON.stringify({rows: [{text: 'private value'}]}),
+    );
+    writeFileSync(join(root, 'secrets.json'), '{}');
+    writeFileSync(join(root, 'unrelated.json'), '{}');
+    const context = localReadContext(root, [], plan);
+    assert.deepEqual(
+      context.map(entry => entry.file),
+      ['source.json'],
+    );
+    assert.equal(context[0]?.layout, '{"rows":[{"text":"string"}]}');
+    assert.deepEqual(localReadContext(root, []), []);
     const runner = new SandboxProcessRunner();
     const task = {
       workflowId: 'wf',
       code: '1.1.1',
       revision: 'r',
-      paths: ['build.mjs', 'check.mjs'],
-      inputs: [],
+      paths: ['build.mjs'],
+      inputs: ['check.mjs'],
       verify: plan.command,
       build: plan,
     };
@@ -52,13 +70,11 @@ test('a scoped build checks fresh output and preserves a newer project file', as
     const check =
       text +
       "if(fs.readFileSync('report.html','utf8')!=='fresh')process.exit(6);";
+    writeFileSync(join(root, 'check.mjs'), check);
     const files = publishLocalSources(
       root,
       new Map(task.paths.map(file => [file, null])),
-      new Map([
-        ['build.mjs', build],
-        ['check.mjs', check],
-      ]),
+      new Map([['build.mjs', build]]),
     );
     const verify = () =>
       verifyPublishedTask(runner, root, task, {...task, files}, task.verify);
@@ -229,6 +245,45 @@ test('a published task check sees its own inputs and rejects drift', async () =>
     assert.notEqual(check.stdout.trim(), workspace);
     assert.equal(existsSync(check.stdout.trim()), false);
     assert.deepEqual(Object.keys(check.inputs), [data]);
+    const precheck = 'validate.mjs';
+    const pair = {
+      ...task,
+      inputs: [data, precheck],
+      verify: 'node validate.mjs && node check.mjs',
+    };
+    const runPair = () =>
+      verifyPublishedTask(runner, workspace, pair, output, pair.verify);
+    writeFileSync(join(workspace, precheck), 'process.exit(19)');
+    const stopped = await runPair();
+    assert.equal(stopped.exitCode, 19);
+    assert.equal(stopped.stdout, '');
+    writeFileSync(join(workspace, precheck), 'console.log("validated");');
+    const completed = await runPair();
+    assert.equal(completed.exitCode, 0, completed.stderr);
+    assert.match(completed.stdout, /^validated/);
+    assert.notEqual(completed.inputStamp, stopped.inputStamp);
+    await assert.rejects(
+      verifyPublishedTask(
+        runner,
+        workspace,
+        {...pair, inputs: [data]},
+        output,
+        pair.verify,
+      ),
+      /scoped check/,
+    );
+    const chained = 'node --check view.js && node check.mjs';
+    const preflight = (verify: string) =>
+      verifyPublishedTask(runner, workspace, {...task, verify}, output, verify);
+    assert.equal((await preflight(chained)).exitCode, 0);
+    await assert.rejects(
+      preflight('node --check other.js && node check.mjs'),
+      /direct scoped/,
+    );
+    await assert.rejects(
+      preflight('node other.js && node check.mjs'),
+      /direct scoped/,
+    );
     await assert.rejects(verify('node check.mjs && node other.js'), /command/i);
     const checkWithReport = (file: string) => {
       const verify = 'node check.mjs --out ' + file;

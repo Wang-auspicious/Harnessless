@@ -179,6 +179,8 @@ test('structured task plans preserve dependencies and compile only unfinished, a
   const second = {
     ...first,
     key: 'draw',
+    inputs: [],
+    generated: [],
     title: '绘制坐标',
     deps: ['parse'],
     scope: ['src/draw.ts'],

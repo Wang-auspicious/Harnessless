@@ -750,7 +750,7 @@ export async function executeScopedBotEdit(input: {
           : '') +
         'Plan implementation from the read-only approved specifications. Return ONLY JSON conforming to the supplied schema. Use unique task keys, deps referencing keys, at most ' +
         DEFAULT_MAX_SCOPED_FILES +
-        ' exact relative files per task, real verification commands, ordered concrete steps, limits and observable expected outcomes in the user language. Keep integration after its dependencies. Use plain text only inside fields. Never include Markdown task rows, HTML metadata, directory scopes or Mermaid arrows. The host renders numbering, ownership (core-builder), stages, Markdown and cards. No tools, no placeholder documents. Schema: ' +
+        ' exact relative files per task, real verification commands, ordered concrete steps, limits and observable expected outcomes in the user language. Split independently testable outputs. Use inputs for existing read-only source, data or check scripts. Refer to requirements by ID. Put the builder and generated output in scope and declare generated only in that final integration task. Use the exact build && check commands. Use empty arrays when absent. Keep integration after its dependencies. Use plain text only inside fields. Never include Markdown task rows, HTML metadata, directory scopes or Mermaid arrows. The host renders numbering, ownership (core-builder), stages, Markdown and cards. No tools, no placeholder documents. Schema: ' +
         JSON.stringify(taskPlanSchema.json)
       : [
           useNativeWorktreeTools
@@ -958,7 +958,7 @@ export async function executeScopedBotEdit(input: {
         : '',
       ...(planning
         ? [
-            'Plan changes to the approved product. List each file the worker will change separately, reusing existing project paths. Never schedule authoring or checking this plan or its task cards. Exercise the resulting product.',
+            'Plan changes to the approved product. List each file the worker will change separately, reusing existing project paths. Never schedule authoring or checking this plan or its task cards. Include existing data and verification scripts used by a task under inputs if read-only. List generated files under generated and scope on a single integration task. Exercise the resulting product with its existing data.',
             taskOwnership,
             taskCheckFormat,
           ]

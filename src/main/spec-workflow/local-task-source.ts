@@ -15,15 +15,13 @@ import {tmpdir} from 'node:os';
 import {dirname, join, posix, relative, resolve} from 'node:path';
 import {browserCheckRuntime} from '../verification/sandbox/chromium.ts';
 import {browserArtifacts} from '../verification/testing/executor.ts';
-import {parseCommandChain} from '../verification/sandbox/command-chain.ts';
+import {localCheckCommands} from './local-task-command.ts';
 import {atomicWriteFileSync} from '../persistence/atomic-file-write.ts';
 import {sha256Text} from '../core/canonical-json.ts';
 import type {ISandboxProcessRunner} from '../verification/sandbox/contracts.ts';
 import {
   readLocalSource,
-  permittedSource,
   localInputStamp,
-  permittedBuildPath,
   readLocalInput,
   MAX_BUILD_FILE_BYTES,
   readCheckSource,
@@ -41,69 +39,6 @@ type LocalCheck = LocalTaskBinding & {
   readonly build?: LocalBuild;
   readonly supportingFiles?: Readonly<Record<string, string>>;
 };
-
-type CheckSpec = Pick<
-  LocalCheck,
-  'verify' | 'paths' | 'inputs' | 'build' | 'supportingFiles'
->;
-
-function reportPath(task: CheckSpec, args: readonly string[]) {
-  if (!args.length) return;
-  const [flag, file] = args;
-  const sources = [
-    ...task.paths,
-    ...task.inputs,
-    ...Object.keys(task.supportingFiles ?? {}),
-  ];
-  if (
-    args.length !== 2 ||
-    flag !== '--out' ||
-    !file ||
-    !/^[\p{L}\p{N}._/-]+\.json$/iu.test(file) ||
-    file.startsWith('-') ||
-    !permittedBuildPath(file.replace(/^\.isolated\//, '')) ||
-    sources.some(path => path.toLowerCase() === file.toLowerCase())
-  )
-    throw Error('Expected a separate relative JSON report for this check.');
-  return file;
-}
-
-export function localCheckCommands(task: CheckSpec, command: string) {
-  const steps = parseCommandChain(command);
-  if (
-    command !== task.verify.trim() ||
-    steps.length !== (task.build ? 2 : 1) ||
-    (task.build && task.build.command !== command)
-  )
-    throw Error('Expected the exact task check command: ' + task.verify);
-  return steps.map(({executable, args}) => {
-    const flag = executable === 'node' ? '--test' : '-B';
-    const flags = args[0] === flag ? [flag] : [];
-    const script = args[flags.length]?.replace(/^\.\//, '');
-    const options = args.slice(flags.length + 1);
-    if (
-      !script ||
-      (task.build && (!task.paths.includes(script) || options.length)) ||
-      !(
-        (executable === 'node' && /\.(?:[cm]?js|ts)$/i.test(script)) ||
-        (/^python3?$/.test(executable) && /\.py$/i.test(script))
-      )
-    )
-      throw Error('Expected a direct scoped check command: ' + task.verify);
-    if (!permittedSource(script))
-      throw Error('Not a permitted check source: ' + script);
-    const offset = ['--self-test', '--check'].includes(options[0] ?? '')
-      ? 1
-      : 0;
-    const report = reportPath(task, options.slice(offset));
-    return {
-      executable,
-      script,
-      report,
-      args: [...flags, './' + script, ...options],
-    };
-  });
-}
 
 function checkFiles(
   root: string,
@@ -239,10 +174,10 @@ export function checkInputStamp(
   paths: readonly string[],
   command: string,
 ) {
-  const [check] = localCheckCommands(
-    {paths, inputs: [], verify: command},
+  const check = localCheckCommands(
+    {paths, inputs: Object.keys(inputs), verify: command},
     command,
-  );
+  ).at(-1);
   const runtime =
     check?.executable === 'node'
       ? browserCheckRuntime(readCheckSource(workspace, check.script) ?? '')
@@ -311,8 +246,8 @@ export async function verifyPublishedTask(
       });
     let result = await run(commands[0]!);
     let changes: Map<string, string> | undefined;
-    if (build && !result.timedOut && result.exitCode === 0) {
-      changes = build.outputs();
+    if (commands[1] && !result.timedOut && result.exitCode === 0) {
+      changes = build?.outputs();
       const checked = await run(commands[1]!);
       result = {
         ...checked,
@@ -320,10 +255,12 @@ export async function verifyPublishedTask(
         stderr: result.stderr + '\n' + checked.stderr,
         durationMs: result.durationMs + checked.durationMs,
       };
-      const after = build.outputs();
-      for (const [file, content] of changes) {
-        if (after.get(file) !== content)
-          throw Error('Verification changed the generated file: ' + file);
+      if (build && changes) {
+        const after = build.outputs();
+        for (const [file, content] of changes) {
+          if (after.get(file) !== content)
+            throw Error('Verification changed the generated file: ' + file);
+        }
       }
     }
     build?.validate();
