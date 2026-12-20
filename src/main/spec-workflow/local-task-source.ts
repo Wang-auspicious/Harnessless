@@ -159,17 +159,32 @@ function moduleTypes(root: string, paths: readonly string[]) {
 }
 
 function failedStepDetails(steps: unknown) {
-  if (!Array.isArray(steps)) return '';
+  if (!Array.isArray(steps)) return;
+  let completed = false;
+  let failedAfterProgress = false;
   const causes = new Map<string, Set<string>>();
   for (const [index, item] of steps.entries()) {
     if (!item || typeof item !== 'object') continue;
     const step = item as Record<string, unknown>;
+    const assertionFailed =
+      step.status === 'fail' ||
+      step.status === 'failed' ||
+      (step.passed === false && !step.status);
     if (
+      !assertionFailed &&
       step.passed !== false &&
-      (typeof step.status !== 'string' ||
-        !['failed', 'fail', 'error', 'timed_out'].includes(step.status))
-    )
+      step.status !== 'error' &&
+      step.status !== 'timed_out'
+    ) {
+      if (
+        step.passed === true ||
+        step.status === 'pass' ||
+        step.status === 'passed'
+      )
+        completed = true;
       continue;
+    }
+    if (completed && assertionFailed) failedAfterProgress = true;
     const name = typeof step.name === 'string' ? step.name.trim() : '';
     const reason = [step.reason, step.error, step.message].find(
       (s): s is string => typeof s === 'string' && !!s.trim(),
@@ -191,15 +206,19 @@ function failedStepDetails(steps: unknown) {
     );
     causes.set(why, names);
   }
-  return [...causes]
+  if (!causes.size) return;
+  const detail = [...causes]
     .slice(0, 4)
     .map(([why, names]) => [...names].slice(0, 4).join(', ') + ': ' + why)
     .join('\n');
+  return {detail, failedAfterProgress};
 }
 
-function reportFailure(value: Record<string, unknown>) {
-  const detail = failedStepDetails(value.steps);
-  if (detail) return checkExcerpt('Failed steps: ' + detail, 1200);
+function reportFailure(
+  value: Record<string, unknown>,
+  steps = failedStepDetails(value.steps),
+) {
+  if (steps) return checkExcerpt('Failed steps: ' + steps.detail, 1200);
   if (value.passed === false) {
     return typeof value.error === 'string' && value.error.trim()
       ? value.error
@@ -230,7 +249,14 @@ function reportFailure(value: Record<string, unknown>) {
   return undefined;
 }
 
-function readCheckReport(cwd: string, file: string) {
+interface LocalCheckReport {
+  readonly error?: string;
+  readonly digest?: string;
+  readonly images?: ReturnType<typeof browserArtifacts>;
+  readonly failedAfterProgress?: boolean;
+}
+
+function readCheckReport(cwd: string, file: string): LocalCheckReport {
   let text: string | null;
   try {
     text = readLocalSource(cwd, file, MAX_BUILD_FILE_BYTES);
@@ -263,8 +289,10 @@ function readCheckReport(cwd: string, file: string) {
       if (isSafeRelativeFilePath(path)) requested.add(path);
     }
   }
+  const steps = failedStepDetails(report.steps);
   return {
-    error: reportFailure(report),
+    error: reportFailure(report, steps),
+    failedAfterProgress: steps?.failedAfterProgress,
     digest: sha256Text(text),
     images: requested.size ? browserArtifacts(folder, requested) : [],
   };
@@ -403,11 +431,14 @@ export async function verifyPublishedTask(
       }
     }
     const {report: reportFile, site} = commands.at(-1)!;
-    let report = siteError
+    let report: LocalCheckReport | undefined = siteError
       ? {error: siteError}
       : reportFile
         ? readCheckReport(cwd, reportFile)
         : undefined;
+    const browserStepFailed = Boolean(
+      siteInput && browser && !preparationFailed && report?.failedAfterProgress,
+    );
     if (
       !report &&
       result.exitCode === 0 &&
@@ -503,6 +534,7 @@ export async function verifyPublishedTask(
       ...result,
       report,
       preparationFailed,
+      browserStepFailed,
       inputs,
       inputStamp: build
         ? undefined

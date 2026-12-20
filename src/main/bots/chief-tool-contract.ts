@@ -135,10 +135,20 @@ export const chiefToolSchemas = {
       orchTaskId: dslOptional(dslIdentifier),
       assignments: dslOptional(
         dslArray(
-          dslObject({
-            workflowId: dslIdentifier,
-            code: dslString(80, 1, /^[\w-]+(?:\.[\w-]+)*$/),
-          }),
+          dslObject(
+            {
+              workflowId: dslIdentifier,
+              code: dslString(80, 1, /^[\w-]+(?:\.[\w-]+)*$/),
+              correction: dslOptional(
+                dslObject({
+                  threadId: dslIdentifier,
+                  publication: dslInteger(1, Number.MAX_SAFE_INTEGER),
+                  instruction: goal,
+                }),
+              ),
+            },
+            ['correction'],
+          ),
           1,
           MAX_LOCAL_ASSIGNMENTS,
         ),

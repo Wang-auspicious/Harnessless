@@ -324,7 +324,7 @@ function routineOperation(
   session: MasterSession,
   scope: AutoScope,
   store: ForgeStore,
-) {
+): boolean {
   const only = (...keys: string[]) =>
     Object.keys(args).every(k => keys.includes(k));
   const bot = args.botId;
@@ -988,6 +988,21 @@ function routineOperation(
         return false;
       const request = chiefToolSchemas.thread_spawn.parse(args);
       return !!request.assignments?.every(ref => {
+        if (
+          ref.correction &&
+          !routineOperation(
+            'thread_steer',
+            {
+              threadId: ref.correction.threadId,
+              instruction: ref.correction.instruction,
+              action: 'continue',
+            },
+            session,
+            scope,
+            store,
+          )
+        )
+          return false;
         const workflow = records.find(w => w.id === ref.workflowId);
         return (
           !!workflow &&

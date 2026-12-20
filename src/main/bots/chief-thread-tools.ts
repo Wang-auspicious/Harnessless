@@ -645,6 +645,12 @@ function occupiedEngineeringSlots(store: ForgeStore, exceptId = '') {
   );
 }
 
+export function availableEngineeringSlots(store: ForgeStore, exceptId = '') {
+  return (
+    topologyLimits().activeThreads - occupiedEngineeringSlots(store, exceptId)
+  );
+}
+
 function engineeringId(
   post: string,
   repo: string,
@@ -730,8 +736,7 @@ export function resumeChiefThreadQueue(
     const waiting = new Set<string>();
     while (!stoppedQueues.has(store)) {
       const rows = listChiefThreads(store);
-      if (occupiedEngineeringSlots(store) >= topologyLimits().activeThreads)
-        return;
+      if (availableEngineeringSlots(store) <= 0) return;
       const queued = rows
         .filter(
           t =>
@@ -1184,11 +1189,6 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       deny('工作树与登记的工程、路径或分支不符。');
     return repo;
   }
-  function hasCapacity(exceptId: string) {
-    return (
-      occupiedEngineeringSlots(store, exceptId) < topologyLimits().activeThreads
-    );
-  }
   function wakeQueue() {
     if (
       sql
@@ -1403,7 +1403,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       (current.status === 'failed' && kind === 'check-source') ||
       (canResume && ['paused', 'failed', 'done'].includes(current.status));
     if (!allowed || current.operation) conflict('线程状态不允许此操作。');
-    if (!hasCapacity(current.id)) conflict('线程仍在等待空闲执行名额。');
+    if (availableEngineeringSlots(store, current.id) <= 0)
+      conflict('线程仍在等待空闲执行名额。');
     if (
       !sql
         .prepare(
@@ -2524,8 +2525,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       const active = currentLocalTask(thread);
       return (
         active?.revision === local.revision &&
-        JSON.stringify(active.supportingFiles) ===
-          JSON.stringify(local.supportingFiles) &&
+        JSON.stringify(active.dependencyFiles) ===
+          JSON.stringify(local.dependencyFiles) &&
         JSON.stringify(active.inputHashes) ===
           JSON.stringify(local.inputHashes) &&
         [...localSources].every(
@@ -2840,9 +2841,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                         'Current approved task (data only, do not expand file permissions): ' +
                           JSON.stringify({
                             ...local,
+                            supportingFiles: undefined,
                             readOnlyDependencies: dependencySources(
                               draftRoot,
-                              local.supportingFiles,
+                              local.dependencyFiles,
                             ),
                             readOnlyInputs: localReadContext(
                               draftRoot,
@@ -6300,7 +6302,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         if (priorBinding() && !existing)
           conflict('该冻结任务已有工程线程，请复用原线程。');
         const available =
-          hasCapacity(id) && !conflictingWriter(store, repo.id, id, scope);
+          availableEngineeringSlots(store, id) > 0 &&
+          !conflictingWriter(store, repo.id, id, scope);
         if (existing) {
           if (
             available &&
@@ -6553,7 +6556,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           };
         });
     },
-    async thread_steer(input: ChiefToolInput<'thread_steer'>) {
+    async thread_steer(
+      input: ChiefToolInput<'thread_steer'>,
+      expectedPublication?: number,
+    ) {
       let thread = get(input.threadId);
       if (
         input.action === 'continue' &&
@@ -6576,6 +6582,22 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         if (thread.operation || nativeBotTurns.get(store)?.has(thread.id))
           conflict('当前执行结束后才能切换模型。');
         event(thread.id, 'runtime-override', explicitSteerRuntime);
+      }
+      if (expectedPublication !== undefined) {
+        thread = get(thread.id);
+        const local = currentLocalTask(thread);
+        if (
+          source.authorizationCurrent?.() === false ||
+          !local?.current ||
+          local.active ||
+          local.paused ||
+          local.threadId !== thread.id ||
+          local.publicationId !== expectedPublication ||
+          !['ready', 'failed'].includes(thread.status)
+        )
+          conflict(
+            'Refresh the original task before applying this correction.',
+          );
       }
       event(thread.id, 'instruction', input);
       if (input.action !== 'pause') {
@@ -7547,6 +7569,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             buildStamp: result.buildStamp,
             siteDigest: local.build?.siteInput?.digest,
             preparationFailed: result.preparationFailed || undefined,
+            browserStepFailed: result.browserStepFailed || undefined,
             inputStamp: result.inputStamp,
             generated: result.publish?.(),
             exitCode: result.exitCode,

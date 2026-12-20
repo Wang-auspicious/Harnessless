@@ -195,24 +195,55 @@ function referencedInputs(
   return [...inputs];
 }
 
+function sourceExcerpts(files: ReadonlyMap<string, string>, budget: number) {
+  const excerpts = new Map<string, string>();
+  const marker = '\n[... source omitted ...]\n';
+  const bySize = [...files].sort(
+    (a, b) => a[1].length - b[1].length || a[0].localeCompare(b[0]),
+  );
+  for (const [file, content] of bySize) {
+    const share = Math.floor(budget / (files.size - excerpts.size));
+    let text = content;
+    if (text.length > share) {
+      const available = share - marker.length;
+      if (available < 2) {
+        text = marker.slice(0, share);
+      } else {
+        const tail = Math.ceil(available / 3);
+        const start = content.slice(0, available - tail);
+        const end = content.slice(-tail);
+        const lastLine = start.lastIndexOf('\n');
+        const firstLine = end.indexOf('\n');
+        const head =
+          lastLine >= start.length / 2 ? start.slice(0, lastLine) : start;
+        const suffix =
+          firstLine >= 0 && firstLine < end.length / 2
+            ? end.slice(firstLine + 1)
+            : end;
+        text =
+          head.replace(/[\uD800-\uDBFF]$/, '') +
+          marker +
+          suffix.replace(/^[\uDC00-\uDFFF]/, '');
+      }
+    }
+    excerpts.set(file, text);
+    budget -= text.length;
+  }
+  return excerpts;
+}
+
 export function dependencySources(
   root: string,
   files: Readonly<Record<string, string>>,
 ) {
-  const sources: Record<string, string> = {};
-  let remaining = 64000;
+  const sources = new Map<string, string>();
   for (const [file, hash] of Object.entries(files)) {
     const content = readCheckSource(root, file);
     if (content === null || sha256Text(content) !== hash)
       throw Error('Dependency changed during dispatch: ' + file);
-    if (content.length > remaining) {
-      sources[file] = '[Source omitted: exceeds context budget]';
-      continue;
-    }
-    sources[file] = content;
-    remaining -= content.length;
+    sources.set(file, content);
   }
-  return sources;
+  return Object.fromEntries(sourceExcerpts(sources, 64_000));
 }
 
 export function localReadContext(
@@ -221,7 +252,7 @@ export function localReadContext(
   build?: ReturnType<typeof localBuildPlan>,
 ) {
   const summaries = [];
-  let remainingSource = 48_000;
+  const sources = new Map<string, string>();
   const documented = build
     ? documentedBuildData(root, build, new Set(inputs))
     : [];
@@ -230,12 +261,7 @@ export function localReadContext(
       const content = readLocalInput(root, file);
       if (!content) continue;
       if (!eligibleData(file)) {
-        summaries.push({
-          file,
-          source: content.slice(0, remainingSource),
-          truncated: content.length > remainingSource,
-        });
-        remainingSource = Math.max(0, remainingSource - content.length);
+        sources.set(file, content);
         continue;
       }
       if (!/\.json$/i.test(file)) {
@@ -272,6 +298,9 @@ export function localReadContext(
       continue;
     }
   }
+  for (const [file, source] of sourceExcerpts(sources, 48_000)) {
+    summaries.push({file, source, truncated: source !== sources.get(file)});
+  }
   return summaries;
 }
 
@@ -283,7 +312,12 @@ function currentCheck(
   build: ReturnType<typeof localBuildPlan>,
   hashes: Readonly<Record<string, string>>,
 ): 'pending' | 'passed' | 'failed' {
-  if (!receipt || receipt.command !== command) return 'pending';
+  if (
+    !receipt ||
+    receipt.command !== command ||
+    (receipt.passed && (receipt.exitCode !== 0 || receipt.timedOut !== false))
+  )
+    return 'pending';
   if (
     Object.entries(hashes).some(
       ([file, hash]) => receipt.inputs?.[file] !== hash,
@@ -309,9 +343,8 @@ function currentCheck(
       )
         return 'pending';
     } else if (
-      receipt.inputStamp &&
       receipt.inputStamp !==
-        checkInputStamp(root, receipt.inputs, paths, command)
+      checkInputStamp(root, receipt.inputs, paths, command)
     ) {
       return 'pending';
     }
@@ -637,7 +670,8 @@ export function localTaskPlan(
       refreshedFiles: sourceStamp ? sources : undefined,
       published: current ? sources : undefined,
       receipt,
-      supportingFiles: {} as Record<string, string>,
+      dependencyFiles: {} as Record<string, string>,
+      checkFiles: {} as Record<string, string>,
       checked: task.checked,
     };
   });
@@ -651,7 +685,8 @@ export function localTaskPlan(
       if (!dependency && !sharedCheck) continue;
       for (const [file, digest] of Object.entries(other.published)) {
         if (task.paths.includes(file)) continue;
-        task.supportingFiles[file] = digest;
+        const files = dependency ? task.dependencyFiles : task.checkFiles;
+        files[file] = digest;
         if (task.receipt?.inputs?.[file] !== digest) task.check = 'pending';
       }
     }
@@ -686,7 +721,7 @@ export function localTaskPlan(
       command,
       task.receipt,
       task.build,
-      {...task.inputHashes, ...task.supportingFiles},
+      {...task.inputHashes, ...task.dependencyFiles, ...task.checkFiles},
     );
   }
   const visiting = new Set<string>();
@@ -717,8 +752,9 @@ export function localTaskPlan(
     if (missing.length)
       task.reasons.push('Waiting for dependencies: ' + missing.join(', '));
   }
-  return tasks.map(({published: _files, receipt, ...task}) => ({
+  return tasks.map(({published: _files, receipt, checkFiles, ...task}) => ({
     ...task,
+    supportingFiles: {...checkFiles, ...task.dependencyFiles},
     waitingFor: waiting.get(task.code) ?? [],
     ready: Boolean(
       task.owner &&
@@ -733,7 +769,6 @@ export function localTaskPlan(
       task.check !== 'pending' &&
       receipt?.publication &&
       !receipt.timedOut &&
-      (receipt.inputStamp || receipt.buildStamp) &&
       task.threadId
         ? {
             threadId: task.threadId,
@@ -852,6 +887,7 @@ export function reviewedLocalWork(
               ...(task.current
                 ? {
                     threadId: task.threadId,
+                    publication: task.publicationId,
                     check: task.check,
                     paths: [...task.paths, ...(task.build?.outputs ?? [])],
                   }
@@ -1036,16 +1072,44 @@ export function boundLocalTask(
   return task;
 }
 
-type Reference = Pick<LocalTaskBinding, 'workflowId' | 'code'>;
+type Reference = Pick<LocalTaskBinding, 'workflowId' | 'code'> & {
+  readonly correction?: {
+    readonly threadId: string;
+    readonly publication: number;
+    readonly instruction: string;
+  };
+};
 export type SourceTask = ReturnType<typeof requireLocalTask>;
 export async function dispatchLocalTasks<T>(
   requests: readonly Reference[],
   lookup: (ref: Reference) => SourceTask,
-  start: (task: SourceTask) => Promise<T>,
+  start: (task: SourceTask, ref: Reference) => Promise<T>,
+  capacity: number,
 ) {
-  const waiting = new Map(
-    requests.map(ref => [JSON.stringify([ref.workflowId, ref.code]), ref]),
-  );
+  const waiting = new Map<string, Reference>();
+  const feedback = new Map<string, Set<string>>();
+  const invalid = new Set<string>();
+  for (const ref of requests) {
+    const key = JSON.stringify([ref.workflowId, ref.code]);
+    const prior = waiting.get(key)?.correction;
+    if (!prior) waiting.set(key, ref);
+    if (!ref.correction) continue;
+    const {threadId, publication, instruction} = ref.correction;
+    if (
+      prior &&
+      (prior.threadId !== threadId || prior.publication !== publication)
+    ) {
+      invalid.add(key);
+      continue;
+    }
+    const notes = feedback.get(key) ?? new Set<string>();
+    notes.add(instruction.trim());
+    feedback.set(key, notes);
+    waiting.set(key, {
+      ...ref,
+      correction: {...ref.correction, instruction: [...notes].join('\n')},
+    });
+  }
   const running = new Map<
     string,
     {paths: readonly string[]; result: Promise<void>}
@@ -1064,30 +1128,45 @@ export async function dispatchLocalTasks<T>(
   const order = [...waiting.keys()];
   while (waiting.size || running.size) {
     for (const [key, ref] of waiting) {
+      if (running.size >= Math.max(1, capacity)) break;
       let task: SourceTask;
       try {
+        if (invalid.has(key))
+          throw Error(
+            'Corrections refer to different publications. Refresh the task.',
+          );
         task = lookup(ref);
+        const repair = ref.correction;
+        if (
+          repair &&
+          (!repair.instruction ||
+            !task.current ||
+            task.active ||
+            task.paused ||
+            task.excluded.length ||
+            task.threadId !== repair.threadId ||
+            task.publicationId !== repair.publication)
+        )
+          throw Error(
+            'Refresh the task and submit feedback only for the current idle publication.',
+          );
       } catch (error) {
         output.set(key, {
           workflowId: ref.workflowId,
           task: ref.code,
-          ...(error instanceof WaitingForSources
+          ...(error instanceof WaitingForSources && !ref.correction
             ? {status: 'waiting' as const, waitingFor: error.dependencies}
             : {error: String(error)}),
         });
         continue;
       }
+      const paths = [...task.paths, ...(task.build?.outputs ?? [])];
       if (
-        [...running.values()].some(other =>
-          scopesOverlap(other.paths, [
-            ...task.paths,
-            ...(task.build?.outputs ?? []),
-          ]),
-        )
+        [...running.values()].some(other => scopesOverlap(other.paths, paths))
       )
         continue;
       waiting.delete(key);
-      const result = start(task)
+      const result = start(task, ref)
         .then(
           value => {
             output.set(key, value);
@@ -1103,10 +1182,7 @@ export async function dispatchLocalTasks<T>(
         .finally(() => {
           running.delete(key);
         });
-      running.set(key, {
-        paths: [...task.paths, ...(task.build?.outputs ?? [])],
-        result,
-      });
+      running.set(key, {paths, result});
     }
     if (!running.size) break;
     await Promise.race([...running.values()].map(r => r.result));
