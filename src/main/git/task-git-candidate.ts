@@ -62,6 +62,37 @@ export class TaskGitCandidate {
     return result.stdout;
   }
 
+  async matchesAppliedCandidate(
+    repo: string,
+    prior: string,
+    candidate: string,
+    applied: string,
+    tree: string,
+  ) {
+    if (
+      ![prior, candidate, applied, tree].every(id =>
+        /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(id),
+      )
+    )
+      return false;
+    const identity = (commit: string) =>
+      this.git(repo, [
+        '--no-replace-objects',
+        'show',
+        '-s',
+        '--no-show-signature',
+        '--format=%T%x00%P%x00%an%x00%ae%x00%at%x00%B',
+        commit,
+        '--',
+      ]);
+    // A cherry-pick changes the committer but preserves the original author's identity.
+    const [source, head] = await Promise.all([
+      identity(candidate),
+      identity(applied),
+    ]);
+    return source.startsWith(tree + '\0' + prior + '\0') && source === head;
+  }
+
   async root(path: string) {
     return realpathSync(
       (await this.git(path, ['rev-parse', '--show-toplevel'])).trim(),
