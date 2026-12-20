@@ -104,15 +104,14 @@ test('one channel send reaches SQLite and its handler once, including ordinary a
           ]),
         );
       }
-      if (
-        input.systemPrompt?.startsWith(
-          'Implement the current Goal within the authorized file scope',
-        ) ||
-        input.systemPrompt?.startsWith('Propose a scoped code edit')
-      ) {
+      const before = 'export const result = 0;';
+      if (input.userPrompt.includes(before)) {
         return model(
           JSON.stringify([
-            {path: 'result.mjs', content: 'export const result = 42;\n'},
+            {
+              path: 'result.mjs',
+              replacements: [{before, after: 'export const result = 42;'}],
+            },
           ]),
         );
       }
