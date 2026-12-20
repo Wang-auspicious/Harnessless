@@ -18,6 +18,39 @@ import {describe, it} from 'node:test';
 import {GitWorktreeManager} from '../../src/main/git/git-worktree.ts';
 import {SandboxProcessRunner} from '../../src/main/verification/sandbox/process-runner.ts';
 
+import {withVerificationDirectory} from '../../src/main/verification/sandbox/verification-directory.ts';
+
+it('retires the finished check without deleting another check or a nested working tree', async t => {
+  await withVerificationDirectory('task-check', async active => {
+    const input = join(active, 'source.ts');
+    writeFileSync(input, 'active');
+    let finished = '';
+    await assert.rejects(
+      withVerificationDirectory('source-check', async dir => {
+        finished = dir;
+        writeFileSync(join(dir, 'diagnostics'), 'check failed');
+        throw Error('check failed');
+      }),
+      /check failed/,
+    );
+    assert.equal(existsSync(finished), false);
+    assert.equal(readFileSync(input, 'utf8'), 'active');
+  });
+
+  const path = await withVerificationDirectory('task-check', async dir => {
+    const checkout = join(dir, 'project');
+    mkdirSync(checkout);
+    writeFileSync(join(checkout, '.git'), 'gitdir: ../../metadata');
+    writeFileSync(join(checkout, 'work.ts'), 'uncommitted');
+    return dir;
+  });
+  t.after(() => rmSync(path, {recursive: true, force: true}));
+  assert.equal(
+    readFileSync(join(path, 'project', 'work.ts'), 'utf8'),
+    'uncommitted',
+  );
+});
+
 describe('Git Worktree Sandbox & Rescue Rollback', () => {
   it('keeps a complete Git tree when drafting a single document beside large assets', async t => {
     const root = mkdtempSync(join(tmpdir(), 'draft-checkout-'));

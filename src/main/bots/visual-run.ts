@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
-import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
-import {tmpdir} from 'node:os';
+import {writeFileSync} from 'node:fs';
+import {withVerificationDirectory} from '../verification/sandbox/verification-directory.ts';
 import {join} from 'node:path';
 import {
   independentRead,
@@ -172,8 +172,7 @@ export async function withReviewScreens<T>(
   captures: readonly TestArtifact[],
   inspect: (files: ReviewCapture[]) => Promise<T>,
 ) {
-  const dir = mkdtempSync(join(tmpdir(), 'visual-qa-'));
-  try {
+  return withVerificationDirectory('visual-qa', async dir => {
     const files = visualFiles.map((path, index) => {
       if (!isSafeRelativeFilePath(path)) throw Error('Unsafe screenshot path.');
       const fileName = path.split('/').at(-1)!;
@@ -192,9 +191,7 @@ export async function withReviewScreens<T>(
       };
     });
     return await inspect(files);
-  } finally {
-    rmSync(dir, {recursive: true, force: true, maxRetries: 4, retryDelay: 100});
-  }
+  });
 }
 
 export async function inspectVisualRun(
