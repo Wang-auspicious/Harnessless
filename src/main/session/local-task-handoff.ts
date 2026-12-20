@@ -105,7 +105,14 @@ function checkCandidates(
   const candidates = new Set(requested);
   for (const code of candidates) {
     const task = plan.find(item => item.code === code);
-    if (!task || task.active || task.checked || task.excluded.length) continue;
+    if (
+      !task ||
+      task.active ||
+      task.paused ||
+      task.checked ||
+      task.excluded.length
+    )
+      continue;
     if (task.reasons.length && !task.waitingFor.length) continue;
     for (const dependency of task.waitingFor) {
       if (plan.some(t => t.code === dependency && t.current))
@@ -166,6 +173,7 @@ async function advanceWorkflow(
     const plan = read().filter(
       t =>
         !t.active &&
+        !t.paused &&
         !t.checked &&
         t.owner &&
         !t.reasons.length &&
@@ -224,6 +232,7 @@ async function advanceWorkflow(
       if (
         current?.threadId !== check.threadId ||
         current.active ||
+        current.paused ||
         current.check !== 'failed' ||
         current.publicationId !== check.publicationId ||
         current.reasons.length ||
@@ -253,6 +262,7 @@ async function advanceWorkflow(
             t.check === 'passed' &&
             !t.checked &&
             !t.active &&
+            !t.paused &&
             !t.excluded.length &&
             !t.reasons.length &&
             revisions.get(t.code) === t.revision,

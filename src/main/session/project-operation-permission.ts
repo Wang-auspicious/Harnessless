@@ -120,6 +120,10 @@ export function checkThreadOperation(
       task &&
       (toolName === 'thread_verify_claim' || toolName === 'verify_run_gates')
     ) {
+      if (task.paused && task.threadId === args.threadId)
+        throw Error(
+          'The task is paused. Resolve the pause and resume the original thread before requesting a check.',
+        );
       const request = localCheckRequest(task, args.threadId);
       const omitted =
         args.buildRoot === undefined && args.outputs === undefined;
