@@ -207,7 +207,7 @@ interface Waiter {
   abort: () => void;
 }
 export class ExecutionTopologyBudget {
-  private closed = false;
+  private readonly shutdown = new AbortController();
   private live = 0;
   private sequence = 0;
   private byThread = new Map<string, number>();
@@ -242,7 +242,7 @@ export class ExecutionTopologyBudget {
         '该组 Worker 数超过可用预算。',
         400,
       );
-    if (this.closed || signal?.aborted)
+    if (this.isClosed || signal?.aborted)
       return Promise.reject(new ForgeError('CONFLICT', '调度已取消。', 409));
     return new Promise((resolve, reject) => {
       const ticket: Waiter = {
@@ -265,11 +265,14 @@ export class ExecutionTopologyBudget {
       this.drain();
     });
   }
+  get shutdownSignal(): AbortSignal {
+    return this.shutdown.signal;
+  }
   get isClosed() {
-    return this.closed;
+    return this.shutdownSignal.aborted;
   }
   close() {
-    this.closed = true;
+    this.shutdown.abort();
     for (const waiter of this.waiters.splice(0)) {
       waiter.signal?.removeEventListener('abort', waiter.abort);
       waiter.reject(new ForgeError('CONFLICT', '运行时已停止。', 409));

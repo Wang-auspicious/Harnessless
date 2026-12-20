@@ -330,7 +330,9 @@ export async function verifyPublishedTask(
   output: LocalTaskOutput,
   command: string,
   timeoutMs?: number,
+  signal?: AbortSignal,
 ) {
+  signal?.throwIfAborted();
   const commands = localCheckCommands(task, command);
   const budget = timeoutMs ?? 60_000 * commands.length;
   const script = commands.at(-1)!.script;
@@ -394,6 +396,7 @@ export async function verifyPublishedTask(
         args,
         cwd,
         extraEnv,
+        signal,
         timeoutMs: Math.max(1, budget - (Date.now() - started)),
       });
     let result = await run(commands[0]!);
