@@ -768,8 +768,14 @@ export class NativeSessionRunner {
     }
   }
 
-  get hasDefaultEffort() {
-    return !!this.bots.get(COORDINATOR_BOT_ID).thinkingLevel;
+  get configuredNativeSelection() {
+    const bot = this.bots.get(COORDINATOR_BOT_ID);
+    if (bot.providerRoute || !bot.thinkingLevel) return;
+    return {
+      cliId: bot.primaryCli,
+      model: bot.model.trim(),
+      thinkingLevel: bot.thinkingLevel,
+    };
   }
   get providerRoute() {
     return this.bots.get(COORDINATOR_BOT_ID).providerRoute;
@@ -5418,12 +5424,13 @@ export class NativeSessionRunner {
             ]),
           )
           .digest('hex');
-        const sameCliBinding = this.ownedBinding(
+        const owned = this.ownedBinding(
           session.id,
           post.channelId,
           cliId,
           workspaceKey,
         );
+        const sameCliBinding = model && owned?.model !== model ? null : owned;
         const sessionFile =
           cliId === 'pi' && !locked
             ? (sameCliBinding?.sessionFile ??

@@ -2738,9 +2738,10 @@ export class RequirementsCollabEngine {
       !benchmarkModelLocked() &&
       !explicit?.cliId &&
       !explicit?.providerId &&
-      !this.chief.providerRoute &&
-      !this.chief.hasDefaultEffort
-        ? previousNativeSelection(this.store, session.id, post.channelId)
+      !explicit?.model &&
+      !this.chief.providerRoute
+        ? (this.chief.configuredNativeSelection ??
+          previousNativeSelection(this.store, session.id, post.channelId))
         : undefined;
     const run = prior
       ? {
