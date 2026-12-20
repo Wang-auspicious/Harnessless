@@ -2104,7 +2104,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       nextAction: pendingCheck
         ? 'Use qa_acceptance_run mode=node taskId=' +
           pendingCheck +
-          ' for independent verification against the integrated tree. Follow the next check before dependent dispatch. Stop on a failed check and report its evidence.'
+          ' without artifacts. The host reads the verified task files from the integration tree. Follow the next check before dependent dispatch. Stop on a failed check and report its evidence.'
         : ready.length
           ? 'Dispatch the next ready frozen task now if within the user request. Use thread_spawn with threadKind=engineering, autoStart=true and the listed binding. No further receipt is pending for this task.'
           : 'Reconcile existing threads before final independent QA. Isolated checks are not sign-off.',

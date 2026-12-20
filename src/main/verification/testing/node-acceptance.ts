@@ -767,6 +767,63 @@ function previousFailure(
   };
 }
 
+export function frozenReviewArtifacts(
+  owner: SessionPlanTaskItem,
+  tasks: readonly SessionPlanTaskItem[],
+  targets: readonly string[],
+  requested: readonly string[],
+) {
+  if (!requested.length) return requested;
+  const distinct = [...new Set(requested)];
+  const own = new Set(owner.fileScope);
+  const canSeparate =
+    owner.workflowId &&
+    owner.bindingId &&
+    owner.linkedThreadId &&
+    owner.integratedTree &&
+    owner.stepReview === 'batch' &&
+    targets.length &&
+    targets.every(path => own.has(path) && distinct.includes(path));
+  const inScope: string[] = [];
+  for (const path of distinct) {
+    if (
+      typeof path === 'string' &&
+      isSafeRelativeFilePath(path) &&
+      distinct.length <= 16
+    ) {
+      if (own.has(path)) {
+        inScope.push(path);
+        continue;
+      }
+      // A prior signed task may appear in the caller's regression inventory. Never read it as this task's output.
+      if (
+        canSeparate &&
+        tasks.some(
+          t =>
+            !t.parentId &&
+            t.workflowId === owner.workflowId &&
+            t.bindingId &&
+            t.bindingId !== owner.bindingId &&
+            t.linkedThreadId &&
+            t.integratedTree &&
+            t.acceptance?.state === 'passed' &&
+            t.fileScope?.includes(path),
+        )
+      )
+        continue;
+    }
+    throw Error(
+      JSON.stringify({
+        code: 'NODE_ARTIFACT_SCOPE',
+        taskId: owner.id,
+        retryable: true,
+        next: 'Use qa_acceptance_run mode=node with this taskId and omit artifacts. The host reads the task outputs and tests from the verified integration tree, not the project root.',
+      }),
+    );
+  }
+  return inScope;
+}
+
 export async function verifyPlanNode(input: {
   store: ForgeStore;
   scope: NodeScope;
@@ -849,9 +906,12 @@ export async function verifyPlanNode(input: {
           /\.(?:test|spec|verify)\.[cm]?[jt]sx?$/i.test(file),
         )
       : [];
-  const supplied = (input.artifacts ?? []).filter(
-    file => !testFiles.includes(file),
-  );
+  const artifacts = input.artifacts ?? [];
+  const scoped =
+    checkpoint && batch && targets.length
+      ? frozenReviewArtifacts(owner, tasks, targets, artifacts)
+      : artifacts;
+  const supplied = scoped.filter(file => !testFiles.includes(file));
   if (
     supplied.some(
       f => typeof f !== 'string' || !textArtifact.test(f) || selfReport.test(f),

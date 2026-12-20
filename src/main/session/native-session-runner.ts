@@ -230,7 +230,7 @@ function nodeAction(node: NonNullable<ReturnType<typeof nextNode>>) {
       JSON.stringify(node.prerequisite)
     );
   if (node.stepReview === 'batch')
-    return 'Use qa_acceptance_run mode=node once with this task ID for all remaining steps. Keep valid receipts.';
+    return 'Use qa_acceptance_run mode=node once with this task ID for all remaining steps. Omit artifacts for an integrated task. The host reads the frozen outputs and tests directly from its integration tree. Keep valid receipts.';
   return 'qa_acceptance_run mode=node before advancing';
 }
 const DOCUMENT_ORDER: readonly BotDocument[] = [
@@ -1235,7 +1235,7 @@ export class NativeSessionRunner {
       '  For frozen engineering tasks, inspect the existing thread before any retry. The host supplies read-only frozen inputs, runs the frozen Node test directly even without package.json, and registers a missing project command after successful isolated verification. Never ask the user to create package.json, register a command or commit a baseline when this is supported. For an existing Python baseline with a paired verify.py and run_tests.py --module suite in the first frozen task, use verify_run_gates with gateSuite fast and registerDiscovered true if unconfigured. A baseline receipt is not a candidate patch or independent approval. For read-only engineering review pass readOnly true. Resume a failed thread in place. Consume frozen-integration receipts. Use qa_acceptance_run mode=node with the exact pendingCheck ID before dependent dispatch. For integrated tasks the parent ID covers all pending steps in one call. The host invokes QA and critic in separate fresh read-only sessions. The same authorized CLI and model are valid. Do not request a provider switch for independence. Repair only the failed steps and recheck with that parent ID. Do not repeat a passed check. A completed checkpoint is not final QA.',
       '  6. Phase 3 Verification: For TSV claims compare the final data to the original criteria with qa_acceptance_run(mode="measure",checks) even without a frozen plan. Do not estimate counts from search snippets. A measurement preview cannot approve delivery. When a visual checkpoint calls for same-candidate system evidence, run mode=run first and return to its node with the same candidate. Otherwise after implementation tasks pass their per-task checks, dispatch zero-history qa-visual-verifier (and/or call qa_acceptance_run(workflowId)) for independent verification. For rework, send each open finding only to its owner with the criterion and reproduction. Check ambiguous failures before assigning a fix. Reuse retryRunId for the same workflow. Keep passing work intact. Only claim acceptance after the current evidence and human sign-off.',
       '- For browser checks, isolate the profile, use a dynamically assigned port and close only the process launched by the test. Never terminate applications by name. Capture each requested view while it is visible. Repeated copies of one frame cannot verify distinct views.',
-      '- A plan checkbox records a claim, never acceptance. Read the next node id and reason. Use qa_acceptance_run(mode="node",taskId,artifacts) only when the host requests independent review of an integrated task. Do not submit draft or unbound plan items. Use a single step ID only when the user specifically limits verification to that step. Investigate discrepancies yourself and send corrections to the owner. Cross-check actual outputs against original inputs including omitted records, negative cases and interactions. Do not ask for confirmation of a technical fix. Keep deferred publishing separate. Never release without approval.',
+      '- A plan checkbox records a claim, never acceptance. Read the next node id and reason. Use qa_acceptance_run(mode="node",taskId) when the host requests independent review of an integrated task. Omit artifacts. The host reads frozen task outputs and tests from its integration tree. A missing project-root file does not invalidate an integration receipt. Do not submit draft or unbound plan items. Use a single step ID only when the user specifically limits verification to that step. Investigate discrepancies yourself and send corrections to the owner. Cross-check actual outputs against original inputs including omitted records, negative cases and interactions. Do not ask for confirmation of a technical fix. Keep deferred publishing separate. Never release without approval.',
       '- Plan discipline (plan_update): ALWAYS preserve full `Task x.x.x` codes and short immutable titles (<= 22 Chinese chars / <= 56 chars). NEVER copy long prompts into titles and NEVER overwrite a task title with completion stats (file sizes/scenario counts belong in your reply or Output, never in the task title). Use `mode: "append_phase"` for follow-up phases or `mode: "amend"` when revising a single task mid-flight.',
       preferredPlanner
         ? `- For greenfield 0-to-1 requirements without an existing spec, align requirements first (e.g. dispatch ${preferredPlanner} or draft a spec) before dispatching core-builder.`
@@ -3171,7 +3171,37 @@ export class NativeSessionRunner {
           if (!hostToolNames.has(toolName) || !isCurrent())
             throw Error('Host tool unavailable in this turn');
           const assertToolScope = () => {
-            if (hostPermission.missingReview(toolName, args))
+            if (registered && !currentRepository(this.store, registered))
+              throw Error('Project identity changed.');
+            if (
+              scope &&
+              sessionWorkflowScope(this.store, session.id)?.postId !==
+                scope.postId
+            )
+              throw Error('Workflow request superseded.');
+            if (hostPermission.missingReview(toolName, args)) {
+              const file = args.path;
+              const task =
+                toolName === 'review_read_file' &&
+                typeof file === 'string' &&
+                registered &&
+                frozenBindings(currentPlan()).find(
+                  t =>
+                    !t.parentId &&
+                    t.integratedTree &&
+                    t.linkedThreadId &&
+                    t.fileScope?.includes(file),
+                );
+              if (task)
+                throw Error(
+                  JSON.stringify({
+                    code: 'INTEGRATED_TASK_OUTPUT',
+                    taskId: task.id,
+                    workflowId: task.workflowId,
+                    retryable: false,
+                    next: 'This path is absent in the project checkout. The task has a separate integrated tree. Follow the current plan for pending node checks. Use qa_acceptance_run mode=node with the pending taskId and omit artifacts. Do not repeat a passed check or reimplement a file based on the checkout.',
+                  }),
+                );
               throw Error(
                 JSON.stringify({
                   code: 'PROJECT_PATH_MISSING',
@@ -3179,6 +3209,7 @@ export class NativeSessionRunner {
                   next: 'No such project path at this revision. Future task outputs do not have to exist during planning. Follow draftDispatch.',
                 }),
               );
+            }
             if (hostPermission.blockedReview(toolName, args))
               throw Error(
                 JSON.stringify({
@@ -3188,14 +3219,6 @@ export class NativeSessionRunner {
                 }),
               );
 
-            if (registered && !currentRepository(this.store, registered))
-              throw Error('Project identity changed.');
-            if (
-              scope &&
-              sessionWorkflowScope(this.store, session.id)?.postId !==
-                scope.postId
-            )
-              throw Error('Workflow request superseded.');
             if (
               toolName === 'spec_workflow_run' &&
               args.action === 'compile_cards'
@@ -4781,7 +4804,7 @@ export class NativeSessionRunner {
               action:
                 'Call qa_acceptance_run mode=node for ' +
                 result.pendingCheck +
-                ' against the integrated tree. Continue independent checks before dependent dispatch.',
+                ' without artifacts. The host uses its verified integration tree. Continue independent checks before dependent dispatch.',
             };
           } else if (
             result &&
