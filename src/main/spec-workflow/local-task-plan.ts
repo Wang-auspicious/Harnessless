@@ -32,6 +32,7 @@ import {
 } from './local-task-files.ts';
 import {localBuildPlan} from './task-plan.ts';
 import {sourceMessages} from './user-input.ts';
+import {taskFindingScope} from './review-scope.ts';
 import {localCheckCommands} from './local-task-command.ts';
 import {checkInputStamp} from './local-task-source.ts';
 import {buildInputStamp, documentedBuildData} from './local-build-inputs.ts';
@@ -414,6 +415,22 @@ function requestsFrozenHandoff(workflow: RequirementSpecWorkflow) {
   );
 }
 
+function independentCheck(
+  paths: readonly string[],
+  inputs: readonly string[],
+  verify: string,
+) {
+  try {
+    const steps = localCheckCommands({paths, inputs, verify}, verify);
+    const [step] = steps;
+    return (
+      steps.length === 1 && !!step && !step.site && paths.includes(step.script)
+    );
+  } catch {
+    return false;
+  }
+}
+
 function downstreamCheckScripts(
   tasks: readonly ParsedTaskMdItem[],
   producer: string,
@@ -497,6 +514,7 @@ export function localTaskPlan(
     f => f.status === 'open' && f.severity === 'blocking',
   );
   if (issues.some(i => i.summary.startsWith('[VETO]'))) return [];
+  const blockers = issues.map(issue => taskFindingScope(wf, issue));
   const pageOwners = new Map<string, ParsedTaskMdItem | null>();
   for (const task of roots) {
     for (const file of task.generated ?? []) {
@@ -538,18 +556,6 @@ export function localTaskPlan(
       !/^[\w.-]+$/.test(task.id)
     )
       reasons.push('Ambiguous task code.');
-    if (
-      issues.some(
-        i =>
-          i.targetDoc?.split('#')[0] === card ||
-          (['tasks.md', 'test.md'].some(
-            name => i.targetDoc?.split('#')[0] === dir + name,
-          ) &&
-            (!i.contract?.requirement ||
-              task.reqIds.includes(i.contract.requirement))),
-      )
-    )
-      reasons.push('Resolve the blocking finding on this task first.');
     const instructionsOnDisk = files.includes(card)
       ? readFileSync(join(root, card), 'utf8')
       : undefined;
@@ -593,6 +599,23 @@ export function localTaskPlan(
     if (!instructions.trim()) reasons.push('Missing task instructions.');
     const detail = steps.join('\n') || instructions;
     const inputs = referencedInputs(paths, readOnly, declared, detail);
+    if (
+      blockers.some(({file, requirement, script}) => {
+        if (file === card) return true;
+        if (requirement && !task.reqIds.includes(requirement)) return false;
+        if (file === dir + 'tasks.md') return true;
+        if (file !== dir + 'test.md') return false;
+        return (
+          !script ||
+          !!build ||
+          !!task.deps.length ||
+          !!task.generated?.length ||
+          scopesOverlap([...scope, ...inputs], [script]) ||
+          !independentCheck(paths, inputs, verify)
+        );
+      })
+    )
+      reasons.push('Resolve the blocking finding on this task first.');
     const inputHashes = inputs.some(generatedPage)
       ? {}
       : inputDigests(root, inputs, reasons);

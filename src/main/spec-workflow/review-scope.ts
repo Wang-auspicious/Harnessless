@@ -3,13 +3,66 @@ import type {
   SpecCritiqueFinding,
   SpecReviewRound,
 } from '../../shared/spec-workflow.ts';
+import {basename} from 'node:path';
 import {ForgeError} from '../../shared/errors.ts';
+import {existingVerificationScripts} from './change-package-documents.ts';
+import {extractLineRangeFromAnchor} from './doc-review-annotations.ts';
+import {mentionsFile} from './local-task-files.ts';
 import {
   parseTasksMarkdown,
   taskCardFile,
 } from '../orchestration/spec-task-graph.ts';
 import type {QualityExecution} from '../../shared/quality-acceptance.ts';
 import {readAcceptancePlan} from '../verification/testing/acceptance-plan.ts';
+
+export function findingFile(changeId: string, finding: SpecCritiqueFinding) {
+  const target = (finding.targetDoc || 'prd.md')
+    .trim()
+    .split('#')[0]!
+    .replaceAll('\\', '/');
+  return target.startsWith('docs/')
+    ? target
+    : 'docs/changes/' + changeId + '/' + target;
+}
+
+export function taskFindingScope(
+  wf: RequirementSpecWorkflow,
+  finding: SpecCritiqueFinding,
+): {file: string; requirement?: string; script?: string} {
+  const file = findingFile(wf.changeId, finding);
+  const contract = finding.contract;
+  const scope = {file, requirement: contract?.requirement};
+  if (
+    file !== 'docs/changes/' + wf.changeId + '/test.md' ||
+    contract?.category !== 'test' ||
+    !contract.requirement ||
+    !/#L[1-9]\d*(?:-L?[1-9]\d*)?$/i.test(finding.targetDoc) ||
+    !/(?:^|[^\w-])--(?:out|site-out)\b|\.isolated[/\\]/i.test(contract.evidence)
+  )
+    return scope;
+
+  const round = wf.reviewRounds.find(r => r.round === finding.round);
+  if (
+    round?.reviewStage !== 'tasks_and_test' ||
+    !round.replies.some(
+      reply => reply.botId === finding.authorBotId && reply.status !== 'failed',
+    )
+  )
+    return scope;
+  const lines = round.baseline
+    ?.find(d => d.file === file)
+    ?.content.split(/\r?\n/);
+  const {lineStart, lineEnd} = extractLineRangeFromAnchor(finding.targetDoc);
+  if (!lines || lineEnd > lines.length) return scope;
+  const cited = lines.slice(lineStart - 1, lineEnd).join('\n');
+  const scripts = existingVerificationScripts(wf.workspacePath, cited);
+  if (scripts.length !== 1) return scope;
+  const script = scripts[0]!;
+  return mentionsFile(contract.evidence, script) ||
+    mentionsFile(contract.evidence, basename(script))
+    ? {...scope, script}
+    : scope;
+}
 
 type Snapshot = NonNullable<SpecReviewRound['baseline']>;
 export function reviewScope(
