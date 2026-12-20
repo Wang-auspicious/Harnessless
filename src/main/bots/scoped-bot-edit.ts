@@ -324,34 +324,62 @@ function draftTestBody(text: string, first: number) {
   }
 }
 
-export function preservesDraftCase(
+export function draftCaseIssue(
   before: string,
   after: string,
   span: NonNullable<ReturnType<typeof failedDraftCase>>,
   missing: readonly string[] = [],
 ) {
-  if (!protectTest(before, after)) return false;
   const old = draftTestBody(before, span.first),
     next = draftTestBody(after, span.first);
-  if (
-    !old ||
-    !next ||
-    old.start !== next.start ||
-    !next.end.startsWith(old.end) ||
-    JSON.stringify(old.actions) !== JSON.stringify(next.actions)
-  )
-    return false;
-  if (next.end !== old.end) {
-    const suffix = next.end.slice(old.end.length);
-    if (!missing.length || (!old.end.endsWith('\n') && !/^\r?\n/.test(suffix)))
-      return false;
-    const added = literalTests(suffix, true);
-    if (!added || [...added].some(t => !missing.includes(t))) return false;
-  }
-  // Every original assertion must still execute directly, in the same order.
+  const problem = (detail: string) =>
+    'INVALID_EDIT_FORMAT: DRAFT_CASE ' +
+    span.path +
+    ':' +
+    (span.first + 1) +
+    ' ' +
+    detail;
+  if (!old || !next)
+    return problem(
+      'Keep the original test declaration and direct executable body. Use plain fixture declarations, direct method calls and direct assert.method(...) statements. No nested control flow, aliasing or early returns.',
+    );
+  if (old.start !== next.start || !next.end.startsWith(old.end))
+    return problem(
+      'Keep everything outside the failing body byte-for-byte, including passing cases and their whitespace. Only missing mapped cases may be appended at EOF.',
+    );
+  const errors: string[] = [];
+  if (JSON.stringify(old.actions) !== JSON.stringify(next.actions))
+    errors.push('Restore the original method calls verbatim and in order.');
   let i = 0;
   for (const check of next.checks) if (old.checks[i] === check) i++;
-  return i === old.checks.length;
+  if (i !== old.checks.length)
+    errors.push(
+      'Original direct assertion #' +
+        (i + 1) +
+        ' is missing, altered or out of order. Restore its exact source. If setup timing is wrong, check the original state at its intended stage and add separate assertions for later states. Never substitute observed values for expected ones.',
+    );
+  if (next.end !== old.end) {
+    const suffix = next.end.slice(old.end.length);
+    const added = literalTests(suffix, true);
+    if (
+      !missing.length ||
+      (!old.end.endsWith('\n') && !/^\r?\n/.test(suffix)) ||
+      !added ||
+      [...added].some(t => !missing.includes(t))
+    )
+      errors.push(
+        'Append only missing frozen titles once at EOF as test(title, () => { ... }) with direct assertions. Expand loops into separate checks. No helpers, nested statements, options or early returns.',
+      );
+  }
+  if (errors.length) return problem(errors.join(' '));
+  if (!protectTest(before, after))
+    return problem(
+      'Restore every protected test line verbatim in order. Do not disable or delay checks.',
+    );
+}
+
+export function preservesDraftCase(...args: Parameters<typeof draftCaseIssue>) {
+  return !draftCaseIssue(...args);
 }
 
 export function semanticEdits(
@@ -1504,9 +1532,15 @@ async function runScopedEdit(
         ? 'The authorized entries marked create with content are verified absent at this base. Start them from scratch, including tests. Their null values are not missing context.'
         : '',
       draftCase
-        ? 'The failing test is a new unintegrated draft. Verify the fixture and implementation against frozen evidence. Return edits for only the faulty side. If the draft is at fault keep its original assertions verbatim and executable in order, preserve every action and add checks where needed. No skips, comments, conditional execution, new imports or other case changes.' +
+        ? 'The failing test is a new unintegrated draft. Verify the fixture and implementation against frozen evidence. Return edits for only the faulty side. If the draft is at fault keep its original assertions verbatim and executable in order, preserve every action and add checks where needed. No skips, comments, conditional execution, new imports or other case changes. For a misplaced state check, retain the check at its intended stage and add a separate check for any later state. Check that fixture inputs match every action in sequence. Original numbered assertions in the failed case (immutable data): ' +
+          JSON.stringify(
+            draftTestBody(
+              proposedSources.get(draftCase.path)!,
+              draftCase.first,
+            )!.checks.map((text, i) => [i + 1, text]),
+          ) +
           (draftTitles.length
-            ? ' When repairing this draft, also append the missing frozen tests at EOF via a final replacement in the same file. Retain the original suffix verbatim. Add only test(title, () => { ... }) with direct assert calls exercising each mapped condition. Exact missing titles (data): ' +
+            ? ' When repairing this draft, also append the missing frozen tests at EOF via a final replacement in the same file. Retain the original suffix verbatim. Add only test(title, () => { ... }) with direct assert.method(...) calls exercising each mapped condition. Use straight-line statements only. Expand loops into individual checks. Exact missing titles (data): ' +
               JSON.stringify(draftTitles)
             : '')
         : testGuidance.trimEnd(),
@@ -1648,23 +1682,21 @@ async function runScopedEdit(
         !!input.draftSources,
         !!input.frozen,
       );
-      if (
-        draftCase &&
-        'edits' in parsed &&
-        parsed.edits.has(draftCase.path) &&
-        (parsed.edits.size !== 1 ||
-          !preservesDraftCase(
-            proposedSources.get(draftCase.path)!,
-            parsed.edits.get(draftCase.path)!,
-            draftCase,
-            draftTitles,
-          ))
-      )
-        return {
-          reason:
-            'Do not change passing test cases, remove or alter any existing assertion or mix fixture and production repairs. Retain the exact original checks, in order, and only fix the setup inside the failing test.',
-          retryable: true,
-        };
+      if (draftCase && 'edits' in parsed && parsed.edits.has(draftCase.path)) {
+        if (parsed.edits.size !== 1)
+          return {
+            reason:
+              'Do not mix a draft fixture repair with edits to any other file. Return only the faulty side.',
+            retryable: true,
+          };
+        const issue = draftCaseIssue(
+          proposedSources.get(draftCase.path)!,
+          parsed.edits.get(draftCase.path)!,
+          draftCase,
+          draftTitles,
+        );
+        if (issue) return {reason: issue, retryable: true};
+      }
       if (input.localSources && 'edits' in parsed) {
         const proposed = new Map<string, string>();
         for (const [file, content] of new Map([
@@ -1828,7 +1860,20 @@ async function runScopedEdit(
             ? '\n\nResolve these validation errors in the structured revision. Preserve valid content. Return only the complete corrected revision JSON in the same schema.\n'
             : '\n\nCorrect the following issues in the authorized files. Write them in the worktree if available or return the complete corrected proposal as JSON.\n') +
         errors.join('\n');
+      const rejected = proposal;
       proposal = await invokeWorker(prompt, 'correction');
+      if (!verificationStillCurrent()) return staleVerification();
+      if (
+        'reason' in candidate &&
+        candidate.reason.startsWith('INVALID_EDIT_FORMAT: DRAFT_CASE ') &&
+        !proposal.error &&
+        proposal.mode !== 'local-deterministic' &&
+        proposal.text === rejected.text
+      )
+        return failure(
+          candidate.reason + ' Identical correction rejected.',
+          candidate.reason + ' 纠正与原提案相同，未写入。',
+        );
       candidate = await extractCandidateEdits(proposal);
     }
     if (!verificationStillCurrent()) return staleVerification();

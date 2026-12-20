@@ -332,6 +332,12 @@ export function recoveryStep(
   if (
     category === 'protocol' &&
     !candidate &&
+    error.includes('INVALID_EDIT_FORMAT: DRAFT_CASE ')
+  )
+    return '回到已保存的失败候选，按宿主指出的断言序号和用例范围逐项核对。保留每条原断言及动作顺序，只修正已证实的测试准备或时序错误。不得重发被拒提案。';
+  if (
+    category === 'protocol' &&
+    !candidate &&
     /EMPTY_PROPOSAL|INVALID_EDIT_FORMAT/.test(error)
   )
     return '核对只读依赖，按编辑协议仅提交必要修改，缺少材料时列出路径。';

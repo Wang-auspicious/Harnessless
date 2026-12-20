@@ -1,12 +1,14 @@
 import {initChiefThreadSchema} from '../../src/main/persistence/chief-thread-schema.ts';
 import {
   protectTest,
+  draftCaseIssue,
   failedDraftCase,
   preservesDraftCase,
   semanticEdits,
 } from '../../src/main/bots/scoped-bot-edit.ts';
 import {
   budgetState,
+  classifyFailure,
   recoveryStep,
 } from '../../src/main/orchestration/coding-budget.ts';
 import {DatabaseSync} from 'node:sqlite';
@@ -181,6 +183,20 @@ test('only an actual failed new test can correct its fixture without losing a ch
   const append =
     fixed + "\ntest('mapped', () => { assert.equal(empty().size, 0); });";
   assert.ok(preservesDraftCase(testSource, append, span, ['mapped']));
+  const changedCheck = append
+    .replace('size, 2', 'size, 1')
+    .replace(
+      'assert.equal(empty().size, 0);',
+      'for (const x of []) { assert.equal(x, 0); }',
+    );
+  const issue = draftCaseIssue(testSource, changedCheck, span, ['mapped']);
+  assert.ok(issue);
+  assert.match(issue, /assertion #1/);
+  assert.match(issue, /Append only missing/);
+  assert.equal(classifyFailure(issue, false), 'protocol');
+  assert.equal(classifyFailure(issue, true), 'verification');
+  assert.ok(recoveryStep('protocol', issue, false));
+  assert.ok(!preservesDraftCase(testSource, changedCheck, span, ['mapped']));
   for (const changed of [
     append.replace('mapped', 'another'),
     append.replace('assert.equal(empty().size, 0);', ''),
