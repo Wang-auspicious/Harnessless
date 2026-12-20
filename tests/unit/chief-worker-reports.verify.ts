@@ -8,6 +8,7 @@ import {
   loadChiefWorkerReports,
   markEscalationsDelivered,
   readChiefWorkerReport,
+  searchDeliveredReports,
 } from '../../src/main/bots/chief-worker-reports.ts';
 
 test('a request for rework cannot unlock dependent tasks or lose its evidence on resume', () => {
@@ -144,6 +145,11 @@ test('the resumed chief receives complete reports or an explicit, source-scoped 
       itemKey: 'prior',
       payload: {kind: 'worker_report', report: first},
     });
+    const delivered = (session: string, channel: string) =>
+      searchDeliveredReports(store.db, session, channel, '审查结果', 1);
+    assert.equal(delivered('session', 'channel')[0]?.dispatchId, previous);
+    assert.deepEqual(delivered('other', 'channel'), []);
+    assert.deepEqual(delivered('session', 'other'), []);
     const fresh = () =>
       loadChiefWorkerReports(store.db, 'source', 'source').map(
         r => r.dispatchId,

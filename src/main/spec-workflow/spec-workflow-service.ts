@@ -601,7 +601,10 @@ export class SpecWorkflowService {
     return updated;
   }
 
-  recordDraftDocuments(workflowId: string, published: readonly string[]): void {
+  recordDraftDocuments(
+    workflowId: string,
+    published: readonly string[],
+  ): readonly string[] {
     const wf = this.getWorkflow(workflowId);
     if (wf.freezeManifest)
       throw new ForgeError('CONFLICT', 'The draft is already frozen.', 409);
@@ -619,10 +622,11 @@ export class SpecWorkflowService {
     }
     const file = published[0]!;
     const current = this.registerDraftFile(wf, file);
-    if (file !== 'docs/changes/' + wf.changeId + '/tasks.md') return;
+    if (file !== 'docs/changes/' + wf.changeId + '/tasks.md') return [];
     const batch = cardCompilation(current);
-    if (batch && !this.activeReviews.has(workflowId))
-      this.publishTaskCards(current, batch);
+    return batch && !this.activeReviews.has(workflowId)
+      ? this.publishTaskCards(current, batch)
+      : [];
   }
 
   async startWorkflow(

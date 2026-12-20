@@ -12,6 +12,7 @@ import {
   parseRecovery,
 } from './frozen-recovery.ts';
 import {planningFiles} from '../spec-workflow/codebase-grounding.ts';
+import {searchDeliveredReports} from './chief-worker-reports.ts';
 import {planInstructions, planIds} from '../spec-workflow/acceptance-draft.ts';
 import {isProjectSessionId} from '../../shared/session-id-prefixes.ts';
 import {nodeDispatchBlock} from '../verification/testing/node-acceptance.ts';
@@ -1046,12 +1047,15 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       )
       .get(threadId);
     if (!row) return undefined;
-    const {workflowId, files} = JSON.parse(String(row.data_json));
+    const {workflowId, files, synchronizedCards} = JSON.parse(
+      String(row.data_json),
+    );
     return {
       eventId: Number(row.id),
       publishedAt: String(row.created_at),
       workflowId,
       files,
+      ...(synchronizedCards?.length ? {synchronizedCards} : {}),
     };
   }
   function history(threadId: string, kind: string) {
@@ -3106,13 +3110,15 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             expectedType: draftDocumentType(file),
           });
         }
-        master.specWorkflows.recordDraftDocuments(
+        const authored = documents.map(d => d.file);
+        const synchronizedCards = master.specWorkflows.recordDraftDocuments(
           draft.id,
-          documents.map(d => d.file),
+          authored,
         );
         event(thread.id, 'draft-documents-written', {
           workflowId: draft.id,
-          files: documents.map(d => d.file),
+          files: [...authored, ...synchronizedCards],
+          synchronizedCards,
         });
       }
     };
@@ -6452,12 +6458,16 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           !readOnly && !guestWrite,
         );
       const before = history(thread.id, 'local-source-checked').at(-1)?.id ?? 0;
+      const lastDraft = lastDraftPublication(thread.id)?.eventId;
       const continued = await claimed(
         thread,
         'continue',
         guestWrite ? () => runBoundCoding(thread, proceed) : proceed,
         true,
       );
+      const draftPublication = lastDraftPublication(thread.id);
+      if (draftPublication && draftPublication.eventId !== lastDraft)
+        return {...continued, draftPublication};
       const published = localPublication(thread, before);
       if (published)
         return {
@@ -6912,7 +6922,21 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         sessionId: source.sourceSessionId,
         limit,
       });
-      return {threads, orchestration: orchHits};
+      const repoId = store.v4.getSession(source.sourceSessionId)?.repoId;
+      const reports =
+        repoId &&
+        source.authorizedRepoIds.includes(repoId) &&
+        (!input.repoId || input.repoId === repoId) &&
+        (!input.status || input.status === 'completed')
+          ? searchDeliveredReports(
+              sql,
+              source.sourceSessionId,
+              source.channelId,
+              q,
+              limit,
+            )
+          : [];
+      return {threads, orchestration: orchHits, reports};
     },
     async thread_resume(input: ChiefToolInput<'thread_resume'>) {
       const thread = get(input.threadId, true);

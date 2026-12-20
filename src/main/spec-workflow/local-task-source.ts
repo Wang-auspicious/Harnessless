@@ -165,7 +165,18 @@ function reportFailure(value: Record<string, unknown>) {
 }
 
 function readCheckReport(cwd: string, file: string) {
-  const text = readLocalSource(cwd, file, MAX_BUILD_FILE_BYTES);
+  let text: string | null;
+  try {
+    text = readLocalSource(cwd, file, MAX_BUILD_FILE_BYTES);
+  } catch {
+    return {
+      error:
+        'The registered report must be a single unlinked UTF-8 JSON file of at most ' +
+        MAX_BUILD_FILE_BYTES +
+        ' bytes. Preserve all evidence and omit redundant formatting. Check ' +
+        file,
+    };
+  }
   if (!text)
     return {error: 'The registered check did not produce its JSON report.'};
   let value: unknown;
