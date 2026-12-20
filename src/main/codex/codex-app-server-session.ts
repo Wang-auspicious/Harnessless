@@ -921,6 +921,7 @@ export class CodexAppServerSession implements PersistentCliHandle {
           const startedId = asObj(result.turn).id;
           if (typeof startedId === 'string' && startedId) {
             turn.turnId = startedId;
+            req.onSteerReady?.();
           }
         })
         .catch(error => {
@@ -1334,8 +1335,9 @@ export class CodexAppServerSession implements PersistentCliHandle {
     ) {
       return;
     }
-    if (incomingTurnId) {
+    if (incomingTurnId && !turn.turnId) {
       turn.turnId = incomingTurnId;
+      turn.req.onSteerReady?.();
     }
 
     if (method === 'error' && incomingTurnId && params.willRetry === true) {

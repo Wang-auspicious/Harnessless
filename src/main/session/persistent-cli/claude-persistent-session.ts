@@ -506,6 +506,8 @@ export class ClaudePersistentSession implements PersistentCliHandle {
       );
       if (!wrote) {
         finishTurn({error: 'Failed to write prompt to Claude stream-json.'});
+      } else {
+        req.onSteerReady?.();
       }
     });
   }

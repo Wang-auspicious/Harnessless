@@ -158,6 +158,7 @@ import {
 import type {
   CollabPostRecord,
   ConversationPlanItem,
+  ConversationRunOptions,
   MasterSession,
   TurnRetryState,
   V4SseEvent,
@@ -467,6 +468,14 @@ function workflowPhase(
     : pick('需求分析', 'Requirements');
 }
 
+type SteeringTarget = false | ((run: ConversationRunOptions) => boolean);
+
+interface ChannelWriter {
+  readonly finished: Promise<void>;
+  readonly ready: Promise<SteeringTarget>;
+  lastDelivery: Promise<boolean>;
+}
+
 export class NativeSessionRunner {
   private readonly resumedApprovals = new Map<string, ApprovalResume>();
   private readonly restoredPrompts = new Map<string, () => void>();
@@ -695,7 +704,7 @@ export class NativeSessionRunner {
   readonly journalStore: SessionJournalStore;
   readonly turnMachine: TurnStateMachine;
   readonly persistentPool: PersistentCliPool;
-  private readonly channelWriters = new Map<string, Promise<void>>();
+  private readonly channelWriters = new Map<string, ChannelWriter>();
   private readonly getSpecWorkflows?: () => SpecWorkflowService | undefined;
   private readonly onNodePassed?: () => void;
   private readonly getRunAcceptance?: () => RunAcceptance | undefined;
@@ -774,9 +783,29 @@ export class NativeSessionRunner {
     sessionId: string,
     channelId: string,
     text: string,
+    run: ConversationRunOptions,
   ): Promise<boolean> {
     const key = NativeSessionRunner.persistentKey(sessionId, channelId);
-    return await this.persistentPool.steer(key, text);
+    const writer = this.channelWriters.get(key);
+    if (!writer) return false;
+    writer.lastDelivery = writer.lastDelivery.then(async delivered => {
+      if (!delivered || this.channelWriters.get(key) !== writer) return false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const ready = await Promise.race([
+          writer.ready,
+          new Promise<false>(resolve => {
+            timer = setTimeout(() => resolve(false), 10_000);
+          }),
+        ]);
+        if (!ready || !ready(run) || this.channelWriters.get(key) !== writer)
+          return false;
+        return await this.persistentPool.steer(key, text);
+      } finally {
+        clearTimeout(timer);
+      }
+    });
+    return await writer.lastDelivery;
   }
 
   async interruptSession(sessionId: string, graceMs = 2_500): Promise<boolean> {
@@ -1438,9 +1467,16 @@ export class NativeSessionRunner {
     );
     const previous = this.channelWriters.get(key);
     let release!: () => void;
-    const current = new Promise<void>(resolve => {
-      release = resolve;
-    });
+    let setSteering!: (target: SteeringTarget) => void;
+    const current: ChannelWriter = {
+      finished: new Promise<void>(resolve => {
+        release = resolve;
+      }),
+      ready: new Promise<SteeringTarget>(resolve => {
+        setSteering = resolve;
+      }),
+      lastDelivery: Promise.resolve(true),
+    };
     this.channelWriters.set(key, current);
     try {
       if (previous) {
@@ -1448,15 +1484,16 @@ export class NativeSessionRunner {
         if (turnId && attemptId !== undefined)
           this.turnMachine.setChannelWait(turnId, attemptId, true);
         try {
-          await previous;
+          await previous.finished;
         } finally {
           if (turnId && attemptId !== undefined)
             this.turnMachine.setChannelWait(turnId, attemptId, false);
         }
       }
       turn.signal?.throwIfAborted();
-      return await this.runTurn(turn);
+      return await this.runTurn(turn, setSteering);
     } finally {
+      setSteering(false);
       release();
       if (this.channelWriters.get(key) === current)
         this.channelWriters.delete(key);
@@ -1465,6 +1502,7 @@ export class NativeSessionRunner {
 
   private async runTurn(
     turn: NativeSessionTurnInput,
+    setSteering: (target: SteeringTarget) => void,
   ): Promise<NativeSessionTurnReply> {
     const {post, session, language} = turn;
     if (post.authorKind !== 'human' || post.sessionId !== session.id) {
@@ -5063,6 +5101,7 @@ export class NativeSessionRunner {
             ? '已恢复上一轮评审的决策卡。两轮修订已用完，等待你的决定。未重复派工或复评。'
             : 'Restored the review decision after two repair rounds. Waiting for your decision without dispatching more work.';
       } else if (binding?.kind === 'provider') {
+        setSteering(false);
         const userPrompt = this.buildTurnPrompt(
           turn,
           false,
@@ -5331,6 +5370,22 @@ export class NativeSessionRunner {
                         idleTimeoutMs: this.timeoutMs,
                         signal,
                         onProgress: handleProgress,
+                        onSteerReady: () =>
+                          setSteering(
+                            run =>
+                              !recheck &&
+                              isCurrent() &&
+                              !signal?.aborted &&
+                              (!run.cliId || run.cliId === cliId) &&
+                              (!run.model || run.model === model) &&
+                              (!run.thinkingLevel ||
+                                run.thinkingLevel === thinkingLevel) &&
+                              (!run.permissionMode ||
+                                resolveCliPermissionMode(
+                                  cliId,
+                                  run.permissionMode,
+                                ) === permissionMode),
+                          ),
                         onThreadStarted: threadId => {
                           if (
                             cliId === 'codex' &&
@@ -5422,6 +5477,7 @@ export class NativeSessionRunner {
           }
 
           if (!reply) {
+            setSteering(false);
             const bridge = recheck
               ? undefined
               : await startHostToolBridgeServer({
