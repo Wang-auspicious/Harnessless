@@ -1,5 +1,9 @@
 import {parseCommandChain} from '../verification/sandbox/command-chain.ts';
-import {permittedBuildPath, permittedSource} from './local-task-files.ts';
+import {
+  eligibleData,
+  permittedBuildPath,
+  permittedSource,
+} from './local-task-files.ts';
 
 interface CheckSpec {
   readonly paths: readonly string[];
@@ -73,11 +77,27 @@ export function localCheckCommands(task: CheckSpec, command: string) {
       /^--[a-z][a-z-]*$/.test(options[0]!) &&
       /^[\p{L}\p{N}][\p{L}\p{N}_-]{0,79}$/u.test(options[1]!) &&
       /^--[a-z]+-check$/.test(options[2]!);
-    const offset = targetCheck
-      ? 3
-      : ['--self-test', '--check'].includes(options[0] ?? '')
-        ? 1
-        : 0;
+    let offset = targetCheck ? 3 : 0;
+    if (options[0] === '--record') {
+      const file = options[1];
+      if (
+        !file ||
+        !eligibleData(file) ||
+        !file.endsWith('.json') ||
+        !task.inputs.includes(file)
+      ) {
+        throw Error(
+          'A registered read-only JSON input is required before checking this task: ' +
+            (file ?? '--record'),
+        );
+      }
+      offset = 2;
+    }
+    if (
+      !targetCheck &&
+      /^(?:--check|--(?:[a-z]+-)?self-test)$/.test(options[offset] ?? '')
+    )
+      ++offset;
     const report = reportPath(task, options.slice(offset));
     return {
       executable,

@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {checkInlineScripts} from './inline-script-check.ts';
 import {stageBuildInputs} from './local-build-inputs.ts';
 import {isSafeRelativeFilePath} from './scoped-file-path.ts';
 import type {LocalBuild} from './task-plan.ts';
@@ -333,6 +334,26 @@ export async function verifyPublishedTask(
         // Ordinary console output need not be JSON.
       }
     }
+    if (
+      changes &&
+      result.exitCode === 0 &&
+      !result.timedOut &&
+      !report?.error
+    ) {
+      for (const [file, content] of changes) {
+        if (!/\.html?$/i.test(file)) continue;
+        try {
+          checkInlineScripts(file, content);
+        } catch (error) {
+          report = {
+            error: String(error),
+            digest: sha256Text(content),
+            images: [],
+          };
+          break;
+        }
+      }
+    }
     return {
       ...result,
       report,
@@ -407,6 +428,9 @@ export async function checkLocalSources(
             ),
           );
         checked.push(file + ' (syntax)');
+      } else if (/\.html?$/i.test(file)) {
+        checkInlineScripts(file, content);
+        checked.push(file + ' (inline scripts)');
       } else if (/\.json$/i.test(file)) {
         JSON.parse(content);
         checked.push(file + ' (JSON)');

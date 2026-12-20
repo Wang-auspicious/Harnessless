@@ -1222,15 +1222,53 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
   async function restoreCheckout(thread: Thread, baseRef?: string) {
     const repo = store.getRepository(thread.repoId);
     if (!repo) deny('找不到历史线程对应的工程仓库。');
-    const checkpoint = history(thread.id, 'checkpoint').at(-1)?.data;
+    const saved = history(thread.id, 'checkpoint').at(-1);
+    const checkpoint = saved?.data;
+    let recovered: string | undefined;
     if (thread.branch && checkpoint?.branch === thread.branch) {
       const head = await git.git(repo.localPath, [
         'rev-parse',
         '--verify',
         'refs/heads/' + thread.branch,
       ]);
-      if (head.trim() !== checkpoint.commitSha)
-        conflict('原分支已变化，保留现有提交并重新核对检查点。');
+      if (head.trim() !== checkpoint.commitSha) {
+        const publication = history(thread.id, 'local-source-checked').at(-1);
+        const worker = history(thread.id, 'worker-end').at(-1);
+        const artifact = worker?.data.artifact as
+          | {
+              commitSha?: string;
+              treeSha?: string;
+              verification?: {exitCode?: number};
+            }
+          | undefined;
+        const local = currentLocalTask(thread);
+        if (
+          !saved ||
+          !worker ||
+          !publication ||
+          !isScopedCheckout(thread) ||
+          !local?.current ||
+          local.threadId !== thread.id ||
+          local.publicationId !== publication.id ||
+          worker.id <= saved.id ||
+          publication.id <= worker.id ||
+          typeof checkpoint.commitSha !== 'string' ||
+          !artifact?.commitSha ||
+          !artifact.treeSha ||
+          artifact.verification?.exitCode !== 0 ||
+          artifact.commitSha !== publication.data.candidate ||
+          !(await git.matchesAppliedCandidate(
+            repo.localPath,
+            checkpoint.commitSha,
+            artifact.commitSha,
+            head.trim(),
+            artifact.treeSha,
+          ))
+        ) {
+          conflict('原分支已变化，保留现有提交并重新核对检查点。');
+        }
+        recovered = head.trim();
+      }
       baseRef = head.trim();
     }
     const handle = await worktrees.provisionWorktree({
@@ -1264,6 +1302,19 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         now(),
         thread.id,
       );
+    if (recovered) {
+      const restored = get(thread.id);
+      const actual = (
+        await git.git(restored.worktreePath, ['rev-parse', 'HEAD'])
+      ).trim();
+      if (actual !== recovered) conflict('恢复时分支已变化，保留工作目录。');
+      await serverCheckpoint(
+        restored,
+        'slice-' + actual.slice(0, 12),
+        '恢复已核对的执行提交',
+        actual,
+      );
+    }
   }
 
   async function ensureTerminal(thread: Thread): Promise<void> {
@@ -3627,7 +3678,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         workers.push(...result.workers);
         head = result.head;
         if (
-          singleSlice &&
+          (singleSlice || isScopedCheckout(thread)) &&
           group.some(w => !w.readOnly) &&
           head &&
           head !== thread.baseCommit &&
@@ -3644,7 +3695,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           master.chiefHeartbeat.observe({
             threadId: thread.id,
             kind: 'progress',
-            detail: 'single slice complete',
+            detail: 'worker changes checkpointed',
             checkpointId: 'slice-' + head.slice(0, 12),
           });
         }

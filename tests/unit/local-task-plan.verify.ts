@@ -11,6 +11,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 import {parseTasksMarkdown} from '../../src/main/orchestration/spec-task-graph.ts';
+import {checkInlineScripts} from '../../src/main/spec-workflow/inline-script-check.ts';
+import {localCheckCommands} from '../../src/main/spec-workflow/local-task-command.ts';
 import {localBuildPlan} from '../../src/main/spec-workflow/task-plan.ts';
 import {localReadContext} from '../../src/main/spec-workflow/local-task-plan.ts';
 import {
@@ -23,6 +25,32 @@ import {
   publishLocalSources,
   verifyPublishedTask,
 } from '../../src/main/spec-workflow/local-task-source.ts';
+
+test('inline checks isolate script types and reject broken generated code without evaluating it', () => {
+  const page =
+    '<script type="application/json">{"title":"sample"}</script><script>throw Error("never run")</script><script type="module">export default 1</script>';
+  checkInlineScripts('preview.html', page);
+  assert.throws(
+    () => checkInlineScripts('preview.html', page + '<script>draw(</script>'),
+    /inline script 4/,
+  );
+});
+
+test('verification cannot reinterpret a private or undeclared file as a record', () => {
+  const check = (path: string) => {
+    const verify =
+      'node inspect.mjs --record ' +
+      path +
+      ' --mixed-self-test --out report.json';
+    return localCheckCommands(
+      {paths: ['inspect.mjs'], inputs: ['counts.json', 'tokens.json'], verify},
+      verify,
+    );
+  };
+  assert.equal(check('counts.json')[0]?.report, 'report.json');
+  for (const p of ['tokens.json', 'elsewhere.json', '../counts.json'])
+    assert.throws(() => check(p), /read-only JSON/);
+});
 
 test('a scoped build checks fresh output and preserves a newer project file', async () => {
   const root = mkdtempSync(join(tmpdir(), 'generated-entry-'));
