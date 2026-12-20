@@ -515,13 +515,15 @@ export function localTaskPlan(
     if (
       current &&
       !build &&
-      /\s--(?:out|self-test|[a-z]+-check)\b/.test(verify)
+      /\s--(?:out|site-out|self-test|[a-z]+-check)\b/.test(verify)
     ) {
       try {
         // A selected subcommand shares its script with unrelated build steps.
         const mode = /\s--[a-z]+-check$/.test(verify.trim())
           ? 'assets'
-          : 'dependencies';
+          : /\s--site-out\s/.test(verify)
+            ? 'site'
+            : 'dependencies';
         readFiles = referencedCheckFiles(root, paths, inputs, mode);
       } catch (error) {
         reasons.push(

@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import {checkInlineScripts} from './inline-script-check.ts';
-import {stageBuildInputs} from './local-build-inputs.ts';
+import {checkIsolatedSite, stageBuildInputs} from './local-build-inputs.ts';
 import {isSafeRelativeFilePath} from './scoped-file-path.ts';
 import type {LocalBuild} from './task-plan.ts';
 import {
@@ -15,10 +15,11 @@ import {
 import {tmpdir} from 'node:os';
 import {dirname, join, posix, relative, resolve} from 'node:path';
 import {browserCheckRuntime} from '../verification/sandbox/chromium.ts';
+import {reviewGeneratedPages} from '../verification/testing/generated-page-review.ts';
 import {browserArtifacts} from '../verification/testing/executor.ts';
 import {localCheckCommands} from './local-task-command.ts';
 import {atomicWriteFileSync} from '../persistence/atomic-file-write.ts';
-import {sha256Text} from '../core/canonical-json.ts';
+import {sha256Canonical, sha256Text} from '../core/canonical-json.ts';
 import type {ISandboxProcessRunner} from '../verification/sandbox/contracts.ts';
 import {
   readLocalSource,
@@ -165,7 +166,18 @@ function reportFailure(value: Record<string, unknown>) {
 }
 
 function readCheckReport(cwd: string, file: string) {
-  const text = readLocalSource(cwd, file, MAX_BUILD_FILE_BYTES);
+  let text: string | null;
+  try {
+    text = readLocalSource(cwd, file, MAX_BUILD_FILE_BYTES);
+  } catch {
+    return {
+      error:
+        'The registered report must be a single unlinked UTF-8 JSON file of at most ' +
+        MAX_BUILD_FILE_BYTES +
+        ' bytes. Preserve all evidence and omit redundant formatting. Check ' +
+        file,
+    };
+  }
   if (!text)
     return {error: 'The registered check did not produce its JSON report.'};
   let value: unknown;
@@ -294,6 +306,65 @@ export async function verifyPublishedTask(
         }
       }
     }
+    const {report: reportFile, site} = commands.at(-1)!;
+    let report = reportFile ? readCheckReport(cwd, reportFile) : undefined;
+    if (
+      !report &&
+      result.exitCode === 0 &&
+      result.stdout.trim().startsWith('{')
+    ) {
+      try {
+        const value: unknown = JSON.parse(result.stdout);
+        if (value && typeof value === 'object' && !Array.isArray(value)) {
+          const error = reportFailure(value as Record<string, unknown>);
+          if (error)
+            report = {error, digest: sha256Text(result.stdout), images: []};
+        }
+      } catch {
+        // Ordinary console output need not be JSON.
+      }
+    }
+    if (site && !report?.error && result.exitCode === 0 && !result.timedOut) {
+      try {
+        report = {
+          digest: checkIsolatedSite(cwd, site),
+          images: [],
+          error: undefined,
+        };
+      } catch (error) {
+        report = {error: String(error)};
+      }
+    }
+    if (
+      build &&
+      changes &&
+      result.exitCode === 0 &&
+      !result.timedOut &&
+      !report?.error
+    ) {
+      const hashes = new Map<string, string>();
+      try {
+        for (const [file, content] of changes) {
+          if (/\.html?$/i.test(file) && checkInlineScripts(file, content))
+            hashes.set(file, sha256Text(content));
+        }
+        if (hashes.size) {
+          const captures = await reviewGeneratedPages(
+            cwd,
+            build.inputs,
+            [...hashes.keys()],
+            started + timeoutMs,
+          );
+          report = {
+            digest: sha256Canonical([...hashes]),
+            images: captures,
+            error: undefined,
+          };
+        }
+      } catch (error) {
+        report = {error: String(error)};
+      }
+    }
     build?.validate();
 
     for (const [file, digest] of images) {
@@ -322,44 +393,6 @@ export async function verifyPublishedTask(
       )
     )
       throw Error('Task inputs changed during the check.');
-    const reportFile = commands.at(-1)?.report;
-    let report = reportFile ? readCheckReport(cwd, reportFile) : undefined;
-    if (
-      !report &&
-      result.exitCode === 0 &&
-      result.stdout.trim().startsWith('{')
-    ) {
-      try {
-        const value: unknown = JSON.parse(result.stdout);
-        if (value && typeof value === 'object' && !Array.isArray(value)) {
-          const error = reportFailure(value as Record<string, unknown>);
-          if (error)
-            report = {error, digest: sha256Text(result.stdout), images: []};
-        }
-      } catch {
-        // Ordinary console output need not be JSON.
-      }
-    }
-    if (
-      changes &&
-      result.exitCode === 0 &&
-      !result.timedOut &&
-      !report?.error
-    ) {
-      for (const [file, content] of changes) {
-        if (!/\.html?$/i.test(file)) continue;
-        try {
-          checkInlineScripts(file, content);
-        } catch (error) {
-          report = {
-            error: String(error),
-            digest: sha256Text(content),
-            images: [],
-          };
-          break;
-        }
-      }
-    }
     return {
       ...result,
       report,

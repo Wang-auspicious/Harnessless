@@ -16,6 +16,8 @@ import {
   readBuildInput,
   readLocalSource,
 } from './local-task-files.ts';
+import {checkInlineScripts} from './inline-script-check.ts';
+import {sha256Canonical, sha256Text} from '../core/canonical-json.ts';
 import type {LocalBuild} from './task-plan.ts';
 
 const MAX_FILES = 4096;
@@ -61,6 +63,47 @@ function buildInputs(
     }
   }
   return paths.sort();
+}
+
+export function checkIsolatedSite(cwd: string, location: string) {
+  const root = realpathSync.native(cwd);
+  const pending = [location];
+  const pages: Record<string, string> = {};
+  let count = 0;
+  let bytes = 0;
+  while (pending.length) {
+    const dir = pending.pop()!;
+    const folder = join(root, dir);
+    if (relative(folder, realpathSync.native(folder)))
+      throw Error('Linked site directory: ' + dir);
+    for (const entry of readdirSync(folder, {withFileTypes: true})) {
+      if (++count > MAX_FILES) throw Error('Too many generated site files.');
+      const path = posix.join(dir, entry.name);
+      if (
+        entry.isSymbolicLink() ||
+        !permittedBuildPath(posix.relative(location, path))
+      )
+        throw Error('Unsafe site path: ' + path);
+      if (entry.isDirectory()) {
+        pending.push(path);
+        continue;
+      }
+      const stat = lstatSync(join(root, path));
+      if (!stat.isFile() || stat.nlink !== 1)
+        throw Error('Expected a separate site file: ' + path);
+      bytes += stat.size;
+      if (bytes > MAX_BYTES)
+        throw Error('Generated site exceeds the check budget.');
+      if (!/\.html?$/i.test(path)) continue;
+      const html = readLocalSource(root, path, MAX_BUILD_FILE_BYTES);
+      if (!html?.trim()) throw Error('Empty generated page: ' + path);
+      checkInlineScripts(path, html);
+      pages[path] = sha256Text(html);
+    }
+  }
+  if (!Object.keys(pages).length)
+    throw Error('The site build did not produce any HTML pages.');
+  return sha256Canonical(pages);
 }
 
 export function documentedBuildData(
@@ -132,6 +175,7 @@ export function stageBuildInputs(
     original,
     digest,
     stamp,
+    inputs: new Set([...known, ...paths, ...plan.outputs]),
     validate() {
       if (
         stamp !== buildInputStamp(root, plan) ||

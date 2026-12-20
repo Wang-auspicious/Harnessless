@@ -18,7 +18,7 @@ import {
 } from './user-input.ts';
 import {frozenVisualCards} from './frozen-execution.ts';
 import {compileDraft, draftScope} from './acceptance-draft.ts';
-import {taskCheckFormat, taskOwnership} from './task-plan.ts';
+import {taskCardDigest, taskCheckFormat, taskOwnership} from './task-plan.ts';
 import {
   reviewScope,
   reviewRoles,
@@ -134,7 +134,7 @@ import {
   existingVerificationScripts,
   unreadVerificationScripts,
 } from './change-package-documents.ts';
-import {sha256Canonical, sha256Text} from '../core/canonical-json.ts';
+import {sha256Canonical} from '../core/canonical-json.ts';
 
 const DEFAULT_REVIEW_BOT_PRIORITY = [
   'independent-critic',
@@ -597,7 +597,7 @@ export class SpecWorkflowService {
       current = this.registerDraftFile(
         current,
         card.path,
-        card.generated ? sha256Text(card.content) : undefined,
+        card.generated ? taskCardDigest(card.content) : undefined,
       );
     }
     return cards.map(c => c.path);
@@ -624,7 +624,10 @@ export class SpecWorkflowService {
     return updated;
   }
 
-  recordDraftDocuments(workflowId: string, published: readonly string[]): void {
+  recordDraftDocuments(
+    workflowId: string,
+    published: readonly string[],
+  ): readonly string[] {
     const wf = this.getWorkflow(workflowId);
     if (wf.freezeManifest)
       throw new ForgeError('CONFLICT', 'The draft is already frozen.', 409);
@@ -642,10 +645,11 @@ export class SpecWorkflowService {
     }
     const file = published[0]!;
     const current = this.registerDraftFile(wf, file);
-    if (file !== 'docs/changes/' + wf.changeId + '/tasks.md') return;
+    if (file !== 'docs/changes/' + wf.changeId + '/tasks.md') return [];
     const batch = cardCompilation(current);
-    if (batch && !this.activeReviews.has(workflowId))
-      this.publishTaskCards(current, batch);
+    return batch && !this.activeReviews.has(workflowId)
+      ? this.publishTaskCards(current, batch)
+      : [];
   }
 
   async startWorkflow(

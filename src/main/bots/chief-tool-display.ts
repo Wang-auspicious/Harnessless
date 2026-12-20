@@ -173,7 +173,7 @@ export function settledWorkflowResult(
   }
   const value = result.value;
   if (!value || typeof value !== 'object') return;
-  if (tool === 'thread_spawn' && 'draftPublication' in value) {
+  if ('draftPublication' in value) {
     const doc = publishedDocument(value.draftPublication);
     if (doc?.workflowId)
       return {

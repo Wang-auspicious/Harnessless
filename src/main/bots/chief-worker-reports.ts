@@ -111,6 +111,47 @@ export function loadChiefWorkerReports(
     );
 }
 
+export function searchDeliveredReports(
+  db: DatabaseSync,
+  sessionId: string,
+  channelId: string,
+  query: string,
+  limit: number,
+) {
+  const term = query.trim().toLowerCase();
+  if (!term) return [];
+  // Return only what was delivered to this conversation. Live pagination stays post-bound.
+  return db
+    .prepare(
+      `WITH delivered AS (
+    SELECT seq, created_at, json_extract(payload_json,'$.report') AS report
+    FROM session_journal_entries
+    WHERE session_id=? AND channel_id=? AND kind='child_result'
+      AND status='completed' AND superseded_by_attempt_id IS NULL
+      AND json_valid(payload_json) AND json_extract(payload_json,'$.kind')='worker_report'
+  ), hits AS (
+    SELECT seq, created_at, json_extract(report,'$.dispatchId') AS dispatchId,
+      json_extract(report,'$.assignee') AS assignee, json_extract(report,'$.title') AS title,
+      json_extract(report,'$.result') AS body, json_extract(report,'$.totalChars') AS totalChars
+    FROM delivered WHERE json_extract(report,'$.status')='completed'
+  )
+  SELECT dispatchId,assignee,title,created_at AS deliveredAt,totalChars,
+    substr(body, max(1,instr(lower(body),?)-500), ?) AS excerpt
+  FROM hits WHERE instr(lower(dispatchId),?) OR instr(lower(title),?) OR instr(lower(body),?)
+  ORDER BY seq DESC LIMIT ?`,
+    )
+    .all(
+      sessionId,
+      channelId,
+      term,
+      pageChars,
+      term,
+      term,
+      term,
+      Math.min(limit, 4),
+    );
+}
+
 export function readChiefWorkerReport(
   db: DatabaseSync,
   postId: string,

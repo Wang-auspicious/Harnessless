@@ -52,6 +52,80 @@ test('verification cannot reinterpret a private or undeclared file as a record',
     assert.throws(() => check(p), /read-only JSON/);
 });
 
+test('a private site check requires fresh, valid pages and cannot publish them', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'site-check-'));
+  try {
+    const script = 'build.mjs';
+    const task = {
+      workflowId: 'wf',
+      code: '1.1.1',
+      revision: 'r',
+      paths: [script],
+      inputs: [],
+      verify: 'node build.mjs --site-out .isolated/demo/site',
+    };
+    for (const dir of [
+      'dist',
+      '.isolated/../site',
+      '.isolated/.git',
+      '.isolated/secrets',
+    ]) {
+      const verify = 'node build.mjs --site-out ' + dir;
+      assert.throws(() => localCheckCommands({...task, verify}, verify));
+    }
+    const code = [
+      "import fs from 'node:fs';",
+      'const dir = process.argv[3];',
+      'fs.mkdirSync(dir, {recursive:true});',
+      'console.log(process.cwd());',
+    ].join('\n');
+    const runner = new SandboxProcessRunner();
+    const check = async (step: string) => {
+      const files = publishLocalSources(
+        root,
+        new Map([[script, readLocalSource(root, script)]]),
+        new Map([[script, code + '\n' + step]]),
+      );
+      const result = await verifyPublishedTask(
+        runner,
+        root,
+        task,
+        {...task, files},
+        task.verify,
+      );
+      assert.equal(result.exitCode, 0);
+      assert.equal(result.publish, undefined);
+      assert.equal(existsSync(join(root, '.isolated')), false);
+      assert.equal(existsSync(result.stdout.trim()), false);
+      return result.report;
+    };
+    assert.match((await check(''))?.error ?? '', /did not produce/);
+    assert.match(
+      (
+        await check(
+          "fs.writeFileSync(dir+'/index.html','<script>oops(</script>')",
+        )
+      )?.error ?? '',
+      /inline script/,
+    );
+    assert.match(
+      (
+        await check(
+          "fs.writeFileSync('draft.html','ok');fs.linkSync('draft.html',dir+'/index.html')",
+        )
+      )?.error ?? '',
+      /separate site file/,
+    );
+    const report = await check(
+      "fs.writeFileSync(dir+'/index.html','<main>Inventory</main>')",
+    );
+    assert.ok(report?.digest);
+    assert.equal(report.error, undefined);
+  } finally {
+    rmSync(root, {recursive: true, force: true});
+  }
+});
+
 test('a scoped build checks fresh output and preserves a newer project file', async () => {
   const root = mkdtempSync(join(tmpdir(), 'generated-entry-'));
   try {

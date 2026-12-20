@@ -4,6 +4,7 @@ import {parse as parseHtml, type DefaultTreeAdapterMap} from 'parse5';
 export function checkInlineScripts(file: string, html: string) {
   const nodes: DefaultTreeAdapterMap['node'][] = [parseHtml(html)];
   let index = 0;
+  let executable = false;
   while (nodes.length) {
     const node = nodes.pop()!;
     if ('childNodes' in node) {
@@ -12,7 +13,6 @@ export function checkInlineScripts(file: string, html: string) {
     }
     if (!('tagName' in node) || node.tagName !== 'script') continue;
     ++index;
-    if (node.attrs.some(attr => attr.name === 'src')) continue;
     const type =
       node.attrs
         .find(attr => attr.name === 'type')
@@ -24,6 +24,8 @@ export function checkInlineScripts(file: string, html: string) {
       !/^(?:text|application)\/(?:java|ecma)script$/.test(type)
     )
       continue;
+    executable = true;
+    if (node.attrs.some(attr => attr.name === 'src')) continue;
     const text = node.childNodes
       .map(child => ('value' in child ? child.value : ''))
       .join('');
@@ -44,4 +46,5 @@ export function checkInlineScripts(file: string, html: string) {
       );
     }
   }
+  return executable;
 }

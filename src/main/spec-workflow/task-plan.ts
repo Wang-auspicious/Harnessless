@@ -1,4 +1,5 @@
 import {posix} from 'node:path';
+import {sha256Text} from '../core/canonical-json.ts';
 import {parseCommandChain} from '../verification/sandbox/command-chain.ts';
 import {isConfiguredVerifyCommand} from '../../shared/repository-verification.ts';
 import {isSafeRelativeFilePath} from './scoped-file-path.ts';
@@ -61,6 +62,7 @@ function header(
   project: string,
   dependencies: string[],
   description: string,
+  version = '1.0.0',
 ) {
   return [
     '---',
@@ -68,7 +70,7 @@ function header(
     'project: ' + project,
     'description: ' + description,
     'type: tasks',
-    'version: 1.0.0',
+    'version: ' + version,
     'status: draft',
     'depends_on: [' + dependencies.join(', ') + ']',
     'updated_at: ' + new Date().toISOString(),
@@ -452,9 +454,13 @@ export function activeTaskCards(text: string, changeId: string) {
 type TaskCard = {
   content: string;
   generated: boolean;
+  previousTemplates?: readonly string[];
 };
 
-type CardUpdate = TaskCard & {file: string; previous?: string};
+type CardUpdate = Omit<TaskCard, 'previousTemplates'> & {
+  file: string;
+  previous?: string;
+};
 
 function synchronizeCard(text: string, task: ParsedTaskMdItem) {
   const header = extractFrontmatterMap(text);
@@ -536,6 +542,30 @@ function structuralToken(field: string, value: string) {
   }
 }
 
+function templateContent(text: string) {
+  // Only the host-maintained frontmatter can differ from a historical template.
+  return text.replace(/\r\n/g, '\n').replace(/^---\n[\s\S]*?\n---\n/, header =>
+    header
+      .replace(/^version: \d+\.\d+\.\d+$/m, 'version:')
+      .replace(/^depends_on: \[tasks@\d+\.\d+\.\d+\]$/m, 'depends_on:')
+      .replace(/^updated_at: \d{4}-\d\d-\d\dT[\d:.]+Z$/m, 'updated_at:'),
+  );
+}
+
+export function taskCardDigest(content: string) {
+  return sha256Text(templateContent(content));
+}
+
+function isDerivedCard(prior: TaskCard, task: ParsedTaskMdItem) {
+  if (prior.generated) return true;
+  const actual = templateContent(prior.content);
+  return prior.previousTemplates?.some(
+    template =>
+      actual === templateContent(template) ||
+      actual === templateContent(synchronizeCard(template, task)),
+  );
+}
+
 export function taskCardUpdates(
   text: string,
   changeId: string,
@@ -559,7 +589,7 @@ export function taskCardUpdates(
     if (task.specFile && task.specFile !== file) return [];
     const prior = read(file);
     const previous = prior?.content;
-    if (prior && !prior.generated) {
+    if (prior && !isDerivedCard(prior, task)) {
       const content = synchronizeCard(prior.content, task);
       return content === previous
         ? []
@@ -577,12 +607,16 @@ export function taskCardUpdates(
     )
       return [];
     const limits = steps.filter(step => step.startsWith('限制：'));
+    const versionOnDisk = previous
+      ? extractFrontmatterMap(previous)?.fields.version
+      : undefined;
     const content = [
       ...header(
         changeId + '-task-' + task.id,
         project,
         ['tasks@' + version],
         'Task ' + task.id,
+        versionOnDisk,
       ),
       '# Task ' + task.id + ' ' + task.title,
       '',
