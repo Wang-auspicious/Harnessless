@@ -2596,6 +2596,7 @@ export class NativeSessionRunner {
         planItems = conversationPlanItems(projected.phases);
         return projected;
       };
+      const stoppedRecoveries = new Set<string>();
       const pendingDecisions = () =>
         this.journalStore
           .pendingDecisions(session.id, post.channelId)
@@ -3306,14 +3307,20 @@ export class NativeSessionRunner {
               );
             }
             const stop = hostPermission.recoveryStop(toolName, args);
-            if (stop)
+            if (stop) {
+              const request = this.getRunAcceptance?.()
+                ?.recoveryRequests(session.id)
+                .find(r => r.threadId === args.threadId && r.limit === stop);
+              if (request) stoppedRecoveries.add(request.dispatchId);
               throw Error(
                 JSON.stringify({
                   code: stop,
                   retryable: false,
-                  next: 'No worker was started. A tool confirmation cannot change this limit. Read the original recovery card. Wait for an authorized retry. Do not resubmit or create another task.',
+                  threadId: args.threadId,
+                  next: 'No worker was started. Only the original recovery card can authorize a retry. Do not use decision_ask, submit again, or create another task. Wait for the host grant.',
                 }),
               );
+            }
             if (hostPermission.blockedReview(toolName, args))
               throw Error(
                 JSON.stringify({
@@ -3714,7 +3721,24 @@ export class NativeSessionRunner {
                 '处理技术问题和验收返工不需要用户选择。确有产品取舍、额外成本、授权或不可逆操作时，注明 kind 和 2 至 3 个不同选项。',
               );
             }
-            result = recordDecision(args);
+            const existing = stoppedRecoveries.size
+              ? this.getRunAcceptance?.()?.recoveryDecision(
+                  session.id,
+                  stoppedRecoveries,
+                  String(args.kind),
+                  String(args.question ?? ''),
+                )
+              : undefined;
+            result = existing
+              ? {
+                  recorded: false,
+                  waitingForRecovery: true,
+                  threadId: existing.threadId,
+                  dispatchId: existing.dispatchId,
+                  nextStep:
+                    'The existing host card is awaiting the user. No grant has been made. Do not ask again or dispatch until the host confirms.',
+                }
+              : recordDecision(args);
           } else if (
             projectReader &&
             reviewFileTools.some(tool => tool.name === toolName)

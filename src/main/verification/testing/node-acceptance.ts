@@ -824,11 +824,11 @@ function previousFailure(
     files: prior.edits.map(e => ({
       file: e.path,
       previousTest:
-        /^tests\/[\w.-]+\.test\.[cm]?js$/.test(e.path) &&
+        /^tests\/[\w.-]+\.(?:test|spec)\.[cm]?js$/.test(e.path) &&
         current.edits.some(
           next => next.path === e.path && e.sha256 !== next.sha256,
         )
-          ? redactEvidence(sample(Buffer.from(e.content), 12000))
+          ? redactEvidence(sample(Buffer.from(e.content), 18000))
           : undefined,
       sha256: e.sha256,
       retained: current.edits.some(

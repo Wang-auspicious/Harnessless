@@ -1808,6 +1808,24 @@ export class RunAcceptance {
     }
     return results;
   }
+  recoveryDecision(
+    sessionId: string,
+    stopped: ReadonlySet<string>,
+    kind: string,
+    question: string,
+  ) {
+    if (kind !== 'authorization') return;
+    const requests = this.recoveryRequests(sessionId).filter(
+      r => r.threadId && stopped.has(r.dispatchId),
+    );
+    return requests.find(
+      r =>
+        (requests.length === 1 && question.includes(r.limit)) ||
+        (question.includes(r.threadId!) &&
+          /重试|恢复|续派|追加|retry|resume/i.test(question)),
+    );
+  }
+
   grantRecovery(
     input: Pick<
       RecoveryRequest,

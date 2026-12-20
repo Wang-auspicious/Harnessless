@@ -1612,7 +1612,7 @@ async function runScopedEdit(
       browserDraft
         ? 'The browser suite is a saved, unintegrated draft. Ignore any instruction to recreate it. Keep every existing title, assertion, attachment and execution mode unchanged. ' +
           (browserFixture
-            ? 'For a demonstrated setup or sequencing failure only, use exact replacements on the draft. Verify the observed lifecycle against the frozen contract. Retain the original assertions at the states they check and add assertions for additional states. No skipped steps, mocked results, disabled checks, changed expectations or timeout increases. Fix all related setup defects evidenced in this suite. For an actual application defect repair only its authorized production source.'
+            ? 'The saved test has now run. Earlier create or append instructions describe the prior draft. Use exact replacements for demonstrated setup or sequencing defects only. Preserve all original actions and all protected lines verbatim in order. You may insert independent real browser contexts and replay the necessary setup to isolate scenarios. Check every resulting state, including the original sequence. Do not clear or mock application data to satisfy an expectation. Preserve any required shared or persistent state across steps. Never skip, disable, weaken, change expected values or increase timeouts. For an application defect repair only its authorized production source.'
             : 'Before runtime verification, submit only {"path":"' +
               browserDraft.path +
               '","append":"..."} for additional missing checks. The host preserves the entire existing suite. Never resend its complete text. Leave correct non-test files untouched.')
