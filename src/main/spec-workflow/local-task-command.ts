@@ -72,12 +72,24 @@ export function localCheckCommands(task: CheckSpec, command: string) {
       throw Error('Expected a direct scoped check command: ' + task.verify);
     if (!permittedSource(script))
       throw Error('Not a permitted check source: ' + script);
+    const site = options[0] === '--site-out' ? options[1] : undefined;
+    if (
+      options[0] === '--site-out' &&
+      (chain ||
+        !scoped ||
+        options.length !== 2 ||
+        !site ||
+        !/^\.isolated\/[\p{L}\p{N}_./-]+$/u.test(site) ||
+        !permittedBuildPath(site.slice('.isolated/'.length)))
+    ) {
+      throw Error('Expected a scoped build with a private site directory.');
+    }
     const targetCheck =
       options.length === 3 &&
       /^--[a-z][a-z-]*$/.test(options[0]!) &&
       /^[\p{L}\p{N}][\p{L}\p{N}_-]{0,79}$/u.test(options[1]!) &&
       /^--[a-z]+-check$/.test(options[2]!);
-    let offset = targetCheck ? 3 : 0;
+    let offset = site ? 2 : targetCheck ? 3 : 0;
     if (options[0] === '--record') {
       const file = options[1];
       if (
@@ -102,6 +114,7 @@ export function localCheckCommands(task: CheckSpec, command: string) {
     return {
       executable,
       script,
+      site,
       report,
       args: [...flags, './' + script, ...options],
     };

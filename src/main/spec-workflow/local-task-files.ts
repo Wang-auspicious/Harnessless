@@ -8,6 +8,7 @@ const SOURCE = /\.(?:[cm]?js|tsx?|jsx|py|css|json|html?)$/i;
 const PROTECTED =
   /(?:^|\/)(?:\.[^/]*|node_modules|vendor|migrations?|(?:secrets?|credentials?|auth|tokens?|passwords?|private[-_]?keys?)(?:[._-][^/]*)?|infra|deploy|docs\/(?:changes|acceptance)|package(?:-lock)?\.json|tsconfig[^/]*\.json|[^/]*\.config\.[^/]+)(?:\/|$)/i;
 
+const MAX_SOURCE_BYTES = 128_000;
 export const MAX_BUILD_FILE_BYTES = 32 * 1024 * 1024;
 export function permittedBuildPath(file: string) {
   return isSafeRelativeFilePath(file) && !PROTECTED.test(file);
@@ -84,7 +85,7 @@ export function readIndexedImage(root: string, file: string) {
 export function readLocalSource(
   workspace: string,
   file: string,
-  maxBytes = 128_000,
+  maxBytes = MAX_SOURCE_BYTES,
 ) {
   const bytes = readLocalBytes(workspace, file, maxBytes);
   if (bytes === null) return null;
@@ -135,7 +136,7 @@ export function referencedCheckFiles(
   root: string,
   sources: readonly string[],
   inputs: readonly string[],
-  mode: 'assets' | 'dependencies' = 'dependencies',
+  mode: 'assets' | 'dependencies' | 'site' = 'dependencies',
 ) {
   const known = new Set([...sources, ...inputs]);
   const queue = [...known].filter(
@@ -164,7 +165,7 @@ export function referencedCheckFiles(
     const folder = posix.dirname(source);
     const dirs = new Set([folder]);
     if (folder !== '.') dirs.add(posix.dirname(folder));
-    if (mode === 'dependencies' && source.endsWith('.py')) {
+    if (mode !== 'assets' && source.endsWith('.py')) {
       for (const match of body.matchAll(
         /^\s*(?:from|import)\s+([a-zA-Z_]\w*)\b/gm,
       ))
@@ -176,9 +177,10 @@ export function referencedCheckFiles(
       dirs.add(posix.join(posix.dirname(folder), match[1]!));
     }
     for (const match of body.matchAll(
-      /['"]([\p{L}\p{N}][\p{L}\p{N}() _./-]{0,199}\.(?:tsv|csv|jsonl?|png|jpe?g|webp|gif|avif|py|[cm]?js|css))['"]/giu,
+      /['"]([\p{L}\p{N}][\p{L}\p{N}() _./-]{0,199}\.(?:tsv|csv|jsonl?|png|jpe?g|webp|gif|avif|py|[cm]?js|css|html?))['"]/giu,
     )) {
       const name = match[1]!;
+      if (/\.html?$/i.test(name) && mode !== 'site') continue;
       if (mode === 'assets' && !IMAGE.test(name) && !eligibleData(name))
         continue;
       if (
@@ -192,7 +194,14 @@ export function referencedCheckFiles(
       ].filter(
         file => permittedBuildPath(file) && existsSync(join(root, file)),
       );
-      if (matches.length === 1) consider(matches[0]!);
+      if (matches.length !== 1) continue;
+      const file = matches[0]!;
+      if (
+        /\.html?$/i.test(file) &&
+        lstatSync(join(root, file)).size > MAX_SOURCE_BYTES
+      )
+        continue;
+      consider(file);
     }
   }
   return [...files].sort();

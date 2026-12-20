@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import {checkInlineScripts} from './inline-script-check.ts';
-import {stageBuildInputs} from './local-build-inputs.ts';
+import {checkIsolatedSite, stageBuildInputs} from './local-build-inputs.ts';
 import {isSafeRelativeFilePath} from './scoped-file-path.ts';
 import type {LocalBuild} from './task-plan.ts';
 import {
@@ -322,7 +322,7 @@ export async function verifyPublishedTask(
       )
     )
       throw Error('Task inputs changed during the check.');
-    const reportFile = commands.at(-1)?.report;
+    const {report: reportFile, site} = commands.at(-1)!;
     let report = reportFile ? readCheckReport(cwd, reportFile) : undefined;
     if (
       !report &&
@@ -338,6 +338,17 @@ export async function verifyPublishedTask(
         }
       } catch {
         // Ordinary console output need not be JSON.
+      }
+    }
+    if (site && !report?.error && result.exitCode === 0 && !result.timedOut) {
+      try {
+        report = {
+          digest: checkIsolatedSite(cwd, site),
+          images: [],
+          error: undefined,
+        };
+      } catch (error) {
+        report = {error: String(error)};
       }
     }
     if (
