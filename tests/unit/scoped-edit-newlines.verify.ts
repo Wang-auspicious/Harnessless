@@ -11,9 +11,11 @@ test('a correction selects a unique occurrence without replacing the remaining e
     path,
     replacements: [{before, after}],
   });
+  const label = edit('label.ts', 'old', 'new');
+  label.replacements.unshift({before: 'absent', after: 'absent'});
   const pending = parseFileEdits(
     JSON.stringify({
-      edits: [edit('label.ts', 'old', 'new'), edit('cart.ts', 'price', 'cost')],
+      edits: [label, edit('cart.ts', 'price', 'cost')],
     }),
     sources,
   );
@@ -41,6 +43,11 @@ test('a correction selects a unique occurrence without replacing the remaining e
       parseFileEdits(repaired, new Map([...sources, ['cart.ts', 'moved']])),
   );
   assert.ok('reason' in parseFileEdits(repaired, sources, false, true));
+  const unchanged = parseFileEdits(
+    JSON.stringify({edits: [edit('cart.ts', 'price', 'price')]}),
+    sources,
+  );
+  assert.ok('reason' in unchanged && !unchanged.correction);
   assert.ok(
     'reason' in
       parseFileEdits(
