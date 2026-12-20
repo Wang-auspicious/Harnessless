@@ -1,5 +1,6 @@
 import {existsSync, readFileSync} from 'node:fs';
 import {delimitedTable} from '../core/delimited-table.ts';
+import {verifiedWorker} from '../verification/independent-review.ts';
 import {basename, join, posix} from 'node:path';
 import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
 import {sha256Canonical, sha256Text} from '../core/canonical-json.ts';
@@ -44,6 +45,10 @@ export interface LocalTaskOutput extends LocalTaskBinding {
   readonly active?: boolean;
   readonly paused?: boolean;
   readonly receipt?: {
+    readonly threadId?: string;
+    readonly workflowId?: string;
+    readonly task?: string;
+    readonly screenshots?: readonly {name: string; sha256: string}[];
     readonly passed: boolean;
     readonly command: string;
     readonly generated?: Readonly<Record<string, string>>;
@@ -768,6 +773,23 @@ export function localTaskPlan(
     prerequisites: prerequisites(task.dependencies),
     ...task,
     supportingFiles: {...checkFiles, ...task.dependencyFiles},
+    reviewStamp:
+      task.check === 'passed' &&
+      !task.active &&
+      !task.paused &&
+      !task.reasons.length &&
+      !task.excluded.length &&
+      task.threadId &&
+      task.publicationId &&
+      receipt?.publication === task.publicationId
+        ? sha256Canonical([
+            task.workflowId,
+            task.code,
+            task.revision,
+            task.threadId,
+            receipt,
+          ])
+        : undefined,
     waitingFor: waiting.get(task.code) ?? [],
     ready: Boolean(
       task.owner &&
@@ -1096,6 +1118,105 @@ export type LocalTaskReference = Pick<
   };
 };
 export type SourceTask = ReturnType<typeof requireLocalTask>;
+export function localTaskAuthor(
+  store: ForgeStore,
+  task: Pick<
+    SourceTask,
+    | 'publicationId'
+    | 'threadId'
+    | 'owner'
+    | 'revision'
+    | 'workflowId'
+    | 'code'
+    | 'paths'
+  >,
+) {
+  if (!task.threadId || !task.publicationId) return;
+  const row = store.db
+    .prepare(
+      `SELECT w.data_json AS worker, p.data_json AS published
+     FROM chief_thread_events p JOIN chief_thread_events w ON w.id=(
+       SELECT MAX(id) FROM chief_thread_events
+       WHERE thread_id=p.thread_id AND id<p.id AND kind='worker-end'
+     )
+     WHERE p.thread_id=? AND p.id=? AND p.kind='local-source-checked'`,
+    )
+    .get(task.threadId, task.publicationId);
+  if (!row) return;
+  const worker = JSON.parse(String(row.worker));
+  const published = JSON.parse(String(row.published));
+  if (
+    published.workflowId !== task.workflowId ||
+    published.code !== task.code ||
+    published.revision !== task.revision ||
+    !task.owner ||
+    worker?.artifact?.builderBotId !== task.owner ||
+    JSON.stringify(worker.fileScope) !== JSON.stringify(task.paths)
+  )
+    return;
+  const executor = verifiedWorker(worker, task.owner, published.candidate);
+  if (!executor) return;
+  return {executor, files: published.files as Record<string, string>};
+}
+
+export function boundLocalCheck(
+  store: ForgeStore,
+  workflow: (id: string) => RequirementSpecWorkflow | null | undefined,
+  request: {
+    sessionId: string;
+    channelId: string;
+    repoId: string;
+    threadId: string;
+  },
+  workspace: string,
+  reviewerId: string,
+) {
+  const {sessionId, channelId, repoId, threadId} = request;
+  const session = store.v4.getSession(sessionId);
+  if (
+    !session ||
+    session.repoId !== repoId ||
+    !sameWorkspacePath(session.workspacePath, workspace)
+  )
+    throw Error('Review workspace changed.');
+  const task = boundLocalTask(store, threadId, sessionId, repoId, workflow);
+  if (
+    !task?.current ||
+    task.active ||
+    task.paused ||
+    task.threadId !== threadId ||
+    task.owner === reviewerId ||
+    task.excluded.length ||
+    !task.previousCheck ||
+    !task.publicationId
+  )
+    throw Error(
+      'Independent review requires a current completed check from another worker.',
+    );
+
+  const row = store.db
+    .prepare(
+      `SELECT e.id,e.data_json FROM chief_thread_events e
+    JOIN chief_threads t ON t.id=e.thread_id
+    WHERE e.thread_id=? AND t.channel_id=? AND e.kind='gate' AND e.id>?
+      AND json_extract(e.data_json,'$.publication')=? AND json_extract(e.data_json,'$.scope')='local-source'
+    ORDER BY e.id DESC LIMIT 1`,
+    )
+    .get(threadId, channelId, task.publicationId, task.publicationId);
+  if (!row) throw Error('Missing local verification receipt.');
+  const receipt = JSON.parse(String(row.data_json)) as NonNullable<
+    LocalTaskOutput['receipt']
+  >;
+  if (
+    receipt.workflowId !== task.workflowId ||
+    receipt.task !== task.code ||
+    receipt.command !== task.verify.trim() ||
+    receipt.threadId !== threadId
+  )
+    throw Error('Local verification receipt no longer matches this task.');
+  return {task, receipt, gateId: Number(row.id)};
+}
+
 export async function dispatchLocalTasks<T>(
   requests: readonly LocalTaskReference[],
   lookup: (ref: LocalTaskReference) => SourceTask,

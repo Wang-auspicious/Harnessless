@@ -297,6 +297,7 @@ export function projectControlOperation(
 
 interface AutoScope {
   verifyFrozen?(workflowId: string): boolean;
+  canReviewLocal?(workflowId: string, taskId: string): boolean;
   workflows(): readonly RequirementSpecWorkflow[];
   enabled(botId: string): boolean;
   ownsFrozenTask?(id: string): boolean;
@@ -327,8 +328,9 @@ function routineOperation(
           .some(
             w =>
               w.id === args.workflowId &&
-              w.status === 'handed_off' &&
-              w.integrity?.ok,
+              ((w.status === 'handed_off' && w.integrity?.ok) ||
+                (typeof args.taskId === 'string' &&
+                  scope.canReviewLocal?.(w.id, args.taskId))),
           )) &&
       typeof args.taskId === 'string' &&
       (args.artifacts === undefined ||

@@ -1,6 +1,9 @@
 import {currentRepository} from '../persistence/project-identity.ts';
 import {sessionWorkflowScope} from './workflow-scope.ts';
-import {availableLocalTasks} from '../spec-workflow/local-task-plan.ts';
+import {
+  availableLocalTasks,
+  localTaskAuthor,
+} from '../spec-workflow/local-task-plan.ts';
 import {
   frozenPlan,
   frozenProgress,
@@ -1533,6 +1536,10 @@ export function projectSessionPlan(
           linkedThreadId: current.threadId,
           writerBusy: current.active,
           localCheck: current.active ? undefined : check,
+          localReceipt:
+            current.reviewStamp && localTaskAuthor(store, current)
+              ? current.reviewStamp
+              : undefined,
           status: current.active
             ? 'in_progress'
             : check === 'passed'
@@ -1555,6 +1562,11 @@ export function projectSessionPlan(
     tasks: phase.tasks.flatMap(task => {
       if (parents.has(task.id)) return [task];
       const steps = taskCardSteps(task);
+      if (steps.length && task.localReceipt)
+        return [
+          {...task, stepReview: 'batch' as const},
+          ...steps.map(step => ({...step, deps: undefined})),
+        ];
       if (
         steps.length > 1 &&
         frozen &&
