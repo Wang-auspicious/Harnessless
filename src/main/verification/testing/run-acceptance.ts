@@ -24,10 +24,7 @@ import type {SpecWorkflowService} from '../../spec-workflow/spec-workflow-servic
 import {readProjectDoc} from '../../spec-workflow/project-docs-workspace.ts';
 import {checkDocAnnotationGate} from '../../spec-workflow/doc-review-annotations.ts';
 import type {ISandboxProcessRunner} from '../sandbox/contracts.ts';
-import {
-  runCandidateTestSuite,
-  TestPilotCandidate,
-} from '../testpilot-candidate.ts';
+import {runCandidateTestSuite, suiteDigest} from '../testpilot-candidate.ts';
 import {ForgeError} from '../../../shared/errors.ts';
 import type {VerifiedEngineeringEdit} from '../../../shared/workspace-suite-types.ts';
 import type {
@@ -56,7 +53,6 @@ const rootKey = (path: string) => {
 
 export class RunAcceptance {
   private readonly git: TaskGitCandidate;
-  private readonly testPilot: TestPilotCandidate;
   private readonly store: ForgeStore;
   private readonly orch: OrchestrationStore;
   private readonly specs: SpecWorkflowService;
@@ -76,7 +72,6 @@ export class RunAcceptance {
     this.runner = runner;
     this.worktreesRoot = worktreesRoot;
     this.git = new TaskGitCandidate(runner);
-    this.testPilot = new TestPilotCandidate(runner);
   }
 
   private plan(task: OrchTaskRecord, binding: QualityTaskBinding) {
@@ -536,10 +531,7 @@ export class RunAcceptance {
             signal?.throwIfAborted();
             const suite = plan.suites.get(key);
             if (!suite) return conflict(`Missing regression suite ${key}.`);
-            const digest = await this.testPilot.suiteDigest(
-              checkout,
-              suite.files,
-            );
+            const digest = await suiteDigest(this.git, checkout, suite.files);
             if (!digest)
               return conflict(
                 `Test suite ${key} must contain tracked regular files.`,

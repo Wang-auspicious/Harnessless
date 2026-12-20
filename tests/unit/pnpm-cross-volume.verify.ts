@@ -236,19 +236,26 @@ test('Windows cross-volume verifier inherits the verified origin pnpm store only
       targetRoot,
       base,
       tree,
-      checkout => {
-        writeFileSync(
-          join(checkout, '.npmrc'),
-          'store-dir=' + custom + '\nregistry=' + registry + '\n',
-        );
-        return runner.runCommandString(
-          command,
-          checkout,
-          30_000,
-          [],
-          undefined,
-          useStore,
-        );
+      async checkout => {
+        const file = join(checkout, '.npmrc');
+        const overrides =
+          'store-dir=' + custom + '\nregistry=' + registry + '\n';
+        const initial = readFileSync(file);
+        assert.equal(initial.toString('utf8').trim(), 'registry=' + registry);
+        writeFileSync(file, overrides);
+        try {
+          return await runner.runCommandString(
+            command,
+            checkout,
+            30_000,
+            [],
+            undefined,
+            useStore,
+          );
+        } finally {
+          assert.equal(readFileSync(file, 'utf8'), overrides);
+          writeFileSync(file, initial);
+        }
       },
     );
     assert.match(
@@ -306,6 +313,8 @@ test('Windows cross-volume verifier inherits the verified origin pnpm store only
       /ERR_PNPM_NO_OFFLINE_TARBALL/,
     );
     assert.equal(existsSync(join(repo, 'relative-cache')), false);
+    const registered = await git.git(repo, ['worktree', 'list', '--porcelain']);
+    assert.equal(registered.match(/^worktree /gm)?.length, 1);
   } finally {
     if (server.listening)
       await new Promise<void>(resolve => server.close(() => resolve()));
