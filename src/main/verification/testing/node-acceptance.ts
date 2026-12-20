@@ -190,12 +190,19 @@ export function nodeAcceptancePlan(
   for (const phase of phases) {
     const roots = phase.tasks.filter(t => !t.parentId && !held.has(t.id));
     // Without a declared dependency graph the document order is the only safe handoff.
-    const ordered = !roots.some(t => t.deps?.length);
+    const ordered = !roots.some(t => t.deps !== undefined);
     roots.forEach((t, i) =>
-      previous.set(t.id, ordered && i > 0 ? [roots[i - 1]!.id] : prior),
+      previous.set(
+        t.id,
+        t.deps !== undefined
+          ? []
+          : ordered && i > 0
+            ? [roots[i - 1]!.id]
+            : prior,
+      ),
     );
     for (const t of phase.tasks) {
-      if (!t.parentId || t.deps?.length) continue;
+      if (!t.parentId || t.deps !== undefined) continue;
       const siblings = children.get(t.parentId.toLowerCase()) ?? [];
       const i = siblings.indexOf(t);
       if (i > 0) previous.set(t.id, [siblings[i - 1]!.id]);

@@ -172,7 +172,8 @@ function buildTaskSeed(
   const verifyCommand = trimStr(rec.verifyCommand);
   const reqIds = toStringList(rec.reqIds);
   const fileScope = toStringList(rec.fileScope);
-  const deps = toStringList(rec.deps);
+  const deps =
+    Array.isArray(rec.deps) && !rec.deps.length ? [] : toStringList(rec.deps);
   return {
     id: trimStr(rec.id) || `${phase.id}-task-${taskIdx}`,
     code: normalizeTaskCode(rec.code ?? explicitCode, phase.order, taskIdx),
@@ -770,7 +771,7 @@ function parseSpecTasksMarkdown(
       ...(item.checkpointId ? {checkpointId: item.checkpointId} : {}),
       ...(item.reqIds.length > 0 ? {reqIds: item.reqIds} : {}),
       ...(item.scope && item.scope.length > 0 ? {fileScope: item.scope} : {}),
-      ...(item.deps.length > 0 ? {deps: item.deps} : {}),
+      ...(item.depsDeclared || item.deps.length ? {deps: item.deps} : {}),
       ...(item.verifyCommand ? {verifyCommand: item.verifyCommand} : {}),
       ...(specDoc.specFile ? {specFile: specDoc.specFile} : {}),
       ...(specDoc.markdown ? {markdown: specDoc.markdown} : {}),
@@ -1210,7 +1211,7 @@ function enrichPhasesWithSpecTasks(
         reqIds: task.reqIds ?? matched.reqIds,
         fileScope: task.fileScope ?? matched.fileScope,
         verifyCommand: task.verifyCommand ?? matched.verifyCommand,
-        deps: task.deps ?? matched.deps,
+        deps: matched.deps ?? task.deps,
         ownerLabel: task.ownerLabel ?? matched.ownerLabel,
       };
     }),
