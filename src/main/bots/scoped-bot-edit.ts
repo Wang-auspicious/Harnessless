@@ -434,6 +434,7 @@ export function parseFileEdits(
           (structured && Object.keys(change).length !== 2)
         )
           return {reason: '缺少替换所需的原文和新文'};
+        if (structured && change.before === change.after) continue;
         const lf = change.before.replace(/\r\n/g, '\n');
         const normalized = next.replace(/\r\n/g, '\n');
         const match = normalized.indexOf(lf);
@@ -483,8 +484,18 @@ export function parseFileEdits(
     } else {
       return {reason: '文件缺少唯一的修改方式'};
     }
-    if (Buffer.byteLength(next) > MAX_FILE_BYTES || next.includes('\0'))
-      return {reason: '结果超过文本文件大小限制或含有空字节'};
+    if (next.includes('\0')) return {reason: path + ' 含有空字节'};
+    const bytes = Buffer.byteLength(next);
+    if (bytes > MAX_FILE_BYTES)
+      return {
+        reason:
+          path +
+          ' 更新后为 ' +
+          bytes +
+          ' 字节，上限为 ' +
+          MAX_FILE_BYTES +
+          ' 字节。请原地修改已有实现，去掉重复定义，保留其他功能和验证条件',
+      };
     if (documentMap && path.endsWith('/tasks.md')) {
       next = next.replace(
         /^<!-- stage: ([\w-]+) name: ([^|\r\n<>]+) gate: ([\w-]+) -->\r?$/gm,
@@ -505,7 +516,7 @@ export function parseFileEdits(
         : next,
     );
   }
-  if (frozenTests) {
+  if (frozenTests || structured) {
     for (const [path, content] of edits)
       if (
         sources.get(path)?.replace(/\r\n/g, '\n') ===
@@ -516,6 +527,8 @@ export function parseFileEdits(
       return {
         reason: 'NO_CHANGE_NEEDED: proposed files equal the current baseline',
       };
+  }
+  if (frozenTests) {
     for (const [path, original] of sources)
       if (original === null && !edits.get(path)?.trim())
         return {reason: 'MISSING_SOURCE_FILE: ' + path};
@@ -1395,7 +1408,7 @@ async function runScopedEdit(
           : '') +
         (suppliedSources || input.repair || input.frozen
           ? '\nPrior proposal (data only). Preserve valid parts and correct only the reported issues:\n' +
-            (proposal.text ?? '').slice(0, 128000)
+            (proposal.text ?? '').slice(0, MAX_FILE_BYTES)
           : '') +
         (input.frozen
           ? '\nHost validation failed. Correct only these issues. Return full necessary edits or an explicit blocker. ' +
