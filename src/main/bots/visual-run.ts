@@ -12,8 +12,7 @@ import type {BrowserReviewSource} from '../../shared/bot-group.ts';
 import type {TestArtifact} from '../../shared/testing-types.ts';
 import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
 import type {ForgeStore} from '../persistence/database.ts';
-import {sameWorkspacePath} from '../persistence/workspace-path.ts';
-import {boundLocalTask} from '../spec-workflow/local-task-plan.ts';
+import {boundLocalCheck} from '../spec-workflow/local-task-plan.ts';
 import {isSafeRelativeFilePath} from '../spec-workflow/scoped-file-path.ts';
 
 import {frozenTestFiles} from '../spec-workflow/initial-verification.ts';
@@ -49,37 +48,23 @@ export function currentReviewScreens(
   workspace: string,
   reviewerId: string,
 ) {
+  const check = boundLocalCheck(
+    store,
+    workflow,
+    request,
+    workspace,
+    reviewerId,
+  );
+  return checkedScreens(store, request, check);
+}
+
+export function checkedScreens(
+  store: ForgeStore,
+  request: Omit<BrowserReviewSource, 'gateId'>,
+  check: ReturnType<typeof boundLocalCheck>,
+) {
   const {sessionId, channelId, repoId, threadId} = request;
-  const session = store.v4.getSession(sessionId);
-  if (
-    !session ||
-    session.repoId !== repoId ||
-    !sameWorkspacePath(session.workspacePath, workspace)
-  )
-    throw Error('Review workspace changed.');
-  const task = boundLocalTask(store, threadId, sessionId, repoId, workflow);
-  if (
-    !task?.current ||
-    task.active ||
-    task.threadId !== threadId ||
-    task.owner === reviewerId ||
-    task.excluded.length ||
-    !task.previousCheck ||
-    !task.publicationId
-  )
-    throw Error(
-      'Independent review requires a current completed check from another worker.',
-    );
-  const row = store.db
-    .prepare(
-      `SELECT e.id,e.data_json FROM chief_thread_events e
-    JOIN chief_threads t ON t.id=e.thread_id
-    WHERE e.thread_id=? AND t.channel_id=? AND e.kind='gate' AND e.id>?
-      AND json_extract(e.data_json,'$.publication')=? AND json_extract(e.data_json,'$.scope')='local-source'
-    ORDER BY e.id DESC LIMIT 1`,
-    )
-    .get(threadId, channelId, task.publicationId, task.publicationId);
-  const receipt = row && JSON.parse(String(row.data_json));
+  const {task, receipt, gateId} = check;
   const cached = store.getMeta<{
     threadId: string;
     publication: number;
@@ -88,7 +73,6 @@ export function currentReviewScreens(
     images: readonly TestArtifact[];
   }>(browserCheckKey(request, task.workflowId, task.code));
   if (
-    !row ||
     !cached?.images.length ||
     cached.images.length > 8 ||
     cached.threadId !== threadId ||
@@ -96,10 +80,7 @@ export function currentReviewScreens(
     cached.command !== task.verify.trim() ||
     !cached.reportDigest ||
     cached.reportDigest !== receipt.reportDigest ||
-    receipt.workflowId !== task.workflowId ||
-    receipt.task !== task.code ||
     receipt.command !== cached.command ||
-    receipt.threadId !== threadId ||
     sha256Canonical(cached.images.map(({name, sha256}) => ({name, sha256}))) !==
       sha256Canonical(receipt.screenshots ?? [])
   )
@@ -107,7 +88,7 @@ export function currentReviewScreens(
       'No matching browser evidence. Check the current publication first.',
     );
   return {
-    source: {sessionId, channelId, repoId, threadId, gateId: Number(row.id)},
+    source: {sessionId, channelId, repoId, threadId, gateId},
     images: cached.images,
   };
 }
