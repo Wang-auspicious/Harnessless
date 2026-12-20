@@ -1,6 +1,48 @@
+import {sha256Canonical} from '../../core/canonical-json.ts';
+
 interface CheckOutput {
   readonly stdout?: unknown;
   readonly stderr?: unknown;
+}
+
+export function repeatedBrowserFailure(
+  prior: Record<string, unknown> | undefined,
+  current: Record<string, unknown>,
+) {
+  if (
+    !prior ||
+    current.scope !== 'local-source' ||
+    current.passed !== false ||
+    current.timedOut !== false ||
+    current.preparationFailed ||
+    prior.preparationFailed ||
+    !current.siteDigest ||
+    !prior.siteDigest ||
+    !current.reportDigest ||
+    !prior.reportDigest ||
+    !Array.isArray(current.screenshots) ||
+    !current.screenshots.length ||
+    !Array.isArray(prior.screenshots) ||
+    !checkDiagnostic(current)
+  )
+    return false;
+  const fields = [
+    'scope',
+    'threadId',
+    'workflowId',
+    'task',
+    'publication',
+    'command',
+    'exitCode',
+    'passed',
+    'timedOut',
+    'stdout',
+    'stderr',
+  ];
+  return (
+    fields.every(key => current[key] === prior[key]) &&
+    sha256Canonical(current.screenshots) === sha256Canonical(prior.screenshots)
+  );
 }
 
 export function checkExcerpt(value: string, limit: number) {

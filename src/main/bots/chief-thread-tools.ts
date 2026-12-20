@@ -1,6 +1,7 @@
 import {
   checkDiagnostic,
   checkExcerpt,
+  repeatedBrowserFailure,
 } from '../verification/testing/check-diagnostic.ts';
 import {
   codingBudget,
@@ -7410,7 +7411,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           const reason = result.report?.error;
           const generated = passed ? result.publish?.() : undefined;
           const delivered = generated && Object.keys(generated).length > 0;
-          const receipt = {
+          const verification = {
             threadId: thread.id,
             workflowId: local.workflowId,
             task: local.code,
@@ -7463,6 +7464,20 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
               2000,
             ),
           };
+          const previous =
+            !passed && local.build?.siteInput && images.length
+              ? history(thread.id, 'gate').at(-1)?.data
+              : undefined;
+          const receipt = repeatedBrowserFailure(previous, verification)
+            ? {
+                ...verification,
+                diagnosisRequired: true,
+                note:
+                  source.language === 'en'
+                    ? 'The same browser check returned identical screenshots and errors. Inspect the failing action, data and check before assigning a specific correction. No automatic rewrite was requested.'
+                    : '同一浏览器检查的截图和错误均未变化。先核对失败操作、输入数据和检查脚本，再把具体缺陷派给对应作者。本次未自动重复改写。',
+              }
+            : verification;
           const cacheKey = browserCheckKey(
             thread,
             local.workflowId,

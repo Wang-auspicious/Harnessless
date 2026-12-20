@@ -50,6 +50,7 @@ export interface LocalTaskOutput extends LocalTaskBinding {
     readonly task?: string;
     readonly screenshots?: readonly {name: string; sha256: string}[];
     readonly passed: boolean;
+    readonly diagnosisRequired?: boolean;
     readonly command: string;
     readonly generated?: Readonly<Record<string, string>>;
     readonly buildStamp?: string;
@@ -810,6 +811,7 @@ export function localTaskPlan(
             publication: receipt.publication,
             command: receipt.command,
             passed: receipt.passed,
+            ...(receipt.diagnosisRequired ? {diagnosisRequired: true} : {}),
             exitCode: receipt.exitCode,
             stdout: receipt.stdout,
             stderr: receipt.stderr,
