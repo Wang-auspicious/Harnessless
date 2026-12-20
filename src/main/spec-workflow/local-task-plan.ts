@@ -9,6 +9,7 @@ import type {ForgeStore} from '../persistence/database.ts';
 import {sameWorkspacePath} from '../persistence/workspace-path.ts';
 import {inWorkflowScope} from '../session/workflow-scope.ts';
 import {
+  type ParsedTaskMdItem,
   parseTasksMarkdown,
   taskCardFile,
 } from '../orchestration/spec-task-graph.ts';
@@ -140,19 +141,20 @@ function inputDigests(
   root: string,
   inputs: readonly string[],
   reasons: string[],
+  generated: Readonly<Record<string, string>> = {},
 ) {
   const digests: Record<string, string> = {};
   let size = 0;
   for (const path of inputs) {
     try {
-      const content = readLocalInput(root, path);
+      const content = readLocalInput(root, path, generated[path]);
       if (content === null) throw Error('Missing task input: ' + path);
       size += Buffer.byteLength(content);
       if (size > 64 * 1024 * 1024) {
         reasons.push('Split the read-only inputs into smaller tasks.');
         break;
       }
-      digests[path] = sha256Text(content);
+      digests[path] = generated[path] ?? sha256Text(content);
     } catch (error) {
       reasons.push(
         error instanceof Error ? error.message : 'Invalid task input: ' + path,
@@ -260,6 +262,7 @@ export function localReadContext(
   inputs: readonly string[],
   build?: ReturnType<typeof localBuildPlan>,
   authorizedSources: ReadonlyMap<string, string | null> = new Map(),
+  generated: Readonly<Record<string, string>> = {},
 ) {
   const summaries = [];
   const sources = new Map<string, string>();
@@ -267,6 +270,10 @@ export function localReadContext(
     ? documentedBuildData(root, build, new Set(inputs), authorizedSources)
     : [];
   for (const file of [...inputs, ...documented]) {
+    if (Object.hasOwn(generated, file)) {
+      summaries.push({file, generated: true});
+      continue;
+    }
     try {
       const content = readLocalInput(root, file);
       if (!content) continue;
@@ -392,6 +399,42 @@ function commonInputDirectory(files: readonly string[]) {
   return root;
 }
 
+function downstreamCheckScripts(
+  tasks: readonly ParsedTaskMdItem[],
+  producer: string,
+  inputs: readonly string[],
+  outputs: readonly string[],
+) {
+  return tasks.flatMap(next => {
+    if (
+      !next.deps.includes(producer) ||
+      next.scope?.length !== 1 ||
+      !next.verifyCommand
+    )
+      return [];
+    const script = next.scope[0]!;
+    if (!permittedSource(script) || inputs.includes(script)) return [];
+    const readsPage = outputs.some(
+      file => /\.html?$/i.test(file) && next.inputs?.includes(file),
+    );
+    if (outputs.length && !readsPage) return [];
+    try {
+      const steps = localCheckCommands(
+        {paths: [script], inputs: [], verify: next.verifyCommand},
+        next.verifyCommand,
+      );
+      const [check] = steps;
+      return steps.length === 1 &&
+        check?.script === script &&
+        (readsPage || check.report)
+        ? [script]
+        : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
 export function localTaskPlan(
   wf: RequirementSpecWorkflow,
   history: readonly LocalTaskOutput[] = [],
@@ -438,10 +481,22 @@ export function localTaskPlan(
     f => f.status === 'open' && f.severity === 'blocking',
   );
   if (issues.some(i => i.summary.startsWith('[VETO]'))) return [];
+  const pageOwners = new Map<string, ParsedTaskMdItem | null>();
+  for (const task of roots) {
+    for (const file of task.generated ?? []) {
+      if (!/\.html?$/i.test(file)) continue;
+      const key = file.toLowerCase();
+      pageOwners.set(key, pageOwners.has(key) ? null : task);
+    }
+  }
+  const generatedPage = (file: string) => pageOwners.has(file.toLowerCase());
   const declared = new Set(
     roots
       .flatMap(task => task.scope ?? [])
-      .filter(file => eligibleData(file) || permittedSource(file)),
+      .filter(
+        file =>
+          !generatedPage(file) && (eligibleData(file) || permittedSource(file)),
+      ),
   );
   const tasks = roots.map(task => {
     const reasons: string[] = [];
@@ -487,6 +542,10 @@ export function localTaskPlan(
     if (task.generated?.length && !build)
       reasons.push('Invalid generated output or build command.');
     for (const file of scope) {
+      if (generatedPage(file) && pageOwners.get(file.toLowerCase()) !== task) {
+        reasons.push('A generated page must have one writer: ' + file);
+        continue;
+      }
       if (build?.outputs.includes(file)) {
         if (!permittedBuildPath(file))
           reasons.push('Unsafe build output: ' + file);
@@ -518,7 +577,9 @@ export function localTaskPlan(
     if (!instructions.trim()) reasons.push('Missing task instructions.');
     const detail = steps.join('\n') || instructions;
     const inputs = referencedInputs(paths, readOnly, declared, detail);
-    const inputHashes = inputDigests(root, inputs, reasons);
+    const inputHashes = inputs.some(generatedPage)
+      ? {}
+      : inputDigests(root, inputs, reasons);
     const facts = [
       reviewed.specDigest,
       reviewed.requirementDigest,
@@ -612,30 +673,12 @@ export function localTaskPlan(
             ...readFiles,
           ]);
           if (folder && permittedBuildPath(folder)) {
-            const downstreamChecks = roots.flatMap(next => {
-              if (!next.deps.includes(task.id) || next.scope?.length !== 1)
-                return [];
-              const script = next.scope[0]!;
-              if (
-                !permittedSource(script) ||
-                [...paths, ...inputs, ...readFiles].includes(script) ||
-                !next.verifyCommand?.includes(' --out ')
-              )
-                return [];
-              try {
-                const commands = localCheckCommands(
-                  {paths: [script], inputs: [], verify: next.verifyCommand},
-                  next.verifyCommand,
-                );
-                return commands.length === 1 &&
-                  commands[0]?.report &&
-                  commands[0].script === script
-                  ? [script]
-                  : [];
-              } catch {
-                return [];
-              }
-            });
+            const downstreamChecks = downstreamCheckScripts(
+              roots,
+              task.id,
+              [...paths, ...inputs, ...readFiles],
+              [],
+            );
             build = {
               root: folder,
               command: verify,
@@ -650,6 +693,15 @@ export function localTaskPlan(
           error instanceof Error ? error.message : 'Invalid check input.',
         );
       }
+    }
+    if (build?.outputs.length) {
+      const downstreamChecks = downstreamCheckScripts(
+        roots,
+        task.id,
+        [...scope, ...inputs],
+        build.outputs,
+      );
+      if (downstreamChecks.length) build = {...build, downstreamChecks};
     }
     const check = readFiles.some(file => !receipt?.inputs?.[file])
       ? ('pending' as const)
@@ -671,6 +723,7 @@ export function localTaskPlan(
       readFiles,
       inputs,
       inputHashes,
+      generatedInputs: {} as Record<string, string>,
       fingerprint,
       dependencies: task.deps,
       instructions: detail,
@@ -736,6 +789,51 @@ export function localTaskPlan(
       {...task.inputHashes, ...task.dependencyFiles, ...task.checkFiles},
     );
   }
+  const byCode = new Map(tasks.map(task => [task.code, task]));
+  function bindGeneratedInputs(task: (typeof tasks)[number], waiting: boolean) {
+    const pages = task.inputs.filter(generatedPage);
+    if (!pages.length) return;
+    for (const file of pages) {
+      const owner = pageOwners.get(file.toLowerCase());
+      if (
+        !owner ||
+        !task.dependencies.includes(owner.id) ||
+        !owner.generated?.includes(file)
+      ) {
+        task.reasons.push('Specify a unique direct producer for ' + file);
+        continue;
+      }
+      if (waiting || task.reasons.length) continue;
+      const producer = byCode.get(owner.id);
+      const digest = producer?.receipt?.generated?.[file];
+      if (
+        !digest ||
+        !producer?.build?.outputs.includes(file) ||
+        !producer.publicationId ||
+        producer.receipt?.publication !== producer.publicationId
+      ) {
+        task.reasons.push('Missing checked output: ' + file);
+        continue;
+      }
+      task.generatedInputs[file] = digest;
+    }
+    if (!waiting && !task.reasons.length)
+      task.inputHashes = inputDigests(
+        root,
+        task.inputs,
+        task.reasons,
+        task.generatedInputs,
+      );
+    if (
+      waiting ||
+      task.reasons.length ||
+      Object.entries(task.inputHashes).some(
+        ([file, digest]) => task.receipt?.inputs?.[file] !== digest,
+      )
+    )
+      task.check = 'pending';
+  }
+
   const visiting = new Set<string>();
   const waiting = new Map<string, string[]>();
   function unresolved(task: (typeof tasks)[number]): string[] {
@@ -743,18 +841,20 @@ export function localTaskPlan(
     if (known) return known;
     visiting.add(task.code);
     const missing = task.dependencies.filter(id => {
-      const dep = tasks.find(t => t.code === id);
+      const dep = byCode.get(id);
       return (
         !dep ||
         !dep.current ||
         dep.active ||
-        dep.check !== 'passed' ||
-        dep.reasons.length > 0 ||
+        dep.paused ||
         dep.excluded.length > 0 ||
         visiting.has(id) ||
-        unresolved(dep).length > 0
+        unresolved(dep).length > 0 ||
+        dep.reasons.length > 0 ||
+        dep.check !== 'passed'
       );
     });
+    bindGeneratedInputs(task, !!missing.length);
     visiting.delete(task.code);
     waiting.set(task.code, missing);
     return missing;
@@ -764,7 +864,6 @@ export function localTaskPlan(
     if (missing.length)
       task.reasons.push('Waiting for dependencies: ' + missing.join(', '));
   }
-  const byCode = new Map(tasks.map(task => [task.code, task]));
   function prerequisites(codes: readonly string[]) {
     const result = new Set(codes);
     for (const code of result) {

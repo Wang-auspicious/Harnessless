@@ -47,6 +47,7 @@ import {
 type LocalCheck = LocalTaskBinding & {
   readonly inputs: readonly string[];
   readonly readFiles?: readonly string[];
+  readonly generatedInputs?: Readonly<Record<string, string>>;
   readonly verify: string;
   readonly build?: LocalBuild;
   readonly supportingFiles?: Readonly<Record<string, string>>;
@@ -78,13 +79,16 @@ function checkFiles(
     path => permittedSource(path) || eligibleData(path),
   );
   for (const file of new Set([...task.inputs, ...extra])) {
-    const content = readLocalInput(root, file);
+    const generated = task.inputs.includes(file)
+      ? task.generatedInputs?.[file]
+      : undefined;
+    const content = readLocalInput(root, file, generated);
     if (content === null) throw Error('Missing task input: ' + file);
     inputBytes += Buffer.byteLength(content);
     if (inputBytes > 64 * 1024 * 1024)
       throw Error('Narrow the read-only task inputs.');
     files.set(file, content);
-    inputs[file] = sha256Text(content);
+    inputs[file] = generated ?? sha256Text(content);
   }
   for (const [file, hash] of Object.entries(task.supportingFiles ?? {})) {
     const content = readCheckSource(root, file);
@@ -219,10 +223,9 @@ function reportFailure(
   steps = failedStepDetails(value.steps),
 ) {
   if (steps) return checkExcerpt('Failed steps: ' + steps.detail, 1200);
-  if (value.passed === false) {
-    return typeof value.error === 'string' && value.error.trim()
-      ? value.error
-      : 'The registered report recorded a failure.';
+  if (value.passed === false && typeof value.error === 'string') {
+    const message = stripVTControlCharacters(value.error).trim();
+    if (message) return checkExcerpt(message, 1200);
   }
   const missing = value.missing_inputs ?? value.missingInputs;
   if (Array.isArray(missing) && missing.length)
@@ -246,7 +249,9 @@ function reportFailure(
     if (failures.length)
       return 'Unmet checks: ' + JSON.stringify(failures).slice(0, 1200);
   }
-  return undefined;
+  return value.passed === false
+    ? 'The registered report recorded a failure.'
+    : undefined;
 }
 
 interface LocalCheckReport {
@@ -529,7 +534,7 @@ export async function verifyPublishedTask(
       [...files].some(
         ([name, content]) =>
           current.files.get(name) !== content ||
-          readLocalSource(cwd, name, 16 * 1024 * 1024) !== content,
+          readLocalSource(cwd, name, Buffer.byteLength(content)) !== content,
       )
     )
       throw Error('Task inputs changed during the check.');

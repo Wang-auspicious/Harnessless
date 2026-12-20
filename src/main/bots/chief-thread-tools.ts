@@ -2729,6 +2729,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                               local.inputs,
                               local.build,
                               localSources,
+                              local.generatedInputs,
                             ),
                           }),
                         ...(local.build
@@ -7394,6 +7395,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             active.revision !== local.revision ||
             active.sourceStamp !== local.sourceStamp ||
             JSON.stringify(active.build) !== JSON.stringify(local.build) ||
+            JSON.stringify(active.inputHashes) !==
+              JSON.stringify(local.inputHashes) ||
             JSON.stringify(active.inputs) !== JSON.stringify(local.inputs) ||
             JSON.stringify(active.readFiles) !==
               JSON.stringify(local.readFiles) ||

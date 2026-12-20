@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {existsSync, lstatSync, readFileSync, realpathSync} from 'node:fs';
 import {dirname, join, posix, relative} from 'node:path';
+import {sha256Text} from '../core/canonical-json.ts';
 import {isSafeRelativeFilePath} from './scoped-file-path.ts';
 
 const MAX_REFERENCES = 2048;
@@ -134,7 +135,19 @@ export function readCheckSource(root: string, file: string) {
   return readLocalSource(root, file);
 }
 
-export function readLocalInput(root: string, file: string) {
+export function readLocalInput(
+  root: string,
+  file: string,
+  generatedDigest?: string,
+) {
+  if (generatedDigest !== undefined) {
+    if (!permittedBuildPath(file) || !/\.html?$/i.test(file))
+      throw Error('Not a permitted generated page: ' + file);
+    const page = readLocalSource(root, file, MAX_BUILD_FILE_BYTES);
+    if (page === null || sha256Text(page) !== generatedDigest)
+      throw Error('Generated input changed: ' + file);
+    return page;
+  }
   if (permittedSource(file) && !eligibleData(file))
     return readCheckSource(root, file);
   if (!eligibleData(file)) throw Error('Not a permitted local input: ' + file);

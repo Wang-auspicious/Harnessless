@@ -409,7 +409,7 @@ test('verification uses bounded read-only dependencies and cannot pass on missin
       "import {readFileSync,existsSync} from 'node:fs';",
       "const data=readFileSync('inventory.tsv','utf8');",
       "if(data.length!==5500000||existsSync('api-key.json')||existsSync('credentials.json'))process.exit(3);",
-      "console.log(JSON.stringify({passed:true,missing_inputs:['labels.csv']}));",
+      "console.log(JSON.stringify({passed:false,missing_inputs:['labels.csv']}));",
     ].join('\n');
     const files = publishLocalSources(
       root,
@@ -450,6 +450,58 @@ test('verification uses bounded read-only dependencies and cannot pass on missin
     linkSync(join(root, 'inventory.tsv'), join(root, 'second.tsv'));
     await assert.rejects(
       verifyPublishedTask(runner, root, task, {...task, files}, task.verify),
+      /separate file review/,
+    );
+  } finally {
+    rmSync(root, {recursive: true, force: true});
+  }
+});
+
+test('only a checked page can exceed the source limit in an isolated read-only check', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'published-page-'));
+  try {
+    const script = 'inspect.mjs';
+    const page = 'catalog.html';
+    const content = 'x'.repeat(16 * 1024 * 1024) + 'end';
+    const digest = sha256Text(content);
+    const source = [
+      "import {readFileSync} from 'node:fs';",
+      "if (!readFileSync('catalog.html', 'utf8').endsWith('end')) process.exit(4);",
+      'console.log(process.cwd());',
+    ].join('\n');
+    const files = publishLocalSources(
+      root,
+      new Map([[script, null]]),
+      new Map([[script, source]]),
+    );
+    const task = {
+      workflowId: 'catalog',
+      code: 'inspect',
+      revision: 'r',
+      paths: [script],
+      inputs: [page],
+      verify: 'node inspect.mjs',
+    };
+    const runner = new SandboxProcessRunner();
+    const check = (generatedInputs?: Record<string, string>) =>
+      verifyPublishedTask(
+        runner,
+        root,
+        {...task, generatedInputs},
+        {...task, files},
+        task.verify,
+      );
+    writeFileSync(join(root, page), content);
+    await assert.rejects(check(), /separate file review/);
+    const result = await check({[page]: digest});
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.equal(result.inputs[page], digest);
+    assert.equal(existsSync(result.stdout.trim()), false);
+    writeFileSync(join(root, page), 'replacement');
+    await assert.rejects(check({[page]: digest}), /Generated input changed/);
+    linkSync(join(root, page), join(root, 'alias.html'));
+    await assert.rejects(
+      check({[page]: sha256Text('replacement')}),
       /separate file review/,
     );
   } finally {
@@ -502,10 +554,10 @@ test('a published task check sees its own inputs and rejects drift', async () =>
     "const read = createRequire(import.meta.url)('./view.js');",
     "if (read() !== 37) throw Error('wrong input');",
     'if (process.argv.length > 2) {',
-    "  if (process.argv[2] !== '--out' || !['.isolated/stock/summary.json', '.isolated/stock/partial.json'].includes(process.argv[3])) process.exit(7);",
+    "  if (process.argv[2] !== '--out' || !['.isolated/stock/summary.json', '.isolated/stock/partial.json', '.isolated/stock/issues.json'].includes(process.argv[3])) process.exit(7);",
     "  const report = process.argv[3].endsWith('partial.json')",
     "    ? {passed: true, steps: [{name:'Open stock row', status:'fail', reason:'overlay intercepts pointer events'}]}",
-    "    : {passed: false, error: 'input mismatch'};",
+    "    : process.argv[3].endsWith('issues.json') ? {passed:false,errors:['missing cost','bad count']} : {passed: false, error: 'input mismatch'};",
     "  (await import('node:fs')).writeFileSync(process.argv[3], JSON.stringify(report));",
     '}',
     'console.log(process.cwd());',
@@ -593,6 +645,8 @@ test('a published task check sees its own inputs and rejects drift', async () =>
     const reported = await checkWithReport(report);
     assert.equal(reported.exitCode, 0, reported.stderr);
     assert.equal(reported.report?.error, 'input mismatch');
+    const issues = await checkWithReport('.isolated/stock/issues.json');
+    assert.match(issues.report?.error ?? '', /missing cost.*bad count/);
     const partial = await checkWithReport('.isolated/stock/partial.json');
     assert.equal(partial.exitCode, 0);
     assert.match(
