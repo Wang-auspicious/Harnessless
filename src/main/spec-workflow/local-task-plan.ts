@@ -312,6 +312,17 @@ function currentCheck(
   return receipt.passed ? 'passed' : 'failed';
 }
 
+function commonInputDirectory(files: readonly string[]) {
+  if (!files.length) return;
+  let root = posix.dirname(files[0]!);
+  for (const file of files) {
+    while (root !== '.' && !file.startsWith(root + '/'))
+      root = posix.dirname(root);
+    if (root === '.') return;
+  }
+  return root;
+}
+
 export function localTaskPlan(
   wf: RequirementSpecWorkflow,
   history: readonly LocalTaskOutput[] = [],
@@ -402,7 +413,7 @@ export function localTaskPlan(
     const instructionsOnDisk = files.includes(card)
       ? readFileSync(join(root, card), 'utf8')
       : undefined;
-    const build = localBuildPlan(task, instructionsOnDisk ?? '');
+    let build = localBuildPlan(task, instructionsOnDisk ?? '');
     const verify = build?.command ?? task.verifyCommand ?? '';
     if (task.generated?.length && !build)
       reasons.push('Invalid generated output or build command.');
@@ -525,6 +536,17 @@ export function localTaskPlan(
             ? 'site'
             : 'dependencies';
         readFiles = referencedCheckFiles(root, paths, inputs, mode);
+        if (mode === 'site' && (readFiles.length || inputs.length)) {
+          const folder = commonInputDirectory([
+            ...paths,
+            ...inputs,
+            ...readFiles,
+          ]);
+          if (folder && permittedBuildPath(folder)) {
+            build = {root: folder, command: verify, outputs: []};
+            readFiles = [];
+          }
+        }
       } catch (error) {
         reasons.push(
           error instanceof Error ? error.message : 'Invalid check input.',
@@ -786,9 +808,8 @@ export function localCheckRequest(
     threadId,
     command: task.verify,
     ...(task.readFiles?.length ? {readFiles: task.readFiles} : {}),
-    ...(task.build
-      ? {buildRoot: task.build.root, outputs: task.build.outputs}
-      : {}),
+    ...(task.build ? {buildRoot: task.build.root} : {}),
+    ...(task.build?.outputs.length ? {outputs: task.build.outputs} : {}),
   };
 }
 

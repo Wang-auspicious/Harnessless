@@ -9,7 +9,10 @@ interface CheckSpec {
   readonly paths: readonly string[];
   readonly inputs: readonly string[];
   readonly verify: string;
-  readonly build?: {readonly command: string};
+  readonly build?: {
+    readonly command: string;
+    readonly outputs?: readonly string[];
+  };
   readonly supportingFiles?: Readonly<Record<string, string>>;
 }
 
@@ -37,10 +40,13 @@ function reportPath(task: CheckSpec, args: readonly string[]) {
 export function localCheckCommands(task: CheckSpec, command: string) {
   const steps = parseCommandChain(command);
   const chain = steps.length === 2;
+  const privateBuild = task.build?.outputs?.length === 0;
+  const publishes = !!task.build && !privateBuild;
   if (
     command !== task.verify.trim() ||
     (steps.length !== 1 && !chain) ||
-    (!!task.build && !chain) ||
+    (publishes && !chain) ||
+    (privateBuild && chain) ||
     (task.build && task.build.command !== command)
   )
     throw Error('Expected the exact task check command: ' + task.verify);
@@ -63,7 +69,8 @@ export function localCheckCommands(task: CheckSpec, command: string) {
         (!writable && task.inputs.includes(script)));
     if (
       !script ||
-      ((first || task.build) && (options.length || !scoped)) ||
+      ((first || publishes) && (options.length || !scoped)) ||
+      (privateBuild && options[0] !== '--site-out') ||
       !(
         (executable === 'node' && /\.(?:[cm]?js|ts)$/i.test(script)) ||
         (/^python3?$/.test(executable) && /\.py$/i.test(script))

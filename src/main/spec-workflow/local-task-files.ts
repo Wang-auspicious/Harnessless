@@ -10,8 +10,14 @@ const PROTECTED =
 
 const MAX_SOURCE_BYTES = 128_000;
 export const MAX_BUILD_FILE_BYTES = 32 * 1024 * 1024;
+const CREDENTIAL_NAME =
+  /(?:secret|password|credential|(?:private|api)[_-]?key|(?:access|auth)[_-]?token)/i;
 export function permittedBuildPath(file: string) {
-  return isSafeRelativeFilePath(file) && !PROTECTED.test(file);
+  return (
+    isSafeRelativeFilePath(file) &&
+    !PROTECTED.test(file) &&
+    !CREDENTIAL_NAME.test(file)
+  );
 }
 
 export function localInputStamp(root: string, files: Iterable<string>) {
@@ -148,9 +154,6 @@ export function referencedCheckFiles(
       known.has(file) ||
       files.has(file) ||
       !permittedBuildPath(file) ||
-      /(?:secret|password|credential|(?:private|api)[_-]?key|(?:access|auth)[_-]?token)/i.test(
-        file,
-      ) ||
       !existsSync(join(root, file))
     )
       return;

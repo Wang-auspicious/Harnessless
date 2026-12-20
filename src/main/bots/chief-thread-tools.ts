@@ -7234,7 +7234,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           JSON.stringify(input.readFiles ?? []) !==
             JSON.stringify(local.readFiles) ||
           input.buildRoot !== local.build?.root ||
-          JSON.stringify(input.outputs) !== JSON.stringify(local.build?.outputs)
+          JSON.stringify(input.outputs) !==
+            JSON.stringify(localCheckRequest(local, thread.id).outputs)
         )
           deny('Build output scope changed.');
         const output = history(thread.id, 'local-source-checked').at(-1);
@@ -7262,6 +7263,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             !active?.current ||
             active.revision !== local.revision ||
             active.sourceStamp !== local.sourceStamp ||
+            JSON.stringify(active.build) !== JSON.stringify(local.build) ||
             JSON.stringify(active.inputs) !== JSON.stringify(local.inputs) ||
             JSON.stringify(active.readFiles) !==
               JSON.stringify(local.readFiles) ||
