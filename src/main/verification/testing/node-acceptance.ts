@@ -8,10 +8,8 @@ import {TaskGitCandidate} from '../../git/task-git-candidate.ts';
 import {SandboxProcessRunner} from '../sandbox/process-runner.ts';
 import {isSafeRelativeFilePath} from '../../spec-workflow/scoped-file-path.ts';
 import {createHash, randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
+import {withVerificationDirectory} from '../sandbox/verification-directory.ts';
 import {
-  mkdtempSync,
-  rmSync,
   writeFileSync,
   existsSync,
   lstatSync,
@@ -1285,61 +1283,57 @@ export async function verifyPlanNode(input: {
             ))
         ? evidence.images
         : [];
-    const dir = captures.length
-      ? mkdtempSync(resolve(tmpdir(), 'node-proof-'))
-      : undefined;
-    const reads = await (async () => {
-      try {
-        const images = captures.map((img, i) => {
-          const bytes = Buffer.from(img.base64, 'base64');
-          if (
-            img.mediaType !== 'image/png' ||
-            createHash('sha256').update(bytes).digest('hex') !== img.sha256
-          )
-            throw Error('测试截图与回执不匹配。');
-          const fileName = i + '.png';
-          const filePath = resolve(dir!, fileName);
-          writeFileSync(filePath, bytes, {flag: 'wx'});
-          return {id: img.sha256, fileName, filePath, mimeType: img.mediaType};
+    const review = async (dir?: string) => {
+      const images = captures.map((img, i) => {
+        const bytes = Buffer.from(img.base64, 'base64');
+        if (
+          img.mediaType !== 'image/png' ||
+          createHash('sha256').update(bytes).digest('hex') !== img.sha256
+        )
+          throw Error('测试截图与回执不匹配。');
+        const fileName = i + '.png';
+        const filePath = resolve(dir!, fileName);
+        writeFileSync(filePath, bytes, {flag: 'wx'});
+        return {id: img.sha256, fileName, filePath, mimeType: img.mediaType};
+      });
+      if (images.length) {
+        visualEvidence = images.map(img => img.id);
+        screenshotNames = captures.map(img => img.name.split('/').at(-1)!);
+        packet = JSON.stringify({
+          ...JSON.parse(packet),
+          browser: {
+            ...(currentSystem
+              ? {
+                  evidenceId: currentSystem.id,
+                  tree: currentSystem.tree,
+                  revision: currentSystem.revision,
+                  suites: currentSystem.reports
+                    .filter(r => r.report.framework === 'playwright')
+                    .map(({key, report}) => ({
+                      key,
+                      command: report.command,
+                      cases: report.cases,
+                    })),
+                }
+              : {command: evidence?.command, cases: evidence?.cases}),
+            screenshots: captures.map(({name, sha256}) => ({name, sha256})),
+          },
         });
-        if (images.length) {
-          visualEvidence = images.map(img => img.id);
-          screenshotNames = captures.map(img => img.name.split('/').at(-1)!);
-          packet = JSON.stringify({
-            ...JSON.parse(packet),
-            browser: {
-              ...(currentSystem
-                ? {
-                    evidenceId: currentSystem.id,
-                    tree: currentSystem.tree,
-                    revision: currentSystem.revision,
-                    suites: currentSystem.reports
-                      .filter(r => r.report.framework === 'playwright')
-                      .map(({key, report}) => ({
-                        key,
-                        command: report.command,
-                        cases: report.cases,
-                      })),
-                  }
-                : {command: evidence?.command, cases: evidence?.cases}),
-              screenshots: captures.map(({name, sha256}) => ({name, sha256})),
-            },
-          });
-        }
-        return await input.independently!(
-          packet,
-          instructions +
-            (images.length
-              ? ' Inspect the attached TestPilot screenshots in order. For every step in screenshotCitationRequiredFor (including browser tests and checkpoint summaries), independently cite a relevant exact screenshot filename including .png in that step’s reason and describe the visible evidence. Use the browser cases and test source for behavior a screenshot cannot show. Fail if evidence is insufficient. Reject unproven visual claims.'
-              : ''),
-          executor,
-          binding,
-          images,
-        );
-      } finally {
-        if (dir) rmSync(dir, {recursive: true, force: true});
       }
-    })();
+      return await input.independently!(
+        packet,
+        instructions +
+          (images.length
+            ? ' Inspect the attached TestPilot screenshots in order. For every step in screenshotCitationRequiredFor (including browser tests and checkpoint summaries), independently cite a relevant exact screenshot filename including .png in that step’s reason and describe the visible evidence. Use the browser cases and test source for behavior a screenshot cannot show. Fail if evidence is insufficient. Reject unproven visual claims.'
+            : ''),
+        executor,
+        binding,
+        images,
+      );
+    };
+    const reads = captures.length
+      ? await withVerificationDirectory('node-proof', review)
+      : await review();
     reviews = reads.map(r => r.receipt);
     if (
       !validReviewPair(store, reviews, binding) ||

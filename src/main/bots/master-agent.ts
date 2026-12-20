@@ -1,4 +1,5 @@
 import {currentRepository} from '../persistence/project-identity.ts';
+import {currentReviewScreens} from './visual-run.ts';
 import {resumeChiefThreadQueue} from './chief-thread-tools.ts';
 import {projectSessionPlan} from '../session/session-plan-projection.ts';
 import {acceptanceEvidence} from '../verification/change-digest-builder.ts';
@@ -523,6 +524,18 @@ export class MasterAgentEngine {
     });
     this.botGroups = new BotGroupRuntime({
       db: this.store.db,
+      resolveScreens: (binding, workspace, reviewer) => {
+        const current = currentReviewScreens(
+          this.store,
+          id => this.specWorkflows.getWorkflow(id),
+          binding,
+          workspace,
+          reviewer,
+        );
+        if (current.source.gateId !== binding.gateId)
+          throw Error('The browser check changed during review.');
+        return current.images;
+      },
       budget: executionBudget(this.store),
       onDispatchStarted: id => this.orchestration.markDispatchStarted(id),
       dataDir: this.dataDir,

@@ -82,6 +82,7 @@ export const chiefToolSchemas = {
       modelChangeReason: dslOptional(dslString(500, 1)),
       thinkingLevel: dslOptional(dslChoice('low', 'medium', 'high', 'xhigh')),
       waitForReply: dslOptional(dslBoolean),
+      evidenceThreadId: dslOptional(dslIdentifier),
       readOnly: dslOptional(dslBoolean),
     },
     [
@@ -93,6 +94,7 @@ export const chiefToolSchemas = {
       'thinkingLevel',
       'waitForReply',
       'readOnly',
+      'evidenceThreadId',
     ],
   ),
   group_convene: dslObject(

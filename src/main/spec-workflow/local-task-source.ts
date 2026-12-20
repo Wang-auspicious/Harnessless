@@ -5,14 +5,12 @@ import {isSafeRelativeFilePath} from './scoped-file-path.ts';
 import type {LocalBuild} from './task-plan.ts';
 import {
   lstatSync,
-  readFileSync,
   unlinkSync,
   mkdtempSync,
-  rmSync,
   writeFileSync,
   mkdirSync,
 } from 'node:fs';
-import {tmpdir} from 'node:os';
+import {withVerificationDirectory} from '../verification/sandbox/verification-directory.ts';
 import {dirname, join, posix, relative, resolve} from 'node:path';
 import {browserCheckRuntime} from '../verification/sandbox/chromium.ts';
 import {reviewGeneratedPages} from '../verification/testing/generated-page-review.ts';
@@ -162,6 +160,23 @@ function reportFailure(value: Record<string, unknown>) {
     return (
       'Missing verification inputs: ' + JSON.stringify(missing).slice(0, 1200)
     );
+  if (Array.isArray(value.errors) && value.errors.length) {
+    return 'Reported errors: ' + JSON.stringify(value.errors).slice(0, 1200);
+  }
+  if (value.checks && typeof value.checks === 'object') {
+    const failures = Object.entries(value.checks).filter(([, item]) => {
+      if (!item || typeof item !== 'object') return false;
+      const check = item as Record<string, unknown>;
+      return (
+        check.passed === false ||
+        ['missing_evidence', 'failed', 'blocked', 'not_run'].includes(
+          String(check.status),
+        )
+      );
+    });
+    if (failures.length)
+      return 'Unmet checks: ' + JSON.stringify(failures).slice(0, 1200);
+  }
   return undefined;
 }
 
@@ -243,8 +258,7 @@ export async function verifyPublishedTask(
   const {files, inputs} = checkFiles(workspace, task, output, script);
   const paths = [...files.keys()];
   const manifests = moduleTypes(workspace, paths);
-  const cwd = mkdtempSync(join(tmpdir(), 'task-check-'));
-  try {
+  return withVerificationDirectory('task-check', async cwd => {
     for (const [file, content] of [...files, ...manifests]) {
       const path = join(cwd, file);
       mkdirSync(dirname(path), {recursive: true});
@@ -269,7 +283,20 @@ export async function verifyPublishedTask(
         ? browserCheckRuntime(files.get(script)!)
         : undefined;
     const scratch = mkdtempSync(join(cwd, 'tmp-'));
+    const siteInput = task.build?.siteInput;
+    const location = siteInput && commands[0]?.site;
+    const checkSite = () => {
+      if (!siteInput) return;
+      try {
+        if (location && checkIsolatedSite(cwd, location) === siteInput.digest)
+          return;
+        return 'The rebuilt pages differ from the checked dependency.';
+      } catch (error) {
+        return String(error);
+      }
+    };
     const extraEnv = {
+      ...(location ? {HARNESSLESS_TEST_SITE_DIR: join(cwd, location)} : {}),
       TMPDIR: scratch,
       TEMP: scratch,
       TMP: scratch,
@@ -289,8 +316,18 @@ export async function verifyPublishedTask(
       });
     let result = await run(commands[0]!);
     let changes: Map<string, string> | undefined;
-    if (commands[1] && !result.timedOut && result.exitCode === 0) {
-      changes = build?.outputs();
+    let siteError =
+      !result.timedOut && result.exitCode === 0 ? checkSite() : undefined;
+    const preparationFailed = Boolean(
+      siteInput && (siteError || result.timedOut || result.exitCode !== 0),
+    );
+    if (
+      commands[1] &&
+      !result.timedOut &&
+      result.exitCode === 0 &&
+      !siteError
+    ) {
+      if (!siteInput) changes = build?.outputs();
       const checked = await run(commands[1]!);
       result = {
         ...checked,
@@ -298,6 +335,7 @@ export async function verifyPublishedTask(
         stderr: result.stderr + '\n' + checked.stderr,
         durationMs: result.durationMs + checked.durationMs,
       };
+      siteError = checkSite();
       if (build && changes) {
         const after = build.outputs();
         for (const [file, content] of changes) {
@@ -307,7 +345,11 @@ export async function verifyPublishedTask(
       }
     }
     const {report: reportFile, site} = commands.at(-1)!;
-    let report = reportFile ? readCheckReport(cwd, reportFile) : undefined;
+    let report = siteError
+      ? {error: siteError}
+      : reportFile
+        ? readCheckReport(cwd, reportFile)
+        : undefined;
     if (
       !report &&
       result.exitCode === 0 &&
@@ -396,6 +438,7 @@ export async function verifyPublishedTask(
     return {
       ...result,
       report,
+      preparationFailed,
       inputs,
       inputStamp: build
         ? undefined
@@ -417,22 +460,34 @@ export async function verifyPublishedTask(
               )
           : undefined,
     };
-  } finally {
-    rmSync(cwd, {recursive: true, force: true, maxRetries: 4, retryDelay: 100});
-  }
+  });
 }
 
 export async function checkLocalSources(
   runner: ISandboxProcessRunner,
+  sources: ReadonlyMap<string, string>,
+) {
+  return withVerificationDirectory('source-check', async cwd => {
+    for (const [file, content] of sources) {
+      if (!permittedSource(file)) throw Error('Unsafe source path: ' + file);
+      const path = join(cwd, file);
+      mkdirSync(dirname(path), {recursive: true});
+      writeFileSync(path, content, {flag: 'wx'});
+    }
+    return await checkSourceSyntax(runner, cwd, sources);
+  });
+}
+
+async function checkSourceSyntax(
+  runner: ISandboxProcessRunner,
   cwd: string,
-  files: readonly string[],
+  files: ReadonlyMap<string, string>,
 ) {
   const start = Date.now();
   const checked: string[] = [];
   const errors: string[] = [];
-  for (const file of files) {
+  for (const [file, content] of files) {
     try {
-      const content = readFileSync(join(cwd, file), 'utf8');
       if (
         !content.trim() ||
         content.includes('\u0000') ||

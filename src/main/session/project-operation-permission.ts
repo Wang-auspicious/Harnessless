@@ -142,9 +142,8 @@ export function checkThreadOperation(
             JSON.stringify(request.readFiles)) ||
         (omitted && task.build
           ? !task.current || task.threadId !== args.threadId
-          : args.buildRoot !== task.build?.root ||
-            JSON.stringify(args.outputs) !==
-              JSON.stringify(task.build?.outputs))
+          : args.buildRoot !== request.buildRoot ||
+            JSON.stringify(args.outputs) !== JSON.stringify(request.outputs))
       )
         throw Error(
           JSON.stringify({
@@ -846,7 +845,12 @@ function routineOperation(
           'message',
           'waitForReply',
           'readOnly',
+          'evidenceThreadId',
         ) &&
+        (args.evidenceThreadId === undefined ||
+          (args.readOnly === true &&
+            typeof args.evidenceThreadId === 'string' &&
+            !!args.evidenceThreadId)) &&
         typeof args.message === 'string' &&
         !!args.message.trim() &&
         (args.waitForReply === undefined ||

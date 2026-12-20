@@ -25,6 +25,7 @@ import {
   indexedImages,
 } from './local-task-files.ts';
 import {localBuildPlan} from './task-plan.ts';
+import {localCheckCommands} from './local-task-command.ts';
 import {checkInputStamp} from './local-task-source.ts';
 import {buildInputStamp, documentedBuildData} from './local-build-inputs.ts';
 
@@ -45,6 +46,8 @@ export interface LocalTaskOutput extends LocalTaskBinding {
     readonly command: string;
     readonly generated?: Readonly<Record<string, string>>;
     readonly buildStamp?: string;
+    readonly reportDigest?: string;
+    readonly siteDigest?: string;
     readonly inputStamp?: string;
     readonly sourceStamp?: string;
     readonly publication?: number;
@@ -287,7 +290,11 @@ function currentCheck(
     return 'pending';
   try {
     if (build) {
-      if (receipt.buildStamp !== buildInputStamp(root, build)) return 'pending';
+      if (
+        receipt.siteDigest !== build.siteInput?.digest ||
+        receipt.buildStamp !== buildInputStamp(root, build)
+      )
+        return 'pending';
       if (
         receipt.passed &&
         !build.outputs.every(file => {
@@ -310,6 +317,17 @@ function currentCheck(
     return 'pending';
   }
   return receipt.passed ? 'passed' : 'failed';
+}
+
+function commonInputDirectory(files: readonly string[]) {
+  if (!files.length) return;
+  let root = posix.dirname(files[0]!);
+  for (const file of files) {
+    while (root !== '.' && !file.startsWith(root + '/'))
+      root = posix.dirname(root);
+    if (root === '.') return;
+  }
+  return root;
 }
 
 export function localTaskPlan(
@@ -402,7 +420,7 @@ export function localTaskPlan(
     const instructionsOnDisk = files.includes(card)
       ? readFileSync(join(root, card), 'utf8')
       : undefined;
-    const build = localBuildPlan(task, instructionsOnDisk ?? '');
+    let build = localBuildPlan(task, instructionsOnDisk ?? '');
     const verify = build?.command ?? task.verifyCommand ?? '';
     if (task.generated?.length && !build)
       reasons.push('Invalid generated output or build command.');
@@ -525,6 +543,46 @@ export function localTaskPlan(
             ? 'site'
             : 'dependencies';
         readFiles = referencedCheckFiles(root, paths, inputs, mode);
+        if (mode === 'site' && (readFiles.length || inputs.length)) {
+          const folder = commonInputDirectory([
+            ...paths,
+            ...inputs,
+            ...readFiles,
+          ]);
+          if (folder && permittedBuildPath(folder)) {
+            const downstreamChecks = roots.flatMap(next => {
+              if (!next.deps.includes(task.id) || next.scope?.length !== 1)
+                return [];
+              const script = next.scope[0]!;
+              if (
+                !permittedSource(script) ||
+                [...paths, ...inputs, ...readFiles].includes(script) ||
+                !next.verifyCommand?.includes(' --out ')
+              )
+                return [];
+              try {
+                const commands = localCheckCommands(
+                  {paths: [script], inputs: [], verify: next.verifyCommand},
+                  next.verifyCommand,
+                );
+                return commands.length === 1 &&
+                  commands[0]?.report &&
+                  commands[0].script === script
+                  ? [script]
+                  : [];
+              } catch {
+                return [];
+              }
+            });
+            build = {
+              root: folder,
+              command: verify,
+              outputs: [],
+              downstreamChecks,
+            };
+            readFiles = [];
+          }
+        }
       } catch (error) {
         reasons.push(
           error instanceof Error ? error.message : 'Invalid check input.',
@@ -579,6 +637,39 @@ export function localTaskPlan(
         if (task.receipt?.inputs?.[file] !== digest) task.check = 'pending';
       }
     }
+  }
+  for (const task of tasks) {
+    if (!task.current || task.build || !/\s--out\s/.test(task.verify)) continue;
+    const sites = tasks.filter(
+      parent =>
+        task.dependencies.includes(parent.code) &&
+        parent.current &&
+        parent.build?.outputs.length === 0 &&
+        !parent.build.siteInput &&
+        /\s--site-out\s/.test(parent.verify),
+    );
+    if (sites.length > 1) {
+      task.reasons.push('Specify one isolated site for this check.');
+      continue;
+    }
+    const site = sites[0];
+    const digest = site?.receipt?.reportDigest;
+    if (!site?.build || !digest || site.check !== 'passed') continue;
+    const command = site.verify + ' && ' + task.verify;
+    task.build = {
+      ...site.build,
+      command,
+      siteInput: {command: site.verify, digest},
+    };
+    task.verify = command;
+    task.check = currentCheck(
+      root,
+      task.paths,
+      command,
+      task.receipt,
+      task.build,
+      {...task.inputHashes, ...task.supportingFiles},
+    );
   }
   const visiting = new Set<string>();
   const waiting = new Map<string, string[]>();
@@ -786,9 +877,8 @@ export function localCheckRequest(
     threadId,
     command: task.verify,
     ...(task.readFiles?.length ? {readFiles: task.readFiles} : {}),
-    ...(task.build
-      ? {buildRoot: task.build.root, outputs: task.build.outputs}
-      : {}),
+    ...(task.build ? {buildRoot: task.build.root} : {}),
+    ...(task.build?.outputs.length ? {outputs: task.build.outputs} : {}),
   };
 }
 

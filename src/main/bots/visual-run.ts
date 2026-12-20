@@ -1,16 +1,117 @@
 import {createHash} from 'node:crypto';
-import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
-import {tmpdir} from 'node:os';
+import {writeFileSync} from 'node:fs';
+import {withVerificationDirectory} from '../verification/sandbox/verification-directory.ts';
 import {join} from 'node:path';
 import {
   independentRead,
   type ExecutionIdentity,
 } from '../verification/independent-review.ts';
 import type {TestRunReport} from '../../shared/testing-types.ts';
-import {sha256Canonical} from '../core/canonical-json.ts';
+import {sha256Canonical, sha256Text} from '../core/canonical-json.ts';
+import type {BrowserReviewSource} from '../../shared/bot-group.ts';
+import type {TestArtifact} from '../../shared/testing-types.ts';
+import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
+import type {ForgeStore} from '../persistence/database.ts';
+import {sameWorkspacePath} from '../persistence/workspace-path.ts';
+import {boundLocalTask} from '../spec-workflow/local-task-plan.ts';
+import {isSafeRelativeFilePath} from '../spec-workflow/scoped-file-path.ts';
 
 import {frozenTestFiles} from '../spec-workflow/initial-verification.ts';
 import type {FrozenExecution} from '../spec-workflow/frozen-execution.ts';
+type LocalCheckScope = Pick<
+  BrowserReviewSource,
+  'sessionId' | 'channelId' | 'repoId'
+>;
+
+export function browserCheckKey(
+  scope: LocalCheckScope,
+  workflowId: string,
+  code: string,
+) {
+  return (
+    'local-check:' +
+    sha256Text(
+      JSON.stringify([
+        scope.repoId,
+        scope.sessionId,
+        scope.channelId,
+        workflowId,
+        code,
+      ]),
+    )
+  );
+}
+
+export function currentReviewScreens(
+  store: ForgeStore,
+  workflow: (id: string) => RequirementSpecWorkflow | null | undefined,
+  request: Omit<BrowserReviewSource, 'gateId'>,
+  workspace: string,
+  reviewerId: string,
+) {
+  const {sessionId, channelId, repoId, threadId} = request;
+  const session = store.v4.getSession(sessionId);
+  if (
+    !session ||
+    session.repoId !== repoId ||
+    !sameWorkspacePath(session.workspacePath, workspace)
+  )
+    throw Error('Review workspace changed.');
+  const task = boundLocalTask(store, threadId, sessionId, repoId, workflow);
+  if (
+    !task?.current ||
+    task.active ||
+    task.threadId !== threadId ||
+    task.owner === reviewerId ||
+    task.excluded.length ||
+    !task.previousCheck ||
+    !task.publicationId
+  )
+    throw Error(
+      'Independent review requires a current completed check from another worker.',
+    );
+  const row = store.db
+    .prepare(
+      `SELECT e.id,e.data_json FROM chief_thread_events e
+    JOIN chief_threads t ON t.id=e.thread_id
+    WHERE e.thread_id=? AND t.channel_id=? AND e.kind='gate' AND e.id>?
+      AND json_extract(e.data_json,'$.publication')=? AND json_extract(e.data_json,'$.scope')='local-source'
+    ORDER BY e.id DESC LIMIT 1`,
+    )
+    .get(threadId, channelId, task.publicationId, task.publicationId);
+  const receipt = row && JSON.parse(String(row.data_json));
+  const cached = store.getMeta<{
+    threadId: string;
+    publication: number;
+    command: string;
+    reportDigest: string;
+    images: readonly TestArtifact[];
+  }>(browserCheckKey(request, task.workflowId, task.code));
+  if (
+    !row ||
+    !cached?.images.length ||
+    cached.images.length > 8 ||
+    cached.threadId !== threadId ||
+    cached.publication !== task.publicationId ||
+    cached.command !== task.verify.trim() ||
+    !cached.reportDigest ||
+    cached.reportDigest !== receipt.reportDigest ||
+    receipt.workflowId !== task.workflowId ||
+    receipt.task !== task.code ||
+    receipt.command !== cached.command ||
+    receipt.threadId !== threadId ||
+    sha256Canonical(cached.images.map(({name, sha256}) => ({name, sha256}))) !==
+      sha256Canonical(receipt.screenshots ?? [])
+  )
+    throw Error(
+      'No matching browser evidence. Check the current publication first.',
+    );
+  return {
+    source: {sessionId, channelId, repoId, threadId, gateId: Number(row.id)},
+    images: cached.images,
+  };
+}
+
 export function visualScope(
   plan: Pick<FrozenExecution, 'taskTest' | 'changeId' | 'task'>,
   paths: readonly string[],
@@ -62,6 +163,40 @@ export function checkCapture(
     throw Error('截图尺寸或哈希不符 ' + path);
   return b;
 }
+type ReviewCapture = {
+  path: string;
+  a: TestArtifact;
+  b: Buffer;
+  img: {id: string; fileName: string; filePath: string; mimeType: 'image/png'};
+};
+
+export async function withReviewScreens<T>(
+  visualFiles: readonly string[],
+  captures: readonly TestArtifact[],
+  inspect: (files: ReviewCapture[]) => Promise<T>,
+) {
+  return withVerificationDirectory('visual-qa', async dir => {
+    const files = visualFiles.map((path, index) => {
+      if (!isSafeRelativeFilePath(path)) throw Error('Unsafe screenshot path.');
+      const fileName = path.split('/').at(-1)!;
+      const a =
+        captures.find(x => x.name === path) ??
+        captures.find(x => x.name.split('/').at(-1) === fileName);
+      if (!a) throw Error('缺少截图 ' + fileName);
+      const b = checkCapture(path, a);
+      const filePath = join(dir, 'capture-' + index + '.png');
+      writeFileSync(filePath, b, {flag: 'wx'});
+      return {
+        path,
+        a,
+        b,
+        img: {id: a.sha256, fileName, filePath, mimeType: 'image/png' as const},
+      };
+    });
+    return await inspect(files);
+  });
+}
+
 export async function inspectVisualRun(
   input: Pick<
     Parameters<typeof independentRead>[0],
@@ -106,22 +241,7 @@ export async function inspectVisualRun(
     new Set(captures.map(a => a.sha256)).size !== visualFiles.length
   )
     throw Error('需与冻结清单一致的不同 Playwright PNG');
-  const dir = mkdtempSync(join(tmpdir(), 'visual-qa-'));
-  try {
-    const files = visualFiles.map(path => {
-      const fileName = path.split('/').at(-1)!;
-      const a = captures.find(x => x.name.split('/').at(-1) === fileName);
-      if (!a) throw Error('缺少截图 ' + fileName);
-      const b = checkCapture(path, a);
-      const filePath = join(dir, fileName);
-      writeFileSync(filePath, b, {flag: 'wx'});
-      return {
-        path,
-        a,
-        b,
-        img: {id: a.sha256, fileName, filePath, mimeType: 'image/png' as const},
-      };
-    });
+  return withReviewScreens(visualFiles, captures, async files => {
     const date = new Date().toISOString();
     const context = {
       session,
@@ -191,7 +311,5 @@ export async function inspectVisualRun(
         '',
       ].join('\n'),
     };
-  } finally {
-    rmSync(dir, {recursive: true, force: true});
-  }
+  });
 }

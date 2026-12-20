@@ -15,6 +15,7 @@ import {
   recoveryPrompt,
   parseRecovery,
 } from './frozen-recovery.ts';
+import {browserCheckKey} from './visual-run.ts';
 import {planningFiles} from '../spec-workflow/codebase-grounding.ts';
 import {searchDeliveredReports} from './chief-worker-reports.ts';
 import {
@@ -7442,7 +7443,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           JSON.stringify(input.readFiles ?? []) !==
             JSON.stringify(local.readFiles) ||
           input.buildRoot !== local.build?.root ||
-          JSON.stringify(input.outputs) !== JSON.stringify(local.build?.outputs)
+          JSON.stringify(input.outputs) !==
+            JSON.stringify(localCheckRequest(local, thread.id).outputs)
         )
           deny('Build output scope changed.');
         const output = history(thread.id, 'local-source-checked').at(-1);
@@ -7470,6 +7472,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             !active?.current ||
             active.revision !== local.revision ||
             active.sourceStamp !== local.sourceStamp ||
+            JSON.stringify(active.build) !== JSON.stringify(local.build) ||
             JSON.stringify(active.inputs) !== JSON.stringify(local.inputs) ||
             JSON.stringify(active.readFiles) !==
               JSON.stringify(local.readFiles) ||
@@ -7499,6 +7502,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             inputs: result.inputs,
             buildDigest: result.buildDigest,
             buildStamp: result.buildStamp,
+            siteDigest: local.build?.siteInput?.digest,
+            preparationFailed: result.preparationFailed || undefined,
             inputStamp: result.inputStamp,
             generated: result.publish?.(),
             exitCode: result.exitCode,
@@ -7512,17 +7517,11 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
               2000,
             ),
           };
-          const cacheKey =
-            'local-check:' +
-            sha256Text(
-              JSON.stringify([
-                thread.repoId,
-                thread.sessionId,
-                thread.channelId,
-                local.workflowId,
-                local.code,
-              ]),
-            );
+          const cacheKey = browserCheckKey(
+            thread,
+            local.workflowId,
+            local.code,
+          );
           store.setMeta(
             cacheKey,
             images.length

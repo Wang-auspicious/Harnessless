@@ -360,6 +360,8 @@ export function taskPlanErrors(
 }
 
 export type LocalBuild = {
+  readonly siteInput?: {command: string; digest: string};
+  readonly downstreamChecks?: readonly string[];
   root: string;
   outputs: string[];
   command: string;
