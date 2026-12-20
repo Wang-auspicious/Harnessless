@@ -77,6 +77,17 @@ function edgePath(
   tx: number,
   ty: number,
 ): {d: string; midX: number; midY: number} {
+  if (tx - sx > COL_GAP || tx <= sx) {
+    const gap = Math.min(PAD_X, COL_GAP / 4);
+    const routeY = Math.min(sy, ty) - CARD_H / 2 - ROW_GAP / 2;
+    const start = sx + gap,
+      end = tx - gap;
+    return {
+      d: `M ${sx} ${sy} H ${start} V ${routeY} H ${end} V ${ty} H ${tx}`,
+      midX: (start + end) / 2,
+      midY: routeY - 6,
+    };
+  }
   if (Math.abs(sy - ty) < 4) {
     return {
       d: `M ${sx} ${sy} L ${tx} ${ty}`,
