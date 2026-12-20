@@ -44,6 +44,7 @@ export interface SupervisionSignal {
     | 'ZERO_DIFF_CLAIM_MISMATCH'
     | 'UNVERIFIED_COMPLETION'
     | 'FAILED_LAST_CHECK'
+    | 'WORKER_FAILED'
     | 'SCOPE_DRIFT'
     | 'FROZEN_TEST_TAMPER'
     | 'REPEATED_TOOL_FAILURE'
@@ -277,11 +278,24 @@ function safeParseJson(raw: unknown): Record<string, unknown> {
 function runGitSafe(worktreePath: string, args: string[]): string {
   if (!worktreePath || !existsSync(worktreePath)) return '';
   try {
-    return execFileSync('git', ['-C', worktreePath, ...args], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: 15_000,
-    });
+    return execFileSync(
+      'git',
+      [
+        '--no-optional-locks',
+        '--no-pager',
+        '-c',
+        'core.quotepath=false',
+        '-C',
+        worktreePath,
+        ...args,
+      ],
+      {
+        windowsHide: true,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: 15_000,
+      },
+    );
   } catch {
     return '';
   }
@@ -475,29 +489,39 @@ export function inspectThreadWorktreeDiff(input: {
   const changedSet = new Set<string>();
   const untrackedFiles: string[] = [];
 
+  const prefix = runGitSafe(input.worktreePath, [
+    'rev-parse',
+    '--show-prefix',
+  ]).replace(/\r?\n$/, '');
   const statusOut = runGitSafe(input.worktreePath, [
     'status',
-    '--porcelain',
+    '--porcelain=v1',
+    '--no-renames',
+    '-z',
     '-uall',
+    '--',
+    '.',
   ]);
-  for (const rawLine of statusOut.split(/\r?\n/)) {
-    if (!rawLine.trim()) continue;
-    const code = rawLine.slice(0, 2);
-    const rel = normalizeRel(rawLine.slice(3));
-    if (!rel) continue;
-    changedSet.add(rel);
-    if (code === '??') untrackedFiles.push(rel);
+  for (const entry of statusOut.split('\0')) {
+    const path = entry.slice(3);
+    if (!path.startsWith(prefix) || path.length === prefix.length) continue;
+    const file = path.slice(prefix.length);
+    changedSet.add(file);
+    if (entry.startsWith('?? ')) untrackedFiles.push(file);
   }
 
   if (hasNewCommits && baseCommit) {
     const commitFiles = runGitSafe(input.worktreePath, [
       'diff',
+      '--relative',
+      '--no-renames',
       '--name-only',
+      '-z',
       `${baseCommit}..HEAD`,
+      '--',
+      '.',
     ]);
-    for (const line of commitFiles.split(/\r?\n/)) {
-      if (line.trim()) changedSet.add(normalizeRel(line));
-    }
+    for (const name of commitFiles.split('\0')) if (name) changedSet.add(name);
   }
 
   const changedFiles = [...changedSet].sort();
@@ -522,27 +546,25 @@ export function inspectThreadWorktreeDiff(input: {
     return !explicitlyAuthorized;
   });
 
-  const diffRangeArgs =
-    hasNewCommits && baseCommit ? [`${baseCommit}..HEAD`] : [];
-  const diffStat =
-    [
-      diffRangeArgs.length
-        ? runGitSafe(input.worktreePath, ['diff', '--stat', ...diffRangeArgs])
-        : '',
-      runGitSafe(input.worktreePath, ['diff', '--stat']),
-    ]
+  const changes = (format: string) => {
+    const args = [
+      'diff',
+      '--no-ext-diff',
+      '--no-textconv',
+      '--relative',
+      format,
+    ];
+    const ranges = hasNewCommits && baseCommit ? [[`${baseCommit}..HEAD`]] : [];
+    ranges.push(headSha ? ['HEAD'] : []);
+    return ranges
+      .map(range =>
+        runGitSafe(input.worktreePath, [...args, ...range, '--', '.']),
+      )
       .filter(Boolean)
-      .join('\n')
-      .trim() || '(no diff stat)';
-
-  const rawDiff = [
-    diffRangeArgs.length
-      ? runGitSafe(input.worktreePath, ['diff', '-U2', ...diffRangeArgs])
-      : '',
-    runGitSafe(input.worktreePath, ['diff', '-U2']),
-  ]
-    .filter(Boolean)
-    .join('\n');
+      .join('\n');
+  };
+  const diffStat = changes('--stat').trim() || '(no diff stat)';
+  const rawDiff = changes('-U2');
 
   const addedLines = rawDiff
     .split(/\r?\n/)
@@ -601,6 +623,15 @@ export function evaluateWorkerTurnCompleteness(input: {
     });
   }
 
+  if (input.status === 'failed') {
+    signals.push({
+      code: 'WORKER_FAILED',
+      severity: 'high',
+      evidence:
+        'The latest execution failed. Inspect its error before resuming the task.',
+      suggestedAction: 'inspect_trace',
+    });
+  }
   if (!reply && input.status !== 'running') {
     signals.push({
       code: 'EMPTY_REPLY',
@@ -756,7 +787,11 @@ export function evaluateWorkerTurnCompleteness(input: {
   }
 
   let verdict: SupervisionVerdict = 'complete';
-  if (signals.some(s => s.code === 'FROZEN_TEST_TAMPER')) {
+  if (
+    signals.some(
+      s => s.code === 'FROZEN_TEST_TAMPER' || s.code === 'WORKER_FAILED',
+    )
+  ) {
     verdict = 'failed';
   } else if (signals.some(s => s.code === 'REPEATED_TOOL_FAILURE')) {
     verdict = 'thrashing';
@@ -922,17 +957,19 @@ export function buildProjectSupervisionPulse(input: {
 
     const lastAuditRow = input.db
       .prepare(
-        `SELECT data_json FROM chief_thread_events
-         WHERE thread_id = ? AND kind = 'supervision-audit'
-         ORDER BY id DESC LIMIT 1`,
+        `SELECT data_json FROM chief_thread_events audit
+         WHERE audit.thread_id = ? AND audit.kind = 'supervision-audit'
+         AND NOT EXISTS (SELECT 1 FROM chief_thread_events next
+           WHERE next.thread_id=audit.thread_id AND next.kind='worker-start' AND next.id>audit.id)
+         ORDER BY audit.id DESC LIMIT 1`,
       )
       .get(th.id) as {data_json?: unknown} | undefined;
     const lastAudit = safeParseJson(lastAuditRow?.data_json);
     const verdict =
-      typeof lastAudit.verdict === 'string'
-        ? (lastAudit.verdict as SupervisionVerdict)
-        : th.status === 'failed'
-          ? 'failed'
+      th.status === 'failed'
+        ? 'failed'
+        : typeof lastAudit.verdict === 'string'
+          ? (lastAudit.verdict as SupervisionVerdict)
           : 'complete';
 
     if (verdict !== 'complete') {

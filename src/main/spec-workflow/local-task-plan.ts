@@ -37,15 +37,40 @@ import {localCheckCommands} from './local-task-command.ts';
 import {checkInputStamp} from './local-task-source.ts';
 import {buildInputStamp, documentedBuildData} from './local-build-inputs.ts';
 
-export interface LocalTaskBinding {
+interface FileAccess {
+  readonly paths: readonly string[];
+  readonly readPaths?: readonly string[];
+  readonly generatedPaths?: readonly string[];
+}
+
+function writes(access: FileAccess) {
+  return [...access.paths, ...(access.generatedPaths ?? [])];
+}
+
+function readsFrom(reader: FileAccess, writer: FileAccess) {
+  return (
+    !!reader.readPaths?.length &&
+    scopesOverlap(reader.readPaths, writes(writer))
+  );
+}
+
+export function fileAccessConflicts(left: FileAccess, right: FileAccess) {
+  return (
+    scopesOverlap(writes(left), writes(right)) ||
+    readsFrom(left, right) ||
+    readsFrom(right, left)
+  );
+}
+
+export interface LocalTaskBinding extends FileAccess {
   readonly workflowId: string;
   readonly code: string;
   readonly revision: string;
-  readonly paths: readonly string[];
 }
 
 export interface LocalTaskOutput extends LocalTaskBinding {
   readonly fingerprint?: string;
+  readonly boundAt?: string;
   readonly threadId?: string;
   readonly publicationId?: number;
   readonly active?: boolean;
@@ -472,6 +497,7 @@ export function localTaskPlan(
   history: readonly LocalTaskOutput[] = [],
   scheduled: ReadonlySet<string> = new Set(),
   replacement?: (file: string, after: number) => string | undefined,
+  publishedPage?: (file: string) => string | undefined,
 ) {
   if (
     wf.triage?.tier !== 'T1' ||
@@ -616,9 +642,33 @@ export function localTaskPlan(
       })
     )
       reasons.push('Resolve the blocking finding on this task first.');
+    const generatedInputs: Record<string, string> = {};
+    if (
+      publishedPage &&
+      !build &&
+      !task.generated?.length &&
+      !reasons.length &&
+      !task.deps.length &&
+      task.inputs?.some(file => /\.html?$/i.test(file)) &&
+      independentCheck(paths, inputs, verify)
+    ) {
+      for (const file of task.inputs) {
+        if (
+          !/\.html?$/i.test(file) ||
+          !permittedBuildPath(file) ||
+          generatedPage(file) ||
+          roots.some(
+            other => other.scope?.length && scopesOverlap(other.scope, [file]),
+          )
+        )
+          continue;
+        const digest = publishedPage(file);
+        if (digest) generatedInputs[file] = digest;
+      }
+    }
     const inputHashes = inputs.some(generatedPage)
       ? {}
-      : inputDigests(root, inputs, reasons);
+      : inputDigests(root, inputs, reasons, generatedInputs);
     const facts = [
       reviewed.specDigest,
       reviewed.requirementDigest,
@@ -632,19 +682,52 @@ export function localTaskPlan(
       steps,
     ];
     const normalized = taskInstructions(instructions);
-    const fingerprint = sha256Canonical([
-      ...facts,
-      normalized,
-      task.checkpointId,
-      task.specFile,
-      inputs,
-      ...(task.generated?.length ? [task.generated] : []),
-    ]);
+    const fingerprintFor = (content: string) =>
+      sha256Canonical([
+        ...facts,
+        content,
+        task.checkpointId,
+        task.specFile,
+        inputs,
+        ...(task.generated?.length ? [task.generated] : []),
+      ]);
+    const fingerprint = fingerprintFor(normalized);
     const latest = history.find(
       h => h.workflowId === wf.id && h.code === task.id,
     );
     const compatible = (output: LocalTaskOutput) => {
-      if (output.fingerprint) return output.fingerprint === fingerprint;
+      if (output.fingerprint) {
+        if (output.fingerprint === fingerprint) return true;
+        // Older dispatches missed named cards and hashed the inline steps alone.
+        if (
+          task.specFile ||
+          !/^T/i.test(task.id) ||
+          !steps.length ||
+          !instructionsOnDisk ||
+          !output.boundAt ||
+          output.revision !== output.fingerprint ||
+          output.fingerprint !==
+            fingerprintFor(taskInstructions(steps.join('\n')))
+        )
+          return false;
+        const boundAt = Date.parse(output.boundAt);
+        const review = wf.reviewRounds
+          .filter(
+            round =>
+              (round.reviewStage === 'tasks_and_test' ||
+                round.reviewStage === 'full') &&
+              !!round.completedAt &&
+              Date.parse(round.completedAt) <= boundAt,
+          )
+          .at(-1);
+        return (
+          review?.outcome === 'approved' &&
+          !!review.baseline?.some(
+            doc =>
+              doc.file === card && taskInstructions(doc.content) === normalized,
+          )
+        );
+      }
       if (task.inputs?.length) return false;
       const matches = (prior: string) =>
         taskInstructions(prior) === normalized &&
@@ -762,7 +845,7 @@ export function localTaskPlan(
       readFiles,
       inputs,
       inputHashes,
-      generatedInputs: {} as Record<string, string>,
+      generatedInputs,
       fingerprint,
       dependencies: task.deps,
       instructions: detail,
@@ -964,6 +1047,65 @@ export function localTaskPlan(
   }));
 }
 
+// A check in another workflow can inspect the delivered bytes, not claim the producer's approval.
+function publishedPageDigest(
+  store: ForgeStore,
+  scope: {
+    sessionId: string;
+    repoId: string;
+    channelId: string;
+    workflowId: string;
+  },
+  file: string,
+) {
+  const row = store.db
+    .prepare(
+      `SELECT g.data_json AS receipt, p.data_json AS publication, t.id AS thread,
+      t.status,t.operation,page.value AS digest
+     FROM v4_visible_chief_threads t
+     JOIN chief_thread_events g ON g.thread_id=t.id AND g.kind='gate'
+     JOIN json_each(g.data_json,'$.generated') page ON page.key=?
+     LEFT JOIN chief_thread_events p ON p.id=json_extract(g.data_json,'$.publication')
+       AND p.thread_id=t.id AND p.id<g.id AND p.kind='local-source-checked'
+     WHERE t.repo_id=? AND t.session_id=? AND t.source_session_id=? AND t.channel_id=?
+     ORDER BY g.id DESC LIMIT 1`,
+    )
+    .get(file, scope.repoId, scope.sessionId, scope.sessionId, scope.channelId);
+  if (
+    !row?.publication ||
+    row.operation ||
+    !['ready', 'done'].includes(String(row.status)) ||
+    typeof row.digest !== 'string' ||
+    !/^[a-f0-9]{64}$/.test(row.digest)
+  )
+    return;
+  const receipt = JSON.parse(String(row.receipt)) as NonNullable<
+    LocalTaskOutput['receipt']
+  > & {scope?: string};
+  const publication = JSON.parse(String(row.publication)) as LocalTaskOutput & {
+    checkCommand?: string;
+    build?: ReturnType<typeof localBuildPlan>;
+  };
+  if (
+    receipt.scope !== 'local-source' ||
+    receipt.passed !== true ||
+    receipt.exitCode !== 0 ||
+    receipt.timedOut !== false ||
+    receipt.threadId !== row.thread ||
+    !receipt.workflowId ||
+    receipt.workflowId === scope.workflowId ||
+    receipt.workflowId !== publication.workflowId ||
+    receipt.task !== publication.code ||
+    !receipt.command ||
+    receipt.command !== publication.checkCommand ||
+    receipt.command !== publication.build?.command ||
+    !Array.isArray(publication.build?.outputs) ||
+    !publication.build.outputs.includes(file)
+  )
+    return;
+  return row.digest;
+}
+
 export function availableLocalTasks(
   store: ForgeStore,
   sessionId: string,
@@ -979,9 +1121,19 @@ export function availableLocalTasks(
     !inWorkflowScope(store, sessionId, session.repoId)(wf)
   )
     return [];
+  const pageScope = {
+    sessionId,
+    repoId: session.repoId,
+    channelId,
+    workflowId: wf.id,
+  };
   const previous = store.db
     .prepare(
       `SELECT e.id AS publication, e.data_json, t.id, t.status, t.operation,
+      (SELECT b.created_at FROM chief_thread_events b WHERE b.thread_id=t.id
+        AND b.kind='local-task-binding' AND b.id<e.id
+        AND json_extract(b.data_json,'$.revision')=json_extract(e.data_json,'$.revision')
+        ORDER BY b.id DESC LIMIT 1) AS bound_at,
       (SELECT g.data_json FROM chief_thread_events g WHERE g.thread_id=t.id
         AND g.kind='gate' AND g.id>e.id AND json_extract(g.data_json,'$.scope')='local-source'
         AND json_extract(g.data_json,'$.publication')=e.id ORDER BY g.id DESC LIMIT 1) AS receipt
@@ -994,6 +1146,7 @@ export function availableLocalTasks(
       ...(JSON.parse(String(row.data_json)) as LocalTaskOutput),
       threadId: String(row.id),
       publicationId: Number(row.publication),
+      boundAt: typeof row.bound_at === 'string' ? row.bound_at : undefined,
       paused: row.status === 'paused',
       active: Boolean(
         row.operation ||
@@ -1031,6 +1184,7 @@ export function availableLocalTasks(
         .get(after, sessionId, sessionId, channelId, session.repoId, file);
       return typeof row?.digest === 'string' ? row.digest : undefined;
     },
+    file => publishedPageDigest(store, pageScope, file),
   );
 }
 
@@ -1360,6 +1514,19 @@ export function boundLocalCheck(
   return {task, receipt, gateId: Number(row.id)};
 }
 
+export function localTaskBinding(task: SourceTask): LocalTaskBinding {
+  return {
+    workflowId: task.workflowId,
+    code: task.code,
+    revision: task.revision,
+    paths: task.paths,
+    readPaths: [
+      ...new Set([...task.inputs, ...Object.keys(task.dependencyFiles)]),
+    ],
+    generatedPaths: task.build?.outputs ?? [],
+  };
+}
+
 export async function dispatchLocalTasks<T>(
   requests: readonly LocalTaskReference[],
   lookup: (ref: LocalTaskReference) => SourceTask,
@@ -1392,7 +1559,7 @@ export async function dispatchLocalTasks<T>(
   }
   const running = new Map<
     string,
-    {paths: readonly string[]; result: Promise<void>}
+    {access: FileAccess; result: Promise<void>}
   >();
   const output = new Map<
     string,
@@ -1407,8 +1574,13 @@ export async function dispatchLocalTasks<T>(
   >();
   const order = [...waiting.keys()];
   while (waiting.size || running.size) {
+    const candidates: {
+      key: string;
+      ref: LocalTaskReference;
+      task: SourceTask;
+      access: FileAccess;
+    }[] = [];
     for (const [key, ref] of waiting) {
-      if (running.size >= Math.max(1, capacity)) break;
       let task: SourceTask;
       try {
         if (invalid.has(key))
@@ -1455,11 +1627,24 @@ export async function dispatchLocalTasks<T>(
         });
         continue;
       }
-      const paths = [...task.paths, ...(task.build?.outputs ?? [])];
-      if (
-        [...running.values()].some(other => scopesOverlap(other.paths, paths))
-      )
-        continue;
+      candidates.push({key, ref, task, access: localTaskBinding(task)});
+    }
+    while (candidates.length && running.size < Math.max(1, capacity)) {
+      // Prefer pending producers, even if a consumer was requested first.
+      const next = candidates.findIndex(
+        item =>
+          ![...running.values()].some(other =>
+            fileAccessConflicts(other.access, item.access),
+          ) &&
+          !candidates.some(
+            other => item !== other && readsFrom(item.access, other.access),
+          ),
+      );
+      if (next < 0 && running.size) break;
+      const {key, ref, task, access} = candidates.splice(
+        Math.max(next, 0),
+        1,
+      )[0]!;
       waiting.delete(key);
       const result = start(task, ref)
         .then(
@@ -1477,7 +1662,7 @@ export async function dispatchLocalTasks<T>(
         .finally(() => {
           running.delete(key);
         });
-      running.set(key, {paths, result});
+      running.set(key, {access, result});
     }
     if (!running.size) break;
     await Promise.race([...running.values()].map(r => r.result));
