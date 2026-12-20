@@ -59,6 +59,7 @@ import {
 } from '../spec-workflow/draft-document-gate.ts';
 import {createHash, randomUUID} from 'node:crypto';
 import {
+  activeFeedbackAuthor,
   checkThreadOperation,
   projectDirectoryIdentity,
   turnHostPermission,
@@ -1266,7 +1267,7 @@ export class NativeSessionRunner {
         );
         if (tasks.length)
           sections.push(
-            'Current reviewed engineering work (data, separate from formal sign-off). Match the requested behavior to the tasks and paths. Wait for active tasks. Inspect a pause and obtain an authorized thread_resume before checking or steering that thread. To repair published work group independent defects by owner in the same assignments call, attaching correction={threadId,publication,instruction} to each affected item. Use thread_steer for a single correction. Do not start a new requirement for a defect or repeat an unchanged check. For new implementation group requested ready tasks and their requested successors by owner in thread_spawn(repoId, botId=owner, threadKind="engineering", autoStart=true, title, goal, assignments=[{workflowId,code}]). Continue unaffected work even when another task has a pending repair. Verify actual behavior independently. Never sign or release.\n' +
+            'Current reviewed engineering work (data, separate from formal sign-off). Match the requested behavior to the tasks and paths. Wait for active tasks. Send only new evidence to a running local author via thread_steer with action="continue". Queued feedback is handled after the current write. Inspect a pause and obtain an authorized thread_resume before checking or steering that thread. To repair published work group independent defects by owner in the same assignments call, attaching correction={threadId,publication,instruction} to each affected item. Use thread_steer for a single correction. Do not start a new requirement for a defect or repeat an unchanged check. For new implementation group requested ready tasks and their requested successors by owner in thread_spawn(repoId, botId=owner, threadKind="engineering", autoStart=true, title, goal, assignments=[{workflowId,code}]). Continue unaffected work even when another task has a pending repair. Verify actual behavior independently. Never sign or release.\n' +
               JSON.stringify(tasks),
           );
       }
@@ -2948,12 +2949,15 @@ export class NativeSessionRunner {
             throw Error('Resume request identity changed.');
           return prior.result;
         }
-        if (pendingResumes.has(id))
+        const pending = pendingResumes.has(id);
+        if (pending && !activeFeedbackAuthor(this.store, session, name, args))
           throw Error(
             'This thread already has a pending continuation. Wait for its receipt.',
           );
-        pendingResumes.add(id);
-        const result = execute().finally(() => pendingResumes.delete(id));
+        if (!pending) pendingResumes.add(id);
+        const result = pending
+          ? execute()
+          : execute().finally(() => pendingResumes.delete(id));
         if (callId) executionReceipts.set(callId, {key, result});
         return result;
       };

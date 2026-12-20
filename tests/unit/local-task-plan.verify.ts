@@ -139,6 +139,11 @@ test('a private site check requires fresh, valid pages and cannot publish them',
       )?.error ?? '',
       /temporary build path/,
     );
+    const diagnostic = await check(
+      "fs.writeFileSync(dir+'/index.html','OK');fs.writeFileSync(dir+'/manifest.json',JSON.stringify({steps:[{failure:'private message '+process.cwd()}]}))",
+    );
+    assert.match(diagnostic?.error ?? '', /JSON \$\.steps\[0\]\.failure/);
+    assert.doesNotMatch(diagnostic?.error ?? '', /private message|task-check-/);
     const report = await check(
       "fs.writeFileSync(dir+'/index.html','<main>Inventory</main>');fs.writeFileSync(dir+'/item.json','{}')",
     );

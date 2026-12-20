@@ -17,7 +17,10 @@ import {
   readBuildInput,
   readLocalSource,
 } from './local-task-files.ts';
-import {checkInlineScripts} from './inline-script-check.ts';
+import {
+  checkInlineScripts,
+  generatedPathLocation,
+} from './inline-script-check.ts';
 import {sha256Canonical, sha256Text} from '../core/canonical-json.ts';
 import type {LocalBuild} from './task-plan.ts';
 
@@ -68,18 +71,29 @@ function buildInputs(
   return paths.sort();
 }
 
-export function checkGeneratedPage(cwd: string, file: string, html: string) {
-  if (html.includes(basename(cwd))) {
-    const normalized = html.replaceAll(/\\+/g, '/');
-    if (
-      normalized.includes(cwd.replaceAll('\\', '/')) ||
-      normalized.includes(pathToFileURL(cwd).href)
-    )
+function checkGeneratedPaths(cwd: string, file: string, content: string) {
+  if (content.includes(basename(cwd))) {
+    const directory = cwd.replaceAll('\\', '/');
+    const uri = pathToFileURL(cwd).href;
+    const contains = (text: string) => {
+      const normalized = text.replaceAll(/\\+/g, '/');
+      return normalized.includes(directory) || normalized.includes(uri);
+    };
+    if (contains(content)) {
+      const location = generatedPathLocation(file, content, contains);
       throw Error(
-        'Generated page contains its temporary build path. Use a relative reference or omit local diagnostics: ' +
-          file,
+        'Generated page contains its temporary build path in ' +
+          location +
+          ' (' +
+          file +
+          '). Use relative links and keep build diagnostics out of delivered content.',
       );
+    }
   }
+}
+
+export function checkGeneratedPage(cwd: string, file: string, html: string) {
+  checkGeneratedPaths(cwd, file, html);
   return checkInlineScripts(file, html);
 }
 
@@ -117,6 +131,8 @@ export function checkIsolatedSite(cwd: string, location: string) {
       if (!/\.html?$/i.test(path)) {
         const content = readBuildInput(root, path, location);
         if (!content) throw Error('Missing generated asset: ' + path);
+        if (/\.json$/i.test(path))
+          checkGeneratedPaths(cwd, path, content.toString('utf8'));
         hashes[path] = createHash('sha256').update(content).digest('hex');
         continue;
       }
