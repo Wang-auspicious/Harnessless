@@ -41,6 +41,7 @@ export interface LocalTaskOutput extends LocalTaskBinding {
   readonly threadId?: string;
   readonly publicationId?: number;
   readonly active?: boolean;
+  readonly paused?: boolean;
   readonly receipt?: {
     readonly passed: boolean;
     readonly command: string;
@@ -598,6 +599,7 @@ export function localTaskPlan(
       revision,
       check,
       active: scheduled.has(task.id) || Boolean(output?.active),
+      paused: current && Boolean(output?.paused),
       threadId: current ? output?.threadId : undefined,
       publicationId: current ? output?.publicationId : undefined,
       owner: task.owner,
@@ -763,6 +765,7 @@ export function availableLocalTasks(
       ...(JSON.parse(String(row.data_json)) as LocalTaskOutput),
       threadId: String(row.id),
       publicationId: Number(row.publication),
+      paused: row.status === 'paused',
       active: Boolean(
         row.operation ||
         ['starting', 'running', 'queued'].includes(String(row.status)),
@@ -828,6 +831,7 @@ export function reviewedLocalWork(
               owner,
               ready,
               ...(task.active ? {active: true} : {}),
+              ...(task.paused ? {paused: true} : {}),
               ...(waitingFor.length ? {waitingFor} : {}),
               ...(task.current
                 ? {

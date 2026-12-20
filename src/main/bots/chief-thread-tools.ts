@@ -2005,16 +2005,18 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       task: entry.data.code,
       changedFiles: entry.data.changed,
       publishedAt: entry.at,
-      ...(local.waitingFor.length
-        ? {waitingFor: local.waitingFor}
-        : local.check === 'pending'
-          ? {
-              check: {
-                tool: 'thread_verify_claim',
-                ...localCheckRequest(local, thread.id),
-              },
-            }
-          : {checkPassed: local.check === 'passed'}),
+      ...(local.paused
+        ? {paused: true}
+        : local.waitingFor.length
+          ? {waitingFor: local.waitingFor}
+          : local.check === 'pending'
+            ? {
+                check: {
+                  tool: 'thread_verify_claim',
+                  ...localCheckRequest(local, thread.id),
+                },
+              }
+            : {checkPassed: local.check === 'passed'}),
     };
   }
   function checkpointReceipt(thread: Thread) {
@@ -7325,6 +7327,12 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             tool: 'thread_verify_claim',
             status: passed ? 'completed' : 'failed',
           });
+          if (passed)
+            master.chiefHeartbeat.observe({
+              threadId: thread.id,
+              kind: 'verified',
+              detail: cmd,
+            });
           return receipt;
         });
       }

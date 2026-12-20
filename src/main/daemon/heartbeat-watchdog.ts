@@ -20,6 +20,12 @@ type Thread = ReturnType<typeof listChiefThreads>[number];
 const live = (t: Thread) => ['starting', 'running', 'ready'].includes(t.status);
 const now = () => new Date().toISOString();
 
+function failureFingerprint(detail?: string) {
+  return createHash('sha256')
+    .update((detail || '未知故障').trim().replace(/\s+/g, ' ').slice(0, 2000))
+    .digest('hex');
+}
+
 export class HeartbeatWatchdog {
   private readonly store: ForgeStore;
   private readonly master: MasterAgentEngine;
@@ -38,7 +44,67 @@ export class HeartbeatWatchdog {
     id TEXT PRIMARY KEY, last_progress TEXT, last_signal TEXT, fingerprint TEXT, consecutive INTEGER NOT NULL DEFAULT 0,
     retries INTEGER NOT NULL DEFAULT 0, context_ratio REAL, checkpoint_id TEXT, acted_on TEXT);
   `);
+    this.reconcileLocalChecks();
   }
+  private reconcileLocalChecks() {
+    const db = this.store.db;
+    const streaks = db
+      .prepare(
+        "SELECT id, fingerprint, consecutive FROM chief_heartbeat_threads WHERE last_signal='failed' AND consecutive>=2",
+      )
+      .all();
+    for (const row of streaks) {
+      const count = Number(row.consecutive);
+      const events = db
+        .prepare(
+          `SELECT e.kind,e.data_json,p.data_json AS source
+         FROM chief_thread_events e
+         LEFT JOIN chief_thread_events p ON e.kind='gate' AND p.thread_id=e.thread_id
+           AND p.kind='local-source-checked' AND p.id<e.id
+           AND p.id=CASE WHEN json_valid(e.data_json) THEN json_extract(e.data_json,'$.publication') END
+         WHERE e.thread_id=? AND e.kind IN ('worker-failed','failed-checkpoint','gate','baseline-verification')
+         ORDER BY e.id DESC LIMIT ?`,
+        )
+        .all(String(row.id), count + 1);
+      if (events.length !== count + 1) continue;
+      const boundary = events.findIndex(e => e.kind === 'gate');
+      if (boundary <= 0 || boundary === count) continue;
+      const proven = events.every((e, i) => {
+        try {
+          const data = JSON.parse(String(e.data_json));
+          if (i !== boundary)
+            return (
+              e.kind === 'worker-failed' &&
+              typeof data.error === 'string' &&
+              failureFingerprint(data.error.slice(0, 600)) === row.fingerprint
+            );
+          const source = JSON.parse(String(e.source));
+          return (
+            data.threadId === row.id &&
+            data.scope === 'local-source' &&
+            data.tool === 'thread_verify_claim' &&
+            data.status === 'completed' &&
+            data.passed === true &&
+            data.exitCode === 0 &&
+            data.timedOut === false &&
+            source?.workflowId &&
+            data.workflowId === source.workflowId &&
+            source.code &&
+            data.task === source.code &&
+            source.checkCommand &&
+            data.command === source.checkCommand
+          );
+        } catch {
+          return false;
+        }
+      });
+      if (proven)
+        db.prepare(
+          "UPDATE chief_heartbeat_threads SET consecutive=? WHERE id=? AND fingerprint=? AND consecutive=? AND last_signal='failed'",
+        ).run(boundary, String(row.id), String(row.fingerprint), count);
+    }
+  }
+
   capsule(threadId: string): string | null {
     const row = this.store.db
       .prepare('SELECT digest FROM chief_context_capsules WHERE thread_id=?')
@@ -114,11 +180,7 @@ export class HeartbeatWatchdog {
       'INSERT OR IGNORE INTO chief_heartbeat_threads(id,last_progress) VALUES(?,?)',
     ).run(e.threadId, time);
     if (e.kind === 'failed') {
-      const fp = createHash('sha256')
-        .update(
-          (e.detail || '未知故障').trim().replace(/\s+/g, ' ').slice(0, 2000),
-        )
-        .digest('hex');
+      const fp = failureFingerprint(e.detail);
       db.prepare(
         "UPDATE chief_heartbeat_threads SET last_signal='failed',consecutive=CASE WHEN fingerprint=? THEN consecutive+1 ELSE 1 END, fingerprint=? WHERE id=?",
       ).run(fp, fp, e.threadId);
