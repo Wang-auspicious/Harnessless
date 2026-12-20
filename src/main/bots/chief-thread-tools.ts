@@ -7294,6 +7294,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             inputs: result.inputs,
             buildDigest: result.buildDigest,
             buildStamp: result.buildStamp,
+            siteDigest: local.build?.siteInput?.digest,
+            preparationFailed: result.preparationFailed || undefined,
             inputStamp: result.inputStamp,
             generated: result.publish?.(),
             exitCode: result.exitCode,

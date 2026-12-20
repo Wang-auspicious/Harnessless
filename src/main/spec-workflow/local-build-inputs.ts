@@ -32,7 +32,9 @@ function buildInputs(
 ) {
   const paths: string[] = [];
   const skip = new Set(
-    [...known, ...plan.outputs].map(file => file.toLowerCase()),
+    [...known, ...plan.outputs, ...(plan.downstreamChecks ?? [])].map(file =>
+      file.toLowerCase(),
+    ),
   );
   const pending = [plan.root];
   const base = realpathSync.native(root);
