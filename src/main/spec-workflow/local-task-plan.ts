@@ -1,4 +1,5 @@
 import {existsSync, readFileSync} from 'node:fs';
+import {delimitedTable} from '../core/delimited-table.ts';
 import {basename, join, posix} from 'node:path';
 import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
 import {sha256Canonical, sha256Text} from '../core/canonical-json.ts';
@@ -249,11 +250,12 @@ export function localReadContext(
   root: string,
   inputs: readonly string[],
   build?: ReturnType<typeof localBuildPlan>,
+  authorizedSources: ReadonlyMap<string, string | null> = new Map(),
 ) {
   const summaries = [];
   const sources = new Map<string, string>();
   const documented = build
-    ? documentedBuildData(root, build, new Set(inputs))
+    ? documentedBuildData(root, build, new Set(inputs), authorizedSources)
     : [];
   for (const file of [...inputs, ...documented]) {
     try {
@@ -263,17 +265,34 @@ export function localReadContext(
         sources.set(file, content);
         continue;
       }
-      if (!/\.json$/i.test(file)) {
+      if (/\.(?:tsv|csv)$/i.test(file)) {
+        const delimiter = /\.tsv$/i.test(file) ? '\t' : ',';
+        const {columns, records} = delimitedTable(
+          content.replace(/^\uFEFF/, ''),
+          delimiter,
+        );
+        let rows = 0;
+        for (const _record of records) rows++;
+        let length = 0;
+        const end = columns.findIndex(
+          name => (length += name.length + 1) > 1000,
+        );
+        summaries.push({
+          file,
+          rows,
+          columns: end < 0 ? columns : columns.slice(0, end),
+          truncated: end >= 0,
+        });
+        continue;
+      }
+      if (/\.jsonl$/i.test(file)) {
         const lines = content.trimEnd().split(/\r?\n/);
         summaries.push({
           file,
           rows: lines.length,
-          layout: /\.jsonl$/i.test(file)
-            ? JSON.stringify(jsonLayout(JSON.parse(lines[0] ?? 'null'))).slice(
-                0,
-                6000,
-              )
-            : lines[0]?.slice(0, 1000),
+          layout: JSON.stringify(
+            jsonLayout(JSON.parse(lines[0] ?? 'null')),
+          ).slice(0, 6000),
         });
         continue;
       }
