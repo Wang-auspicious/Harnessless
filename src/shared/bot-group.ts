@@ -57,9 +57,18 @@ export interface BotGroup {
   readonly updatedAt: string;
 }
 
+export interface BrowserReviewSource {
+  readonly sessionId: string;
+  readonly channelId: string;
+  readonly repoId: string;
+  readonly threadId: string;
+  readonly gateId: number;
+}
+
 export interface BotGroupTurn {
   readonly coldReview?: boolean;
   readonly reviewWorkspace?: string;
+  readonly reviewSource?: BrowserReviewSource;
   readonly composerRun?: ConversationRunOptions;
   readonly modelApprovalBaseline?: string;
   readonly operationId: string;

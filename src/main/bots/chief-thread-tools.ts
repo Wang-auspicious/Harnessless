@@ -11,6 +11,7 @@ import {
   recoveryPrompt,
   parseRecovery,
 } from './frozen-recovery.ts';
+import {browserCheckKey} from './visual-run.ts';
 import {planningFiles} from '../spec-workflow/codebase-grounding.ts';
 import {searchDeliveredReports} from './chief-worker-reports.ts';
 import {planInstructions, planIds} from '../spec-workflow/acceptance-draft.ts';
@@ -7306,17 +7307,11 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
               2000,
             ),
           };
-          const cacheKey =
-            'local-check:' +
-            sha256Text(
-              JSON.stringify([
-                thread.repoId,
-                thread.sessionId,
-                thread.channelId,
-                local.workflowId,
-                local.code,
-              ]),
-            );
+          const cacheKey = browserCheckKey(
+            thread,
+            local.workflowId,
+            local.code,
+          );
           store.setMeta(
             cacheKey,
             images.length
