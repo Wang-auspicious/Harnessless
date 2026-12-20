@@ -366,7 +366,7 @@ export function parseFileEdits(
   return {edits};
 }
 
-export async function executeScopedBotEdit(input: {
+interface ScopedEditInput {
   readonly onWebFetch?: Parameters<
     ModelGatewayEngine['invokeAgentModel']
   >[0]['onWebFetch'];
@@ -426,7 +426,46 @@ export async function executeScopedBotEdit(input: {
     receipt?: Record<string, unknown>,
   ) => void;
   readonly record: (en: string, zh: string) => void;
-}): Promise<ScopedBotEditResult> {
+}
+
+type ScopedCheckout = Awaited<
+  ReturnType<IGitWorktreeManager['provisionWorktree']>
+>;
+
+export async function executeScopedBotEdit(
+  input: ScopedEditInput,
+): Promise<ScopedBotEditResult> {
+  let checkout: ScopedCheckout | undefined;
+  let head: string | undefined;
+  try {
+    return await runScopedEdit(input, (handle, commit) => {
+      checkout = handle;
+      head = commit;
+    });
+  } finally {
+    if (checkout && input.worktrees.removeWorktreeSafe) {
+      try {
+        await input.worktrees.removeWorktreeSafe({
+          repoPath: input.repo.localPath,
+          worktreePath: checkout.worktreePath,
+          branchName: checkout.branchName,
+          expectedHead: head,
+        });
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        input.record(
+          'Worker checkout retained: ' + reason,
+          '保留工作目录，' + reason,
+        );
+      }
+    }
+  }
+}
+
+async function runScopedEdit(
+  input: ScopedEditInput,
+  track: (checkout: ScopedCheckout, head: string) => void,
+): Promise<ScopedBotEditResult> {
   const {
     gateway,
     worktrees,
@@ -628,6 +667,7 @@ export async function executeScopedBotEdit(input: {
     changeId: threadId,
     baseRef: baseCommit,
   });
+  track(worktree, worktree.baseCommitSha);
   if (worktree.baseCommitSha !== baseCommit) {
     return failure(
       'Could not check out the exact base commit.',
@@ -1828,6 +1868,7 @@ export async function executeScopedBotEdit(input: {
       : `bot: ${goal.replace(/\s+/g, ' ').slice(0, 120)}`,
   });
   if (!verificationStillCurrent()) return staleVerification();
+  track(worktree, commitSha);
   const files = staged.join(', ');
   reportStage(stages.length);
   return {

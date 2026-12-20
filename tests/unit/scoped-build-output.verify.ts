@@ -106,16 +106,28 @@ test('隔离验收从指定子目录准备依赖，构建产物不进入候选�
       assert.equal(existsSync(join(repo, folder, 'node_modules')), false);
       assert.equal(existsSync(join(repo, folder, 'dist')), false);
     }
+    let preserved = '';
     const changed = await git.verifyTree(
       repo,
       checkouts,
       base,
       tree,
       async checkout => {
+        preserved = checkout;
         writeFileSync(join(checkout, 'source.txt'), '构建写回了跟踪输入');
       },
     );
     assert.equal(changed.inputsChanged, true);
+    assert.equal(
+      readFileSync(join(preserved, 'source.txt'), 'utf8'),
+      '构建写回了跟踪输入',
+    );
+    assert.equal(
+      (await git.git(preserved, ['rev-parse', 'HEAD'])).trim(),
+      base,
+    );
+    await git.git(preserved, ['read-tree', '--reset', '-u', base]);
+    await git.git(repo, ['worktree', 'remove', '--', preserved]);
     assert.equal(readFileSync(join(repo, 'source.txt'), 'utf8'), '实际候选');
     assert.deepEqual(readdirSync(checkouts), []);
     assert.equal(

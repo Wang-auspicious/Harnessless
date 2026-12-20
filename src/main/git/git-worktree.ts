@@ -631,23 +631,12 @@ export class GitWorktreeManager implements IGitWorktreeManager {
         );
       }
 
-      await this.runGit(input.repoPath, ['worktree', 'prune']);
-
-      if (existsSync(worktreePath)) {
-        if (input.changeId) {
-          throw new ForgeError(
-            'CONFLICT',
-            `Worktree path "${worktreePath}" already exists for active Change`,
-            409,
-          );
-        }
-        await this.runGit(input.repoPath, [
-          'worktree',
-          'remove',
-          '--force',
-          worktreePath,
-        ]);
-        rmSync(worktreePath, {recursive: true, force: true});
+      if (lstatSync(worktreePath, {throwIfNoEntry: false})) {
+        throw new ForgeError(
+          'CONFLICT',
+          'A checkout already occupies the requested worktree path.',
+          409,
+        );
       }
 
       let baseCommitSha = defaultHead;
@@ -682,17 +671,27 @@ export class GitWorktreeManager implements IGitWorktreeManager {
         );
       const sparse =
         sparsePaths && (await this.supportsDraftCheckout(input.repoPath));
+      const prior = await this.runGit(input.repoPath, [
+        'show-ref',
+        '--verify',
+        '--hash',
+        'refs/heads/' + branchName,
+      ]);
+      if (prior.exitCode === 0 && prior.stdout.trim() !== baseCommitSha)
+        throw new ForgeError(
+          'CONFLICT',
+          'The saved branch has moved. Preserve its existing tip.',
+          409,
+        );
       const addRes = await this.runGit(input.repoPath, [
         '-c',
         'checkout.workers=0',
         'worktree',
         'add',
         ...(sparse ? ['--no-checkout'] : []),
-        '--force',
-        '-B',
-        branchName,
-        worktreePath,
-        baseCommitSha,
+        ...(prior.exitCode === 0
+          ? [worktreePath, branchName]
+          : ['-b', branchName, worktreePath, baseCommitSha]),
       ]);
 
       if (addRes.exitCode !== 0) {
@@ -1332,9 +1331,7 @@ export class GitWorktreeManager implements IGitWorktreeManager {
     readonly worktreePath: string;
     readonly branchName?: string;
     readonly deleteBranch?: boolean;
-    readonly force?: boolean;
-    readonly allowUnregisteredEmpty?: boolean;
-    readonly ignoreHolds?: boolean;
+    readonly expectedHead?: string;
   }): Promise<SafeWorktreeRemovalResult> {
     const pathKey = this.normalizePathKey(input.worktreePath);
     const repoKey = this.normalizePathKey(input.repoPath);
@@ -1358,7 +1355,7 @@ export class GitWorktreeManager implements IGitWorktreeManager {
       );
     }
 
-    if (!input.ignoreHolds) {
+    const assertIdle = () => {
       for (const checkHold of this.removalHoldCheckers) {
         let holdReason: string | null;
         try {
@@ -1376,7 +1373,8 @@ export class GitWorktreeManager implements IGitWorktreeManager {
           throw new ForgeError('CONFLICT', holdReason, 409);
         }
       }
-    }
+    };
+    assertIdle();
 
     if (this.isRemovalPending(canonicalRoot, input.branchName)) {
       throw new ForgeError(
@@ -1410,140 +1408,99 @@ export class GitWorktreeManager implements IGitWorktreeManager {
             }
           }
 
-          if (matched?.locked && !input.force) {
-            throw new ForgeError(
-              'CONFLICT',
-              `Worktree "${canonicalRoot}" is locked; pass force=true to remove.`,
-              409,
+          const refuse = (message: string): never => {
+            throw new ForgeError('CONFLICT', message, 409);
+          };
+          if (
+            !matched ||
+            matched === registered[0] ||
+            matched.locked ||
+            matched.bare ||
+            matched.prunable ||
+            !matched.head ||
+            !matched.branch ||
+            (input.branchName && input.branchName !== matched.branch) ||
+            (input.expectedHead && input.expectedHead !== matched.head)
+          ) {
+            return refuse(
+              'Refusing to remove unregistered non-empty folder, primary, locked or changed worktree.',
             );
           }
-
-          let markerIdentity: string | null = null;
-          if (existsSync(canonicalRoot)) {
-            const rootStat = lstatSync(canonicalRoot);
-            if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) {
-              throw new ForgeError(
-                'FORBIDDEN_PATH',
-                `Refusing to remove non-directory or symlink path: ${canonicalRoot}`,
-                403,
-              );
-            }
-
-            const dotGitPath = join(canonicalRoot, '.git');
-            if (existsSync(dotGitPath)) {
-              const dotGitStat = lstatSync(dotGitPath);
-              if (!dotGitStat.isFile()) {
-                throw new ForgeError(
-                  'FORBIDDEN_PATH',
-                  `Refusing to remove primary repository checkout (.git is not a linked gitfile): ${canonicalRoot}`,
-                  403,
-                );
-              }
-              const rawMarker = readFileSync(dotGitPath, 'utf8').trim();
-              const match = /^gitdir:\s*(.+)$/im.exec(rawMarker);
-              if (!match?.[1]) {
-                throw new ForgeError(
-                  'FORBIDDEN_PATH',
-                  `Invalid linked worktree .git marker at ${canonicalRoot}`,
-                  403,
-                );
-              }
-              markerIdentity = match[1].trim();
-            } else {
-              const entries = readdirSync(canonicalRoot);
-              if (!input.allowUnregisteredEmpty || entries.length > 0) {
-                throw new ForgeError(
-                  'FORBIDDEN_PATH',
-                  `Refusing to remove unregistered non-empty folder without .git marker: ${canonicalRoot}`,
-                  403,
-                );
-              }
-            }
+          const identity = lstatSync(input.worktreePath, {bigint: true});
+          if (
+            !identity.isDirectory() ||
+            identity.isSymbolicLink() ||
+            relative(
+              realpathSync.native(input.worktreePath),
+              resolve(input.worktreePath),
+            )
+          ) {
+            return refuse(
+              'The selected worktree path is linked or has changed.',
+            );
           }
-
-          const removeArgs = ['worktree', 'remove'];
-          if (input.force ?? true) removeArgs.push('--force');
-          removeArgs.push(canonicalRoot);
-          await this.runGit(input.repoPath, removeArgs);
-
-          let removed = !existsSync(canonicalRoot);
-          if (!removed) {
-            let lastErr: unknown;
-            for (let attempt = 1; attempt <= 6; attempt += 1) {
-              try {
-                // Re-verify pinned marker before retrying recursive delete.
-                if (markerIdentity) {
-                  const dotGit = join(canonicalRoot, '.git');
-                  if (existsSync(dotGit)) {
-                    const cur = /^gitdir:\s*(.+)$/im
-                      .exec(readFileSync(dotGit, 'utf8').trim())?.[1]
-                      ?.trim();
-                    if (cur && cur !== markerIdentity) {
-                      throw new ForgeError(
-                        'CONFLICT',
-                        `Checkout marker at ${canonicalRoot} changed during removal.`,
-                        409,
-                      );
-                    }
-                  }
-                }
-                rmSync(canonicalRoot, {
-                  recursive: true,
-                  force: true,
-                  maxRetries: 3,
-                  retryDelay: 120,
-                });
-                lastErr = null;
-                removed = true;
-                break;
-              } catch (err) {
-                lastErr = err;
-                const code = (err as NodeJS.ErrnoException)?.code;
-                if (
-                  code !== 'EBUSY' &&
-                  code !== 'EPERM' &&
-                  code !== 'ENOTEMPTY'
-                ) {
-                  throw err;
-                }
-                await new Promise(r => setTimeout(r, 150 * attempt));
-              }
-            }
-            // On Windows, a lingering child/indexer handle can briefly return EPERM/EBUSY
-            // on the root directory even after git worktree files are gone. Always finish
-            // pruning git metadata and deleting the merged branch rather than aborting.
-            if (lastErr && existsSync(canonicalRoot)) {
-              const code = (lastErr as NodeJS.ErrnoException)?.code;
-              if (
-                process.platform !== 'win32' ||
-                (code !== 'EPERM' && code !== 'EBUSY' && code !== 'ENOTEMPTY')
-              ) {
-                throw lastErr;
-              }
-              removed = false;
-            }
+          const marker = join(canonicalRoot, '.git');
+          const markerStat = lstatSync(marker);
+          if (!markerStat.isFile() || markerStat.nlink !== 1) {
+            return refuse('Expected a linked worktree marker.');
           }
-
-          const pruneRes = await this.runGit(input.repoPath, [
-            'worktree',
-            'prune',
+          const markerText = readFileSync(marker, 'utf8');
+          const markerIdentity = /^gitdir:\s*(.+)$/m
+            .exec(markerText)?.[1]
+            ?.trim();
+          if (!markerIdentity) return refuse('Invalid worktree marker.');
+          const state = await this.runGit(canonicalRoot, [
+            '-c',
+            'core.fsmonitor=false',
+            'status',
+            '--porcelain=v1',
+            '-z',
+            '--untracked-files=all',
+            '--ignored=matching',
+            '--ignore-submodules=none',
           ]);
+          if (state.timedOut || state.exitCode !== 0 || state.stdout.length)
+            return refuse(
+              'Worktree has uncommitted or untracked files, or status is unavailable.',
+            );
+          const current = lstatSync(input.worktreePath, {bigint: true});
+          if (
+            identity.ino !== current.ino ||
+            identity.dev !== current.dev ||
+            readFileSync(marker, 'utf8') !== markerText
+          )
+            return refuse('The worktree changed during cleanup.');
+          assertIdle();
+          const result = await this.runGit(input.repoPath, [
+            'worktree',
+            'remove',
+            '--',
+            canonicalRoot,
+          ]);
+          if (
+            result.timedOut ||
+            result.exitCode !== 0 ||
+            existsSync(canonicalRoot)
+          )
+            return refuse(
+              'Git did not remove the worktree. ' + result.stderr.slice(0, 300),
+            );
 
           let branchDeleted = false;
           const targetBranch = input.branchName || matched?.branch || undefined;
           if (input.deleteBranch && targetBranch) {
             const delRes = await this.runGit(input.repoPath, [
               'branch',
-              '-D',
+              '-d',
               targetBranch,
             ]);
             branchDeleted = delRes.exitCode === 0;
           }
 
           return {
-            removed: removed || !existsSync(canonicalRoot),
+            removed: true,
             branchDeleted,
-            pruned: pruneRes.exitCode === 0,
+            pruned: true,
             markerIdentity,
           };
         },

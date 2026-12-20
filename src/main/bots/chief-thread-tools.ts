@@ -1209,8 +1209,112 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       wakeQueue();
     publishThreadSnapshot(store, master, id);
   }
+  function isScopedCheckout(thread: Thread) {
+    return (
+      thread.threadKind === 'engineering' &&
+      !thread.terminalId &&
+      !history(thread.id, 'frozen-task-binding').length &&
+      (history(thread.id, 'local-task-binding').length > 0 ||
+        !!currentDraft(thread))
+    );
+  }
+
+  async function restoreCheckout(thread: Thread, baseRef?: string) {
+    const repo = store.getRepository(thread.repoId);
+    if (!repo) deny('找不到历史线程对应的工程仓库。');
+    const checkpoint = history(thread.id, 'checkpoint').at(-1)?.data;
+    if (thread.branch && checkpoint?.branch === thread.branch) {
+      const head = await git.git(repo.localPath, [
+        'rev-parse',
+        '--verify',
+        'refs/heads/' + thread.branch,
+      ]);
+      if (head.trim() !== checkpoint.commitSha)
+        conflict('原分支已变化，保留现有提交并重新核对检查点。');
+      baseRef = head.trim();
+    }
+    const handle = await worktrees.provisionWorktree({
+      checkout: currentLocalTask(thread)
+        ? {sources: thread.targetFiles}
+        : currentDraft(thread)
+          ? 'draft'
+          : 'full',
+      repoPath: repo.localPath,
+      repoId: repo.id,
+      worktreesRoot: root,
+      changeCode: thread.id,
+      changeId: thread.id,
+      baseRef: baseRef ?? (thread.branch || thread.baseCommit || undefined),
+    });
+    if (
+      source.signal?.aborted ||
+      source.authorizationCurrent?.() === false ||
+      get(thread.id).status !== thread.status ||
+      (thread.branch && handle.branchName !== thread.branch)
+    )
+      conflict('恢复期间线程状态或权限已变化。');
+    sql
+      .prepare(
+        'UPDATE chief_threads SET branch=?, worktree_path=?, base_commit=?, updated_at=? WHERE id=?',
+      )
+      .run(
+        handle.branchName,
+        handle.worktreePath,
+        thread.baseCommit || handle.baseCommitSha,
+        now(),
+        thread.id,
+      );
+  }
+
   async function ensureTerminal(thread: Thread): Promise<void> {
+    if (
+      thread.worktreePath &&
+      !existsSync(thread.worktreePath) &&
+      isScopedCheckout(thread) &&
+      thread.operation
+    ) {
+      await restoreCheckout(thread);
+    }
     await checkout(thread);
+  }
+
+  async function releaseScopedCheckout(id: string, operation: string) {
+    const current = getChiefThread(store, id);
+    if (
+      !current ||
+      !['ready', 'failed'].includes(current.status) ||
+      !worktrees.removeWorktreeSafe ||
+      current.operation !== operation ||
+      !current.worktreePath ||
+      !existsSync(current.worktreePath) ||
+      !under(root, current.worktreePath) ||
+      !isScopedCheckout(current)
+    )
+      return;
+    const repo = store.getRepository(current.repoId);
+    const checkpoint = history(id, 'checkpoint').at(-1)?.data;
+    if (
+      !repo ||
+      !checkpoint ||
+      typeof checkpoint.commitSha !== 'string' ||
+      checkpoint.branch !== current.branch
+    )
+      return;
+    if (
+      !sql
+        .prepare(
+          "UPDATE chief_threads SET operation='cleanup' WHERE id=? AND operation=? AND status=?",
+        )
+        .run(id, operation, current.status).changes
+    )
+      return;
+    await worktrees.removeWorktreeSafe({
+      repoPath: repo.localPath,
+      worktreePath: current.worktreePath,
+      branchName: current.branch,
+      expectedHead: checkpoint.commitSha,
+    });
+    event(id, 'checkout-released', {commitSha: checkpoint.commitSha});
   }
   async function claimed<T>(
     thread: Thread,
@@ -1238,7 +1342,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     )
       conflict('线程已有其他操作。');
     try {
-      await ensureTerminal(thread);
+      await ensureTerminal(get(thread.id));
       const result = await run();
       if (get(thread.id).status === 'running') status(thread.id, 'ready');
       return result;
@@ -1255,7 +1359,15 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       }
       throw error;
     } finally {
-      releaseOperation(thread.id);
+      try {
+        await releaseScopedCheckout(thread.id, kind);
+      } catch (error) {
+        event(thread.id, 'checkout-retained', {
+          reason: String(error).slice(0, 320),
+        });
+      } finally {
+        releaseOperation(thread.id);
+      }
     }
   }
   async function autoCommitCheckpointChanges(
@@ -6792,38 +6904,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                   '缺失工作树无法证明没有未保存产物，请核对原分支和候选。',
                 );
             }
-            const handle = await worktrees.provisionWorktree({
-              checkout: currentLocalTask(thread)
-                ? {sources: thread.targetFiles}
-                : currentDraft(thread)
-                  ? 'draft'
-                  : 'full',
-              repoPath: repo.localPath,
-              repoId: repo.id,
-              worktreesRoot: root,
-              changeCode: thread.id,
-              changeId: thread.id,
-              baseRef: plan
-                ? thread.baseCommit
-                : thread.branch || thread.baseCommit || undefined,
-            });
-            if (
-              source.signal?.aborted ||
-              source.authorizationCurrent?.() === false ||
-              get(thread.id).status !== thread.status
-            )
-              conflict('恢复期间线程状态或权限已变化。');
-            sql
-              .prepare(
-                'UPDATE chief_threads SET branch=?, worktree_path=?, base_commit=?, updated_at=? WHERE id=?',
-              )
-              .run(
-                handle.branchName,
-                handle.worktreePath,
-                handle.baseCommitSha,
-                now(),
-                thread.id,
-              );
+            await restoreCheckout(thread, plan ? thread.baseCommit : undefined);
           } finally {
             sql
               .prepare(
