@@ -1,0 +1,89 @@
+import {parseCommandChain} from '../verification/sandbox/command-chain.ts';
+import {permittedBuildPath, permittedSource} from './local-task-files.ts';
+
+interface CheckSpec {
+  readonly paths: readonly string[];
+  readonly inputs: readonly string[];
+  readonly verify: string;
+  readonly build?: {readonly command: string};
+  readonly supportingFiles?: Readonly<Record<string, string>>;
+}
+
+function reportPath(task: CheckSpec, args: readonly string[]) {
+  if (!args.length) return;
+  const [flag, file] = args;
+  const sources = [
+    ...task.paths,
+    ...task.inputs,
+    ...Object.keys(task.supportingFiles ?? {}),
+  ];
+  if (
+    args.length !== 2 ||
+    flag !== '--out' ||
+    !file ||
+    !/^[\p{L}\p{N}._/-]+\.json$/iu.test(file) ||
+    file.startsWith('-') ||
+    !permittedBuildPath(file.replace(/^\.isolated\//, '')) ||
+    sources.some(path => path.toLowerCase() === file.toLowerCase())
+  )
+    throw Error('Expected a separate relative JSON report for this check.');
+  return file;
+}
+
+export function localCheckCommands(task: CheckSpec, command: string) {
+  const steps = parseCommandChain(command);
+  const chain = steps.length === 2;
+  if (
+    command !== task.verify.trim() ||
+    (steps.length !== 1 && !chain) ||
+    (!!task.build && !chain) ||
+    (task.build && task.build.command !== command)
+  )
+    throw Error('Expected the exact task check command: ' + task.verify);
+  return steps.map(({executable, args}, index) => {
+    const first = chain && index === 0;
+    const preflight =
+      first && !task.build && executable === 'node' && args[0] === '--check';
+    const flag = preflight
+      ? '--check'
+      : executable === 'node'
+        ? '--test'
+        : '-B';
+    const flags = args[0] === flag ? [flag] : [];
+    const script = args[flags.length]?.replace(/^\.\//, '');
+    const options = args.slice(flags.length + 1);
+    const writable = preflight || (task.build && first);
+    const scoped =
+      !!script &&
+      (task.paths.includes(script) ||
+        (!writable && task.inputs.includes(script)));
+    if (
+      !script ||
+      ((first || task.build) && (options.length || !scoped)) ||
+      !(
+        (executable === 'node' && /\.(?:[cm]?js|ts)$/i.test(script)) ||
+        (/^python3?$/.test(executable) && /\.py$/i.test(script))
+      )
+    )
+      throw Error('Expected a direct scoped check command: ' + task.verify);
+    if (!permittedSource(script))
+      throw Error('Not a permitted check source: ' + script);
+    const targetCheck =
+      options.length === 3 &&
+      /^--[a-z][a-z-]*$/.test(options[0]!) &&
+      /^[\p{L}\p{N}][\p{L}\p{N}_-]{0,79}$/u.test(options[1]!) &&
+      /^--[a-z]+-check$/.test(options[2]!);
+    const offset = targetCheck
+      ? 3
+      : ['--self-test', '--check'].includes(options[0] ?? '')
+        ? 1
+        : 0;
+    const report = reportPath(task, options.slice(offset));
+    return {
+      executable,
+      script,
+      report,
+      args: [...flags, './' + script, ...options],
+    };
+  });
+}

@@ -2,6 +2,7 @@ import {posix} from 'node:path';
 import {parseCommandChain} from '../verification/sandbox/command-chain.ts';
 import {isConfiguredVerifyCommand} from '../../shared/repository-verification.ts';
 import {isSafeRelativeFilePath} from './scoped-file-path.ts';
+import {localCheckCommands} from './local-task-command.ts';
 import {plannedInitialTest} from './initial-verification.ts';
 import {
   dslArray,
@@ -22,31 +23,29 @@ const MAX_VERIFY_LENGTH = 500;
 export const taskOwnership =
   'Each tasks.md row assigns an implementation deliverable to core-builder. Independent QA belongs in test.md under the same task ID. The builder can produce evidence but cannot approve it.';
 
-export const taskCheckFormat = `Use one direct verify command of at most ${MAX_VERIFY_LENGTH} characters. Start with the executable. Put longer checks in a scoped project script and manual checks in test.md.`;
+export const taskCheckFormat = `Use one direct verify command of at most ${MAX_VERIFY_LENGTH} characters. The host parses && into direct steps and never sends the chain to a shell. Put longer checks in a scoped project script and manual checks in test.md.`;
 const line = dslString(1200, 1, /^[^\r\n]+$/);
-const taskFiles = dslArray(dslString(200, 1, /^[^\s,;|:<>]+$/), 1);
+const taskFile = dslString(200, 1, /^[^\s,;|:<>]+$/);
+const fileList = dslOptional(dslArray(taskFile));
 export const taskPlanSchema = dslObject({
   stages: dslArray(
     dslObject({
       name: dslString(80, 1, /^[^|\r\n]+$/),
       gate: dslIdentifier,
       tasks: dslArray(
-        dslObject(
-          {
-            key: dslIdentifier,
-            title: dslString(56, 1, /^[^\r\n]+$/),
-            deps: dslArray(dslIdentifier),
-            scope: taskFiles,
-            inputs: dslOptional(taskFiles),
-            generated: dslOptional(taskFiles),
-            req: dslArray(dslString(80, 1, /^REQ-[A-Za-z0-9_-]+$/), 1),
-            steps: dslArray(line, 1),
-            limits: line,
-            verify: dslString(MAX_VERIFY_LENGTH, 1, /^[^\r\n]+$/),
-            expected: line,
-          },
-          ['inputs', 'generated'],
-        ),
+        dslObject({
+          key: dslIdentifier,
+          title: dslString(56, 1, /^[^\r\n]+$/),
+          deps: dslArray(dslIdentifier),
+          scope: dslArray(taskFile, 1),
+          inputs: fileList,
+          generated: fileList,
+          req: dslArray(dslString(80, 1, /^REQ-[A-Za-z0-9_-]+$/), 1),
+          steps: dslArray(line, 1),
+          limits: line,
+          verify: dslString(MAX_VERIFY_LENGTH, 1, /^[^\r\n]+$/),
+          expected: line,
+        }),
         1,
       ),
     }),
@@ -222,8 +221,9 @@ export function renderTaskPlan(
         task.scope?.some(path => !isSafeRelativeFilePath(path)) ||
         task.verifyCommand !== source.verify ||
         task.scope?.join(',') !== source.scope.join(',') ||
-        task.inputs?.join(',') !== source.inputs?.join(',') ||
-        task.generated?.join(',') !== source.generated?.join(',') ||
+        (task.inputs ?? []).join(',') !== (source.inputs ?? []).join(',') ||
+        (task.generated ?? []).join(',') !==
+          (source.generated ?? []).join(',') ||
         task.reqIds.join(',') !== source.req.join(',') ||
         task.deps.join(',') !== source.deps.map(k => ids.get(k)).join(',')
       );
@@ -326,7 +326,7 @@ export function taskPlanErrors(
       errors.push(
         'Line ' +
           task.lineNumber +
-          ' must name scoped output files and two direct build and check commands separated by &&.',
+          ' needs a builder and generated output in scope plus a check script in scope or read-only inputs. Use two direct commands separated by &&. Keep a generated file in one integration task.',
       );
     const writable = new Set(task.scope?.map(path => path.toLowerCase()));
     for (const file of task.inputs ?? []) {
@@ -401,23 +401,25 @@ export function localBuildPlan(
     )
   )
     return;
-  const steps = command.split(/\s*&&\s*/);
-  if (steps.length !== 2 || steps[0] === steps[1]) return;
-  const scripts: string[] = [];
-  for (const step of steps) {
-    const match =
-      /^(?:node (?:\.\/)?([^\s"';&|]+\.m?js)|python3? (?:\.\/)?([^\s"';&|]+\.py))$/.exec(
-        step,
-      );
-    const file = match?.[1] ?? match?.[2];
-    if (!file || !isSafeRelativeFilePath(file) || !task.scope.includes(file))
-      return;
-    scripts.push(file);
+  let scripts: string[];
+  try {
+    scripts = localCheckCommands(
+      {
+        verify: command,
+        paths: task.scope,
+        inputs: task.inputs ?? [],
+        build: {command},
+      },
+      command,
+    ).map(step => step.script);
+  } catch {
+    return;
   }
+  if (scripts[0] === scripts[1]) return;
   let root = posix.dirname(outputs[0]!);
   while (
     root !== '.' &&
-    [...outputs, ...scripts].some(file => !file.startsWith(root + '/'))
+    [...outputs, scripts[0]!].some(file => !file.startsWith(root + '/'))
   )
     root = posix.dirname(root);
   return {root, outputs, command};

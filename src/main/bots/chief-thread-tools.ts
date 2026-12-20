@@ -2190,8 +2190,9 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     const constraints = draft ? readDraft('docs/CONSTRAINTS.md') : null;
     const inputs = draft ? draftInputs(draft, writeScope[0]!) : [];
     const sourcePaths =
-      draft &&
-      ['tasks', 'test'].includes(draftDocumentType(writeScope[0]!) ?? '')
+      local ||
+      (draft &&
+        ['tasks', 'test'].includes(draftDocumentType(writeScope[0]!) ?? ''))
         ? await planningFiles(draftRoot)
         : undefined;
     const baseline = JSON.stringify(inputs);
@@ -2408,9 +2409,15 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                             readOnlyInputs: localReadContext(
                               draftRoot,
                               local.inputs,
+                              local.build,
                             ),
                           }),
-                        'Implement your assigned source files now. The host checks the proposed source files only. Do not claim tests or approval. Excluded files are read-only. Do not regenerate them. Respect the supplied layouts, collection sizes and empty-field counts. Distinguish an absent field from missing evidence. Do not mix separate collections or invent values to pass a check.',
+                        ...(local.build
+                          ? [
+                              'Build the existing entry with its documented inputs. Match their real layouts and exercise the generated result against those inputs. Preserve the original user flow. Do not require manual setup or conversion unless the task calls for it.',
+                            ]
+                          : []),
+                        'Implement your assigned source files now. The host checks the proposed source files only. Do not claim tests or approval. Excluded files are read-only. Do not regenerate them. Respect the supplied layouts, collection sizes and empty-field counts. Use the real APIs of provided dependencies. Only the listed read-only and supporting inputs are copied for a source check. Report any missing input by project-relative path. Never search parent directories or invent a dependency. Distinguish an absent field from missing evidence. Do not mix separate collections or invent values to pass a check.',
                       ]
                     : []),
                   ...(frozen
@@ -6882,6 +6889,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           const reason = result.report?.error;
           const receipt = {
             threadId: thread.id,
+            workflowId: local.workflowId,
+            task: local.code,
             reportDigest: result.report?.digest,
             screenshots: images.map(({name, sha256}) => ({name, sha256})),
             command: cmd,

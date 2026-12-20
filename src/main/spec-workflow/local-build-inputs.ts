@@ -9,6 +9,8 @@ import {
 import {join, dirname, posix, relative} from 'node:path';
 import {
   MAX_BUILD_FILE_BYTES,
+  eligibleData,
+  mentionsFile,
   localInputStamp,
   permittedBuildPath,
   readBuildInput,
@@ -59,6 +61,30 @@ function buildInputs(
     }
   }
   return paths.sort();
+}
+
+export function documentedBuildData(
+  root: string,
+  plan: LocalBuild,
+  known: ReadonlySet<string>,
+) {
+  const readme = posix.join(plan.root, 'README.md');
+  let instructions: string | null;
+  try {
+    instructions = readLocalSource(root, readme);
+  } catch {
+    return [];
+  }
+  if (!instructions) return [];
+  const inputs = [];
+  for (const file of buildInputs(root, plan, known)) {
+    if (!eligibleData(file) || !/\.jsonl?$/i.test(file)) continue;
+    const name = posix.relative(plan.root, file);
+    if (!mentionsFile(instructions, name)) continue;
+    inputs.push(file);
+    if (inputs.length === 4) break;
+  }
+  return inputs;
 }
 
 export function buildInputStamp(root: string, plan: LocalBuild) {

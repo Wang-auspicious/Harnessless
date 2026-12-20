@@ -1,5 +1,5 @@
 import {existsSync, readFileSync} from 'node:fs';
-import {basename, dirname, join} from 'node:path';
+import {basename, join, posix} from 'node:path';
 import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
 import {sha256Canonical, sha256Text} from '../core/canonical-json.ts';
 import {scopesOverlap} from '../core/glob-scope.ts';
@@ -10,10 +10,12 @@ import {parseTasksMarkdown} from '../orchestration/spec-task-graph.ts';
 import {
   currentSpecificationApproved,
   listChangePackageFiles,
+  reviewDocuments,
 } from './change-package-documents.ts';
 import {
   permittedSource,
   eligibleData,
+  mentionsFile,
   permittedBuildPath,
   readLocalSource,
   readLocalInput,
@@ -23,7 +25,7 @@ import {
 } from './local-task-files.ts';
 import {localBuildPlan} from './task-plan.ts';
 import {checkInputStamp} from './local-task-source.ts';
-import {buildInputStamp} from './local-build-inputs.ts';
+import {buildInputStamp, documentedBuildData} from './local-build-inputs.ts';
 
 export interface LocalTaskBinding {
   readonly workflowId: string;
@@ -35,6 +37,7 @@ export interface LocalTaskBinding {
 export interface LocalTaskOutput extends LocalTaskBinding {
   readonly fingerprint?: string;
   readonly threadId?: string;
+  readonly publicationId?: number;
   readonly active?: boolean;
   readonly receipt?: {
     readonly passed: boolean;
@@ -150,19 +153,37 @@ function referencedInputs(
   steps: string,
 ) {
   const inputs = new Set(readOnly);
-  const folders = new Set(sources.map(dirname));
+  const folders = new Set(sources.map(posix.dirname));
   for (const file of declared) {
-    if (sources.includes(file) || !folders.has(dirname(file))) continue;
-    const names = [file, basename(file)].map(name =>
-      name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
-    );
-    if (
-      new RegExp(
-        '(?:^|[^\\w./\\\\-])(?:' + names.join('|') + ')(?![\\w./\\\\-])',
-        'u',
-      ).test(steps)
-    )
-      inputs.add(file);
+    if (sources.includes(file) || !folders.has(posix.dirname(file))) continue;
+    const name = basename(file);
+    const referenced = eligibleData(file)
+      ? steps
+          .split(/[。；;\n]/)
+          .some(
+            part =>
+              !/(?:禁止|不得|不读取|不依赖|must not|do not|exclude)/i.test(
+                part,
+              ) &&
+              (mentionsFile(part, file) || mentionsFile(part, name)),
+          )
+      : steps.split('\n').some(line => {
+          const input =
+            /^[-*]\s+(?:复用|只读输入[:：]|reuse\b|read-only input:)\s*(.*)$/i.exec(
+              line.trim(),
+            )?.[1];
+          if (!input) return false;
+          const reference = input
+            .split(/[\s,，、;；。]/, 1)[0]
+            ?.replace(/^`|`$/g, '');
+          return (
+            reference === file ||
+            (reference === name &&
+              [...declared].filter(other => basename(other) === name).length ===
+                1)
+          );
+        });
+    if (referenced) inputs.add(file);
   }
   return [...inputs];
 }
@@ -187,12 +208,29 @@ export function dependencySources(
   return sources;
 }
 
-export function localReadContext(root: string, inputs: readonly string[]) {
+export function localReadContext(
+  root: string,
+  inputs: readonly string[],
+  build?: ReturnType<typeof localBuildPlan>,
+) {
   const summaries = [];
-  for (const file of inputs) {
+  let remainingSource = 48_000;
+  const documented = build
+    ? documentedBuildData(root, build, new Set(inputs))
+    : [];
+  for (const file of [...inputs, ...documented]) {
     try {
       const content = readLocalInput(root, file);
       if (!content) continue;
+      if (!eligibleData(file)) {
+        summaries.push({
+          file,
+          source: content.slice(0, remainingSource),
+          truncated: content.length > remainingSource,
+        });
+        remainingSource = Math.max(0, remainingSource - content.length);
+        continue;
+      }
       if (!/\.json$/i.test(file)) {
         const lines = content.trimEnd().split(/\r?\n/);
         summaries.push({
@@ -285,18 +323,26 @@ export function localTaskPlan(
     wf.pendingAnnotationFreeze ||
     wf.pendingReview ||
     wf.handedOffTaskIds.length ||
-    !['drafting', 'changes_requested'].includes(wf.status) ||
+    !['drafting', 'changes_requested', 'ready_to_freeze'].includes(wf.status) ||
     wf.openQuestions.some(q => q.status === 'open') ||
     !/^[\w-][\w.-]*$/.test(wf.changeId)
   )
     return [];
   const root = wf.workspacePath;
   const dir = 'docs/changes/' + wf.changeId + '/';
-  if (
-    !existsSync(join(root, dir, 'tasks.md')) ||
-    !currentSpecificationApproved(wf)
-  )
-    return [];
+  if (!existsSync(join(root, dir, 'tasks.md'))) return [];
+  const documents =
+    wf.status === 'ready_to_freeze' ? reviewDocuments(wf) : undefined;
+  if (!currentSpecificationApproved(wf, documents)) return [];
+  if (documents) {
+    const latest = wf.reviewRounds.at(-1);
+    if (
+      latest?.outcome !== 'approved' ||
+      latest.reviewStage === 'spec' ||
+      latest.documentDigest !== sha256Canonical(documents)
+    )
+      return [];
+  }
   const reviewed = wf.reviewRounds
     .filter(r => r.reviewStage === 'spec' || r.reviewStage === 'full')
     .at(-1)!;
@@ -312,7 +358,7 @@ export function localTaskPlan(
   const declared = new Set(
     roots
       .flatMap(task => task.scope ?? [])
-      .filter(file => /\.json$/i.test(file) && eligibleData(file)),
+      .filter(file => eligibleData(file) || permittedSource(file)),
   );
   const tasks = roots.map(task => {
     const reasons: string[] = [];
@@ -458,6 +504,7 @@ export function localTaskPlan(
       check,
       active: scheduled.has(task.id) || Boolean(output?.active),
       threadId: current ? output?.threadId : undefined,
+      publicationId: current ? output?.publicationId : undefined,
       owner: task.owner,
       title: task.title,
       requirements: task.reqIds,
@@ -523,6 +570,7 @@ export function localTaskPlan(
   }
   return tasks.map(({published: _files, receipt, ...task}) => ({
     ...task,
+    waitingFor: waiting.get(task.code) ?? [],
     ready: Boolean(
       task.owner &&
       !task.checked &&
@@ -571,7 +619,7 @@ export function availableLocalTasks(
     return [];
   const previous = store.db
     .prepare(
-      `SELECT e.data_json, t.id, t.status, t.operation,
+      `SELECT e.id AS publication, e.data_json, t.id, t.status, t.operation,
       (SELECT g.data_json FROM chief_thread_events g WHERE g.thread_id=t.id
         AND g.kind='gate' AND g.id>e.id AND json_extract(g.data_json,'$.scope')='local-source'
         AND json_extract(g.data_json,'$.publication')=e.id ORDER BY g.id DESC LIMIT 1) AS receipt
@@ -583,6 +631,7 @@ export function availableLocalTasks(
     .map(row => ({
       ...(JSON.parse(String(row.data_json)) as LocalTaskOutput),
       threadId: String(row.id),
+      publicationId: Number(row.publication),
       active: Boolean(
         row.operation ||
         ['starting', 'running', 'queued'].includes(String(row.status)),
@@ -607,7 +656,7 @@ export function availableLocalTasks(
   );
 }
 
-export function reviewedAssignments(
+export function reviewedLocalWork(
   store: ForgeStore,
   sessionId: string,
   channelId: string,
@@ -616,8 +665,34 @@ export function reviewedAssignments(
   return workflows.flatMap(workflow => {
     try {
       return availableLocalTasks(store, sessionId, channelId, workflow).flatMap(
-        ({code, workflowId, title, owner, ready}) =>
-          ready && owner ? [{workflowId, code, title, owner}] : [],
+        task => {
+          const {code, workflowId, title, owner, ready, waitingFor} = task;
+          if (
+            !owner ||
+            task.checked ||
+            task.excluded.length ||
+            task.reasons.length > (waitingFor.length ? 1 : 0)
+          )
+            return [];
+          return [
+            {
+              workflowId,
+              code,
+              title,
+              owner,
+              ready,
+              ...(task.active ? {active: true} : {}),
+              ...(waitingFor.length ? {waitingFor} : {}),
+              ...(task.current
+                ? {
+                    threadId: task.threadId,
+                    check: task.check,
+                    paths: [...task.paths, ...(task.build?.outputs ?? [])],
+                  }
+                : {}),
+            },
+          ];
+        },
       );
     } catch {
       // A stale package must not authorize an edit or hide unrelated tasks.
@@ -636,7 +711,9 @@ export function independentAssignments(
 ) {
   if (workflow.reviewRounds.at(-1)?.reviewStage !== 'tasks_and_test')
     return false;
-  const ready = reviewedAssignments(store, sessionId, channelId, [workflow]);
+  const ready = reviewedLocalWork(store, sessionId, channelId, [
+    workflow,
+  ]).filter(task => task.ready);
   return assignments
     .filter(ref => ref.workflowId === workflow.id)
     .every(ref => ready.some(t => t.owner === owner && t.code === ref.code));
@@ -658,6 +735,20 @@ export function localCheckRequest(
   };
 }
 
+class WaitingForSources extends Error {
+  readonly dependencies: string[];
+
+  constructor(code: string, dependencies: string[]) {
+    super(
+      'Local task ' +
+        code +
+        ' is waiting for dependencies: ' +
+        dependencies.join(', '),
+    );
+    this.dependencies = dependencies;
+  }
+}
+
 export function requireLocalTask(
   store: ForgeStore,
   sessionId: string,
@@ -669,6 +760,17 @@ export function requireLocalTask(
   const task = availableLocalTasks(store, sessionId, channelId, workflow).find(
     t => t.code === reference.code,
   );
+  if (
+    task &&
+    !task.active &&
+    !task.checked &&
+    task.owner === botId &&
+    workflow.id === reference.workflowId &&
+    !task.excluded.length &&
+    task.waitingFor.length &&
+    task.reasons.length === 1
+  )
+    throw new WaitingForSources(task.code, task.waitingFor);
   if (
     !task ||
     task.checked ||
@@ -684,6 +786,28 @@ export function requireLocalTask(
           'Check current project, owner and specification approval.'),
     );
   return task;
+}
+
+export class LocalTaskChanged extends Error {
+  readonly workflowId: string;
+  readonly code: string;
+  readonly owner: string;
+  readonly channelId: string;
+
+  constructor(binding: LocalTaskBinding, owner: string, channelId: string) {
+    super(
+      JSON.stringify({
+        code: 'LOCAL_TASK_CHANGED',
+        retryable: false,
+        next: 'Read the new task before dispatch. Never reuse this thread.',
+        assignment: {workflowId: binding.workflowId, code: binding.code},
+      }),
+    );
+    this.workflowId = binding.workflowId;
+    this.code = binding.code;
+    this.owner = owner;
+    this.channelId = channelId;
+  }
 }
 
 export function boundLocalTask(
@@ -719,24 +843,24 @@ export function boundLocalTask(
     String(row.bot_id),
   );
   if (
-    task.revision !== binding.revision ||
-    JSON.stringify(task.paths) !== JSON.stringify(binding.paths) ||
-    JSON.stringify(task.paths) !==
-      JSON.stringify(JSON.parse(String(row.scope_json)))
+    JSON.stringify(binding.paths) !==
+    JSON.stringify(JSON.parse(String(row.scope_json)))
   )
-    throw Error(
-      JSON.stringify({
-        code: 'LOCAL_TASK_CHANGED',
-        retryable: false,
-        next: 'Read the current plan. If the task is still requested and ready, send a new thread_spawn assignment. Do not resume or roll back this thread.',
-        assignment: {workflowId: task.workflowId, code: task.code},
-      }),
+    throw Error('The saved task does not match its authorized file scope.');
+  if (
+    task.revision !== binding.revision ||
+    JSON.stringify(task.paths) !== JSON.stringify(binding.paths)
+  )
+    throw new LocalTaskChanged(
+      binding,
+      String(row.bot_id),
+      String(row.channel_id),
     );
   return task;
 }
 
 type Reference = Pick<LocalTaskBinding, 'workflowId' | 'code'>;
-type SourceTask = ReturnType<typeof requireLocalTask>;
+export type SourceTask = ReturnType<typeof requireLocalTask>;
 export async function dispatchLocalTasks<T>(
   requests: readonly Reference[],
   lookup: (ref: Reference) => SourceTask,
@@ -751,7 +875,14 @@ export async function dispatchLocalTasks<T>(
   >();
   const output = new Map<
     string,
-    T | {workflowId: string; task: string; error: string}
+    | T
+    | {workflowId: string; task: string; error: string}
+    | {
+        workflowId: string;
+        task: string;
+        status: 'waiting';
+        waitingFor: string[];
+      }
   >();
   const order = [...waiting.keys()];
   while (waiting.size || running.size) {
@@ -763,7 +894,9 @@ export async function dispatchLocalTasks<T>(
         output.set(key, {
           workflowId: ref.workflowId,
           task: ref.code,
-          error: String(error),
+          ...(error instanceof WaitingForSources
+            ? {status: 'waiting' as const, waitingFor: error.dependencies}
+            : {error: String(error)}),
         });
         continue;
       }

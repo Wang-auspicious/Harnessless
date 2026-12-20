@@ -10,7 +10,7 @@ import {
   localCheckRequest,
   localTaskPlan,
 } from '../spec-workflow/local-task-plan.ts';
-import {localCheckCommands} from '../spec-workflow/local-task-source.ts';
+import {localCheckCommands} from '../spec-workflow/local-task-command.ts';
 import {inWorkflowScope} from './workflow-scope.ts';
 import {
   frozenExecution,

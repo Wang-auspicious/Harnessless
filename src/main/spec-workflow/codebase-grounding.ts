@@ -1,5 +1,6 @@
 import {scanWorkspaceFiles} from '../daemon/workspace-browser.ts';
 import {isSafeRelativeFilePath} from './scoped-file-path.ts';
+import {eligibleData} from './local-task-files.ts';
 import {execFile} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import {open, readdir} from 'node:fs/promises';
@@ -70,16 +71,20 @@ const isProjectDirectory = (name: string) =>
   !name.startsWith('.') && !IGNORED_DIRS.has(name.toLowerCase());
 
 export async function planningFiles(root: string): Promise<string[]> {
-  const matches = await scanWorkspaceFiles(
-    {root},
-    path => {
-      if (
-        !isSafeRelativeFilePath(path) ||
-        /^(?:docs\/changes\/)|(?:^|\/)\.|(?:secret|password|credential|(?:private|api)[_-]?key|(?:access|auth)[_-]?token)/i.test(
+  const scan = (accept: (file: string) => boolean) =>
+    scanWorkspaceFiles(
+      {root},
+      path =>
+        isSafeRelativeFilePath(path) &&
+        !/^(?:docs\/changes\/)|(?:^|\/)\.|(?:secret|password|credential|(?:private|api)[_-]?key|(?:access|auth)[_-]?token)/i.test(
           path,
-        )
-      )
-        return false;
+        ) &&
+        accept(path),
+      isProjectDirectory,
+      MAX_PLANNING_DIRECTORIES,
+    );
+  const [sources, data] = await Promise.all([
+    scan(path => {
       const name = path.split('/').at(-1)!;
       return (
         /\.(?:[mc]?[jt]sx?|html?|css|scss|vue|svelte|py|go|rs|rb|java|kt|cs|php|swift|cpp|c|sh|sql)$/i.test(
@@ -87,10 +92,10 @@ export async function planningFiles(root: string): Promise<string[]> {
         ) ||
         (KNOWN_CONFIG_FILES.includes(name) && !name.endsWith('.md'))
       );
-    },
-    isProjectDirectory,
-    MAX_PLANNING_DIRECTORIES,
-  );
+    }),
+    scan(eligibleData),
+  ]);
+  const matches = [...sources, ...data];
   return matches.map(item => item.path);
 }
 
