@@ -282,7 +282,12 @@ function currentCheck(
   build: ReturnType<typeof localBuildPlan>,
   hashes: Readonly<Record<string, string>>,
 ): 'pending' | 'passed' | 'failed' {
-  if (!receipt || receipt.command !== command) return 'pending';
+  if (
+    !receipt ||
+    receipt.command !== command ||
+    (receipt.passed && (receipt.exitCode !== 0 || receipt.timedOut !== false))
+  )
+    return 'pending';
   if (
     Object.entries(hashes).some(
       ([file, hash]) => receipt.inputs?.[file] !== hash,
@@ -308,9 +313,8 @@ function currentCheck(
       )
         return 'pending';
     } else if (
-      receipt.inputStamp &&
       receipt.inputStamp !==
-        checkInputStamp(root, receipt.inputs, paths, command)
+      checkInputStamp(root, receipt.inputs, paths, command)
     ) {
       return 'pending';
     }
@@ -717,7 +721,6 @@ export function localTaskPlan(
       task.check !== 'pending' &&
       receipt?.publication &&
       !receipt.timedOut &&
-      (receipt.inputStamp || receipt.buildStamp) &&
       task.threadId
         ? {
             threadId: task.threadId,
