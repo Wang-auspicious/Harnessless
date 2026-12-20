@@ -94,14 +94,18 @@ export function findChromiumBinary() {
 }
 
 export function browserCheckRuntime(source: string) {
-  if (
-    !/\b(?:from\s*|import\s*(?:\(\s*)?|require\s*\(\s*)['"]playwright(?:-core)?['"]/.test(
+  const usesPlaywright =
+    /\b(?:from\s*|import\s*(?:\(\s*)?|require\s*\(\s*)['"]playwright(?:-core)?['"]/.test(
       source,
-    )
-  )
-    return;
+    );
+  const direct =
+    /\bprocess\.env\.(?:CHROMIUM_PATH|CHROME_BIN)\b/.test(source) &&
+    /--(?:remote-debugging-(?:port|pipe)|headless)\b/.test(source);
+  if (!usesPlaywright && !direct) return;
   const resolve = createRequire(import.meta.url).resolve;
-  const packages = ['playwright', 'playwright-core'].map(name => {
+  const packages = (
+    usesPlaywright ? ['playwright', 'playwright-core'] : []
+  ).map(name => {
     const file = resolve(name + '/package.json');
     const {version} = JSON.parse(readFileSync(file, 'utf8')) as {
       version: string;

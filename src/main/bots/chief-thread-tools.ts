@@ -7226,7 +7226,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             runner,
             workspace,
             local,
-            output.data as unknown as LocalTaskOutput,
+            {
+              ...output.data,
+              ...(local.refreshedFiles ? {files: local.refreshedFiles} : {}),
+            } as unknown as LocalTaskOutput,
             cmd,
             input.timeoutMs,
           );
@@ -7234,6 +7237,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           if (
             !active?.current ||
             active.revision !== local.revision ||
+            active.sourceStamp !== local.sourceStamp ||
             JSON.stringify(active.inputs) !== JSON.stringify(local.inputs) ||
             JSON.stringify(active.readFiles) !==
               JSON.stringify(local.readFiles) ||
@@ -7266,6 +7270,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             passed,
             scope: 'local-source',
             publication: output.id,
+            sourceStamp: local.sourceStamp,
             inputs: result.inputs,
             buildDigest: result.buildDigest,
             buildStamp: result.buildStamp,

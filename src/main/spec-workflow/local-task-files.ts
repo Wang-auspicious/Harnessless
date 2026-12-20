@@ -179,7 +179,8 @@ export function referencedCheckFiles(
       /['"]([\p{L}\p{N}][\p{L}\p{N}() _./-]{0,199}\.(?:tsv|csv|jsonl?|png|jpe?g|webp|gif|avif|py|[cm]?js|css))['"]/giu,
     )) {
       const name = match[1]!;
-      if (mode === 'assets' && !IMAGE.test(name)) continue;
+      if (mode === 'assets' && !IMAGE.test(name) && !eligibleData(name))
+        continue;
       if (
         !permittedSource(name) &&
         !eligibleData(name) &&
