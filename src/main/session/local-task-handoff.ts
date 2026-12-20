@@ -245,8 +245,9 @@ async function advanceWorkflow(
         preparation &&
         receipt.siteDigest === preparation.digest &&
         typeof receipt.reportDigest === 'string' &&
-        Array.isArray(receipt.screenshots) &&
-        receipt.screenshots.length > 0;
+        (receipt.browserStepFailed === true ||
+          (Array.isArray(receipt.screenshots) &&
+            receipt.screenshots.length > 0));
       if (receipt.preparationFailed || visualFailure) {
         if (
           !preparation ||
