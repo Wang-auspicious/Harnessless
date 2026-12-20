@@ -447,7 +447,7 @@ export interface ChiefToolContext {
   readonly approvedResume?: string;
   readonly pinnedGateOnly?: boolean;
   readonly pinnedClaim?: {command: string; timeoutMs?: number};
-  readonly onDraftInferenceWait?: (workerId: string, waiting: boolean) => void;
+  readonly onWorkerWait?: (operation: string, waiting: boolean) => void;
   readonly publishModelApproval?: (
     prompt: import('../../shared/native-provider-prompt.ts').NativeProviderPrompt,
   ) => void;

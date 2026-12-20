@@ -1400,6 +1400,19 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       releaseOperation(id);
     }
   }
+  async function withWorkerWait<T>(
+    operation: string | undefined,
+    run: () => Promise<T>,
+  ): Promise<T> {
+    if (!operation || !source.onWorkerWait) return run();
+    source.onWorkerWait(operation, true);
+    try {
+      return await run();
+    } finally {
+      source.onWorkerWait(operation, false);
+    }
+  }
+
   async function claimed<T>(
     thread: Thread,
     kind:
@@ -2539,23 +2552,20 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                 invokeAgentModel: async (
                   input: Parameters<ModelGatewayEngine['invokeAgentModel']>[0],
                 ) => {
-                  const wait =
-                    (draft || frozen) && !spec.readOnly && input.cliTimeoutMs
-                      ? source.onDraftInferenceWait
-                      : undefined;
-                  wait?.(workerId, true);
-                  try {
-                    return await master.gateway.invokeAgentModel({
+                  const bounded =
+                    (draft || frozen || local) &&
+                    !spec.readOnly &&
+                    input.cliTimeoutMs;
+                  return withWorkerWait(bounded ? workerId : undefined, () =>
+                    master.gateway.invokeAgentModel({
                       ...input,
                       signal: input.signal
                         ? AbortSignal.any([input.signal, source.signal])
                         : source.signal,
                       composerRun: workerRun,
                       permissionMode: workerPermission,
-                    });
-                  } finally {
-                    wait?.(workerId, false);
-                  }
+                    }),
+                  );
                 },
               };
           const workerAgentId = bot.gatewayAgentId;
@@ -7359,17 +7369,19 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           return local.previousCheck;
         const kind = local.build?.outputs.length ? 'publish' : 'check-source';
         return claimed(thread, kind, async () => {
-          const result = await verifyPublishedTask(
-            runner,
-            workspace,
-            local,
-            {
-              ...output.data,
-              ...(local.refreshedFiles ? {files: local.refreshedFiles} : {}),
-            } as unknown as LocalTaskOutput,
-            cmd,
-            input.timeoutMs,
-            source.signal,
+          const result = await withWorkerWait('check-' + thread.id, () =>
+            verifyPublishedTask(
+              runner,
+              workspace,
+              local,
+              {
+                ...output.data,
+                ...(local.refreshedFiles ? {files: local.refreshedFiles} : {}),
+              } as unknown as LocalTaskOutput,
+              cmd,
+              input.timeoutMs,
+              source.signal,
+            ),
           );
           const active = currentLocalTask(thread);
           if (
