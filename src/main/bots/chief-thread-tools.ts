@@ -111,6 +111,7 @@ import type {MasterAgentEngine} from './master-agent.ts';
 import type {
   IGitWorktreeManager,
   ISandboxProcessRunner,
+  WorktreeHandle,
 } from '../verification/sandbox/contracts.ts';
 import type {ChiefToolContext, ChiefToolInput} from './chief-tool-contract.ts';
 import {isPlanningBot} from './chief-stage-routing.ts';
@@ -596,7 +597,6 @@ function under(root: string, path: string) {
 type RuntimeServices = Omit<ChiefThreadToolContext, 'invocationSource'>;
 const queueRuns = new WeakMap<ForgeStore, Promise<void>>();
 const queueWakeups = new WeakSet<ForgeStore>();
-const stoppedQueues = new WeakSet<ForgeStore>();
 const nativeBotTurns = new WeakMap<ForgeStore, Map<string, AbortController>>();
 function conflictingWriter(
   store: ForgeStore,
@@ -711,7 +711,8 @@ export function resumeChiefThreadQueue(
   services: RuntimeServices,
 ): Promise<void> {
   const {store} = services;
-  if (stoppedQueues.has(store)) return Promise.resolve();
+  const budget = executionBudget(store);
+  if (budget.isClosed) return Promise.resolve();
   const active = queueRuns.get(store);
   if (active) {
     queueWakeups.add(store);
@@ -720,7 +721,7 @@ export function resumeChiefThreadQueue(
   const drain = async () => {
     schema(store);
     const waiting = new Set<string>();
-    while (!stoppedQueues.has(store)) {
+    while (!budget.isClosed) {
       const rows = listChiefThreads(store);
       if (availableEngineeringSlots(store) <= 0) return;
       const queued = rows
@@ -890,7 +891,7 @@ export function resumeChiefThreadQueue(
       do {
         queueWakeups.delete(store);
         await drain();
-      } while (!stoppedQueues.has(store) && queueWakeups.has(store));
+      } while (!budget.isClosed && queueWakeups.has(store));
     } finally {
       queueRuns.delete(store);
       queueWakeups.delete(store);
@@ -899,12 +900,18 @@ export function resumeChiefThreadQueue(
   queueRuns.set(store, pending);
   return pending;
 }
-export async function stopChiefThreadQueue(store: ForgeStore) {
-  stoppedQueues.add(store);
+export async function waitForChiefThreadQueue(store: ForgeStore) {
   await queueRuns.get(store);
 }
 export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
-  const {store, master, runner, worktrees, invocationSource: source} = ctx;
+  const {store, master, runner, worktrees, invocationSource} = ctx;
+  const shutdown = executionBudget(store).shutdownSignal;
+  const source = {
+    ...invocationSource,
+    signal: invocationSource.signal
+      ? AbortSignal.any([shutdown, invocationSource.signal])
+      : shutdown,
+  };
   schema(store);
   const sql = store.db;
   const git = new TaskGitCandidate(runner);
@@ -1330,7 +1337,11 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     await checkout(thread);
   }
 
-  async function releaseScopedCheckout(id: string, operation: string) {
+  async function releaseScopedCheckout(
+    id: string,
+    operation: string,
+    created?: WorktreeHandle,
+  ) {
     const current = getChiefThread(store, id);
     if (
       !current ||
@@ -1344,7 +1355,14 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     )
       return;
     const repo = store.getRepository(current.repoId);
-    const checkpoint = history(id, 'checkpoint').at(-1)?.data;
+    const checkpoint =
+      history(id, 'checkpoint').at(-1)?.data ??
+      (operation === 'spawn' &&
+      created?.worktreePath === current.worktreePath &&
+      created.repoId === current.repoId &&
+      created.changeCode === id
+        ? {commitSha: created.baseCommitSha, branch: created.branchName}
+        : undefined);
     if (
       !repo ||
       !checkpoint ||
@@ -1367,6 +1385,20 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       expectedHead: checkpoint.commitSha,
     });
     event(id, 'checkout-released', {commitSha: checkpoint.commitSha});
+  }
+
+  async function finishOperation(
+    id: string,
+    operation?: string,
+    created?: WorktreeHandle,
+  ) {
+    try {
+      if (operation) await releaseScopedCheckout(id, operation, created);
+    } catch (error) {
+      event(id, 'checkout-retained', {reason: String(error).slice(0, 320)});
+    } finally {
+      releaseOperation(id);
+    }
   }
   async function claimed<T>(
     thread: Thread,
@@ -1420,15 +1452,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       }
       throw error;
     } finally {
-      try {
-        if (!published) await releaseScopedCheckout(thread.id, operation);
-      } catch (error) {
-        event(thread.id, 'checkout-retained', {
-          reason: String(error).slice(0, 320),
-        });
-      } finally {
-        releaseOperation(thread.id);
-      }
+      await finishOperation(thread.id, published ? undefined : operation);
     }
   }
   async function autoCommitCheckpointChanges(
@@ -2523,6 +2547,9 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                   try {
                     return await master.gateway.invokeAgentModel({
                       ...input,
+                      signal: input.signal
+                        ? AbortSignal.any([input.signal, source.signal])
+                        : source.signal,
                       composerRun: workerRun,
                       permissionMode: workerPermission,
                     });
@@ -6127,6 +6154,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           });
         return get(id);
       }
+      let created: WorktreeHandle | undefined;
       try {
         const plan = handoff ? boundPlan(get(id)) : undefined;
         const baseRef = plan
@@ -6136,6 +6164,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
               integration(get(id), plan),
             )
           : undefined;
+        source.signal.throwIfAborted();
         const handle = await worktrees.provisionWorktree({
           baseRef,
           checkout: local
@@ -6159,6 +6188,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             handle.baseCommitSha,
             id,
           );
+        created = handle;
         await ensureTerminal(get(id));
         await serverCheckpoint(
           get(id),
@@ -6176,7 +6206,9 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         );
         throw error;
       } finally {
-        releaseOperation(id);
+        if (created && getChiefThread(store, id)?.status === 'failed')
+          await finishOperation(id, 'spawn', created);
+        else releaseOperation(id);
         publishThreadSnapshot(store, master, id);
       }
       if (input.autoStart ?? Boolean(currentDraft(get(id)))) {
@@ -7336,6 +7368,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             } as unknown as LocalTaskOutput,
             cmd,
             input.timeoutMs,
+            source.signal,
           );
           const active = currentLocalTask(thread);
           if (
