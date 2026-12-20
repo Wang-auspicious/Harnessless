@@ -1,0 +1,169 @@
+import type {
+  SpecReviewRound as Round,
+  RequirementSpecWorkflow as Workflow,
+} from '../../shared/spec-workflow.ts';
+import {sha256Canonical} from '../core/canonical-json.ts';
+import type {traceInputs} from './requirement-trace.ts';
+import {sourceLines} from './user-input.ts';
+
+type Trace = ReturnType<typeof traceInputs>;
+type Stage = 'spec' | 'tasks_and_test';
+type Snapshot = readonly {file: string; content: string}[];
+
+export function reviewToken(
+  stage: Stage,
+  digest: string,
+  documentDigest: string,
+) {
+  return sha256Canonical([stage, digest, documentDigest]).slice(0, 12);
+}
+
+export function readSourceCheck(reply: string, token: string) {
+  const lines = reply.trim().split(/\r?\n/);
+  const rows = lines.filter(l => /^SOURCE_CHECK\b/.test(l.trim()));
+  const match =
+    rows.length === 1 &&
+    /^SOURCE_CHECK\s+([a-f0-9]{12})$/.exec(rows[0]!.trim());
+  if (!match || match[1] !== token) return;
+  return {
+    text: lines
+      .filter(l => l !== rows[0])
+      .join('\n')
+      .trim(),
+  };
+}
+
+export function approvedSource(round: Round | undefined) {
+  const check = round?.sourceCheck;
+  if (
+    !round?.effectiveDigest ||
+    !round.documentDigest ||
+    !round.reviewStage ||
+    round.reviewStage === 'full' ||
+    round.outcome !== 'approved' ||
+    !check
+  )
+    return false;
+  return (
+    check.verdict === 'OK' &&
+    check.token ===
+      reviewToken(
+        round.reviewStage,
+        round.effectiveDigest,
+        round.documentDigest,
+      ) &&
+    !!check.operationId &&
+    !!check.sessionId &&
+    !!check.actualModel &&
+    round.replies.some(
+      r => r.botId === 'independent-critic' && r.status === 'completed',
+    )
+  );
+}
+
+const signals = [
+  [
+    'prohibition',
+    /禁止|不允许|不能|不得|无需|不应|不(?:出现|得有)|\b(?:must not|never|forbid|without|shall not)\b/i,
+  ],
+  ['default', /默认|\bdefault\b/i],
+  [
+    'qualified',
+    /尽量|约为?|适当|\b(?:approximately|about|typically|roughly)\b/i,
+  ],
+  [
+    'boundary',
+    /至少|至多|上限|下限|最多|最少|不超过|不得少于|\b(?:minimum|maximum|at least|at most)\b/i,
+  ],
+  [
+    'sequence',
+    /之后|之前|再确认|确认后|后才|先.+再|前需要|\b(?:before|after|until|then)\b/i,
+  ],
+  [
+    'exception',
+    /例外|除非|异常|失败|错误|无效|\b(?:unless|except|failure|invalid|error)\b/i,
+  ],
+] as const;
+
+export function sourceChecks(
+  w: Workflow,
+  trace: Trace,
+  docs: Snapshot,
+  stage: Stage,
+  focused: boolean,
+) {
+  const specification = docs
+    .filter(d => d.file.endsWith('/spec.md'))
+    .map(d => d.content)
+    .join('\n')
+    .normalize('NFKC');
+  const cautions: {source: string; inspect: string[]}[] = [];
+  if (stage === 'spec') {
+    for (const line of sourceLines(w)) {
+      const rows = trace.rows.filter(r => r.source === line.id);
+      if (!rows.length) continue;
+      const flags = signals
+        .filter(
+          ([, pattern]) =>
+            pattern.test(line.text) && !pattern.test(specification),
+        )
+        .map(([name]) => name);
+      const absent = [...new Set(rows.flatMap(r => r.constraints))].filter(
+        n => !specification.replace(/\s+%/g, '%').includes(n),
+      );
+      const inspect = [...flags, ...absent];
+      if (inspect.length) cautions.push({source: line.id, inspect});
+    }
+  }
+  const checks =
+    stage === 'spec'
+      ? [
+          'Independent critic: read the original numbered human lines first, even when every authored document agrees. Recover each explicit subcondition independently, then compare the source-map and the actual PRD, proposal, design and normative spec. Check every disposition, including context and claimed exclusions, against the scope of the cited later human decision. A suggestion is not authorization.',
+          'Check missing cases, incorrect defaults, reversed polarity, omitted set members, weakened bounds, approximate vs absolute values, sequence, exceptions, unauthorized additions, contradictions and acceptance semantics. Surface material ambiguity. Lexical signals below are prompts to inspect, never a verdict. Equivalent wording is acceptable.',
+        ]
+      : [
+          'Independent critic and QA: use approved source obligations as fixed constraints. Check each necessary atom against card ownership and executable acceptance semantics. Check negative paths for prohibitions, boundary values for numbers, screen sizes and evidence for responsive interfaces, reopen and refresh for persistence, and a responsible owner plus concrete proof for REQUIRED. Never equate an ID, title or grouped check with actual coverage.',
+          'Do not reopen the upstream review unless a new counterexample proves an upstream defect. For a test or task gap, anchor the finding to the downstream file only.',
+        ];
+  return [
+    ...checks,
+    'A material omission, semantic reversal, unsupported exception or unresolved conflict is BLOCKING. Cite the S or U ID, current file clause, counterexample, impact, affected documents or tasks, responsible author and closure condition in the existing nine fields. Do not quote private input. Do not block on style or optional enhancements.',
+    focused
+      ? 'Apply these checks only to open issues and affected clauses. Do not repeat closed findings.'
+      : '',
+    JSON.stringify({
+      structuralCoverage: trace.coverage,
+      inspect: cautions,
+      dispositions: trace.dispositions.map(d => [
+        d.source,
+        d.status,
+        d.decision,
+      ]),
+      ...(stage === 'tasks_and_test'
+        ? {
+            approved: trace.rows.map(r => [
+              r.id,
+              r.requirement,
+              r.modality,
+              r.statement,
+              r.tasks,
+              r.criteria,
+            ]),
+          }
+        : {}),
+    }),
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+export function sourceVerdictInstruction(token: string, pending: boolean) {
+  return [
+    'Independent-critic only: confirm the source version you inspected by putting the exact line below FIRST. Do not append any verdict to this line.',
+    'SOURCE_CHECK ' + token,
+    'Then give the normal votes and verdict. Only independent-critic must supply this receipt. Do not use NO_REPLY as critic.',
+    pending
+      ? 'Only the assigned pending annotation IDs can receive REVIEW_VOTE.'
+      : 'There are no assigned annotations. Omit REVIEW_VOTE entirely. Reply with the finding lines alone or APPROVE after the source receipt.',
+  ].join('\n');
+}

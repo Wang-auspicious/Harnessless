@@ -1,3 +1,5 @@
+import {nativeUsage, resourceLimit} from '../providers/native-usage.ts';
+import {projectDirectoryIdentity} from '../session/project-operation-permission.ts';
 import {createHash} from 'node:crypto';
 import type {ArchivedProjectRun} from '../../shared/acceptance-digest.ts';
 import {applyWorkspaceCommentRequest} from './workspace-comment-route.ts';
@@ -2116,7 +2118,7 @@ export async function handleV4Route(
             body['requestId'] === undefined
               ? undefined
               : reqString(body, 'requestId', 80),
-          content: optString(body, 'content', '', 8000),
+          content: optString(body, 'content', '', 96_000),
           parentPostId:
             body['parentPostId'] === null
               ? null
@@ -3319,8 +3321,21 @@ export async function handleV4Route(
     const target = acceptanceMatch[2] && decodeURIComponent(acceptanceMatch[2]);
     const selector = acceptanceMatch[3];
     if (!target) {
+      const store = master.getStore();
+      const session =
+        url.searchParams.get('usage') === '1' && store.v4.getSession(sessionId);
+      const project = session && projectDirectoryIdentity(store, session);
       helpers.sendJson(res, 200, {
+        ...(project
+          ? {
+              usage: {
+                rows: nativeUsage(store.db, project.root),
+                limits: resourceLimit(),
+              },
+            }
+          : {}),
         cards: await master.runAcceptance.list(sessionId),
+        requests: master.runAcceptance.recoveryRequests(sessionId),
       });
     } else if (selector === 'test.md' || selector === 'evidence.md') {
       helpers.sendJson(res, 200, {

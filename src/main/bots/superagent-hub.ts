@@ -123,6 +123,7 @@ export class SuperAgentHub {
       this.db,
       sessions.map(session => session.id),
     );
+    const recoveries = this.master.runAcceptance.pendingRecoveries({all: true});
     const allUnifiedThreads = listUnifiedThreads(this.store, this.master);
 
     for (const session of sessions) {
@@ -160,6 +161,26 @@ export class SuperAgentHub {
           recommendedOptionId: decision.recommendedOptionId,
           sourceLabel: isEn ? 'Spec freeze decision' : '规格冻结待决定',
           createdAt: decision.updatedAt,
+        });
+      }
+
+      for (const request of recoveries) {
+        if (request.sessionId !== session.id) continue;
+        sessionNeeds++;
+        needsYou.push({
+          id: 'att:recovery:' + request.dispatchId,
+          sessionId: session.id,
+          workflowTitle,
+          stage: 'person_blocked',
+          impact: 'one_way_door',
+          title:
+            (isEn ? 'Review one retry · ' : '确认是否追加一次 · ') +
+            request.title,
+          question: request.failure,
+          options: [],
+          recommendedOptionId: '',
+          sourceLabel: isEn ? 'Task recovery' : '任务恢复',
+          createdAt: request.createdAt,
         });
       }
 

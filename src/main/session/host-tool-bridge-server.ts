@@ -217,7 +217,21 @@ export const EXTRA_HOST_TOOLS: readonly HostControlToolDefinition[] = [
         },
         workflowId: {type: 'string'},
         changeId: {type: 'string'},
-        rawRequest: {type: 'string'},
+        rawRequest: {
+          type: 'string',
+          description: 'Legacy display hint only. Ground binds the human post.',
+        },
+        recordUserInput: {
+          type: 'boolean',
+          description:
+            'On revise, bind only the actual current user supplement. No agent-supplied text, no signoff.',
+        },
+        sourcePage: {
+          type: 'integer',
+          minimum: 1,
+          description:
+            'On status with a specific workflowId, read this 1-based input page (business data only).',
+        },
         runtimeEnvSetup: {type: 'string'},
         nonGoals: {type: 'array', items: {type: 'string'}},
         reviewStage: {

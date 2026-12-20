@@ -1,3 +1,4 @@
+import {isProviderUsageLimit} from '../../shared/turn-notice-classifier.ts';
 import type {TurnNoticeRecord, TurnRetryState} from '../../shared/v4-types.ts';
 
 export const DEFAULT_MAX_RETRY_ATTEMPTS = 10;
@@ -241,9 +242,7 @@ export function classifyModelFailure(input: {
   const formattedDetails = bodyMsg ? `${prefix}: ${bodyMsg}` : prefix;
 
   const isHardUsageLimit =
-    /FreeUsageLimitError|GoUsageLimitError|usage limit reached|insufficient_quota|quota exhausted|exceeded your current quota|monthly limit|daily limit/i.test(
-      combined,
-    ) ||
+    isProviderUsageLimit(combined) ||
     (status === 429 && /reset after\s+\d+[hm]/i.test(combined));
 
   if (isHardUsageLimit) {

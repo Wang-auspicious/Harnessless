@@ -81,6 +81,8 @@ export function VerifyHtmlTab({
                 language={language}
               />
               <ProjectAcceptanceCards
+                key={activeSessionId}
+                showUsage
                 sessionId={activeSessionId}
                 language={language}
                 onOpenThread={id => onOpenThread?.(id)}

@@ -315,6 +315,12 @@ export function reviewFindings(
       },
     });
   }
+  if (
+    !result.findings.length &&
+    !verified.size &&
+    (!result.approved || pending.size)
+  )
+    return invalid();
   for (const [key, item] of verified) pending.set(key, item);
   const findings = [...pending.values()];
   return {

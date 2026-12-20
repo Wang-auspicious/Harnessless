@@ -1,0 +1,255 @@
+import {
+  readSourceCheck,
+  reviewToken,
+} from '../../src/main/spec-workflow/source-review.ts';
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdirSync, mkdtempSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
+import {
+  extractAtoms,
+  requireTrace,
+  traceInputs,
+  workerObligations,
+} from '../../src/main/spec-workflow/requirement-trace.ts';
+
+test('source decisions, atomic coverage and evidence are bound to the original post and its approved mapping', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'source-trace-'));
+  const workspacePath = join(root, 'workspace');
+  mkdirSync(workspacePath);
+  const host = new ForgeRuntime({
+    dataDir: join(root, 'state'),
+    seedDemoOnEmpty: false,
+  });
+  try {
+    const {session} = await host.master.onboardFolder({
+      folderPath: workspacePath,
+    });
+    const service = host.master.specWorkflows;
+    const channelId = host.master.collab.getPrimaryChannelId(session.id);
+    const post = async (content: string) => ({
+      sessionId: session.id,
+      channelId,
+      messageId: (
+        await host.master.collab.postToChannel(session.id, {
+          channelId,
+          content,
+          allowCli: false,
+        })
+      ).post.id,
+    });
+    const text =
+      'Must reserve approximately 20% of slots.\nNever export or log messages.\nSend an email.';
+    const original = await service.startWorkflow({
+      workspacePath,
+      changeId: 'audit',
+      repoId: session.repoId,
+      rawRequest: 'Reserve',
+      sourcePost: await post(text),
+    });
+    const next = service.recordUserInput(
+      original.id,
+      await post('Remove email from scope.'),
+    );
+    const lines = [
+      'S1.1 REQ-01 must reserve approximately 20% of slots',
+      'S1.2 REQ-01 prohibit export messages',
+      'S1.2 REQ-01 prohibit log messages',
+      'S1.3 excluded S2.1 email removed by user',
+      'S2.1 context exclusion of email',
+    ].join('\n');
+    const prd = (raw: string) =>
+      [
+        'REQ-01 Reserve slots and protect user messages.',
+        '```source-map',
+        raw,
+        '```',
+      ].join('\n');
+    const codes = (raw: string) =>
+      extractAtoms(next, prd(raw)).issues.map(i => i.code);
+    assert.ok(codes(lines.replace('20%', '30%')).includes('SOURCE_NUMBER'));
+    assert.ok(
+      codes(lines.replace('must reserve', 'should reserve')).includes(
+        'WEAKENED_MODALITY',
+      ),
+    );
+    assert.ok(
+      codes(lines.replaceAll('prohibit', 'must')).includes('LOST_PROHIBITION'),
+    );
+    assert.ok(
+      codes(lines.replace('S2.1 email', 'S1.1 email')).includes(
+        'UNAPPROVED_EXCEPTION',
+      ),
+    );
+    assert.ok(
+      codes(lines.split('\n').slice(1).join('\n')).includes('SOURCE_OMISSION'),
+    );
+    assert.ok(
+      codes(lines.replace('context exclusion', 'conflict exclusion')).includes(
+        'SOURCE_CONFLICT',
+      ),
+    );
+    assert.deepEqual(codes(lines), []);
+    assert.deepEqual(
+      extractAtoms(next, prd(lines.replace('must reserve', 'SHALL reserve')))
+        .atoms,
+      extractAtoms(next, prd(lines)).atoms,
+    );
+    assert.ok(
+      codes(lines.replace('REQ-01 must', 'must')).includes('ATOM_SCHEMA'),
+    );
+    const second = {...next.requirements[0]!, reqId: 'REQ-02'};
+    const multi = (v: string) =>
+      extractAtoms(
+        {...next, requirements: [...next.requirements, second]},
+        prd(lines.replace('REQ-01 must', v)),
+      );
+    const paired = multi('REQ-01, REQ-02 must');
+    assert.deepEqual(paired.issues, []);
+    assert.deepEqual(
+      paired.atoms.map(a => a.requirement),
+      ['REQ-01', 'REQ-02', 'REQ-01', 'REQ-01'],
+    );
+    assert.ok(
+      multi('REQ-01, REQ-01 must').issues.some(
+        i => i.code === 'DUPLICATE_SOURCE',
+      ),
+    );
+    assert.ok(
+      multi('REQ-01, REQ-99 must').issues.some(i => i.code === 'ATOM_SCHEMA'),
+    );
+    assert.deepEqual(codes(lines.replaceAll('prohibit', 'must prohibit')), []);
+    const map = (sourceIds: string[]) => ({
+      ...next,
+      acceptancePlan: {
+        criteria: [
+          {
+            id: 'AC-01',
+            requirementId: 'REQ-01',
+            taskId: 'T1',
+            kind: 'functional',
+            required: true,
+            condition: 'Check reservation and absence of export and logging',
+            sourceIds,
+          },
+        ],
+        policy: {
+          schemaVersion: 2,
+          tasks: {
+            'Queue/Privacy': {
+              framework: 'node',
+              level: 'unit',
+              files: ['tests/queue.test.mjs'],
+              acceptanceCases: {
+                'AC-01': 'retains slots without external output',
+              },
+            },
+          },
+          integrationGroups: [],
+        },
+        visualNotApplicable: 'Backend library',
+      },
+    });
+    const docs = Object.entries({
+      'prd.md': prd(lines),
+      'specs/queue/spec.md':
+        'REQ-01 reserve approximately 20% of slots and never export or log messages.',
+      'tasks.md':
+        '- [ ] **T1** Reserve <!-- id:T1 deps:- owner:core-builder scope:src/queue.mjs,tests/queue.test.mjs req:REQ-01 spec:tasks/T1.md verify:node --test -->',
+      'tasks/T1.md': 'T1 REQ-01',
+      'test.md': 'Queue/Privacy',
+    }).map(([name, content]) => ({
+      file: 'docs/changes/audit/' + name,
+      content,
+    }));
+    const w = map(['S1.1', 'S1.2']);
+    const result = requireTrace(w, docs, 'tasks_and_test')!;
+    assert.deepEqual(
+      result.rows.map(r => r.id),
+      ['U1.1.1', 'U1.2.1', 'U1.2.2'],
+    );
+    const token = reviewToken('spec', result.digest, 'd1');
+    const reply = 'SOURCE_CHECK ' + token + '\nAPPROVE';
+    assert.equal(readSourceCheck(reply, token)?.text, 'APPROVE');
+    assert.equal(
+      readSourceCheck(
+        reply,
+        reviewToken('tasks_and_test', result.digest, 'd1'),
+      ),
+      undefined,
+    );
+    assert.equal(
+      readSourceCheck(reply, reviewToken('spec', result.digest, 'd2')),
+      undefined,
+    );
+    assert.equal(readSourceCheck(reply + '\n' + reply, token), undefined);
+    assert.equal(readSourceCheck('APPROVE', token), undefined);
+    assert.equal(result.coverage.input.covered, 4);
+    assert.equal(result.coverage.planned.covered, 3);
+    assert.equal(result.coverage.verified.covered, 0);
+    assert.equal(result.coverage.tasks.covered, 1);
+    assert.equal(
+      requireTrace(w, docs.slice(0, 2), 'spec')!.digest,
+      result.digest,
+    );
+    assert.throws(
+      () => requireTrace(map(['S1.1', 'U1.2.1']), docs, 'tasks_and_test'),
+      /NO_ASSERTION/,
+    );
+    assert.throws(
+      () => requireTrace(map(['S1.1', 'S1.2', 'S1.3']), docs, 'tasks_and_test'),
+      /INVALID_SOURCE_LINK/,
+    );
+    assert.throws(
+      () =>
+        requireTrace(
+          w,
+          docs.filter(d => !d.file.endsWith('/T1.md')),
+          'tasks_and_test',
+        ),
+      /NO_TASK/,
+    );
+    assert.throws(
+      () => requireTrace(w, docs.slice(0, 1), 'spec'),
+      /MISSING_SPEC/,
+    );
+    const frozen = {
+      ...w,
+      freezeManifest: {
+        effectiveDigest: result.digest,
+        sourceDigest: w.userInput!.digest,
+        frozenAt: new Date().toISOString(),
+        changeDir: 'docs/changes/audit',
+        reviewRound: 2,
+        consistencySummary: 'OK',
+        files: [],
+      },
+    };
+    assert.equal(
+      workerObligations(frozen, prd(lines), ['REQ-01'])?.obligations.length,
+      3,
+    );
+    assert.throws(
+      () =>
+        workerObligations(frozen, prd(lines.replace('export', 'transfer')), [
+          'REQ-01',
+        ]),
+      /Invalid frozen source/,
+    );
+    const untested = {id: 'none', revision: 'a', tree: 'b', reports: []};
+    assert.equal(
+      traceInputs(frozen, docs, 'tasks_and_test', untested).coverage.verified
+        .covered,
+      0,
+    );
+    assert.throws(
+      () => requireTrace(frozen, docs, 'tasks_and_test', untested),
+      /UNVERIFIED/,
+    );
+  } finally {
+    await host.stop();
+    rmSync(root, {recursive: true, force: true});
+  }
+});

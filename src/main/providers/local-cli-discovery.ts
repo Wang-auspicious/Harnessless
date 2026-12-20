@@ -1,3 +1,4 @@
+import {nativeAttempt} from './native-usage.ts';
 import {
   isRetiredPiModel,
   isModelDeprecatedError,
@@ -229,6 +230,14 @@ export interface PiTokenUsage {
 }
 
 export interface LocalCliInvokeResult {
+  readonly measured?: {
+    responses?: number;
+    retries?: number;
+    inputTokens?: number;
+    cacheReadTokens?: number;
+    outputTokens?: number;
+    reasoningTokens?: number;
+  };
   readonly diagnostics?: {
     finalHash: string;
     source: 'item' | 'stream' | 'empty';
@@ -2187,9 +2196,11 @@ async function invokeLocalCliWithRetry(
     return await retryWithBackoff(
       async () => {
         let attemptStdout = '';
-        lastResult = await invokeLocalCliUnchecked(req, output => {
-          attemptStdout = output;
-        });
+        lastResult = await nativeAttempt(req.cliId, req.model, () =>
+          invokeLocalCliUnchecked(req, output => {
+            attemptStdout = output;
+          }),
+        );
         if (lastResult.ok || req.signal?.aborted || lastResult.aborted) {
           captureOutput?.(attemptStdout);
           return lastResult;

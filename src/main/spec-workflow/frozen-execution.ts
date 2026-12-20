@@ -1,3 +1,4 @@
+import {workerObligations} from './requirement-trace.ts';
 import {hasExecutionReceipt} from '../verification/independent-review.ts';
 import {readFileSync, realpathSync} from 'node:fs';
 import {join, relative} from 'node:path';
@@ -49,6 +50,7 @@ export function frozenExecution(
   const binding = wf.taskBindings?.find(b => b.taskId === taskId);
   if (
     !manifest ||
+    manifest.sourceDigest !== wf.userInput?.digest ||
     !wf.integrity?.ok ||
     !binding ||
     binding.frozenAt !== manifest.frozenAt ||
@@ -148,6 +150,7 @@ export function frozenExecution(
   });
   const fingerprint = sha256Canonical([
     manifest.frozenAt,
+    ...(manifest.sourceDigest ? [manifest.sourceDigest] : []),
     manifest.files.filter(
       f =>
         !f.relPath.endsWith('/tasks.md') && !f.relPath.endsWith('/evidence.md'),
@@ -195,6 +198,11 @@ export function frozenExecution(
         : undefined,
     card,
     context: JSON.stringify({
+      userRequirements: workerObligations(
+        wf,
+        documents.find(d => d.name === 'prd.md')?.content ?? '',
+        task.reqIds,
+      ),
       card,
       documents: [{name: 'test.md', content: qa}, ...documents],
     }),
@@ -254,6 +262,7 @@ export function boundTaskExecution(
     .get(sessionId, task.workflowId, task.taskId, task.code);
   if (!row || (task.frozenAt && row.frozen_at !== task.frozenAt)) return;
   const thread = {id: String(row.id), status: String(row.status)};
+  let legacyTree: string | undefined;
   const receipt = () => {
     if (typeof row.checkpoint !== 'string' || typeof row.worker !== 'string')
       return;
@@ -290,7 +299,11 @@ export function boundTaskExecution(
           ? sha256Text(String(row.provider_session_id))
           : undefined),
     };
-    if (!hasExecutionReceipt(executor)) return;
+    if (!hasExecutionReceipt(executor)) {
+      if (!executor.sessionHash && executor.workerId && executor.model)
+        legacyTree = cp.tree;
+      return;
+    }
     return {
       executor,
       raw: row.checkpoint,
@@ -305,7 +318,7 @@ export function boundTaskExecution(
       exitCode: 0,
     };
   };
-  return {...thread, receipt: receipt()};
+  return {...thread, receipt: receipt(), legacyTree};
 }
 
 export function pinnedVerificationAllowed(

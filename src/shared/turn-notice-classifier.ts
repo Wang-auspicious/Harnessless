@@ -68,6 +68,12 @@ export function codexThreadHasActiveWriter(message: string): boolean {
   return /\balready has an active writer\b/i.test(message);
 }
 
+export function isProviderUsageLimit(message: string): boolean {
+  return /FreeUsageLimitError|GoUsageLimitError|usage limit reached|hit your usage limit\b|insufficient_quota|quota exhausted|exceeded your current quota|monthly limit|daily limit/i.test(
+    message,
+  );
+}
+
 export function classifyTurnFailureText(input: {
   readonly rawText: string;
   readonly isEn?: boolean;
@@ -94,9 +100,8 @@ export function classifyTurnFailureText(input: {
   const statusCode = statusMatch ? Number(statusMatch[1]) : undefined;
 
   if (
-    /FreeUsageLimitError|GoUsageLimitError|usage limit reached|insufficient_quota|quota exhausted|exceeded your current quota|monthly limit|daily limit|额度上限|配额/i.test(
-      raw,
-    ) ||
+    isProviderUsageLimit(raw) ||
+    /额度上限|配额/.test(raw) ||
     (statusCode === 429 && /reset after\s+\d+[hm]/i.test(raw))
   ) {
     return {

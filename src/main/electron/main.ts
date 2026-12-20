@@ -422,6 +422,52 @@ async function bootstrapDesktop(): Promise<void> {
     },
   );
 
+  ipcMain.handle('harnessless:grant-recovery', async (ev, raw: unknown) => {
+    if (
+      !runtime ||
+      ev.sender !== mainWindow?.webContents ||
+      ev.senderFrame !== ev.sender.mainFrame ||
+      !isTrustedSenderFrame(ev.senderFrame, allowedFileUrl, allowedDevOrigin)
+    )
+      throw Error('Untrusted recovery caller.');
+    const input = asRecord(raw);
+    const key = (name: string) => reqString(input, name, 160);
+    const request = runtime.master.runAcceptance.grantRecovery({
+      sessionId: key('sessionId'),
+      repoId: key('repoId'),
+      workflowId: key('workflowId'),
+      runId: key('runId'),
+      taskId: key('taskId'),
+      threadId: input.threadId === null ? null : key('threadId'),
+      dispatchId: key('dispatchId'),
+    });
+    runtime.store.suite.onDecisionChanged?.();
+    try {
+      await runtime.master.collab.postToChannel(request.sessionId, {
+        requestId: 'budget-grant-' + request.dispatchId,
+        content:
+          '已确认仅针对工作流 ' +
+          request.workflowId +
+          ' 的任务 ' +
+          request.taskId +
+          ' 最新失败 ' +
+          request.dispatchId +
+          ' 追加一次。' +
+          (request.threadId
+            ? '核对原线程 ' +
+              request.threadId +
+              ' 的失败回执，沿用已有有效提案在原范围内定向续修。'
+            : '核对失败证据，只在满足原门禁时用 qa_acceptance_run 继续原验收 Run ' +
+              request.runId +
+              '。') +
+          '不改变硬上限、冻结范围或其他签批。',
+      });
+      return {notified: true};
+    } catch {
+      return {notified: false};
+    }
+  });
+
   ipcMain.handle(
     'harnessless:resolve-quality-acceptance',
     async (ev, raw: unknown) => {

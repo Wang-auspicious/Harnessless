@@ -5,7 +5,11 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
 import {turnHostPermission} from '../../src/main/session/project-operation-permission.ts';
-import {preflightDraft} from '../../src/main/spec-workflow/acceptance-draft.ts';
+import {
+  draftDiagnostic,
+  planReferences,
+  preflightDraft,
+} from '../../src/main/spec-workflow/acceptance-draft.ts';
 import {draftInputs} from '../../src/main/spec-workflow/draft-document-gate.ts';
 import {
   reviewDocuments,
@@ -161,6 +165,30 @@ test('draft rejection survives restart and only corrected QA coverage can advanc
       );
     const register = () =>
       service().reviseWorkflow(w.id, {acceptancePlan: args.acceptancePlan});
+    const testFile = 'docs/changes/demo/test.md';
+    const upstream = draftInputs(w, testFile);
+    assert.deepEqual(
+      planReferences(w, upstream).tasks.map(t => [t.taskId, t.requirements]),
+      [['T1', ['REQ-01', 'REQ-02']]],
+    );
+    const candidate = {
+      file: testFile,
+      content:
+        'AC-01 CRIT-R1-2 REQ-01 T1 shows result\n```acceptance-plan\n' +
+        JSON.stringify(plan) +
+        '\n```',
+    };
+    assert.equal(draftDiagnostic(w, [...upstream, candidate]), undefined);
+    assert.equal(
+      draftDiagnostic(w, [
+        ...upstream,
+        {
+          ...candidate,
+          content: candidate.content.replace('"taskId":"T1"', '"taskId":"T2"'),
+        },
+      ])?.errorCode,
+      'INVALID_TASK',
+    );
     publish({...plan, criteria: plan.criteria.slice(0, 1)});
     assert.throws(check, /missingRequirementIds.*REQ-02/);
     assert.throws(register, /missingRequirementIds.*REQ-02/);

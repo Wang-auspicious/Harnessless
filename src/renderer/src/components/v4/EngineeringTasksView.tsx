@@ -1044,6 +1044,17 @@ export function EngineeringTasksView({
                       ` · 独立验收 ${plan.completedCount}/${plan.totalCount}`,
                       ` · Verified ${plan.completedCount}/${plan.totalCount}`,
                     )}
+                {plan.historicalSignoffs && (
+                  <span>
+                    {' '}
+                    ·{' '}
+                    {t(
+                      language,
+                      `历史签收 ${plan.historicalSignoffs.passed.length}/${plan.totalCount}，执行身份缺失 ${plan.historicalSignoffs.missingExecutionIdentity.join('、')}`,
+                      `Historical approvals ${plan.historicalSignoffs.passed.length}/${plan.totalCount}, missing execution identity ${plan.historicalSignoffs.missingExecutionIdentity.join(', ')}`,
+                    )}
+                  </span>
+                )}
               </small>
             </h1>
             {progress.phases.map(phase => (

@@ -83,6 +83,18 @@ export interface ForgePreloadBridge {
   }>;
   coordinatorApprovalSetting?(enabled?: boolean): Promise<boolean>;
   inheritExternalMcpSetting?(enabled?: boolean): Promise<boolean>;
+  grantRecovery?(
+    input: Pick<
+      import('./quality-acceptance.ts').RecoveryRequest,
+      | 'sessionId'
+      | 'repoId'
+      | 'taskId'
+      | 'workflowId'
+      | 'threadId'
+      | 'dispatchId'
+      | 'runId'
+    >,
+  ): Promise<{notified: boolean}>;
   resolveQualityAcceptance?(input: {
     readonly sessionId: string;
     readonly taskId: string;

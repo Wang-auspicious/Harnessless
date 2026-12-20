@@ -1,3 +1,4 @@
+import {initChiefThreadSchema} from '../../src/main/persistence/chief-thread-schema.ts';
 import {
   protectTest,
   semanticEdits,
@@ -16,6 +17,8 @@ import {OrchestrationStore} from '../../src/main/orchestration/store.ts';
 import {
   codingBudget,
   codingFailure,
+  incompleteCheck,
+  frozenDispatch,
   verificationStarted,
 } from '../../src/main/orchestration/coding-budget.ts';
 
@@ -148,4 +151,95 @@ test('acceptance corrections and workflow ceiling remain separate from business'
   assert.equal(budgetState(rows, 3).reason, 'REVISION_LIMIT');
   assert.equal(budgetState(rows, 3).remaining.business, 3);
   assert.equal(budgetState(rows.slice(0, 1), 80).reason, 'RESOURCE_LIMIT');
+});
+
+test('a browser launch interrupted before execution keeps the bound dispatch without spending a tested candidate', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    const orch = new OrchestrationStore(db);
+    initChiefThreadSchema(db);
+    db.exec(
+      "CREATE TABLE v4_master_sessions(id TEXT PRIMARY KEY); INSERT INTO v4_master_sessions VALUES('session')",
+    );
+    orch.qualityAdmission = () => {};
+    const run = orch.createRun({sessionId: 'session', objective: 'exercise'});
+    const task = orch.createTask({
+      runId: run.id,
+      title: 'scope',
+      spec: 'contract',
+      quality: {workflowId: 'wf', stage: 'coding'},
+    });
+    const dispatch = () =>
+      orch.dispatchTask({
+        runId: run.id,
+        taskId: task.id,
+        worktreePath: 'tree',
+        providerKey: 'codex',
+        assigneeHandle: 'core-builder',
+        immediateStart: true,
+        retryFailed: true,
+        frozenCard: {
+          repo: 'project',
+          workflow: 'wf',
+          card: 'card-A',
+          fingerprint: 'snapshot',
+          owner: 'core-builder',
+          lane: 'business',
+        },
+      });
+    const first = dispatch();
+    db.prepare(
+      "INSERT INTO chief_threads(id,session_id,source_session_id,repo_id,bot_id,title,goal,mode,status,scope_json,updated_at,orca_task_id,dispatch_id,worktree_path) VALUES('thread','session','session','project','core-builder','task','g','coding','running','[]','now',?,?,'tree')",
+    ).run(task.id, first.dispatch.id);
+    const owner = () =>
+      frozenDispatch(db, 'session', 'project', 'wf', 'card-A');
+    assert.equal(owner()?.task, task.id);
+    for (const key of [
+      ['session', 'project', 'wf', task.id],
+      ['foreign', 'project', 'wf', 'card-A'],
+      ['session', 'project', 'other', 'card-A'],
+      ['session', 'other', 'wf', 'card-A'],
+    ] as const)
+      assert.equal(
+        frozenDispatch(db, key[0], key[1], key[2], key[3]),
+        undefined,
+      );
+    verificationStarted(db, first.dispatch.id, 'a', 'proposal');
+    incompleteCheck(db, first.dispatch.id, 'infrastructure');
+    const fail = (d: typeof first) =>
+      orch.settleWorkerReport({
+        dispatchCapability: d.dispatchCapability,
+        taskId: task.id,
+        dispatchId: d.dispatch.id,
+        outcome: 'failed',
+        result: {reason: 'failed'},
+      });
+    assert.equal(
+      codingFailure(db, first.dispatch.id, 'failed'),
+      'infrastructure',
+    );
+    fail(first);
+    assert.equal(codingBudget(db, task.id)?.candidates, 0);
+    const second = dispatch();
+    assert.equal(owner(), undefined);
+    verificationStarted(db, second.dispatch.id, 'a', 'proposal');
+    assert.equal(
+      codingFailure(
+        db,
+        second.dispatch.id,
+        'failed assertion containing ENOENT and PNG_CONTEXT',
+      ),
+      'verification',
+    );
+    fail(second);
+    incompleteCheck(db, second.dispatch.id, 'context');
+    assert.equal(codingBudget(db, task.id)?.candidates, 1);
+    const third = dispatch();
+    assert.throws(
+      () => verificationStarted(db, third.dispatch.id, 'a', 'proposal'),
+      /NO_PROGRESS/,
+    );
+  } finally {
+    db.close();
+  }
 });

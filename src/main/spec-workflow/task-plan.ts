@@ -2,6 +2,7 @@ import {posix} from 'node:path';
 import {parseCommandChain} from '../verification/sandbox/command-chain.ts';
 import {isConfiguredVerifyCommand} from '../../shared/repository-verification.ts';
 import {isSafeRelativeFilePath} from './scoped-file-path.ts';
+import {eligibleData, permittedSource} from './local-task-files.ts';
 import {localCheckCommands} from './local-task-command.ts';
 import {plannedInitialTest} from './initial-verification.ts';
 import {
@@ -23,7 +24,9 @@ const MAX_VERIFY_LENGTH = 500;
 export const taskOwnership =
   'Each tasks.md row assigns an implementation deliverable to core-builder. Independent QA belongs in test.md under the same task ID. The builder can produce evidence but cannot approve it.';
 
-export const taskCheckFormat = `Use one direct verify command of at most ${MAX_VERIFY_LENGTH} characters. The host parses && into direct steps and never sends the chain to a shell. Put longer checks in a scoped project script and manual checks in test.md.`;
+const taskInputs =
+  'Use inputs only for existing read-only project data, source files or check scripts. Never list change documents, package manifests or writable files there. Specifications are provided separately. In JSON use [] for absent inputs or generated outputs. In Markdown omit empty inputs and generated tags.';
+export const taskCheckFormat = `${taskInputs} Use one direct verify command of at most ${MAX_VERIFY_LENGTH} characters. The host parses && into direct steps and never sends the chain to a shell. Put longer checks in a scoped project script and manual checks in test.md.`;
 const line = dslString(1200, 1, /^[^\r\n]+$/);
 const taskFile = dslString(200, 1, /^[^\s,;|:<>]+$/);
 const fileList = dslOptional(dslArray(taskFile));
@@ -253,6 +256,12 @@ export function taskDispatchErrors(parsed: ParsedTasksMdResult) {
     );
   for (const task of parsed.tasks) {
     if (task.parentId || task.checked || !task.verifyCommand) continue;
+    for (const file of task.inputs ?? []) {
+      if (!eligibleData(file) && !permittedSource(file))
+        errors.push(
+          `Line ${task.lineNumber} invalid input ${file}. ${taskInputs}`,
+        );
+    }
     const issue = verifyCommandIssue(task.verifyCommand);
     if (issue) errors.push(`Line ${task.lineNumber} verify command: ${issue}`);
   }
@@ -326,7 +335,7 @@ export function taskPlanErrors(
       errors.push(
         'Line ' +
           task.lineNumber +
-          ' needs a builder and generated output in scope plus a check script in scope or read-only inputs. Use two direct commands separated by &&. Keep a generated file in one integration task.',
+          ' needs a builder and generated build outputs (.html, .svg, .css or .json) in scope plus a check script in scope or read-only inputs. Use two direct commands separated by &&. Keep a generated file in one integration task.',
       );
     const writable = new Set(task.scope?.map(path => path.toLowerCase()));
     for (const file of task.inputs ?? []) {

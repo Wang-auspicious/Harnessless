@@ -17,7 +17,10 @@ export function visualScope(
 ) {
   const images = paths.filter(p => /\.png$/i.test(p));
   if (!images.length) return;
-  const doc = 'docs/changes/' + plan.changeId + '/verification.md';
+  const doc =
+    paths.find(p =>
+      /^artifacts\/(?:[\w-]+\/)*(?:verification|test-report)\.md$/.test(p),
+    ) ?? 'docs/changes/' + plan.changeId + '/verification.md';
   const command = plan.taskTest ?? '';
   const tests = frozenTestFiles(command);
   if (

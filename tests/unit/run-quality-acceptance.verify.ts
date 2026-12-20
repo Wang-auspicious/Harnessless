@@ -1,3 +1,9 @@
+import {TestPilotCandidate} from '../../src/main/verification/testpilot-candidate.ts';
+import {
+  failedAssertion,
+  diagnosedFinding,
+} from '../../src/main/verification/testing/assertion-diagnosis.ts';
+import {repairLane} from '../../src/main/verification/testing/run-acceptance.ts';
 import {existingChange} from './existing-change.ts';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
@@ -360,6 +366,76 @@ test('combines real operations', () => assert.equal(add(add(2, 3), add(1, 4)), 1
     const failing = dispatch(module.id);
     const failed = await quality.execute(module.id, failing.dispatch.id);
     assert.equal(failed?.reports[0]?.report.cases[0]?.status, 'failed');
+    assert.ok(failed);
+    const selected = readAcceptancePlan(
+      workflow.acceptancePlan,
+      workflow.requirements.map(r => r.reqId),
+    );
+    const failure = failedAssertion(
+      failed.findings ?? [],
+      failed.reports,
+      selected.criteria.map(c => ({...c, taskId: '1.1.1'})),
+    );
+    assert.ok(failure);
+    const {issue, criterion, file, log} = failure;
+    const scope = ['math.mjs', file];
+    assert.equal(
+      repairLane(failed, issue, criterion, scope, selected.suites),
+      undefined,
+    );
+    const files = new Map(
+      scope.map(path => [path, readFileSync(join(workspace, path), 'utf8')]),
+    );
+    const reply = {
+      id: issue.id,
+      criterionId: criterion.id,
+      kind: 'implementation',
+      file: 'math.mjs',
+      quote: files.get('math.mjs')!.trim(),
+      observed: log.trim().slice(0, 100),
+      reason: 'The operator subtracts instead of adding.',
+    };
+    const diagnose = (overrides: Partial<typeof reply>) =>
+      diagnosedFinding(
+        failure,
+        files,
+        JSON.stringify({...reply, ...overrides}),
+        'read-only',
+      );
+    assert.equal(diagnose({observed: 'invented result'}), undefined);
+    assert.equal(diagnose({file}), undefined);
+    assert.equal(diagnose({criterionId: 'foreign'}), undefined);
+    const localized = diagnose({});
+    assert.ok(localized);
+    assert.equal(
+      repairLane(
+        {...failed, charge: 'business', findings: [localized]},
+        localized,
+        criterion,
+        scope,
+        selected.suites,
+      ),
+      'business',
+    );
+    const bug = diagnose({
+      file,
+      kind: 'verification',
+      quote: files.get(file)!.trim(),
+    });
+    assert.ok(bug);
+    const diagnosed = {
+      ...failed,
+      charge: 'acceptance' as const,
+      findings: [bug],
+    };
+    assert.equal(
+      repairLane(diagnosed, bug, criterion, scope, selected.suites),
+      'acceptance',
+    );
+    assert.equal(
+      repairLane(diagnosed, bug, criterion, ['math.mjs'], selected.suites),
+      undefined,
+    );
     done(failing);
     assert.equal(orch.getDispatch(failing.dispatch.id)?.status, 'completed');
     assert.equal(orch.getTask(module.id)?.status, 'failed');
@@ -504,6 +580,20 @@ test('combines real operations', () => assert.equal(add(add(2, 3), add(1, 4)), 1
       'BLOCKED',
     );
     done(system);
+    const locale = process.env.LC_ALL;
+    try {
+      process.env.LC_ALL = locale === 'C' ? 'en_US' : 'C';
+      assert.equal(
+        (await quality.card(session.id, acceptance.id)).status,
+        'STALE',
+      );
+      await assert.rejects(
+        quality.decide(session.id, acceptance.id, candidate.id, 'approve', ''),
+      );
+    } finally {
+      if (locale === undefined) delete process.env.LC_ALL;
+      else process.env.LC_ALL = locale;
+    }
     assert.equal(
       (await quality.card(session.id, acceptance.id)).status,
       'REVIEW_REQUIRED',
@@ -547,6 +637,26 @@ test('combines real operations', () => assert.equal(add(add(2, 3), add(1, 4)), 1
       (await quality.card(session.id, acceptance.id)).history[0]?.evidenceId,
       candidate.id,
     );
+    const pilot = new TestPilotCandidate(new SandboxProcessRunner());
+    const testFile = 'tests/add.test.mjs';
+    const filePath = join(workspace, testFile);
+    const source = readFileSync(filePath, 'utf8');
+    const changedSuite = async (content: string, owner = [testFile]) => {
+      writeFileSync(filePath, content);
+      git('add', '--', testFile);
+      return pilot.extendsSuite(
+        workspace,
+        candidate.revision,
+        git('write-tree'),
+        [testFile],
+        owner,
+      );
+    };
+    const extended =
+      source + "\ntest('zero', () => assert.equal(add(0, 0), 0));\n";
+    assert.equal(await changedSuite(extended), true);
+    assert.equal(await changedSuite(extended, ['tests/other.test.mjs']), false);
+    assert.equal(await changedSuite(extended.replace('3), 5', '3), 1')), false);
   } finally {
     store.close();
     if (trusted === undefined)

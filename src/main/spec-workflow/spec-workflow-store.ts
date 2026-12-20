@@ -1,3 +1,4 @@
+import {checkSourceWrite} from './user-input.ts';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {lstatSync, readFileSync} from 'node:fs';
@@ -10,21 +11,26 @@ import type {DatabaseSync} from 'node:sqlite';
 import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
 
 export function packageEntry(root: string, path: string, directory = false) {
-  if (!isSafeRelativeFilePath(path)) return false;
+  return projectEntry(root, path, directory) === 'available';
+}
+
+export function projectEntry(root: string, path: string, directory: boolean) {
+  if (!isSafeRelativeFilePath(path)) return 'unsafe';
   try {
     let current = root;
     const parts = path.split('/');
     for (const [i, part] of parts.entries()) {
       current = join(current, part);
       const stat = lstatSync(current, {throwIfNoEntry: false});
-      if (!stat || stat.isSymbolicLink()) return false;
+      if (!stat) return 'missing';
+      if (stat.isSymbolicLink()) return 'unsafe';
       if (i === parts.length - 1 && !directory)
-        return stat.isFile() && stat.nlink === 1;
-      if (!stat.isDirectory()) return false;
+        return stat.isFile() && stat.nlink === 1 ? 'available' : 'unsafe';
+      if (!stat.isDirectory()) return 'unsafe';
     }
-    return directory;
+    return directory ? 'available' : 'unsafe';
   } catch {
-    return false;
+    return 'unsafe';
   }
 }
 
@@ -103,7 +109,9 @@ export class SpecWorkflowStore {
   }
 
   save(workflow: RequirementSpecWorkflow): RequirementSpecWorkflow {
-    this.db
+    const prior = this.history(workflow.id);
+    checkSourceWrite(prior, workflow);
+    const stored = this.db
       .prepare(
         `INSERT INTO req_spec_workflows
           (id, change_id, workspace_path, status, review_group_id, record_json, created_at, updated_at)
@@ -114,7 +122,8 @@ export class SpecWorkflowStore {
           status = excluded.status,
           review_group_id = excluded.review_group_id,
           record_json = excluded.record_json,
-          updated_at = excluded.updated_at`,
+          updated_at = excluded.updated_at
+          WHERE json_extract(req_spec_workflows.record_json,'$.userInput.digest') IS ?`,
       )
       .run(
         workflow.id,
@@ -125,7 +134,10 @@ export class SpecWorkflowStore {
         JSON.stringify(workflow),
         workflow.createdAt,
         workflow.updatedAt,
+        prior?.userInput?.digest ?? null,
       );
+    if (!stored.changes)
+      throw Error('Source changed concurrently. Reload the current workflow.');
     return workflow;
   }
 

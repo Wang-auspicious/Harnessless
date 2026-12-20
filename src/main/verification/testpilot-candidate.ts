@@ -332,6 +332,57 @@ export class TestPilotCandidate {
       : null;
   }
 
+  async extendsSuite(
+    checkout: string,
+    base: string,
+    head: string,
+    files: readonly string[],
+    owned: readonly string[],
+  ) {
+    if (![base, head].every(id => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(id)))
+      return false;
+    let extensions = 0;
+    for (const file of files) {
+      if (!/^tests\/[\w-]+\.(?:test|spec)\.[cm]?js$/.test(file)) return false;
+      const entries = await Promise.all(
+        [base, head].map(async id =>
+          /^100(644|755) blob ([0-9a-f]+)\t/.exec(
+            await this.git.git(checkout, ['ls-tree', id, '--', file]),
+          ),
+        ),
+      );
+      const [before, after] = entries;
+      if (!before || !after || before[1] !== after[1]) return false;
+      if (before[2] === after[2]) continue;
+      if (!owned.includes(file)) return false;
+      const versions: string[] = [];
+      for (const oid of [before[2]!, after[2]!]) {
+        const size = Number(
+          await this.git.git(checkout, ['cat-file', '-s', oid]),
+        );
+        if (!(size > 0 && size <= 128000)) return false;
+        const text = await this.git.git(checkout, ['cat-file', 'blob', oid]);
+        if (
+          Buffer.byteLength(text) !== size ||
+          text.includes('\0') ||
+          text.includes('\uFFFD')
+        )
+          return false;
+        versions.push(text);
+      }
+      const prefix = versions[0]!;
+      const suffix = versions[1]!.slice(prefix.length);
+      if (
+        !versions[1]!.startsWith(prefix) ||
+        !suffix.trim() ||
+        (!prefix.endsWith('\n') && !/^\r?\n/.test(suffix))
+      )
+        return false;
+      extensions++;
+    }
+    return extensions > 0;
+  }
+
   async testingContext(
     checkout: string,
     plan: TestPlan,

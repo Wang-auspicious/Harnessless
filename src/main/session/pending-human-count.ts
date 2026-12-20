@@ -13,7 +13,7 @@ export async function pendingAcceptanceCount(runtime: ForgeRuntime) {
  AND NOT EXISTS(SELECT 1 FROM v4_removed_conversations WHERE session_id=r.session_id)`,
     )
     .all();
-  let n = 0;
+  let n = runtime.master.runAcceptance.pendingRecoveries({all: true}).length;
   for (const task of candidates) {
     const card = await runtime.master.runAcceptance
       .card(String(task.session_id), String(task.id))

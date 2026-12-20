@@ -1,3 +1,4 @@
+import {requireTrace, extractAtoms} from './requirement-trace.ts';
 import {suiteIssues} from '../verification/testing/qa-lead.ts';
 import type {ForgeStore} from '../persistence/database.ts';
 import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
@@ -66,6 +67,99 @@ function keys(obj: Fields, allowed: string, path: string) {
       expectedSchema: planInstructions,
     });
 }
+type DraftFiles = ReturnType<typeof reviewDocuments>;
+function linkedCards(w: RequirementSpecWorkflow, docs: DraftFiles) {
+  const tasks = parseTasksMarkdown(
+    docs.find(d => d.file.endsWith('/tasks.md'))?.content ?? '',
+    w.changeId,
+  );
+  const cards = tasks.tasks.filter(t =>
+    docs.some(d =>
+      d.file.endsWith(
+        '/' +
+          (t.specFile ||
+            'tasks/' + (/^T/i.test(t.id) ? t.id : 'Task-' + t.id) + '.md'),
+      ),
+    ),
+  );
+  return {tasks, cards};
+}
+export function planReferences(w: RequirementSpecWorkflow, docs: DraftFiles) {
+  const {cards} = linkedCards(w, docs);
+  const {atoms} = extractAtoms(
+    w,
+    docs.find(d => d.file.endsWith('/prd.md'))?.content ?? '',
+  );
+  return {
+    tasks: cards.map(t => ({
+      taskId: t.id,
+      requirements: t.reqIds,
+      scope: t.scope,
+      verify: t.verifyCommand,
+    })),
+    requirements: w.requirements.map(({reqId}) => ({
+      requirementId: reqId,
+      sourceIds: [
+        ...new Set(
+          atoms.filter(a => a.requirement === reqId).map(a => a.source),
+        ),
+      ],
+    })),
+  };
+}
+export function disputedChecks(w: RequirementSpecWorkflow) {
+  const last = w.reviewRounds.at(-1);
+  const ids = new Map<string, string>();
+  if (
+    !draftScope(w) ||
+    w.status !== 'changes_requested' ||
+    !w.userInput ||
+    !last?.sourceCheck?.operationId ||
+    !last.sourceCheck.sessionId ||
+    !last.sourceCheck.actualModel ||
+    last.reviewStage !== 'tasks_and_test' ||
+    last.outcome !== 'changes_requested' ||
+    !last.replies.some(
+      r => r.botId === 'independent-critic' && r.status === 'completed',
+    ) ||
+    w.reviewRounds.some(
+      r => r.reviewStage === 'tasks_and_test' && r.outcome === 'approved',
+    )
+  )
+    return ids;
+  for (const f of w.critiqueFindings) {
+    if (
+      !w.reviewRounds.some(
+        r =>
+          r.round === f.round &&
+          r.reviewStage === 'tasks_and_test' &&
+          r.outcome === 'changes_requested' &&
+          r.effectiveDigest &&
+          r.effectiveDigest === last.effectiveDigest &&
+          r.sourceCheck?.sessionId &&
+          r.sourceCheck.operationId &&
+          r.replies.some(
+            reply =>
+              reply.botId === 'independent-critic' &&
+              reply.status === 'completed',
+          ),
+      ) ||
+      f.status !== 'open' ||
+      f.severity !== 'blocking' ||
+      f.authorBotId !== 'independent-critic' ||
+      f.targetDoc.split('#')[0] !== 'docs/changes/' + w.changeId + '/test.md' ||
+      f.contract?.category !== 'test' ||
+      f.contract.owner !== 'qa-visual-verifier' ||
+      !f.contract.closure.trim()
+    )
+      continue;
+    for (const ac of f.contract.evidence.match(/\bAC-[\w-]+(?:\.[\w-]+)*/g) ??
+      [])
+      ids.set(ac, f.contract.requirement);
+  }
+  return ids;
+}
+
 export function compileDraft(
   w: RequirementSpecWorkflow,
   input: unknown,
@@ -131,6 +225,46 @@ export function compileDraft(
     issues.push(
       'integrationGroups is [] unless grouping existing unit suites. Each group requires tasks:[Module/Name,...], earlyCoding:[] and a distinct suite object. Keep integration cases in ordinary integration suites when no bottom-up group is needed.',
     );
+  if (w.userInput && Array.isArray(plan.criteria)) {
+    const {cards} = linkedCards(w, docs);
+    const unmapped: string[] = [];
+    const invalidTasks: string[] = [];
+    for (const item of plan.criteria.slice(0, 100)) {
+      const c = record(item);
+      if (typeof c.id !== 'string') continue;
+      if (
+        c.required === true &&
+        c.kind !== 'human_visual' &&
+        !suites.some(s =>
+          Object.hasOwn(record(s.acceptanceCases), String(c.id)),
+        )
+      )
+        unmapped.push(c.id);
+      if (
+        typeof c.taskId === 'string' &&
+        !cards.some(
+          t =>
+            t.id ===
+              String(c.taskId)
+                .trim()
+                .replace(/^Task-(?=\d)/i, '') &&
+            t.reqIds.includes(String(c.requirementId)),
+        )
+      )
+        invalidTasks.push(c.id);
+    }
+    if (issues.length || unmapped.length > 0) {
+      if (unmapped.length)
+        issues.push(
+          'Missing executable acceptanceCases for ' + unmapped.join(', '),
+        );
+      if (invalidTasks.length)
+        issues.push(
+          'Use registered task/requirement pairs for ' +
+            invalidTasks.join(', '),
+        );
+    }
+  }
   if (issues.length)
     reject('INVALID_MAPPING', 'policy.tasks', {
       issues,
@@ -145,19 +279,7 @@ export function compileDraft(
       expectedSchema: planInstructions,
     });
   const reqs = w.requirements.map(r => r.reqId);
-  const tasks = parseTasksMarkdown(
-    docs.find(d => d.file.endsWith('/tasks.md'))?.content ?? '',
-    w.changeId,
-  );
-  const cards = tasks.tasks.filter(t =>
-    docs.some(d =>
-      d.file.endsWith(
-        '/' +
-          (t.specFile ||
-            'tasks/' + (/^T/i.test(t.id) ? t.id : 'Task-' + t.id) + '.md'),
-      ),
-    ),
-  );
+  const {tasks, cards} = linkedCards(w, docs);
   const allowedIds = cards.map(t => t.id);
   if (
     tasks.errors.length ||
@@ -277,7 +399,11 @@ export function compileDraft(
         'file operation expected addends column',
         path + '.tableCheck',
       );
-    keys(c, 'id taskId requirementId required kind condition tableCheck', path);
+    keys(
+      c,
+      'id taskId requirementId required kind condition tableCheck sourceIds',
+      path,
+    );
     if (
       typeof c.id !== 'string' ||
       !/^AC-(?!ID$)[A-Za-z0-9][\w.-]*$/i.test(c.id) ||
@@ -380,6 +506,7 @@ export function compileDraft(
           }),
       );
     });
+    const disputed = disputedChecks(w);
     const preserve = Array.isArray(previous.criteria)
       ? previous.criteria.map(record).flatMap(old => {
           const current = criteria.find(c => c.id === old.id);
@@ -390,6 +517,17 @@ export function compileDraft(
             const ac = old.id;
             const dest = suites.find(s => hasCase(s, ac) && scoped(ac, s));
             if (dest) {
+              if (
+                disputed.get(ac) === old.requirementId &&
+                old.taskId === current.taskId &&
+                current.required === true &&
+                typeof current.condition === 'string' &&
+                current.condition.trim() &&
+                !/\b(?:skip|waive|disable|ignore)\b|跳过|豁免|无需验收/i.test(
+                  current.condition,
+                )
+              )
+                before.condition = current.condition;
               before.taskId = current.taskId;
               const files = dest.files;
               if (
@@ -427,13 +565,18 @@ export function compileDraft(
       reject(
         'CONTRACT_CHANGE',
         'acceptancePlan',
-        {preserve, changedSuites: changed},
+        {
+          preserve,
+          changedSuites: changed,
+          disputedConditions: [...disputed.keys()],
+        },
         remap
-          ? 'QA must restore the listed criteria exactly. Keep every check. Only rebind cases to authorized task files with equivalent or stronger execution. For genuine requirement conflicts use impact analysis.'
+          ? 'Restore the listed criteria. A current independent rejection permits QA to correct only its disputed condition and executable check in this unapproved draft. Keep all obligations and bindings. Only rebind cases to authorized task files with equivalent or stronger execution. For genuine requirement conflicts use impact analysis.'
           : 'Use impact analysis and explicit change review before replacing existing checks.',
         remap,
       );
   }
+  requireTrace({...w, acceptancePlan: plan}, docs, 'tasks_and_test');
   return plan;
 }
 
@@ -447,9 +590,12 @@ export function validDraft(w: RequirementSpecWorkflow, input: unknown) {
   }
 }
 
-export function draftDiagnostic(w: RequirementSpecWorkflow) {
+export function draftDiagnostic(
+  w: RequirementSpecWorkflow,
+  docs: DraftFiles = reviewDocuments(w),
+) {
   try {
-    compileDraft(w, {fromTest: true}, reviewDocuments(w));
+    compileDraft(w, {fromTest: true}, docs);
   } catch (e) {
     if (e instanceof ForgeError && e.details?.errorCode) return e.details;
     throw e;

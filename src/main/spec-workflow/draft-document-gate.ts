@@ -1,3 +1,4 @@
+import {extractAtoms} from './requirement-trace.ts';
 import {draftScope} from './acceptance-draft.ts';
 import {
   taskDispatchErrors,
@@ -144,6 +145,18 @@ export function nextDraftDocument(workflow: RequirementSpecWorkflow) {
   if (!files.includes('proposal.md'))
     return {botId: 'pm-analyst', file: 'proposal.md'};
   if (!files.includes('prd.md')) return {botId: 'pm-analyst', file: 'prd.md'};
+  if (workflow.userInput) {
+    const [prd] = reviewDocuments(workflow, file => file === prefix + 'prd.md');
+    const result = extractAtoms(workflow, prd!.content);
+    if (result.issues.length)
+      return {
+        botId: 'pm-analyst',
+        file: 'prd.md',
+        issues: result.issues
+          .slice(0, 12)
+          .map(i => [i.code, i.source, i.detail].join(' ')),
+      };
+  }
   if (workflow.triage?.requiresDesignDoc && !files.includes('design.md'))
     return {botId: 'architect-lead', file: 'design.md'};
   const needSpec = workflow.modules.find(

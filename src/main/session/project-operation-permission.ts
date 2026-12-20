@@ -1,10 +1,19 @@
-import {codingBudget} from '../orchestration/coding-budget.ts';
+import {
+  permittedBuildPath,
+  permittedSource,
+} from '../spec-workflow/local-task-files.ts';
+import {readAcceptancePlan} from '../verification/testing/acceptance-plan.ts';
+import {codingBudget, frozenDispatch} from '../orchestration/coding-budget.ts';
 import {validReviewFilter} from '../codex/codex-review-files.ts';
-import {failedIntegratedNode} from './session-plan-projection.ts';
+import {
+  failedIntegratedNode,
+  type IntegratedRepairSource,
+} from './session-plan-projection.ts';
 import {validDraft} from '../spec-workflow/acceptance-draft.ts';
 import {
   availableWorkflow,
   packageEntry,
+  projectEntry,
 } from '../spec-workflow/spec-workflow-store.ts';
 import {
   boundLocalTask,
@@ -15,6 +24,7 @@ import {localCheckCommands} from '../spec-workflow/local-task-command.ts';
 import {inWorkflowScope} from './workflow-scope.ts';
 import {
   frozenExecution,
+  boundTaskExecution,
   integrationState,
   independentRetryBase,
   pinnedVerificationAllowed,
@@ -101,6 +111,7 @@ export function checkThreadOperation(
   toolName: string,
   args: Args,
   workflow: (id: string) => RequirementSpecWorkflow | null | undefined,
+  acceptance?: AutoScope['acceptance'],
 ) {
   if (
     typeof args.threadId === 'string' &&
@@ -172,7 +183,7 @@ export function checkThreadOperation(
       !(
         typeof args.instruction === 'string' &&
         args.instruction.trim() &&
-        failedIntegratedNode(store, session.id, args.threadId)
+        failedIntegratedNode(store, session.id, args.threadId, acceptance)
       )
     )
       throw Error(
@@ -255,6 +266,7 @@ export function projectControlOperation(
 }
 
 interface AutoScope {
+  acceptance?: IntegratedRepairSource;
   verifyFrozen?(workflowId: string): boolean;
   workflows(): readonly RequirementSpecWorkflow[];
   enabled(botId: string): boolean;
@@ -262,6 +274,37 @@ interface AutoScope {
   sameRoute?(botId: string, cli: unknown, model: unknown): boolean;
 }
 
+function draftRequirements(value: unknown) {
+  if (value === undefined) return true;
+  if (!Array.isArray(value) || value.length > 200) return false;
+  const ids = new Set<string>();
+  const fields = [
+    'reqId',
+    'title',
+    'detail',
+    'verificationCheck',
+    'owner',
+    'deltaKind',
+  ];
+  return value.every(item => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
+    const row = item as Record<string, unknown>;
+    if (
+      !Object.keys(row).every(k => fields.includes(k) || k === 'moduleName') ||
+      !fields.every(k => typeof row[k] === 'string' && row[k].trim()) ||
+      !Object.values(row).every(
+        v => typeof v === 'string' && v.length <= 8000 && !v.includes('\0'),
+      ) ||
+      !['ADDED', 'MODIFIED', 'REMOVED'].includes(String(row.deltaKind)) ||
+      !/^REQ-[\w-]{1,96}$/.test(String(row.reqId)) ||
+      ids.has(String(row.reqId)) ||
+      !/^[\w-]{1,80}$/.test(String(row.owner))
+    )
+      return false;
+    ids.add(String(row.reqId));
+    return true;
+  });
+}
 function routineOperation(
   tool: string,
   args: Args,
@@ -273,6 +316,107 @@ function routineOperation(
     Object.keys(args).every(k => keys.includes(k));
   const bot = args.botId;
   if (tool === 'bot_list' || tool === 'workspace_list_projects') return only();
+  if (
+    tool === 'qa_acceptance_run' &&
+    (args.mode === 'run' || args.mode === undefined)
+  ) {
+    if (
+      !only('mode', 'workflowId', 'retryRunId', 'runTitle') ||
+      typeof args.workflowId !== 'string' ||
+      (args.runTitle !== undefined &&
+        (typeof args.runTitle !== 'string' ||
+          args.runTitle.length > 240 ||
+          /[\0\r\n]/.test(args.runTitle))) ||
+      process.env['HARNESSLESS_ALLOW_TRUSTED_TESTPILOT'] !== '1'
+    )
+      return false;
+    const wf = scope.workflows().find(w => w.id === args.workflowId);
+    if (
+      !wf ||
+      wf.status !== 'handed_off' ||
+      !wf.integrity?.ok ||
+      !wf.freezeManifest ||
+      relative(session.workspacePath, wf.workspacePath) ||
+      !scope.enabled('independent-critic') ||
+      !scope.enabled('qa-visual-verifier') ||
+      !scope.verifyFrozen?.(wf.id) ||
+      !wf.taskBindings?.length ||
+      !wf.taskBindings.every(
+        t =>
+          t.frozenAt === wf.freezeManifest?.frozenAt &&
+          scope.ownsFrozenTask?.(t.taskId),
+      )
+    )
+      return false;
+    try {
+      if (
+        args.retryRunId !== undefined &&
+        (typeof args.retryRunId !== 'string' ||
+          !store.db
+            .prepare(
+              "SELECT 1 FROM orch_runs r JOIN orch_tasks t ON t.run_id=r.id JOIN orch_task_quality q ON q.task_id=t.id WHERE r.id=? AND r.session_id=? AND r.status='active' AND json_extract(q.binding_json,'$.stage')='system' AND json_extract(q.binding_json,'$.workflowId')=?",
+            )
+            .get(args.retryRunId, session.id, wf.id))
+      )
+        return false;
+      const plan = readAcceptancePlan(
+        wf.acceptancePlan,
+        wf.requirements.map(r => r.reqId),
+      );
+      if (!plan.suites.size) return false;
+      const repo = session.repoId && store.getRepository(session.repoId);
+      if (
+        !repo ||
+        wf.repoId !== repo.id ||
+        wf.userInput?.sessionId !== session.id
+      )
+        return false;
+      const allowed = new Set<string>();
+      for (const binding of wf.taskBindings) {
+        const owner = frozenDispatch(
+          store.db,
+          session.id,
+          repo.id,
+          wf.id,
+          binding.taskId,
+        );
+        const bound = boundTaskExecution(store, session.id, {
+          ...binding,
+          workflowId: wf.id,
+        });
+        if (
+          !owner ||
+          owner.status !== 'completed' ||
+          owner.task_status !== 'completed' ||
+          !bound?.receipt ||
+          bound.id !== owner.id
+        )
+          return false;
+        const frozen = frozenExecution(
+          wf,
+          binding.taskId,
+          JSON.parse(String(owner.scope_json)),
+          repo.verifyCommand,
+        );
+        if (!frozen.entry || owner.fingerprint !== frozen.fingerprint)
+          return false;
+        for (const file of frozen.task.scope ?? []) allowed.add(file);
+      }
+      return [...plan.suites.values()].every(
+        suite =>
+          ['node', 'playwright'].includes(suite.framework) &&
+          !suite.double &&
+          suite.files.length > 0 &&
+          suite.files.every(
+            file =>
+              allowed.has(file) &&
+              /^tests\/[\w-]+\.(?:test|spec)\.[cm]?js$/.test(file),
+          ),
+      );
+    } catch {
+      return false;
+    }
+  }
   if (tool === 'qa_acceptance_run' && args.mode === 'node')
     return (
       only('mode', 'taskId', 'artifacts', 'workflowId', 'runTitle') &&
@@ -457,7 +601,12 @@ function routineOperation(
         .get(threadId);
       if (!saved) return false;
       const binding = JSON.parse(String(saved.data_json));
-      const repair = failedIntegratedNode(store, session.id, threadId);
+      const repair = failedIntegratedNode(
+        store,
+        session.id,
+        threadId,
+        scope.acceptance,
+      );
       const beforeDispatch =
         tool === 'thread_resume' &&
         row.orca_task_id &&
@@ -545,9 +694,9 @@ function routineOperation(
       );
       if (
         (repair
-          ? plan.initial ||
-            state.latest?.commit !== repair ||
-            state.latest.taskId !== binding.taskId ||
+          ? state.latest?.commit !== repair.commit ||
+            repair.taskId !== binding.taskId ||
+            (!repair.system && state.latest.taskId !== binding.taskId) ||
             state.checkpoints.filter(c => c.taskId === binding.taskId).length >=
               3
           : state.done.has(plan.task.id)) ||
@@ -796,7 +945,15 @@ function routineOperation(
     return false;
   if (args.action === 'ground')
     return (
-      only('action', 'changeId', 'rawRequest', 'nonGoals', 'extraGuidance') &&
+      only(
+        'action',
+        'changeId',
+        'rawRequest',
+        'nonGoals',
+        'extraGuidance',
+        'requirements',
+      ) &&
+      draftRequirements(args.requirements) &&
       (args.extraGuidance === undefined ||
         (typeof args.extraGuidance === 'string' &&
           args.extraGuidance.length <= 4000 &&
@@ -824,7 +981,14 @@ function routineOperation(
         typeof args.workflowId === 'string' ||
         typeof change === 'string') &&
       validReviewFields &&
+      (args.sourcePage === undefined ||
+        (args.action === 'status' &&
+          typeof args.workflowId === 'string' &&
+          typeof args.sourcePage === 'number' &&
+          Number.isSafeInteger(args.sourcePage) &&
+          args.sourcePage > 0)) &&
       only(
+        'sourcePage',
         'action',
         'workflowId',
         'changeId',
@@ -873,6 +1037,13 @@ function routineOperation(
         ) && validReviewFields
       );
     case 'revise': {
+      if (args.recordUserInput === true)
+        return (
+          only('action', 'workflowId', 'recordUserInput') &&
+          wf.repoId === session.repoId &&
+          wf.userInput?.sessionId === session.id &&
+          scope.enabled('chief-supervisor')
+        );
       if ('acceptancePlan' in args)
         return (
           only('action', 'workflowId', 'changeId', 'acceptancePlan') &&
@@ -966,13 +1137,17 @@ export function turnHostPermission(
   };
   const rejected = new Set<string>();
   function review(tool: string, raw: Args) {
-    if (
-      !auto ||
-      (tool !== 'review_read_file' && tool !== 'review_list_directory')
-    )
-      return;
+    if (tool !== 'review_read_file' && tool !== 'review_list_directory') return;
     const {path, start} = raw;
-    if (typeof path !== 'string' || !/^docs\/changes\//i.test(path)) return;
+    if (typeof path !== 'string') return 'blocked';
+    const normalized = path.replaceAll('\\', '/').replace(/^\.\//, '');
+    if (tool === 'review_list_directory' && path === '.') return;
+    if (!isSafeRelativeFilePath(normalized)) return 'blocked';
+    if (!auto) return;
+    const directory = tool === 'review_list_directory';
+    const managed = /^docs\/changes\//i.test(normalized);
+    const source = /^(?:src|tests?)(?:\/|$)/.test(normalized);
+    if (!managed && !source) return;
     if (
       !canUseAuto() ||
       !isSafeRelativeFilePath(path) ||
@@ -987,7 +1162,22 @@ export function turnHostPermission(
           start < 1))
     )
       return 'blocked';
-    const directory = tool === 'review_list_directory';
+    if (source) {
+      if (
+        !permittedBuildPath(path) ||
+        !/^[\p{L}\d_./-]+$/u.test(path) ||
+        /(?:^|[./_-])(?:api[-_]?keys?|secrets?|passwords?|tokens?|credentials?|cookies?|keys?|private|auth|env)(?:[./_-]|$)/i.test(
+          path,
+        )
+      )
+        return 'blocked';
+      const entry = projectEntry(session.workspacePath, path, directory);
+      if (entry === 'missing') return 'missing';
+      if (entry !== 'available') return 'blocked';
+      if (!directory && (!permittedSource(path) || /\.json$/i.test(path)))
+        return;
+      return 'allowed';
+    }
     const [, , change, ...rest] = path.split('/');
     const file = rest.join('/');
     if (
@@ -1039,8 +1229,10 @@ export function turnHostPermission(
     }
     return 'allowed';
   }
-  const blockedReview = (tool: string, args: Args) =>
-    review(tool, args) === 'blocked';
+  const blockedReview = (tool: string, args: Args) => {
+    const decision = review(tool, args);
+    return decision === 'blocked' || decision === 'missing';
+  };
   const autonomous = (tool: string, raw: Args) => {
     const decision = review(tool, raw);
     if (decision) return decision === 'allowed';
@@ -1095,6 +1287,10 @@ export function turnHostPermission(
     },
     autonomous,
     blockedReview,
+    missingReview: (tool: string, args: Args) =>
+      typeof args.path === 'string' &&
+      /^(?:src|tests?)(?:\/|$)/.test(args.path) &&
+      review(tool, args) === 'missing',
     approvalContext,
     confirmed(tool: string, args: Args) {
       receipts.push({

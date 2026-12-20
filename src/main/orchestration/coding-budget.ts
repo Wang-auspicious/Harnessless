@@ -16,7 +16,8 @@ export type FailureClass =
   | 'infrastructure'
   | 'verification'
   | 'blocked'
-  | 'interrupted';
+  | 'interrupted'
+  | 'diagnosis';
 export function classifyFailure(
   error: string,
   verified: boolean,
@@ -59,7 +60,14 @@ type Attempt = {
 };
 export function budgetState(rows: Attempt[], total: number) {
   const last = rows.at(-1);
-  const candidates = rows.filter(r => r.candidate).length;
+  const candidates = rows.filter(
+    r =>
+      r.candidate &&
+      r.failure !== 'infrastructure' &&
+      r.failure !== 'diagnosis' &&
+      r.failure !== 'context' &&
+      r.failure !== 'interrupted',
+  ).length;
   const lane = last?.lane ?? 'business';
   const failures = (kind: FailureClass) =>
     rows.filter(r => r.failure === kind).length;
@@ -79,7 +87,7 @@ export function budgetState(rows: Attempt[], total: number) {
   );
   const repeated =
     last?.failure &&
-    ['protocol', 'edit', 'context'].includes(last.failure) &&
+    ['protocol', 'edit', 'context', 'diagnosis'].includes(last.failure) &&
     rows.at(-2)?.failure === last.failure;
   const reason =
     !remaining.workflow || !remaining.task
@@ -118,6 +126,30 @@ export function codingBudget(db: DatabaseSync, task: string) {
       .get(task)?.n,
   );
   return budgetState(rows, total);
+}
+
+// A projected frozen card and the scheduling task have distinct IDs. The
+// reservation binds them to the original thread and its current dispatch.
+export function frozenDispatch(
+  db: DatabaseSync,
+  session: string,
+  project: string,
+  workflow: string,
+  card: string,
+) {
+  return db
+    .prepare(
+      `SELECT c.id,c.scope_json,b.fingerprint,b.dispatch,b.task,d.status,t.status AS task_status
+ FROM orch_coding_budget b
+ JOIN chief_threads c ON c.dispatch_id=b.dispatch AND c.orca_task_id=b.task AND c.repo_id=b.project AND c.bot_id=b.owner
+ JOIN orch_tasks t ON t.id=b.task JOIN orch_runs r ON r.id=t.run_id AND r.session_id=c.session_id AND r.status='active'
+ JOIN orch_task_quality q ON q.task_id=t.id AND json_extract(q.binding_json,'$.stage')='coding' AND json_extract(q.binding_json,'$.workflowId')=b.workflow
+ JOIN orch_dispatches d ON d.id=b.dispatch AND d.task_id=b.task AND d.run_id=r.id AND d.worktree_path=c.worktree_path
+ WHERE c.session_id=? AND c.source_session_id=c.session_id AND c.bot_id='core-builder'
+ AND b.project=? AND b.workflow=? AND b.card=?
+ AND NOT EXISTS (SELECT 1 FROM orch_dispatches newer WHERE newer.task_id=t.id AND newer.attempt_number>d.attempt_number)`,
+    )
+    .get(session, project, workflow, card);
 }
 
 export function reserveCoding(
@@ -191,13 +223,43 @@ export function verificationStarted(
     .prepare('SELECT * FROM orch_coding_budget WHERE dispatch=?')
     .get(dispatch);
   if (!row) return;
-  if (row.candidate === digest && row.tree === tree) return;
+  if (
+    (row.candidate === digest || row.candidate === digest + ':' + dispatch) &&
+    row.tree === tree &&
+    !row.failure
+  )
+    return;
+  // Preserve the interrupted digest. Only an untested tree may be submitted again.
+  const prior = db
+    .prepare(
+      'SELECT candidate,tree,failure FROM orch_coding_budget WHERE task=? AND (candidate=? OR candidate GLOB ?) ORDER BY rowid DESC LIMIT 1',
+    )
+    .get(row.task!, digest, digest + ':*');
+  if (
+    prior &&
+    (prior.tree !== tree ||
+      !['infrastructure', 'context', 'diagnosis', 'interrupted'].includes(
+        String(prior.failure),
+      ))
+  )
+    throw Error('NO_PROGRESS: repeated or stale candidate');
   const result = db
     .prepare(
       "UPDATE OR IGNORE orch_coding_budget SET candidate=?,tree=? WHERE dispatch=? AND candidate IS NULL AND failure IS NULL AND EXISTS(SELECT 1 FROM orch_dispatches WHERE id=? AND status='dispatched')",
     )
-    .run(digest, tree, dispatch, dispatch);
+    .run(prior ? digest + ':' + dispatch : digest, tree, dispatch, dispatch);
   if (!result.changes) throw Error('NO_PROGRESS: repeated or stale candidate');
+}
+
+export function incompleteCheck(
+  db: DatabaseSync,
+  dispatch: string,
+  category: 'infrastructure' | 'context' | 'diagnosis',
+) {
+  db.prepare(
+    `UPDATE orch_coding_budget SET failure=? WHERE dispatch=? AND candidate IS NOT NULL AND failure IS NULL
+  AND EXISTS(SELECT 1 FROM orch_dispatches WHERE id=? AND status='dispatched')`,
+  ).run(category, dispatch, dispatch);
 }
 
 export function codingFailure(
@@ -206,9 +268,12 @@ export function codingFailure(
   error: string,
 ) {
   const row = db
-    .prepare('SELECT candidate FROM orch_coding_budget WHERE dispatch=?')
+    .prepare(
+      'SELECT candidate,failure FROM orch_coding_budget WHERE dispatch=?',
+    )
     .get(dispatch);
   if (!row) return;
+  if (row.failure) return row.failure as FailureClass;
   const failure = classifyFailure(error, !!row.candidate);
   db.prepare(
     'UPDATE orch_coding_budget SET failure=? WHERE dispatch=? AND failure IS NULL',

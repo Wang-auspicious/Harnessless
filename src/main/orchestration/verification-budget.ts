@@ -1,0 +1,307 @@
+import type {DatabaseSync} from 'node:sqlite';
+import type {
+  QualityTaskBinding,
+  QualityExecution,
+  VerificationCharge,
+  VerificationBudget,
+} from '../../shared/quality-acceptance.ts';
+import {sha256Canonical} from '../core/canonical-json.ts';
+
+export function installVerificationBudget(db: DatabaseSync) {
+  db.exec(`CREATE TABLE IF NOT EXISTS orch_verification_budget(
+  dispatch TEXT PRIMARY KEY REFERENCES orch_dispatches(id) ON DELETE CASCADE,
+  task TEXT NOT NULL, session TEXT NOT NULL, workflow TEXT NOT NULL,
+  scope TEXT NOT NULL, stage TEXT NOT NULL, formal_limit INTEGER NOT NULL, charge TEXT,
+  evidence TEXT,revision TEXT,needs_recheck INTEGER,detail TEXT,grant_reason TEXT,grant_detail TEXT,granted_at TEXT);
+  CREATE INDEX IF NOT EXISTS verification_budget_scope ON orch_verification_budget(session,workflow,scope);
+  CREATE INDEX IF NOT EXISTS verification_budget_task ON orch_verification_budget(task);`);
+}
+
+const key = (binding: QualityTaskBinding) =>
+  sha256Canonical([
+    binding.stage,
+    binding.suite ?? null,
+    binding.candidateThreadId ?? null,
+  ]);
+export function verificationBudget(
+  db: DatabaseSync,
+  task: string,
+): VerificationBudget | undefined {
+  const row = db
+    .prepare(
+      'SELECT * FROM orch_verification_budget WHERE task=? ORDER BY rowid DESC LIMIT 1',
+    )
+    .get(task);
+  if (!row) return;
+  return state(
+    db,
+    String(row.session),
+    String(row.workflow),
+    String(row.scope),
+    Number(row.formal_limit),
+  );
+}
+
+function state(
+  db: DatabaseSync,
+  session: string,
+  workflow: string,
+  scope: string,
+  limit: number,
+): VerificationBudget {
+  const rows = db
+    .prepare(
+      'SELECT b.*, d.status FROM orch_verification_budget b JOIN orch_dispatches d ON d.id=b.dispatch WHERE b.session=? AND b.workflow=? AND b.scope=? ORDER BY b.rowid',
+    )
+    .all(session, workflow, scope);
+  const total = Number(
+    db
+      .prepare(
+        'SELECT count(*) n FROM orch_verification_budget WHERE session=? AND workflow=?',
+      )
+      .get(session, workflow)?.n,
+  );
+  const used = {
+    formal: 0,
+    recheck: 0,
+    context: 0,
+    infrastructure: 0,
+    protocol: 0,
+    diagnosis: 0,
+    business: 0,
+    acceptance: 0,
+  };
+  let valid = 0,
+    grants = 0;
+  const versions = new Set<string>();
+  for (const row of rows) {
+    if (!row.charge) continue;
+    const charge = String(row.charge) as VerificationCharge;
+    used[charge]++;
+    if (['formal', 'recheck', 'business', 'acceptance'].includes(charge)) {
+      valid++;
+      if (row.revision) versions.add(String(row.revision));
+    }
+    if (row.grant_reason) grants++;
+  }
+  const last = rows.at(-1);
+  const recheck =
+    last?.stage === 'review' &&
+    !![...rows].reverse().find(row => row.needs_recheck !== null)
+      ?.needs_recheck;
+  const formal =
+    Math.max(0, limit - (valid - used.recheck)) +
+    Number(last?.grant_reason === 'formal');
+  const remainingRecheck =
+    Math.max(0, limit - used.recheck) +
+    Number(last?.grant_reason === 'recheck');
+  const active = rows.some(r =>
+    ['pending', 'dispatched'].includes(String(r.status)),
+  );
+  const cap = limit + 6;
+  // The first fault opens a recovery track. At most two failed repairs can follow.
+  const reason =
+    total >= 80 || rows.length >= cap
+      ? 'RESOURCE_LIMIT'
+      : active
+        ? 'ACTIVE_DISPATCH'
+        : last &&
+            !last.grant_reason &&
+            ['context', 'protocol', 'infrastructure', 'diagnosis'].includes(
+              String(last.charge),
+            ) &&
+            used[String(last.charge) as VerificationCharge] >= 3
+          ? 'RECOVERY_LIMIT'
+          : (recheck ? !remainingRecheck : !formal)
+            ? 'FORMAL_LIMIT'
+            : null;
+  return {
+    reason,
+    used,
+    valid,
+    grants,
+    candidates: versions.size,
+    dispatches: rows.length,
+    lane: recheck ? 'recheck' : 'formal',
+    latest: String(last?.dispatch ?? ''),
+    remaining: {
+      formal,
+      recheck: remainingRecheck,
+      task: Math.max(0, cap - rows.length),
+      workflow: Math.max(0, 80 - total),
+    },
+  };
+}
+export function reserveVerification(
+  db: DatabaseSync,
+  session: string | null | undefined,
+  task: string,
+  dispatch: string,
+  attempt: number,
+  binding: QualityTaskBinding,
+  limit = 3,
+) {
+  if (binding.stage === 'coding' || !session) return;
+  const prior = db
+    .prepare('SELECT * FROM orch_verification_budget WHERE task=? LIMIT 1')
+    .get(task);
+  if (attempt > 1 && !prior) return;
+  const scope = key(binding);
+  if (
+    prior &&
+    (prior.workflow !== binding.workflowId ||
+      prior.session !== session ||
+      prior.scope !== scope ||
+      prior.formal_limit !== limit)
+  )
+    throw Error('Verification scope changed');
+  const snapshot = state(db, session, binding.workflowId, scope, limit);
+  if (snapshot.reason) throw Error(JSON.stringify(snapshot));
+  if (snapshot.latest && !prior)
+    throw Error('Resume the original verification task for this workflow');
+  db.prepare(
+    'INSERT INTO orch_verification_budget(dispatch,task,session,workflow,scope,stage,formal_limit) VALUES(?,?,?,?,?,?,?)',
+  ).run(
+    dispatch,
+    task,
+    session,
+    binding.workflowId,
+    scope,
+    binding.stage,
+    limit,
+  );
+}
+export function classifyVerification(
+  report: Pick<
+    QualityExecution,
+    'reports' | 'decision' | 'reason' | 'findings' | 'measurements'
+  >,
+): VerificationCharge {
+  if (report.decision === 'PASS') return 'formal';
+  if (report.measurements?.some(m => m.decision === 'FAIL')) return 'business';
+  const failed = report.reports
+    .filter(r => !r.report.passed)
+    .map(r => r.report);
+  const actual = failed.filter(r => r.cases.some(c => c.status === 'failed'));
+  if (actual.some(r => r.defect?.category === 'SOURCE_BUG')) return 'business';
+  if (actual.some(r => r.defect?.category === 'TEST_BUG')) return 'acceptance';
+  if (
+    failed.some(r => r.timedOut || r.browserDiagnostics?.networkErrors.length)
+  )
+    return 'diagnosis';
+  if (
+    failed.length &&
+    failed.every(
+      r =>
+        r.defect?.category === 'ENVIRONMENT_ERROR' &&
+        !r.cases.some(c => c.status === 'failed'),
+    )
+  )
+    return 'infrastructure';
+  if (actual.length) {
+    const diagnosed = report.findings?.find(
+      f => f.diagnosisId && !f.verification,
+    );
+    if (diagnosed?.kind === 'implementation') return 'business';
+    if (diagnosed?.kind === 'verification') return 'acceptance';
+    return 'formal';
+  }
+  if (
+    failed.some(
+      r =>
+        r.defect?.category === 'TEST_BUG' ||
+        r.defect?.category === 'COVERAGE_GAP',
+    )
+  )
+    return 'acceptance';
+  if (report.findings?.some(f => !f.verification && f.kind === 'verification'))
+    return 'acceptance';
+  return verificationFailure(report.reason);
+}
+export function verificationFailure(
+  reason: string,
+): 'context' | 'infrastructure' | 'diagnosis' {
+  if (
+    /MISSING_CONTEXT|PNG_CONTEXT|SOURCE_LIMIT|128,000|oversized file diff|batch budget|evidence (?:file|format)|screenshot (?:read|format)/i.test(
+      reason,
+    )
+  )
+    return 'context';
+  if (
+    /spawn .*ENOENT|browserType.launch:|Failed to launch browser|EADDRINUSE|local test server failed to start|ECONNREFUSED (?:127\.0\.0\.1|::1)[: ]/i.test(
+      reason,
+    )
+  )
+    return 'infrastructure';
+  return 'diagnosis';
+}
+export function settleVerification(
+  db: DatabaseSync,
+  task: string,
+  dispatch: string,
+  charge: VerificationCharge,
+  evidence?: Pick<QualityExecution, 'revision' | 'id' | 'findings'>,
+  detail?: string,
+) {
+  const changed = db
+    .prepare(
+      'UPDATE orch_verification_budget SET charge=?,evidence=?,revision=?,needs_recheck=?,detail=? WHERE task=? AND dispatch=? AND charge IS NULL',
+    )
+    .run(
+      charge,
+      evidence?.id ?? null,
+      evidence?.revision ?? null,
+      evidence && (charge === 'formal' || charge === 'recheck')
+        ? Number(evidence.findings?.some(f => !f.verification) ?? false)
+        : null,
+      detail?.slice(0, 600) ?? null,
+      task,
+      dispatch,
+    );
+  if (
+    evidence &&
+    !changed.changes &&
+    db
+      .prepare(
+        'SELECT 1 FROM orch_verification_budget WHERE dispatch=? OR task=?',
+      )
+      .get(dispatch, task)
+  )
+    throw Error('Duplicate or stale verification evidence');
+}
+
+export function authorizeVerificationRetry(
+  db: DatabaseSync,
+  session: string,
+  task: string,
+  expected: string,
+  note: string,
+) {
+  const budget = verificationBudget(db, task);
+  if (
+    !note.trim() ||
+    !budget ||
+    budget.latest !== expected ||
+    !['RECOVERY_LIMIT', 'FORMAL_LIMIT'].includes(budget.reason ?? '')
+  )
+    return false;
+  return (
+    db
+      .prepare(
+        `UPDATE orch_verification_budget SET grant_reason=?,grant_detail=?,granted_at=? WHERE task=? AND session=? AND dispatch=? AND grant_reason IS NULL AND charge IS NOT NULL AND EXISTS(
+ SELECT 1 FROM orch_dispatches d JOIN orch_runs r ON d.run_id=r.id JOIN orch_tasks t ON t.id=d.task_id WHERE d.id=? AND d.task_id=? AND r.session_id=? AND r.status='active' AND d.status='failed' AND t.status IN('failed','ready')
+ AND NOT EXISTS(SELECT 1 FROM orch_dispatches later WHERE later.task_id=t.id AND later.attempt_number>d.attempt_number))`,
+      )
+      .run(
+        budget.reason === 'FORMAL_LIMIT' ? budget.lane : 'recovery',
+        note.slice(0, 512),
+        new Date().toISOString(),
+        task,
+        session,
+        expected,
+        expected,
+        task,
+        session,
+      ).changes === 1
+  );
+}

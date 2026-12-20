@@ -157,6 +157,7 @@ test('initial verification is restricted to the exact frozen scaffold scope and 
 
 import {
   taskCardUpdates,
+  taskPlanSchema,
   renderTaskPlan,
   taskPlanErrors,
   normalizeTaskScope,
@@ -179,11 +180,11 @@ test('structured task plans preserve dependencies and compile only unfinished, a
   const second = {
     ...first,
     key: 'draw',
-    inputs: [],
-    generated: [],
     title: '绘制坐标',
     deps: ['parse'],
     scope: ['src/draw.ts'],
+    inputs: [],
+    generated: [],
     steps: ['按矩阵绘制页面四角'],
     verify: 'node --test draw.test.mjs',
     expected: '四角与视口重合',
@@ -197,7 +198,34 @@ test('structured task plans preserve dependencies and compile only unfinished, a
         dependencies: ['specs/pdf/spec.md@1.0.0'],
       },
     );
+  const strict = (schema: Record<string, unknown>): void => {
+    if (schema.type === 'array')
+      return strict(schema.items as Record<string, unknown>);
+    if (schema.type !== 'object') return;
+    const fields = schema.properties as Record<string, Record<string, unknown>>;
+    assert.equal(schema.additionalProperties, false);
+    assert.deepEqual(
+      new Set(schema.required as string[]),
+      new Set(Object.keys(fields)),
+    );
+    for (const field of Object.values(fields)) strict(field);
+  };
+  strict(taskPlanSchema.json);
   const text = render();
+  const empty = parseTasksMarkdown(
+    text.replace('inputs:data/pages.json', 'inputs:[] generated:[]'),
+  );
+  assert.equal(empty.tasks[0]?.inputs, undefined);
+  assert.equal(empty.tasks[0]?.generated, undefined);
+  assert.deepEqual(taskPlanErrors(empty), []);
+  const adjacent = parseTasksMarkdown(
+    text.replace('inputs:data/pages.json', 'inputs: generated:src/parse.ts'),
+  );
+  assert.equal(adjacent.tasks[0]?.inputs, undefined);
+  assert.deepEqual(adjacent.tasks[0]?.generated, ['src/parse.ts']);
+  assert.match(taskPlanErrors(adjacent).join(' '), /build outputs/);
+  assert.equal(parseTasksMarkdown(text).tasks[1]?.inputs, undefined);
+  assert.equal(parseTasksMarkdown(text).tasks[1]?.generated, undefined);
   assert.deepEqual(taskPlanErrors(parseTasksMarkdown(text, 'pdf')), []);
   assert.deepEqual(parseTasksMarkdown(text).tasks[1]?.deps, ['1.1.1']);
   assert.deepEqual(parseTasksMarkdown(text).tasks[0]?.inputs, [
@@ -210,6 +238,29 @@ test('structured task plans preserve dependencies and compile only unfinished, a
       ),
     ).length > 0,
   );
+  assert.deepEqual(
+    taskPlanErrors(
+      parseTasksMarkdown(
+        text.replace(
+          'inputs:data/pages.json',
+          'inputs:src/input.ts,parse.test.mjs',
+        ),
+      ),
+    ),
+    [],
+  );
+  for (const path of [
+    'docs/changes/pdf/specs/pdf/spec.md',
+    'docs/changes/pdf/data.json',
+    'package.json',
+    'credentials.json',
+  ]) {
+    const invalid = text.replace('inputs:data/pages.json', 'inputs:' + path);
+    assert.match(
+      taskPlanErrors(parseTasksMarkdown(invalid)).join(' '),
+      /invalid input/,
+    );
+  }
   const cards = taskCardUpdates(text, 'pdf', file =>
     file === 'tasks/Task-1.1.1.md'
       ? {content: 'Manual.', generated: false}

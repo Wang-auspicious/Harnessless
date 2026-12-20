@@ -245,6 +245,16 @@ function parseMetaPairs(raw: string): Record<string, string> {
   let match: RegExpExecArray | null;
   while ((match = tokenRe.exec(raw)) !== null) {
     const key = match[1]!.toLowerCase();
+    if (
+      (key === 'inputs' || key === 'generated') &&
+      /^(?:id|parent|deps|owner|scope|inputs|generated|req|cp|checkpoint|spec|verify):/i.test(
+        match[2]!,
+      ) &&
+      /:\s+$/.test(match[0].slice(0, -match[2]!.length))
+    ) {
+      tokenRe.lastIndex -= match[2]!.length + 1;
+      continue;
+    }
     if (key !== 'verify') {
       out[key] = match[2]!;
       continue;
@@ -381,12 +391,10 @@ export function parseTasksMarkdown(
             .map(s => s.trim())
             .filter(Boolean)
         : undefined;
-    const inputs =
-      meta.inputs && meta.inputs !== '-' ? meta.inputs.split(/[,;]/) : [];
-    const generated =
-      meta.generated && meta.generated !== '-'
-        ? meta.generated.split(/[,;]/)
-        : [];
+    const files = (value?: string) =>
+      value && value !== '-' && value !== '[]' ? value.split(/[,;]/) : [];
+    const inputs = files(meta.inputs);
+    const generated = files(meta.generated);
     const specFile =
       meta.spec && meta.spec !== '-' && meta.spec !== 'none'
         ? meta.spec.trim()

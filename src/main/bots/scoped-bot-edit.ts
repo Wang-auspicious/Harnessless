@@ -1,3 +1,9 @@
+import {verificationFailure} from '../orchestration/verification-budget.ts';
+import {planInstructions} from '../spec-workflow/acceptance-draft.ts';
+import {
+  authorInstructions,
+  extractAtoms,
+} from '../spec-workflow/requirement-trace.ts';
 import {verifyDocumentedStart} from '../spec-workflow/static-entry-verification.ts';
 import {visualScope, inspectVisualRun} from './visual-run.ts';
 import {isSafeRelativeFilePath} from '../spec-workflow/scoped-file-path.ts';
@@ -391,6 +397,8 @@ interface ScopedEditInput {
   readonly initialize?: boolean;
   readonly initialTestStillCurrent?: () => boolean;
   readonly newTaskPlan?: Parameters<typeof renderTaskPlan>[1];
+  readonly checkTestPlan?: (content: string) => unknown;
+  readonly sourceWorkflow?: Parameters<typeof extractAtoms>[0];
   readonly draftSources?: ReadonlyMap<string, string | null>;
   readonly localSources?: ReadonlyMap<string, string | null>;
   readonly localStillCurrent?: () => boolean;
@@ -418,7 +426,11 @@ interface ScopedEditInput {
     'store' | 'invoke' | 'signal' | 'bot' | 'thread'
   >;
   readonly missingContext?: (reason: string) => Promise<unknown>;
+  readonly systemRepair?: 'business' | 'acceptance';
   readonly beforeVerification?: (tree: string, content: string) => void;
+  readonly incompleteCheck?: (
+    category: 'infrastructure' | 'context' | 'diagnosis',
+  ) => void;
   readonly onExchange?: (
     kind: 'worker-request' | 'worker-response' | 'worker-provider-failure',
     text: string,
@@ -788,7 +800,7 @@ async function runScopedEdit(
       ? (input.newTaskPlan.needsBootstrap
           ? 'For Node, start with a real module and its assertion-bearing test. Set first verify to the exact node --test <relative-file>.test.js command (.mjs and .cjs also supported). Omit package.json for standalone modules. If needed, include package.json in the first task with scripts.test matching verify. Declare all scripts once, including the entry file and literal node <entry>.mjs for any start script. Include exact test commands in the QA plan. Downstream tasks must depend on initialization. '
           : '') +
-        'Plan implementation from the read-only approved specifications. Return ONLY JSON conforming to the supplied schema. Use unique task keys, deps referencing keys, at most ' +
+        'Plan implementation from the read-only approved specifications. Return ONLY JSON conforming to the supplied schema. Include inputs and generated on every row. Keep change documents, dependencies and writable files out of inputs. Ordinary test evidence is not a generated build output. Use unique task keys, deps referencing keys, at most ' +
         DEFAULT_MAX_SCOPED_FILES +
         ' exact relative files per task, real verification commands, ordered concrete steps, limits and observable expected outcomes in the user language. Split independently testable outputs. Use inputs for existing read-only source, data or check scripts. Refer to requirements by ID. Put the builder and generated output in scope and declare generated only in that final integration task. Use the exact build && check commands. Use empty arrays when absent. Keep integration after its dependencies. Use plain text only inside fields. Never include Markdown task rows, HTML metadata, directory scopes or Mermaid arrows. The host renders numbering, ownership (core-builder), stages, Markdown and cards. No tools, no placeholder documents. Schema: ' +
         JSON.stringify(taskPlanSchema.json)
@@ -801,6 +813,8 @@ async function runScopedEdit(
                 ? frozenEditProtocol
                 : toolFreeSystemPrompt,
           input.draftSources ? draftInstructions : '',
+          input.checkTestPlan ? planInstructions : '',
+          input.sourceWorkflow ? authorInstructions(paths[0]!) : '',
         ]
           .filter(Boolean)
           .join('\n');
@@ -966,11 +980,13 @@ async function runScopedEdit(
       'Requested a live edit proposal for the authorized files.',
       '已请求实时模型为授权文件生成修改。',
     );
-    const testGuidance = input.frozen?.inheritedSuite
-      ? 'The host reruns the frozen regression suite from dependency commits. Do not modify tests or report unobserved results.\n'
-      : input.frozen?.taskTest || (initialization && !initialization.http)
-        ? 'For existing tests use {"path":"tests/...","append":"only new test code"} to append without an anchor. The host preserves the existing bytes. Use @playwright/test with expect in .spec files, self-manage loopback server setup/teardown. Use node:test with direct assert methods in .test files. Include an actual negative case: mutate an output to violate a frozen invariant and use assert.throws to prove your independent validator catches the defect. Match AssertionError by code or predicate. Node may append a diff to the message. Do not invent error semantics.\n'
-        : '';
+    const testGuidance = input.repair
+      ? 'Repair the specific rejected checkpoint against the integrated files. Leave passing tests and their assertions intact. Reuse all existing tests. Add a focused regression only inside the frozen scope.'
+      : input.frozen?.inheritedSuite
+        ? 'The host reruns the frozen regression suite from dependency commits. Do not modify tests or report unobserved results.\n'
+        : input.frozen?.taskTest || (initialization && !initialization.http)
+          ? 'For existing tests use {"path":"tests/...","append":"only new test code"} to append without an anchor. The host preserves the existing bytes. Use @playwright/test with expect in .spec files, self-manage loopback server setup/teardown. Use node:test with direct assert methods in .test files. Include an actual negative case: mutate an output to violate a frozen invariant and use assert.throws to prove your independent validator catches the defect. Match AssertionError by code or predicate. Node may append a diff to the message. Do not invent error semantics.\n'
+          : '';
     const planning = input.draftSources && paths[0]?.endsWith('/tasks.md');
     const userPrompt = [
       testGuidance.trimEnd(),
@@ -1118,12 +1134,22 @@ async function runScopedEdit(
           );
         }
       }
+      const test = files.get(paths[0]!);
+      const diagnostic = test && input.checkTestPlan?.(test);
+      if (diagnostic) return [JSON.stringify(diagnostic)];
       return input.draftStillCurrent
         ? [...new Map([...proposedSources, ...files])].flatMap(
             ([file, content]) =>
               content === null
                 ? ['Missing document: ' + file]
-                : checkDraftDocument(file, content, input.sourcePaths),
+                : [
+                    ...checkDraftDocument(file, content, input.sourcePaths),
+                    ...(input.sourceWorkflow && file.endsWith('/prd.md')
+                      ? extractAtoms(input.sourceWorkflow, content)
+                          .issues.slice(0, 12)
+                          .map(i => [i.code, i.source, i.detail].join(' '))
+                      : []),
+                  ],
           )
         : [];
     };
@@ -1257,6 +1283,16 @@ async function runScopedEdit(
           '冻结测试只能在原文末尾追加断言，禁止覆盖既有测试。',
         );
     }
+  if (
+    input.systemRepair &&
+    [...edits.keys()].some(
+      file => (input.systemRepair === 'acceptance') !== /^tests\//.test(file),
+    )
+  )
+    return failure(
+      'The repair exceeds the diagnosed scope.',
+      '修订只能覆盖独立审校确定的缺陷范围。',
+    );
   if (edits.size === 0) {
     return failure(
       'The proposal leaves the repository at its original baseline.',
@@ -1410,7 +1446,9 @@ async function runScopedEdit(
     );
   if (
     (initialization && !initialization.http) ||
-    (input.frozen?.taskTest && !input.frozen.inheritedSuite)
+    (input.frozen?.taskTest &&
+      !input.frozen.inheritedSuite &&
+      (!input.repair || staged.some(path => /^tests?\//.test(path))))
   ) {
     const quality = analyzeTestQualityInDiff(patch);
     if (!quality.testCaseCount || !quality.assertionCount || !quality.passed)
@@ -1477,6 +1515,17 @@ async function runScopedEdit(
       report: pre.result,
       inputsChanged: pre.inputsChanged,
     });
+    if (pre.inputsChanged || !verificationStillCurrent())
+      input.incompleteCheck?.('context');
+    else if (
+      !pre.result.passed &&
+      (pre.result.timedOut ||
+        (!pre.result.cases.length &&
+          pre.result.defect?.category === 'ENVIRONMENT_ERROR'))
+    )
+      input.incompleteCheck?.(
+        pre.result.timedOut ? 'diagnosis' : verificationFailure(pre.result.log),
+      );
     if (pre.inputsChanged || !pre.result.passed || !verificationStillCurrent())
       throw Error(
         '当前浏览器测试未通过 ' +
@@ -1655,6 +1704,18 @@ async function runScopedEdit(
           undefined,
           undefined,
           (cmd, report) => {
+            if (!report.passed) {
+              if (
+                !report.cases.length &&
+                report.defect?.category === 'ENVIRONMENT_ERROR'
+              )
+                input.incompleteCheck?.(
+                  report.timedOut
+                    ? 'diagnosis'
+                    : verificationFailure(report.log),
+                );
+              return;
+            }
             if (
               visualRun &&
               visualScopeInfo &&
@@ -1787,6 +1848,9 @@ async function runScopedEdit(
   const verifyLog = (result: ProcessRunResult) =>
     [result.stdout, result.stderr].filter(Boolean).join('\n').trim();
   const verifyFailed = (result: ProcessRunResult) => {
+    if (result.timedOut) input.incompleteCheck?.('diagnosis');
+    else if (result.exitCode === null)
+      input.incompleteCheck?.('infrastructure');
     const detail = verifyLog(result);
     const log = input.frozen?.taskTest
       ? input.frozen.taskTest + '\n' + (result.stderr || detail).slice(0, 1800)
@@ -1803,6 +1867,7 @@ async function runScopedEdit(
   } catch (error) {
     if (!verificationStillCurrent()) return staleVerification();
     const detail = error instanceof Error ? error.message : String(error);
+    input.incompleteCheck?.(verificationFailure(detail));
     return failure(
       `Isolated candidate verification did not finish: ${detail.slice(0, 600)}`,
       `隔离候选验证未能完成：${detail.slice(0, 600)} 原提案可从本线程续修。`,
@@ -1831,6 +1896,7 @@ async function runScopedEdit(
       verification = await verify(true);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
+      input.incompleteCheck?.(verificationFailure(detail));
       return failure(
         `Offline dependency preparation or cleanup failed: ${detail}`,
         `离线依赖准备或清理失败：${detail}`,

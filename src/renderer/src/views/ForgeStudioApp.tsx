@@ -3252,6 +3252,17 @@ export function ForgeStudioApp(): ReactElement {
                     unreadQueue={detail?.unreadQueue ?? []}
                     onRefreshModels={refreshComposerModels}
                     onOpenDecision={handleOpenFormalDecision}
+                    nativeSelection={
+                      sessionPlan?.sessionId === detail?.session.id &&
+                      (sessionPlan?.channelId === activeChannel ||
+                        detail?.channels?.some(
+                          c =>
+                            c.id === sessionPlan?.channelId &&
+                            c.slug === activeChannel,
+                        ))
+                        ? sessionPlan?.nativeSelection
+                        : undefined
+                    }
                     chiefDefault={botSidebarSummary?.bots.find(
                       bot => bot.botId === 'chief-supervisor',
                     )}

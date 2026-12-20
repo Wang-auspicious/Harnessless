@@ -36,6 +36,8 @@ export interface TableMeasurement {
 }
 
 export interface QualityCriterion {
+  readonly sourceIds?: readonly string[];
+  readonly taskId?: string;
   readonly tableCheck?: TableCheck;
   readonly id: string;
   readonly requirementId: string;
@@ -75,10 +77,42 @@ export interface QualityFinding {
   readonly test?: {file: string; name: string};
   readonly openedBy: string;
   readonly openedRevision?: string;
+  readonly diagnosisId?: string;
   readonly verification?: {evidenceId: string; note: string};
 }
 
+export type VerificationCharge =
+  | 'formal'
+  | 'recheck'
+  | 'context'
+  | 'infrastructure'
+  | 'protocol'
+  | 'diagnosis'
+  | 'business'
+  | 'acceptance';
+export interface VerificationBudget {
+  readonly reason:
+    | 'RESOURCE_LIMIT'
+    | 'ACTIVE_DISPATCH'
+    | 'RECOVERY_LIMIT'
+    | 'FORMAL_LIMIT'
+    | null;
+  readonly used: Readonly<Record<VerificationCharge, number>>;
+  readonly valid: number;
+  readonly grants: number;
+  readonly candidates: number;
+  readonly dispatches: number;
+  readonly lane: 'formal' | 'recheck';
+  readonly latest: string;
+  readonly remaining: {
+    formal: number;
+    recheck: number;
+    task: number;
+    workflow: number;
+  };
+}
 export interface AcceptanceStageResult {
+  readonly budget?: VerificationBudget;
   readonly taskId: string;
   readonly stage: QualityTaskBinding['stage'];
   readonly suite?: string;
@@ -89,6 +123,7 @@ export interface AcceptanceStageResult {
 }
 
 export interface QualityExecution {
+  readonly charge?: VerificationCharge;
   readonly measurements?: readonly TableMeasurement[];
   readonly findings?: readonly QualityFinding[];
   readonly id: string;
@@ -127,6 +162,8 @@ export interface QualityHumanDecision {
 }
 
 export interface QualityAcceptanceCard {
+  readonly pendingNodes?: readonly string[];
+  readonly requirementTrace?: string;
   readonly stages?: readonly AcceptanceStageResult[];
   readonly workflowId: string;
   readonly project: string;
@@ -144,4 +181,49 @@ export interface QualityAcceptanceCard {
     QualityExecution,
     'id' | 'decision' | 'revision' | 'finishedAt'
   >[];
+}
+
+export interface RecoveryRequest {
+  createdAt: string;
+  sessionId: string;
+  repoId: string;
+  workflowId: string;
+  taskId: string;
+  runId: string;
+  threadId: string | null;
+  dispatchId: string;
+  project: string;
+  title: string;
+  failure: string;
+  limit: string;
+  lane: string;
+  candidates: number;
+  counts: Record<string, number>;
+  remaining: number;
+}
+
+export interface NativeUsageRow {
+  role: string;
+  cli: string;
+  model: string | null;
+  attested: number;
+  attempts: number;
+  unsettled: number;
+  failed: number;
+  milliseconds: number | null;
+  observedResponses: number | null;
+  providerRetries: number | null;
+  withInput: number;
+  withOutput: number;
+  withCache: number;
+  withReasoning: number;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  cachedTokens: number | null;
+  reasoningTokens: number | null;
+  costUSD: number | null;
+}
+export interface ProjectNativeUsage {
+  rows: NativeUsageRow[];
+  limits: {attempts: number; tokens: number};
 }

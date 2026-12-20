@@ -58,7 +58,7 @@ export async function runFrozenChecks(
       report.passed &&
       report.cases.length > 0 &&
       report.cases.every(c => c.status === 'passed');
-    if (ok) capture?.(cmd, report);
+    capture?.(cmd, report);
     return {
       exitCode: ok ? 0 : 1,
       timedOut: report.timedOut,

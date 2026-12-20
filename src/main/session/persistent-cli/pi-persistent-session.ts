@@ -1,3 +1,4 @@
+import {nativeAttempt} from '../../providers/native-usage.ts';
 import {spawn, type ChildProcessWithoutNullStreams} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {
@@ -62,6 +63,7 @@ interface ActivePiTurn {
   modelError?: string;
   attestedModel?: string;
   usage?: PersistentTurnContextUsage;
+  measured?: NonNullable<LocalCliInvokeResult['measured']>;
   started: boolean;
   settled: boolean;
 }
@@ -388,6 +390,13 @@ export class PiPersistentSession implements PersistentCliHandle {
   }
 
   async runTurn(req: PersistentCliTurnRequest): Promise<LocalCliInvokeResult> {
+    return nativeAttempt('pi', req.model ?? this.currentModel, () =>
+      this.executeTurn(req),
+    );
+  }
+  private async executeTurn(
+    req: PersistentCliTurnRequest,
+  ): Promise<LocalCliInvokeResult> {
     if (!this.isAlive) {
       throw new Error('Pi persistent RPC process is no longer alive.');
     }
@@ -711,6 +720,7 @@ export class PiPersistentSession implements PersistentCliHandle {
       turn.resolveSettled();
       this.activeTurn = null;
       turn.settle({
+        measured: turn.measured,
         ok: false,
         cliId: 'pi',
         model: this.currentModel,
@@ -833,6 +843,26 @@ export class PiPersistentSession implements PersistentCliHandle {
         }
         const usage = readPiUsage(message.usage ?? record.usage);
         if (usage) {
+          const previous = turn.measured;
+          const sum = (a?: number, b?: number) =>
+            a === undefined || b === undefined ? undefined : a + b;
+          const aggregate = (a?: number, b?: number) =>
+            previous ? sum(a, b) : b;
+          turn.measured = {
+            responses: (previous?.responses ?? 0) + 1,
+            inputTokens: aggregate(
+              previous?.inputTokens,
+              sum(
+                usage.inputTokens,
+                sum(usage.cacheReadTokens, usage.cacheWriteTokens),
+              ),
+            ),
+            cacheReadTokens: aggregate(
+              previous?.cacheReadTokens,
+              usage.cacheReadTokens,
+            ),
+            outputTokens: aggregate(previous?.outputTokens, usage.outputTokens),
+          };
           turn.usage = usage;
           turn.req.onContextUsage?.(usage);
         }
@@ -938,6 +968,7 @@ export class PiPersistentSession implements PersistentCliHandle {
     this._lastUsedAt = Date.now();
     turn.resolveSettled();
     turn.settle({
+      measured: turn.measured,
       ok,
       cliId: 'pi',
       model: this.currentModel,
@@ -984,6 +1015,7 @@ export class PiPersistentSession implements PersistentCliHandle {
       this.activeTurn = null;
       turn.resolveSettled();
       turn.settle({
+        measured: turn.measured,
         ok: false,
         cliId: 'pi',
         model: this.currentModel,

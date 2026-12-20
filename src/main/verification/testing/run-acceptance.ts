@@ -1,3 +1,28 @@
+import {dependencySource} from '../../bots/frozen-recovery.ts';
+import {
+  diagnoseAssertion,
+  hasDiagnosis,
+  type DiagnoseAssertion,
+} from './assertion-diagnosis.ts';
+import {projectSessionPlan} from '../../session/session-plan-projection.ts';
+import {nodeExecutable} from '../sandbox/node-host.ts';
+import {findChromiumBinary} from '../sandbox/chromium.ts';
+import {authorizeVerificationRetry} from '../../orchestration/verification-budget.ts';
+import {authorizeCodingRetry} from '../../orchestration/coding-budget.ts';
+import type {RecoveryRequest} from '../../../shared/quality-acceptance.ts';
+import {release} from 'node:os';
+import {
+  verificationBudget,
+  classifyVerification,
+  settleVerification,
+  verificationFailure,
+} from '../../orchestration/verification-budget.ts';
+import {
+  requireTrace,
+  traceInputs,
+  traceTable,
+} from '../../spec-workflow/requirement-trace.ts';
+import {reviewDocuments} from '../../spec-workflow/change-package-documents.ts';
 import {
   boundTaskExecution,
   frozenExecution,
@@ -8,9 +33,12 @@ import {
   reviewParts,
   type BatchReply,
 } from './review-batches.ts';
-import {codingBudget} from '../../orchestration/coding-budget.ts';
+import {
+  codingBudget,
+  frozenDispatch,
+} from '../../orchestration/coding-budget.ts';
 import {randomUUID} from 'node:crypto';
-import {lstatSync, realpathSync} from 'node:fs';
+import {lstatSync, realpathSync, statSync} from 'node:fs';
 import {join} from 'node:path';
 import type {FrozenExecution} from '../../spec-workflow/frozen-execution.ts';
 import {frozenTestFiles} from '../../spec-workflow/initial-verification.ts';
@@ -32,6 +60,8 @@ import {ForgeError} from '../../../shared/errors.ts';
 import type {VerifiedEngineeringEdit} from '../../../shared/workspace-suite-types.ts';
 import type {
   QualityAcceptanceCard,
+  QualityFinding,
+  QualityCriterion,
   QualityExecution,
   QualityHumanDecision,
   QualityTaskBinding,
@@ -53,6 +83,72 @@ const rootKey = (path: string) => {
   const resolved = realpathSync(path);
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 };
+
+export function repairLane(
+  evidence: QualityExecution,
+  issue: QualityFinding,
+  criterion: QualityCriterion,
+  scope: readonly string[],
+  suites: ReturnType<typeof readAcceptancePlan>['suites'],
+) {
+  if (
+    issue.verification ||
+    !criterion.required ||
+    criterion.id !== issue.criterionId ||
+    !evidence.findings?.some(f => f.id === issue.id && !f.verification) ||
+    evidence.decision === 'PASS'
+  )
+    return;
+  const mapped = [...suites].filter(
+    ([key, s]) =>
+      (!issue.suite || key === issue.suite) &&
+      Object.hasOwn(s.acceptanceCases, criterion.id),
+  );
+  if (!mapped.length) return;
+  const failure =
+    issue.test &&
+    evidence.reports.find(
+      r =>
+        r.key === issue.suite &&
+        r.report.acceptance[criterion.id] === 'failed' &&
+        r.report.cases.some(
+          c =>
+            c.file === issue.test!.file &&
+            c.name === issue.test!.name &&
+            c.status === 'failed',
+        ),
+    )?.report;
+  const independent =
+    (evidence.decision === 'REVIEW_REQUIRED' &&
+      (evidence.charge === 'formal' || evidence.charge === 'recheck') &&
+      !!issue.openedRevision) ||
+    (!!issue.diagnosisId &&
+      failure?.decision === 'REVIEW_REQUIRED' &&
+      (evidence.decision === 'REVIEW_REQUIRED' ||
+        evidence.decision === 'FAIL') &&
+      (evidence.charge === 'business' || evidence.charge === 'acceptance'));
+  if (
+    (independent &&
+      issue.kind === 'implementation' &&
+      issue.owner === 'core-builder') ||
+    (evidence.charge === 'business' &&
+      failure?.defect?.category === 'SOURCE_BUG')
+  )
+    return 'business' as const;
+  if (
+    ((independent &&
+      issue.kind === 'verification' &&
+      issue.owner === 'qa-visual-verifier') ||
+      (evidence.charge === 'acceptance' &&
+        failure?.defect?.category === 'TEST_BUG')) &&
+    mapped.some(([, s]) =>
+      s.files.some(
+        f => scope.includes(f) && (!issue.test || f === issue.test.file),
+      ),
+    )
+  )
+    return 'acceptance' as const;
+}
 
 export class RunAcceptance {
   private readonly git: TaskGitCandidate;
@@ -89,6 +185,9 @@ export class RunAcceptance {
       !session ||
       session.sessionKind !== 'workspace' ||
       !session.workspacePath ||
+      (workflow.userInput &&
+        (workflow.userInput.sessionId !== session.id ||
+          workflow.repoId !== session.repoId)) ||
       rootKey(session.workspacePath) !== rootKey(workflow.workspacePath)
     )
       return conflict(
@@ -158,6 +257,12 @@ export class RunAcceptance {
       ...context,
       specDigest: sha256Canonical({
         version: 1,
+        ...(workflow.userInput
+          ? {
+              source: workflow.userInput.digest,
+              obligations: workflow.freezeManifest.effectiveDigest,
+            }
+          : {}),
         frozenAt: workflow.freezeManifest.frozenAt,
         plan: workflow.acceptancePlan,
         files: workflow.freezeManifest.files.filter(
@@ -311,6 +416,13 @@ export class RunAcceptance {
         return {
           revision: bound.receipt.commitSha,
           tree: bound.receipt.tree,
+          extension:
+            cp.systemRepair?.lane === 'acceptance' &&
+            wf.userInput &&
+            typeof cp.systemRepair.evidenceId === 'string' &&
+            typeof cp.systemRepair.issueId === 'string'
+              ? {base: cp.base as string, files: frozen.task.scope!}
+              : undefined,
           integrated: {
             executor: bound.receipt.executor,
             command: bound.receipt.command,
@@ -410,6 +522,13 @@ export class RunAcceptance {
         return conflict('Frozen coding budget: ' + JSON.stringify(budget));
       if (budget) return;
     }
+    if (binding.stage !== 'coding') {
+      const budget = verificationBudget(this.orch.db, task.id);
+      if (budget?.reason)
+        return conflict('Verification budget: ' + JSON.stringify(budget));
+      if (budget || !this.orch.getLatestDispatchForTask(task.id))
+        return group?.maxAttempts ?? 3;
+    }
     // A completed coding dispatch can only reopen via the separately bounded failed-checkpoint repair.
     if (binding.stage === 'coding' && task.status === 'completed') return;
     const latestPass = this.attempts(task.id).find(
@@ -459,7 +578,12 @@ export class RunAcceptance {
       : undefined;
   }
 
-  async execute(taskId: string, dispatchId: string, signal?: AbortSignal) {
+  async execute(
+    taskId: string,
+    dispatchId: string,
+    signal?: AbortSignal,
+    diagnose?: DiagnoseAssertion,
+  ) {
     const task = this.orch.getTask(taskId);
     const binding = this.orch.getTaskQuality(taskId);
     if (
@@ -470,6 +594,7 @@ export class RunAcceptance {
     )
       return null;
     const {workflow, specDigest, plan, session} = this.admit(task, binding);
+    const environment = this.environment(plan);
     const startedAt = new Date().toISOString();
     const previous = this.previousEvidence(session.id, binding, specDigest);
     const testDigests = new Map(Object.entries(previous?.testDigests ?? {}));
@@ -487,11 +612,12 @@ export class RunAcceptance {
     let decision: QualityExecution['decision'] = 'BLOCKED';
     let reason = '';
     try {
-      ({revision, tree} = await this.identity(
+      const identity = await this.identity(
         workflow.workspacePath,
         session.id,
         binding,
-      ));
+      );
+      ({revision, tree} = identity);
       if (binding.stage === 'system') {
         const currentReview = task.deps.some(dep => {
           if (this.orch.getTaskQuality(dep)?.stage !== 'review') return false;
@@ -500,7 +626,8 @@ export class RunAcceptance {
             review?.decision === 'PASS' &&
             review.revision === revision &&
             review.tree === tree &&
-            review.specDigest === specDigest
+            review.specDigest === specDigest &&
+            review.environment === environment
           );
         });
         if (!currentReview)
@@ -545,7 +672,25 @@ export class RunAcceptance {
                 `Test suite ${key} must contain tracked regular files.`,
               );
             const previousDigest = testDigests.get(key);
-            if (previousDigest && previousDigest !== digest)
+            if (
+              previousDigest &&
+              previousDigest !== digest &&
+              !(
+                identity.extension &&
+                previous &&
+                previous.revision === identity.extension.base &&
+                previous.reports.some(
+                  r => r.key === key && r.testDigest === previousDigest,
+                ) &&
+                (await this.testPilot.extendsSuite(
+                  checkout,
+                  previous.revision,
+                  revision,
+                  suite.files,
+                  identity.extension.files,
+                ))
+              )
+            )
               return conflict(
                 `Independent test files changed for ${key}. Review and freeze the revised plan before retrying.`,
               );
@@ -598,6 +743,7 @@ export class RunAcceptance {
       );
       if (
         checked.inputsChanged ||
+        environment !== this.environment(plan) ||
         current.revision !== revision ||
         current.tree !== tree ||
         this.admit(task, binding).specDigest !== specDigest
@@ -614,7 +760,10 @@ export class RunAcceptance {
             decision: 'BLOCKED',
             findings,
             testDigests: Object.fromEntries(testDigests),
-            reason: 'Candidate or frozen plan changed during execution.',
+            reason:
+              'Candidate, tool environment or frozen plan changed during execution.',
+            environment,
+            charge: 'context',
             reports,
             files,
           },
@@ -653,7 +802,56 @@ export class RunAcceptance {
           pending.length === 1
             ? pending[0]!.summary
             : `${pending.length} unresolved checks in ${new Set(pending.map(f => f.suite)).size} suites.`;
+        if (
+          (decision === 'REVIEW_REQUIRED' || decision === 'FAIL') &&
+          diagnose &&
+          current.integrated &&
+          workflow.userInput &&
+          !binding.candidateThreadId
+        ) {
+          const issue = await diagnoseAssertion(
+            this.store,
+            this.git,
+            diagnose,
+            current.integrated.executor,
+            {
+              sessionId: session.id,
+              workflowId: workflow.id,
+              revision,
+              tree,
+              specDigest,
+              evidenceId: id,
+            },
+            workflow,
+            plan,
+            pending,
+            reports,
+          );
+          if (issue) {
+            const now = await this.identity(
+              workflow.workspacePath,
+              session.id,
+              binding,
+            );
+            if (
+              now.revision !== revision ||
+              now.tree !== tree ||
+              this.environment(plan) !== environment ||
+              this.admit(task, binding).specDigest !== specDigest
+            )
+              return conflict('Candidate changed during failure diagnosis.');
+            findings = findings.map(f => (f.id === issue.id ? issue : f));
+            reason = issue.summary;
+          }
+        }
       } else {
+        if (binding.stage === 'system' && workflow.userInput)
+          requireTrace(workflow, reviewDocuments(workflow), 'tasks_and_test', {
+            id,
+            revision,
+            tree,
+            reports,
+          });
         decision = 'PASS';
         reason = 'Required suites and mapped objective criteria passed.';
       }
@@ -669,6 +867,7 @@ export class RunAcceptance {
         tree,
         specDigest,
         startedAt,
+        environment,
         decision,
         reason,
         findings,
@@ -735,12 +934,14 @@ export class RunAcceptance {
         return conflict('Repair diff exceeds the independent review limit.');
       repairs[from] = redact(changes);
     }
+    const environment = this.environment(plan);
     const measurements = new Map<string, TableMeasurement>();
     for (const dep of task.deps) {
       const proof = this.latest(dep);
       if (
         proof?.revision !== revision ||
         proof.tree !== tree ||
+        proof.environment !== environment ||
         proof.specDigest !== specDigest
       )
         continue;
@@ -748,6 +949,7 @@ export class RunAcceptance {
         measurements.set(result.criterionId, result);
     }
     return {
+      environment,
       measurements: [...measurements.values()],
       previousEvidenceId: previous?.id,
       openFindings,
@@ -794,6 +996,14 @@ export class RunAcceptance {
         tree: input.tree,
         specDigest: input.specDigest,
         startedAt,
+        environment: input.environment,
+        charge: !matches
+          ? 'context'
+          : !valid
+            ? 'protocol'
+            : input.openFindings.length
+              ? 'recheck'
+              : 'formal',
         decision: approved ? 'PASS' : 'REVIEW_REQUIRED',
         reason: approved
           ? 'Independent reviewer approved the candidate diff.'
@@ -812,15 +1022,29 @@ export class RunAcceptance {
   }
 
   private save(
-    report: Omit<QualityExecution, 'finishedAt' | 'environment'>,
+    report: Omit<QualityExecution, 'finishedAt'>,
     files: readonly Buffer[],
   ) {
     const evidence: QualityExecution = {
       ...report,
+      charge: report.charge ?? classifyVerification(report),
       finishedAt: new Date().toISOString(),
-      environment: `${process.platform}/${process.arch} Node ${process.versions.node}`,
     };
     this.store.atomic(() => {
+      const active = this.orch.getLatestDispatchForTask(evidence.taskId);
+      if (
+        active?.id !== evidence.dispatchId ||
+        active.status !== 'dispatched' ||
+        active.capabilityRevokedAt
+      )
+        return conflict('Inactive verification dispatch.');
+      settleVerification(
+        this.store.db,
+        evidence.taskId,
+        evidence.dispatchId,
+        evidence.charge!,
+        evidence,
+      );
       this.store.db
         .prepare('INSERT INTO orch_quality_attempts VALUES (?, ?, ?, ?, ?)')
         .run(
@@ -836,6 +1060,28 @@ export class RunAcceptance {
       files.forEach((bytes, index) => insert.run(evidence.id, index, bytes));
     });
     return evidence;
+  }
+
+  recordInterruption(taskId: string, dispatchId: string, error: unknown) {
+    const latest = this.orch.getLatestDispatchForTask(taskId);
+    if (latest?.id !== dispatchId || latest.status !== 'dispatched') return;
+    const reason = redact(
+      error instanceof Error ? error.message : String(error),
+    );
+    const category =
+      /Missing or incompatible independent model or session receipt/.test(
+        reason,
+      )
+        ? 'protocol'
+        : verificationFailure(reason);
+    settleVerification(
+      this.store.db,
+      taskId,
+      dispatchId,
+      category,
+      undefined,
+      reason,
+    );
   }
 
   private attempts(taskId: string): QualityExecution[] {
@@ -856,6 +1102,42 @@ export class RunAcceptance {
     return row
       ? (JSON.parse(String(row.report_json)) as QualityExecution)
       : undefined;
+  }
+
+  private pendingNodes(
+    sessionId: string,
+    workflow: ReturnType<SpecWorkflowService['getWorkflow']>,
+  ) {
+    const source = workflow.userInput;
+    if (!source || !workflow.freezeManifest?.sourceDigest) return [];
+    const expected = workflow.taskBindings ?? [];
+    if (
+      !expected.length ||
+      expected.length !== workflow.handedOffTaskIds.length
+    )
+      return ['handoff'];
+    const plan = projectSessionPlan(this.store, sessionId, {
+      workspacePath: workflow.workspacePath,
+      channelId: source.channelId,
+    });
+    const nodes = plan.phases.flatMap(p => p.tasks);
+    return expected
+      .filter(
+        binding =>
+          plan.changeId !== workflow.changeId ||
+          binding.frozenAt !== workflow.freezeManifest?.frozenAt ||
+          !workflow.handedOffTaskIds.includes(binding.taskId) ||
+          !nodes.some(
+            t =>
+              !t.parentId &&
+              t.workflowId === workflow.id &&
+              t.id === binding.code &&
+              t.bindingId === binding.taskId &&
+              t.integratedTree &&
+              t.acceptance?.state === 'passed',
+          ),
+      )
+      .map(b => b.code);
   }
 
   async card(
@@ -884,6 +1166,7 @@ export class RunAcceptance {
       return [
         {
           taskId: item.id,
+          budget: verificationBudget(this.store.db, item.id),
           stage: q.stage,
           suite: q.suite,
           decision: entry?.decision ?? ('NOT_RUN' as const),
@@ -941,7 +1224,8 @@ export class RunAcceptance {
         status =
           candidate.revision !== evidence.revision ||
           candidate.tree !== evidence.tree ||
-          spec.specDigest !== evidence.specDigest
+          spec.specDigest !== evidence.specDigest ||
+          evidence.environment !== this.environment(plan)
             ? 'STALE'
             : 'REVIEW_REQUIRED';
       } catch {
@@ -953,6 +1237,31 @@ export class RunAcceptance {
           status = decision.action === 'approve' ? 'APPROVED' : 'RETURNED';
         else if (task.status !== 'completed') status = 'BLOCKED';
       }
+    }
+    const pendingNodes =
+      status === 'REVIEW_REQUIRED' || status === 'APPROVED'
+        ? this.pendingNodes(sessionId, workflow)
+        : [];
+    if (pendingNodes.length)
+      status = status === 'APPROVED' ? 'STALE' : 'BLOCKED';
+    let requirementTrace: string | undefined;
+    if (workflow.userInput && workflow.integrity?.ok) {
+      const current =
+        status === 'APPROVED' ||
+        status === 'REVIEW_REQUIRED' ||
+        status === 'RETURNED';
+      const trace = traceInputs(
+        workflow,
+        reviewDocuments(workflow),
+        'tasks_and_test',
+        current && evidence?.decision === 'PASS' ? evidence : undefined,
+      );
+      requirementTrace = traceTable(workflow, trace);
+      if (
+        trace.issues.length ||
+        trace.digest !== workflow.freezeManifest?.effectiveDigest
+      )
+        status = 'STALE';
     }
     const worker =
       evidence &&
@@ -966,6 +1275,8 @@ export class RunAcceptance {
       taskId,
       runId: task.runId,
       stages,
+      ...(pendingNodes.length && status === 'BLOCKED' ? {pendingNodes} : {}),
+      requirementTrace,
       criteria: plan.criteria,
       visualNotApplicable: plan.visualNotApplicable,
       status,
@@ -981,6 +1292,323 @@ export class RunAcceptance {
     };
   }
 
+  directedRepairs(sessionId: string, workflowId: string) {
+    const targets = this.store.db
+      .prepare(
+        `SELECT v.task,v.dispatch,v.evidence FROM orch_verification_budget v
+       JOIN orch_tasks t ON t.id=v.task AND t.status='failed'
+       JOIN orch_runs r ON r.id=t.run_id AND r.session_id=v.session AND r.status='active'
+       JOIN orch_dispatches d ON d.id=v.dispatch AND d.task_id=t.id AND d.status='failed'
+       WHERE v.session=? AND v.workflow=? AND v.charge IN ('formal','recheck','business','acceptance')
+       AND v.evidence IS NOT NULL AND NOT EXISTS(SELECT 1 FROM orch_dispatches newer WHERE newer.task_id=t.id AND newer.attempt_number>d.attempt_number)`,
+      )
+      .all(sessionId, workflowId);
+    return targets.flatMap(target => {
+      const task = this.orch.getTask(String(target.task));
+      const binding = task?.quality;
+      const evidence = task && this.latest(task.id);
+      if (
+        !task ||
+        !binding ||
+        binding.workflowId !== workflowId ||
+        binding.candidateThreadId ||
+        binding.stage === 'coding' ||
+        evidence?.id !== target.evidence ||
+        !evidence ||
+        evidence.dispatchId !== target.dispatch ||
+        evidence.decision === 'PASS'
+      )
+        return [];
+      const {plan, session, workflow, specDigest} = this.admit(task, binding);
+      const repo = this.store.getRepository(session.repoId);
+      const manifest = workflow.freezeManifest;
+      if (
+        !repo ||
+        !manifest ||
+        workflow.status !== 'handed_off' ||
+        workflow.repoId !== repo.id ||
+        workflow.userInput?.sessionId !== sessionId ||
+        !manifest.sourceDigest ||
+        specDigest !== evidence.specDigest ||
+        evidence.environment !== this.environment(plan)
+      )
+        return [];
+      return (evidence.findings ?? []).flatMap(issue => {
+        const criterion = plan.criteria.find(
+          c => c.id === issue.criterionId && c.required,
+        );
+        const origin = workflow.taskBindings?.find(
+          b => b.code === criterion?.taskId && b.frozenAt === manifest.frozenAt,
+        );
+        if (
+          !criterion ||
+          !origin ||
+          (issue.diagnosisId &&
+            !hasDiagnosis(
+              this.store,
+              sessionId,
+              workflowId,
+              evidence,
+              issue,
+            )) ||
+          issue.verification ||
+          !workflow.handedOffTaskIds.includes(origin.taskId)
+        )
+          return [];
+        const executor = boundTaskExecution(this.store, sessionId, {
+          ...origin,
+          workflowId,
+        });
+        if (!executor?.receipt) return [];
+        const row = frozenDispatch(
+          this.store.db,
+          sessionId,
+          repo.id,
+          workflowId,
+          origin.taskId,
+        );
+        if (row?.id !== executor.id) return [];
+        const frozen = frozenExecution(
+          workflow,
+          origin.taskId,
+          JSON.parse(String(row.scope_json)),
+          repo.verifyCommand,
+        );
+        if (
+          !frozen.entry ||
+          frozen.fingerprint !== row.fingerprint ||
+          frozen.task.owner !== 'core-builder' ||
+          !frozen.task.reqIds.includes(criterion.requirementId)
+        )
+          return [];
+        const state = integrationState(
+          this.store,
+          repo.id,
+          sessionId,
+          frozen,
+          repo.verifyCommandRevision ?? 0,
+          repo.verifyCommand,
+        );
+        const head = state.latest;
+        if (
+          !head ||
+          head.commit !== evidence.revision ||
+          head.tree !== evidence.tree ||
+          !state.checkpoints.some(
+            c =>
+              c.taskId === origin.taskId &&
+              c.commit === executor.receipt!.commitSha,
+          ) ||
+          state.checkpoints.filter(c => c.taskId === origin.taskId).length >= 3
+        )
+          return [];
+        const last = boundTaskExecution(this.store, sessionId, head);
+        if (
+          last?.receipt?.commitSha !== head.commit ||
+          last.receipt.tree !== head.tree
+        )
+          return [];
+        const lane = repairLane(
+          evidence,
+          issue,
+          criterion,
+          frozen.task.scope!,
+          plan.suites,
+        );
+        if (
+          !lane ||
+          (lane === 'business' && !frozen.task.scope!.some(dependencySource))
+        )
+          return [];
+        return [
+          {
+            threadId: executor.id,
+            code: origin.code,
+            taskId: origin.taskId,
+            commit: head.commit,
+            tree: head.tree,
+            previousCommit: executor.receipt.commitSha,
+            stageTaskId: task.id,
+            evidenceId: evidence.id,
+            issueId: issue.id,
+            criterionId: criterion.id,
+            lane,
+            reason: issue.summary.slice(0, 1000),
+          },
+        ];
+      });
+    });
+  }
+
+  recoveryRequests(sessionId: string): RecoveryRequest[] {
+    return this.pendingRecoveries({sessionId});
+  }
+
+  pendingRecoveries(
+    scope: {sessionId: string} | {all: true},
+  ): RecoveryRequest[] {
+    const db = this.store.db;
+    const pending = db
+      .prepare(
+        `SELECT r.session_id,d.id,d.task_id,d.run_id,coalesce(d.completed_at,d.created_at) created,
+          d.last_failure,v.detail,v.charge,b.project,b.owner,b.failure,b.card,
+          c.id thread_id,coalesce(b.workflow,v.workflow) workflow
+        FROM orch_dispatches d JOIN orch_runs r ON r.id=d.run_id JOIN orch_tasks t ON t.id=d.task_id AND t.run_id=r.id
+        JOIN v4_master_sessions s ON s.id=r.session_id AND s.session_kind='workspace'
+        LEFT JOIN orch_coding_budget b ON b.dispatch=d.id AND b.task=t.id
+        LEFT JOIN orch_verification_budget v ON v.dispatch=d.id AND v.task=t.id AND v.session=r.session_id
+        LEFT JOIN chief_threads c ON c.orca_task_id=t.id AND c.dispatch_id=d.id AND c.session_id=r.session_id AND c.source_session_id=c.session_id AND c.repo_id=b.project AND c.bot_id=b.owner
+        WHERE (? OR r.session_id=?) AND r.status='active' AND t.status IN ('failed','ready') AND d.status='failed'
+        AND NOT EXISTS (SELECT 1 FROM v4_removed_conversations removed WHERE removed.session_id=s.id)
+        AND ((b.project=s.repo_id AND c.id IS NOT NULL AND b.grant_reason IS NULL) OR (v.charge IS NOT NULL AND v.grant_reason IS NULL))
+        AND d.id=(SELECT id FROM orch_dispatches WHERE task_id=t.id ORDER BY attempt_number DESC LIMIT 1)`,
+      )
+      .all(
+        Number('all' in scope),
+        'sessionId' in scope ? scope.sessionId : null,
+      );
+    const results: RecoveryRequest[] = [];
+    for (const row of pending) {
+      const taskId = String(row.task_id);
+      const dispatchId = String(row.id);
+      const budget = row.project
+        ? codingBudget(db, taskId)
+        : verificationBudget(db, taskId);
+      if (
+        !budget?.reason ||
+        ![
+          'RECOVERY_LIMIT',
+          'FORMAL_LIMIT',
+          'REVISION_LIMIT',
+          'MANUAL_DIAGNOSIS',
+          'NO_PROGRESS',
+        ].includes(budget.reason)
+      )
+        continue;
+      const sessionId = String(row.session_id);
+      const session = this.store.v4.getSession(sessionId);
+      if (!session?.repoId || !session.workspacePath) continue;
+      const task = this.orch.getTask(taskId);
+      if (!task?.quality || task.quality.workflowId !== row.workflow) continue;
+      try {
+        const {workflow} = this.admit(task, task.quality);
+        const evidence = this.latest(taskId);
+        const counts: Record<string, number> = {};
+        let failure =
+          row.detail || row.last_failure || row.failure || row.charge;
+        if (row.project) {
+          const bound = workflow.taskBindings?.find(
+            item =>
+              item.taskId === row.card &&
+              item.frozenAt === workflow.freezeManifest?.frozenAt,
+          );
+          const repo = this.store.getRepository(session.repoId);
+          if (!bound || !repo || workflow.status !== 'handed_off') continue;
+          const dispatch = frozenDispatch(
+            db,
+            session.id,
+            repo.id,
+            workflow.id,
+            bound.taskId,
+          );
+          if (
+            !dispatch ||
+            dispatch.id !== row.thread_id ||
+            dispatch.dispatch !== dispatchId ||
+            dispatch.task !== taskId ||
+            dispatch.fingerprint !==
+              frozenExecution(
+                workflow,
+                bound.taskId,
+                JSON.parse(String(dispatch.scope_json)),
+                repo.verifyCommand,
+              ).fingerprint
+          )
+            continue;
+          const event = db
+            .prepare(
+              "SELECT json_extract(data_json,'$.error') fault FROM chief_thread_events WHERE thread_id=? AND kind='worker-failed' AND json_extract(data_json,'$.dispatchId')=? ORDER BY id DESC LIMIT 1",
+            )
+            .get(row.thread_id!, dispatchId);
+          failure = event?.fault || failure;
+          for (const item of db
+            .prepare(
+              "SELECT COALESCE(failure,'candidate') category,COUNT(*) n FROM orch_coding_budget WHERE task=? GROUP BY failure",
+            )
+            .all(taskId))
+            counts[String(item.category)] = Number(item.n);
+        } else if ('used' in budget) {
+          Object.assign(counts, budget.used);
+          if (evidence?.dispatchId === dispatchId) failure = evidence.reason;
+        }
+        results.push({
+          createdAt: String(row.created),
+          sessionId,
+          repoId: session.repoId,
+          workflowId: workflow.id,
+          taskId,
+          runId: task.runId,
+          dispatchId,
+          threadId: row.thread_id ? String(row.thread_id) : null,
+          project: session.workspacePath,
+          title: task.title,
+          limit: budget.reason,
+          lane:
+            budget.reason === 'RECOVERY_LIMIT'
+              ? String(row.charge)
+              : budget.lane,
+          counts,
+          candidates: budget.candidates,
+          failure: redact(String(failure ?? budget.reason)).slice(0, 550),
+          remaining: Math.min(budget.remaining.task, budget.remaining.workflow),
+        });
+      } catch {
+        continue;
+      }
+    }
+    return results;
+  }
+  grantRecovery(
+    input: Pick<
+      RecoveryRequest,
+      | 'sessionId'
+      | 'repoId'
+      | 'taskId'
+      | 'workflowId'
+      | 'threadId'
+      | 'dispatchId'
+      | 'runId'
+    >,
+  ) {
+    return this.store.atomic(() => {
+      const request = this.recoveryRequests(input.sessionId).find(
+        r =>
+          r.repoId === input.repoId &&
+          r.runId === input.runId &&
+          r.taskId === input.taskId &&
+          r.workflowId === input.workflowId &&
+          r.threadId === input.threadId &&
+          r.dispatchId === input.dispatchId,
+      );
+      if (!request)
+        return conflict('当前任务、授权范围或失败派工已变化，请刷新。');
+      const apply = request.threadId
+        ? authorizeCodingRetry
+        : authorizeVerificationRetry;
+      if (
+        !apply(
+          this.store.db,
+          input.sessionId,
+          input.taskId,
+          input.dispatchId,
+          'human: ' + request.limit + ' / ' + request.lane,
+        )
+      )
+        return conflict('本次授权已失效。');
+      return request;
+    });
+  }
+
   async list(sessionId: string) {
     const tasks = this.store.db
       .prepare(
@@ -993,6 +1621,104 @@ export class RunAcceptance {
     );
   }
 
+  canRecover(
+    taskId: string,
+    dispatchId: string,
+    charge: 'protocol' | 'infrastructure',
+  ) {
+    const state = verificationBudget(this.store.db, taskId);
+    return (
+      state?.latest === dispatchId &&
+      state.reason === 'ACTIVE_DISPATCH' &&
+      state.remaining.task > 0 &&
+      state.remaining.workflow > 0 &&
+      state.used[charge] === 1
+    );
+  }
+
+  async reusableRejection(sessionId: string, taskId: string) {
+    const task = this.orch.getTask(taskId);
+    const binding = this.orch.getTaskQuality(taskId);
+    const evidence = this.latest(taskId);
+    if (
+      task?.status !== 'failed' ||
+      !binding ||
+      binding.stage === 'coding' ||
+      this.orch.getRun(task.runId)?.sessionId !== sessionId ||
+      !evidence?.charge ||
+      !['formal', 'recheck', 'business', 'acceptance'].includes(
+        evidence.charge,
+      ) ||
+      evidence.dispatchId !== this.orch.getLatestDispatchForTask(taskId)?.id
+    )
+      return;
+    const {workflow, specDigest, plan} = this.admit(task, binding);
+    const candidate = await this.identity(
+      workflow.workspacePath,
+      sessionId,
+      binding,
+    );
+    if (
+      candidate.revision === evidence.revision &&
+      candidate.tree === evidence.tree &&
+      evidence.specDigest === specDigest &&
+      evidence.environment === this.environment(plan) &&
+      evidence.decision !== 'PASS'
+    )
+      return evidence;
+  }
+
+  private environment(plan: ReturnType<typeof readAcceptancePlan>) {
+    const frameworks = new Set([...plan.suites.values()].map(s => s.framework));
+    const binary = (path: string | null) => {
+      if (!path) return null;
+      try {
+        const file = statSync(path, {bigint: true});
+        return [
+          realpathSync(path),
+          String(file.ino),
+          String(file.size),
+          String(file.mtimeNs),
+          String(file.ctimeNs),
+        ];
+      } catch {
+        return null;
+      }
+    };
+    const tools: Record<string, unknown> = {
+      platform: release(),
+      host: process.versions.electron ?? 'cli',
+      trusted: process.env['HARNESSLESS_ALLOW_TRUSTED_TESTPILOT'] === '1',
+      locale: [process.env.LANG ?? null, process.env.LC_ALL ?? null],
+    };
+    if ([...frameworks].some(f => f !== 'pytest'))
+      tools.node = binary(this.runner.resolveExecutable(nodeExecutable()));
+    if (frameworks.has('pytest'))
+      tools.python = binary(
+        this.runner.resolveExecutable(
+          process.env['HARNESSLESS_TESTPILOT_PYTHON'] || 'python',
+        ),
+      );
+    if (frameworks.has('playwright')) {
+      tools.lock = process.env['HARNESSLESS_TESTPILOT_NPM_PIN'] ?? null;
+      tools.browserPath = process.env.PLAYWRIGHT_BROWSERS_PATH ?? null;
+      try {
+        tools.chromium = binary(findChromiumBinary());
+      } catch {
+        tools.chromium = null;
+      }
+    }
+    return (
+      process.platform +
+      '/' +
+      process.arch +
+      ' Node ' +
+      process.versions.node +
+      ' / ' +
+      sha256Canonical(tools)
+    );
+  }
+
   async prepareRetry(sessionId: string, taskId: string) {
     const task = this.orch.getTask(taskId);
     const binding = this.orch.getTaskQuality(taskId);
@@ -1000,7 +1726,7 @@ export class RunAcceptance {
       return;
     const evidence = this.attempts(taskId)[0];
     if (!evidence) return;
-    const {workflow, specDigest} = this.admit(task, binding);
+    const {workflow, specDigest, plan} = this.admit(task, binding);
     const candidate = await this.identity(
       workflow.workspacePath,
       sessionId,
@@ -1009,7 +1735,8 @@ export class RunAcceptance {
     if (
       (candidate.revision !== evidence.revision ||
         candidate.tree !== evidence.tree ||
-        specDigest !== evidence.specDigest) &&
+        specDigest !== evidence.specDigest ||
+        evidence.environment !== this.environment(plan)) &&
       evidence.dispatchId === this.orch.getLatestDispatchForTask(taskId)?.id
     )
       this.store.db
@@ -1060,8 +1787,14 @@ export class RunAcceptance {
         this.orch.getTask(taskId)?.status !== 'completed'
       )
         return conflict('The acceptance attempt was superseded.');
-      if (action === 'approve')
+      if (action === 'approve') {
+        const currentWorkflow = this.specs.getWorkflow(card.workflowId);
+        if (this.pendingNodes(sessionId, currentWorkflow).length)
+          return conflict(
+            'Complete independent node checks on the current frozen candidate first.',
+          );
         this.specs.recordRequiredAcceptance(card.workflowId, card.evidence!);
+      }
       const inserted = this.store.db
         .prepare('INSERT OR IGNORE INTO orch_quality_decisions VALUES (?, ?)')
         .run(evidenceId, JSON.stringify(decision));

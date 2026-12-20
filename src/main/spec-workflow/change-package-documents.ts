@@ -1,3 +1,5 @@
+import {approvedSource} from './source-review.ts';
+import {sourceMessages} from './user-input.ts';
 import {
   existsSync,
   lstatSync,
@@ -298,6 +300,9 @@ export function isSpecificationFile(file: string, prefix: string) {
 export function requirementDigest(w: RequirementSpecWorkflow) {
   return sha256Canonical({
     request: w.rawRequest,
+    ...(w.userInput
+      ? {source: w.userInput.digest, versions: sourceMessages(w).length}
+      : {}),
     requirements: w.requirements,
     nonGoals: w.nonGoals,
     decisions: w.openQuestions,
@@ -324,6 +329,7 @@ export function currentSpecificationApproved(
     .at(-1);
   if (
     review?.outcome !== 'approved' ||
+    (wf.userInput && !approvedSource(review)) ||
     review.requirementDigest !== requirementDigest(wf) ||
     wf.reviewRounds.some(
       r => r.round > review.round && r.diagnostics?.upstream.length,
@@ -335,9 +341,27 @@ export function currentSpecificationApproved(
   const specs = documents
     ? documents.filter(d => include(d.file))
     : reviewDocuments(wf, include);
-  return specs.length > 0 && review.specDigest === sha256Canonical(specs);
+  if (!specs.length) return false;
+  if (review.specDigest === sha256Canonical(specs)) return true;
+  const before = review.baseline;
+  if (
+    !wf.userInput ||
+    !before ||
+    before.length !== specs.length ||
+    sha256Canonical(before) !== review.specDigest
+  )
+    return false;
+  return before.every(
+    (doc, index) =>
+      doc.file === specs[index]?.file &&
+      normalizeLineBreaks(doc.content) ===
+        normalizeLineBreaks(specs[index]!.content),
+  );
 }
 
+function normalizeLineBreaks(value: string) {
+  return value.replace(/\r\n/g, '\n').replace(/\n$/, '');
+}
 function reviewedFile(workspace: string, file: string) {
   const root = realpathSync.native(workspace);
   const path = resolve(root, file.replace(/\\/g, '/'));

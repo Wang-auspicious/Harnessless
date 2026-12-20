@@ -84,6 +84,14 @@ export interface SessionPlanHistoryEntry {
 }
 
 export interface SessionPlanView {
+  readonly historicalSignoffs?: {
+    readonly passed: readonly string[];
+    readonly missingExecutionIdentity: readonly string[];
+  };
+  readonly nativeSelection?: Pick<
+    import('./v4-types.ts').ConversationRunOptions,
+    'cliId' | 'model' | 'thinkingLevel'
+  >;
   readonly sessionId: string;
   readonly channelId: string;
   readonly revision: number;
