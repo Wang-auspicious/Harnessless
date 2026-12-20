@@ -238,10 +238,11 @@ export const chiefToolSchemas = {
       threadId: dslIdentifier,
       command: dslString(500, 1),
       buildRoot: dslOptional(dslString(200, 1)),
+      readFiles: dslOptional(dslArray(dslString(200, 1), 1, 48)),
       outputs: dslOptional(dslArray(dslString(200, 1), 1, 32)),
       timeoutMs: dslOptional(dslInteger(1000, 120000)),
     },
-    ['timeoutMs', 'outputs', 'buildRoot'],
+    ['timeoutMs', 'outputs', 'buildRoot', 'readFiles'],
   ),
   thread_reassign: dslObject(
     {

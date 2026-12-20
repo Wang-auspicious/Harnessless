@@ -2727,6 +2727,7 @@ export class NativeSessionRunner {
             previousCheck,
             threadId,
             verify,
+            readFiles,
             build,
           }) => ({
             code,
@@ -2766,7 +2767,10 @@ export class NativeSessionRunner {
                     ? {
                         verification: {
                           tool: 'thread_verify_claim',
-                          ...localCheckRequest({verify, build}, threadId),
+                          ...localCheckRequest(
+                            {verify, readFiles, build},
+                            threadId,
+                          ),
                         },
                       }
                     : {}),

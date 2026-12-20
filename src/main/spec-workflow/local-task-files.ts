@@ -127,6 +127,76 @@ export function readLocalInput(root: string, file: string) {
   return readLocalSource(root, file, 16 * 1024 * 1024);
 }
 
+const MAX_CHECK_INPUTS = 48;
+const IMAGE = /\.(?:jpe?g|gif|png|avif|webp)$/i;
+
+// Discover even legacy dependencies before asking for permission. Never run imports to resolve them.
+export function referencedCheckFiles(
+  root: string,
+  sources: readonly string[],
+  inputs: readonly string[],
+  mode: 'assets' | 'dependencies' = 'dependencies',
+) {
+  const known = new Set([...sources, ...inputs]);
+  const queue = [...known].filter(
+    file => /\.(?:py|[cm]?js|tsx?|jsx)$/i.test(file) && permittedSource(file),
+  );
+  const files = new Set<string>();
+  const consider = (file: string) => {
+    if (
+      known.has(file) ||
+      files.has(file) ||
+      !permittedBuildPath(file) ||
+      /(?:secret|password|credential|(?:private|api)[_-]?key|(?:access|auth)[_-]?token)/i.test(
+        file,
+      ) ||
+      !existsSync(join(root, file))
+    )
+      return;
+    files.add(file);
+    if (files.size > MAX_CHECK_INPUTS)
+      throw Error('Declare the check inputs explicitly to narrow the scope.');
+    if (file.endsWith('.py')) queue.push(file);
+  };
+  for (const source of queue) {
+    const body = readCheckSource(root, source);
+    if (!body) continue;
+    const folder = posix.dirname(source);
+    const dirs = new Set([folder]);
+    if (folder !== '.') dirs.add(posix.dirname(folder));
+    if (mode === 'dependencies' && source.endsWith('.py')) {
+      for (const match of body.matchAll(
+        /^\s*(?:from|import)\s+([a-zA-Z_]\w*)\b/gm,
+      ))
+        consider(posix.join(folder, match[1]! + '.py'));
+    }
+    for (const match of body.matchAll(
+      /\b\w+\s*=\s*(?:Path\(\w+\)|\w+)\s*\/\s*['"]([\p{L}\p{N}_-]+)['"]/gu,
+    )) {
+      dirs.add(posix.join(posix.dirname(folder), match[1]!));
+    }
+    for (const match of body.matchAll(
+      /['"]([\p{L}\p{N}][\p{L}\p{N}() _./-]{0,199}\.(?:tsv|csv|jsonl?|png|jpe?g|webp|gif|avif|py|[cm]?js|css))['"]/giu,
+    )) {
+      const name = match[1]!;
+      if (mode === 'assets' && !IMAGE.test(name)) continue;
+      if (
+        !permittedSource(name) &&
+        !eligibleData(name) &&
+        !(IMAGE.test(name) && permittedBuildPath(name))
+      )
+        continue;
+      const matches = [
+        ...new Set([...dirs].map(dir => posix.join(dir, name))),
+      ].filter(
+        file => permittedBuildPath(file) && existsSync(join(root, file)),
+      );
+      if (matches.length === 1) consider(matches[0]!);
+    }
+  }
+  return [...files].sort();
+}
+
 export function indexedImages(
   root: string,
   files: ReadonlyMap<string, string>,

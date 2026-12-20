@@ -13,7 +13,10 @@ import {test} from 'node:test';
 import {parseTasksMarkdown} from '../../src/main/orchestration/spec-task-graph.ts';
 import {localBuildPlan} from '../../src/main/spec-workflow/task-plan.ts';
 import {localReadContext} from '../../src/main/spec-workflow/local-task-plan.ts';
-import {readLocalSource} from '../../src/main/spec-workflow/local-task-files.ts';
+import {
+  readLocalSource,
+  referencedCheckFiles,
+} from '../../src/main/spec-workflow/local-task-files.ts';
 import {SandboxProcessRunner} from '../../src/main/verification/sandbox/process-runner.ts';
 import {
   checkInputStamp,
@@ -162,6 +165,62 @@ test('verification stages referenced images from data without following linked o
     await assert.rejects(verify('second.png'), /separate file review/);
   } finally {
     rmSync(workspace, {recursive: true, force: true});
+  }
+});
+
+test('verification uses bounded read-only dependencies and cannot pass on missing data', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'inventory-check-'));
+  try {
+    const script = 'inspect.mjs';
+    const source = [
+      "import {readFileSync,existsSync} from 'node:fs';",
+      "const data=readFileSync('inventory.tsv','utf8');",
+      "if(data.length!==5500000||existsSync('api-key.json')||existsSync('credentials.json'))process.exit(3);",
+      "console.log(JSON.stringify({passed:true,missing_inputs:['labels.csv']}));",
+    ].join('\n');
+    const files = publishLocalSources(
+      root,
+      new Map([[script, null]]),
+      new Map([[script, source]]),
+    );
+    writeFileSync(join(root, 'inventory.tsv'), 'a'.repeat(5500000));
+    for (const file of ['api-key.json', 'credentials.json'])
+      writeFileSync(join(root, file), '{}');
+    const paths = [script];
+    const readFiles = referencedCheckFiles(root, paths, []);
+    assert.deepEqual(readFiles, ['inventory.tsv']);
+    const task = {
+      workflowId: 'catalog',
+      code: '1',
+      revision: 'r',
+      paths,
+      inputs: [],
+      readFiles,
+      verify: 'node inspect.mjs --self-test',
+    };
+    const runner = new SandboxProcessRunner();
+    const result = await verifyPublishedTask(
+      runner,
+      root,
+      task,
+      {...task, files},
+      task.verify,
+    );
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.match(result.report?.error ?? '', /labels\.csv/);
+    assert.ok(result.inputs['inventory.tsv']);
+    writeFileSync(join(root, 'inventory.tsv'), 'new');
+    assert.notEqual(
+      checkInputStamp(root, result.inputs, paths, task.verify),
+      result.inputStamp,
+    );
+    linkSync(join(root, 'inventory.tsv'), join(root, 'second.tsv'));
+    await assert.rejects(
+      verifyPublishedTask(runner, root, task, {...task, files}, task.verify),
+      /separate file review/,
+    );
+  } finally {
+    rmSync(root, {recursive: true, force: true});
   }
 });
 

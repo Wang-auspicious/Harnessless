@@ -126,6 +126,9 @@ export function checkThreadOperation(
       if (
         toolName !== 'thread_verify_claim' ||
         String(args.command).trim() !== task.verify.trim() ||
+        (args.readFiles !== undefined &&
+          JSON.stringify(args.readFiles) !==
+            JSON.stringify(request.readFiles)) ||
         (omitted && task.build
           ? !task.current || task.threadId !== args.threadId
           : args.buildRoot !== task.build?.root ||
