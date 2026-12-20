@@ -418,6 +418,7 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
             master.specWorkflows.getWorkflow(ref.workflowId),
             ref,
             botId,
+            ref.correction?.threadId,
           );
         const completed = await dispatchLocalTasks(
           assignments,

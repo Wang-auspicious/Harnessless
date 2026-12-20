@@ -78,6 +78,8 @@ import type {BotWorkspaceStore} from '../bots/bot-workspace.ts';
 import {
   checkRequirementStageGate,
   requestsReadyImplementation,
+  limitsExecution,
+  permitsLocalHandoff,
   preferredPlanningBot,
 } from '../bots/chief-stage-routing.ts';
 import {listChiefThreads} from '../bots/chief-thread-tools.ts';
@@ -1597,10 +1599,7 @@ export class NativeSessionRunner {
         ? undefined
         : conversationPlanItems(view.phases);
     const initialPlan = currentPlan();
-    const explicitlyLimited =
-      /(?:只(?:做|写|到|看|需|分析|输出|查|读|检查)|(?:先)?(?:别|不要)改|等我(?:确认|决定|回复)|先停|暂停|不要继续|到此为止|stop (?:at|after|here)|wait for (?:me|my)|\bonly\b)/i.test(
-        post.content,
-      );
+    const explicitlyLimited = limitsExecution(post.content);
     const continuing =
       /(?:继续|往下[推做]|接着[做干跑修改]|别.{0,6}就停|不要停|别停|别问|做完为止|keep going|\bcontinue\b|until (?:done|complete))/i.test(
         post.content,
@@ -2904,11 +2903,12 @@ export class NativeSessionRunner {
       };
       const progressLocalWork =
         managedProject &&
-        !explicitlyLimited &&
         !turn.workerEscalations?.length &&
-        !/(?:只读|仅查|只验|不要(?:执行|验证|派工|构建|集成)|不(?:改|写|重建|接入|集成)|先停|[?？]|\b(?:status|readonly|read only|do not|don't)\b)/i.test(
-          post.content,
-        );
+        permitsLocalHandoff(post.content);
+      const pendingChecks = new Map<
+        string,
+        {publication: number; done: Promise<void>}
+      >();
       const executeHostTool = async (
         name: string,
         args: Record<string, unknown>,
@@ -2934,7 +2934,14 @@ export class NativeSessionRunner {
               throw error;
             result = await refreshChangedTask(error, localHandoff);
           }
-          return follow ? advancePublications(result, localHandoff) : result;
+          if (!follow) return result;
+          const dispatch = {...args};
+          delete dispatch.description;
+          const requests =
+            name === 'thread_spawn'
+              ? chiefToolSchemas.thread_spawn.parse(dispatch).assignments
+              : undefined;
+          return advancePublications(result, localHandoff, requests);
         };
         if (!resume || typeof args.threadId !== 'string') return execute();
         const id = args.threadId;
@@ -3050,6 +3057,7 @@ export class NativeSessionRunner {
           summary: label,
         });
 
+        let releaseCheck: (() => void) | undefined;
         try {
           if (!hostToolNames.has(toolName) || !isCurrent())
             throw Error('Host tool unavailable in this turn');
@@ -3073,7 +3081,39 @@ export class NativeSessionRunner {
               throw Error('Workflow request superseded.');
           };
           assertToolScope();
+          const checkKey =
+            toolName === 'thread_verify_claim' &&
+            typeof args.threadId === 'string' &&
+            !readOnlyReview
+              ? JSON.stringify([
+                  args.threadId,
+                  hostPermission.approvalContext(),
+                ])
+              : undefined;
+          const pending = checkKey && pendingChecks.get(checkKey);
+          if (pending) {
+            await pending.done;
+            localHandoff.assertCurrent();
+            assertToolScope();
+          }
           let check = checkDispatchStage(toolName, args, !!readOnlyReview);
+          if (
+            pending &&
+            (!check?.receipt ||
+              check.receipt.publication !== pending.publication)
+          )
+            throw Error(
+              'The prior check has no current receipt. Refresh the task before checking again.',
+            );
+          if (checkKey && check?.publication && !check.receipt) {
+            const done = new Promise<void>(resolve => {
+              releaseCheck = () => {
+                pendingChecks.delete(checkKey);
+                resolve();
+              };
+            });
+            pendingChecks.set(checkKey, {publication: check.publication, done});
+          }
           if (check) args = {...args, ...check.request};
           if (
             toolName === 'spec_workflow_run' &&
@@ -3196,7 +3236,16 @@ export class NativeSessionRunner {
                 'The approved turn or project permission has changed',
               );
             assertToolScope();
-            check = checkDispatchStage(toolName, args, !!readOnlyReview);
+            const approved = checkDispatchStage(
+              toolName,
+              args,
+              !!readOnlyReview,
+            );
+            if (approved?.publication !== check?.publication)
+              throw Error(
+                'Publication changed during authorization. Refresh the task.',
+              );
+            check = approved;
           }
           permission = permission === 'manual' ? 'approved' : 'policy_allowed';
           stage = 'execution';
@@ -4552,6 +4601,8 @@ export class NativeSessionRunner {
             ok: false,
           });
           throw error;
+        } finally {
+          releaseCheck?.();
         }
       };
 
