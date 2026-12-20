@@ -12,6 +12,7 @@ interface CheckSpec {
   readonly build?: {
     readonly command: string;
     readonly outputs?: readonly string[];
+    readonly siteInput?: {command: string; digest: string};
   };
   readonly supportingFiles?: Readonly<Record<string, string>>;
 }
@@ -42,11 +43,16 @@ export function localCheckCommands(task: CheckSpec, command: string) {
   const chain = steps.length === 2;
   const privateBuild = task.build?.outputs?.length === 0;
   const publishes = !!task.build && !privateBuild;
+  const replay = task.build?.siteInput;
   if (
     command !== task.verify.trim() ||
     (steps.length !== 1 && !chain) ||
     (publishes && !chain) ||
-    (privateBuild && chain) ||
+    (privateBuild && chain !== !!replay) ||
+    (replay &&
+      (!privateBuild ||
+        !/^[a-f0-9]{64}$/.test(replay.digest) ||
+        !command.startsWith(replay.command + ' && '))) ||
     (task.build && task.build.command !== command)
   )
     throw Error('Expected the exact task check command: ' + task.verify);
@@ -62,15 +68,21 @@ export function localCheckCommands(task: CheckSpec, command: string) {
     const flags = args[0] === flag ? [flag] : [];
     const script = args[flags.length]?.replace(/^\.\//, '');
     const options = args.slice(flags.length + 1);
+    const upstream = first && !!replay;
     const writable = preflight || (task.build && first);
     const scoped =
       !!script &&
-      (task.paths.includes(script) ||
-        (!writable && task.inputs.includes(script)));
+      (upstream
+        ? Object.hasOwn(task.supportingFiles ?? {}, script)
+        : task.paths.includes(script) ||
+          (!writable && task.inputs.includes(script)));
     if (
       !script ||
-      ((first || publishes) && (options.length || !scoped)) ||
-      (privateBuild && options[0] !== '--site-out') ||
+      ((first || publishes) && !upstream && (options.length || !scoped)) ||
+      (privateBuild && (!replay || first) && options[0] !== '--site-out') ||
+      (replay &&
+        !first &&
+        (!task.paths.includes(script) || options[0] !== '--out')) ||
       !(
         (executable === 'node' && /\.(?:[cm]?js|ts)$/i.test(script)) ||
         (/^python3?$/.test(executable) && /\.py$/i.test(script))
@@ -82,7 +94,7 @@ export function localCheckCommands(task: CheckSpec, command: string) {
     const site = options[0] === '--site-out' ? options[1] : undefined;
     if (
       options[0] === '--site-out' &&
-      (chain ||
+      ((chain && !upstream) ||
         !scoped ||
         options.length !== 2 ||
         !site ||

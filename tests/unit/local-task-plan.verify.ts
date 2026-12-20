@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {sha256Text} from '../../src/main/core/canonical-json.ts';
 import {
   mkdtempSync,
   mkdirSync,
@@ -135,6 +136,61 @@ test('a private site check requires fresh, valid pages and cannot publish them',
     );
     assert.ok(report?.digest);
     assert.equal(report.error, undefined);
+    const verify =
+      command + ' && node catalog/inspect.mjs --out .isolated/demo/check.json';
+    const inspector = 'catalog/inspect.mjs';
+    const siteInput = {command, digest: report.digest};
+    const review = {
+      ...task,
+      code: '1.1.2',
+      paths: [inspector],
+      supportingFiles: {
+        [script]: sha256Text(readFileSync(join(root, script), 'utf8')),
+      },
+      verify,
+      build: {...task.build, command: verify, siteInput},
+    };
+    const inspect = async (step: string) => {
+      const source = [
+        "import fs from 'node:fs';",
+        "const page=process.env.HARNESSLESS_TEST_SITE_DIR+'/index.html';",
+        "if(fs.readFileSync(page,'utf8')!=='<main>Inventory</main>')process.exit(5);",
+        'const result={};',
+        step,
+        'fs.writeFileSync(process.argv[3], JSON.stringify(result));',
+      ].join('\n');
+      const files = publishLocalSources(
+        root,
+        new Map([[inspector, readLocalSource(root, inspector)]]),
+        new Map([[inspector, source]]),
+      );
+      const run = await verifyPublishedTask(
+        runner,
+        root,
+        review,
+        {...review, files},
+        verify,
+      );
+      assert.equal(run.exitCode, 0);
+      assert.equal(run.publish, undefined);
+      assert.equal(run.preparationFailed, false);
+      assert.equal(existsSync(join(root, '.isolated')), false);
+      return run.report?.error;
+    };
+    assert.equal(await inspect('result.passed=true;'), undefined);
+    assert.match(
+      (await inspect("fs.writeFileSync(page,'edited');")) ?? '',
+      /differ/,
+    );
+    assert.match(
+      (await inspect("result.checks={view:{status:'missing_evidence'}};")) ??
+        '',
+      /Unmet checks/,
+    );
+    assert.throws(
+      () => localCheckCommands({...review, supportingFiles: {}}, verify),
+      /scoped build/,
+    );
   } finally {
     rmSync(root, {recursive: true, force: true});
   }
