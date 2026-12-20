@@ -46,6 +46,7 @@ export interface LocalTaskOutput extends LocalTaskBinding {
     readonly generated?: Readonly<Record<string, string>>;
     readonly buildStamp?: string;
     readonly inputStamp?: string;
+    readonly sourceStamp?: string;
     readonly publication?: number;
     readonly timedOut?: boolean;
     readonly exitCode?: number | null;
@@ -315,6 +316,7 @@ export function localTaskPlan(
   wf: RequirementSpecWorkflow,
   history: readonly LocalTaskOutput[] = [],
   scheduled: ReadonlySet<string> = new Set(),
+  replacement?: (file: string, after: number) => string | undefined,
 ) {
   if (
     wf.triage?.tier !== 'T1' ||
@@ -478,6 +480,7 @@ export function localTaskPlan(
     };
     const output = latest && compatible(latest) ? latest : undefined;
     const revision = output?.revision ?? fingerprint;
+    const sources = {...output?.files};
     const current = Boolean(
       output &&
       paths.length &&
@@ -486,10 +489,28 @@ export function localTaskPlan(
       Object.entries(output.files).every(([file, hash]) => {
         if (!paths.includes(file)) return false;
         const value = readLocalSource(root, file);
-        return value !== null && sha256Text(value) === hash;
+        if (value === null) return false;
+        const actual = sha256Text(value);
+        if (hash === actual) return true;
+        if (
+          !output.publicationId ||
+          replacement?.(file, output.publicationId) !== actual
+        )
+          return false;
+        sources[file] = actual;
+        return true;
       }),
     );
-    const receipt = current ? output?.receipt : undefined;
+    const sourceStamp =
+      current &&
+      output &&
+      Object.keys(sources).some(file => sources[file] !== output.files[file])
+        ? sha256Canonical(sources)
+        : undefined;
+    const receipt =
+      current && output?.receipt?.sourceStamp === sourceStamp
+        ? output?.receipt
+        : undefined;
     let readFiles: string[] = [];
     if (
       current &&
@@ -534,7 +555,9 @@ export function localTaskPlan(
       verify,
       reasons,
       current,
-      published: current ? output?.files : undefined,
+      sourceStamp,
+      refreshedFiles: sourceStamp ? sources : undefined,
+      published: current ? sources : undefined,
       receipt,
       supportingFiles: {} as Record<string, string>,
       checked: task.checked,
@@ -668,6 +691,21 @@ export function availableLocalTasks(
     wf,
     previous,
     new Set(scheduled.map(row => String(row.code))),
+    (file, after) => {
+      const row = store.db
+        .prepare(
+          `SELECT f.value AS digest
+         FROM chief_thread_events e
+         JOIN v4_visible_chief_threads t ON t.id=e.thread_id
+         JOIN json_each(e.data_json, '$.files') f
+         WHERE e.id>? AND e.kind='local-source-checked'
+           AND t.session_id=? AND t.source_session_id=? AND t.channel_id=? AND t.repo_id=?
+           AND f.key=? AND f.key IN (SELECT value FROM json_each(e.data_json,'$.changed'))
+         ORDER BY e.id DESC LIMIT 1`,
+        )
+        .get(after, sessionId, sessionId, channelId, session.repoId, file);
+      return typeof row?.digest === 'string' ? row.digest : undefined;
+    },
   );
 }
 

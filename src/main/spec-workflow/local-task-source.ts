@@ -256,7 +256,13 @@ export async function verifyPublishedTask(
       commands.at(-1)?.executable === 'node'
         ? browserCheckRuntime(files.get(script)!)
         : undefined;
-    const extraEnv = browser?.stage(cwd);
+    const scratch = mkdtempSync(join(cwd, 'tmp-'));
+    const extraEnv = {
+      TMPDIR: scratch,
+      TEMP: scratch,
+      TMP: scratch,
+      ...browser?.stage(cwd),
+    };
     const started = Date.now();
     const run = ({
       executable,
@@ -379,7 +385,7 @@ export async function verifyPublishedTask(
           : undefined,
     };
   } finally {
-    rmSync(cwd, {recursive: true, force: true});
+    rmSync(cwd, {recursive: true, force: true, maxRetries: 4, retryDelay: 100});
   }
 }
 
