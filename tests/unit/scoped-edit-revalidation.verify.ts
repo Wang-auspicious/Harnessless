@@ -44,7 +44,7 @@ test('saved scoped proposal revalidation uses the exact bytes and original gate 
     join(repository, 'verify.mjs'),
     [
       'import assert from "node:assert/strict";',
-      'import {appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync} from "node:fs";',
+      'import {appendFileSync, existsSync, mkdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSync} from "node:fs";',
       'appendFileSync(' +
         JSON.stringify(gateRuns) +
         ', process.cwd() + "\\n");',
@@ -55,7 +55,10 @@ test('saved scoped proposal revalidation uses the exact bytes and original gate 
         JSON.stringify(content) +
         ', "utf8"));',
       'mkdirSync("build");',
-      'writeFileSync("build/result.txt", "built");',
+      'writeFileSync("build/result.txt", "built", {flag: "wx"});',
+      'assert.equal(readFileSync("build/result.txt", "utf8"), "built");',
+      'unlinkSync("build/result.txt");',
+      'rmdirSync("build");',
     ].join('\n'),
   );
   const git = (...args: string[]) =>
@@ -249,6 +252,7 @@ test('saved scoped proposal revalidation uses the exact bytes and original gate 
     const repeatedCli = cli();
     assert.match(repeatedCli, /基准运行通过/);
     assert.equal(reportRuns().length, 4);
+    assert.ok(reportRuns().every(directory => !existsSync(directory)));
     const reports = readdirSync(root)
       .filter(file => file.startsWith('result-'))
       .map(file => JSON.parse(readFileSync(join(root, file), 'utf8')));

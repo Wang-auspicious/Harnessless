@@ -275,7 +275,10 @@ export async function verifyIntegration(
           commitSha: prepared,
         };
       },
+      result => result.commitSha,
     );
+    if (assembled.inputsChanged && assembled.result.commitSha)
+      throw Error('Integration changed after the commit was saved.');
     if (!assembled.result.commitSha)
       return {
         ...assembled.result,
