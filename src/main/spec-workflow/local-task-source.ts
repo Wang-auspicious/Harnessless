@@ -293,7 +293,10 @@ export async function verifyPublishedTask(
     const checkSite = () => {
       if (!siteInput) return;
       try {
-        if (location && checkIsolatedSite(cwd, location) === siteInput.digest)
+        if (
+          location &&
+          checkIsolatedSite(cwd, location).digest === siteInput.digest
+        )
           return;
         return 'The rebuilt pages differ from the checked dependency.';
       } catch (error) {
@@ -375,42 +378,48 @@ export async function verifyPublishedTask(
         // Ordinary console output need not be JSON.
       }
     }
-    if (site && !report?.error && result.exitCode === 0 && !result.timedOut) {
-      try {
-        report = {
-          digest: checkIsolatedSite(cwd, site),
-          images: [],
-          error: undefined,
-        };
-      } catch (error) {
-        report = {error: String(error)};
-      }
-    }
     if (
-      build &&
-      changes &&
+      (site || changes) &&
+      !report?.error &&
       result.exitCode === 0 &&
-      !result.timedOut &&
-      !report?.error
+      !result.timedOut
     ) {
-      const hashes = new Map<string, string>();
       try {
-        for (const [file, content] of changes) {
-          if (/\.html?$/i.test(file) && checkGeneratedPage(cwd, file, content))
-            hashes.set(file, sha256Text(content));
+        const inputs = new Set(
+          build?.inputs ?? [...paths, ...images.keys(), ...manifests.keys()],
+        );
+        const pages: string[] = [];
+        let digest: string | undefined;
+        if (site) {
+          const output = checkIsolatedSite(cwd, site);
+          digest = output.digest;
+          pages.push(...output.pages);
+          for (const file of output.resources) inputs.add(file);
+        } else if (changes) {
+          const hashes = new Map<string, string>();
+          for (const [file, content] of changes) {
+            if (
+              /\.html?$/i.test(file) &&
+              checkGeneratedPage(cwd, file, content)
+            )
+              hashes.set(file, sha256Text(content));
+          }
+          if (hashes.size) {
+            digest = sha256Canonical([...hashes]);
+            pages.push(...hashes.keys());
+          }
         }
-        if (hashes.size) {
-          const captures = await reviewGeneratedPages(
-            cwd,
-            build.inputs,
-            [...hashes.keys()],
-            started + timeoutMs,
-          );
-          report = {
-            digest: sha256Canonical([...hashes]),
-            images: captures,
-            error: undefined,
-          };
+        if (digest) {
+          const captures = pages.length
+            ? await reviewGeneratedPages(
+                cwd,
+                inputs,
+                pages,
+                started + timeoutMs,
+                site,
+              )
+            : [];
+          report = {digest, images: captures, error: undefined};
         }
       } catch (error) {
         report = {error: String(error)};

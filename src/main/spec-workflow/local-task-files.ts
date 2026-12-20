@@ -43,8 +43,15 @@ export function localInputStamp(root: string, files: Iterable<string>) {
   return hash.digest('hex');
 }
 
-export function readBuildInput(root: string, file: string) {
-  if (!permittedBuildPath(file)) throw Error('Unsafe build input: ' + file);
+export function readBuildInput(root: string, file: string, site?: string) {
+  const isSiteOutput =
+    site &&
+    site.startsWith('.isolated/') &&
+    permittedBuildPath(site.slice('.isolated/'.length)) &&
+    file.startsWith(site + '/');
+  const relativePath = isSiteOutput ? file.slice(site.length + 1) : file;
+  if (!permittedBuildPath(relativePath))
+    throw Error('Unsafe build input: ' + file);
   return readLocalBytes(root, file, MAX_BUILD_FILE_BYTES);
 }
 
