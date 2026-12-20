@@ -3,7 +3,10 @@ import type {ForgeStore} from '../persistence/database.ts';
 import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
 import {ForgeError} from '../../shared/errors.ts';
 import {sha256Canonical} from '../core/canonical-json.ts';
-import {parseTasksMarkdown} from '../orchestration/spec-task-graph.ts';
+import {
+  parseTasksMarkdown,
+  taskCardFile,
+} from '../orchestration/spec-task-graph.ts';
 import {readAcceptancePlan} from '../verification/testing/acceptance-plan.ts';
 import {
   currentSpecificationApproved,
@@ -150,13 +153,7 @@ export function compileDraft(
     w.changeId,
   );
   const cards = tasks.tasks.filter(t =>
-    docs.some(d =>
-      d.file.endsWith(
-        '/' +
-          (t.specFile ||
-            'tasks/' + (/^T/i.test(t.id) ? t.id : 'Task-' + t.id) + '.md'),
-      ),
-    ),
+    docs.some(d => d.file.endsWith('/' + taskCardFile(t.id, t.specFile))),
   );
   const allowedIds = cards.map(t => t.id);
   if (

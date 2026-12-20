@@ -6,7 +6,10 @@ import {isConfiguredVerifyCommand} from '../../shared/repository-verification.ts
 import type {ForgeStore} from '../persistence/database.ts';
 import {sha256Text, sha256Canonical} from '../core/canonical-json.ts';
 import {scopesOverlap} from '../core/glob-scope.ts';
-import {parseTasksMarkdown} from '../orchestration/spec-task-graph.ts';
+import {
+  parseTasksMarkdown,
+  taskCardFile,
+} from '../orchestration/spec-task-graph.ts';
 import {fixedLoopbackPort} from './static-entry-verification.ts';
 import {
   initialTask,
@@ -84,14 +87,14 @@ export function frozenExecution(
     !scope.every(p => task.scope?.includes(p))
   )
     throw Error('Frozen task scope mismatch.');
-  const card = read(task.specFile || 'tasks/Task-' + task.id + '.md');
+  const card = read(taskCardFile(task.id, task.specFile));
   const qa = read('test.md');
   const first = initialTask(rows);
   const entryCard =
     first === task
       ? card
       : first
-        ? read(first.specFile || 'tasks/Task-' + first.id + '.md')
+        ? read(taskCardFile(first.id, first.specFile))
         : '';
   const proposed = first?.scope
     ? initialVerification(markdown, first.scope, entryCard, qa)
