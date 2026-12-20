@@ -1,3 +1,4 @@
+import {readAcceptancePlan} from '../verification/testing/acceptance-plan.ts';
 import {workerObligations} from './requirement-trace.ts';
 import {hasExecutionReceipt} from '../verification/independent-review.ts';
 import {readFileSync, realpathSync} from 'node:fs';
@@ -39,6 +40,22 @@ export function frozenVisualCards(wf: RequirementSpecWorkflow) {
           wf.handedOffTaskIds.includes(b.taskId),
       )
       .map(b => b.code),
+  );
+}
+
+export function scopedTestCases(
+  suites: ReturnType<typeof readAcceptancePlan>['suites'],
+  command: string,
+  scope: readonly string[],
+) {
+  const files = frozenTestFiles(command);
+  return [...suites].flatMap(([key, suite]) =>
+    (suite.framework === 'node' || suite.framework === 'playwright') &&
+    suite.files.length &&
+    suite.files.every(file => scope.includes(file) && files.includes(file)) &&
+    Object.keys(suite.acceptanceCases).length
+      ? [{key, files: suite.files, acceptanceCases: suite.acceptanceCases}]
+      : [],
   );
 }
 
@@ -155,6 +172,17 @@ export function frozenExecution(
     entry,
     entryCard,
     taskTest,
+    testCases:
+      taskTest && !inheritedSuite && wf.userInput && wf.acceptancePlan
+        ? scopedTestCases(
+            readAcceptancePlan(
+              wf.acceptancePlan,
+              wf.requirements.map(req => req.reqId),
+            ).suites,
+            taskTest,
+            scope,
+          )
+        : [],
     inheritedSuite,
     documentationTests: inheritedSuite
       ? [

@@ -1,3 +1,7 @@
+import {missingTestTitles} from '../../src/main/bots/scoped-bot-edit.ts';
+import {scopedTestCases} from '../../src/main/spec-workflow/frozen-execution.ts';
+import {testFindings} from '../../src/main/verification/testing/quality-findings.ts';
+import {decideTestGate} from '../../src/main/verification/testing/report.ts';
 import {TaskGitCandidate} from '../../src/main/git/task-git-candidate.ts';
 import {extendsSuite} from '../../src/main/verification/testpilot-candidate.ts';
 import {
@@ -137,6 +141,38 @@ const acceptancePlan = {
     ],
   },
 };
+
+test('a passing test under another name leaves its frozen criterion open for scoped repair', () => {
+  const {suites} = readAcceptancePlan(acceptancePlan, ['REQ-01']);
+  const key = 'Arithmetic/Add';
+  const file = 'tests/add.test.mjs';
+  const command = 'node --test ' + file;
+  const scope = ['math.mjs', file];
+  const registered = scopedTestCases(suites, command, scope);
+  assert.deepEqual(scopedTestCases(suites, command, ['math.mjs']), []);
+  assert.deepEqual(
+    scopedTestCases(suites, 'node --test tests/total.test.mjs', scope),
+    [],
+  );
+  const wrong = "test('adds operands', run); // adds two operands";
+  assert.deepEqual(missingTestTitles(registered, new Map([[file, wrong]])), [
+    {suite: key, files: [file], id: 'AC-ADD', title: 'adds two operands'},
+  ]);
+  assert.deepEqual(
+    missingTestTitles(
+      registered,
+      new Map([[file, wrong + "\ntest('adds two operands', run);"]]),
+    ),
+    [],
+  );
+  assert.deepEqual(
+    missingTestTitles(
+      registered,
+      new Map([[file, 'test(computeTitle(), run);']]),
+    ),
+    [],
+  );
+});
 
 test('a successful Worker cannot promote a failed or unexecuted required suite, and an approval expires when the candidate changes', async () => {
   assert.throws(
@@ -473,6 +509,70 @@ test('combines real operations', () => assert.equal(add(add(2, 3), add(1, 4)), 1
       passed?.findings?.find(f => f.measurementFile === 'result.tsv')
         ?.verification?.evidenceId,
       passed?.id,
+    );
+    assert.ok(passed);
+    const entry = passed.reports[0]!;
+    const plan = selected.suites.get(entry.key)!;
+    const cases = entry.report.cases.map(c => ({...c, name: 'adds operands'}));
+    const gate = decideTestGate({...entry.report, plan, cases});
+    assert.equal(gate.acceptance[criterion.id], 'not_run');
+    assert.equal(gate.decision, 'FAIL');
+    const reports = [{...entry, report: {...entry.report, ...gate, cases}}];
+    const gaps = testFindings(
+      'missing',
+      reports,
+      [],
+      selected.suites,
+      new Map(),
+      [],
+    );
+    const gap = gaps[0]!;
+    const missing = {
+      ...passed,
+      id: 'missing',
+      reports,
+      findings: gaps,
+      charge: 'acceptance' as const,
+      decision: gate.decision,
+    };
+    assert.equal(
+      repairLane(missing, gap, criterion, scope, selected.suites),
+      'acceptance',
+    );
+    assert.equal(
+      repairLane(missing, gap, criterion, ['math.mjs'], selected.suites),
+      undefined,
+    );
+    assert.equal(
+      repairLane(
+        {...missing, testDigests: {}},
+        gap,
+        criterion,
+        scope,
+        selected.suites,
+      ),
+      undefined,
+    );
+    assert.equal(
+      repairLane(
+        {...missing, reports: passed.reports},
+        gap,
+        criterion,
+        scope,
+        selected.suites,
+      ),
+      undefined,
+    );
+    assert.equal(
+      testFindings(
+        passed.id,
+        passed.reports,
+        gaps,
+        selected.suites,
+        new Map(),
+        [],
+      )[0]?.verification?.evidenceId,
+      passed.id,
     );
     done(retried);
     const integrating = dispatch(integration.id);

@@ -90,6 +90,60 @@ const rootKey = (path: string) => {
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 };
 
+function missingCaseFile(
+  evidence: QualityExecution,
+  issue: QualityFinding,
+  criterion: QualityCriterion,
+  suites: ReturnType<typeof readAcceptancePlan>['suites'],
+) {
+  if (
+    evidence.charge !== 'acceptance' ||
+    evidence.decision !== 'FAIL' ||
+    issue.kind !== 'verification' ||
+    issue.owner !== 'qa-visual-verifier' ||
+    issue.verification ||
+    issue.test ||
+    !issue.suite ||
+    !criterion.required ||
+    criterion.id !== issue.criterionId
+  )
+    return;
+  const suite = suites.get(issue.suite);
+  const entry = evidence.reports.find(r => r.key === issue.suite);
+  const title = suite?.acceptanceCases[criterion.id];
+  const file = suite?.files[0];
+  if (
+    !entry ||
+    !suite ||
+    !title ||
+    !file ||
+    suite.files.length !== 1 ||
+    !bootstrapTestFile(file) ||
+    !entry.testDigest ||
+    evidence.testDigests?.[entry.key] !== entry.testDigest
+  )
+    return;
+  const {report} = entry;
+  if (
+    report.framework !== suite.framework ||
+    report.decision !== 'FAIL' ||
+    report.passed ||
+    report.timedOut ||
+    report.exitCode !== 0 ||
+    !report.cases.length ||
+    report.defect?.category !== 'COVERAGE_GAP' ||
+    report.defect.route !== 'testing' ||
+    report.acceptance[criterion.id] !== 'not_run' ||
+    !report.cases.every(
+      c => c.status === 'passed' && c.file === file && c.name !== redact(title),
+    )
+  )
+    return;
+  const gaps = testFindings(evidence.id, [entry], [], suites, new Map(), []);
+  if (gaps.some(g => g.id === issue.id && g.criterionId === criterion.id))
+    return file;
+}
+
 export function repairLane(
   evidence: QualityExecution,
   issue: QualityFinding,
@@ -111,6 +165,13 @@ export function repairLane(
       Object.hasOwn(s.acceptanceCases, criterion.id),
   );
   if (!mapped.length) return;
+  const missing = missingCaseFile(evidence, issue, criterion, suites);
+  if (
+    missing &&
+    scope.includes(missing) &&
+    scope.every(file => file === missing || !file.startsWith('tests/'))
+  )
+    return 'acceptance' as const;
   const failure =
     issue.test &&
     evidence.reports.find(
@@ -1350,11 +1411,30 @@ export class RunAcceptance {
         const criterion = plan.criteria.find(
           c => c.id === issue.criterionId && c.required,
         );
-        const origin = workflow.taskBindings?.find(
-          b => b.code === criterion?.taskId && b.frozenAt === manifest.frozenAt,
+        if (!criterion) return [];
+        const missing = missingCaseFile(
+          evidence,
+          issue,
+          criterion,
+          plan.suites,
         );
+        // Browser checks may cover an upstream criterion on a downstream card.
+        const owners = workflow.taskBindings?.filter(b => {
+          if (b.frozenAt !== manifest.frozenAt) return false;
+          if (!missing) return b.code === criterion.taskId;
+          const row = frozenDispatch(
+            this.store.db,
+            sessionId,
+            repo.id,
+            workflowId,
+            b.taskId,
+          );
+          if (!row) return false;
+          const scope: unknown = JSON.parse(String(row.scope_json));
+          return Array.isArray(scope) && scope.includes(missing);
+        });
+        const origin = owners?.length === 1 ? owners[0] : undefined;
         if (
-          !criterion ||
           !origin ||
           (issue.diagnosisId &&
             !hasDiagnosis(
@@ -1390,6 +1470,13 @@ export class RunAcceptance {
         if (
           !frozen.entry ||
           frozen.fingerprint !== row.fingerprint ||
+          (missing &&
+            !frozen.testCases.some(
+              s =>
+                s.key === issue.suite &&
+                s.files.includes(missing) &&
+                Object.hasOwn(s.acceptanceCases, criterion.id),
+            )) ||
           frozen.task.owner !== 'core-builder' ||
           !frozen.task.reqIds.includes(criterion.requirementId)
         )

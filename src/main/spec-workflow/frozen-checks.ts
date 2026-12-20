@@ -10,13 +10,24 @@ import {
 import {runCandidateTestSuite} from '../verification/testpilot-candidate.ts';
 import {frozenTestFiles, nodeTestFiles} from './initial-verification.ts';
 
+export function browserCases(
+  tests: FrozenExecution['testCases'] | undefined,
+  file: string,
+) {
+  return (
+    tests?.find(s => s.files.length === 1 && s.files[0] === file)
+      ?.acceptanceCases ?? {}
+  );
+}
+
 export async function runFrozenChecks(
   runner: ISandboxProcessRunner,
   cwd: string,
   repositoryRoot: string,
   command: string,
   timeoutMs: number,
-  plan?: Pick<FrozenExecution, 'entry' | 'entryCard' | 'taskTest'>,
+  plan?: Pick<FrozenExecution, 'entry' | 'entryCard' | 'taskTest'> &
+    Partial<Pick<FrozenExecution, 'testCases'>>,
   priorTests: readonly string[] = [],
   signal?: AbortSignal,
   conflictPort?: number,
@@ -40,6 +51,7 @@ export async function runFrozenChecks(
   const check = async (cmd: string): Promise<ProcessRunResult> => {
     if (!checks.has(cmd) || !cmd.startsWith('npx playwright test '))
       return run(cmd);
+    const files = frozenTestFiles(cmd);
     const report = await runCandidateTestSuite({
       runner,
       cwd,
@@ -48,9 +60,9 @@ export async function runFrozenChecks(
       plan: {
         framework: 'playwright',
         level: 'integration',
-        files: frozenTestFiles(cmd),
+        files,
         afterCoding: true,
-        acceptanceCases: {},
+        acceptanceCases: browserCases(plan?.testCases, files[0]!),
         timeoutMs,
       },
     });
@@ -64,7 +76,13 @@ export async function runFrozenChecks(
       timedOut: report.timedOut,
       durationMs: report.durationMs,
       stdout: JSON.stringify(report.cases),
-      stderr: ok ? '' : [report.defect?.summary, report.log].join('\n'),
+      stderr: ok
+        ? ''
+        : [
+            report.defect?.summary,
+            JSON.stringify(report.acceptance),
+            report.log,
+          ].join('\n'),
     };
   };
   const primary = commands.includes(command)

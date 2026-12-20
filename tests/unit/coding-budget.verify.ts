@@ -178,6 +178,23 @@ test('only an actual failed new test can correct its fixture without losing a ch
     .replace('empty();\n  store.clear();', 'populated();')
     .replace('size, 2);', 'size, 2);\n  store.clear();');
   assert.ok(preservesDraftCase(testSource, fixed, span));
+  const append =
+    fixed + "\ntest('mapped', () => { assert.equal(empty().size, 0); });";
+  assert.ok(preservesDraftCase(testSource, append, span, ['mapped']));
+  for (const changed of [
+    append.replace('mapped', 'another'),
+    append.replace('assert.equal(empty().size, 0);', ''),
+    append.replace('assert.equal(empty()', 'return; assert.equal(empty()'),
+    append.replace("'mapped', ()", "'mapped', (assert)"),
+    append.replace(
+      'assert.equal(empty()',
+      'const assert = pretend; assert.equal(empty()',
+    ),
+    append + '\nsetup();',
+    append.replace('other', 'different'),
+  ])
+    assert.ok(!preservesDraftCase(testSource, changed, span, ['mapped']));
+  assert.ok(!preservesDraftCase(testSource, append, span));
   for (const changed of [
     fixed.replace('size, 2', 'size, 0'),
     fixed.replace('store.clear();', 'return;'),
