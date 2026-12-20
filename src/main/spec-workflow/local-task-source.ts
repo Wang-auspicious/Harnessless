@@ -7,11 +7,10 @@ import {
   lstatSync,
   unlinkSync,
   mkdtempSync,
-  rmSync,
   writeFileSync,
   mkdirSync,
 } from 'node:fs';
-import {tmpdir} from 'node:os';
+import {withVerificationDirectory} from '../verification/sandbox/verification-directory.ts';
 import {dirname, join, posix, relative, resolve} from 'node:path';
 import {browserCheckRuntime} from '../verification/sandbox/chromium.ts';
 import {reviewGeneratedPages} from '../verification/testing/generated-page-review.ts';
@@ -242,8 +241,7 @@ export async function verifyPublishedTask(
   const {files, inputs} = checkFiles(workspace, task, output, script);
   const paths = [...files.keys()];
   const manifests = moduleTypes(workspace, paths);
-  const cwd = mkdtempSync(join(tmpdir(), 'task-check-'));
-  try {
+  return withVerificationDirectory('task-check', async cwd => {
     for (const [file, content] of [...files, ...manifests]) {
       const path = join(cwd, file);
       mkdirSync(dirname(path), {recursive: true});
@@ -416,17 +414,14 @@ export async function verifyPublishedTask(
               )
           : undefined,
     };
-  } finally {
-    rmSync(cwd, {recursive: true, force: true, maxRetries: 4, retryDelay: 100});
-  }
+  });
 }
 
 export async function checkLocalSources(
   runner: ISandboxProcessRunner,
   sources: ReadonlyMap<string, string>,
 ) {
-  const cwd = mkdtempSync(join(tmpdir(), 'source-check-'));
-  try {
+  return withVerificationDirectory('source-check', async cwd => {
     for (const [file, content] of sources) {
       if (!permittedSource(file)) throw Error('Unsafe source path: ' + file);
       const path = join(cwd, file);
@@ -434,9 +429,7 @@ export async function checkLocalSources(
       writeFileSync(path, content, {flag: 'wx'});
     }
     return await checkSourceSyntax(runner, cwd, sources);
-  } finally {
-    rmSync(cwd, {recursive: true, force: true, maxRetries: 4, retryDelay: 100});
-  }
+  });
 }
 
 async function checkSourceSyntax(

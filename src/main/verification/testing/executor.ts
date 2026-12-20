@@ -4,13 +4,11 @@ import {
   lstatSync,
   openSync,
   readSync,
-  mkdtempSync,
   readFileSync,
   readdirSync,
-  rmSync,
   writeFileSync,
 } from 'node:fs';
-import {tmpdir} from 'node:os';
+import {withVerificationDirectory} from '../sandbox/verification-directory.ts';
 import {join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {stripVTControlCharacters} from 'node:util';
@@ -327,8 +325,7 @@ export async function executeTestSuite(input: {
     if (!lstatSync(resolve(cwd, file), {throwIfNoEntry: false})?.isFile())
       return unexecutedTestReport(plan, `Required test file missing: ${file}`);
   }
-  const dir = mkdtempSync(join(tmpdir(), 'forge-testpilot-'));
-  try {
+  return withVerificationDirectory('forge-testpilot', async dir => {
     const command = frameworkCommand(plan, cwd, dir);
     let run: ProcessRunResult;
     try {
@@ -420,7 +417,5 @@ export async function executeTestSuite(input: {
       ...(target ? {target} : {}),
       ...(plan.double ? {double: plan.double} : {}),
     };
-  } finally {
-    rmSync(dir, {recursive: true, force: true});
-  }
+  });
 }
