@@ -1027,18 +1027,18 @@ export function EngineeringTasksView({
             <h1>
               {t(language, '执行计划', 'Execution plan')}{' '}
               <small>
-                {plan.authoringPhase
+                {progress.drafting
                   ? t(language, '规格编写 ', 'Drafts ')
-                  : plan.source === 'spec_tasks' &&
+                  : plan.source !== 'threads' &&
                     t(language, '开发完成 ', 'Developed ')}
                 {progress.doneCount} / {progress.totalCount}
-                {plan.authoringPhase
+                {progress.drafting
                   ? t(
                       language,
                       ` · 开发计划 ${plan.totalCount} 项`,
                       ` · ${plan.totalCount} planned`,
                     )
-                  : plan.source === 'spec_tasks' &&
+                  : plan.source !== 'threads' &&
                     t(
                       language,
                       ` · 独立验收 ${plan.completedCount}/${plan.totalCount}`,

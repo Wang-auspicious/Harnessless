@@ -40,6 +40,8 @@ export function sessionPlanToParsedTasksMd(
         title: task.title,
         description: task.acceptance?.reason || task.description,
         acceptance: task.acceptance,
+        localCheck: task.localCheck,
+        reportedComplete: task.reportedComplete,
         checked: task.status === 'completed',
         status:
           task.status === 'completed'
@@ -116,6 +118,8 @@ export interface ParsedTaskMdStage {
 
 export interface ParsedTaskMdItem {
   readonly acceptance?: import('../../shared/session-plan-types.ts').NodeAcceptance;
+  readonly localCheck?: import('../../shared/session-plan-types.ts').SessionPlanTaskItem['localCheck'];
+  readonly reportedComplete?: boolean;
   readonly code?: string;
   readonly status?: FlowNodeStatus;
   readonly linkedThreadId?: string;
@@ -1042,14 +1046,26 @@ export function buildOverviewExecutionFlow(
       thread: UnifiedThreadProjection | undefined,
       duration: string,
     ): string => {
+      const en = lang === 'en';
+      if (status === 'running') return en ? 'Running' : '进行中';
+      if (item.localCheck === 'failed') return en ? 'Check failed' : '实测失败';
+      if (
+        item.acceptance &&
+        !['group', 'ready', 'review', 'waiting'].includes(item.acceptance.state)
+      )
+        return nodeAcceptanceLabel(item, lang);
+      if (item.localCheck === 'passed')
+        return en ? 'Checked · Awaiting review' : '已实测 · 待独验';
+      if (item.localCheck === 'pending')
+        return en ? 'Awaiting check' : '已提交 · 待实测';
+      if (item.reportedComplete && !item.checked)
+        return en ? 'Built · Awaiting review' : '已开发 · 待独验';
       if (item.acceptance && item.acceptance.state !== 'ready')
         return nodeAcceptanceLabel(item, lang);
-      const en = lang === 'en';
       if (status === 'in_review') return en ? 'In review' : '待复核';
       if (status === 'blocked' || status === 'awaiting_human')
         return en ? 'Blocked' : '受阻';
       if (status === 'paused') return en ? 'On hold' : '暂缓';
-      if (status === 'running') return en ? 'Running' : '进行中';
       if (status === 'failed') return en ? 'Failed' : '失败';
       if (thread)
         return `${Math.max(1, thread.eventCount)} ${en ? 'events' : '步'} · ${duration}`;

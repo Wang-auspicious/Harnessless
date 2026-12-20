@@ -276,7 +276,7 @@ function currentCheck(
   receipt: LocalTaskOutput['receipt'],
   build: ReturnType<typeof localBuildPlan>,
   hashes: Readonly<Record<string, string>>,
-) {
+): 'pending' | 'passed' | 'failed' {
   if (!receipt || receipt.command !== command) return 'pending';
   if (
     Object.entries(hashes).some(

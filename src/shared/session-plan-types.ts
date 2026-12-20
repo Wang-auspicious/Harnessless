@@ -25,6 +25,7 @@ export interface SessionPlanTaskItem {
   readonly acceptance?: NodeAcceptance;
   readonly stepReview?: 'awaiting_execution' | 'batch';
   readonly reportedComplete?: boolean;
+  readonly localCheck?: 'pending' | 'failed' | 'passed';
   readonly integratedTree?: string;
   readonly id: string;
   readonly code: string;
@@ -215,12 +216,25 @@ export function isDevelopmentComplete(task: SessionPlanTaskItem): boolean {
 }
 
 export function displayedPlanProgress(plan: SessionPlanView) {
-  const current = plan.authoringPhase ?? plan;
+  const implementation = plan.phases.some(phase =>
+    phase.tasks.some(
+      task =>
+        task.localCheck ||
+        task.writerBusy ||
+        task.reportedComplete ||
+        task.integratedTree,
+    ),
+  );
+  const drafting = !!plan.authoringPhase && !implementation;
+  const current = drafting ? plan.authoringPhase! : plan;
   return {
+    drafting,
     doneCount: current.developmentCount ?? current.completedCount,
     totalCount: current.totalCount,
     phases: plan.authoringPhase
-      ? [plan.authoringPhase, ...plan.phases]
+      ? drafting
+        ? [plan.authoringPhase, ...plan.phases]
+        : [...plan.phases, plan.authoringPhase]
       : plan.phases,
   };
 }
