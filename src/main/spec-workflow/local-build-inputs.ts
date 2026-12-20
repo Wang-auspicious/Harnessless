@@ -159,24 +159,53 @@ export function documentedBuildData(
   root: string,
   plan: LocalBuild,
   known: ReadonlySet<string>,
+  sources: ReadonlyMap<string, string | null>,
 ) {
   const readme = posix.join(plan.root, 'README.md');
   let instructions: string | null;
   try {
     instructions = readLocalSource(root, readme);
   } catch {
-    return [];
+    instructions = null;
   }
-  if (!instructions) return [];
-  const inputs = [];
-  for (const file of buildInputs(root, plan, known)) {
-    if (!eligibleData(file) || !/\.jsonl?$/i.test(file)) continue;
-    const name = posix.relative(plan.root, file);
-    if (!mentionsFile(instructions, name)) continue;
-    inputs.push(file);
-    if (inputs.length === 4) break;
+  const code = [...sources].flatMap(([file, body]) =>
+    body &&
+    permittedBuildPath(file) &&
+    /\.(?:py|[cm]?js|tsx?|jsx)$/i.test(file) &&
+    (plan.root === '.' || file.startsWith(plan.root + '/'))
+      ? [body]
+      : [],
+  );
+  if (!instructions && !code.length) return [];
+  const files = buildInputs(root, plan, known).filter(eligibleData);
+  const names = new Map<string, number>();
+  for (const file of [...files, ...known]) {
+    const name = posix.basename(file);
+    names.set(name, (names.get(name) ?? 0) + 1);
   }
-  return inputs;
+  const inputs: string[] = [];
+  const tables: string[] = [];
+  for (const file of files) {
+    const path = posix.relative(plan.root, file);
+    const documented = !!instructions && mentionsFile(instructions, path);
+    if (/\.jsonl?$/i.test(file)) {
+      if (documented && inputs.length < 4) inputs.push(file);
+      continue;
+    }
+    if (tables.length >= 12) continue;
+    const name = posix.basename(file);
+    if (
+      documented ||
+      code.some(
+        body =>
+          mentionsFile(body, path) ||
+          mentionsFile(body, file) ||
+          (names.get(name) === 1 && mentionsFile(body, name)),
+      )
+    )
+      tables.push(file);
+  }
+  return [...inputs, ...tables];
 }
 
 export function buildInputStamp(root: string, plan: LocalBuild) {

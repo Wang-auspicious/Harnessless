@@ -215,6 +215,48 @@ test('a private site check requires fresh, valid pages and cannot publish them',
   }
 });
 
+test('build context exposes referenced column names without guessing ambiguous files or disclosing records', () => {
+  const root = mkdtempSync(join(tmpdir(), 'build-tables-'));
+  try {
+    const plan = {
+      root: 'catalog',
+      command: 'node catalog/build.mjs',
+      outputs: ['catalog/view.html'],
+    };
+    const sources = new Map([
+      [
+        'catalog/build.mjs',
+        "read('prices.csv'); read('codes.tsv'); read('api_key.csv'); read('link.tsv');",
+      ],
+    ]);
+    for (const dir of ['north', 'south']) {
+      mkdirSync(join(root, 'catalog', dir), {recursive: true});
+      writeFileSync(
+        join(root, 'catalog', dir, 'codes.tsv'),
+        'private\tcolumn\nx\ty\n',
+      );
+    }
+    const folder = join(root, 'catalog');
+    writeFileSync(join(folder, 'api_key.csv'), 'bad,header\nx,y\n');
+    writeFileSync(join(folder, 'other.csv'), 'not,referenced\nx,y\n');
+    linkSync(join(folder, 'other.csv'), join(folder, 'link.tsv'));
+    writeFileSync(
+      join(folder, 'prices.csv'),
+      '\ufeffsku,"price, net"\r\n"first\nrecord",3\r\nsecond,5\r\n',
+    );
+    assert.deepEqual(localReadContext(root, [], plan, sources), [
+      {
+        file: 'catalog/prices.csv',
+        rows: 2,
+        columns: ['sku', 'price, net'],
+        truncated: false,
+      },
+    ]);
+  } finally {
+    rmSync(root, {recursive: true, force: true});
+  }
+});
+
 test('a scoped build checks fresh output and preserves a newer project file', async () => {
   const root = mkdtempSync(join(tmpdir(), 'generated-entry-'));
   try {

@@ -2717,6 +2717,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                               draftRoot,
                               local.inputs,
                               local.build,
+                              localSources,
                             ),
                           }),
                         ...(local.build
@@ -7395,6 +7396,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           const images = result.report?.images ?? [];
 
           const reason = result.report?.error;
+          const generated = passed ? result.publish?.() : undefined;
+          const delivered = generated && Object.keys(generated).length > 0;
           const receipt = {
             threadId: thread.id,
             workflowId: local.workflowId,
@@ -7421,7 +7424,22 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             preparationFailed: result.preparationFailed || undefined,
             browserStepFailed: result.browserStepFailed || undefined,
             inputStamp: result.inputStamp,
-            generated: result.publish?.(),
+            generated,
+            ...(delivered
+              ? {
+                  note:
+                    source.language === 'en'
+                      ? 'The registered outputs are in the workspace. Inspect them directly. No further publication is needed.'
+                      : '已写入项目目录，可直接检查成品，无需再派人生成同一版。',
+                }
+              : passed && local.build && !local.build.outputs.length
+                ? {
+                    note:
+                      source.language === 'en'
+                        ? 'The isolated check passed. No workspace output was published.'
+                        : '隔离检查通过，未写入项目成品。',
+                  }
+                : {}),
             exitCode: result.exitCode,
             timedOut: result.timedOut,
             durationMs: result.durationMs,
