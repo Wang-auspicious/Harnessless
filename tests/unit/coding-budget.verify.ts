@@ -254,6 +254,41 @@ test('only an actual failed new test can correct its fixture without losing a ch
     assert.ok(!preservesDraftCase(testSource, changed, span));
 });
 
+test('mixed pre-candidate failures expose the existing three-attempt resume stop without spending a revision', () => {
+  const rows = (['context', 'protocol', 'context'] as const).map(
+    (failure, i) => ({
+      dispatch: String(i),
+      task: 'a',
+      lane: 'business' as const,
+      status: 'failed',
+      candidate: null,
+      failure,
+      grant_reason: null,
+    }),
+  );
+  assert.equal(budgetState(rows.slice(0, 2), 2).reason, null);
+  const halted = budgetState(rows, 3);
+  assert.equal(halted.reason, 'NO_PROGRESS');
+  assert.equal(halted.remaining.business, 3);
+  assert.equal(halted.remaining.task, 7);
+  const granted = [
+    ...rows.slice(0, 2),
+    {...rows[2]!, grant_reason: 'progress'},
+  ];
+  assert.equal(budgetState(granted, 3).reason, null);
+  assert.equal(budgetState(granted, 80).reason, 'RESOURCE_LIMIT');
+  assert.equal(
+    budgetState(
+      [
+        {...rows[0]!, candidate: 'tested', failure: 'verification'},
+        ...rows.slice(1),
+      ],
+      3,
+    ).reason,
+    null,
+  );
+});
+
 test('acceptance corrections and workflow ceiling remain separate from business', () => {
   const rows = ['initial', 'one', 'two'].map(candidate => ({
     dispatch: candidate,

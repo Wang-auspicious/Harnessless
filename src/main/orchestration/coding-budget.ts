@@ -90,6 +90,18 @@ export function budgetState(rows: Attempt[], total: number) {
     last?.failure &&
     ['protocol', 'edit', 'context', 'diagnosis'].includes(last.failure) &&
     rows.at(-2)?.failure === last.failure;
+  const stalled =
+    rows.length >= 3 &&
+    rows
+      .slice(-3)
+      .every(
+        r =>
+          r.status === 'failed' &&
+          !r.candidate &&
+          (r.failure === 'context' ||
+            r.failure === 'protocol' ||
+            r.failure === 'edit'),
+      );
   const reason =
     !remaining.workflow || !remaining.task
       ? 'RESOURCE_LIMIT'
@@ -101,7 +113,7 @@ export function budgetState(rows: Attempt[], total: number) {
             !last?.grant_reason &&
             last?.status !== 'circuit_broken'
           ? 'MANUAL_DIAGNOSIS'
-          : repeated && !last?.grant_reason
+          : (repeated || stalled) && !last?.grant_reason
             ? 'NO_PROGRESS'
             : candidates && !remaining[lane]
               ? 'REVISION_LIMIT'

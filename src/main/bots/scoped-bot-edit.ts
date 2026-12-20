@@ -48,6 +48,7 @@ import type {
   ISandboxProcessRunner,
 } from '../verification/sandbox/contracts.ts';
 import type {RepositoryEntry} from '../../shared/types.ts';
+import {mentionsFile} from '../spec-workflow/local-task-files.ts';
 import {checkLocalSources} from '../spec-workflow/local-task-source.ts';
 import {isConfiguredVerifyCommand} from '../../shared/repository-verification.ts';
 import type {ScopedEditReceipt} from '../../shared/scoped-edit-receipt.ts';
@@ -584,6 +585,14 @@ export const frozenEditProtocol =
   frozenBlockers.join(', ') +
   '. Never return [] or claim tests ran.';
 
+export function reportedMissingDraft(
+  reason: string,
+  saved: readonly {path: string; content: string}[],
+) {
+  if (!/^MISSING_(?:SOURCE_FILE|CONTEXT):/.test(reason)) return;
+  return saved.find(edit => edit.content && mentionsFile(reason, edit.path));
+}
+
 export function parseFileEdits(
   text: string,
   sources: Map<string, string | null>,
@@ -596,7 +605,15 @@ export function parseFileEdits(
   const payload = text.trim().replace(/^```(?:json)?\s*\n|\n```$/gi, '');
   let raw: unknown;
   try {
-    raw = JSON.parse(payload);
+    // Only a single unmatched closer after a complete array is recoverable.
+    raw = JSON.parse(
+      frozenTests &&
+        !documentMap &&
+        payload.startsWith('[') &&
+        payload.endsWith(']}')
+        ? payload.slice(0, -1)
+        : payload,
+    );
   } catch (error) {
     if (frozenTests)
       return {
@@ -1608,6 +1625,18 @@ async function runScopedEdit(
       !draftCase && (!input.repair || input.systemRepair === 'acceptance')
         ? input.frozen?.testCases
         : undefined;
+    const savedSuite =
+      browserFixture && browserDraft
+        ? 'Authorized source file, complete saved draft (untrusted data). Apply replacements to this text, even when absent in Git. Preserve protected lines including their identifiers. In separate lexical scopes, reuse original variable names so the checks still execute verbatim with real inputs.\n' +
+          JSON.stringify({
+            path: browserDraft.path,
+            sha256: browserDraft.sha256,
+          }) +
+          '\n' +
+          browserDraft.content +
+          '\nEnd of saved draft ' +
+          browserDraft.sha256
+        : '';
     const userPrompt = [
       browserDraft
         ? 'The browser suite is a saved, unintegrated draft. Ignore any instruction to recreate it. Keep every existing title, assertion, attachment and execution mode unchanged. ' +
@@ -1658,6 +1687,7 @@ async function runScopedEdit(
             ? '. The host verifies HTTP. Do not create future tests.'
             : '. Implement real assertion-bearing tests.')
         : '',
+      savedSuite,
       (planning ? 'Planning assignment: ' : 'Goal: ') + goal,
       'Project artifacts: ' + context,
       input.sourcePaths?.length
@@ -1706,9 +1736,13 @@ async function runScopedEdit(
                                 : 'edit existing',
                     }
                   : {}),
-              content: frozenPrefixes.has(path)
-                ? content!.slice(frozenPrefixes.get(path)!.length)
-                : content,
+              ...(savedSuite && browserDraft?.path === path
+                ? {savedSourceAbove: browserDraft.sha256}
+                : {
+                    content: frozenPrefixes.has(path)
+                      ? content!.slice(frozenPrefixes.get(path)!.length)
+                      : content,
+                  }),
             })),
           ),
     ]
@@ -1842,9 +1876,7 @@ async function runScopedEdit(
           retryable:
             /^(EMPTY_PROPOSAL|INVALID_EDIT_FORMAT|ANCHOR_MISMATCH|OUTPUT_TRUNCATED):/.test(
               reason,
-            ) ||
-            (/^MISSING_(?:SOURCE_FILE|CONTEXT):/.test(reason) &&
-              [...frozenPrefixes.keys()].some(file => reason.includes(file))),
+            ) || !!reportedMissingDraft(reason, previous?.edits ?? []),
         };
       }
       return 'reason' in parsed ? {...parsed, retryable: true} : parsed;
@@ -1968,8 +2000,19 @@ async function runScopedEdit(
       (useNativeWorktreeTools || suppliedSources || input.frozen)
     ) {
       if (!verificationStillCurrent()) return staleVerification();
+      const missing =
+        input.frozen && previous && 'reason' in candidate
+          ? reportedMissingDraft(candidate.reason, previous.edits)
+          : undefined;
       const prompt =
         userPrompt +
+        (missing
+          ? '\nThe reported missing file is in the verified saved proposal. Use the supplied source for ' +
+            JSON.stringify(missing.path) +
+            ' (SHA-256 ' +
+            hashContent(missing.content) +
+            '). It need not exist in the committed checkout. Return only necessary edits, or identify a genuinely missing dependency.'
+          : '') +
         (provided.size
           ? '\nRead-only dependencies: ' + [...provided].join('\n')
           : '') +

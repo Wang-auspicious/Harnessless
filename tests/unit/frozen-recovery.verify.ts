@@ -5,7 +5,10 @@ import {join} from 'node:path';
 import {initChiefThreadSchema} from '../../src/main/persistence/chief-thread-schema.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {parseFileEdits} from '../../src/main/bots/scoped-bot-edit.ts';
+import {
+  parseFileEdits,
+  reportedMissingDraft,
+} from '../../src/main/bots/scoped-bot-edit.ts';
 import {
   dependencySource,
   parseRecovery,
@@ -50,6 +53,26 @@ test('frozen proposal distinguishes no output, blockers and a real subset edit',
     {path: 'src/a.js', replacements: [{before: 'a\nb', after: 'x\ny'}]},
   ]);
   assert.deepEqual(parse(edit), {edits: new Map([['src/a.js', 'x\r\ny']])});
+  assert.deepEqual(parse(edit + '}'), parse(edit));
+  for (const extra of ['}}', '{}', '}{', ' text', ',{}]']) {
+    assert.deepEqual(parse(edit + extra), {
+      reason: 'INVALID_EDIT_FORMAT: invalid JSON',
+    });
+  }
+  assert.deepEqual(parse('[{"path":"other.js","content":"x"}]}'), {
+    reason: 'SCOPE_CONFLICT: 包含未授权路径',
+  });
+  const draft = {path: 'tests/form.spec.mjs', content: 'test()'};
+  assert.equal(
+    reportedMissingDraft('MISSING_SOURCE_FILE: `tests/form.spec.mjs`', [draft]),
+    draft,
+  );
+  for (const reason of [
+    'MISSING_CONTEXT: elsewhere/tests/form.spec.mjs',
+    'MISSING_CONTEXT: tests/form.spec.mjs.old',
+    'SCOPE_CONFLICT: tests/form.spec.mjs',
+  ])
+    assert.equal(reportedMissingDraft(reason, [draft]), undefined);
   source.set('src/new.js', null);
   assert.deepEqual(parse(edit), {reason: 'MISSING_SOURCE_FILE: src/new.js'});
 });

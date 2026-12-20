@@ -1883,6 +1883,79 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       repo.verifyCommand,
     );
   }
+  function failedDraft(
+    thread: Thread,
+    frozen: FrozenExecution | undefined,
+    head: string,
+    writeScope: readonly string[],
+    repo: NonNullable<ReturnType<typeof store.getRepository>>,
+  ) {
+    const lastEnd = frozen
+      ? (history(thread.id, 'worker-end').at(-1)?.id ?? 0)
+      : 0;
+    const failures = frozen
+      ? history(thread.id, 'worker-failed')
+          .filter(e => e.id > lastEnd)
+          .slice(-10)
+          .reverse()
+      : [];
+    const lastFailure = failures[0]?.data;
+    const saved = failures.find(
+      e =>
+        e.data.workerId &&
+        store.v4.getScopedEditReceipt(String(e.data.workerId)),
+    );
+    const savedProposal =
+      saved && store.v4.getScopedEditReceipt(String(saved.data.workerId));
+    const previous =
+      savedProposal &&
+      savedProposal.sessionId === thread.sessionId &&
+      savedProposal.repoId === thread.repoId &&
+      savedProposal.baseCommit === head &&
+      savedProposal.verifyCommand ===
+        (isConfiguredVerifyCommand(repo.verifyCommand)
+          ? repo.verifyCommand.trim()
+          : frozen?.initial?.command) &&
+      (savedProposal.verifyCommandRevision ?? 0) ===
+        (repo.verifyCommandRevision ?? 0) &&
+      !relative(savedProposal.repositoryRoot, thread.worktreePath) &&
+      savedProposal.authorizedPaths.length === writeScope.length &&
+      savedProposal.authorizedPaths.every(f => writeScope.includes(f))
+        ? savedProposal
+        : undefined;
+    return {previous, saved, lastFailure};
+  }
+  function savedDraftStatus(thread: Thread) {
+    if (
+      thread.status !== 'failed' ||
+      thread.sessionId !== source.sourceSessionId
+    )
+      return;
+    const repo = store.getRepository(thread.repoId);
+    if (!repo) return;
+    try {
+      const plan = boundPlan(thread);
+      if (!plan) return;
+      const {previous, saved} = failedDraft(
+        thread,
+        plan,
+        thread.baseCommit,
+        thread.targetFiles,
+        repo,
+      );
+      if (!previous || !saved) return;
+      return {
+        dispatch: saved.data.dispatchId,
+        worker: previous.threadId,
+        base: previous.baseCommit,
+        files: previous.edits.map(({path, sha256}) => ({path, sha256})),
+        status: 'unintegrated',
+        next: 'A clean Git diff does not include these saved files. On an authorized resume of this thread the host revalidates and supplies their contents. Do not recreate them or read them as committed paths.',
+      };
+    } catch {
+      return;
+    }
+  }
   function boundPlan(thread: Thread) {
     const plan = frozenPlan(thread);
     if (plan?.entry) return plan;
@@ -2449,37 +2522,13 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       (!repair?.system ||
         failedCheckpoint(thread)?.system?.evidenceId ===
           repair.system.evidenceId);
-    const lastEnd = frozen
-      ? (history(thread.id, 'worker-end').at(-1)?.id ?? 0)
-      : 0;
-    const failures = frozen
-      ? history(thread.id, 'worker-failed')
-          .filter(e => e.id > lastEnd)
-          .slice(-10)
-          .reverse()
-      : [];
-    const lastFailure = failures[0]?.data;
-    const saved = failures.find(
-      e =>
-        e.data.workerId &&
-        store.v4.getScopedEditReceipt(String(e.data.workerId)),
+    const {previous, saved, lastFailure} = failedDraft(
+      thread,
+      frozen,
+      head,
+      writeScope,
+      repo,
     );
-    const savedProposal =
-      saved && store.v4.getScopedEditReceipt(String(saved.data.workerId));
-    const previous =
-      savedProposal &&
-      savedProposal.baseCommit === head &&
-      savedProposal.verifyCommand ===
-        (isConfiguredVerifyCommand(repo.verifyCommand)
-          ? repo.verifyCommand.trim()
-          : frozen?.initial?.command) &&
-      (savedProposal.verifyCommandRevision ?? 0) ===
-        (repo.verifyCommandRevision ?? 0) &&
-      !relative(savedProposal.repositoryRoot, thread.worktreePath) &&
-      savedProposal.authorizedPaths.length === writeScope.length &&
-      savedProposal.authorizedPaths.every(f => writeScope.includes(f))
-        ? savedProposal
-        : undefined;
     const inherited: string[] = [];
     if (repair?.system)
       inherited.push(
@@ -7512,6 +7561,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         nativeSessionFile: resolveThreadTranscriptPath(thread.id),
       });
       return {
+        savedDraft: savedDraftStatus(thread),
         ...trace,
         status: thread.status,
         lastSummary: thread.lastSummary,
@@ -7522,6 +7572,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       const thread = get(input.threadId, true);
       const inspectPath = resolveThreadInspectPath(thread);
       const publication = lastDraftPublication(thread.id);
+      const savedDraft = savedDraftStatus(thread);
       if (!inspectPath) {
         return {
           worktreePath: thread.worktreePath,
@@ -7532,6 +7583,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           untrackedFiles: [],
           outOfScopeFiles: [],
           frozenFilesTouched: [],
+          savedDraft,
           lastDraftPublication: publication,
           diffStat: '(no active worktree or repository path on disk)',
           diffExcerpt: '',
@@ -7539,6 +7591,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         };
       }
       return {
+        savedDraft,
         lastDraftPublication: publication,
         ...inspectThreadWorktreeDiff({
           worktreePath: inspectPath,
