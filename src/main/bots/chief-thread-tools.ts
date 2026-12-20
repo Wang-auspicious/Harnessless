@@ -1995,6 +1995,25 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       ? cp.base
       : thread.baseCommit;
   }
+  function pendingFeedback(threadId: string) {
+    const cursor = Number(
+      history(threadId, 'feedback-processed').at(-1)?.data.through ?? 0,
+    );
+    return history(threadId, 'task-feedback').filter(row => row.id > cursor);
+  }
+  function queueFeedback(threadId: string, instruction: string) {
+    const note = instruction.trim();
+    const duplicate = pendingFeedback(threadId).find(
+      row => row.data.instruction === note,
+    );
+    return (
+      duplicate?.id ??
+      event(threadId, 'task-feedback', {
+        postId: source.sourcePostId,
+        instruction: note,
+      })
+    );
+  }
   function localPublication(thread: Thread, after = 0) {
     const entry = history(thread.id, 'local-source-checked').at(-1);
     if (!entry || entry.id <= after) return;
@@ -5929,15 +5948,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             );
           if (!previous) return;
           const threadId = String(previous.id);
-          const pending = history(threadId, 'task-feedback');
-          if (
-            previous.goal !== input.goal &&
-            !pending.some(row => row.data.instruction === input.goal)
-          )
-            event(threadId, 'task-feedback', {
-              postId: source.sourcePostId,
-              instruction: input.goal,
-            });
+          if (previous.goal !== input.goal) queueFeedback(threadId, input.goal);
           return {...get(threadId), reusedAssignment: true};
         }
         if (!scopedDraft) return;
@@ -6170,31 +6181,11 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       }
       if (input.autoStart ?? Boolean(currentDraft(get(id)))) {
         try {
-          let cursor = 0;
-          let initial = true;
-          do {
-            const updates = local
-              ? history(id, 'task-feedback').filter(e => e.id > cursor)
-              : [];
-            if (!initial && !updates.length) break;
-            const instruction = [
-              ...(initial ? [input.goal] : []),
-              ...updates.map(row => String(row.data.instruction)),
-            ].join('\n\n');
-            await this.thread_steer({
-              threadId: id,
-              action: 'continue',
-              instruction,
-            });
-            if (updates.length) {
-              cursor = updates.at(-1)!.id;
-              event(id, 'feedback-processed', {
-                through: cursor,
-                count: updates.length,
-              });
-            }
-            initial = false;
-          } while (local && get(id).status === 'ready');
+          await this.thread_steer({
+            threadId: id,
+            action: 'continue',
+            instruction: input.goal,
+          });
         } catch (error) {
           const latest = getChiefThread(store, id);
           if (
@@ -6312,7 +6303,47 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         (!input.instruction?.trim() || !failedCheckpoint(thread))
       )
         return thread;
-      if (input.action === 'continue') currentLocalTask(thread);
+      const localTask =
+        input.action === 'continue' ? currentLocalTask(thread) : undefined;
+      if (localTask && thread.operation === 'continue') {
+        if (
+          expectedPublication !== undefined ||
+          thread.status !== 'running' ||
+          thread.sourceSessionId !== source.sourceSessionId ||
+          thread.channelId !== source.channelId ||
+          !input.instruction.trim() ||
+          source.readOnly ||
+          source.signal?.aborted ||
+          source.authorizationCurrent?.() === false ||
+          Object.keys(input).some(
+            key => !['threadId', 'instruction', 'action'].includes(key),
+          )
+        )
+          conflict(
+            'The running author only accepts feedback for the same authorized task.',
+          );
+        const current = history(thread.id, 'instruction').at(-1);
+        if (current?.data.instruction === input.instruction)
+          return {
+            threadId: thread.id,
+            status: 'running',
+            workflowId: localTask.workflowId,
+            task: localTask.code,
+            reused: true,
+          };
+        const feedbackId = queueFeedback(thread.id, input.instruction);
+        return {
+          threadId: thread.id,
+          status: 'queued',
+          feedbackId,
+          workflowId: localTask.workflowId,
+          task: localTask.code,
+          nextAction:
+            source.language === 'en'
+              ? 'Feedback queued for the active author. Wait for the next publication.'
+              : '补充意见已排队，原作者完成当前工作后会继续处理。',
+        };
+      }
       const explicitSteerRuntime =
         input.action === 'continue'
           ? await confirmedThreadRuntime(
@@ -6467,6 +6498,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       }
       const guestWrite =
         !readOnly && master.guestBackend?.accepts(thread.repoId);
+      let instruction = input.instruction;
       const proceed = () =>
         routed(
           thread,
@@ -6475,7 +6507,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
               role: 'worker',
               botId: thread.botId,
               title: thread.title,
-              goal: input.instruction,
+              goal: instruction,
               fileScope: thread.targetFiles,
               readOnly,
             },
@@ -6485,11 +6517,43 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         );
       const before = history(thread.id, 'local-source-checked').at(-1)?.id ?? 0;
       const lastDraft = lastDraftPublication(thread.id)?.eventId;
-      const continued = await claimed(
-        thread,
-        'continue',
-        guestWrite ? () => runBoundCoding(thread, proceed) : proceed,
-      );
+      const localWriter = localTask && !readOnly && !guestWrite;
+      let notes = localWriter ? pendingFeedback(thread.id) : [];
+      let continued;
+      do {
+        if (notes.length) {
+          instruction = [
+            ...new Set(
+              [
+                instruction,
+                ...notes.map(row => String(row.data.instruction)),
+              ].filter(Boolean),
+            ),
+          ].join('\n\n');
+        }
+        continued = await claimed(
+          thread,
+          'continue',
+          guestWrite ? () => runBoundCoding(thread, proceed) : proceed,
+        );
+        if (!localWriter) break;
+        if (notes.length)
+          event(thread.id, 'feedback-processed', {
+            through: notes.at(-1)!.id,
+            count: notes.length,
+          });
+        thread = get(thread.id);
+        if (thread.status !== 'ready') break;
+        notes = pendingFeedback(thread.id);
+        if (!notes.length) break;
+        source.signal?.throwIfAborted();
+        if (
+          source.authorizationCurrent?.() === false ||
+          !currentLocalTask(thread)
+        )
+          conflict('The task authorization changed before feedback could run.');
+        instruction = '';
+      } while (notes.length);
       const draftPublication = lastDraftPublication(thread.id);
       if (draftPublication && draftPublication.eventId !== lastDraft)
         return {...continued, draftPublication};
@@ -7306,6 +7370,14 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             screenshots: images.map(({name, sha256}) => ({name, sha256})),
             command: cmd,
             passed,
+            ...(reason && !result.timedOut && result.exitCode === 0
+              ? {
+                  reason:
+                    source.language === 'en'
+                      ? 'The command succeeded, but the output failed validation.'
+                      : '命令执行成功，但产物检查未通过。',
+                }
+              : {}),
             scope: 'local-source',
             publication: output.id,
             sourceStamp: local.sourceStamp,
