@@ -88,7 +88,7 @@ const description: Record<ChiefToolName, string> = {
   thread_read_report:
     '读取本次编排已结算回执的后续正文。offset 使用返回的 nextOffset。',
   thread_search_history:
-    '按关键词、工程或状态检索历史线程、运行记录与邮箱消息，便于定位并恢复过往线程。',
+    '按关键词检索当前会话已收到的回执正文、历史线程与运行记录。恢复工作时先用文件名或内容关键词找已有证据。',
   thread_resume:
     '按 threadId 恢复历史线程（必要时原位重建隔离工作树并保留分支血缘），可选直接附带新指令继续推进。工程线程只核查不改文件时传 readOnly=true，运行测试优先用 verify_run_gates。',
   thread_mailbox_check:
