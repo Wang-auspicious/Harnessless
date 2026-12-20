@@ -16,7 +16,10 @@ import {parseTasksMarkdown} from '../../src/main/orchestration/spec-task-graph.t
 import {checkInlineScripts} from '../../src/main/spec-workflow/inline-script-check.ts';
 import {localCheckCommands} from '../../src/main/spec-workflow/local-task-command.ts';
 import {localBuildPlan} from '../../src/main/spec-workflow/task-plan.ts';
-import {localReadContext} from '../../src/main/spec-workflow/local-task-plan.ts';
+import {
+  fileAccessConflicts,
+  localReadContext,
+} from '../../src/main/spec-workflow/local-task-plan.ts';
 import {
   readLocalSource,
   referencedCheckFiles,
@@ -455,6 +458,20 @@ test('verification uses bounded read-only dependencies and cannot pass on missin
   } finally {
     rmSync(root, {recursive: true, force: true});
   }
+});
+
+test('independent writers may share a read but cannot replace another input or generated page', () => {
+  const list = {paths: ['list.js'], readPaths: ['data/products.json']};
+  const totals = {paths: ['totals.js'], readPaths: ['data/products.json']};
+  const update = {paths: ['DATA/products.json']};
+  const build = {paths: ['build.js'], generatedPaths: ['out/catalog.html']};
+  const inspect = {paths: ['inspect.js'], readPaths: ['out/catalog.html']};
+  assert.equal(fileAccessConflicts(list, totals), false);
+  assert.equal(fileAccessConflicts(list, update), true);
+  assert.equal(fileAccessConflicts(update, list), true);
+  assert.equal(fileAccessConflicts(build, inspect), true);
+  assert.equal(fileAccessConflicts(inspect, build), true);
+  assert.equal(fileAccessConflicts(list, list), true);
 });
 
 test('only a checked page can exceed the source limit in an isolated read-only check', async () => {
