@@ -288,6 +288,7 @@ async function advanceWorkflow(
       if (
         receipt.passed !== false ||
         receipt.reused ||
+        receipt.diagnosisRequired ||
         receipt.timedOut ||
         !selected.has(check.code)
       )

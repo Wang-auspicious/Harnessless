@@ -2824,7 +2824,15 @@ export class NativeSessionRunner {
                 }
               : {}),
             ...(previousCheck?.passed === false
-              ? {failure: checkDiagnostic(previousCheck)}
+              ? {
+                  failure: checkDiagnostic(previousCheck),
+                  ...(previousCheck.diagnosisRequired
+                    ? {
+                        nextStep:
+                          'Inspect the failed action, data and independent check. The last two browser runs had identical errors and screenshots. Do not resend the same correction.',
+                      }
+                    : {}),
+                }
               : {}),
             ...(current && threadId
               ? {
