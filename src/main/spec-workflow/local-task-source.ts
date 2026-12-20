@@ -27,6 +27,8 @@ import {
   readCheckSource,
   readIndexedImage,
   indexedImages,
+  permittedSource,
+  eligibleData,
 } from './local-task-files.ts';
 import {
   type LocalTaskBinding,
@@ -35,6 +37,7 @@ import {
 
 type LocalCheck = LocalTaskBinding & {
   readonly inputs: readonly string[];
+  readonly readFiles?: readonly string[];
   readonly verify: string;
   readonly build?: LocalBuild;
   readonly supportingFiles?: Readonly<Record<string, string>>;
@@ -61,9 +64,16 @@ function checkFiles(
     files.set(file, content);
   }
   const inputs: Record<string, string> = {};
-  for (const file of task.inputs) {
+  let inputBytes = 0;
+  const extra = (task.readFiles ?? []).filter(
+    path => permittedSource(path) || eligibleData(path),
+  );
+  for (const file of new Set([...task.inputs, ...extra])) {
     const content = readLocalInput(root, file);
     if (content === null) throw Error('Missing task input: ' + file);
+    inputBytes += Buffer.byteLength(content);
+    if (inputBytes > 64 * 1024 * 1024)
+      throw Error('Narrow the read-only task inputs.');
     files.set(file, content);
     inputs[file] = sha256Text(content);
   }
@@ -91,10 +101,15 @@ function stageImages(
   cwd: string,
   files: ReadonlyMap<string, string>,
   inputs: readonly string[],
+  direct: readonly string[],
 ) {
   const images = new Map<string, string>();
   let size = 0;
-  for (const file of indexedImages(root, files, inputs)) {
+  const refs = indexedImages(root, files, inputs);
+  for (const path of direct) {
+    if (!files.has(path)) refs.add(path);
+  }
+  for (const file of refs) {
     const bytes = readIndexedImage(root, file);
     if (!bytes) throw Error('Missing indexed image: ' + file);
     size += bytes.length;
@@ -134,8 +149,22 @@ function moduleTypes(root: string, paths: readonly string[]) {
   return manifests;
 }
 
+function reportFailure(value: Record<string, unknown>) {
+  if (value.passed === false) {
+    return typeof value.error === 'string' && value.error.trim()
+      ? value.error
+      : 'The registered report recorded a failure.';
+  }
+  const missing = value.missing_inputs ?? value.missingInputs;
+  if (Array.isArray(missing) && missing.length)
+    return (
+      'Missing verification inputs: ' + JSON.stringify(missing).slice(0, 1200)
+    );
+  return undefined;
+}
+
 function readCheckReport(cwd: string, file: string) {
-  const text = readLocalSource(cwd, file, 1024 * 1024);
+  const text = readLocalSource(cwd, file, MAX_BUILD_FILE_BYTES);
   if (!text)
     return {error: 'The registered check did not produce its JSON report.'};
   let value: unknown;
@@ -157,12 +186,7 @@ function readCheckReport(cwd: string, file: string) {
     }
   }
   return {
-    error:
-      report.passed === false
-        ? typeof report.error === 'string' && report.error.trim()
-          ? report.error
-          : 'The registered report recorded a failure.'
-        : undefined,
+    error: reportFailure(report),
     digest: sha256Text(text),
     images: requested.size ? browserArtifacts(folder, requested) : [],
   };
@@ -223,7 +247,7 @@ export async function verifyPublishedTask(
       : undefined;
     const images = build
       ? new Map<string, string>()
-      : stageImages(workspace, cwd, files, task.inputs);
+      : stageImages(workspace, cwd, files, task.inputs, task.readFiles ?? []);
     for (const {report} of commands) {
       if (report) mkdirSync(dirname(join(cwd, report)), {recursive: true});
     }
@@ -292,7 +316,23 @@ export async function verifyPublishedTask(
     )
       throw Error('Task inputs changed during the check.');
     const reportFile = commands.at(-1)?.report;
-    const report = reportFile ? readCheckReport(cwd, reportFile) : undefined;
+    let report = reportFile ? readCheckReport(cwd, reportFile) : undefined;
+    if (
+      !report &&
+      result.exitCode === 0 &&
+      result.stdout.trim().startsWith('{')
+    ) {
+      try {
+        const value: unknown = JSON.parse(result.stdout);
+        if (value && typeof value === 'object' && !Array.isArray(value)) {
+          const error = reportFailure(value as Record<string, unknown>);
+          if (error)
+            report = {error, digest: sha256Text(result.stdout), images: []};
+        }
+      } catch {
+        // Ordinary console output need not be JSON.
+      }
+    }
     return {
       ...result,
       report,
@@ -303,7 +343,11 @@ export async function verifyPublishedTask(
       buildDigest: build?.digest,
       buildStamp: build?.stamp,
       publish:
-        build && changes && !result.timedOut && result.exitCode === 0
+        build &&
+        changes &&
+        !report?.error &&
+        !result.timedOut &&
+        result.exitCode === 0
           ? () =>
               publishLocalSources(
                 workspace,

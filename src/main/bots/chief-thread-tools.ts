@@ -1737,13 +1737,17 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       : DEFAULT_MAX_SCOPED_FILES;
     return {head, files, isBootstrapRepo, maxFiles};
   }
-  function currentLocalTask(thread: Thread) {
+  function currentLocalTask(
+    thread: Thread,
+    purpose: 'execution' | 'publication' = 'execution',
+  ) {
     return boundLocalTask(
       store,
       thread.id,
       thread.sessionId,
       thread.repoId,
       id => master.specWorkflows.getWorkflow(id),
+      purpose,
     );
   }
   function currentDraft(thread: Thread) {
@@ -1943,7 +1947,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
   function localPublication(thread: Thread, after = 0) {
     const entry = history(thread.id, 'local-source-checked').at(-1);
     if (!entry || entry.id <= after) return;
-    const local = currentLocalTask(thread);
+    const local = currentLocalTask(thread, 'publication');
     if (!local?.current || local.threadId !== thread.id) return;
     return {
       threadId: thread.id,
@@ -1951,14 +1955,16 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       task: entry.data.code,
       changedFiles: entry.data.changed,
       publishedAt: entry.at,
-      ...(local.check === 'pending'
-        ? {
-            check: {
-              tool: 'thread_verify_claim',
-              ...localCheckRequest(local, thread.id),
-            },
-          }
-        : {checkPassed: local.check === 'passed'}),
+      ...(local.waitingFor.length
+        ? {waitingFor: local.waitingFor}
+        : local.check === 'pending'
+          ? {
+              check: {
+                tool: 'thread_verify_claim',
+                ...localCheckRequest(local, thread.id),
+              },
+            }
+          : {checkPassed: local.check === 'passed'}),
     };
   }
   function checkpointReceipt(thread: Thread) {
@@ -6616,7 +6622,9 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           localPublication: published,
           changedFiles: published.changedFiles,
           nextAction:
-            'Check this publication with its exact thread_verify_claim command. Inspect the result and exercise the requested behavior. Source checks are not acceptance.',
+            'waitingFor' in published
+              ? 'Keep this publication and refresh only its pending dependencies before verifying it.'
+              : 'Check this publication with its exact thread_verify_claim command. Inspect the result and exercise the requested behavior. Source checks are not acceptance.',
         };
       const receipt = checkpointReceipt(thread);
       return receipt ? {...continued, ...receipt} : continued;
@@ -7349,11 +7357,15 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       const local = currentLocalTask(thread);
       if (
         !local &&
-        (input.buildRoot !== undefined || input.outputs !== undefined)
+        (input.buildRoot !== undefined ||
+          input.outputs !== undefined ||
+          input.readFiles !== undefined)
       )
         deny('Only a registered local build may publish generated outputs.');
       if (local) {
         if (
+          JSON.stringify(input.readFiles ?? []) !==
+            JSON.stringify(local.readFiles) ||
           input.buildRoot !== local.build?.root ||
           JSON.stringify(input.outputs) !== JSON.stringify(local.build?.outputs)
         )
@@ -7380,6 +7392,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             !active?.current ||
             active.revision !== local.revision ||
             JSON.stringify(active.inputs) !== JSON.stringify(local.inputs) ||
+            JSON.stringify(active.readFiles) !==
+              JSON.stringify(local.readFiles) ||
             JSON.stringify(active.supportingFiles) !==
               JSON.stringify(local.supportingFiles) ||
             history(thread.id, 'local-source-checked').at(-1)?.id !==

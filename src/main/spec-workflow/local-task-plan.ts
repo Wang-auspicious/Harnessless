@@ -19,6 +19,7 @@ import {
   permittedBuildPath,
   readLocalSource,
   readLocalInput,
+  referencedCheckFiles,
   readCheckSource,
   MAX_BUILD_FILE_BYTES,
   indexedImages,
@@ -489,14 +490,27 @@ export function localTaskPlan(
       }),
     );
     const receipt = current ? output?.receipt : undefined;
-    const check = currentCheck(
-      root,
-      paths,
-      verify,
-      receipt,
-      build,
-      inputHashes,
-    );
+    let readFiles: string[] = [];
+    if (
+      current &&
+      !build &&
+      /\s--(?:out|self-test|[a-z]+-check)\b/.test(verify)
+    ) {
+      try {
+        // A selected subcommand shares its script with unrelated build steps.
+        const mode = /\s--[a-z]+-check$/.test(verify.trim())
+          ? 'assets'
+          : 'dependencies';
+        readFiles = referencedCheckFiles(root, paths, inputs, mode);
+      } catch (error) {
+        reasons.push(
+          error instanceof Error ? error.message : 'Invalid check input.',
+        );
+      }
+    }
+    const check = readFiles.some(file => !receipt?.inputs?.[file])
+      ? ('pending' as const)
+      : currentCheck(root, paths, verify, receipt, build, inputHashes);
     return {
       workflowId: wf.id,
       code: task.id,
@@ -510,6 +524,7 @@ export function localTaskPlan(
       requirements: task.reqIds,
       paths,
       excluded,
+      readFiles,
       inputs,
       inputHashes,
       fingerprint,
@@ -722,6 +737,7 @@ export function independentAssignments(
 export function localCheckRequest(
   task: {
     verify: string;
+    readFiles?: readonly string[];
     build?: {root: string; outputs: readonly string[]} | undefined;
   },
   threadId: string,
@@ -729,6 +745,7 @@ export function localCheckRequest(
   return {
     threadId,
     command: task.verify,
+    ...(task.readFiles?.length ? {readFiles: task.readFiles} : {}),
     ...(task.build
       ? {buildRoot: task.build.root, outputs: task.build.outputs}
       : {}),
@@ -756,6 +773,7 @@ export function requireLocalTask(
   workflow: RequirementSpecWorkflow,
   reference: {workflowId: string; code: string},
   botId: string,
+  publicationThread?: string,
 ) {
   const task = availableLocalTasks(store, sessionId, channelId, workflow).find(
     t => t.code === reference.code,
@@ -769,8 +787,15 @@ export function requireLocalTask(
     !task.excluded.length &&
     task.waitingFor.length &&
     task.reasons.length === 1
-  )
+  ) {
+    if (
+      publicationThread &&
+      task.current &&
+      task.threadId === publicationThread
+    )
+      return task;
     throw new WaitingForSources(task.code, task.waitingFor);
+  }
   if (
     !task ||
     task.checked ||
@@ -816,6 +841,7 @@ export function boundLocalTask(
   sessionId: string,
   repoId: string,
   workflow: (id: string) => RequirementSpecWorkflow | null | undefined,
+  purpose: 'execution' | 'publication' = 'execution',
 ) {
   const row = store.db
     .prepare(
@@ -841,6 +867,7 @@ export function boundLocalTask(
     current,
     binding,
     String(row.bot_id),
+    purpose === 'publication' ? threadId : undefined,
   );
   if (
     JSON.stringify(binding.paths) !==
