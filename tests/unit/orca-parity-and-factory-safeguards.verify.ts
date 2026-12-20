@@ -102,13 +102,37 @@ test('Track A: GitWorktreeManager persists base lineage, safely removes linked w
     );
     assert.equal(existsSync(join(rogueDir, 'important.txt')), true);
 
+    const removal = {
+      repoPath,
+      worktreePath: handle.worktreePath,
+      branchName: handle.branchName,
+      expectedHead: handle.baseCommitSha,
+    };
+    const note = join(handle.worktreePath, 'unfinished.txt');
+    writeFileSync(note, 'preserve', 'utf8');
+    await assert.rejects(manager.removeWorktreeSafe(removal), /untracked/);
+    assert.equal(readFileSync(note, 'utf8'), 'preserve');
+    execFileSync('git', ['add', 'unfinished.txt'], {cwd: handle.worktreePath});
+    await assert.rejects(manager.removeWorktreeSafe(removal), /uncommitted/);
+    execFileSync('git', ['reset', '--', 'unfinished.txt'], {
+      cwd: handle.worktreePath,
+    });
+    rmSync(note);
+    const release = manager.registerRemovalHoldChecker(() => 'still working');
+    await assert.rejects(manager.removeWorktreeSafe(removal), /still working/);
+    release();
+    await assert.rejects(
+      manager.removeWorktreeSafe({...removal, expectedHead: '0'.repeat(40)}),
+      /changed worktree/,
+    );
+    assert.ok(existsSync(handle.worktreePath));
+
     // A3: Clean safe removal of linked worktree + branch
     const removed = await manager.removeWorktreeSafe({
       repoPath,
       worktreePath: handle.worktreePath,
       branchName: handle.branchName,
       deleteBranch: true,
-      force: true,
     });
     assert.equal(removed.removed, true);
     assert.equal(removed.branchDeleted, true);

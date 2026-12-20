@@ -1,4 +1,10 @@
-import {lstatSync, mkdtempSync, realpathSync} from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+} from 'node:fs';
 import {rm, rmdir} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {
@@ -108,6 +114,8 @@ export class TaskGitCandidate {
       throw error;
     }
     const identity = lstatSync(checkout, {bigint: true});
+    const marker = readFileSync(join(checkout, '.git'), 'utf8');
+    let preparedTree: string | undefined;
     try {
       if (typeof inputTree === 'string')
         await this.git(checkout, ['read-tree', '--reset', '-u', inputTree]);
@@ -124,6 +132,7 @@ export class TaskGitCandidate {
         typeof inputTree === 'string'
           ? inputTree
           : (await this.git(checkout, ['write-tree'])).trim();
+      preparedTree = tree;
       const result = await run(checkout);
       const inputsChanged =
         (await this.git(checkout, ['rev-parse', 'HEAD'])).trim() !== base ||
@@ -133,7 +142,15 @@ export class TaskGitCandidate {
         ? {result, inputsChanged}
         : {result, inputsChanged, tree};
     } finally {
-      await this.removeVerificationCheckout(repo, storage, checkout, identity);
+      await this.removeVerificationCheckout(
+        repo,
+        storage,
+        checkout,
+        identity,
+        marker,
+        base,
+        preparedTree,
+      );
     }
   }
 
@@ -142,30 +159,64 @@ export class TaskGitCandidate {
     storage: string,
     checkout: string,
     identity: {readonly dev: bigint; readonly ino: bigint},
+    marker: string,
+    base: string,
+    preparedTree: string | undefined,
   ): Promise<void> {
     try {
+      const sameCheckout = () => {
+        const stat = lstatSync(checkout, {bigint: true});
+        return (
+          stat.isDirectory() &&
+          stat.dev === identity.dev &&
+          stat.ino === identity.ino &&
+          relative(storage, realpathSync(checkout)) === basename(checkout) &&
+          readFileSync(join(checkout, '.git'), 'utf8') === marker
+        );
+      };
+      if (!sameCheckout()) throw Error('临时目录身份已变更');
+      const admin = realpathSync(
+        (await this.git(checkout, ['rev-parse', '--absolute-git-dir'])).trim(),
+      );
+      const held = () =>
+        existsSync(join(admin, 'locked')) ||
+        existsSync(join(admin, 'index.lock')) ||
+        readFileSync(join(admin, 'HEAD'), 'utf8').trim() !== base;
+      if (
+        held() ||
+        relative(
+          await this.commonDirectory(repo),
+          await this.commonDirectory(checkout),
+        )
+      )
+        return;
+      if (preparedTree) {
+        if (
+          (await this.git(checkout, ['write-tree'])).trim() !== preparedTree ||
+          (await this.git(checkout, ['diff', '--name-only', '-z'])).length
+        )
+          return;
+        const untracked = await this.git(checkout, [
+          'ls-files',
+          '--others',
+          '--directory',
+          '-z',
+        ]);
+        if (
+          untracked
+            .split('\0')
+            .some(file => file && !/(?:^|\/)(?:dist|node_modules)\//.test(file))
+        )
+          return;
+      }
+      if (!sameCheckout() || held()) return;
       if (process.platform === 'win32') {
-        const entry = lstatSync(checkout, {
-          bigint: true,
-          throwIfNoEntry: false,
+        // Unlink long package junctions only inside this run's private verification copy.
+        await rm(toNamespacedPath(checkout), {
+          recursive: true,
+          maxRetries: 5,
+          retryDelay: 200,
         });
-        if (entry) {
-          if (
-            !entry.isDirectory() ||
-            entry.dev !== identity.dev ||
-            entry.ino !== identity.ino ||
-            relative(storage, realpathSync(checkout)) !== basename(checkout)
-          ) {
-            throw new Error('临时目录身份已变更');
-          }
-          // pnpm junction forests can outgrow Git for Windows' recursive removal.
-          // Node unlinks junctions and uses extended paths for the owned directory.
-          await rm(toNamespacedPath(checkout), {
-            recursive: true,
-            maxRetries: 5,
-            retryDelay: 200,
-          });
-        }
       }
       await this.git(
         repo,

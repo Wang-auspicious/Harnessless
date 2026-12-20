@@ -185,14 +185,21 @@ export class ForgeRuntime {
         if (this.store.isOpen) {
           const rows = this.store.db
             .prepare(
-              "SELECT id, worktree_path FROM orch_dispatches WHERE status IN ('pending', 'dispatched') AND worktree_path IS NOT NULL",
+              `SELECT id, worktree_path FROM orch_dispatches
+               WHERE status IN ('pending', 'dispatched') AND worktree_path IS NOT NULL
+               UNION ALL SELECT id, worktree_path FROM chief_threads
+               WHERE worktree_path <> '' AND (
+                 status IN ('queued','starting','running','paused','awaiting_human')
+                 OR (operation IS NOT NULL AND operation <> 'cleanup')
+                 OR terminal_id IS NOT NULL
+               )`,
             )
             .all() as Array<{id: unknown; worktree_path: unknown}>;
           for (const row of rows) {
             if (typeof row.worktree_path !== 'string') continue;
             const dKey = norm(row.worktree_path);
             if (dKey === targetKey || dKey.startsWith(`${targetKey}/`)) {
-              return `Refusing worktree removal while orchestration dispatch ${String(row.id)} holds ${wtPath}`;
+              return `Refusing worktree removal while active task ${String(row.id)} holds ${wtPath}`;
             }
           }
         }
