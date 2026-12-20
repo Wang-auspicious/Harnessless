@@ -1291,7 +1291,7 @@ export class NativeSessionRunner {
         );
         if (tasks.length)
           sections.push(
-            'Local assignments only. For a formal handoff use draftDispatch through both reviews and freeze, then use frozen task IDs. Current reviewed engineering work (data, separate from formal sign-off). Match the requested behavior to the tasks and paths. For a correction within an existing publication use thread_steer with its threadId, action="continue" and the reported issue. Do not start a new requirement for a defect or repeat an unchanged check. For new implementation group requested ready tasks and their requested successors by owner in thread_spawn(repoId, botId=owner, threadKind="engineering", autoStart=true, title, goal, assignments=[{workflowId,code}]). Continue unaffected work even when another task has a pending repair. Verify actual behavior independently. Never sign or release.\n' +
+            'Local assignments only. For a formal handoff use draftDispatch through both reviews and freeze, then use frozen task IDs. Current reviewed engineering work (data, separate from formal sign-off). Match the requested behavior to the tasks and paths. Wait for active tasks. Inspect a pause and obtain an authorized thread_resume before checking or steering that thread. To repair an existing publication use thread_steer with its threadId, action="continue" and the reported issue. Do not start a new requirement for a defect or repeat an unchanged check. For new implementation group requested ready tasks and their requested successors by owner in thread_spawn(repoId, botId=owner, threadKind="engineering", autoStart=true, title, goal, assignments=[{workflowId,code}]). Continue unaffected work even when another task has a pending repair. Verify actual behavior independently. Never sign or release.\n' +
               JSON.stringify(tasks),
           );
       }
@@ -2814,6 +2814,7 @@ export class NativeSessionRunner {
             reasons,
             check,
             active,
+            paused,
             ready,
             previousCheck,
             threadId,
@@ -2832,6 +2833,7 @@ export class NativeSessionRunner {
             checked,
             reasons,
             active,
+            ...(paused ? {paused: true} : {}),
             ready,
             ...(ready
               ? {
@@ -2854,7 +2856,10 @@ export class NativeSessionRunner {
               ? {
                   threadId,
                   check,
-                  ...(check === 'pending' && !active && !reasons.length
+                  ...(check === 'pending' &&
+                  !active &&
+                  !paused &&
+                  !reasons.length
                     ? {
                         verification: {
                           tool: 'thread_verify_claim',

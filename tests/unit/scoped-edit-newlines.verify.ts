@@ -11,9 +11,11 @@ test('a correction selects a unique occurrence without replacing the remaining e
     path,
     replacements: [{before, after}],
   });
+  const label = edit('label.ts', 'old', 'new');
+  label.replacements.unshift({before: 'absent', after: 'absent'});
   const pending = parseFileEdits(
     JSON.stringify({
-      edits: [edit('label.ts', 'old', 'new'), edit('cart.ts', 'price', 'cost')],
+      edits: [label, edit('cart.ts', 'price', 'cost')],
     }),
     sources,
   );
@@ -41,12 +43,52 @@ test('a correction selects a unique occurrence without replacing the remaining e
       parseFileEdits(repaired, new Map([...sources, ['cart.ts', 'moved']])),
   );
   assert.ok('reason' in parseFileEdits(repaired, sources, false, true));
+  const unchanged = parseFileEdits(
+    JSON.stringify({edits: [edit('cart.ts', 'price', 'price')]}),
+    sources,
+  );
+  assert.ok('reason' in unchanged && !unchanged.correction);
   assert.ok(
     'reason' in
       parseFileEdits(
         '{"edits":[{"path":"cart.ts","replacements":[{"before":"price","cost"}]}]}',
         sources,
       ),
+  );
+});
+
+test('a block edit requires unique ordered whole lines in an authorized live source', () => {
+  const path = 'reader.py';
+  const source =
+    'title = 3\r\ndef old():\r\n    return 1\r\ndef keep():\r\n    return 1\r\n';
+  const sources = new Map([[path, source]]);
+  const edit = (
+    from: string,
+    until: string,
+    after = 'def next():\n    return 4\n',
+  ) =>
+    JSON.stringify({
+      edits: [{path, replacements: [{before: {from, until}, after}]}],
+    });
+  const change = edit('def old():', 'def keep():');
+  assert.deepEqual(parseFileEdits(change, sources), {
+    edits: new Map([
+      [
+        path,
+        'title = 3\r\ndef next():\r\n    return 4\r\ndef keep():\r\n    return 1\r\n',
+      ],
+    ]),
+  });
+  for (const invalid of [
+    edit('old():', 'def keep():'),
+    edit('def keep():', 'def old():'),
+    edit('def old():', '    return 1'),
+    edit('def old():', 'def keep():', 'joined'),
+  ])
+    assert.ok('reason' in parseFileEdits(invalid, sources));
+  assert.ok('reason' in parseFileEdits(change, sources, false, true));
+  assert.ok(
+    'reason' in parseFileEdits(change, new Map([['other.py', source]])),
   );
 });
 
