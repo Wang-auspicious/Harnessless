@@ -214,7 +214,10 @@ function editSchema(
         path: {type: 'string', enum: existing},
         replacements: {
           type: 'array',
-          items: object({before: text, after: text}),
+          items: object({
+            before: {anyOf: [text, object({from: text, until: text})]},
+            after: text,
+          }),
         },
       }),
     );
@@ -229,10 +232,41 @@ function editSchema(
   });
 }
 
+function boundedSourceText(source: string, selector: unknown) {
+  if (
+    !selector ||
+    typeof selector !== 'object' ||
+    !('from' in selector) ||
+    !('until' in selector) ||
+    Object.keys(selector).length !== 2
+  )
+    return;
+  const {from, until} = selector;
+  if (
+    typeof from !== 'string' ||
+    typeof until !== 'string' ||
+    !from.trim() ||
+    !until.trim() ||
+    /[\r\n]/.test(from + until)
+  )
+    return;
+  const lines = source.split('\n');
+  const start = lines.indexOf(from);
+  const end = lines.indexOf(until);
+  if (
+    start < 0 ||
+    end <= start ||
+    lines.lastIndexOf(from) !== start ||
+    lines.lastIndexOf(until) !== end
+  )
+    return;
+  return lines.slice(start, end).join('\n') + '\n';
+}
+
 function correctionFor(
   entries: unknown[],
   path: string,
-  replacements: {before: string; after: string}[],
+  replacements: readonly unknown[],
   index: number,
   source: string,
   match: number,
@@ -428,15 +462,26 @@ export function parseFileEdits(
       for (const [index, change] of replacements.entries()) {
         if (
           !change ||
-          typeof change.before !== 'string' ||
           !change.before ||
           typeof change.after !== 'string' ||
           (structured && Object.keys(change).length !== 2)
         )
           return {reason: '缺少替换所需的原文和新文'};
         if (structured && change.before === change.after) continue;
-        const lf = change.before.replace(/\r\n/g, '\n');
         const normalized = next.replace(/\r\n/g, '\n');
+        const block = typeof change.before !== 'string';
+        if (block && !structured) return {reason: '替换原文必须是字符串'};
+        const lf = block
+          ? boundedSourceText(normalized, change.before)
+          : change.before.replace(/\r\n/g, '\n');
+        if (!lf || (block && change.after && !change.after.endsWith('\n')))
+          return {
+            reason:
+              path +
+              ' replacements[' +
+              index +
+              '] 须用当前文件中各自唯一、顺序正确的完整起止行。替换内容须以换行结束或为空。',
+          };
         const match = normalized.indexOf(lf);
         const localNewline = mixed && next.includes(lf) ? '\n' : newline;
         const before = lf.replace(/\n/g, localNewline);
@@ -986,7 +1031,7 @@ async function runScopedEdit(
                 ? frozenEditProtocol
                 : toolFreeSystemPrompt +
                   (structured
-                    ? ' Return {"edits":[...]} only.'
+                    ? ' To replace a long block in place, before can instead be {"from":"first line to remove","until":"next line to keep"}. Both must be unique full lines with exact indentation, without newline characters. End the replacement with a newline or use an empty string to remove the block. Do not append duplicate definitions. Return {"edits":[...]} only.'
                     : ' Return only the JSON array of edits.'),
           input.draftSources ? draftInstructions : '',
         ]
