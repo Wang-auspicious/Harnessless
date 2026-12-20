@@ -194,24 +194,55 @@ function referencedInputs(
   return [...inputs];
 }
 
+function sourceExcerpts(files: ReadonlyMap<string, string>, budget: number) {
+  const excerpts = new Map<string, string>();
+  const marker = '\n[... source omitted ...]\n';
+  const bySize = [...files].sort(
+    (a, b) => a[1].length - b[1].length || a[0].localeCompare(b[0]),
+  );
+  for (const [file, content] of bySize) {
+    const share = Math.floor(budget / (files.size - excerpts.size));
+    let text = content;
+    if (text.length > share) {
+      const available = share - marker.length;
+      if (available < 2) {
+        text = marker.slice(0, share);
+      } else {
+        const tail = Math.ceil(available / 3);
+        const start = content.slice(0, available - tail);
+        const end = content.slice(-tail);
+        const lastLine = start.lastIndexOf('\n');
+        const firstLine = end.indexOf('\n');
+        const head =
+          lastLine >= start.length / 2 ? start.slice(0, lastLine) : start;
+        const suffix =
+          firstLine >= 0 && firstLine < end.length / 2
+            ? end.slice(firstLine + 1)
+            : end;
+        text =
+          head.replace(/[\uD800-\uDBFF]$/, '') +
+          marker +
+          suffix.replace(/^[\uDC00-\uDFFF]/, '');
+      }
+    }
+    excerpts.set(file, text);
+    budget -= text.length;
+  }
+  return excerpts;
+}
+
 export function dependencySources(
   root: string,
   files: Readonly<Record<string, string>>,
 ) {
-  const sources: Record<string, string> = {};
-  let remaining = 64000;
+  const sources = new Map<string, string>();
   for (const [file, hash] of Object.entries(files)) {
     const content = readCheckSource(root, file);
     if (content === null || sha256Text(content) !== hash)
       throw Error('Dependency changed during dispatch: ' + file);
-    if (content.length > remaining) {
-      sources[file] = '[Source omitted: exceeds context budget]';
-      continue;
-    }
-    sources[file] = content;
-    remaining -= content.length;
+    sources.set(file, content);
   }
-  return sources;
+  return Object.fromEntries(sourceExcerpts(sources, 64_000));
 }
 
 export function localReadContext(
@@ -220,7 +251,7 @@ export function localReadContext(
   build?: ReturnType<typeof localBuildPlan>,
 ) {
   const summaries = [];
-  let remainingSource = 48_000;
+  const sources = new Map<string, string>();
   const documented = build
     ? documentedBuildData(root, build, new Set(inputs))
     : [];
@@ -229,12 +260,7 @@ export function localReadContext(
       const content = readLocalInput(root, file);
       if (!content) continue;
       if (!eligibleData(file)) {
-        summaries.push({
-          file,
-          source: content.slice(0, remainingSource),
-          truncated: content.length > remainingSource,
-        });
-        remainingSource = Math.max(0, remainingSource - content.length);
+        sources.set(file, content);
         continue;
       }
       if (!/\.json$/i.test(file)) {
@@ -270,6 +296,9 @@ export function localReadContext(
     } catch {
       continue;
     }
+  }
+  for (const [file, source] of sourceExcerpts(sources, 48_000)) {
+    summaries.push({file, source, truncated: source !== sources.get(file)});
   }
   return summaries;
 }
