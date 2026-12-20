@@ -4426,9 +4426,9 @@ export class NativeSessionRunner {
                     this.store.v4.getSessionOrThrow(session.id)
                       .permissionMode === session.permissionMode;
                 })(),
-                onDraftInferenceWait: (workerId, waiting) =>
+                onWorkerWait: (operation, waiting) =>
                   hostPermission.setWaiting(
-                    'draft-' + effectiveCallId + '-' + workerId,
+                    'worker-' + effectiveCallId + '-' + operation,
                     waiting,
                   ),
               },
