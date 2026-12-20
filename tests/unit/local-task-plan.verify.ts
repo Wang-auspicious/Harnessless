@@ -131,6 +131,14 @@ test('a private site check requires fresh, valid pages and cannot publish them',
       )?.error ?? '',
       /separate site file/,
     );
+    assert.match(
+      (
+        await check(
+          "fs.writeFileSync(dir+'/index.html',JSON.stringify({reason:process.cwd()}))",
+        )
+      )?.error ?? '',
+      /temporary build path/,
+    );
     const report = await check(
       "fs.writeFileSync(dir+'/index.html','<main>Inventory</main>')",
     );
