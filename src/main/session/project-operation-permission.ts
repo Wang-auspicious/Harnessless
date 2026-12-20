@@ -4,6 +4,7 @@ import {
   permittedBuildPath,
   permittedSource,
 } from '../spec-workflow/local-task-files.ts';
+import {browserArchiveTarget} from '../verification/testing/frozen-project-records.ts';
 import {readAcceptancePlan} from '../verification/testing/acceptance-plan.ts';
 import {codingBudget, frozenDispatch} from '../orchestration/coding-budget.ts';
 import {validReviewFilter} from '../codex/codex-review-files.ts';
@@ -354,6 +355,19 @@ function draftRequirements(value: unknown) {
     return true;
   });
 }
+function currentSystemRun(
+  store: ForgeStore,
+  sessionId: string,
+  workflowId: string,
+  runId: string,
+) {
+  return !!store.db
+    .prepare(
+      "SELECT 1 FROM orch_runs r JOIN orch_tasks t ON t.run_id=r.id JOIN orch_task_quality q ON q.task_id=t.id WHERE r.id=? AND r.session_id=? AND r.status='active' AND json_extract(q.binding_json,'$.stage')='system' AND json_extract(q.binding_json,'$.workflowId')=?",
+    )
+    .get(runId, sessionId, workflowId);
+}
+
 function routineOperation(
   tool: string,
   args: Args,
@@ -370,7 +384,7 @@ function routineOperation(
     (args.mode === 'run' || args.mode === undefined)
   ) {
     if (
-      !only('mode', 'workflowId', 'retryRunId', 'runTitle') ||
+      !only('mode', 'workflowId', 'retryRunId', 'runTitle', 'taskId') ||
       typeof args.workflowId !== 'string' ||
       (args.runTitle !== undefined &&
         (typeof args.runTitle !== 'string' ||
@@ -390,6 +404,10 @@ function routineOperation(
       !scope.enabled('qa-visual-verifier') ||
       !scope.verifyFrozen?.(wf.id) ||
       !wf.taskBindings?.length ||
+      (args.taskId !== undefined &&
+        (args.mode !== 'run' ||
+          typeof args.taskId !== 'string' ||
+          !wf.taskBindings.some(b => b.code === args.taskId))) ||
       !wf.taskBindings.every(
         t =>
           t.frozenAt === wf.freezeManifest?.frozenAt &&
@@ -401,11 +419,7 @@ function routineOperation(
       if (
         args.retryRunId !== undefined &&
         (typeof args.retryRunId !== 'string' ||
-          !store.db
-            .prepare(
-              "SELECT 1 FROM orch_runs r JOIN orch_tasks t ON t.run_id=r.id JOIN orch_task_quality q ON q.task_id=t.id WHERE r.id=? AND r.session_id=? AND r.status='active' AND json_extract(q.binding_json,'$.stage')='system' AND json_extract(q.binding_json,'$.workflowId')=?",
-            )
-            .get(args.retryRunId, session.id, wf.id))
+          !currentSystemRun(store, session.id, wf.id, args.retryRunId))
       )
         return false;
       const plan = readAcceptancePlan(
@@ -1334,7 +1348,7 @@ export function turnHostPermission(
       (!store.getMeta('project-host-control-v1:' + session.repoId) || !!grant())
     );
   };
-  function integratedOutput(file: string) {
+  function integratedOutput(file: string, requireStart = false) {
     const project = session.repoId;
     if (!auto || !project) return;
     const workflows = auto
@@ -1380,6 +1394,7 @@ export function turnHostPermission(
       if (
         !bound?.receipt ||
         bound.id !== owner.id ||
+        (requireStart && plan.entry?.scripts?.start !== 'node ' + file) ||
         plan.fingerprint !== owner.fingerprint ||
         !plan.task.scope?.includes(file) ||
         !auto.ownsFrozenTask?.(task.taskId, plan.task.owner)
@@ -1411,12 +1426,30 @@ export function turnHostPermission(
     const rootListing = directory && path === '.';
     if (!rootListing && !isSafeRelativeFilePath(normalized)) return 'blocked';
     if (!auto) return;
+    const archive = /^artifacts\/verification\/task-([\w.-]+)(?:\/|$)/.exec(
+      normalized,
+    );
     const managed = /^docs\/changes\//i.test(normalized);
     const source = /^(?:src|tests?)(?:\/|$)/.test(normalized);
     const manifest =
       !directory &&
       (normalized === 'package.json' || normalized === 'README.md');
-    if (!rootListing && !managed && !source && !manifest) return;
+    const startCandidate =
+      !directory &&
+      /^[\w-]+\.[cm]?js$/.test(normalized) &&
+      permittedSource(normalized) &&
+      !/(?:^|[._-])(?:env|private|auth|credentials?|cookies?|keys?|tokens?)(?:[._-]|$)/i.test(
+        normalized,
+      );
+    if (
+      !rootListing &&
+      !managed &&
+      !source &&
+      !manifest &&
+      !startCandidate &&
+      !archive
+    )
+      return;
     if (
       !canUseAuto() ||
       (!rootListing && !isSafeRelativeFilePath(path)) ||
@@ -1431,7 +1464,53 @@ export function turnHostPermission(
           start < 1))
     )
       return 'blocked';
+    if (archive) {
+      if (!session.repoId) return 'blocked';
+      const workflows = auto
+        .workflows()
+        .filter(inWorkflowScope(store, session.id, session.repoId))
+        .filter(
+          w =>
+            w.repoId === session.repoId &&
+            w.status === 'handed_off' &&
+            w.userInput?.sessionId === session.id &&
+            !relative(session.workspacePath, w.workspacePath),
+        );
+      const wf = workflows.length === 1 ? workflows[0] : undefined;
+      const binding = wf?.taskBindings?.find(b => b.code === archive[1]);
+      if (
+        !wf?.integrity?.ok ||
+        !wf.freezeManifest?.sourceDigest ||
+        wf.userInput?.digest !== wf.freezeManifest.sourceDigest ||
+        !binding ||
+        binding.frozenAt !== wf.freezeManifest.frozenAt ||
+        !wf.handedOffTaskIds.includes(binding.taskId) ||
+        !availableWorkflow(wf) ||
+        !auto.verifyFrozen?.(wf.id) ||
+        !auto.ownsFrozenTask?.(binding.taskId)
+      )
+        return 'blocked';
+      try {
+        return (
+          browserArchiveTarget(
+            store,
+            session.id,
+            wf,
+            binding.code,
+            path,
+            directory,
+          ) ?? 'blocked'
+        );
+      } catch {
+        return 'blocked';
+      }
+    }
     if (rootListing) return 'allowed';
+    if (startCandidate) {
+      if (projectEntry(session.workspacePath, path, false) === 'unsafe')
+        return 'blocked';
+      return integratedOutput(path, true);
+    }
     if (manifest) {
       const entry = projectEntry(session.workspacePath, path, false);
       if (entry !== 'unsafe') {
@@ -1582,15 +1661,18 @@ export function turnHostPermission(
       return;
     const task = store.db
       .prepare(
-        `SELECT t.orca_task_id id FROM v4_visible_chief_threads t
+        `SELECT t.orca_task_id id,d.status FROM v4_visible_chief_threads t
        JOIN orch_dispatches d ON d.id=t.dispatch_id AND d.task_id=t.orca_task_id
        JOIN orch_runs r ON r.id=d.run_id AND r.session_id=t.session_id
        WHERE t.id=? AND t.session_id=? AND t.source_session_id=? AND t.repo_id=?
-         AND t.status='failed' AND t.thread_kind='engineering' AND t.operation IS NULL
-         AND d.status='failed' AND r.status='active'`,
+         AND t.thread_kind='engineering' AND t.operation IS NULL AND r.status='active'
+         AND ((t.status='failed' AND d.status='failed') OR (t.status='ready' AND d.status='completed'))`,
       )
       .get(args.threadId, session.id, session.id, session.repoId);
-    return task && codingBudget(store.db, String(task.id))?.reason;
+    if (!task) return;
+    const reason = codingBudget(store.db, String(task.id))?.reason;
+    if (task.status === 'completed' && reason !== 'RESOURCE_LIMIT') return;
+    return reason;
   };
   const blockedReview = (tool: string, args: Args) => {
     const decision = review(tool, args);
@@ -1602,7 +1684,11 @@ export function turnHostPermission(
   };
   const autonomous = (tool: string, raw: Args) => {
     const decision = review(tool, raw);
-    if (decision) return decision === 'allowed';
+    if (decision)
+      return (
+        decision === 'allowed' ||
+        (typeof decision === 'object' && 'archive' in decision)
+      );
     const args = {...raw};
     if (typeof args.description === 'string') delete args.description;
     return (
@@ -1655,6 +1741,37 @@ export function turnHostPermission(
     autonomous,
     normalizeDispatch(tool: string, args: Args) {
       if (
+        tool === 'thread_spawn' &&
+        args.botId === 'core-builder' &&
+        typeof args.orchTaskId === 'string' &&
+        store.db
+          .prepare(
+            `SELECT 1 FROM orch_tasks t JOIN orch_runs r ON r.id=t.run_id
+          JOIN orch_task_quality q ON q.task_id=t.id
+          WHERE t.id=? AND r.session_id=? AND json_extract(q.binding_json,'$.stage') IN ('review','system','integration','module')`,
+          )
+          .get(args.orchTaskId, session.id)
+      )
+        throw Error(
+          'VERIFICATION_TASK_READ_ONLY: No worker started. This ID belongs to verification. Do not assign it to a developer or reopen the specification. Use only the active repair.threadId from the current finding, or wait for an existing recovery decision if there is no such target.',
+        );
+      if (
+        tool === 'qa_acceptance_run' &&
+        args.mode === 'node' &&
+        args.retryRunId !== undefined
+      ) {
+        const {retryRunId, ...node} = args;
+        if (
+          typeof retryRunId !== 'string' ||
+          typeof args.workflowId !== 'string' ||
+          !currentSystemRun(store, session.id, args.workflowId, retryRunId)
+        )
+          throw Error(
+            '不匹配的系统验收运行。节点复核请仅传当前 workflowId、taskId 和 mode=node。',
+          );
+        return node;
+      }
+      if (
         tool === 'thread_verify_claim' &&
         typeof args.threadId === 'string' &&
         (args.outputs !== undefined ||
@@ -1691,14 +1808,27 @@ export function turnHostPermission(
       return canonical;
     },
     blockedReview,
-    integratedReview(tool: string, args: Args) {
-      if (tool !== 'review_read_file') return;
+    reviewTarget(tool: string, args: Args) {
+      if (tool !== 'review_read_file' && tool !== 'review_list_directory')
+        return;
       const result = review(tool, args);
       return typeof result === 'object' ? result : undefined;
     },
     missingSystemInputs,
     recoveryStop,
     visibleEntry(parent: unknown, path: string, directory: boolean) {
+      if (
+        auto &&
+        typeof parent === 'string' &&
+        parent.startsWith('artifacts/verification/task-')
+      ) {
+        const scope = review('review_list_directory', {path: parent});
+        return (
+          typeof scope === 'object' &&
+          'archive' in scope &&
+          !!scope.entries?.includes(path + (directory ? '/' : ''))
+        );
+      }
       if (parent === '.' && auto) {
         if (
           !canUseAuto() ||

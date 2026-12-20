@@ -59,6 +59,7 @@ type Attempt = {
   grant_reason: string | null;
   status: string;
 };
+const taskLimit = 10;
 export function budgetState(rows: Attempt[], total: number) {
   const last = rows.at(-1);
   const candidates = rows.filter(
@@ -79,13 +80,22 @@ export function budgetState(rows: Attempt[], total: number) {
     acceptance: 2,
     context: Math.max(0, 2 - failures('context')),
     infrastructure: Math.max(0, 2 - failures('infrastructure')),
-    task: Math.max(0, 10 - rows.length),
+    task: Math.max(0, taskLimit - rows.length),
     workflow: Math.max(0, 80 - total),
   };
   remaining[lane] = Math.max(
     0,
     remaining[lane] + extra - Math.max(0, candidates - 1),
   );
+  if (
+    rows.length === taskLimit &&
+    last?.grant_reason === 'task_limit' &&
+    last.status === 'failed' &&
+    last.failure === 'verification' &&
+    last.candidate &&
+    remaining[lane] > 0
+  )
+    remaining.task = 1;
   const repeated =
     last?.failure &&
     ['protocol', 'edit', 'context', 'diagnosis'].includes(last.failure) &&
@@ -200,6 +210,21 @@ export function reserveCoding(
   const limit = codingBudget(db, task);
   if (limit?.reason) throw Error(JSON.stringify(limit));
   if (
+    attempt > taskLimit &&
+    (attempt !== taskLimit + 1 ||
+      !db
+        .prepare(
+          `SELECT 1 FROM orch_dispatches d
+           JOIN orch_dispatches p ON p.id=d.retry_of_dispatch_id AND p.task_id=d.task_id AND p.run_id=d.run_id
+           JOIN orch_coding_budget b ON b.task=p.task_id AND b.dispatch=p.id
+           WHERE d.id=? AND d.task_id=? AND p.attempt_number=? AND p.status='failed'
+           AND p.worktree_path=d.worktree_path AND p.assignee_handle=d.assignee_handle
+           AND b.grant_reason='task_limit' AND b.failure='verification'`,
+        )
+        .get(dispatch, task, taskLimit))
+  )
+    throw Error('RESOURCE_LIMIT');
+  if (
     Number(
       db
         .prepare(
@@ -294,20 +319,52 @@ export function codingFailure(
   return failure;
 }
 
+export function taskLimitRequest(
+  db: DatabaseSync,
+  task: string,
+  expected: string,
+) {
+  if (
+    !/^dsp_[a-f0-9]{12}$/.test(expected) ||
+    process.env.HARNESSLESS_TASK_LIMIT_DISPATCH !== expected
+  )
+    return false;
+  const state = codingBudget(db, task);
+  return !!(
+    state?.reason === 'RESOURCE_LIMIT' &&
+    state.remaining.workflow > 0 &&
+    state.remaining[state.lane] > 0 &&
+    db
+      .prepare(
+        `SELECT 1 FROM orch_coding_budget b JOIN orch_dispatches d ON d.id=b.dispatch AND d.task_id=b.task
+         WHERE b.task=? AND b.dispatch=? AND d.status='failed' AND d.attempt_number=?
+         AND d.completed_at IS NOT NULL AND d.capability_revoked_at IS NOT NULL AND d.failure_count<3
+         AND b.failure='verification' AND b.tree IS NOT NULL AND b.candidate IS NOT NULL AND b.grant_reason IS NULL
+         AND (SELECT COUNT(*) FROM orch_coding_budget WHERE task=b.task)=?
+         AND NOT EXISTS (SELECT 1 FROM orch_dispatches x WHERE x.task_id=b.task AND
+           (x.attempt_number>d.attempt_number OR x.status IN ('pending','dispatched')))`,
+      )
+      .get(task, expected, taskLimit, taskLimit)
+  );
+}
+
 export function authorizeCodingRetry(
   db: DatabaseSync,
   session: string,
   task: string,
   expected: string,
   reason: string,
+  extendTaskLimit = false,
 ) {
   const state = codingBudget(db, task);
   if (
     !reason.trim() ||
     !state ||
-    !['NO_PROGRESS', 'REVISION_LIMIT', 'MANUAL_DIAGNOSIS'].includes(
-      state.reason ?? '',
-    )
+    !(extendTaskLimit
+      ? taskLimitRequest(db, task, expected)
+      : ['NO_PROGRESS', 'REVISION_LIMIT', 'MANUAL_DIAGNOSIS'].includes(
+          state.reason ?? '',
+        ))
   )
     return false;
   return (
@@ -318,7 +375,11 @@ export function authorizeCodingRetry(
  AND EXISTS(SELECT 1 FROM orch_dispatches WHERE id=? AND status='failed')`,
       )
       .run(
-        state.reason === 'REVISION_LIMIT' ? 'revision' : 'progress',
+        extendTaskLimit
+          ? 'task_limit'
+          : state.reason === 'REVISION_LIMIT'
+            ? 'revision'
+            : 'progress',
         reason.trim().slice(0, 512),
         expected,
         task,

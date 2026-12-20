@@ -433,6 +433,7 @@ async function bootstrapDesktop(): Promise<void> {
     const input = asRecord(raw);
     const key = (name: string) => reqString(input, name, 160);
     const request = runtime.master.runAcceptance.grantRecovery({
+      limit: input.limit === 'TASK_LIMIT' ? 'TASK_LIMIT' : undefined,
       sessionId: key('sessionId'),
       repoId: key('repoId'),
       workflowId: key('workflowId'),
@@ -460,7 +461,9 @@ async function bootstrapDesktop(): Promise<void> {
             : '核对失败证据，只在满足原门禁时用 qa_acceptance_run 继续原验收 Run ' +
               request.runId +
               '。') +
-          '不改变硬上限、冻结范围或其他签批。',
+          (request.limit === 'TASK_LIMIT'
+            ? '本次仅允许原线程使用现有修订余额进行第 11 次派工，仍须通过全部检查及独立验收。不得追加其他额度。'
+            : '不改变硬上限、冻结范围或其他签批。'),
       });
       return {notified: true};
     } catch {

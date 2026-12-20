@@ -1,4 +1,6 @@
 import {createHash} from 'node:crypto';
+import {browserArchiveTarget} from '../../src/main/verification/testing/frozen-project-records.ts';
+import {readReviewPage} from '../../src/main/codex/codex-review-files.ts';
 import {missingTestTitles} from '../../src/main/bots/scoped-bot-edit.ts';
 import {scopedTestCases} from '../../src/main/spec-workflow/frozen-execution.ts';
 import {testFindings} from '../../src/main/verification/testing/quality-findings.ts';
@@ -6,6 +8,7 @@ import {decideTestGate} from '../../src/main/verification/testing/report.ts';
 import {TaskGitCandidate} from '../../src/main/git/task-git-candidate.ts';
 import {
   extendsSuite,
+  extendsReviewedSuite,
   pinnedBrowserManifest,
 } from '../../src/main/verification/testpilot-candidate.ts';
 import {
@@ -729,6 +732,42 @@ test('combines real operations', () => assert.equal(add(add(2, 3), add(1, 4)), 1
       'BLOCKED',
     );
     done(system);
+    const dir = 'artifacts/verification/task-1/' + candidate.id;
+    const archiveFile = dir + '/testpilot.json';
+    const root = join(temp, 'archive');
+    mkdirSync(join(root, dir), {recursive: true});
+    writeFileSync(join(root, archiveFile), '{}\n');
+    writeFileSync(join(root, dir, 'other.json'), '{}\n');
+    const digest = createHash('sha256').update('{}\n').digest('hex');
+    store.setMeta('system-browser-archive:' + session.id + ':' + workflow.id, {
+      [archiveFile]: digest,
+    });
+    const read = (path: string, who = session.id) =>
+      browserArchiveTarget(
+        store,
+        who,
+        {...workflow, workspacePath: root},
+        '1',
+        path,
+        path === dir,
+      );
+    assert.deepEqual(read(dir)?.entries, [archiveFile]);
+    assert.equal(read(dir + '/other.json'), undefined);
+    assert.equal(read(archiveFile, 'other'), undefined);
+    const pinned = read(archiveFile);
+    assert.equal(pinned?.sha256, digest);
+    writeFileSync(join(root, archiveFile), '{"edited":true}\n');
+    assert.throws(() => read(archiveFile), /changed/);
+    await assert.rejects(
+      readReviewPage(
+        root,
+        'review_read_file',
+        {path: archiveFile},
+        undefined,
+        pinned,
+      ),
+      /changed/,
+    );
     const locale = process.env.LC_ALL;
     try {
       process.env.LC_ALL = locale === 'C' ? 'en_US' : 'C';
@@ -806,6 +845,39 @@ test('combines real operations', () => assert.equal(add(add(2, 3), add(1, 4)), 1
       source + "\ntest('zero', () => assert.equal(add(0, 0), 0));\n";
     assert.equal(await changedSuite(extended), true);
     assert.equal(await changedSuite(extended, ['tests/other.test.mjs']), false);
+    const first = git('write-tree');
+    await changedSuite(
+      extended + "\ntest('one', () => assert.equal(add(1, 0), 1));\n",
+    );
+    const second = git('write-tree');
+    const chain = [
+      {
+        base: candidate.revision,
+        commit: first,
+        authorized: [testFile],
+        taskId: 'owner',
+      },
+      {base: first, commit: second, authorized: [], taskId: 'owner'},
+    ];
+    const verifyChain = (steps: typeof chain) =>
+      extendsReviewedSuite(
+        candidateGit,
+        workspace,
+        candidate.revision,
+        second,
+        [testFile],
+        steps,
+      );
+    assert.equal(await verifyChain(chain), true);
+    assert.equal(
+      await verifyChain([chain[0]!, {...chain[1]!, taskId: 'other'}]),
+      false,
+    );
+    assert.equal(
+      await verifyChain([{...chain[0]!, authorized: []}, chain[1]!]),
+      false,
+    );
+    assert.equal(await verifyChain(chain.slice(1)), false);
     assert.equal(await changedSuite(extended.replace('3), 5', '3), 1')), false);
   } finally {
     store.close();

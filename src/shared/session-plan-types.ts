@@ -12,6 +12,7 @@ export type SessionPlanTaskStatus = (typeof SESSION_PLAN_TASK_STATUSES)[number];
 export type SessionPlanSource = 'journal_plan' | 'spec_tasks' | 'threads';
 
 export interface NodeAcceptance {
+  readonly requiresSystemCapture?: boolean;
   readonly state:
     'ready' | 'waiting' | 'group' | 'review' | 'passed' | 'failed' | 'held';
   readonly reason: string;

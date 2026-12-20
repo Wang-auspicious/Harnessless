@@ -93,6 +93,7 @@ const budgetLabels: Record<string, string> = {
   RECOVERY_LIMIT: '恢复额度用完',
   FORMAL_LIMIT: '正式额度用完',
   NO_PROGRESS: '连续无进展',
+  TASK_LIMIT: '单卡派工特批 10 → 11',
   MANUAL_DIAGNOSIS: '需要人工诊断',
   REVISION_LIMIT: '修订额度用完',
 };
@@ -158,11 +159,17 @@ function RecoveryCard({
         {t(language, '有效候选', 'Distinct candidates')} {r.candidates}
       </p>
       <p>
-        {t(
-          language,
-          '仅追加本任务一次机会，继续原有检查和审批。',
-          'One attempt on this task only. All checks and approvals still apply.',
-        )}{' '}
+        {r.limit === 'TASK_LIMIT'
+          ? t(
+              language,
+              '此卡已派工 10 次。仅允许原任务再派工 1 次，使用已有修订余额。工作流上限和全部检查不变。',
+              'This task has used 10 dispatches. Allow one more using the remaining revision budget. All workflow limits and checks still apply.',
+            )
+          : t(
+              language,
+              '仅追加本任务一次机会，继续原有检查和审批。',
+              'One attempt on this task only. All checks and approvals still apply.',
+            )}{' '}
         {label(r.lane)} ·{' '}
         {t(language, '距硬上限剩余', 'Capacity before hard limit')}{' '}
         {r.remaining}
@@ -185,7 +192,9 @@ function RecoveryCard({
         >
           {done
             ? t(language, '已追加', 'Granted')
-            : t(language, '授权一次并继续', 'Allow one attempt and resume')}
+            : r.limit === 'TASK_LIMIT'
+              ? t(language, '仅授权第 11 次派工', 'Allow dispatch 11 only')
+              : t(language, '授权一次并继续', 'Allow one attempt and resume')}
         </button>
       </div>
     </section>

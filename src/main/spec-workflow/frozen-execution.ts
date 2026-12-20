@@ -253,6 +253,11 @@ export interface IntegrationCheckpoint {
   tree: string;
   revision: number;
   commandHash: string;
+  systemRepair?: {
+    lane: 'acceptance' | 'business';
+    evidenceId: string;
+    issueId: string;
+  };
 }
 
 interface BoundTask {

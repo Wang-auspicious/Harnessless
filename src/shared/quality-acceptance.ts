@@ -123,6 +123,7 @@ export interface AcceptanceStageResult {
 }
 
 export interface QualityExecution {
+  readonly reviewedWithAssignedTests?: readonly string[];
   readonly charge?: VerificationCharge;
   readonly measurements?: readonly TableMeasurement[];
   readonly findings?: readonly QualityFinding[];

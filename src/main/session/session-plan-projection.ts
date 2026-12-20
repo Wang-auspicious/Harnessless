@@ -1803,6 +1803,9 @@ export function failedIntegratedNode(
   )
     return;
   if (
+    plan.phases.some(p =>
+      p.tasks.some(t => t.id === cp.code && t.acceptance?.state === 'failed'),
+    ) &&
     failedCandidateCheck(
       store,
       {

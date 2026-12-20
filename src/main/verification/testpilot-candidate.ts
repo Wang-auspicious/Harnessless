@@ -222,3 +222,61 @@ export async function extendsSuite(
   }
   return extensions > 0;
 }
+
+export async function extendsReviewedSuite(
+  git: TaskGitCandidate,
+  checkout: string,
+  base: string,
+  head: string,
+  files: readonly string[],
+  checkpoints: readonly {
+    base: string;
+    commit: string;
+    taskId: string;
+    authorized: readonly string[];
+  }[],
+) {
+  const start = checkpoints.findIndex(c => c.base === base);
+  if (
+    start < 0 ||
+    !files.length ||
+    !files.every(file => /^tests\/[\w-]+\.(?:test|spec)\.[cm]?js$/.test(file))
+  )
+    return false;
+  const owners = new Map<string, string>();
+  let from = base;
+  let extended = false;
+  for (const cp of checkpoints.slice(start)) {
+    if (
+      cp.base !== from ||
+      ![from, cp.commit].every(s => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(s))
+    )
+      return false;
+    const changed = await git.git(checkout, [
+      '--literal-pathspecs',
+      'diff',
+      '--name-only',
+      '--no-renames',
+      '--no-ext-diff',
+      '--no-textconv',
+      from,
+      cp.commit,
+      '--',
+      ...files,
+    ]);
+    if (changed.trim()) {
+      const owned = files.filter(
+        file => cp.authorized.includes(file) || owners.get(file) === cp.taskId,
+      );
+      if (!(await extendsSuite(git, checkout, from, cp.commit, files, owned)))
+        return false;
+      for (const file of changed.trim().split(/\r?\n/)) {
+        if (!owned.includes(file)) return false;
+        owners.set(file, cp.taskId);
+      }
+      extended = true;
+    }
+    from = cp.commit;
+  }
+  return extended && from === head;
+}

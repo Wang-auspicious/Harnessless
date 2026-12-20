@@ -2799,6 +2799,28 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
               const active = sql
                 .prepare('SELECT dispatch_id FROM chief_threads WHERE id=?')
                 .get(thread.id)?.dispatch_id;
+              const priorCheck =
+                frozen &&
+                previous &&
+                saved?.data.dispatchId &&
+                typeof active === 'string'
+                  ? sql
+                      .prepare(
+                        `SELECT b.tree,b.grant_reason,d.retry_of_dispatch_id FROM orch_coding_budget b
+                       JOIN orch_dispatches d ON d.task_id=b.task AND d.id=? AND d.status='dispatched'
+                       WHERE b.dispatch=? AND b.project=? AND b.workflow=? AND b.card=? AND b.fingerprint=? AND b.owner=?
+                       AND b.candidate IS NOT NULL AND b.failure='verification'`,
+                      )
+                      .get(
+                        active,
+                        String(saved.data.dispatchId),
+                        thread.repoId,
+                        frozen.workflowId,
+                        frozen.taskId,
+                        frozen.fingerprint,
+                        thread.botId,
+                      )
+                  : undefined;
               const result = await executeScopedBotEdit({
                 incompleteCheck:
                   frozen && typeof active === 'string'
@@ -2859,22 +2881,14 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                       );
                     }
                   : undefined,
-                failedProposalLog:
-                  frozen &&
-                  previous &&
-                  saved?.data.dispatchId &&
-                  sql
-                    .prepare(
-                      "SELECT 1 FROM orch_coding_budget WHERE dispatch=? AND workflow=? AND card=? AND fingerprint=? AND owner=? AND candidate IS NOT NULL AND failure='verification'",
-                    )
-                    .get(
-                      String(saved.data.dispatchId),
-                      frozen.workflowId,
-                      frozen.taskId,
-                      frozen.fingerprint,
-                      thread.botId,
-                    )
-                    ? String(saved.data.error)
+                failedProposalLog: priorCheck
+                  ? String(saved!.data.error)
+                  : undefined,
+                timeoutDiagnosis:
+                  priorCheck?.grant_reason === 'task_limit' &&
+                  priorCheck.retry_of_dispatch_id === saved?.data.dispatchId &&
+                  typeof priorCheck.tree === 'string'
+                    ? {tree: priorCheck.tree, signal: source.signal}
                     : undefined,
                 repair: !!repair,
                 systemRepair: repair?.system?.lane,

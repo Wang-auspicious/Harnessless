@@ -20,6 +20,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {OrchestrationStore} from '../../src/main/orchestration/store.ts';
 import {
+  authorizeCodingRetry,
   codingBudget,
   codingFailure,
   incompleteCheck,
@@ -391,6 +392,94 @@ test('a browser launch interrupted before execution keeps the bound dispatch wit
       /NO_PROGRESS/,
     );
   } finally {
+    db.close();
+  }
+});
+
+test('one operator-bound task extension spends remaining revisions and cannot open a twelfth dispatch', () => {
+  const db = new DatabaseSync(':memory:');
+  const old = process.env.HARNESSLESS_TASK_LIMIT_DISPATCH;
+  try {
+    const orch = new OrchestrationStore(db);
+    orch.qualityAdmission = () => {};
+    const run = orch.createRun({sessionId: 's', objective: 'test'});
+    const task = orch.createTask({
+      runId: run.id,
+      title: 'task',
+      spec: 'test',
+      quality: {workflowId: 'w', stage: 'coding'},
+    });
+    const dispatch = (tree = 'tree') =>
+      orch.dispatchTask({
+        taskId: task.id,
+        runId: run.id,
+        providerKey: 'codex',
+        assigneeHandle: 'worker',
+        worktreePath: tree,
+        immediateStart: true,
+        retryFailed: true,
+        frozenCard: {
+          repo: 'r',
+          workflow: 'w',
+          fingerprint: 'f',
+          owner: 'worker',
+          card: 'a',
+          lane: 'business',
+        },
+      });
+    const fail = (reason: string) => {
+      const {dispatch: d, dispatchCapability} = dispatch();
+      if (reason === 'test') verificationStarted(db, d.id, d.id, d.id);
+      codingFailure(db, d.id, reason);
+      orch.settleWorkerReport({
+        dispatchCapability,
+        taskId: task.id,
+        dispatchId: d.id,
+        outcome: 'failed',
+        result: {reason},
+      });
+      return d.id;
+    };
+    for (const reason of [
+      'MISSING_CONTEXT',
+      'EMPTY_PROPOSAL',
+      'test',
+      'MISSING_CONTEXT',
+      'EMPTY_PROPOSAL',
+      'test',
+      'MISSING_CONTEXT',
+      'EMPTY_PROPOSAL',
+      'ETIMEDOUT',
+    ])
+      fail(reason);
+    const id = fail('test');
+    const grant = (session: string) =>
+      authorizeCodingRetry(db, session, task.id, id, 'human: TASK_LIMIT', true);
+    assert.throws(() => dispatch(), /RESOURCE_LIMIT/);
+    process.env.HARNESSLESS_TASK_LIMIT_DISPATCH = 'dsp_000000000000';
+    assert.equal(grant('s'), false);
+    process.env.HARNESSLESS_TASK_LIMIT_DISPATCH = id;
+    assert.equal(
+      orch.authorizeCodingRetry('s', task.id, id, 'normal grant'),
+      false,
+    );
+    assert.equal(grant('other'), false);
+    assert.equal(grant('s'), true);
+    assert.equal(grant('s'), false);
+    delete process.env.HARNESSLESS_TASK_LIMIT_DISPATCH;
+    assert.equal(codingBudget(db, task.id)?.remaining.business, 1);
+    assert.throws(() => dispatch('wrong worktree'), /RESOURCE_LIMIT/);
+    const next = fail('test');
+    process.env.HARNESSLESS_TASK_LIMIT_DISPATCH = next;
+    assert.equal(
+      authorizeCodingRetry(db, 's', task.id, next, 'human: TASK_LIMIT', true),
+      false,
+    );
+    assert.equal(codingBudget(db, task.id)?.remaining.business, 0);
+    assert.throws(() => dispatch(), /RESOURCE_LIMIT/);
+  } finally {
+    if (old === undefined) delete process.env.HARNESSLESS_TASK_LIMIT_DISPATCH;
+    else process.env.HARNESSLESS_TASK_LIMIT_DISPATCH = old;
     db.close();
   }
 });

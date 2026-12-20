@@ -69,6 +69,7 @@ export interface TestDefect {
 }
 
 export interface TestRunReport {
+  readonly browserUserAgent?: string;
   readonly framework: TestFramework;
   readonly level: TestLevel;
   readonly command: readonly string[];

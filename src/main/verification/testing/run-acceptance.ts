@@ -1,3 +1,7 @@
+import {
+  frozenProjectRecord,
+  verifiedArchive,
+} from './frozen-project-records.ts';
 import {BrowserArtifacts, MAX_TEST_ARTIFACTS} from './executor.ts';
 import type {EntryPreview} from './node-acceptance.ts';
 import {verifyDocumentedStart} from '../../spec-workflow/static-entry-verification.ts';
@@ -12,7 +16,11 @@ import {projectSessionPlan} from '../../session/session-plan-projection.ts';
 import {nodeExecutable} from '../sandbox/node-host.ts';
 import {findChromiumBinary} from '../sandbox/chromium.ts';
 import {authorizeVerificationRetry} from '../../orchestration/verification-budget.ts';
-import {authorizeCodingRetry} from '../../orchestration/coding-budget.ts';
+import {
+  authorizeCodingRetry,
+  taskLimitRequest,
+} from '../../orchestration/coding-budget.ts';
+import type {TestRunReport} from '../../../shared/testing-types.ts';
 import type {RecoveryRequest} from '../../../shared/quality-acceptance.ts';
 import {release} from 'node:os';
 import {
@@ -34,6 +42,14 @@ import {
 } from '../../spec-workflow/frozen-execution.ts';
 import {
   checkBatchReview,
+  browserRecheck,
+  nodeAssertionExcerpts,
+  type BrowserRecheck,
+  coverageSupplement,
+  sourceDispute,
+  pairSourceWithChecks,
+  referencedSuiteFile,
+  suiteAssignments,
   reviewParts,
   type BatchReply,
 } from './review-batches.ts';
@@ -64,7 +80,7 @@ import {readProjectDoc} from '../../spec-workflow/project-docs-workspace.ts';
 import {checkDocAnnotationGate} from '../../spec-workflow/doc-review-annotations.ts';
 import type {ISandboxProcessRunner} from '../sandbox/contracts.ts';
 import {
-  extendsSuite,
+  extendsReviewedSuite,
   runCandidateTestSuite,
   suiteDigest,
 } from '../testpilot-candidate.ts';
@@ -221,6 +237,41 @@ export function repairLane(
     )
   )
     return 'acceptance' as const;
+}
+
+interface SuiteExtension {
+  base: string;
+  commit: string;
+  taskId: string;
+  authorized: readonly string[];
+}
+
+interface SupportingRun {
+  key: string;
+  dispatch: string;
+  testDigest: string;
+  command: string[];
+  exitCode: number | null;
+  durationMs: number;
+  cases: BrowserPreview['cases'];
+  acceptance: TestRunReport['acceptance'];
+  files: NonNullable<ReturnType<typeof nodeAssertionExcerpts>>[number]['files'];
+}
+
+interface BrowserPreview {
+  dispatch: string;
+  revision: string;
+  tree: string;
+  environment: string;
+  specDigest: string;
+  testDigest: string;
+  command: string[];
+  browser?: string;
+  exitCode: number | null;
+  durationMs: number;
+  passed: boolean;
+  cases: Array<{file: string; name: string; status: string}>;
+  screenshots: string[];
 }
 
 export class RunAcceptance {
@@ -587,7 +638,14 @@ export class RunAcceptance {
           frozenAt: frozen.frozenAt,
         });
         const path = last.worktree_path;
-        const allowed = new Set(manifest.files.map(f => '?? ' + f.relPath));
+        const archived = Object.keys(
+          verifiedArchive(this.store, sessionId, wf.id, root),
+        );
+        const allowed = new Set(
+          [...manifest.files.map(f => f.relPath), ...archived].map(
+            f => '?? ' + f,
+          ),
+        );
         if (
           !bound?.receipt ||
           bound.id !== last.id ||
@@ -595,7 +653,14 @@ export class RunAcceptance {
           state.latest?.commit !== cp.commit ||
           !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(cp.commit) ||
           state.checkpoints.some(item => item.origin !== revision) ||
-          dirty.split(/\r?\n/).some(line => line && !allowed.has(line)) ||
+          dirty
+            .split(/\r?\n/)
+            .some(
+              line =>
+                line &&
+                !allowed.has(line) &&
+                !frozenProjectRecord(wf, line, !!archived.length),
+            ) ||
           rootKey(await this.git.commonDirectory(path)) !==
             rootKey(await this.git.commonDirectory(root)) ||
           (await this.git.git(path, ['rev-parse', 'HEAD'])).trim() !==
@@ -621,13 +686,29 @@ export class RunAcceptance {
         return {
           revision: bound.receipt.commitSha,
           tree: bound.receipt.tree,
-          extension:
-            cp.systemRepair?.lane === 'acceptance' &&
-            wf.userInput &&
-            typeof cp.systemRepair.evidenceId === 'string' &&
-            typeof cp.systemRepair.issueId === 'string'
-              ? {base: cp.base as string, files: frozen.task.scope!}
-              : undefined,
+          extensions: wf.userInput
+            ? state.checkpoints.map(item => {
+                const repair = item.systemRepair;
+                const authorized =
+                  repair?.lane === 'acceptance' &&
+                  repair.evidenceId &&
+                  repair.issueId &&
+                  wf.taskBindings?.some(
+                    b =>
+                      b.taskId === item.taskId &&
+                      b.code === item.code &&
+                      b.frozenAt === manifest.frozenAt,
+                  )
+                    ? (frozen.rows.find(r => r.id === item.code)?.scope ?? [])
+                    : [];
+                return {
+                  base: item.base,
+                  commit: item.commit,
+                  taskId: item.taskId,
+                  authorized,
+                };
+              })
+            : undefined,
           integrated: {
             executor: bound.receipt.executor,
             command: bound.receipt.command,
@@ -875,19 +956,18 @@ export class RunAcceptance {
               previousDigest &&
               previousDigest !== digest &&
               !(
-                identity.extension &&
+                identity.extensions &&
                 previous &&
-                previous.revision === identity.extension.base &&
                 previous.reports.some(
                   r => r.key === key && r.testDigest === previousDigest,
                 ) &&
-                (await extendsSuite(
+                (await extendsReviewedSuite(
                   this.git,
                   checkout,
                   previous.revision,
                   revision,
                   suite.files,
-                  identity.extension.files,
+                  identity.extensions,
                 ))
               )
             )
@@ -1094,16 +1174,469 @@ export class RunAcceptance {
     );
   }
 
-  async reviewInput(taskId: string) {
+  private grantedRecheck(
+    sessionId: string,
+    workflowId: string,
+    review: QualityExecution,
+  ) {
+    return !!this.store.db
+      .prepare(
+        "SELECT 1 FROM orch_verification_budget WHERE session=? AND workflow=? AND task=? AND dispatch=? AND evidence=? AND revision=? AND stage='review' AND charge='recheck' AND grant_reason='recheck' AND granted_at IS NOT NULL",
+      )
+      .get(
+        sessionId,
+        workflowId,
+        review.taskId,
+        review.dispatchId,
+        review.id,
+        review.revision,
+      );
+  }
+
+  private async supportingTestRuns(
+    task: OrchTaskRecord,
+    binding: QualityTaskBinding,
+    previous: QualityExecution,
+    system: QualityExecution,
+    browser: BrowserPreview,
+    excerpts: NonNullable<ReturnType<typeof nodeAssertionExcerpts>>,
+    extensions: readonly SuiteExtension[],
+    attempt?: {dispatchId: string; signal?: AbortSignal},
+  ) {
+    const {workflow, plan, session, specDigest} = this.admit(task, binding);
+    const {revision, tree, environment} = browser;
+    const root = workflow.workspacePath;
+    const active = () => this.orch.getLatestDispatchForTask(task.id);
+    const current = active();
+    if (
+      !current ||
+      current.status !== 'dispatched' ||
+      current.capabilityRevokedAt
+    )
+      return;
+    const keyForEvidence =
+      'review-suites:' +
+      sha256Canonical({
+        session: session.id,
+        workflow: workflow.id,
+        task: task.id,
+        dispatch: current.id,
+        system: system.id,
+        previous: previous.id,
+        browser,
+        excerpts,
+      });
+    if (attempt && attempt.dispatchId !== current.id)
+      return conflict('Inactive verification dispatch.');
+    const saved = this.store.getMeta<SupportingRun[]>(keyForEvidence);
+    if (saved) return saved;
+    if (!attempt) return;
+    const ensureActive = () => {
+      attempt.signal?.throwIfAborted();
+      const latest = active();
+      if (
+        latest?.id !== attempt.dispatchId ||
+        latest.id !== current.id ||
+        latest.status !== 'dispatched' ||
+        latest.capabilityRevokedAt ||
+        this.latest(task.id)?.id !== previous.id ||
+        this.latest(system.taskId)?.id !== system.id
+      )
+        return conflict('Inactive verification dispatch.');
+    };
+    ensureActive();
+    const checked = await this.git.verifyTree(
+      root,
+      this.worktreesRoot,
+      revision,
+      tree,
+      async checkout => {
+        const results: SupportingRun[] = [];
+        for (const {suite: key, files} of excerpts) {
+          ensureActive();
+          const suite = plan.suites.get(key);
+          const prior = system.reports.find(r => r.key === key);
+          if (
+            suite?.framework !== 'node' ||
+            suite.double ||
+            !prior?.testDigest ||
+            prior.report.framework !== 'node' ||
+            prior.report.double ||
+            prior.report.timedOut ||
+            prior.report.exitCode !== 0 ||
+            !prior.report.cases.length ||
+            prior.report.cases.some(
+              c => c.status !== 'passed' || !suite.files.includes(c.file),
+            )
+          )
+            return conflict('No prior real execution of the assigned suite.');
+          const digest = await suiteDigest(this.git, checkout, suite.files);
+          if (
+            !digest ||
+            (digest !== prior.testDigest &&
+              !(await extendsReviewedSuite(
+                this.git,
+                checkout,
+                system.revision,
+                revision,
+                suite.files,
+                extensions,
+              )))
+          )
+            return conflict('Unreviewed supporting test changes.');
+          const report = await runCandidateTestSuite({
+            runner: this.runner,
+            cwd: checkout,
+            plan: suite,
+            signal: attempt.signal,
+            blockedCommandPatterns: [],
+          });
+          const result: SupportingRun = {
+            key,
+            dispatch: current.id,
+            testDigest: digest,
+            command: report.command.map(redact),
+            exitCode: report.exitCode,
+            durationMs: report.durationMs,
+            cases: report.cases.map(c => ({...c, name: redact(c.name)})),
+            acceptance: report.acceptance,
+            files,
+          };
+          if (
+            !report.passed ||
+            report.decision !== 'PASS' ||
+            report.double ||
+            report.timedOut ||
+            report.exitCode !== 0 ||
+            !report.cases.length ||
+            report.cases.some(
+              c => c.status !== 'passed' || !suite.files.includes(c.file),
+            ) ||
+            Object.entries(suite.acceptanceCases).some(
+              ([id, title]) =>
+                report.acceptance[id] !== 'passed' ||
+                !report.cases.some(c => c.name === title),
+            )
+          ) {
+            this.store.setMeta('failed-' + keyForEvidence, [
+              ...results,
+              result,
+            ]);
+            throw Error(
+              'Supporting test evidence unavailable: ' +
+                redact(report.defect?.summary ?? report.decision),
+            );
+          }
+          results.push(result);
+        }
+        return results;
+      },
+    );
+    ensureActive();
+    const live = await this.identity(root, session.id, binding);
+    const admitted = this.admit(task, binding);
+    ensureActive();
+    if (
+      checked.inputsChanged ||
+      live.revision !== revision ||
+      live.tree !== tree ||
+      admitted.specDigest !== specDigest ||
+      this.environment(admitted.plan) !== environment
+    )
+      return conflict(
+        'Review inputs changed during supporting test execution.',
+      );
+    this.store.setMeta(keyForEvidence, checked.result);
+    return checked.result;
+  }
+
+  private async browserReviewEvidence(
+    task: OrchTaskRecord,
+    binding: QualityTaskBinding,
+    target: BrowserRecheck,
+    parts: readonly string[],
+    previous: QualityExecution,
+    identity: {
+      revision: string;
+      tree: string;
+      extensions?: readonly SuiteExtension[];
+    },
+    attempt?: {dispatchId: string; signal?: AbortSignal},
+  ): Promise<
+    | (BrowserPreview & {
+        target: BrowserRecheck;
+        supporting?: SupportingRun[];
+        additionalSuites?: boolean;
+      })
+    | undefined
+  > {
+    if (
+      process.env.HARNESSLESS_ALLOW_TRUSTED_TESTPILOT !== '1' ||
+      !identity.extensions
+    )
+      return;
+    const {workflow, specDigest, plan, session} = this.admit(task, binding);
+    const environment = this.environment(plan);
+    const {revision, tree} = identity;
+    const suite = plan.suites.get(target.suite);
+    const systems = this.orch
+      .listTasks(task.runId)
+      .filter(
+        t =>
+          t.quality?.stage === 'system' &&
+          t.quality.workflowId === workflow.id &&
+          !t.quality.candidateThreadId &&
+          t.deps.includes(task.id),
+      );
+    const system = systems.length === 1 && this.latest(systems[0]!.id);
+    if (
+      !suite ||
+      suite.framework !== 'playwright' ||
+      suite.double ||
+      !system ||
+      system.specDigest !== specDigest ||
+      system.environment !== environment ||
+      previous.environment !== environment ||
+      previous.specDigest !== specDigest ||
+      previous.taskId !== task.id ||
+      previous.decision !== 'REVIEW_REQUIRED' ||
+      !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(system.revision)
+    )
+      return;
+    const prior = system.reports.find(r => r.key === target.suite);
+    if (
+      !prior?.report.passed ||
+      prior.report.decision !== 'PASS' ||
+      prior.report.double ||
+      !prior.report.browserUserAgent ||
+      !prior.testDigest
+    )
+      return;
+    const root = workflow.workspacePath;
+    // Preview only the previously exercised suite after unrelated, append-only test repairs.
+    if (system.revision !== revision) {
+      const changed = (
+        await this.git.git(root, [
+          'diff',
+          '--name-only',
+          '--no-ext-diff',
+          '--no-textconv',
+          '--no-renames',
+          '-z',
+          system.revision,
+          revision,
+          '--',
+        ])
+      )
+        .split('\0')
+        .filter(Boolean);
+      if (
+        !changed.length ||
+        changed.length > 64 ||
+        changed.includes(target.file) ||
+        !(await extendsReviewedSuite(
+          this.git,
+          root,
+          system.revision,
+          revision,
+          changed,
+          identity.extensions,
+        ))
+      )
+        return;
+    } else if (system.tree !== tree) return;
+    const cacheKey = (issues: BrowserRecheck) =>
+      'review-browser:' +
+      sha256Canonical({
+        session: session.id,
+        workflow: workflow.id,
+        task: task.id,
+        revision,
+        tree,
+        specDigest,
+        environment,
+        testDigest: prior.testDigest,
+        prior: system.id,
+        issues,
+      });
+    const key = cacheKey(target);
+    const saved = this.store.getMeta<BrowserPreview>(key);
+    if (saved) return {...saved, target};
+    // A partial recheck may leave a smaller set of execution disputes on the identical tree.
+    const open = previous.findings?.filter(f => !f.verification) ?? [];
+    if (
+      previous.revision === revision &&
+      previous.tree === tree &&
+      previous.charge === 'recheck' &&
+      this.latest(task.id)?.id === previous.id &&
+      open.length === Object.keys(target.cases).length &&
+      open.every(
+        f =>
+          f.openedBy === open[0]?.openedBy && Object.hasOwn(target.cases, f.id),
+      ) &&
+      previous.findings?.some(
+        f =>
+          f.kind === 'verification' &&
+          f.verification?.evidenceId === previous.id,
+      ) &&
+      this.grantedRecheck(session.id, workflow.id, previous)
+    ) {
+      const original = this.attempts(task.id).find(
+        r => r.id === open[0]?.openedBy,
+      );
+      const originalTarget =
+        original?.environment === environment &&
+        original.specDigest === specDigest &&
+        original.findings &&
+        browserRecheck(parts, original.findings, plan.suites);
+      const snapshot =
+        originalTarget &&
+        this.store.getMeta<BrowserPreview>(cacheKey(originalTarget));
+      const excerpts = nodeAssertionExcerpts(parts, target.index, plan.suites);
+      if (
+        !originalTarget ||
+        !snapshot ||
+        !excerpts ||
+        snapshot.dispatch !== previous.dispatchId ||
+        snapshot.revision !== revision ||
+        snapshot.tree !== tree ||
+        snapshot.specDigest !== specDigest ||
+        snapshot.environment !== environment ||
+        snapshot.testDigest !== prior.testDigest ||
+        !snapshot.passed ||
+        snapshot.exitCode !== 0 ||
+        !snapshot.browser ||
+        !snapshot.command.length ||
+        !snapshot.screenshots.length ||
+        snapshot.screenshots.some(s => !/^[a-f0-9]{64}$/.test(s)) ||
+        new Set(snapshot.screenshots).size !== snapshot.screenshots.length ||
+        snapshot.cases.some(
+          c => c.status !== 'passed' || c.file !== target.file,
+        ) ||
+        Object.entries(target.cases).some(
+          ([id, c]) =>
+            !originalTarget.cases[id] ||
+            sha256Canonical(originalTarget.cases[id]) !== sha256Canonical(c) ||
+            snapshot.cases.filter(t => t.name === c.name).length !== 1,
+        )
+      )
+        return;
+      const supporting = await this.supportingTestRuns(
+        task,
+        binding,
+        previous,
+        system,
+        snapshot,
+        excerpts,
+        identity.extensions,
+        attempt,
+      );
+      if (attempt && !supporting)
+        return conflict('Missing supporting execution records.');
+      return {...snapshot, target, supporting, additionalSuites: true};
+    }
+    if (!attempt) return;
+    const active = () => {
+      const current = this.orch.getLatestDispatchForTask(task.id);
+      return (
+        current?.id === attempt.dispatchId &&
+        current.status === 'dispatched' &&
+        !current.capabilityRevokedAt
+      );
+    };
+    if (!active()) return conflict('Inactive verification dispatch.');
+    attempt.signal?.throwIfAborted();
+    const checked = await this.git.verifyTree(
+      root,
+      this.worktreesRoot,
+      revision,
+      tree,
+      async checkout => {
+        const digest = await suiteDigest(this.git, checkout, suite.files);
+        if (digest !== prior.testDigest)
+          return conflict('Review test digest changed.');
+        return runCandidateTestSuite({
+          runner: this.runner,
+          cwd: checkout,
+          plan: suite,
+          signal: attempt.signal,
+          blockedCommandPatterns: [],
+        });
+      },
+    );
+    const current = await this.identity(root, session.id, binding);
+    if (
+      checked.inputsChanged ||
+      !active() ||
+      current.revision !== revision ||
+      current.tree !== tree ||
+      this.admit(task, binding).specDigest !== specDigest ||
+      this.environment(plan) !== environment ||
+      this.latest(task.id)?.id !== previous.id
+    )
+      return conflict('Review inputs changed during browser execution.');
+    const report = checked.result;
+    const screenshots = (report.artifacts ?? [])
+      .filter(f => f.mediaType === 'image/png')
+      .map(f => f.sha256);
+    const data: BrowserPreview = {
+      dispatch: attempt.dispatchId,
+      revision,
+      tree,
+      environment,
+      specDigest,
+      testDigest: prior.testDigest,
+      command: report.command.map(redact),
+      browser: report.browserUserAgent,
+      exitCode: report.exitCode,
+      durationMs: report.durationMs,
+      passed: report.passed,
+      cases: report.cases.map(c => ({...c, name: redact(c.name)})),
+      screenshots,
+    };
+    if (
+      !report.passed ||
+      report.decision !== 'PASS' ||
+      report.timedOut ||
+      report.exitCode !== 0 ||
+      report.double ||
+      !report.browserUserAgent ||
+      !screenshots.length ||
+      new Set(screenshots).size !== screenshots.length ||
+      report.cases.some(c => c.status !== 'passed' || c.file !== target.file) ||
+      Object.values(target.cases).some(
+        c =>
+          report.cases.filter(t => t.name === c.name).length !== 1 ||
+          !Object.entries(suite.acceptanceCases).some(
+            ([id, title]) =>
+              title === c.name && report.acceptance[id] === 'passed',
+          ),
+      )
+    ) {
+      this.store.setMeta(key + ':failed:' + attempt.dispatchId, data);
+      throw Error(
+        'Browser evidence unavailable: ' +
+          redact(report.defect?.summary ?? report.decision),
+      );
+    }
+    this.store.setMeta(key, data);
+    return {...data, target};
+  }
+
+  async reviewInput(
+    taskId: string,
+    attempt?: {dispatchId: string; signal?: AbortSignal},
+  ) {
     const task = this.orch.getTask(taskId);
     const binding = this.orch.getTaskQuality(taskId);
     if (!task || binding?.stage !== 'review') return null;
     const {workflow, session, specDigest, plan} = this.admit(task, binding);
-    const {revision, tree, integrated} = await this.identity(
+    const identity = await this.identity(
       workflow.workspacePath,
       session.id,
       binding,
     );
+    const {revision, tree, integrated} = identity;
     const base = workflow.grounding.probes.testsAndVcs.headSha;
     if (!base || !/^[\da-f]{7,64}$/i.test(base))
       return conflict('The frozen spec has no reviewable Git baseline.');
@@ -1115,7 +1648,7 @@ export class RunAcceptance {
         `${base}^{commit}`,
       ])
     ).trim();
-    const parts = await reviewParts(
+    let parts = await reviewParts(
       args => this.git.git(workflow.workspacePath, args),
       baseline,
       revision,
@@ -1149,6 +1682,139 @@ export class RunAcceptance {
       repairs[from] = redact(changes);
     }
     const environment = this.environment(plan);
+    let dispute: ReturnType<typeof sourceDispute>;
+    if (
+      previous?.taskId === taskId &&
+      (previous.charge === 'formal' || previous.charge === 'recheck') &&
+      previous.decision === 'REVIEW_REQUIRED' &&
+      previous.environment === environment &&
+      previous.tree === tree &&
+      previous.revision === revision &&
+      openFindings.length === 1 &&
+      openFindings[0]!.kind === 'implementation'
+    ) {
+      const [latest, prior, older] = this.attempts(taskId);
+      const granted =
+        previous.charge === 'recheck' &&
+        !previous.reviewedWithAssignedTests?.length &&
+        prior?.charge === 'formal' &&
+        prior.revision === revision &&
+        prior.tree === tree &&
+        prior.specDigest === specDigest &&
+        prior.environment === environment &&
+        prior.findings?.length === 1 &&
+        sha256Canonical(prior.findings) ===
+          sha256Canonical(previous.findings) &&
+        this.grantedRecheck(session.id, workflow.id, previous);
+      const formal = granted ? prior : previous;
+      const earlier = granted ? older : prior;
+      if (
+        latest?.id === previous.id &&
+        formal?.charge === 'formal' &&
+        earlier?.charge === 'recheck' &&
+        earlier.decision === 'PASS' &&
+        earlier.specDigest === specDigest &&
+        earlier.environment === environment &&
+        /^[\da-f]{40,64}$/i.test(earlier.revision) &&
+        earlier.revision !== revision &&
+        (
+          await this.git.git(workflow.workspacePath, [
+            'merge-base',
+            earlier.revision,
+            revision,
+          ])
+        ).trim() === earlier.revision
+      ) {
+        const earlierParts = await reviewParts(
+          args => this.git.git(workflow.workspacePath, args),
+          baseline,
+          earlier.revision,
+        );
+        const conflict = sourceDispute(parts, earlierParts, formal, earlier);
+        if (conflict && openFindings[0]!.criterionId) {
+          const paired = pairSourceWithChecks(
+            parts,
+            conflict,
+            plan.suites,
+            openFindings[0]!.criterionId,
+          );
+          if (paired) {
+            parts = paired.parts;
+            dispute = paired.dispute;
+          } else if (!granted) dispute = conflict;
+        }
+      }
+    }
+    const browserIssues = openFindings.filter(f => f.kind === 'verification');
+    const other = openFindings.filter(f => f.kind !== 'verification');
+    if (
+      previous &&
+      browserIssues.length &&
+      other.length === 1 &&
+      other[0]?.kind === 'implementation'
+    ) {
+      const issue = other[0];
+      const history = this.attempts(taskId);
+      const at = history.findIndex(r => r.id === issue.openedBy);
+      const formal = history[at],
+        earlier = history[at + 1];
+      if (
+        formal &&
+        earlier?.decision === 'PASS' &&
+        formal.revision === issue.openedRevision &&
+        formal.specDigest === specDigest &&
+        formal.environment === environment &&
+        sha256Canonical(formal.findings) === sha256Canonical(other) &&
+        [earlier.revision, formal.revision].every(r =>
+          /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(r),
+        ) &&
+        issue.criterionId
+      ) {
+        const git = (args: string[]) =>
+          this.git.git(workflow.workspacePath, args);
+        const ancestors =
+          (
+            await git(['merge-base', earlier.revision, formal.revision])
+          ).trim() === earlier.revision &&
+          (await git(['merge-base', formal.revision, revision])).trim() ===
+            formal.revision;
+        if (ancestors) {
+          const original = await reviewParts(git, baseline, formal.revision);
+          const prior = await reviewParts(git, baseline, earlier.revision);
+          const conflict = sourceDispute(original, prior, formal, earlier);
+          if (conflict && original[conflict.index] === parts[conflict.index]) {
+            const paired = pairSourceWithChecks(
+              parts,
+              conflict,
+              plan.suites,
+              issue.criterionId,
+            );
+            if (paired) {
+              parts = paired.parts;
+              dispute = {...paired.dispute, unchangedSince: formal.revision};
+            }
+          }
+        }
+      }
+    }
+    const target =
+      !other.length || (other.length === 1 && dispute?.finding === other[0]?.id)
+        ? browserRecheck(parts, browserIssues, plan.suites)
+        : undefined;
+    const browserEvidence =
+      target && previous && integrated
+        ? await this.browserReviewEvidence(
+            task,
+            binding,
+            target,
+            parts,
+            previous,
+            identity,
+            attempt,
+          )
+        : undefined;
+    if (dispute && browserIssues.length && !browserEvidence)
+      dispute = undefined;
     const measurements = new Map<string, TableMeasurement>();
     for (const dep of task.deps) {
       const proof = this.latest(dep);
@@ -1171,6 +1837,17 @@ export class RunAcceptance {
       revision,
       tree,
       specDigest,
+      assignments: suiteAssignments(plan.suites),
+      browserEvidence,
+      dispute,
+      supplement: coverageSupplement(
+        parts,
+        plan.suites,
+        previous,
+        revision,
+        tree,
+        environment,
+      ),
       diff: parts[0]!,
       parts,
       integrated,
@@ -1211,6 +1888,9 @@ export class RunAcceptance {
         specDigest: input.specDigest,
         startedAt,
         environment: input.environment,
+        ...(matches && input.dispute?.assignedTests
+          ? {reviewedWithAssignedTests: input.dispute.assignedTests}
+          : {}),
         charge: !matches
           ? 'context'
           : !valid
@@ -1372,11 +2052,27 @@ export class RunAcceptance {
       );
     const {workflow, plan} = this.plan(task, binding);
     const attempts = this.attempts(taskId);
+    const lastSystem = attempts[0];
+    const review = task.deps.flatMap(dep =>
+      this.orch.getTaskQuality(dep)?.stage === 'review'
+        ? [this.latest(dep)]
+        : [],
+    )[0];
+    const superseded =
+      lastSystem &&
+      review &&
+      review.finishedAt >= lastSystem.finishedAt &&
+      (review.revision !== lastSystem.revision ||
+        review.tree !== lastSystem.tree ||
+        review.specDigest !== lastSystem.specDigest ||
+        review.environment !== lastSystem.environment ||
+        review.decision !== 'PASS');
     const stages = this.orch.listTasks(task.runId).flatMap(item => {
       const q = item.quality;
       if (!q || q.workflowId !== binding.workflowId || q.stage === 'coding')
         return [];
-      const entry = this.latest(item.id);
+      const entry =
+        item.id === taskId && superseded ? undefined : this.latest(item.id);
       return [
         {
           taskId: item.id,
@@ -1413,7 +2109,7 @@ export class RunAcceptance {
         ? [JSON.parse(String(row.decision_json)) as QualityHumanDecision]
         : [];
     });
-    const evidence = attempts[0] ?? null;
+    const evidence = superseded ? null : (lastSystem ?? null);
     let status: QualityAcceptanceCard['status'] =
       evidence?.decision === 'REVIEW_REQUIRED'
         ? evidence.reports.some(item =>
@@ -1607,9 +2303,11 @@ export class RunAcceptance {
           JSON.parse(String(row.scope_json)),
           repo.verifyCommand,
         );
+        const reportedFile = referencedSuiteFile(issue, plan.suites);
         if (
           !frozen.entry ||
           frozen.fingerprint !== row.fingerprint ||
+          (reportedFile && !frozen.task.scope?.includes(reportedFile)) ||
           (missing &&
             !frozen.testCases.some(
               s =>
@@ -1714,15 +2412,20 @@ export class RunAcceptance {
       const budget = row.project
         ? codingBudget(db, taskId)
         : verificationBudget(db, taskId);
+      const extension =
+        budget?.reason === 'RESOURCE_LIMIT' &&
+        row.project &&
+        taskLimitRequest(db, taskId, dispatchId);
       if (
         !budget?.reason ||
-        ![
-          'RECOVERY_LIMIT',
-          'FORMAL_LIMIT',
-          'REVISION_LIMIT',
-          'MANUAL_DIAGNOSIS',
-          'NO_PROGRESS',
-        ].includes(budget.reason)
+        (!extension &&
+          ![
+            'RECOVERY_LIMIT',
+            'FORMAL_LIMIT',
+            'REVISION_LIMIT',
+            'MANUAL_DIAGNOSIS',
+            'NO_PROGRESS',
+          ].includes(budget.reason))
       )
         continue;
       const sessionId = String(row.session_id);
@@ -1792,7 +2495,7 @@ export class RunAcceptance {
           threadId: row.thread_id ? String(row.thread_id) : null,
           project: session.workspacePath,
           title: task.title,
-          limit: budget.reason,
+          limit: extension ? 'TASK_LIMIT' : budget.reason,
           lane:
             budget.reason === 'RECOVERY_LIMIT'
               ? String(row.charge)
@@ -1836,7 +2539,7 @@ export class RunAcceptance {
       | 'threadId'
       | 'dispatchId'
       | 'runId'
-    >,
+    > & {limit?: string},
   ) {
     return this.store.atomic(() => {
       const request = this.recoveryRequests(input.sessionId).find(
@@ -1848,21 +2551,27 @@ export class RunAcceptance {
           r.threadId === input.threadId &&
           r.dispatchId === input.dispatchId,
       );
-      if (!request)
-        return conflict('当前任务、授权范围或失败派工已变化，请刷新。');
-      const apply = request.threadId
-        ? authorizeCodingRetry
-        : authorizeVerificationRetry;
       if (
-        !apply(
-          this.store.db,
-          input.sessionId,
-          input.taskId,
-          input.dispatchId,
-          'human: ' + request.limit + ' / ' + request.lane,
-        )
+        !request ||
+        (request.limit === 'TASK_LIMIT') !== (input.limit === 'TASK_LIMIT')
       )
-        return conflict('本次授权已失效。');
+        return conflict('当前任务、授权范围或失败派工已变化，请刷新。');
+      const args = [
+        this.store.db,
+        input.sessionId,
+        input.taskId,
+        input.dispatchId,
+        'human: ' +
+          request.limit +
+          ' / ' +
+          request.lane +
+          ' / ' +
+          new Date().toISOString(),
+      ] as const;
+      const applied = request.threadId
+        ? authorizeCodingRetry(...args, request.limit === 'TASK_LIMIT')
+        : authorizeVerificationRetry(...args);
+      if (!applied) return conflict('本次授权已失效。');
       return request;
     });
   }
@@ -1922,8 +2631,21 @@ export class RunAcceptance {
       evidence.specDigest === specDigest &&
       evidence.environment === this.environment(plan) &&
       evidence.decision !== 'PASS'
-    )
+    ) {
+      if (
+        binding.stage === 'review' &&
+        (evidence.charge === 'formal' || evidence.charge === 'recheck')
+      ) {
+        const input = await this.reviewInput(taskId);
+        if (
+          input?.supplement ||
+          input?.dispute ||
+          input?.browserEvidence?.additionalSuites
+        )
+          return;
+      }
       return evidence;
+    }
   }
 
   private environment(plan: ReturnType<typeof readAcceptancePlan>) {

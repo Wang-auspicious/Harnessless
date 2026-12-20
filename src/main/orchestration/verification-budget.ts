@@ -132,6 +132,46 @@ function state(
     },
   };
 }
+export function pendingVerificationRetry(
+  db: DatabaseSync,
+  session: string,
+  workflow: string,
+) {
+  const rows = db
+    .prepare(
+      `SELECT r.id AS runId, v.task, v.dispatch, v.stage, v.charge, v.evidence, v.revision
+       FROM orch_verification_budget v
+       JOIN orch_dispatches d ON d.id=v.dispatch AND d.task_id=v.task AND d.status='failed'
+       JOIN orch_tasks t ON t.id=v.task AND t.run_id=d.run_id AND t.status IN ('failed','ready')
+       JOIN orch_runs r ON r.id=t.run_id AND r.session_id=v.session AND r.status='active'
+       JOIN orch_task_quality q ON q.task_id=t.id
+       WHERE v.session=? AND v.workflow=? AND v.granted_at IS NOT NULL AND v.grant_reason IS NOT NULL
+       AND json_extract(q.binding_json,'$.workflowId')=v.workflow
+       AND json_extract(q.binding_json,'$.stage')=v.stage
+       AND json_extract(q.binding_json,'$.candidateThreadId') IS NULL
+       AND NOT EXISTS (SELECT 1 FROM orch_dispatches newer WHERE newer.task_id=v.task AND newer.attempt_number>d.attempt_number)
+       AND NOT EXISTS (SELECT 1 FROM orch_dispatches busy WHERE busy.run_id=r.id AND busy.status IN ('pending','dispatched'))
+       LIMIT 2`,
+    )
+    .all(session, workflow);
+  const row = rows[0];
+  if (!row || rows.length !== 1) return;
+  const budget = verificationBudget(db, String(row.task));
+  if (!budget || budget.reason || budget.latest !== row.dispatch) return;
+  return {
+    tool: 'qa_acceptance_run',
+    args: {mode: 'run', workflowId: workflow, retryRunId: String(row.runId)},
+    priorFailure: {
+      task: row.task,
+      dispatch: row.dispatch,
+      stage: row.stage,
+      charge: row.charge,
+      evidence: row.evidence,
+      revision: row.revision,
+    },
+  };
+}
+
 export function reserveVerification(
   db: DatabaseSync,
   session: string | null | undefined,

@@ -24,6 +24,7 @@ import {join} from 'node:path';
 import test from 'node:test';
 import {
   frozenReviewArtifacts,
+  taskReviewHistory,
   nextNode,
   nodeDispatchBlock,
   verifyPlanNode,
@@ -1408,6 +1409,38 @@ test('a finished T1 task retains independent step receipts across a partial revi
     assert.equal(nextNode(readPlan())?.action, 'verify');
     event('frozen-integration', {...checkpoint, candidate: 'd'.repeat(40)});
     assert.equal(nextNode(readPlan())?.action, 'execute');
+    const record = {...checkpoint, fingerprint: 'freeze', origin: 'init'};
+    const integrated = (base: string, commit: string) =>
+      Number(
+        event('frozen-integration', {
+          ...record,
+          base,
+          commit,
+          systemRepair: {evidenceId: 'qa-1'},
+        }).lastInsertRowid,
+      );
+    integrated('init', 'task-first');
+    event('repair-base', {
+      from: 'task-first',
+      commit: 'peer',
+      evidence: 'qa-1',
+    });
+    integrated('peer', 'task-repair');
+    const last = integrated('task-repair', 'task-second');
+    assert.deepEqual(taskReviewHistory(store, last), {
+      base: 'init',
+      firstTree: checkpoint.tree,
+      gaps: [{from: 'task-first', to: 'peer'}],
+    });
+    event('repair-base', {
+      from: 'task-second',
+      commit: 'unrelated',
+      evidence: 'qa-other',
+    });
+    assert.equal(
+      taskReviewHistory(store, integrated('unrelated', 'foreign'))?.base,
+      'unrelated',
+    );
     store.db.exec('ROLLBACK TO execution_receipt; RELEASE execution_receipt');
     const scope = {
       workspace,

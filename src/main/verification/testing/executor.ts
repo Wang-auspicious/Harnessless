@@ -1,3 +1,4 @@
+import {browserTraceVersion} from './browser-trace-version.ts';
 import {createHash} from 'node:crypto';
 import {
   closeSync,
@@ -38,6 +39,29 @@ const nodeReporter = `export default async function* (events) {
     cases.push({name: data.name, file: data.file, status: data.skip || data.todo ? 'skipped' : type === 'test:pass' ? 'passed' : 'failed'});
   }
   yield JSON.stringify({cases, coverage, errors});
+};`;
+
+// Playwright JSON omits pending API calls. Titles and arguments may contain user input.
+const timeoutReporter = `const {relative, sep} = require('node:path');
+module.exports = class {
+  printsToStdio() { return false; }
+  onTestEnd(test, result) {
+    if (result.status !== 'timedOut') return;
+    const file = relative(process.cwd(), test.location.file).split(sep).join('/');
+    if (!/^[\\w./-]{1,256}$/.test(file) || file.includes('..') || file.startsWith('/')) return;
+    const pending = [];
+    const steps = [...result.steps];
+    for (const step of steps) {
+      steps.push(...step.steps);
+      if ((step.duration < 0 || /test timeout/i.test(step.error?.message ?? ''))
+          && ['pw:api', 'expect'].includes(step.category)
+          && step.location?.file === test.location.file) pending.push(step.location);
+    }
+    if (pending.length !== 1) return;
+    const {line, column} = pending[0];
+    if (![line, column].every(n => Number.isSafeInteger(n) && n > 0)) return;
+    console.log('Playwright pending step at ' + file + ':' + line + ':' + column);
+  }
 };`;
 
 const toolEnvironment = [
@@ -306,13 +330,18 @@ function frameworkCommand(plan: TestPlan, cwd: string, dir: string) {
         report,
         coverage,
       };
-    case 'playwright':
+    case 'playwright': {
+      const reporter = join(dir, 'timeout-reporter.cjs');
+      if (!reporter.includes(','))
+        writeFileSync(reporter, timeoutReporter, {flag: 'wx'});
       return {
         executable: node,
         args: [
           join(cwd, 'node_modules/@playwright/test/cli.js'),
           'test',
-          '--reporter=json',
+          reporter.includes(',')
+            ? '--reporter=json'
+            : `--reporter=json,${reporter}`,
           '--workers=1',
           '--retries=0',
           '--trace=on',
@@ -324,6 +353,7 @@ function frameworkCommand(plan: TestPlan, cwd: string, dir: string) {
         report,
         extraEnv: {PLAYWRIGHT_JSON_OUTPUT_FILE: report},
       };
+    }
   }
 }
 
@@ -457,6 +487,10 @@ export async function executeTestSuite(input: {
       undefined,
       evidence,
     );
+    const browserUserAgent =
+      plan.framework === 'playwright'
+        ? await browserTraceVersion(collectedArtifacts).catch(() => undefined)
+        : undefined;
     reportError ??= evidence.error;
     const outcome = {
       plan,
@@ -473,6 +507,7 @@ export async function executeTestSuite(input: {
     return {
       ...result,
       ...decideTestGate(outcome),
+      ...(browserUserAgent ? {browserUserAgent} : {}),
       framework: plan.framework,
       level: plan.level,
       command: [command.executable, ...command.args].map(arg =>

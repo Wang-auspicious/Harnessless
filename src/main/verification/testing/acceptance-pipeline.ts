@@ -129,7 +129,10 @@ export async function executeAcceptancePipeline(input: {
         }
         let evidence;
         if (isReview) {
-          const data = await acceptance.reviewInput(task.id);
+          const data = await acceptance.reviewInput(task.id, {
+            dispatchId: dispatch.id,
+            signal,
+          });
           if (!data) throw Error('No candidate for independent review.');
           const startedAt = new Date().toISOString();
           const response = await input.review(data, executions);
@@ -205,6 +208,11 @@ export async function executeAcceptancePipeline(input: {
     reason: blocked.map(s => s.reason).join(' · ') || card.evidence?.reason,
     evidenceId: card.evidence?.id ?? null,
     rework,
+    ...(blocked.some(s => s.budget?.reason) && !repairs.length
+      ? {
+          next: 'No eligible implementation repair. Preserve the frozen scope. Read the pending recovery card for this verification task and stop. Never use the verification task ID as a coding assignment or ask to reopen requirements for an implementation dispute.',
+        }
+      : {}),
     ...(card.pendingNodes?.length
       ? {
           pendingNodes: card.pendingNodes,

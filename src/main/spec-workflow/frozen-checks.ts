@@ -2,6 +2,8 @@ import type {
   ISandboxProcessRunner,
   ProcessRunResult,
 } from '../verification/sandbox/contracts.ts';
+import type {TaskGitCandidate} from '../git/task-git-candidate.ts';
+import type {ScopedEditReceipt} from '../../shared/scoped-edit-receipt.ts';
 import type {FrozenExecution} from './frozen-execution.ts';
 import {
   verifyStaticEntry,
@@ -18,6 +20,99 @@ export function browserCases(
     tests?.find(s => s.files.length === 1 && s.files[0] === file)
       ?.acceptanceCases ?? {}
   );
+}
+
+export function browserTimeoutStep(log: string, file: string) {
+  const prefix = 'Playwright pending step at ' + file + ':';
+  const hits = log
+    .split(/\r?\n/)
+    .filter(
+      line =>
+        line.startsWith(prefix) &&
+        /^[1-9]\d{0,6}:[1-9]\d{0,6}$/.test(line.slice(prefix.length)),
+    );
+  return new Set(hits).size === 1 ? hits[0] : undefined;
+}
+
+export async function diagnoseSavedTimeout(
+  git: TaskGitCandidate,
+  runner: ISandboxProcessRunner,
+  worktreesRoot: string,
+  prior: ScopedEditReceipt,
+  tree: string,
+  plan: FrozenExecution,
+  file: string,
+  signal?: AbortSignal,
+) {
+  if (
+    !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(tree) ||
+    signal?.aborted ||
+    !plan.taskTest?.split(' && ').includes('npx playwright test ' + file) ||
+    !prior.edits.some(edit => edit.path === file) ||
+    process.env.HARNESSLESS_ALLOW_TRUSTED_TESTPILOT !== '1'
+  )
+    return;
+  const {repositoryRoot, baseCommit} = prior;
+  const paths = (
+    await git.git(repositoryRoot, [
+      'diff',
+      '--no-ext-diff',
+      '--no-textconv',
+      '--no-renames',
+      '--name-only',
+      '-z',
+      baseCommit,
+      tree,
+      '--',
+    ])
+  )
+    .split('\0')
+    .filter(Boolean);
+  if (paths.length !== prior.edits.length) return;
+  for (const edit of prior.edits) {
+    if (
+      !paths.includes(edit.path) ||
+      !prior.authorizedPaths.includes(edit.path)
+    )
+      return;
+    const blob = await git.readTreeFile(
+      repositoryRoot,
+      tree,
+      edit.path,
+      128_000,
+    );
+    if (!blob.equals(Buffer.from(edit.content))) return;
+  }
+  const checked = await git.verifyTree(
+    repositoryRoot,
+    worktreesRoot,
+    baseCommit,
+    tree,
+    checkout =>
+      runCandidateTestSuite({
+        runner,
+        cwd: checkout,
+        signal,
+        blockedCommandPatterns: [],
+        plan: {
+          framework: 'playwright',
+          level: 'integration',
+          files: [file],
+          afterCoding: true,
+          acceptanceCases: browserCases(plan.testCases, file),
+          timeoutMs: 120_000,
+        },
+      }),
+  );
+  const report = checked.result;
+  if (
+    !checked.inputsChanged &&
+    !report.passed &&
+    !report.timedOut &&
+    report.cases.some(c => c.status === 'failed') &&
+    /Test timeout of \d+ms exceeded/.test(report.log)
+  )
+    return browserTimeoutStep(report.log, file);
 }
 
 export async function runFrozenChecks(
@@ -81,6 +176,7 @@ export async function runFrozenChecks(
         : [
             report.defect?.summary,
             JSON.stringify(report.acceptance),
+            browserTimeoutStep(report.log, files[0]!),
             report.log,
           ].join('\n'),
     };

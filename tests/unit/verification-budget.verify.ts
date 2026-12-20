@@ -7,6 +7,7 @@ import {test} from 'node:test';
 import {OrchestrationStore} from '../../src/main/orchestration/store.ts';
 import {
   authorizeVerificationRetry,
+  pendingVerificationRetry,
   settleVerification,
   verificationBudget,
   verificationFailure,
@@ -79,6 +80,7 @@ test('one graph reserves atomically, retains protocol failures on restart and bi
     assert.equal(verificationBudget(db, taskId)?.valid, 0);
     assert.equal(verificationBudget(db, taskId)?.used.protocol, 3);
     assert.throws(() => dispatch(orch), /RECOVERY_LIMIT/);
+    assert.equal(pendingVerificationRetry(db, 'one', 'wf'), undefined);
     assert.equal(
       authorizeVerificationRetry(db, 'two', taskId, last, 'other session'),
       false,
@@ -100,7 +102,18 @@ test('one graph reserves atomically, retains protocol failures on restart and bi
     orch = open(db);
     assert.equal(graph(orch).tasks[0]?.id, taskId);
     assert.equal(verificationBudget(db, taskId)?.reason, null);
+    assert.equal(pendingVerificationRetry(db, 'two', 'wf'), undefined);
+    assert.equal(pendingVerificationRetry(db, 'one', 'other'), undefined);
+    const retry = pendingVerificationRetry(db, 'one', 'wf');
+    assert.equal(retry?.priorFailure.dispatch, last);
+    assert.equal(retry?.priorFailure.charge, 'protocol');
+    assert.deepEqual(retry?.args, {
+      mode: 'run',
+      workflowId: 'wf',
+      retryRunId: runId,
+    });
     const {dispatch: d, dispatchCapability} = dispatch(orch);
+    assert.equal(pendingVerificationRetry(other, 'one', 'wf'), undefined);
     const proof = {id: 'proof', revision: 'a'};
     settleVerification(db, taskId, d.id, 'formal', proof);
     assert.throws(
@@ -115,6 +128,7 @@ test('one graph reserves atomically, retains protocol failures on restart and bi
       result: {reason: 'no response'},
     });
     assert.throws(() => dispatch(orch), /FORMAL_LIMIT/);
+    assert.equal(pendingVerificationRetry(db, 'one', 'wf'), undefined);
     assert.equal(verificationBudget(db, taskId)?.candidates, 1);
     assert.equal(verificationBudget(db, taskId)?.used.formal, 1);
     assert.equal(verificationBudget(db, taskId)?.remaining.workflow, 76);
