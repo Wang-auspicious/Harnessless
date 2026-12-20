@@ -1,6 +1,6 @@
 import {frozenVisualCards} from './frozen-execution.ts';
 import {compileDraft, draftScope} from './acceptance-draft.ts';
-import {taskCheckFormat, taskOwnership} from './task-plan.ts';
+import {taskCardDigest, taskCheckFormat, taskOwnership} from './task-plan.ts';
 import {
   reviewScope,
   reviewRoles,
@@ -116,7 +116,7 @@ import {
   existingVerificationScripts,
   unreadVerificationScripts,
 } from './change-package-documents.ts';
-import {sha256Canonical, sha256Text} from '../core/canonical-json.ts';
+import {sha256Canonical} from '../core/canonical-json.ts';
 
 const DEFAULT_REVIEW_BOT_PRIORITY = [
   'independent-critic',
@@ -574,7 +574,7 @@ export class SpecWorkflowService {
       current = this.registerDraftFile(
         current,
         card.path,
-        card.generated ? sha256Text(card.content) : undefined,
+        card.generated ? taskCardDigest(card.content) : undefined,
       );
     }
     return cards.map(c => c.path);
