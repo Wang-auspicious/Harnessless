@@ -4,6 +4,7 @@ import {taskCardDigest, taskCheckFormat, taskOwnership} from './task-plan.ts';
 import {
   reviewScope,
   reviewRoles,
+  findingFile,
   requiredAcceptance,
   verifyObligations,
 } from './review-scope.ts';
@@ -384,16 +385,6 @@ function ensureTargetWorkspaceExists(workspacePath: string): string {
     );
   }
   return root;
-}
-
-function findingFile(changeId: string, finding: SpecCritiqueFinding) {
-  const target = (finding.targetDoc || 'prd.md')
-    .trim()
-    .split('#')[0]!
-    .replaceAll('\\', '/');
-  return target.startsWith('docs/')
-    ? target
-    : 'docs/changes/' + changeId + '/' + target;
 }
 
 function mergeReviewFindings(
