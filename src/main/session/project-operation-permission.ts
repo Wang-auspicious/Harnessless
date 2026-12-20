@@ -131,9 +131,8 @@ export function checkThreadOperation(
             JSON.stringify(request.readFiles)) ||
         (omitted && task.build
           ? !task.current || task.threadId !== args.threadId
-          : args.buildRoot !== task.build?.root ||
-            JSON.stringify(args.outputs) !==
-              JSON.stringify(task.build?.outputs))
+          : args.buildRoot !== request.buildRoot ||
+            JSON.stringify(args.outputs) !== JSON.stringify(request.outputs))
       )
         throw Error(
           JSON.stringify({

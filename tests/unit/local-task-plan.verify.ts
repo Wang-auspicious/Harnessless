@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {
   mkdtempSync,
+  mkdirSync,
   existsSync,
   readFileSync,
   rmSync,
@@ -55,14 +56,20 @@ test('verification cannot reinterpret a private or undeclared file as a record',
 test('a private site check requires fresh, valid pages and cannot publish them', async () => {
   const root = mkdtempSync(join(tmpdir(), 'site-check-'));
   try {
-    const script = 'build.mjs';
+    const script = 'catalog/build.mjs';
+    mkdirSync(join(root, 'catalog', 'tables'), {recursive: true});
+    writeFileSync(join(root, 'catalog', 'tables', 'stock.tsv'), 'milk');
+    writeFileSync(join(root, 'other.tsv'), 'out of scope');
+    writeFileSync(join(root, 'catalog', 'api_key.json'), 'private');
+    const command = 'node catalog/build.mjs --site-out .isolated/demo/site';
     const task = {
       workflowId: 'wf',
       code: '1.1.1',
       revision: 'r',
       paths: [script],
       inputs: [],
-      verify: 'node build.mjs --site-out .isolated/demo/site',
+      verify: command,
+      build: {command, root: 'catalog', outputs: []},
     };
     for (const dir of [
       'dist',
@@ -70,11 +77,18 @@ test('a private site check requires fresh, valid pages and cannot publish them',
       '.isolated/.git',
       '.isolated/secrets',
     ]) {
-      const verify = 'node build.mjs --site-out ' + dir;
-      assert.throws(() => localCheckCommands({...task, verify}, verify));
+      const verify = 'node catalog/build.mjs --site-out ' + dir;
+      assert.throws(() =>
+        localCheckCommands(
+          {...task, verify, build: {...task.build, command: verify}},
+          verify,
+        ),
+      );
     }
     const code = [
       "import fs from 'node:fs';",
+      "if(fs.existsSync('other.tsv')||fs.existsSync('catalog/api_key.json'))process.exit(13);",
+      "if(fs.readFileSync(['catalog','tables','stock.tsv'].join('/'),'utf8')!=='milk')process.exit(17);",
       'const dir = process.argv[3];',
       'fs.mkdirSync(dir, {recursive:true});',
       'console.log(process.cwd());',
