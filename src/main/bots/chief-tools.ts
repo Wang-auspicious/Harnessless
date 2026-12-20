@@ -1,5 +1,6 @@
 import {
   dispatchLocalTasks,
+  localTaskBinding,
   requireLocalTask,
 } from '../spec-workflow/local-task-plan.ts';
 import {currentReviewScreens} from './visual-run.ts';
@@ -459,12 +460,7 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
                 excluded: task.excluded,
                 check: task.check,
               };
-            const binding = {
-              workflowId: task.workflowId,
-              code: task.code,
-              revision: task.revision,
-              paths: task.paths,
-            };
+            const binding = localTaskBinding(task);
             const result = await th.thread_spawn(
               {
                 ...input,

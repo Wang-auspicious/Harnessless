@@ -45,6 +45,8 @@ import {
 } from '../spec-workflow/scoped-file-path.ts';
 import {
   type LocalTaskBinding,
+  fileAccessConflicts,
+  localTaskBinding,
   boundLocalTask,
   type LocalTaskOutput,
   localReadContext,
@@ -599,23 +601,41 @@ type RuntimeServices = Omit<ChiefThreadToolContext, 'invocationSource'>;
 const queueRuns = new WeakMap<ForgeStore, Promise<void>>();
 const queueWakeups = new WeakSet<ForgeStore>();
 const nativeBotTurns = new WeakMap<ForgeStore, Map<string, AbortController>>();
+function savedLocalBinding(store: ForgeStore, threadId: string) {
+  const row = store.db
+    .prepare(
+      "SELECT data_json FROM chief_thread_events WHERE thread_id=? AND kind='local-task-binding' ORDER BY id DESC LIMIT 1",
+    )
+    .get(threadId);
+  return row
+    ? (JSON.parse(String(row.data_json)) as LocalTaskBinding)
+    : undefined;
+}
+
 function conflictingWriter(
   store: ForgeStore,
   repoId: string,
   except: string,
   paths: readonly string[],
+  binding = savedLocalBinding(store, except),
 ) {
   if (!paths.length) return false;
   const peers = store.db
     .prepare(
-      "SELECT scope_json FROM chief_threads WHERE repo_id=? AND id<>? AND (status IN ('starting','running') OR operation IS NOT NULL)",
+      "SELECT id,scope_json FROM chief_threads WHERE repo_id=? AND id<>? AND (status IN ('starting','running') OR operation IS NOT NULL)",
     )
     .all(repoId, except);
   return peers.some(peer => {
     const scope: unknown = JSON.parse(String(peer.scope_json ?? '[]'));
     if (!Array.isArray(scope) || scope.some(path => typeof path !== 'string'))
       return true;
-    return scope.length > 0 && scopesOverlap(paths, scope);
+    return (
+      scope.length > 0 &&
+      fileAccessConflicts(
+        {...binding, paths},
+        {...savedLocalBinding(store, String(peer.id)), paths: scope},
+      )
+    );
   });
 }
 function occupiedEngineeringSlots(store: ForgeStore, exceptId = '') {
@@ -805,14 +825,7 @@ export function resumeChiefThreadQueue(
               .get(queued.id)
           );
         };
-        const localRow = store.db
-          .prepare(
-            "SELECT data_json FROM chief_thread_events WHERE thread_id=? AND kind='local-task-binding' ORDER BY id DESC LIMIT 1",
-          )
-          .get(queued.id);
-        const local = localRow
-          ? (JSON.parse(String(localRow.data_json)) as LocalTaskBinding)
-          : undefined;
+        const local = savedLocalBinding(store, queued.id);
         if ((binding || local) && !authorized())
           throw Error('Queued task authorization changed.');
         const handlers = createChiefThreadHandlers({
@@ -1224,11 +1237,16 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       !thread.terminalId &&
       !history(thread.id, 'frozen-task-binding').length &&
       (history(thread.id, 'local-task-binding').length > 0 ||
+        !!lastDraftPublication(thread.id) ||
         !!currentDraft(thread))
     );
   }
 
   async function restoreCheckout(thread: Thread, baseRef?: string) {
+    if (lastDraftPublication(thread.id) && !currentDraft(thread))
+      conflict(
+        'The document is no longer editable. Check the workflow stage before requesting another revision. The released checkout is intact in its branch.',
+      );
     const repo = store.getRepository(thread.repoId);
     if (!repo) deny('找不到历史线程对应的工程仓库。');
     const saved = history(thread.id, 'checkpoint').at(-1);
@@ -3979,14 +3997,54 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
   }
 
   function resolveThreadInspectPath(thread: Thread): string | null {
-    if (thread.worktreePath && existsSync(thread.worktreePath)) {
-      return thread.worktreePath;
-    }
+    if (thread.worktreePath)
+      return existsSync(thread.worktreePath) ? thread.worktreePath : null;
+    if (history(thread.id, 'checkout-released').length) return null;
     if (thread.repoId) {
       const repoPath = store.getRepository(thread.repoId)?.localPath;
       if (repoPath && existsSync(repoPath)) return repoPath;
     }
     return null;
+  }
+
+  function inspectThreadChanges(thread: Thread, maxDiffChars?: number) {
+    const path = resolveThreadInspectPath(thread);
+    const baseCommit = comparisonBase(thread);
+    if (path)
+      return inspectThreadWorktreeDiff({
+        worktreePath: path,
+        baseCommit,
+        targetFiles: thread.targetFiles,
+        maxDiffChars,
+      });
+
+    const checked = history(thread.id, 'local-source-checked').at(-1);
+    const failed = history(thread.id, 'worker-failed').at(-1);
+    const published =
+      checked && (!failed || checked.id > failed.id) ? checked : undefined;
+    const files = published?.data.changed;
+    const changedFiles = Array.isArray(files)
+      ? files.filter(
+          (file): file is string =>
+            typeof file === 'string' && thread.targetFiles.includes(file),
+        )
+      : [];
+    return {
+      worktreePath: thread.worktreePath,
+      headSha: null,
+      baseCommit,
+      hasNewCommits: false,
+      changedFiles,
+      untrackedFiles: [],
+      outOfScopeFiles: [],
+      frozenFilesTouched: [],
+      diffStat: published
+        ? 'No active checkout. Showing local source changes recorded at ' +
+          published.at
+        : 'No active checkout or recorded changes for this attempt.',
+      diffExcerpt: '',
+      addedLines: [],
+    };
   }
 
   function resolveThreadTranscriptPath(threadId: string): string | null {
@@ -5906,6 +5964,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           JSON.stringify(current.paths) !== JSON.stringify(scope)
         )
           conflict('Source task changed before admission.');
+        local = localTaskBinding(current);
       }
       const handoff =
         !local &&
@@ -6099,7 +6158,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           conflict('该冻结任务已有工程线程，请复用原线程。');
         const available =
           availableEngineeringSlots(store, id) > 0 &&
-          !conflictingWriter(store, repo.id, id, scope);
+          !conflictingWriter(store, repo.id, id, scope, local);
         if (existing) {
           if (
             available &&
@@ -6158,7 +6217,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                     turnHostPermission(store, sess, true).approvalContext(),
                   )
                 : undefined,
-            reason: conflictingWriter(store, repo.id, id, scope)
+            reason: conflictingWriter(store, repo.id, id, scope, local)
               ? 'write_conflict'
               : 'capacity',
             maxActiveThreads: topologyLimits().activeThreads,
@@ -7248,32 +7307,9 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     },
     thread_inspect_diff(input: ChiefToolInput<'thread_inspect_diff'>) {
       const thread = get(input.threadId, true);
-      const inspectPath = resolveThreadInspectPath(thread);
-      const publication = lastDraftPublication(thread.id);
-      if (!inspectPath) {
-        return {
-          worktreePath: thread.worktreePath,
-          headSha: null,
-          baseCommit: comparisonBase(thread),
-          hasNewCommits: false,
-          changedFiles: [],
-          untrackedFiles: [],
-          outOfScopeFiles: [],
-          frozenFilesTouched: [],
-          lastDraftPublication: publication,
-          diffStat: '(no active worktree or repository path on disk)',
-          diffExcerpt: '',
-          addedLines: [],
-        };
-      }
       return {
-        lastDraftPublication: publication,
-        ...inspectThreadWorktreeDiff({
-          worktreePath: inspectPath,
-          baseCommit: comparisonBase(thread),
-          targetFiles: thread.targetFiles,
-          maxDiffChars: input.maxDiffChars,
-        }),
+        lastDraftPublication: lastDraftPublication(thread.id),
+        ...inspectThreadChanges(thread, input.maxDiffChars),
       };
     },
     thread_audit_turn(input: ChiefToolInput<'thread_audit_turn'>) {
@@ -7282,15 +7318,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         limit: 50,
         currentTurnOnly: true,
       });
-      const inspectPath = resolveThreadInspectPath(thread);
-      const diff = inspectPath
-        ? inspectThreadWorktreeDiff({
-            worktreePath: inspectPath,
-            baseCommit: comparisonBase(thread),
-            targetFiles: thread.targetFiles,
-            maxDiffChars: 8000,
-          })
-        : null;
+      const diff = inspectThreadChanges(thread, 8000);
       const lastReply = [...trace.entries]
         .reverse()
         .find(
@@ -7311,7 +7339,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         goal: thread.goal,
         replyText: lastReply ?? thread.lastSummary ?? '',
         expectCodeChanges:
-          Boolean(inspectPath) &&
+          Boolean(diff.worktreePath) &&
           thread.threadKind === 'engineering' &&
           thread.targetFiles.length > 0,
         targetFiles: thread.targetFiles,
