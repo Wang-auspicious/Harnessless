@@ -1,6 +1,15 @@
 import {createHash} from 'node:crypto';
+import {stripVTControlCharacters} from 'node:util';
+import {
+  checkDiagnostic,
+  checkExcerpt,
+} from '../verification/testing/check-diagnostic.ts';
 import {checkInlineScripts} from './inline-script-check.ts';
-import {checkIsolatedSite, stageBuildInputs} from './local-build-inputs.ts';
+import {
+  checkGeneratedPage,
+  checkIsolatedSite,
+  stageBuildInputs,
+} from './local-build-inputs.ts';
 import {isSafeRelativeFilePath} from './scoped-file-path.ts';
 import type {LocalBuild} from './task-plan.ts';
 import {
@@ -149,7 +158,48 @@ function moduleTypes(root: string, paths: readonly string[]) {
   return manifests;
 }
 
+function failedStepDetails(steps: unknown) {
+  if (!Array.isArray(steps)) return '';
+  const causes = new Map<string, Set<string>>();
+  for (const [index, item] of steps.entries()) {
+    if (!item || typeof item !== 'object') continue;
+    const step = item as Record<string, unknown>;
+    if (
+      step.passed !== false &&
+      (typeof step.status !== 'string' ||
+        !['failed', 'fail', 'error', 'timed_out'].includes(step.status))
+    )
+      continue;
+    const name = typeof step.name === 'string' ? step.name.trim() : '';
+    const reason = [step.reason, step.error, step.message].find(
+      (s): s is string => typeof s === 'string' && !!s.trim(),
+    );
+
+    const detail = stripVTControlCharacters(reason ?? '').trim();
+    const first = detail.split('\n', 1)[0] ?? '';
+    const action = detail
+      .match(
+        /^.*(?:intercepts pointer events|element is not (?:visible|enabled|stable)|strict mode violation|[Ff]ile not found).*$/m,
+      )?.[0]
+      ?.trim();
+    const outcome =
+      action && !first.includes(action) ? first + ' ' + action : detail;
+    const why = checkExcerpt(outcome || 'Failed', 330);
+    const names = causes.get(why) ?? new Set<string>();
+    names.add(
+      checkExcerpt(stripVTControlCharacters(name) || 'Step ' + (index + 1), 96),
+    );
+    causes.set(why, names);
+  }
+  return [...causes]
+    .slice(0, 4)
+    .map(([why, names]) => [...names].slice(0, 4).join(', ') + ': ' + why)
+    .join('\n');
+}
+
 function reportFailure(value: Record<string, unknown>) {
+  const detail = failedStepDetails(value.steps);
+  if (detail) return checkExcerpt('Failed steps: ' + detail, 1200);
   if (value.passed === false) {
     return typeof value.error === 'string' && value.error.trim()
       ? value.error
@@ -251,9 +301,10 @@ export async function verifyPublishedTask(
   task: LocalCheck,
   output: LocalTaskOutput,
   command: string,
-  timeoutMs = 60_000,
+  timeoutMs?: number,
 ) {
   const commands = localCheckCommands(task, command);
+  const budget = timeoutMs ?? 60_000 * commands.length;
   const script = commands.at(-1)!.script;
   const {files, inputs} = checkFiles(workspace, task, output, script);
   const paths = [...files.keys()];
@@ -288,7 +339,10 @@ export async function verifyPublishedTask(
     const checkSite = () => {
       if (!siteInput) return;
       try {
-        if (location && checkIsolatedSite(cwd, location) === siteInput.digest)
+        if (
+          location &&
+          checkIsolatedSite(cwd, location).digest === siteInput.digest
+        )
           return;
         return 'The rebuilt pages differ from the checked dependency.';
       } catch (error) {
@@ -312,7 +366,7 @@ export async function verifyPublishedTask(
         args,
         cwd,
         extraEnv,
-        timeoutMs: Math.max(1, timeoutMs - (Date.now() - started)),
+        timeoutMs: Math.max(1, budget - (Date.now() - started)),
       });
     let result = await run(commands[0]!);
     let changes: Map<string, string> | undefined;
@@ -331,8 +385,12 @@ export async function verifyPublishedTask(
       const checked = await run(commands[1]!);
       result = {
         ...checked,
-        stdout: result.stdout + '\n' + checked.stdout,
-        stderr: result.stderr + '\n' + checked.stderr,
+        stdout: [result.stdout, checked.stdout]
+          .filter(text => text.trim())
+          .join('\n'),
+        stderr: [result.stderr, checked.stderr]
+          .filter(text => text.trim())
+          .join('\n'),
         durationMs: result.durationMs + checked.durationMs,
       };
       siteError = checkSite();
@@ -366,42 +424,48 @@ export async function verifyPublishedTask(
         // Ordinary console output need not be JSON.
       }
     }
-    if (site && !report?.error && result.exitCode === 0 && !result.timedOut) {
-      try {
-        report = {
-          digest: checkIsolatedSite(cwd, site),
-          images: [],
-          error: undefined,
-        };
-      } catch (error) {
-        report = {error: String(error)};
-      }
-    }
     if (
-      build &&
-      changes &&
+      (site || changes) &&
+      !report?.error &&
       result.exitCode === 0 &&
-      !result.timedOut &&
-      !report?.error
+      !result.timedOut
     ) {
-      const hashes = new Map<string, string>();
       try {
-        for (const [file, content] of changes) {
-          if (/\.html?$/i.test(file) && checkInlineScripts(file, content))
-            hashes.set(file, sha256Text(content));
+        const inputs = new Set(
+          build?.inputs ?? [...paths, ...images.keys(), ...manifests.keys()],
+        );
+        const pages: string[] = [];
+        let digest: string | undefined;
+        if (site) {
+          const output = checkIsolatedSite(cwd, site);
+          digest = output.digest;
+          pages.push(...output.pages);
+          for (const file of output.resources) inputs.add(file);
+        } else if (changes) {
+          const hashes = new Map<string, string>();
+          for (const [file, content] of changes) {
+            if (
+              /\.html?$/i.test(file) &&
+              checkGeneratedPage(cwd, file, content)
+            )
+              hashes.set(file, sha256Text(content));
+          }
+          if (hashes.size) {
+            digest = sha256Canonical([...hashes]);
+            pages.push(...hashes.keys());
+          }
         }
-        if (hashes.size) {
-          const captures = await reviewGeneratedPages(
-            cwd,
-            build.inputs,
-            [...hashes.keys()],
-            started + timeoutMs,
-          );
-          report = {
-            digest: sha256Canonical([...hashes]),
-            images: captures,
-            error: undefined,
-          };
+        if (digest) {
+          const captures = pages.length
+            ? await reviewGeneratedPages(
+                cwd,
+                inputs,
+                pages,
+                started + budget,
+                site,
+              )
+            : [];
+          report = {digest, images: captures, error: undefined};
         }
       } catch (error) {
         report = {error: String(error)};
@@ -515,12 +579,7 @@ async function checkSourceSyntax(
           timeoutMs: 15_000,
         });
         if (result.timedOut || result.exitCode !== 0)
-          throw Error(
-            (result.stderr || result.stdout || 'Syntax check failed.').slice(
-              0,
-              1200,
-            ),
-          );
+          throw Error(checkDiagnostic(result, 1200) || 'Syntax check failed.');
         checked.push(file + ' (syntax)');
       } else if (/\.html?$/i.test(file)) {
         checkInlineScripts(file, content);

@@ -3,6 +3,10 @@ import {nativeScope} from '../providers/native-usage.ts';
 import {extractAtoms} from '../spec-workflow/requirement-trace.ts';
 import {sourcePacket, inputPolicy} from '../spec-workflow/user-input.ts';
 import {
+  checkDiagnostic,
+  checkExcerpt,
+} from '../verification/testing/check-diagnostic.ts';
+import {
   codingBudget,
   codingFailure,
   incompleteCheck,
@@ -185,14 +189,6 @@ export interface ChiefThreadToolContext {
 
 const initialized = new WeakSet<ForgeStore>();
 const integrationLocks = new WorktreeLockManager();
-function checkExcerpt(output: string, limit: number) {
-  if (output.length <= limit) return output;
-  const failure = output.match(/^\s*at .+(?::\d+){2}\b.*$/m)?.[0]?.trim();
-  const separator = failure ? '\n…\n' + failure.slice(-300) + '\n…\n' : '\n…\n';
-  const margin = Math.floor((limit - separator.length) / 2);
-  return output.slice(0, margin) + separator + output.slice(-margin);
-}
-
 function schema(store: ForgeStore) {
   if (initialized.has(store)) return;
   store.db.exec(`
@@ -1388,33 +1384,41 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
   }
   async function claimed<T>(
     thread: Thread,
-    kind: string,
+    kind:
+      | 'rollback'
+      | 'continue'
+      | 'checkpoint'
+      | 'verify'
+      | 'fanout'
+      | 'check-source'
+      | 'publish',
     run: () => Promise<T>,
-    resume = false,
   ) {
-    const allowed = resume ? ['ready', 'paused', 'failed', 'done'] : ['ready'];
     const current = get(thread.id);
-    if (
+    const published = kind === 'check-source' || kind === 'publish';
+    const operation = published ? 'verify' : kind;
+    const canResume = !published && kind !== 'fanout';
+    const allowed =
       current.status === 'ready' ||
-      current.status === 'paused' ||
-      current.status === 'failed' ||
-      current.status === 'done'
-    )
-      if (!hasCapacity(current.id)) conflict('线程仍在等待空闲执行名额。');
-    if (!allowed.includes(current.status) || current.operation)
-      conflict('线程状态不允许此操作。');
+      (current.status === 'failed' && kind === 'check-source') ||
+      (canResume && ['paused', 'failed', 'done'].includes(current.status));
+    if (!allowed || current.operation) conflict('线程状态不允许此操作。');
+    if (!hasCapacity(current.id)) conflict('线程仍在等待空闲执行名额。');
     if (
       !sql
         .prepare(
           'UPDATE chief_threads SET operation=?,status=?,updated_at=? WHERE id=? AND status=? AND operation IS NULL',
         )
-        .run(kind, 'running', now(), thread.id, current.status).changes
+        .run(operation, 'running', now(), thread.id, current.status).changes
     )
       conflict('线程已有其他操作。');
     try {
-      await ensureTerminal(get(thread.id));
+      if (!published) await ensureTerminal(get(thread.id));
       const result = await run();
-      if (get(thread.id).status === 'running') status(thread.id, 'ready');
+      if (get(thread.id).status === 'running') {
+        if (published) status(thread.id, current.status, current.error);
+        else status(thread.id, 'ready');
+      }
       return result;
     } catch (error) {
       const latestStatus = getChiefThread(store, thread.id)?.status;
@@ -1430,7 +1434,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       throw error;
     } finally {
       try {
-        await releaseScopedCheckout(thread.id, kind);
+        if (!published) await releaseScopedCheckout(thread.id, operation);
       } catch (error) {
         event(thread.id, 'checkout-retained', {
           reason: String(error).slice(0, 320),
@@ -6660,11 +6664,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       }
       if (input.action === 'rollback') {
         if (!input.checkpointId) conflict('回退需要指定真实检查点。');
-        return claimed(
-          thread,
-          'rollback',
-          () => rewind(thread, input.checkpointId!, input.instruction),
-          true,
+        return claimed(thread, 'rollback', () =>
+          rewind(thread, input.checkpointId!, input.instruction),
         );
       }
       const readOnly =
@@ -6719,7 +6720,6 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         thread,
         'continue',
         guestWrite ? () => runBoundCoding(thread, proceed) : proceed,
-        true,
       );
       const draftPublication = lastDraftPublication(thread.id);
       if (draftPublication && draftPublication.eventId !== lastDraft)
@@ -6760,44 +6760,35 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       input: ChiefToolInput<'twin_update_checkpoint'>,
     ) {
       const thread = get(input.threadId);
-      return claimed(
-        thread,
-        'checkpoint',
-        async () => {
-          await checkout(thread);
-          if (input.action === 'rollback')
-            return rewind(thread, input.nodeId, input.reason ?? input.digest);
-          if (input.action === 'fail') {
-            master.chiefHeartbeat.observe({
-              threadId: thread.id,
-              kind: 'failed',
-              detail: input.reason ?? input.digest,
-              checkpointId: input.nodeId,
-            });
-            event(thread.id, 'failed-checkpoint', input);
-            status(thread.id, 'failed', input.reason ?? input.digest);
-            return {threadId: thread.id, nodeId: input.nodeId, state: 'failed'};
-          }
-          const head = master.guestBackend?.accepts(thread.repoId)
-            ? master.guestBackend.current().commit
-            : (
-                await git.git(thread.worktreePath, ['rev-parse', 'HEAD'])
-              ).trim();
-          const gate = history(thread.id, 'gate').at(-1)?.data;
-          if (
-            !gate ||
-            gate.passed !== true ||
-            gate.commitSha !== head ||
-            (input.commitSha && input.commitSha !== head) ||
-            (
-              await git.git(thread.worktreePath, ['status', '--porcelain'])
-            ).trim()
-          )
-            conflict('没有当前干净提交的通过门禁收据。');
-          return serverCheckpoint(thread, input.nodeId, input.digest, head);
-        },
-        true,
-      );
+      return claimed(thread, 'checkpoint', async () => {
+        await checkout(thread);
+        if (input.action === 'rollback')
+          return rewind(thread, input.nodeId, input.reason ?? input.digest);
+        if (input.action === 'fail') {
+          master.chiefHeartbeat.observe({
+            threadId: thread.id,
+            kind: 'failed',
+            detail: input.reason ?? input.digest,
+            checkpointId: input.nodeId,
+          });
+          event(thread.id, 'failed-checkpoint', input);
+          status(thread.id, 'failed', input.reason ?? input.digest);
+          return {threadId: thread.id, nodeId: input.nodeId, state: 'failed'};
+        }
+        const head = master.guestBackend?.accepts(thread.repoId)
+          ? master.guestBackend.current().commit
+          : (await git.git(thread.worktreePath, ['rev-parse', 'HEAD'])).trim();
+        const gate = history(thread.id, 'gate').at(-1)?.data;
+        if (
+          !gate ||
+          gate.passed !== true ||
+          gate.commitSha !== head ||
+          (input.commitSha && input.commitSha !== head) ||
+          (await git.git(thread.worktreePath, ['status', '--porcelain'])).trim()
+        )
+          conflict('没有当前干净提交的通过门禁收据。');
+        return serverCheckpoint(thread, input.nodeId, input.digest, head);
+      });
     },
     async verify_run_gates(
       input: ChiefToolInput<'verify_run_gates'>,
@@ -6810,324 +6801,314 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           '本地源码核查请用 thread_verify_claim 明确执行任务命令。' +
             local.verify,
         );
-      return claimed(
-        thread,
-        'verify',
-        async () => {
+      return claimed(thread, 'verify', async () => {
+        if (
+          source.pinnedGateOnly &&
+          master.guestBackend?.accepts(thread.repoId)
+        )
+          deny('当前授权仅适用于已固定的本地验证树。');
+        if (master.guestBackend?.accepts(thread.repoId)) {
+          const receipt = await master.guestBackend.verify(
+            thread.id,
+            thread.worktreePath,
+          );
+          event(thread.id, 'gate', {
+            ...receipt,
+            threadId: thread.id,
+            gateSuite: 'public-smoke',
+            backend: 'isolated-guest',
+          });
+          return receipt;
+        }
+        const repo = await checkout(thread);
+        const pinned = history(thread.id, 'frozen-integration').at(-1)?.data;
+        if (
+          source.pinnedGateOnly &&
+          (!pinned || input.gateSuite !== 'fast' || input.registerDiscovered)
+        )
+          deny('仅允许复验已集成的冻结入口。');
+        const frozen = frozenPlan(thread);
+        const plan = frozen?.entry ? frozen : undefined;
+        const moduleBaseline =
+          !pinned &&
+          input.gateSuite === 'fast' &&
+          frozen?.moduleTest &&
+          ((!isConfiguredVerifyCommand(repo.verifyCommand) &&
+            input.registerDiscovered) ||
+            repo.verifyCommand === frozen.moduleTest.command) &&
+          (await git.git(repo.localPath, ['rev-parse', 'HEAD'])).trim() ===
+            (await git.git(thread.worktreePath, ['rev-parse', 'HEAD'])).trim()
+            ? frozen
+            : undefined;
+        if (
+          expectedBaseline &&
+          (!moduleBaseline ||
+            moduleBaseline.fingerprint !== expectedBaseline.fingerprint ||
+            moduleBaseline.taskId !== expectedBaseline.taskId ||
+            moduleBaseline.workflowId !== expectedBaseline.workflowId ||
+            moduleBaseline.moduleTest?.command !==
+              expectedBaseline.moduleTest?.command)
+        )
+          conflict('当前工作树与冻结的基础模块不一致，不能自动登记。');
+        if (!pinned && !moduleBaseline && !input.registerDiscovered)
+          await autoCommitCheckpointChanges(
+            thread,
+            `gate-${input.gateSuite}`,
+            `pre-gate commit for ${thread.title}`,
+          );
+        const sha = (
+          await git.git(thread.worktreePath, ['rev-parse', 'HEAD'])
+        ).trim();
+        const tree = (
+          await git.git(thread.worktreePath, ['rev-parse', 'HEAD^{tree}'])
+        ).trim();
+        if (
+          pinned &&
+          (sha !== pinned.commit ||
+            tree !== pinned.tree ||
+            (
+              await git.git(thread.worktreePath, ['status', '--porcelain'])
+            ).trim())
+        )
+          conflict('冻结工作树已有变更，不能沿用原验证授权。');
+        if (moduleBaseline)
+          await checkModuleBaseline(
+            thread,
+            repo.localPath,
+            sha,
+            moduleBaseline,
+          );
+        const base = moduleBaseline
+          ? sha
+          : pinned
+            ? comparisonBase(thread)
+            : history(thread.id, 'checkpoint').find(
+                e => e.data.nodeId === 'base',
+              )?.data.commitSha;
+        if (typeof base !== 'string') conflict('候选缺少初始 Git 检查点。');
+        const compared = [
+          '--no-ext-diff',
+          '--no-textconv',
+          '--no-renames',
+          base,
+          sha,
+        ];
+        const names = (
+          await git.git(thread.worktreePath, [
+            'diff',
+            '--name-only',
+            '-z',
+            ...compared,
+          ])
+        )
+          .split('\0')
+          .filter(Boolean);
+        const patch = await git.git(thread.worktreePath, [
+          '-c',
+          'core.quotepath=false',
+          'diff',
+          ...compared,
+        ]);
+        const initialPackage = history(
+          thread.id,
+          'initial-verification-registered',
+        ).some(
+          row =>
+            row.data.treeSha === tree &&
+            row.data.baseCommit === base &&
+            row.data.revision === repo.verifyCommandRevision &&
+            row.data.command === repo.verifyCommand,
+        );
+        const violations = guardCandidatePatch(
+          patch,
+          names,
+          thread.targetFiles,
+          'engineer',
+          initialPackage,
+        );
+        if (violations.length)
+          conflict('候选完整性检查拒绝：' + violations.join(' / '));
+        let command = repo.verifyCommand;
+        const registration = input.registerDiscovered
+          ? await master.getProjectVerification(thread.sessionId)
+          : undefined;
+        if (registration) {
           if (
-            source.pinnedGateOnly &&
-            master.guestBackend?.accepts(thread.repoId)
+            input.gateSuite !== 'fast' ||
+            registration.repositoryId !== repo.id ||
+            isConfiguredVerifyCommand(registration.command)
           )
-            deny('当前授权仅适用于已固定的本地验证树。');
-          if (master.guestBackend?.accepts(thread.repoId)) {
-            const receipt = await master.guestBackend.verify(
-              thread.id,
-              thread.worktreePath,
-            );
-            event(thread.id, 'gate', {
-              ...receipt,
-              threadId: thread.id,
-              gateSuite: 'public-smoke',
-              backend: 'isolated-guest',
-            });
-            return receipt;
-          }
-          const repo = await checkout(thread);
-          const pinned = history(thread.id, 'frozen-integration').at(-1)?.data;
+            conflict('仅可为当前项目补齐缺失的验证命令。');
           if (
-            source.pinnedGateOnly &&
-            (!pinned || input.gateSuite !== 'fast' || input.registerDiscovered)
-          )
-            deny('仅允许复验已集成的冻结入口。');
-          const frozen = frozenPlan(thread);
-          const plan = frozen?.entry ? frozen : undefined;
-          const moduleBaseline =
-            !pinned &&
-            input.gateSuite === 'fast' &&
-            frozen?.moduleTest &&
-            ((!isConfiguredVerifyCommand(repo.verifyCommand) &&
-              input.registerDiscovered) ||
-              repo.verifyCommand === frozen.moduleTest.command) &&
-            (await git.git(repo.localPath, ['rev-parse', 'HEAD'])).trim() ===
-              (await git.git(thread.worktreePath, ['rev-parse', 'HEAD'])).trim()
-              ? frozen
-              : undefined;
-          if (
-            expectedBaseline &&
-            (!moduleBaseline ||
-              moduleBaseline.fingerprint !== expectedBaseline.fingerprint ||
-              moduleBaseline.taskId !== expectedBaseline.taskId ||
-              moduleBaseline.workflowId !== expectedBaseline.workflowId ||
-              moduleBaseline.moduleTest?.command !==
-                expectedBaseline.moduleTest?.command)
-          )
-            conflict('当前工作树与冻结的基础模块不一致，不能自动登记。');
-          if (!pinned && !moduleBaseline && !input.registerDiscovered)
-            await autoCommitCheckpointChanges(
-              thread,
-              `gate-${input.gateSuite}`,
-              `pre-gate commit for ${thread.title}`,
-            );
-          const sha = (
-            await git.git(thread.worktreePath, ['rev-parse', 'HEAD'])
-          ).trim();
-          const tree = (
-            await git.git(thread.worktreePath, ['rev-parse', 'HEAD^{tree}'])
-          ).trim();
-          if (
-            pinned &&
-            (sha !== pinned.commit ||
-              tree !== pinned.tree ||
+            !moduleBaseline &&
+            ((await git.git(repo.localPath, ['rev-parse', 'HEAD'])).trim() !==
+              sha ||
+              (
+                await git.git(repo.localPath, ['status', '--porcelain'])
+              ).trim() ||
               (
                 await git.git(thread.worktreePath, ['status', '--porcelain'])
               ).trim())
           )
-            conflict('冻结工作树已有变更，不能沿用原验证授权。');
-          if (moduleBaseline)
-            await checkModuleBaseline(
-              thread,
-              repo.localPath,
-              sha,
-              moduleBaseline,
-            );
-          const base = moduleBaseline
-            ? sha
-            : pinned
-              ? comparisonBase(thread)
-              : history(thread.id, 'checkpoint').find(
-                  e => e.data.nodeId === 'base',
-                )?.data.commitSha;
-          if (typeof base !== 'string') conflict('候选缺少初始 Git 检查点。');
-          const compared = [
-            '--no-ext-diff',
-            '--no-textconv',
-            '--no-renames',
-            base,
-            sha,
-          ];
-          const names = (
-            await git.git(thread.worktreePath, [
-              'diff',
-              '--name-only',
-              '-z',
-              ...compared,
-            ])
-          )
-            .split('\0')
-            .filter(Boolean);
-          const patch = await git.git(thread.worktreePath, [
-            '-c',
-            'core.quotepath=false',
-            'diff',
-            ...compared,
-          ]);
-          const initialPackage = history(
-            thread.id,
-            'initial-verification-registered',
-          ).some(
-            row =>
-              row.data.treeSha === tree &&
-              row.data.baseCommit === base &&
-              row.data.revision === repo.verifyCommandRevision &&
-              row.data.command === repo.verifyCommand,
-          );
-          const violations = guardCandidatePatch(
-            patch,
-            names,
-            thread.targetFiles,
-            'engineer',
-            initialPackage,
-          );
-          if (violations.length)
-            conflict('候选完整性检查拒绝：' + violations.join(' / '));
-          let command = repo.verifyCommand;
-          const registration = input.registerDiscovered
-            ? await master.getProjectVerification(thread.sessionId)
-            : undefined;
-          if (registration) {
-            if (
-              input.gateSuite !== 'fast' ||
-              registration.repositoryId !== repo.id ||
-              isConfiguredVerifyCommand(registration.command)
-            )
-              conflict('仅可为当前项目补齐缺失的验证命令。');
-            if (
-              !moduleBaseline &&
-              ((await git.git(repo.localPath, ['rev-parse', 'HEAD'])).trim() !==
-                sha ||
-                (
-                  await git.git(repo.localPath, ['status', '--porcelain'])
-                ).trim() ||
-                (
-                  await git.git(thread.worktreePath, ['status', '--porcelain'])
-                ).trim())
-            )
-              conflict('命令登记要求隔离候选与项目的干净 HEAD 一致。');
-            command =
-              moduleBaseline?.moduleTest?.command ??
-              registration.suggestions[0]?.command ??
-              '';
-          }
-          if (input.gateSuite !== 'fast') {
-            const names = {
-              full: 'verify',
-              ui_probe: 'verify:ui-probe',
-              benchmark: 'benchmark',
-            };
-            const script = names[input.gateSuite];
-            const raw = await git
-              .git(thread.worktreePath, ['show', 'HEAD:package.json'])
-              .catch(() => '{}');
-            const manifest = JSON.parse(raw);
-            if (typeof manifest?.scripts?.[script] === 'string')
-              command = 'npm run ' + script;
-            else if (input.gateSuite !== 'full')
-              conflict('仓库未定义所选门禁。');
-          }
-          if (!isConfiguredVerifyCommand(command))
-            conflict('仓库尚未配置可执行验收命令。');
-          const gateCurrent = () => {
-            const live = store.getRepository(repo.id);
-            return (
-              source.authorizationCurrent?.() !== false &&
-              !source.signal?.aborted &&
-              live?.verifyCommand === repo.verifyCommand &&
-              live?.verifyCommandRevision === repo.verifyCommandRevision &&
-              (!pinned ||
-                (!!plan &&
-                  boundPlan(thread)?.fingerprint === pinned.fingerprint &&
-                  integration(thread, plan).checkpoints.some(
-                    c =>
-                      c.commit === sha &&
-                      c.tree === tree &&
-                      c.taskId === plan.taskId,
-                  )))
-            );
+            conflict('命令登记要求隔离候选与项目的干净 HEAD 一致。');
+          command =
+            moduleBaseline?.moduleTest?.command ??
+            registration.suggestions[0]?.command ??
+            '';
+        }
+        if (input.gateSuite !== 'fast') {
+          const names = {
+            full: 'verify',
+            ui_probe: 'verify:ui-probe',
+            benchmark: 'benchmark',
           };
-          if (
-            (source.pinnedGateOnly &&
-              (!plan ||
-                !pinnedVerificationAllowed(
-                  plan,
-                  command,
-                  source.pinnedClaim?.command,
-                ))) ||
-            !gateCurrent()
-          )
-            conflict('验收版本、冻结内容或授权已改变。');
-          const checked = await withResource(thread, () =>
-            git.verifyTree(thread.worktreePath, root, sha, tree, cwd =>
-              runFrozenChecks(
-                runner,
-                cwd,
-                repo.localPath,
-                command,
-                source.pinnedClaim
-                  ? (source.pinnedClaim.timeoutMs ?? 30000)
-                  : 300000,
+          const script = names[input.gateSuite];
+          const raw = await git
+            .git(thread.worktreePath, ['show', 'HEAD:package.json'])
+            .catch(() => '{}');
+          const manifest = JSON.parse(raw);
+          if (typeof manifest?.scripts?.[script] === 'string')
+            command = 'npm run ' + script;
+          else if (input.gateSuite !== 'full') conflict('仓库未定义所选门禁。');
+        }
+        if (!isConfiguredVerifyCommand(command))
+          conflict('仓库尚未配置可执行验收命令。');
+        const gateCurrent = () => {
+          const live = store.getRepository(repo.id);
+          return (
+            source.authorizationCurrent?.() !== false &&
+            !source.signal?.aborted &&
+            live?.verifyCommand === repo.verifyCommand &&
+            live?.verifyCommandRevision === repo.verifyCommandRevision &&
+            (!pinned ||
+              (!!plan &&
+                boundPlan(thread)?.fingerprint === pinned.fingerprint &&
+                integration(thread, plan).checkpoints.some(
+                  c =>
+                    c.commit === sha &&
+                    c.tree === tree &&
+                    c.taskId === plan.taskId,
+                )))
+          );
+        };
+        if (
+          (source.pinnedGateOnly &&
+            (!plan ||
+              !pinnedVerificationAllowed(
                 plan,
-                [],
-                source.signal,
-                pinned && !source.pinnedClaim && input.gateSuite === 'fast'
-                  ? plan?.conflictPort
-                  : undefined,
-              ),
-            ),
-          );
-          if (moduleBaseline)
-            await checkModuleBaseline(
-              thread,
+                command,
+                source.pinnedClaim?.command,
+              ))) ||
+          !gateCurrent()
+        )
+          conflict('验收版本、冻结内容或授权已改变。');
+        const checked = await withResource(thread, () =>
+          git.verifyTree(thread.worktreePath, root, sha, tree, cwd =>
+            runFrozenChecks(
+              runner,
+              cwd,
               repo.localPath,
-              sha,
-              moduleBaseline,
-            );
-          if (!gateCurrent()) conflict('复验期间授权或命令发生变化。');
-          const receipt = {
-            threadId: thread.id,
-            revision: repo.verifyCommandRevision ?? 0,
-            gateSuite: input.gateSuite,
-            commitSha: sha,
-            treeSha: tree,
-            command,
-            passed:
-              !checked.inputsChanged &&
-              !checked.result.timedOut &&
-              checked.result.exitCode === 0,
-            inputsChanged: checked.inputsChanged,
-            exitCode: checked.result.exitCode,
-            timedOut: checked.result.timedOut,
-            durationMs: checked.result.durationMs,
-            stdout: checked.result.stdout.slice(-4000),
-            stderr: checked.result.stderr.slice(-4000),
-          };
-          if (
-            receipt.passed &&
-            moduleBaseline &&
-            !/(?:^|\n)Ran [1-9]\d* tests? in [\d.]+s\s+OK\s*$/.test(
-              checked.result.stderr,
-            )
-          )
-            conflict(
-              '未找到完整且无跳过的 Python 测试结果，无法确认基础模块。',
-            );
-          if (registration && receipt.passed) {
-            if (
-              !moduleBaseline &&
-              !/(?:#|ℹ) pass [1-9]\d*\b|\b[1-9]\d* passed\b|test result: ok\. [1-9]\d* passed/i.test(
-                checked.result.stdout,
-              )
-            ) {
-              conflict('未发现非零通过的测试计数，无法自动登记。');
-            }
-            if (
-              !moduleBaseline &&
-              ((await git.git(repo.localPath, ['rev-parse', 'HEAD'])).trim() !==
-                sha ||
-                (
-                  await git.git(repo.localPath, ['status', '--porcelain'])
-                ).trim())
-            )
-              conflict('验证期间工程基线已改变。');
-            await master.saveProjectVerification(thread.sessionId, {
-              repositoryId: repo.id,
-              expectedRevision: registration.revision,
               command,
+              source.pinnedClaim
+                ? (source.pinnedClaim.timeoutMs ?? 30000)
+                : 300000,
+              plan,
+              [],
+              source.signal,
+              pinned && !source.pinnedClaim && input.gateSuite === 'fast'
+                ? plan?.conflictPort
+                : undefined,
+            ),
+          ),
+        );
+        if (moduleBaseline)
+          await checkModuleBaseline(
+            thread,
+            repo.localPath,
+            sha,
+            moduleBaseline,
+          );
+        if (!gateCurrent()) conflict('复验期间授权或命令发生变化。');
+        const receipt = {
+          threadId: thread.id,
+          revision: repo.verifyCommandRevision ?? 0,
+          gateSuite: input.gateSuite,
+          commitSha: sha,
+          treeSha: tree,
+          command,
+          passed:
+            !checked.inputsChanged &&
+            !checked.result.timedOut &&
+            checked.result.exitCode === 0,
+          inputsChanged: checked.inputsChanged,
+          exitCode: checked.result.exitCode,
+          timedOut: checked.result.timedOut,
+          durationMs: checked.result.durationMs,
+          stdout: checked.result.stdout.slice(-4000),
+          stderr: checked.result.stderr.slice(-4000),
+        };
+        if (
+          receipt.passed &&
+          moduleBaseline &&
+          !/(?:^|\n)Ran [1-9]\d* tests? in [\d.]+s\s+OK\s*$/.test(
+            checked.result.stderr,
+          )
+        )
+          conflict('未找到完整且无跳过的 Python 测试结果，无法确认基础模块。');
+        if (registration && receipt.passed) {
+          if (
+            !moduleBaseline &&
+            !/(?:#|ℹ) pass [1-9]\d*\b|\b[1-9]\d* passed\b|test result: ok\. [1-9]\d* passed/i.test(
+              checked.result.stdout,
+            )
+          ) {
+            conflict('未发现非零通过的测试计数，无法自动登记。');
+          }
+          if (
+            !moduleBaseline &&
+            ((await git.git(repo.localPath, ['rev-parse', 'HEAD'])).trim() !==
+              sha ||
+              (await git.git(repo.localPath, ['status', '--porcelain'])).trim())
+          )
+            conflict('验证期间工程基线已改变。');
+          await master.saveProjectVerification(thread.sessionId, {
+            repositoryId: repo.id,
+            expectedRevision: registration.revision,
+            command,
+          });
+        }
+        event(
+          thread.id,
+          moduleBaseline ? 'baseline-verification' : 'gate',
+          receipt,
+        );
+        master.chiefHeartbeat.observe({
+          threadId: thread.id,
+          kind: receipt.passed ? 'verified' : 'failed',
+          detail: receipt.passed
+            ? command
+            : checkDiagnostic(receipt, 600) || '验收失败',
+        });
+        if (!moduleBaseline && receipt.passed && sha !== thread.baseCommit) {
+          const prior = history(thread.id, 'review-required').some(
+            r => r.data.commitSha === sha,
+          );
+          if (!prior) {
+            const routed = await runtimeRoute(thread, [], {
+              stage: 'certification',
+            });
+            event(thread.id, 'review-required', {
+              decisionId: routed.decisionId,
+              commitSha: sha,
+              builderVendor: builderVendors(thread.id).join(', ') || null,
+              eligibleReviewVendors: routed.decision.eligibleReviewVendors,
+              independentApproval: false,
             });
           }
-          event(
-            thread.id,
-            moduleBaseline ? 'baseline-verification' : 'gate',
-            receipt,
-          );
-          master.chiefHeartbeat.observe({
-            threadId: thread.id,
-            kind: receipt.passed ? 'verified' : 'failed',
-            detail: receipt.passed
-              ? command
-              : (receipt.stderr || receipt.stdout || '验收失败').slice(-600),
-          });
-          if (!moduleBaseline && receipt.passed && sha !== thread.baseCommit) {
-            const prior = history(thread.id, 'review-required').some(
-              r => r.data.commitSha === sha,
-            );
-            if (!prior) {
-              const routed = await runtimeRoute(thread, [], {
-                stage: 'certification',
-              });
-              event(thread.id, 'review-required', {
-                decisionId: routed.decisionId,
-                commitSha: sha,
-                builderVendor: builderVendors(thread.id).join(', ') || null,
-                eligibleReviewVendors: routed.decision.eligibleReviewVendors,
-                independentApproval: false,
-              });
-            }
-          }
-          if (!receipt.passed) status(thread.id, 'failed', '验收未通过。');
-          return receipt;
-        },
-        true,
-      );
+        }
+        if (!receipt.passed) status(thread.id, 'failed', '验收未通过。');
+        return receipt;
+      });
     },
     thread_search_history(input: ChiefToolInput<'thread_search_history'>) {
       const q = input.query.trim().toLowerCase();
@@ -7496,13 +7477,22 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           deny('Build output scope changed.');
         const output = history(thread.id, 'local-source-checked').at(-1);
         const workspace = store.getRepository(thread.repoId)?.localPath;
-        if (source.pinnedGateOnly || !workspace || !output || !local.current)
+        if (
+          source.pinnedGateOnly ||
+          !workspace ||
+          !output ||
+          !local.current ||
+          local.publicationId !== output.id ||
+          source.sourceSessionId !== thread.sourceSessionId ||
+          source.channelId !== thread.channelId
+        )
           deny('核查前需要当前任务的本地交付记录和明确授权。');
         if (cmd !== local.verify.trim() || thread.id !== local.threadId)
           deny('Check the current publication with its registered command.');
         if (local.previousCheck?.publication === output.id)
           return local.previousCheck;
-        return claimed(thread, 'verify', async () => {
+        const kind = local.build?.outputs.length ? 'publish' : 'check-source';
+        return claimed(thread, kind, async () => {
           const result = await verifyPublishedTask(
             runner,
             workspace,
@@ -7517,6 +7507,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           const active = currentLocalTask(thread);
           if (
             !active?.current ||
+            active.threadId !== thread.id ||
+            active.publicationId !== output.id ||
+            source.signal?.aborted ||
+            get(thread.id).status !== 'running' ||
             active.revision !== local.revision ||
             active.sourceStamp !== local.sourceStamp ||
             JSON.stringify(active.build) !== JSON.stringify(local.build) ||

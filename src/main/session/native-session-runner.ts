@@ -2,6 +2,7 @@ import {availableWorkflow} from '../spec-workflow/spec-workflow-store.ts';
 import {authorInstructions} from '../spec-workflow/requirement-trace.ts';
 import {nativeScope} from '../providers/native-usage.ts';
 import {sourceStatus} from '../spec-workflow/user-input.ts';
+import {checkDiagnostic} from '../verification/testing/check-diagnostic.ts';
 import {
   independentRead,
   validateReviewer,
@@ -2847,7 +2848,7 @@ export class NativeSessionRunner {
                 }
               : {}),
             ...(previousCheck?.passed === false
-              ? {failure: previousCheck.stderr || previousCheck.stdout}
+              ? {failure: checkDiagnostic(previousCheck)}
               : {}),
             ...(current && threadId
               ? {

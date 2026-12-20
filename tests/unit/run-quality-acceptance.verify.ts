@@ -1,4 +1,5 @@
-import {TestPilotCandidate} from '../../src/main/verification/testpilot-candidate.ts';
+import {TaskGitCandidate} from '../../src/main/git/task-git-candidate.ts';
+import {extendsSuite} from '../../src/main/verification/testpilot-candidate.ts';
 import {
   failedAssertion,
   diagnosedFinding,
@@ -637,14 +638,15 @@ test('combines real operations', () => assert.equal(add(add(2, 3), add(1, 4)), 1
       (await quality.card(session.id, acceptance.id)).history[0]?.evidenceId,
       candidate.id,
     );
-    const pilot = new TestPilotCandidate(new SandboxProcessRunner());
+    const candidateGit = new TaskGitCandidate(new SandboxProcessRunner());
     const testFile = 'tests/add.test.mjs';
     const filePath = join(workspace, testFile);
     const source = readFileSync(filePath, 'utf8');
     const changedSuite = async (content: string, owner = [testFile]) => {
       writeFileSync(filePath, content);
       git('add', '--', testFile);
-      return pilot.extendsSuite(
+      return extendsSuite(
+        candidateGit,
         workspace,
         candidate.revision,
         git('write-tree'),

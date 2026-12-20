@@ -121,6 +121,7 @@ export class TaskGitCandidate {
     base: string,
     inputTree: string | {ancestor: string; candidate: string},
     run: (checkout: string) => Promise<T>,
+    integrationCommit?: (result: T) => string | null,
   ): Promise<{result: T; inputsChanged: boolean; tree?: string}> {
     let storage = realpathSync(worktreesRoot);
     if (process.platform === 'win32') {
@@ -165,9 +166,30 @@ export class TaskGitCandidate {
           : (await this.git(checkout, ['write-tree'])).trim();
       preparedTree = tree;
       const result = await run(checkout);
+      const integrated = integrationCommit?.(result);
+      if (integrated) {
+        if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(integrated))
+          throw Error('Invalid integration commit.');
+        const [parent, savedTree] = (
+          await this.git(checkout, [
+            '--no-replace-objects',
+            'show',
+            '-s',
+            '--no-show-signature',
+            '--format=%P%x00%T',
+            integrated,
+            '--',
+          ])
+        )
+          .trim()
+          .split('\0');
+        if (parent !== base || !savedTree)
+          throw Error('Integration base changed.');
+        preparedTree = savedTree;
+      }
       const inputsChanged =
         (await this.git(checkout, ['rev-parse', 'HEAD'])).trim() !== base ||
-        (await this.git(checkout, ['write-tree'])).trim() !== tree ||
+        (await this.git(checkout, ['write-tree'])).trim() !== preparedTree ||
         (await this.git(checkout, ['diff', '--name-only', '-z'])).length > 0;
       return typeof inputTree === 'string'
         ? {result, inputsChanged}
@@ -189,7 +211,11 @@ export class TaskGitCandidate {
     repo: string,
     storage: string,
     checkout: string,
-    identity: {readonly dev: bigint; readonly ino: bigint},
+    identity: {
+      readonly dev: bigint;
+      readonly ino: bigint;
+      readonly birthtimeNs: bigint;
+    },
     marker: string,
     base: string,
     preparedTree: string | undefined,
@@ -201,6 +227,7 @@ export class TaskGitCandidate {
           stat.isDirectory() &&
           stat.dev === identity.dev &&
           stat.ino === identity.ino &&
+          stat.birthtimeNs === identity.birthtimeNs &&
           relative(storage, realpathSync(checkout)) === basename(checkout) &&
           readFileSync(join(checkout, '.git'), 'utf8') === marker
         );
@@ -221,7 +248,18 @@ export class TaskGitCandidate {
         )
       )
         return;
-      if (preparedTree) {
+      if (!preparedTree) {
+        if (
+          await this.git(checkout, [
+            '--no-optional-locks',
+            'status',
+            '--porcelain=v1',
+            '--ignored',
+            '--untracked-files=all',
+          ])
+        )
+          return;
+      } else {
         if (
           (await this.git(checkout, ['write-tree'])).trim() !== preparedTree ||
           (await this.git(checkout, ['diff', '--name-only', '-z'])).length

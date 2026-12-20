@@ -57,6 +57,7 @@ export function sessionPlanToParsedTasksMd(
         stageName: phase.title,
         parentId: task.parentId ?? null,
         deps: task.deps ?? [],
+        depsDeclared: task.deps !== undefined,
         linkedThreadId: task.linkedThreadId,
         owner: task.ownerLabel ?? '',
         checkpointId: task.checkpointId ?? null,
@@ -131,6 +132,7 @@ export interface ParsedTaskMdItem {
   readonly stageName: string;
   readonly parentId: string | null;
   readonly deps: readonly string[];
+  readonly depsDeclared?: boolean;
   readonly owner: string;
   readonly verifier?: string;
   readonly checkpointId: string | null;
@@ -426,6 +428,7 @@ export function parseTasksMarkdown(
       stageName: currentStage.name,
       parentId,
       deps,
+      ...(meta.deps ? {depsDeclared: true} : {}),
       owner: meta.owner || '',
       ...(meta.verifier ? {verifier: meta.verifier} : {}),
       checkpointId:
@@ -1236,16 +1239,13 @@ export function buildOverviewExecutionFlow(
       for (const dep of item.deps) {
         const depTop = topTasks.find(t => t.id === dep);
         if (depTop) {
-          const depStageIdx = stageOrder.get(depTop.stageId) ?? 0;
-          if (depStageIdx === stageIdx) {
-            edges.push({
-              id: `e-md:${dep}-md:${item.id}`,
-              source: `md:${dep}`,
-              target: `md:${item.id}`,
-              label: formatCanonicalTaskCode(dep),
-              active: depTop.checked,
-            });
-          }
+          edges.push({
+            id: `e-md:${dep}-md:${item.id}`,
+            source: `md:${dep}`,
+            target: `md:${item.id}`,
+            label: formatCanonicalTaskCode(dep),
+            active: depTop.checked,
+          });
         }
       }
     }
@@ -1281,8 +1281,8 @@ export function buildOverviewExecutionFlow(
           : 'Checkpoint Gate',
         description:
           lang === 'en'
-            ? `Stage gate verifying ${stageTasks.length} task(s) before next wave`
-            : `阶段检查点：校验本阶段 ${stageTasks.length} 项任务全部通过后放行下一波`,
+            ? `Verify the ${stageTasks.length} tasks in this stage`
+            : `核验本阶段的 ${stageTasks.length} 项任务`,
         stageLabel: lang === 'en' ? 'Checkpoint' : '检查点门禁',
         stageTone: 'schedule',
         status: cpStatus,
@@ -1348,21 +1348,13 @@ export function buildOverviewExecutionFlow(
         });
       }
 
-      // Connect previous stage's CP node to entry tasks of this stage
+      // Keep document order only when the plan omits dependencies.
       if (sIdx > 0) {
         const prevCp = checkpointNodeByStage.get(sIdx - 1);
         if (prevCp) {
-          const entryStageTasks = stageTasks.filter(n => {
-            const raw = topTasks.find(t => t.id === n.linkedTaskId);
-            if (!raw) return true;
-            return !raw.deps.some(d => {
-              const dt = topTasks.find(t => t.id === d);
-              return dt && (stageOrder.get(dt.stageId) ?? 0) === sIdx;
-            });
-          });
-          for (const tgt of entryStageTasks.length > 0
-            ? entryStageTasks
-            : stageTasks) {
+          for (const tgt of stageTasks) {
+            const task = topTasks.find(item => item.id === tgt.linkedTaskId);
+            if (task?.depsDeclared || task?.deps.length) continue;
             edges.push({
               id: `e-${prevCp.id}-${tgt.id}`,
               source: prevCp.id,

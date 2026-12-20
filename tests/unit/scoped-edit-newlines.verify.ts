@@ -2,6 +2,54 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {parseFileEdits} from '../../src/main/bots/scoped-bot-edit.ts';
 
+test('a correction selects a unique occurrence without replacing the remaining edits or expanding scope', () => {
+  const sources = new Map([
+    ['cart.ts', 'one\nprice\ntwo\nprice\n'],
+    ['label.ts', 'old'],
+  ]);
+  const edit = (path: string, before: string, after: string) => ({
+    path,
+    replacements: [{before, after}],
+  });
+  const pending = parseFileEdits(
+    JSON.stringify({
+      edits: [edit('label.ts', 'old', 'new'), edit('cart.ts', 'price', 'cost')],
+    }),
+    sources,
+  );
+  assert.ok('reason' in pending && pending.correction);
+  const patch = pending.correction;
+  assert.throws(() =>
+    patch.complete(JSON.stringify({edits: [edit('label.ts', 'old', 'x')]})),
+  );
+  assert.throws(() =>
+    patch.complete(
+      JSON.stringify({edits: [{path: 'cart.ts', content: 'overwrite'}]}),
+    ),
+  );
+  const repaired = patch.complete(
+    JSON.stringify({edits: [edit('cart.ts', 'two\nprice', 'two\ncost')]}),
+  );
+  assert.deepEqual(parseFileEdits(repaired, sources), {
+    edits: new Map([
+      ['cart.ts', 'one\nprice\ntwo\ncost\n'],
+      ['label.ts', 'new'],
+    ]),
+  });
+  assert.ok(
+    'reason' in
+      parseFileEdits(repaired, new Map([...sources, ['cart.ts', 'moved']])),
+  );
+  assert.ok('reason' in parseFileEdits(repaired, sources, false, true));
+  assert.ok(
+    'reason' in
+      parseFileEdits(
+        '{"edits":[{"path":"cart.ts","replacements":[{"before":"price","cost"}]}]}',
+        sources,
+      ),
+  );
+});
+
 test('a redundant closing pair cannot extend an edit or bypass frozen scope', () => {
   const files = new Map([['module.ts', null]]);
   const edits = JSON.stringify([

@@ -6,7 +6,8 @@ import {
   realpathSync,
   lstatSync,
 } from 'node:fs';
-import {join, dirname, posix, relative} from 'node:path';
+import {basename, join, dirname, posix, relative} from 'node:path';
+import {pathToFileURL} from 'node:url';
 import {
   MAX_BUILD_FILE_BYTES,
   eligibleData,
@@ -67,10 +68,27 @@ function buildInputs(
   return paths.sort();
 }
 
+export function checkGeneratedPage(cwd: string, file: string, html: string) {
+  if (html.includes(basename(cwd))) {
+    const normalized = html.replaceAll(/\\+/g, '/');
+    if (
+      normalized.includes(cwd.replaceAll('\\', '/')) ||
+      normalized.includes(pathToFileURL(cwd).href)
+    )
+      throw Error(
+        'Generated page contains its temporary build path. Use a relative reference or omit local diagnostics: ' +
+          file,
+      );
+  }
+  return checkInlineScripts(file, html);
+}
+
 export function checkIsolatedSite(cwd: string, location: string) {
   const root = realpathSync.native(cwd);
   const pending = [location];
-  const pages: Record<string, string> = {};
+  const hashes: Record<string, string> = {};
+  const pages: string[] = [];
+  let hasPage = false;
   let count = 0;
   let bytes = 0;
   while (pending.length) {
@@ -96,16 +114,29 @@ export function checkIsolatedSite(cwd: string, location: string) {
       bytes += stat.size;
       if (bytes > MAX_BYTES)
         throw Error('Generated site exceeds the check budget.');
-      if (!/\.html?$/i.test(path)) continue;
+      if (!/\.html?$/i.test(path)) {
+        const content = readBuildInput(root, path, location);
+        if (!content) throw Error('Missing generated asset: ' + path);
+        hashes[path] = createHash('sha256').update(content).digest('hex');
+        continue;
+      }
       const html = readLocalSource(root, path, MAX_BUILD_FILE_BYTES);
       if (!html?.trim()) throw Error('Empty generated page: ' + path);
-      checkInlineScripts(path, html);
-      pages[path] = sha256Text(html);
+      hasPage = true;
+      if (
+        checkGeneratedPage(cwd, path, html) ||
+        /<link\b[^>]*\bstylesheet\b/i.test(html)
+      )
+        pages.push(path);
+      hashes[path] = sha256Text(html);
     }
   }
-  if (!Object.keys(pages).length)
-    throw Error('The site build did not produce any HTML pages.');
-  return sha256Canonical(pages);
+  if (!hasPage) throw Error('The site build did not produce any HTML pages.');
+  return {
+    pages,
+    resources: Object.keys(hashes),
+    digest: sha256Canonical(hashes),
+  };
 }
 
 export function documentedBuildData(
@@ -133,7 +164,16 @@ export function documentedBuildData(
 }
 
 export function buildInputStamp(root: string, plan: LocalBuild) {
-  return localInputStamp(root, buildInputs(root, plan, new Set()));
+  const inputs = localInputStamp(root, buildInputs(root, plan, new Set()));
+  return plan.outputs.length
+    ? inputs
+    : sha256Canonical({
+        inputs,
+        root: plan.root,
+        command: plan.command,
+        siteInput: plan.siteInput ?? null,
+        checks: ['resources', 'inline-scripts', 'offline-browser'],
+      });
 }
 
 export function stageBuildInputs(

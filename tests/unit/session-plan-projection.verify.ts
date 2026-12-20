@@ -637,6 +637,52 @@ test('preserves previousPlans across turns and loads per-task tasks/T*.md specs 
   }
 });
 
+test('independent tasks keep an explicit empty dependency set across stage boundaries', () => {
+  const env = createTempStore();
+  try {
+    const dir = join(env.workspaceDir, 'docs', 'changes', 'catalog');
+    mkdirSync(dir, {recursive: true});
+    writeFileSync(
+      join(dir, 'tasks.md'),
+      [
+        '<!-- stage: P1 | name: Import | gate: inner-loop -->',
+        '- [ ] **Task 1.1.1** Import prices <!-- id:1.1.1 deps:- owner:builder -->',
+        '<!-- stage: P2 | name: Layout | gate: inner-loop -->',
+        '- [ ] **Task 2.1.1** Draw labels <!-- id:2.1.1 deps:- owner:builder -->',
+        '<!-- stage: P3 | name: Verify | gate: verification -->',
+        '- [ ] **Task 3.1.1** Check prices <!-- id:3.1.1 deps:1.1.1 owner:tester -->',
+        '<!-- stage: P4 | name: Archive | gate: verification -->',
+        '- [ ] **Task 4.1.1** Archive results <!-- id:4.1.1 owner:tester -->',
+      ].join('\n'),
+    );
+    const plan = projectSessionPlan(env.store, env.session.id, {
+      channelId: `ch-${env.session.id}-requirements`,
+      journalStore: env.journal,
+    });
+    const [, labels, prices, archive] = plan.phases.flatMap(p => p.tasks);
+    assert.deepEqual(labels?.deps, []);
+    assert.equal(labels?.acceptance?.state, 'ready');
+    assert.equal(prices?.acceptance?.state, 'waiting');
+    assert.match(prices?.acceptance?.reason ?? '', /1\.1\.1/);
+    assert.equal(archive?.acceptance?.state, 'waiting');
+    const flow = buildOverviewExecutionFlow({
+      sessionTitle: 'Catalog',
+      liveThreads: [],
+      parsedTasksMd: sessionPlanToParsedTasksMd(plan),
+      language: 'en',
+    });
+    const inputs = (target: string) =>
+      flow.edges
+        .filter(edge => edge.target === target)
+        .map(edge => edge.source);
+    assert.deepEqual(inputs('md:2.1.1'), []);
+    assert.deepEqual(inputs('md:3.1.1'), ['md:1.1.1']);
+    assert.deepEqual(inputs('md:4.1.1'), ['cp:stage-3']);
+  } finally {
+    env.cleanup();
+  }
+});
+
 test('preserves Task x.x.x verbatim, locks immutable titles against completion telemetry, and emits CP-x DAG checkpoints', () => {
   const env = createTempStore();
   try {
