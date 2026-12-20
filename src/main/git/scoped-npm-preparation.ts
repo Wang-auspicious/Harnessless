@@ -39,6 +39,7 @@ function unlinkDependencies(modules: string, stagedModules: string): void {
 interface Preparation<T> {
   readonly worktree: string;
   readonly provisionedLock?: Buffer;
+  readonly provisionedManifest?: (manifest: Buffer) => Buffer;
   readonly runner: ISandboxProcessRunner;
   readonly timeoutMs: number;
   readonly record: (en: string, zh: string) => void;
@@ -123,7 +124,11 @@ async function preparePackage<T>(
   const stagedModules = join(stage, 'node_modules');
   let attached = false;
   try {
-    writeFileSync(join(stage, 'package.json'), manifest);
+    const stagedManifest =
+      lock && lock === input.provisionedLock && input.provisionedManifest
+        ? input.provisionedManifest(manifest)
+        : manifest;
+    writeFileSync(join(stage, 'package.json'), stagedManifest);
     if (lock) writeFileSync(join(stage, lockName), lock);
     const installation = await runner.run({
       executable: 'npm',

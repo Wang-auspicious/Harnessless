@@ -39,6 +39,38 @@ export function protectedTestChanges(
     : [];
 }
 
+export function pinnedBrowserManifest(
+  manifest: Buffer,
+  lock: Buffer,
+  pin: string,
+) {
+  const text = manifest.toString('utf8').trim();
+  if (pin !== sha256Text(text + '\n' + lock.toString('utf8')))
+    throw Error('Pinned browser inputs changed.');
+  const pkg = JSON.parse(text);
+  if (
+    pkg.dependencies ||
+    pkg.devDependencies ||
+    pkg.optionalDependencies ||
+    pkg.peerDependencies ||
+    pkg.workspaces
+  )
+    return manifest;
+  const {packages} = JSON.parse(lock.toString('utf8'));
+  const tools = packages?.['']?.dependencies;
+  const runner = tools?.['@playwright/test'];
+  if (
+    typeof runner !== 'string' ||
+    !/^\d+\.\d+\.\d+$/.test(runner) ||
+    Object.keys(tools).length !== 1 ||
+    packages['node_modules/@playwright/test']?.version !== runner
+  )
+    return manifest;
+  return Buffer.from(
+    JSON.stringify({private: true, dependencies: {'@playwright/test': runner}}),
+  );
+}
+
 export async function runCandidateTestSuite(
   input: Parameters<typeof executeTestSuite>[0],
 ) {
@@ -71,6 +103,7 @@ export async function runCandidateTestSuite(
   )
     return execute();
   let provisionedLock: Buffer | undefined;
+  let provisionedManifest: ((manifest: Buffer) => Buffer) | undefined;
   if (
     !lstatSync(join(cwd, 'package-lock.json'), {
       throwIfNoEntry: false,
@@ -89,8 +122,11 @@ export async function runCandidateTestSuite(
     ) {
       const lock = readFileSync(path);
       const pkg = readFileSync(join(cwd, 'package.json'), 'utf8').trim();
-      if (pin === sha256Text(pkg + '\n' + lock.toString('utf8')))
+      if (pin === sha256Text(pkg + '\n' + lock.toString('utf8'))) {
         provisionedLock = lock;
+        provisionedManifest = manifest =>
+          pinnedBrowserManifest(manifest, lock, pin);
+      }
     }
     if (!provisionedLock)
       return unexecutedTestReport(
@@ -102,6 +138,7 @@ export async function runCandidateTestSuite(
     return await withOfflineNpmPreparation({
       worktree: cwd,
       provisionedLock,
+      provisionedManifest,
       verifyCommand: 'npm test',
       runner,
       timeoutMs: Math.min(plan.timeoutMs, 120_000),

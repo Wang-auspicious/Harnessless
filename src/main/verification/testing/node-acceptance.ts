@@ -39,6 +39,7 @@ export type NodeScope = {
 interface Proof {
   systemEvidence?: string;
   systemTree?: string;
+  visualEvidence?: string[];
   executionTree?: string;
   workflowId?: string;
   bindingId?: string;
@@ -440,11 +441,19 @@ export function nodeAcceptancePlan(
             '独立回执引文与步骤不匹配。用 qa_acceptance_run mode=node 对原候选复核该步骤，无需代码修订或额外命令。',
         };
       const targets = declaredOutputs(t, parent);
+      const cited = proof.output?.file;
+      const ownTest =
+        cited &&
+        parent?.stepReview === 'batch' &&
+        parent.integratedTree === proof.executionTree &&
+        parent.fileScope?.includes(cited) &&
+        taskTestFile.test(cited);
       const wrongFile =
         proof.result === 'failed' &&
-        proof.output?.file &&
+        cited &&
         targets.length &&
-        !targets.includes(proof.output.file);
+        !targets.includes(cited) &&
+        !ownTest;
       return {
         state: proof.result,
         reason: wrongFile
@@ -572,6 +581,27 @@ function executionPrerequisite(owner: SessionPlanTaskItem) {
   return {...data, action: 'dispatch' as const};
 }
 
+const taskTestFile = /\.(?:test|spec|verify)\.[cm]?[jt]sx?$/i;
+
+export function nodeRepairFindings(
+  tasks: readonly SessionPlanTaskItem[],
+  ownerId: string,
+) {
+  return tasks.flatMap(t =>
+    (t.parentId ?? t.id) === ownerId &&
+    t.acceptance?.state === 'failed' &&
+    t.acceptance.receipt
+      ? [
+          {
+            step: t.id,
+            reason: t.acceptance.reason,
+            receipt: t.acceptance.receipt,
+          },
+        ]
+      : [],
+  );
+}
+
 export function nextNode(
   phases: readonly Phase[],
   mode: 'task' | 'step' = 'task',
@@ -606,9 +636,16 @@ export function nextNode(
           ? {
               ...executionPrerequisite(owner),
               action: 'repair' as const,
-              step: next.id,
-              reason: next.acceptance?.reason,
-              receipt: next.acceptance?.receipt,
+              failures: nodeRepairFindings(tasks, owner.id),
+              browserChecks: tasks
+                .filter(
+                  t =>
+                    !t.parentId &&
+                    t.workflowId === owner.workflowId &&
+                    t.deps?.includes(owner.id) &&
+                    t.verifyCommand?.startsWith('npx playwright test '),
+                )
+                .map(t => t.id),
             }
           : undefined,
   };
@@ -824,6 +861,13 @@ export function frozenReviewArtifacts(
   return inScope;
 }
 
+export interface EntryPreview {
+  command: string;
+  browser: string;
+  status: number;
+  images: import('../../../shared/testing-types.ts').TestArtifact[];
+}
+
 export async function verifyPlanNode(input: {
   store: ForgeStore;
   scope: NodeScope;
@@ -841,6 +885,9 @@ export async function verifyPlanNode(input: {
     citationIssue?: (text: string) => string | undefined,
   ) => Promise<{text: string; receipt: ReviewReceipt}[]>;
   acceptance?: () => Promise<readonly QualityAcceptanceCard[]>;
+  previewEntry?: (
+    owner: SessionPlanTaskItem,
+  ) => Promise<EntryPreview | undefined> | undefined;
   readSystemFile?: (evidence: string, index: number) => Uint8Array;
 }) {
   const {store, scope, reviewer} = input;
@@ -902,9 +949,7 @@ export async function verifyPlanNode(input: {
   const targets = declaredOutputs(selected, parent);
   const testFiles =
     batch && tree && targets.length
-      ? (owner.fileScope ?? []).filter(file =>
-          /\.(?:test|spec|verify)\.[cm]?[jt]sx?$/i.test(file),
-        )
+      ? (owner.fileScope ?? []).filter(file => taskTestFile.test(file))
       : [];
   const artifacts = input.artifacts ?? [];
   const scoped =
@@ -988,22 +1033,13 @@ export async function verifyPlanNode(input: {
       file.endsWith('.tsv')
     )
       throw Error('仅可复核当前已验证树内的冻结文本交付物。');
-    const blob = tree + ':' + file;
-    const size = Number(
-      await git.git(scope.workspace, ['cat-file', '-s', blob]),
+    const bytes = await git.readTreeFile(
+      scope.workspace,
+      tree,
+      file,
+      Math.min(remaining, 24 * 1024 * 1024),
     );
-    if (
-      !Number.isSafeInteger(size) ||
-      size <= 0 ||
-      size > 24 * 1024 * 1024 ||
-      size > remaining
-    )
-      throw Error('当前树中的产物为空或超出复核限制。');
-    const bytes = Buffer.from(
-      await git.git(scope.workspace, ['cat-file', 'blob', blob]),
-    );
-    if (bytes.length !== size) throw Error('读取集成产物不完整。');
-    remaining -= size;
+    remaining -= bytes.length;
     samples.push({
       file,
       excerpt: sample(bytes, testFiles.includes(file) ? 18000 : 22000),
@@ -1106,7 +1142,11 @@ export async function verifyPlanNode(input: {
     tree &&
     owner.fileScope?.length &&
     owner.fileScope.every(f => /\.md$/i.test(f));
-  if (docsOnly && checkpoint) {
+  if (
+    tree &&
+    checkpoint &&
+    (docsOnly || owner.fileScope?.includes('README.md'))
+  ) {
     const entry = await git.git(scope.workspace, [
       'ls-tree',
       tree,
@@ -1257,12 +1297,29 @@ export async function verifyPlanNode(input: {
         problems: [],
       };
   }
+  const startup =
+    checkpoint &&
+    input.independently &&
+    !visualSteps.length &&
+    pending.some(needsVisualEvidence) &&
+    !store.getMeta('node-browser:' + checkpoint.executor.workerId + ':' + tree)
+      ? await input.previewEntry?.(owner)
+      : undefined;
+  const refreshedStartup =
+    startup &&
+    ![...latest(store, scope).values()].some(
+      proof =>
+        proof.thread === owner.linkedThreadId &&
+        proof.executionTree === tree &&
+        proof.visualEvidence?.includes(startup.images[0]!.sha256),
+    );
   const rejected = pending.find(
     t => t.acceptance?.state === 'failed' && t.acceptance.receipt,
   );
   if (
     checkpoint &&
     rejected &&
+    !refreshedStartup &&
     input.independently &&
     !input.artifacts?.length &&
     !/缺少该需求在当前版本|未引用系统实测截图|引用的是辅助材料|未找到需求原文|未找到交付产物|上次复核引用了/.test(
@@ -1343,6 +1400,9 @@ export async function verifyPlanNode(input: {
       tree,
       checkpoint.raw,
       regression ?? null,
+      ...(startup
+        ? [startup.command, startup.browser, startup.images.map(f => f.sha256)]
+        : []),
       currentSystem
         ? [
             currentSystem.id,
@@ -1385,7 +1445,7 @@ export async function verifyPlanNode(input: {
               evidence.command,
             ))
         ? evidence.images
-        : [];
+        : (startup?.images ?? []);
     const review = async (dir?: string) => {
       const images = captures.map((img, i) => {
         const bytes = Buffer.from(img.base64, 'base64');
@@ -1418,7 +1478,15 @@ export async function verifyPlanNode(input: {
                       cases: report.cases,
                     })),
                 }
-              : {command: evidence?.command, cases: evidence?.cases}),
+              : startup
+                ? {
+                    command: startup.command,
+                    status: startup.status,
+                    browser: startup.browser,
+                    scope:
+                      'Initial page in the integrated candidate only. Inspect the rendered entry and its source wiring. This capture cannot establish later interactions or replace the separately assigned Playwright suite.',
+                  }
+                : {command: evidence?.command, cases: evidence?.cases}),
             screenshots: captures.map(({name, sha256}) => ({name, sha256})),
           },
         });

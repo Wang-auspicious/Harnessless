@@ -35,6 +35,7 @@ import {
 import type {ConversationPlanItem, V4SseEvent} from '../../shared/v4-types.ts';
 import {
   failedCandidateCheck,
+  nodeRepairFindings,
   historicalSignoffs,
   nodeAcceptancePlan,
 } from '../verification/testing/node-acceptance.ts';
@@ -1807,6 +1808,10 @@ export function failedIntegratedNode(
       commit: String(cp.commit),
       previousCommit: String(cp.commit),
       taskId: String(cp.taskId),
+      failures: nodeRepairFindings(
+        plan.phases.flatMap(p => p.tasks),
+        cp.code,
+      ),
       system: undefined,
     };
   const system = acceptance

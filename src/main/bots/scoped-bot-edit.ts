@@ -148,27 +148,44 @@ export function diagnoseFileScopeError(
   return null;
 }
 
-export function protectTest(before: string, after: string) {
+const protectedTestLine =
+  /\b(?:test|it|describe|assert|expect|timeout|threshold|snapshot)\b|\b(?:AC|REQ)-|\.to[A-Z]/i;
+
+function protectedTestIssue(before: string, after: string) {
   const bypass =
     /(?:\.\s*(?:skip|only|fixme|todo|slow|setTimeout)|\b(?:xit|xdescribe|updateSnapshots))\b/;
   const lines = (s: string) => s.split(/\r?\n/).map(l => l.trim());
+  const original = lines(before);
   const remaining = lines(after);
-  if (remaining.some(l => bypass.test(l) && !lines(before).includes(l)))
-    return false;
+  if (remaining.some(l => bypass.test(l) && !original.includes(l)))
+    return 'Do not disable tests, restrict execution, or override timeouts.';
   let cursor = 0;
-  for (const line of lines(before)) {
-    if (
-      !/\b(?:test|it|describe|assert|expect|timeout|threshold|snapshot)\b|\b(?:AC|REQ)-|\.to[A-Z]/i.test(
-        line,
-      )
-    )
-      continue;
+  for (const line of original) {
+    if (!protectedTestLine.test(line)) continue;
     const i = remaining.indexOf(line, cursor);
-    if (i < 0) return false;
+    if (i < 0)
+      return (
+        'Keep all test, assertion and attachment lines verbatim in order. First missing or changed line (data): ' +
+        JSON.stringify(line.slice(0, 512))
+      );
     cursor = i + 1;
   }
-  return true;
 }
+
+export function protectTest(before: string, after: string) {
+  return !protectedTestIssue(before, after);
+}
+
+export function browserDraftIssue(
+  before: string,
+  after: string,
+  allowFixture: boolean,
+) {
+  if (!allowFixture && !after.startsWith(before))
+    return 'The saved test has no failed runtime check. Return only an append entry containing new cases. The host will restore the complete draft unchanged. Do not regenerate or reformat it.';
+  return protectedTestIssue(before, after);
+}
+
 function literalTests(text: string, appendedOnly = false) {
   const titles = new Set<string>();
   try {
@@ -572,6 +589,7 @@ export function parseFileEdits(
   sources: Map<string, string | null>,
   documentMap = false,
   frozenTests = false,
+  frozenPrefixes?: ReadonlyMap<string, string>,
 ): EditValidation {
   if (frozenTests && !text.trim())
     return {reason: 'EMPTY_PROPOSAL: empty text'};
@@ -655,6 +673,16 @@ export function parseFileEdits(
           'Use replacements for existing files and content for new files: ' +
           path,
       };
+    if (
+      frozenTests &&
+      frozenPrefixes?.has(path) &&
+      !Array.isArray(replacements)
+    )
+      return {
+        reason:
+          'INVALID_EDIT_FORMAT: Use replacements within the unintegrated suffix only: ' +
+          path,
+      };
     let next: string;
     if (append !== undefined) {
       const original = sources.get(path);
@@ -684,9 +712,16 @@ export function parseFileEdits(
       replacements.length &&
       content === undefined
     ) {
-      const source = sources.get(path);
-      if (source === null || source === undefined)
+      const original = sources.get(path);
+      if (original === null || original === undefined)
         return {reason: '新增文件缺少完整内容'};
+      const prefix =
+        frozenTests && path.startsWith('tests/')
+          ? (frozenPrefixes?.get(path) ?? '')
+          : '';
+      if (!original.startsWith(prefix))
+        return {reason: 'SCOPE_CONFLICT: 测试基线已变化'};
+      const source = original.slice(prefix.length);
       next = source;
       const crlf = source.includes('\r\n');
       const mixed = crlf && /(^|[^\r])\n/.test(source);
@@ -758,9 +793,21 @@ export function parseFileEdits(
           };
         next = next.slice(0, first) + after + next.slice(first + before.length);
       }
+      next = prefix + next;
     } else {
       return {reason: '文件缺少唯一的修改方式'};
     }
+    const locked = frozenTests && frozenPrefixes?.get(path);
+    if (
+      locked &&
+      (!next.startsWith(locked) || !protectTest(sources.get(path)!, next))
+    )
+      return {
+        reason:
+          'INVALID_EDIT_FORMAT: ' +
+          path +
+          ' 只能修订未集成的追加段，保留已提交前缀及全部测试和断言。',
+      };
     if (next.includes('\0')) return {reason: path + ' 含有空字节'};
     const bytes = Buffer.byteLength(next);
     if (bytes > MAX_FILE_BYTES)
@@ -1216,6 +1263,41 @@ async function runScopedEdit(
     for (const edit of previous?.edits ?? []) {
       proposedSources.set(edit.path, edit.content);
     }
+    const frozenPrefixes = new Map<string, string>();
+    if (previous && input.frozen)
+      for (const {path, content} of previous.edits) {
+        const committed = sources.get(path);
+        if (
+          path.startsWith('tests/') &&
+          committed &&
+          content.startsWith(committed) &&
+          content.slice(committed.length).trim()
+        )
+          frozenPrefixes.set(path, committed);
+      }
+    const browserDraft =
+      previous && !input.repair && input.frozen?.taskTest
+        ? previous.edits.find(
+            edit =>
+              sources.get(edit.path) === null &&
+              /^tests\/[\w-]+\.spec\.[cm]?js$/.test(edit.path) &&
+              input
+                .frozen!.taskTest!.split(' && ')
+                .includes('npx playwright test ' + edit.path),
+          )
+        : undefined;
+    const browserFixture = !!(
+      browserDraft &&
+      input.failedProposalLog &&
+      /^(?:验证失败。分支|Verification failed on )/.test(
+        input.failedProposalLog,
+      ) &&
+      !/超时：是|timeout true/.test(input.failedProposalLog) &&
+      input.failedProposalLog.includes(
+        'npx playwright test ' + browserDraft.path,
+      ) &&
+      /"failed"|Error: expect\(|Test timeout/.test(input.failedProposalLog)
+    );
     const draftCase =
       previous &&
       input.frozen?.taskTest &&
@@ -1242,7 +1324,10 @@ async function runScopedEdit(
         ' The saved failed proposal contains a provisional new test in ' +
         draftCase.path +
         ' absent from the committed baseline. For this test only, if the failure is a setup defect, use exact replacements inside its failing case. Restore correct fixture data or order of setup and actions. Preserve every original assertion verbatim, in order, with full execution and the same or stronger checks at their intended stages. No change to any passing case. Do not change production to accommodate a faulty fixture. Never change the acceptance contract. If it is an implementation defect, change only production code.'
-      : frozenEditProtocol;
+      : frozenEditProtocol +
+        (frozenPrefixes.size
+          ? ' For entries with committedPrefix, only that exact prefix is committed. The host has already read it from Git and will preserve it. content is the saved unintegrated suffix ONLY. For that suffix use replacements with unique exact anchors relative to content, never append a duplicate test. Keep all test cases, actions and assertions intact. Never request Git or file tools.'
+          : '');
     const sourceBytes = [...proposedSources.values()].reduce(
       (sum, content) => sum + Buffer.byteLength(content ?? ''),
       0,
@@ -1516,7 +1601,7 @@ async function runScopedEdit(
       : input.frozen?.inheritedSuite
         ? 'The host reruns the frozen regression suite from dependency commits. Do not modify tests or report unobserved results.\n'
         : input.frozen?.taskTest || (initialization && !initialization.http)
-          ? 'For new tests write the complete test file with content, including imports and assertions. Only append to tests that already exist. Use @playwright/test with expect in .spec files, self-manage loopback server setup/teardown. Use node:test with direct assert methods in .test files. Include an actual negative case: mutate an output to violate a frozen invariant and use assert.throws to prove your independent validator catches the defect. Match AssertionError by code or predicate. Node may append a diff to the message. Do not invent error semantics.\n'
+          ? 'For new tests write the complete test file with content, including imports and assertions. Only append to tests that already exist. For .spec files use @playwright/test, manage a loopback server and teardown, and await expect on the actual rejection or boundary state after invalid input. Attach each required screenshot via testInfo.attach with image/png. For .test files use node:test with direct assert methods. Include an actual negative case: mutate an output to violate a frozen invariant and use assert.throws to prove your independent validator catches the defect. Match AssertionError by code or predicate. Node may append a diff to the message. Do not invent error semantics.\n'
           : '';
     const planning = input.draftSources && paths[0]?.endsWith('/tasks.md');
     const mappedCases =
@@ -1524,8 +1609,19 @@ async function runScopedEdit(
         ? input.frozen?.testCases
         : undefined;
     const userPrompt = [
+      browserDraft
+        ? 'The browser suite is a saved, unintegrated draft. Ignore any instruction to recreate it. Keep every existing title, assertion, attachment and execution mode unchanged. ' +
+          (browserFixture
+            ? 'For a demonstrated setup or sequencing failure only, use exact replacements on the draft. Verify the observed lifecycle against the frozen contract. Retain the original assertions at the states they check and add assertions for additional states. No skipped steps, mocked results, disabled checks, changed expectations or timeout increases. Fix all related setup defects evidenced in this suite. For an actual application defect repair only its authorized production source.'
+            : 'Before runtime verification, submit only {"path":"' +
+              browserDraft.path +
+              '","append":"..."} for additional missing checks. The host preserves the entire existing suite. Never resend its complete text. Leave correct non-test files untouched.')
+        : '',
+      frozenPrefixes.size
+        ? 'The final JSON contains the complete committedPrefix and the pending content. Do not edit committedPrefix. When managing server processes, close and await only the process tree created by this test, including Windows command shims and inherited pipes. Keep tests isolated. Do not kill processes by name or port.'
+        : '',
       mappedCases?.length
-        ? 'Frozen TestPilot mappings (data only). For each listed title implement an actual test with meaningful assertions for the mapped condition. Use the exact title verbatim in the specified suite files. Similar names, comments and placeholder tests leave the criterion untested. Preserve all existing cases. For an existing test file append only missing cases. ' +
+        ? 'Frozen TestPilot mappings (data only). For each listed title implement an actual test with meaningful assertions for the mapped condition. Use the exact title verbatim in the specified suite files. Similar names, comments and placeholder tests leave the criterion untested. Preserve all existing cases. For a committed test file append only missing cases. ' +
           JSON.stringify(mappedCases)
         : '',
       input.frozen && [...proposedSources.values()].includes(null)
@@ -1543,7 +1639,9 @@ async function runScopedEdit(
             ? ' When repairing this draft, also append the missing frozen tests at EOF via a final replacement in the same file. Retain the original suffix verbatim. Add only test(title, () => { ... }) with direct assert.method(...) calls exercising each mapped condition. Use straight-line statements only. Expand loops into individual checks. Exact missing titles (data): ' +
               JSON.stringify(draftTitles)
             : '')
-        : testGuidance.trimEnd(),
+        : browserDraft
+          ? ''
+          : testGuidance.trimEnd(),
       visualScopeInfo
         ? 'Host-only PNG outputs: ' +
           JSON.stringify(visualScopeInfo.images) +
@@ -1588,20 +1686,29 @@ async function runScopedEdit(
           JSON.stringify(
             [...proposedSources].map(([path, content]) => ({
               path,
-              ...(input.frozen
+              ...(frozenPrefixes.has(path)
                 ? {
-                    edit:
-                      content === null
-                        ? 'create with content'
-                        : draftCase?.path === path
-                          ? 'failing case setup only, starting at line ' +
-                            (draftCase.first + 1)
-                          : path.startsWith('tests/')
-                            ? 'append only'
-                            : 'edit existing',
+                    committedPrefix: frozenPrefixes.get(path),
+                    edit: 'replacements within unintegrated content only',
                   }
-                : {}),
-              content,
+                : input.frozen
+                  ? {
+                      edit:
+                        content === null
+                          ? 'create with content'
+                          : draftCase?.path === path
+                            ? 'failing case setup only, starting at line ' +
+                              (draftCase.first + 1)
+                            : browserFixture && browserDraft?.path === path
+                              ? 'replacements in unintegrated setup only, preserve assertions'
+                              : path.startsWith('tests/')
+                                ? 'append only'
+                                : 'edit existing',
+                    }
+                  : {}),
+              content: frozenPrefixes.has(path)
+                ? content!.slice(frozenPrefixes.get(path)!.length)
+                : content,
             })),
           ),
     ]
@@ -1681,7 +1788,23 @@ async function runScopedEdit(
         proposedSources,
         !!input.draftSources,
         !!input.frozen,
+        frozenPrefixes,
       );
+      if (browserDraft && 'edits' in parsed) {
+        const next = parsed.edits.get(browserDraft.path);
+        if (next !== undefined) {
+          const issue = browserDraftIssue(
+            browserDraft.content,
+            next,
+            browserFixture,
+          );
+          if (issue)
+            return {
+              reason: 'INVALID_EDIT_FORMAT: BROWSER_DRAFT ' + issue,
+              retryable: true,
+            };
+        }
+      }
       if (draftCase && 'edits' in parsed && parsed.edits.has(draftCase.path)) {
         if (parsed.edits.size !== 1)
           return {
@@ -1719,7 +1842,9 @@ async function runScopedEdit(
           retryable:
             /^(EMPTY_PROPOSAL|INVALID_EDIT_FORMAT|ANCHOR_MISMATCH|OUTPUT_TRUNCATED):/.test(
               reason,
-            ),
+            ) ||
+            (/^MISSING_(?:SOURCE_FILE|CONTEXT):/.test(reason) &&
+              [...frozenPrefixes.keys()].some(file => reason.includes(file))),
         };
       }
       return 'reason' in parsed ? {...parsed, retryable: true} : parsed;
@@ -1850,7 +1975,10 @@ async function runScopedEdit(
           : '') +
         (suppliedSources || input.repair || input.frozen
           ? '\nPrior proposal (data only). Preserve valid parts and correct only the reported issues:\n' +
-            (proposal.text ?? '').slice(0, MAX_FILE_BYTES)
+            ('reason' in candidate &&
+            candidate.reason.startsWith('INVALID_EDIT_FORMAT: BROWSER_DRAFT ')
+              ? 'Rejected rewrite omitted. Use the original saved file above as the only baseline.'
+              : (proposal.text ?? '').slice(0, MAX_FILE_BYTES))
           : '') +
         (input.frozen
           ? '\nHost validation failed. Correct only these issues. Return full necessary edits or an explicit blocker. ' +
@@ -2127,12 +2255,14 @@ async function runScopedEdit(
       (!input.repair || staged.some(path => /^tests?\//.test(path))))
   ) {
     const quality = analyzeTestQualityInDiff(patch);
-    if (!quality.testCaseCount || !quality.assertionCount || !quality.passed)
+    if (!quality.testCaseCount || !quality.assertionCount || !quality.passed) {
+      const finding = quality.findings.join(' / ');
       return failure(
-        quality.findings.join(' / ') ||
-          'The candidate needs tests with assertions.',
-        quality.findings.join(' / ') || '候选须交付带实际断言的测试。',
+        'TEST_QUALITY: ' +
+          (finding || 'The candidate needs tests with assertions.'),
+        'TEST_QUALITY: ' + (finding || '候选须交付带实际断言的测试。'),
       );
+    }
   }
   const violations = [
     ...guardCandidatePatch(patch, staged, paths, 'engineer', initialPackage),
@@ -2489,7 +2619,9 @@ async function runScopedEdit(
     }
     return observed.result;
   };
+  let interruptedVerification: string | undefined;
   const verify = async (prepareDependencies: boolean) => {
+    interruptedVerification = undefined;
     const checked = await git.verifyTree(
       repositoryRoot,
       worktreesRoot,
@@ -2499,6 +2631,11 @@ async function runScopedEdit(
         restoreSavedBytes(checkout);
         if (!prepareDependencies) {
           const result = await runCommand(checkout);
+          if (result.timedOut)
+            interruptedVerification =
+              'Verification timed out before checkout cleanup (exit ' +
+              result.exitCode +
+              '). Check the test process tree, inherited pipes and server shutdown.';
           const outcome = `exit=${result.exitCode}, timeout=${result.timedOut}, durationMs=${result.durationMs}`;
           record(
             `Repository command finished (${outcome}).`,
@@ -2552,8 +2689,15 @@ async function runScopedEdit(
     verification = await verify(false);
   } catch (error) {
     if (!verificationStillCurrent()) return staleVerification();
-    const detail = error instanceof Error ? error.message : String(error);
-    input.incompleteCheck?.(verificationFailure(detail));
+    const detail = [
+      interruptedVerification,
+      error instanceof Error ? error.message : String(error),
+    ]
+      .filter(Boolean)
+      .join(' ');
+    input.incompleteCheck?.(
+      interruptedVerification ? 'diagnosis' : verificationFailure(detail),
+    );
     return failure(
       `Isolated candidate verification did not finish: ${detail.slice(0, 600)}`,
       `隔离候选验证未能完成：${detail.slice(0, 600)} 原提案可从本线程续修。`,

@@ -1,4 +1,7 @@
-import {MAX_TEST_ARTIFACTS} from './executor.ts';
+import {BrowserArtifacts, MAX_TEST_ARTIFACTS} from './executor.ts';
+import type {EntryPreview} from './node-acceptance.ts';
+import {verifyDocumentedStart} from '../../spec-workflow/static-entry-verification.ts';
+import type {SessionPlanTaskItem} from '../../../shared/session-plan-types.ts';
 import {dependencySource} from '../../bots/frozen-recovery.ts';
 import {
   diagnoseAssertion,
@@ -39,13 +42,16 @@ import {
   frozenDispatch,
 } from '../../orchestration/coding-budget.ts';
 import {randomUUID} from 'node:crypto';
-import {lstatSync, realpathSync, statSync} from 'node:fs';
+import {lstatSync, readFileSync, realpathSync, statSync} from 'node:fs';
 import {join} from 'node:path';
 import type {FrozenExecution} from '../../spec-workflow/frozen-execution.ts';
 import {
   bootstrapTestFile,
   frozenTestFiles,
+  initialPackageMatches,
+  nodeTestFiles,
   protectedTestPath,
+  taskDependencies,
 } from '../../spec-workflow/initial-verification.ts';
 import {sha256Canonical} from '../../core/canonical-json.ts';
 import {TaskGitCandidate} from '../../git/task-git-candidate.ts';
@@ -335,6 +341,140 @@ export class RunAcceptance {
         ),
       }),
     };
+  }
+
+  async previewNode(
+    sessionId: string,
+    owner: SessionPlanTaskItem,
+    signal?: AbortSignal,
+  ) {
+    const {workflowId, bindingId, fileScope, linkedThreadId, integratedTree} =
+      owner;
+    if (
+      process.env.HARNESSLESS_ALLOW_TRUSTED_TESTPILOT !== '1' ||
+      !workflowId ||
+      !bindingId ||
+      !fileScope ||
+      !linkedThreadId ||
+      !integratedTree
+    )
+      return;
+    const resolve = () => {
+      const session = this.store.v4.getSessionOrThrow(sessionId);
+      const workflow = this.specs.getWorkflow(workflowId);
+      const repo = session.repoId && this.store.getRepository(session.repoId);
+      if (
+        !repo ||
+        session.sessionKind !== 'workspace' ||
+        workflow.status !== 'handed_off' ||
+        workflow.userInput?.sessionId !== sessionId ||
+        workflow.repoId !== session.repoId ||
+        !workflow.integrity?.ok ||
+        rootKey(workflow.workspacePath) !== rootKey(session.workspacePath) ||
+        rootKey(repo.localPath) !== rootKey(workflow.workspacePath)
+      )
+        return;
+      const execution = boundTaskExecution(this.store, sessionId, {
+        workflowId,
+        taskId: bindingId,
+        code: owner.id,
+        frozenAt: workflow.freezeManifest?.frozenAt,
+      });
+      const cp = execution?.receipt;
+      if (
+        !cp ||
+        execution.status !== 'ready' ||
+        execution.id !== linkedThreadId ||
+        cp.tree !== integratedTree ||
+        !nodeTestFiles(cp.taskTest ?? '').length
+      )
+        return;
+      const plan = frozenExecution(
+        workflow,
+        bindingId,
+        fileScope,
+        repo.verifyCommand,
+      );
+      const start = plan.entry?.scripts?.start;
+      if (
+        !plan.entry ||
+        plan.entry.http ||
+        !start ||
+        !/^node (?:[\w-]+\/)*[\w-]+\.[cm]?js$/.test(start) ||
+        !fileScope.includes(start.slice(5)) ||
+        !plan.card.includes('npm start') ||
+        plan.taskTest !== cp.taskTest ||
+        plan.entry.command !== cp.command ||
+        plan.fingerprint !== JSON.parse(cp.raw).fingerprint ||
+        !plan.rows.some(
+          t =>
+            t.verifyCommand?.startsWith('npx playwright test ') &&
+            taskDependencies(t, plan.rows).has(owner.id),
+        )
+      )
+        return;
+      return {root: repo.localPath, cp, start, entry: plan.entry};
+    };
+    const current = resolve();
+    if (!current) return;
+    const {root, cp, start, entry} = current;
+    const key =
+      'node-entry:' +
+      sha256Canonical([sessionId, linkedThreadId, cp.eventId, cp.raw]);
+    const load = () => this.store.getMeta<EntryPreview>(key);
+    const saved = load();
+    if (saved) return saved;
+    const checked = await this.git.verifyTree(
+      root,
+      this.worktreesRoot,
+      cp.commitSha,
+      cp.tree,
+      async cwd => {
+        const manifest = join(cwd, 'package.json');
+        if (
+          !lstatSync(manifest).isFile() ||
+          !initialPackageMatches(readFileSync(manifest, 'utf8'), entry)
+        )
+          return conflict('The frozen startup command changed.');
+        return verifyDocumentedStart(this.runner, cwd, start.slice(5), {
+          signal,
+        });
+      },
+    );
+    const result = checked.result;
+    if (
+      checked.inputsChanged ||
+      result.exitCode !== 0 ||
+      result.timedOut ||
+      signal?.aborted ||
+      resolve()?.cp.raw !== cp.raw
+    )
+      return conflict(
+        '未取得同一集成候选的启动页实测，检查启动命令、页面资源及浏览器。',
+      );
+    const proof = JSON.parse(result.stdout);
+    const images = new BrowserArtifacts();
+    images.screenshot('startup-1280.png', proof.png);
+    if (
+      images.error ||
+      !images.files.length ||
+      proof.start !== start ||
+      proof.status !== 200 ||
+      typeof proof.browser !== 'string'
+    )
+      return conflict('启动页取证不完整。');
+    return this.store.atomic(() => {
+      const prior = load();
+      if (prior) return prior;
+      const receipt = {
+        command: start,
+        status: proof.status,
+        browser: proof.browser,
+        images: images.files,
+      };
+      this.store.setMeta(key, receipt);
+      return receipt;
+    });
   }
 
   async baseline(sessionId: string, workflowId: string) {

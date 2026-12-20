@@ -217,6 +217,18 @@ export function frozenExecution(
         task.reqIds,
       ),
       card,
+      ...(wf.userInput
+        ? {
+            readOnlyDependents: rows
+              .filter(row => row.deps.includes(task.id))
+              .map(row => ({
+                id: row.id,
+                scope: row.scope,
+                requirements: row.reqIds,
+                verification: row.verifyCommand,
+              })),
+          }
+        : {}),
       documents: [{name: 'test.md', content: qa}, ...documents],
     }),
   };

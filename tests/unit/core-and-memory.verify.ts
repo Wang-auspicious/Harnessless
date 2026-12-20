@@ -327,6 +327,29 @@ describe('Core Domain & Cognitive Memory Invariants', () => {
     ].join('\n');
     assert.equal(analyzeTestQualityInDiff(solidTests).passed, true);
 
+    const browserTests = (check: string) =>
+      analyzeTestQualityInDiff(
+        [
+          '+++ b/tests/form.spec.mjs',
+          "+test('save', async () => { await expect(submit).toBeEnabled(); });",
+          "+test('输入不能为空', async () => {",
+          '+  await expect(form).toBeVisible();',
+          '+  ' + check,
+          '+});',
+        ].join('\n'),
+      );
+    const check =
+      "await expect(page.getByRole('alert')).toContainText('输入不能为空');";
+    assert.equal(browserTests(check).passed, true);
+    for (const line of [
+      '// ' + check,
+      JSON.stringify(check),
+      "await expect(page.getByText('不能为空')).toHaveText('提交成功');",
+      "await expect('不能为空').toHaveText('不能为空');",
+      "await expect(alert).not.toHaveText('不能为空');",
+    ])
+      assert.equal(browserTests(line).passed, false);
+
     const tmpWs = mkdtempSync(join(tmpdir(), 'harnessless-cycle-'));
     try {
       mkdirSync(join(tmpWs, 'src'), {recursive: true});

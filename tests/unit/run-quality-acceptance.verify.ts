@@ -1,9 +1,13 @@
+import {createHash} from 'node:crypto';
 import {missingTestTitles} from '../../src/main/bots/scoped-bot-edit.ts';
 import {scopedTestCases} from '../../src/main/spec-workflow/frozen-execution.ts';
 import {testFindings} from '../../src/main/verification/testing/quality-findings.ts';
 import {decideTestGate} from '../../src/main/verification/testing/report.ts';
 import {TaskGitCandidate} from '../../src/main/git/task-git-candidate.ts';
-import {extendsSuite} from '../../src/main/verification/testpilot-candidate.ts';
+import {
+  extendsSuite,
+  pinnedBrowserManifest,
+} from '../../src/main/verification/testpilot-candidate.ts';
 import {
   failedAssertion,
   diagnosedFinding,
@@ -36,6 +40,39 @@ import {
   previewMeasurements,
   readTableCheck,
 } from '../../src/main/verification/testing/table-check.ts';
+
+test('only the pinned dependency-free candidate can borrow the exact Playwright runner for offline staging', () => {
+  const manifest = Buffer.from('{"scripts":{"start":"node app.mjs"}}');
+  const lock = Buffer.from(
+    '{"packages":{"":{"dependencies":{"@playwright/test":"1.58.0"}},"node_modules/@playwright/test":{"version":"1.58.0"}}}',
+  );
+  const pin = createHash('sha256')
+    .update(manifest)
+    .update('\n')
+    .update(lock)
+    .digest('hex');
+  const staged = pinnedBrowserManifest(manifest, lock, pin);
+  assert.deepEqual(JSON.parse(staged.toString()), {
+    private: true,
+    dependencies: {'@playwright/test': '1.58.0'},
+  });
+  assert.equal(manifest.toString(), '{"scripts":{"start":"node app.mjs"}}');
+  assert.throws(
+    () => pinnedBrowserManifest(Buffer.from('{}'), lock, pin),
+    /changed/,
+  );
+  assert.throws(
+    () => pinnedBrowserManifest(manifest, Buffer.from('{}'), pin),
+    /changed/,
+  );
+  const deps = Buffer.from('{"dependencies":{"example":"1.0.0"}}');
+  const another = createHash('sha256')
+    .update(deps)
+    .update('\n')
+    .update(lock)
+    .digest('hex');
+  assert.equal(pinnedBrowserManifest(deps, lock, another), deps);
+});
 
 test('TSV previews count quoted records without inventing acceptance targets', () => {
   const root = mkdtempSync(join(tmpdir(), 'hl-measure-'));
@@ -514,6 +551,17 @@ test('combines real operations', () => assert.equal(add(add(2, 3), add(1, 4)), 1
     const entry = passed.reports[0]!;
     const plan = selected.suites.get(entry.key)!;
     const cases = entry.report.cases.map(c => ({...c, name: 'adds operands'}));
+    const mixedFailures = decideTestGate({
+      ...entry.report,
+      plan,
+      exitCode: 1,
+      cases: [
+        {...cases[0]!, status: 'failed'},
+        {...cases[0]!, name: 'next', status: 'skipped'},
+      ],
+    });
+    assert.equal(mixedFailures.decision, 'REVIEW_REQUIRED');
+    assert.equal(mixedFailures.passed, false);
     const gate = decideTestGate({...entry.report, plan, cases});
     assert.equal(gate.acceptance[criterion.id], 'not_run');
     assert.equal(gate.decision, 'FAIL');

@@ -200,6 +200,7 @@ export async function readReviewPage(
   tool: string,
   args: Record<string, unknown>,
   visible?: (path: string, directory: boolean) => boolean,
+  integrated?: {file: string; tree: string},
 ): Promise<string> {
   const path = args.path;
   const start = args.start ?? 1;
@@ -230,6 +231,32 @@ export async function readReviewPage(
   }
   if (tool !== 'review_read_file')
     throw new Error('Unknown repository review tool.');
+  if (integrated) {
+    if (integrated.file !== path) throw Error('Integrated file changed.');
+    const {TaskGitCandidate} = await import('../git/task-git-candidate.ts');
+    const {SandboxProcessRunner} =
+      await import('../verification/sandbox/process-runner.ts');
+    const {redactEvidence} =
+      await import('../verification/testing/quality-findings.ts');
+    const git = new TaskGitCandidate(new SandboxProcessRunner());
+    const bytes = await git.readTreeFile(
+      scope.root,
+      integrated.tree,
+      path,
+      128_000,
+    );
+    return (
+      'Integrated tree ' +
+      integrated.tree +
+      ' (verified output, not a pending proposal)\n' +
+      numberedPage(
+        path,
+        redactEvidence(new TextDecoder('utf-8', {fatal: true}).decode(bytes)),
+        start - 1,
+        args,
+      )
+    );
+  }
   const file = await browserFilePreview(scope, path);
   if (file.kind !== 'text')
     throw new Error(`Cannot review ${file.kind} file as text: ${path}`);

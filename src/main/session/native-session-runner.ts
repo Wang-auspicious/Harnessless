@@ -226,7 +226,7 @@ function nodeAction(node: NonNullable<ReturnType<typeof nextNode>>) {
     );
   if (node.action === 'repair')
     return (
-      'Inspect the rejected step. Resume the bound engineering thread with only the concrete failure and frozen scope. Do not ask for another independent review of unchanged outputs. ' +
+      'Inspect all rejected steps and the saved proposal together. Resume only the bound engineering thread to fix the in-scope code or tests. Keep all assertions. The host collects screenshots on verification. Never dispatch a text editor to collect browser evidence. If browserChecks lists dependent tasks, leave their interaction and screenshot checks to them. Finish this task and its node checks before dispatching dependents. Do not run system QA before all required suites are integrated. ' +
       JSON.stringify(node.prerequisite)
     );
   if (node.stepReview === 'batch')
@@ -3210,6 +3210,29 @@ export class NativeSessionRunner {
                 }),
               );
             }
+            const missing = hostPermission.missingSystemInputs(toolName, args);
+            if (missing?.length) {
+              const next = nextNode(currentPlan(true).phases);
+              throw Error(
+                JSON.stringify({
+                  code: 'SYSTEM_INPUTS_PENDING',
+                  missing,
+                  retryable: false,
+                  next: next
+                    ? nodeAction(next)
+                    : 'Complete the missing frozen task integrations before requesting system QA.',
+                }),
+              );
+            }
+            const stop = hostPermission.recoveryStop(toolName, args);
+            if (stop)
+              throw Error(
+                JSON.stringify({
+                  code: stop,
+                  retryable: false,
+                  next: 'No worker was started. A tool confirmation cannot change this limit. Read the original recovery card. Wait for an authorized retry. Do not resubmit or create another task.',
+                }),
+              );
             if (hostPermission.blockedReview(toolName, args))
               throw Error(
                 JSON.stringify({
@@ -3330,8 +3353,13 @@ export class NativeSessionRunner {
             delete query.description;
             chiefToolSchemas[toolName].parse(query);
           }
+          const integrated =
+            projectReader && registered
+              ? hostPermission.integratedReview(toolName, args)
+              : undefined;
           if (
             !check?.receipt &&
+            !integrated &&
             permissionMode !== 'full-access' &&
             !hostPermission.consume(toolName, args, () => {
               permission = 'manual';
@@ -3576,8 +3604,15 @@ export class NativeSessionRunner {
               args,
               (path, directory) =>
                 hostPermission.visibleEntry(args.path, path, directory),
+              integrated,
             );
             assertToolScope();
+            if (
+              integrated &&
+              integrated.tree !==
+                hostPermission.integratedReview(toolName, args)?.tree
+            )
+              throw Error('Integrated review target changed during read.');
           } else if (toolName === 'repo_inspect') {
             const repoId =
               typeof args.repoId === 'string' ? args.repoId.trim() : '';
@@ -4286,6 +4321,28 @@ export class NativeSessionRunner {
               artifacts: args.artifacts as string[] | undefined,
               readPlan: () => currentPlan().phases,
               reviewer: qa.id,
+              previewEntry: owner => {
+                if (
+                  !isCurrent() ||
+                  signal?.aborted ||
+                  !registered ||
+                  !currentRepository(this.store, registered) ||
+                  !this.getSpecWorkflows?.()
+                    ?.listWorkflows(cwd)
+                    .filter(scoped())
+                    .some(
+                      w =>
+                        w.id === owner.workflowId &&
+                        w.changeId === plan.changeId,
+                    )
+                )
+                  return;
+                return this.getRunAcceptance?.()?.previewNode(
+                  session.id,
+                  owner,
+                  signal,
+                );
+              },
               readSystemFile: (evidence, index) => {
                 const result = this.getRunAcceptance?.()?.readFile(
                   session.id,

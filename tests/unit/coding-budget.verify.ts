@@ -1,5 +1,6 @@
 import {initChiefThreadSchema} from '../../src/main/persistence/chief-thread-schema.ts';
 import {
+  browserDraftIssue,
   protectTest,
   draftCaseIssue,
   failedDraftCase,
@@ -115,6 +116,16 @@ test('frozen reservations survive restart, reject stale grants and charge only d
 });
 
 test('test edits cannot remove assertions, lower thresholds or skip failures', () => {
+  const finding =
+    'TEST_QUALITY: Happy-path-only test diff across tests/x.spec.mjs';
+  assert.equal(classifyFailure(finding, false), 'protocol');
+  assert.ok(recoveryStep('protocol', finding, false));
+  assert.equal(classifyFailure(finding, true), 'verification');
+  assert.equal(recoveryStep('blocked', finding, false), null);
+  assert.equal(
+    classifyFailure('scope violation: ' + finding, false),
+    'blocked',
+  );
   const test = "test('AC-1',()=>{\nexpect(count).toBe(8);\n});";
   for (const changed of [
     test.replace('8', '7'),
@@ -124,6 +135,18 @@ test('test edits cannot remove assertions, lower thresholds or skip failures', (
   ])
     assert.equal(protectTest(test, changed), false);
   assert.ok(protectTest(test, test + '\n// retain'));
+  const suite =
+    "test('list',async()=>{\nawait setup();\nawait expect(rows).toHaveCount(3);\n});";
+  const fixed = suite.replace('await setup()', 'await openList()');
+  assert.match(browserDraftIssue(suite, fixed, false)!, /append/);
+  assert.equal(browserDraftIssue(suite, fixed, true), undefined);
+  assert.match(
+    browserDraftIssue(suite, fixed.replace('Count(3)', 'Count(1)'), true)!,
+    /toHaveCount\(3\)/,
+  );
+  assert.ok(
+    browserDraftIssue(suite, fixed.replace('test(', 'test.skip('), true),
+  );
   const source = new Map([['src/a.js', 'const n=1;']]);
   assert.equal(
     semanticEdits(

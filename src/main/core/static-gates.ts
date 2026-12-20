@@ -8,6 +8,7 @@
 
 import {existsSync, readdirSync, readFileSync, statSync} from 'node:fs';
 import {dirname, extname, join, normalize, relative, resolve} from 'node:path';
+import {parse, type AnyNode} from 'acorn';
 
 export interface SuppressionScanResult {
   readonly blocked: boolean;
@@ -183,6 +184,52 @@ export function detectProtectedConfigEdits(
   };
 }
 
+function assertsValidationMessage(source: string) {
+  if (!/\.to(?:Have|Contain)Text\s*\(/.test(source)) return false;
+  try {
+    const nodes: AnyNode[] = [
+      parse(source, {ecmaVersion: 'latest', sourceType: 'module'}),
+    ];
+    while (nodes.length) {
+      const node = nodes.pop()!;
+      if (node.type === 'AwaitExpression') {
+        const assertion = node.argument;
+        if (
+          assertion.type !== 'CallExpression' ||
+          assertion.callee.type !== 'MemberExpression' ||
+          assertion.callee.computed ||
+          assertion.callee.property.type !== 'Identifier' ||
+          !['toHaveText', 'toContainText'].includes(
+            assertion.callee.property.name,
+          )
+        )
+          continue;
+        const expect = assertion.callee.object;
+        const message = assertion.arguments[0];
+        if (
+          expect.type === 'CallExpression' &&
+          expect.callee.type === 'Identifier' &&
+          expect.callee.name === 'expect' &&
+          ['Identifier', 'MemberExpression', 'CallExpression'].includes(
+            expect.arguments[0]?.type ?? '',
+          ) &&
+          message?.type === 'Literal' &&
+          typeof message.value === 'string' &&
+          /不能为空|不得为空|格式不正确|输入有误|无效|非法|不合法|超出范围|禁止访问|权限不足|操作失败|错误/.test(
+            message.value,
+          )
+        )
+          return true;
+      }
+      for (const child of Object.values(node).flat())
+        if (child && typeof child.type === 'string') nodes.push(child);
+    }
+  } catch {
+    // Partial diff hunks may not be parseable as JavaScript.
+  }
+  return false;
+}
+
 export function analyzeTestQualityInDiff(
   patch: string,
 ): TestQualityAnalysisResult {
@@ -199,7 +246,7 @@ export function analyzeTestQualityInDiff(
 
   let currentFile = '';
   const touchedTestFiles = new Set<string>();
-  const addedTestLines: string[] = [];
+  const addedTestLines = new Map<string, string[]>();
 
   for (const rawLine of patch.split(/\r?\n/)) {
     if (rawLine.startsWith('diff --git ')) {
@@ -219,7 +266,9 @@ export function analyzeTestQualityInDiff(
     }
     if (rawLine.startsWith('+') && TEST_FILE_RE.test(currentFile)) {
       touchedTestFiles.add(currentFile);
-      addedTestLines.push(rawLine.slice(1));
+      const lines = addedTestLines.get(currentFile) ?? [];
+      lines.push(rawLine.slice(1));
+      addedTestLines.set(currentFile, lines);
     }
   }
 
@@ -234,10 +283,10 @@ export function analyzeTestQualityInDiff(
     };
   }
 
-  const joined = addedTestLines.join('\n');
+  const sources = [...addedTestLines.values()].map(lines => lines.join('\n'));
+  const joined = sources.join('\n');
   let testCaseCount = 0;
   let assertionCount = 0;
-  let hasNegativePathCheck = false;
 
   const testCaseRe =
     /(?:^|\s)(?:it|test)\s*\(|^\s*func\s+Test[A-Z]\w*\(|^\s*(?:async\s+)?def\s+test_\w+\(/gm;
@@ -251,10 +300,10 @@ export function analyzeTestQualityInDiff(
     assertionCount += 1;
   }
 
-  hasNegativePathCheck =
+  const hasNegativePathCheck =
     /\b(?:rejects|throws|toThrow|toBeRejected|assert\.throws|assert\.rejects|pytest\.raises|assertRaises)\b|\berr\s*!=\s*nil\b|\bstatus\s*(?:===?|==|!=)\s*[45]\d\d\b|\b(?:invalid|malformed|unauthorized|forbidden|conflict|not_found|timeout|panic|rejected|failed)\b/i.test(
       joined,
-    );
+    ) || sources.some(assertsValidationMessage);
 
   const findings: string[] = [];
   if (testCaseCount > 0 && assertionCount === 0) {

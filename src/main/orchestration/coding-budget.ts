@@ -24,6 +24,7 @@ export function classifyFailure(
 ): FailureClass {
   if (/NO_PROGRESS|ANCHOR_MISMATCH/.test(error) && !verified) return 'edit';
   if (verified) return 'verification';
+  if (error.startsWith('TEST_QUALITY: ')) return 'protocol';
   if (/NO_CHANGE_NEEDED/.test(error)) return 'edit';
   if (
     /MISSING_CONTEXT|MISSING_SOURCE_FILE|SOURCE_LIMIT|128,000|PNG_CONTEXT/.test(
@@ -320,6 +321,12 @@ export function recoveryStep(
   error: string,
   candidate: boolean,
 ) {
+  if (
+    category === 'protocol' &&
+    !candidate &&
+    error.startsWith('TEST_QUALITY: ')
+  )
+    return '按原测试契约补齐真实断言，覆盖拒绝输入、边界或异常行为，保留已有测试和断言。不得仅修改标题、注释或重发原提案。';
   if (
     category === 'verification' &&
     candidate &&

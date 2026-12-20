@@ -54,6 +54,36 @@ test('frozen proposal distinguishes no output, blockers and a real subset edit',
   assert.deepEqual(parse(edit), {reason: 'MISSING_SOURCE_FILE: src/new.js'});
 });
 
+test('saved test suffix resolves repeated anchors without changing the committed baseline', () => {
+  const path = 'tests/service.test.mjs';
+  const prefix = 'test("first", run);\r\nstop();\r\n';
+  const suffix = 'test("next", start);\r\nassert.ok(status);\r\nstop();\r\n';
+  const source = new Map([[path, prefix + suffix]]);
+  const parse = (before: string, after: string) =>
+    parseFileEdits(
+      JSON.stringify([{path, replacements: [{before, after}]}]),
+      source,
+      false,
+      true,
+      new Map([[path, prefix]]),
+    );
+  assert.deepEqual(parse('stop();', 'await stop();'), {
+    edits: new Map([
+      [
+        path,
+        prefix +
+          'test("next", start);\r\nassert.ok(status);\r\nawait stop();\r\n',
+      ],
+    ]),
+  });
+  for (const bad of [
+    parse('first', 'changed'),
+    parse('assert.ok(status);', ''),
+    parse('test(', 'test.skip('),
+  ])
+    assert.ok('reason' in bad);
+});
+
 test('dependency context excludes hidden, credential and verification paths', () => {
   for (const file of ['index.html', 'src/app.mjs', 'src/components/Button.tsx'])
     assert.equal(dependencySource(file), true);
