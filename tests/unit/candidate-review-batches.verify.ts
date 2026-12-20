@@ -36,20 +36,20 @@ test('every diff batch needs its own approval for this revision', () => {
 });
 
 test('large changes retain whole files and reject truncated evidence', async () => {
-  const files = ['a', 'b'].map(
-    name => 'diff --git a/' + name + ' b/' + name + '\n+' + name.repeat(16000),
-  );
+  const diff = (name: string) =>
+    'diff --git a/' + name + ' b/' + name + '\n+' + name.repeat(16000);
+  const files = [diff('a'), diff('b')] as const;
   const split = (last: string) =>
     reviewParts(
       async args => {
         if (args.includes('--name-only')) return 'a\0b\0';
         if (args.at(-1) === '--') return files.join('\n');
-        return args.at(-1) === 'a' ? files[0]! : last;
+        return args.at(-1) === 'a' ? files[0] : last;
       },
       'base',
       'head',
     );
-  assert.deepEqual(await split(files[1]!), files);
+  assert.deepEqual(await split(files[1]), files);
   await assert.rejects(split(files[1] + ' output truncated'), /oversized/);
   await assert.rejects(split(files[1] + files[1]), /oversized/);
 });
