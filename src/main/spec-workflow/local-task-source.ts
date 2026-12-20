@@ -5,7 +5,6 @@ import {isSafeRelativeFilePath} from './scoped-file-path.ts';
 import type {LocalBuild} from './task-plan.ts';
 import {
   lstatSync,
-  readFileSync,
   unlinkSync,
   mkdtempSync,
   rmSync,
@@ -424,15 +423,32 @@ export async function verifyPublishedTask(
 
 export async function checkLocalSources(
   runner: ISandboxProcessRunner,
+  sources: ReadonlyMap<string, string>,
+) {
+  const cwd = mkdtempSync(join(tmpdir(), 'source-check-'));
+  try {
+    for (const [file, content] of sources) {
+      if (!permittedSource(file)) throw Error('Unsafe source path: ' + file);
+      const path = join(cwd, file);
+      mkdirSync(dirname(path), {recursive: true});
+      writeFileSync(path, content, {flag: 'wx'});
+    }
+    return await checkSourceSyntax(runner, cwd, sources);
+  } finally {
+    rmSync(cwd, {recursive: true, force: true, maxRetries: 4, retryDelay: 100});
+  }
+}
+
+async function checkSourceSyntax(
+  runner: ISandboxProcessRunner,
   cwd: string,
-  files: readonly string[],
+  files: ReadonlyMap<string, string>,
 ) {
   const start = Date.now();
   const checked: string[] = [];
   const errors: string[] = [];
-  for (const file of files) {
+  for (const [file, content] of files) {
     try {
-      const content = readFileSync(join(cwd, file), 'utf8');
       if (
         !content.trim() ||
         content.includes('\u0000') ||

@@ -734,6 +734,19 @@ async function runScopedEdit(
     sources.set(path, content);
   }
   const edits = new Map<string, string>();
+  let syntax:
+    {files: ReadonlyMap<string, string>; result: ProcessRunResult} | undefined;
+  const checkProposal = async (files: ReadonlyMap<string, string>) => {
+    if (
+      syntax &&
+      syntax.files.size === files.size &&
+      [...files].every(([path, text]) => syntax?.files.get(path) === text)
+    )
+      return syntax.result;
+    const result = await checkLocalSources(runner, files);
+    syntax = {files: new Map(files), result};
+    return result;
+  };
   if (revalidateOnly && previous) {
     for (const edit of previous.edits) edits.set(edit.path, edit.content);
     record(
@@ -1087,6 +1100,19 @@ async function runScopedEdit(
         !!input.draftSources,
         !!input.frozen,
       );
+      if (input.localSources && 'edits' in parsed) {
+        const proposed = new Map<string, string>();
+        for (const [file, content] of new Map([
+          ...proposedSources,
+          ...parsed.edits,
+        ])) {
+          if (content !== null && content !== sources.get(file))
+            proposed.set(file, content);
+        }
+        const validation = await checkProposal(proposed);
+        if (validation.exitCode !== 0 || validation.timedOut)
+          return {reason: validation.stderr, retryable: true};
+      }
       if (input.frozen && 'reason' in parsed) {
         const reason = /^[A-Z_]+:/.test(parsed.reason)
           ? parsed.reason
@@ -1290,6 +1316,12 @@ async function runScopedEdit(
       'The proposal leaves the repository at its original baseline.',
       '本次修改与原仓库基线相同。',
     );
+  }
+  if (input.localStillCurrent) {
+    const validation = await checkProposal(edits);
+    if (validation.exitCode !== 0 || validation.timedOut)
+      return failure(validation.stderr, validation.stderr);
+    if (!verificationStillCurrent()) return staleVerification();
   }
   receipt?.persist({
     version: 1,
@@ -1646,7 +1678,14 @@ async function runScopedEdit(
       throw new Error('The registered verification command changed');
     }
     if (input.localStillCurrent)
-      return checkLocalSources(runner, checkout, staged);
+      return checkProposal(
+        new Map(
+          staged.map(file => [
+            file,
+            readFileSync(worktrees.resolveInside(checkout, file), 'utf8'),
+          ]),
+        ),
+      );
     if (input.draftStillCurrent) {
       const start = Date.now();
       const errors = staged.flatMap(file =>
