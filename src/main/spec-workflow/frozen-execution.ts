@@ -280,7 +280,9 @@ export function boundTaskExecution(
     .prepare(
       `SELECT t.id, t.status, t.repo_id, t.bot_id, t.provider_session_id,
       json_extract(b.data_json,'$.frozenAt') frozen_at, c.id checkpoint_id,
-      c.data_json checkpoint, e.data_json worker
+      c.data_json checkpoint, e.data_json worker,
+      EXISTS (SELECT 1 FROM chief_thread_events n WHERE n.thread_id=t.id AND n.id>c.id
+        AND n.kind IN ('worker-start','worker-end') AND json_extract(n.data_json,'$.readOnly') IS NOT 1) newer_writer
     FROM chief_threads t
     JOIN v4_master_sessions s ON s.id=t.session_id AND s.repo_id=t.repo_id
     JOIN chief_thread_events b ON b.thread_id=t.id AND b.kind='frozen-task-binding'
@@ -349,7 +351,33 @@ export function boundTaskExecution(
       exitCode: 0,
     };
   };
-  return {...thread, receipt: receipt(), legacyTree};
+  const verified = receipt();
+  const unchanged = !!verified && !row.newer_writer;
+  const rejectedDispatch =
+    unchanged &&
+    thread.status === 'failed' &&
+    !!store.db
+      .prepare(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='orch_dispatches'",
+      )
+      .get() &&
+    !!store.db
+      .prepare(
+        `SELECT 1 FROM chief_threads t
+      JOIN orch_tasks a ON a.id=t.orca_task_id AND a.status='completed'
+      JOIN orch_dispatches d ON d.id=t.dispatch_id AND d.task_id=a.id AND d.status='completed'
+      WHERE t.id=? AND d.worktree_path=t.worktree_path
+        AND EXISTS (SELECT 1 FROM chief_thread_events n WHERE n.thread_id=t.id AND n.id>? AND n.kind IN ('resumed','instruction'))
+        AND NOT EXISTS (SELECT 1 FROM orch_dispatches n WHERE n.task_id=a.id AND n.attempt_number>d.attempt_number)`,
+      )
+      .get(thread.id, verified.eventId);
+  return {
+    ...thread,
+    receipt: verified,
+    legacyTree,
+    unchanged,
+    rejectedDispatch,
+  };
 }
 
 export function pinnedVerificationAllowed(

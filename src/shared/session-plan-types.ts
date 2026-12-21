@@ -12,6 +12,7 @@ export type SessionPlanTaskStatus = (typeof SESSION_PLAN_TASK_STATUSES)[number];
 export type SessionPlanSource = 'journal_plan' | 'spec_tasks' | 'threads';
 
 export interface NodeAcceptance {
+  readonly canSupplement?: boolean;
   readonly requiresSystemCapture?: boolean;
   readonly state:
     'ready' | 'waiting' | 'group' | 'review' | 'passed' | 'failed' | 'held';
@@ -29,6 +30,8 @@ export interface SessionPlanTaskItem {
   readonly localCheck?: 'pending' | 'failed' | 'passed';
   readonly localReceipt?: string;
   readonly integratedTree?: string;
+  readonly testInputs?: readonly string[];
+  readonly hasTestCapture?: boolean;
   readonly id: string;
   readonly code: string;
   readonly parentId?: string;
@@ -216,6 +219,14 @@ export function isSessionPlanStep(task: SessionPlanTaskItem) {
 }
 
 export function isDevelopmentComplete(task: SessionPlanTaskItem): boolean {
+  if (
+    task.integratedTree &&
+    task.reportedComplete &&
+    !task.stale &&
+    task.status === 'failed' &&
+    task.acceptance?.state === 'failed'
+  )
+    return true;
   return (
     !task.stale &&
     task.acceptance?.state !== 'failed' &&

@@ -248,6 +248,10 @@
   min-width: 0;
 }
 
+.ced-history-phase {
+  padding: 4px 7px;
+}
+
 .ced-phase-code {
   font-family: var(--font-mono);
   font-size: 10.5px;

@@ -3,6 +3,8 @@ import {
   verifiedArchive,
 } from './frozen-project-records.ts';
 import {BrowserArtifacts, MAX_TEST_ARTIFACTS} from './executor.ts';
+import {assertCompleteNodeTests} from '../../spec-workflow/frozen-checks.ts';
+import {withVerificationDirectory} from '../sandbox/verification-directory.ts';
 import type {EntryPreview} from './node-acceptance.ts';
 import {verifyDocumentedStart} from '../../spec-workflow/static-entry-verification.ts';
 import type {SessionPlanTaskItem} from '../../../shared/session-plan-types.ts';
@@ -59,12 +61,14 @@ import {
 } from '../../orchestration/coding-budget.ts';
 import {randomUUID} from 'node:crypto';
 import {lstatSync, readFileSync, realpathSync, statSync} from 'node:fs';
-import {join} from 'node:path';
+import {basename, isAbsolute, join, relative, sep} from 'node:path';
 import type {FrozenExecution} from '../../spec-workflow/frozen-execution.ts';
 import {
   bootstrapTestFile,
   frozenTestFiles,
+  hasNodeScreenshot,
   initialPackageMatches,
+  nodeScreenshotPaths,
   nodeTestFiles,
   protectedTestPath,
   taskDependencies,
@@ -274,6 +278,29 @@ interface BrowserPreview {
   screenshots: string[];
 }
 
+export function readNodeScreenshots(dir: string, output: string) {
+  const images = new BrowserArtifacts();
+  for (const file of new Set(nodeScreenshotPaths(output))) {
+    const path = relative(dir, file);
+    if (
+      !isAbsolute(file) ||
+      isAbsolute(path) ||
+      path.startsWith('..' + sep) ||
+      !path ||
+      path.includes(':') ||
+      relative(file, realpathSync(file))
+    )
+      throw Error('测试截图必须位于本次隔离目录内。');
+    const stat = lstatSync(file);
+    if (!stat.isFile() || stat.nlink !== 1 || !images.canFit(stat.size))
+      throw Error('测试截图为空、超限或不是独立文件。');
+    images.screenshot(basename(file), readFileSync(file).toString('base64'));
+    if (images.error) throw Error(images.error);
+  }
+  if (!images.files.length) throw Error('本次测试没有提供实际截图。');
+  return images.files;
+}
+
 export class RunAcceptance {
   private readonly git: TaskGitCandidate;
   private readonly store: ForgeStore;
@@ -402,7 +429,6 @@ export class RunAcceptance {
     const {workflowId, bindingId, fileScope, linkedThreadId, integratedTree} =
       owner;
     if (
-      process.env.HARNESSLESS_ALLOW_TRUSTED_TESTPILOT !== '1' ||
       !workflowId ||
       !bindingId ||
       !fileScope ||
@@ -434,7 +460,8 @@ export class RunAcceptance {
       const cp = execution?.receipt;
       if (
         !cp ||
-        execution.status !== 'ready' ||
+        (execution.status !== 'ready' && !execution.rejectedDispatch) ||
+        !execution.unchanged ||
         execution.id !== linkedThreadId ||
         cp.tree !== integratedTree ||
         !nodeTestFiles(cp.taskTest ?? '').length
@@ -448,15 +475,24 @@ export class RunAcceptance {
       );
       const start = plan.entry?.scripts?.start;
       if (
+        plan.taskTest !== cp.taskTest ||
+        plan.fingerprint !== JSON.parse(cp.raw).fingerprint
+      )
+        return;
+      if (
+        hasNodeScreenshot(cp) &&
+        nodeTestFiles(cp.command).every(file => fileScope.includes(file))
+      )
+        return {root: repo.localPath, cp, replay: true as const};
+      if (
+        process.env.HARNESSLESS_ALLOW_TRUSTED_TESTPILOT !== '1' ||
         !plan.entry ||
         plan.entry.http ||
         !start ||
         !/^node (?:[\w-]+\/)*[\w-]+\.[cm]?js$/.test(start) ||
         !fileScope.includes(start.slice(5)) ||
         !plan.card.includes('npm start') ||
-        plan.taskTest !== cp.taskTest ||
         plan.entry.command !== cp.command ||
-        plan.fingerprint !== JSON.parse(cp.raw).fingerprint ||
         !plan.rows.some(
           t =>
             t.verifyCommand?.startsWith('npx playwright test ') &&
@@ -468,13 +504,56 @@ export class RunAcceptance {
     };
     const current = resolve();
     if (!current) return;
-    const {root, cp, start, entry} = current;
+    const {root, cp} = current;
     const key =
       'node-entry:' +
       sha256Canonical([sessionId, linkedThreadId, cp.eventId, cp.raw]);
     const load = () => this.store.getMeta<EntryPreview>(key);
     const saved = load();
     if (saved) return saved;
+    if (current.replay) {
+      const checked = await this.git.verifyTree(
+        root,
+        this.worktreesRoot,
+        cp.commitSha,
+        cp.tree,
+        cwd =>
+          withVerificationDirectory('node-proof', async dir => {
+            const result = await this.runner.run({
+              executable: 'node',
+              args: ['--test', ...nodeTestFiles(cp.command)],
+              cwd,
+              extraEnv: {TMP: dir, TEMP: dir, TMPDIR: dir},
+              timeoutMs: 120000,
+              signal,
+            });
+            if (result.timedOut || result.exitCode !== 0)
+              return conflict(
+                '同一集成候选的 Node 测试复跑未通过，无法补充截图。',
+              );
+            assertCompleteNodeTests(cp.command, result.stdout);
+            return readNodeScreenshots(dir, result.stdout);
+          }),
+      );
+      if (
+        checked.inputsChanged ||
+        signal?.aborted ||
+        resolve()?.cp.raw !== cp.raw
+      )
+        return conflict('截图复验时集成候选发生变化。');
+      return this.store.atomic(() => {
+        const prior = load();
+        if (prior) return prior;
+        const receipt = {
+          command: cp.command,
+          nodeTest: true as const,
+          images: checked.result,
+        };
+        this.store.setMeta(key, receipt);
+        return receipt;
+      });
+    }
+    const {start, entry} = current;
     const checked = await this.git.verifyTree(
       root,
       this.worktreesRoot,

@@ -19,6 +19,7 @@ import {
 } from 'node:fs';
 import {dirname, join, relative, isAbsolute} from 'node:path';
 import {boundTaskExecution} from '../spec-workflow/frozen-execution.ts';
+import {hasNodeScreenshot} from '../spec-workflow/initial-verification.ts';
 import {parseBotRoomSessionId} from '../../shared/bot-group.ts';
 import type {SessionJournalEntry} from '../../shared/session-journal-types.ts';
 import type {ForgeStore} from '../persistence/database.ts';
@@ -64,6 +65,7 @@ interface RawPhaseSeed {
 }
 
 export interface ProjectSessionPlanOptions {
+  readonly repairThreadId?: string;
   readonly channelId?: string;
   readonly journalStore?: SessionJournalStore;
   readonly workspacePath?: string;
@@ -207,20 +209,29 @@ function buildTaskSeed(
 function parseSnapshotPhases(
   payload: Record<string, unknown>,
   fallbackTs: string,
+  appendTo: readonly PlanUpdatePhaseInput[] = [],
 ): RawPhaseSeed[] {
-  if (Array.isArray(payload.phases) && payload.phases.length > 0) {
-    const phases: RawPhaseSeed[] = [];
-    for (const rawPhase of payload.phases) {
+  const offset = appendTo.reduce(
+    (max, phase) => Math.max(max, phase.order ?? 0),
+    appendTo.length,
+  );
+  const existingIds = new Set(appendTo.map(p => p.id));
+  const phases: RawPhaseSeed[] = [];
+  const rawPhases = Array.isArray(payload.phases) ? payload.phases : [];
+  if (rawPhases.length) {
+    for (const rawPhase of rawPhases) {
       if (!rawPhase || typeof rawPhase !== 'object') continue;
       const pRec = rawPhase as Record<string, unknown>;
+      if (existingIds.has(trimStr(pRec.id))) continue;
       const rawTasks = Array.isArray(pRec.tasks) ? pRec.tasks : [];
       if (rawTasks.length === 0) continue;
       const order =
+        !offset &&
         typeof pRec.order === 'number' &&
         Number.isFinite(pRec.order) &&
         pRec.order > 0
           ? Math.floor(pRec.order)
-          : phases.length + 1;
+          : offset + phases.length + 1;
       const phase: RawPhaseSeed = {
         id: trimStr(pRec.id) || `phase-${order}`,
         title: formatPhaseTitle(order, trimStr(pRec.title) || `Phase ${order}`),
@@ -238,14 +249,20 @@ function parseSnapshotPhases(
       }
       if (phase.tasks.length > 0) phases.push(phase);
     }
-    if (phases.length > 0) return phases.sort((a, b) => a.order - b.order);
+    phases.sort((a, b) => a.order - b.order);
   }
 
-  if (Array.isArray(payload.items) && payload.items.length > 0) {
+  if (
+    !phases.length &&
+    !(offset && rawPhases.length) &&
+    Array.isArray(payload.items) &&
+    payload.items.length > 0
+  ) {
     const phaseMap = new Map<string, RawPhaseSeed>();
     for (const rawItem of payload.items) {
       if (!rawItem || typeof rawItem !== 'object') continue;
       const item = rawItem as Record<string, unknown>;
+      if (existingIds.has(trimStr(item.phaseId))) continue;
       const rawText = trimStr(item.title ?? item.content);
       if (!rawText) continue;
       const bracket = rawText.match(/^\[([^\]]+)\]\s*(.+)$/);
@@ -256,7 +273,7 @@ function parseSnapshotPhases(
       const phaseKey = trimStr(item.phaseId) || phaseLabel.toLowerCase();
       let phase = phaseMap.get(phaseKey);
       if (!phase) {
-        const order = phaseMap.size + 1;
+        const order = offset + phaseMap.size + 1;
         phase = {
           id: trimStr(item.phaseId) || `phase-${order}`,
           title: formatPhaseTitle(order, phaseLabel),
@@ -274,14 +291,42 @@ function parseSnapshotPhases(
       );
       if (task) phase.tasks.push(task);
     }
-    return Array.from(phaseMap.values()).filter(p => p.tasks.length > 0);
+    phases.push(
+      ...Array.from(phaseMap.values()).filter(p => p.tasks.length > 0),
+    );
   }
 
-  return [];
+  // Older appends changed only order, leaving the heading and local task numbers behind.
+  const used = new Set(appendTo.flatMap(p => p.tasks.map(t => t.code)));
+  const prefix = /^(Phase\s*|阶段\s*P?|P)([1-9]\d*)(?=\s|[:：·-]|$)/i;
+  return phases.map(phase => {
+    const oldOrder = prefix.exec(phase.title)?.[2];
+    const title =
+      Number(oldOrder) < phase.order
+        ? phase.title.replace(prefix, (_, label: string) => label + phase.order)
+        : phase.title;
+    const tasks = phase.tasks.map((task, index) => {
+      const local = /^Task (\d+)\.\d+$/.exec(task.code);
+      let code = task.code;
+      if (
+        local &&
+        (used.has(code) || (title !== phase.title && local[1] === oldOrder))
+      ) {
+        let n = index + 1;
+        do {
+          code = normalizeTaskCode(null, phase.order, n++);
+        } while (used.has(code));
+      }
+      used.add(code);
+      return {...task, phaseTitle: title, code};
+    });
+    return {...phase, title, tasks};
+  });
 }
 
 export function normalizePlanUpdatePayload(
   rawArgs: unknown,
+  priorPhases: readonly PlanUpdatePhaseInput[] = [],
 ): NormalizedPlanUpdatePayload | null {
   if (!rawArgs || typeof rawArgs !== 'object') return null;
   const record = rawArgs as Record<string, unknown>;
@@ -324,8 +369,13 @@ export function normalizePlanUpdatePayload(
     }
   }
 
-  const parsed = parseSnapshotPhases(record, new Date().toISOString());
-  if (parsed.length === 0) return null;
+  const appendTo = record.mode === 'append_phase' ? priorPhases : [];
+  const parsed = parseSnapshotPhases(
+    record,
+    new Date().toISOString(),
+    appendTo,
+  );
+  if (!parsed.length && !appendTo.length) return null;
 
   const phases: PlanUpdatePhaseInput[] = parsed.map(phase => ({
     id: phase.id,
@@ -350,8 +400,9 @@ export function normalizePlanUpdatePayload(
     })),
   }));
 
-  const items = conversationPlanItems(phases);
-  return items.length > 0 ? {phases, items} : null;
+  const merged = [...appendTo, ...phases];
+  const items = conversationPlanItems(merged);
+  return items.length > 0 ? {phases: merged, items} : null;
 }
 
 function taskRange(code?: string) {
@@ -777,6 +828,13 @@ function parseSpecTasksMarkdown(
       ...(item.checkpointId ? {checkpointId: item.checkpointId} : {}),
       ...(item.reqIds.length > 0 ? {reqIds: item.reqIds} : {}),
       ...(item.scope && item.scope.length > 0 ? {fileScope: item.scope} : {}),
+      ...(item.inputs?.length
+        ? {
+            testInputs: item.inputs.filter(file =>
+              /\.(?:test|spec|verify)\.[cm]?[jt]sx?$/i.test(file),
+            ),
+          }
+        : {}),
       ...(item.depsDeclared || item.deps.length ? {deps: item.deps} : {}),
       ...(item.verifyCommand ? {verifyCommand: item.verifyCommand} : {}),
       ...(specDoc.specFile ? {specFile: specDoc.specFile} : {}),
@@ -971,7 +1029,7 @@ function threadPhase(
       .length,
     tasks: threads.map((th, idx) => ({
       id: th.id,
-      code: `Task 1.${idx + 1}`,
+      code: authoring ? `DOC-${idx + 1}` : `Task 1.${idx + 1}`,
       title: th.title || th.id,
       ...(th.goal.trim() ? {description: th.goal.trim()} : {}),
       phaseId: id,
@@ -1489,17 +1547,35 @@ export function projectSessionPlan(
                 workflowId: draft.id,
               });
               const integratedTree = row?.receipt?.tree;
+              // Admission claims the thread before dispatch. Check repair eligibility against the unchanged candidate.
+              const retain =
+                row?.rejectedDispatch ||
+                (row?.unchanged &&
+                  row.id === options?.repairThreadId &&
+                  row.status === 'running');
               if (row?.legacyTree) missingIdentity.set(task.id, row.legacyTree);
               return row
                 ? {
                     ...task,
                     integratedTree,
+                    reportedComplete:
+                      row.unchanged &&
+                      (row.status === 'ready' || row.rejectedDispatch),
+                    hasTestCapture:
+                      row.receipt && hasNodeScreenshot(row.receipt),
                     linkedThreadId: String(row.id),
-                    status: frozen
-                      ? task.status
-                      : integratedTree || task.status === 'completed'
-                        ? ('completed' as const)
-                        : mapThreadStatusToPlanStatus(String(row.status)),
+                    status:
+                      retain &&
+                      !task.writerBusy &&
+                      !task.stale &&
+                      (task.status === 'failed' ||
+                        task.status === 'in_progress')
+                        ? ('in_review' as const)
+                        : frozen
+                          ? task.status
+                          : integratedTree || task.status === 'completed'
+                            ? ('completed' as const)
+                            : mapThreadStatusToPlanStatus(String(row.status)),
                   }
                 : task;
             }),
@@ -1787,6 +1863,7 @@ export function failedIntegratedNode(
   const plan = projectSessionPlan(store, sessionId, {
     workspacePath: workspace,
     channelId: String(thread.channel_id),
+    repairThreadId: threadId,
   });
   if (
     !plan.changeId ||

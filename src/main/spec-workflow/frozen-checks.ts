@@ -115,6 +115,22 @@ export async function diagnoseSavedTimeout(
     return browserTimeoutStep(report.log, file);
 }
 
+export function assertCompleteNodeTests(cmd: string, stdout: string) {
+  const summary = (label: string) =>
+    Number(
+      stdout.match(
+        new RegExp('^(?:#|ℹ) ' + label + ' ([0-9]+)\\s*$', 'm'),
+      )?.[1],
+    );
+  const passed = summary('pass');
+  if (
+    !(passed > 0) ||
+    passed !== summary('tests') ||
+    ['fail', 'cancelled', 'skipped', 'todo'].some(key => summary(key) !== 0)
+  )
+    throw Error('Incomplete Node test run: ' + cmd);
+}
+
 export async function runFrozenChecks(
   runner: ISandboxProcessRunner,
   cwd: string,
@@ -208,19 +224,7 @@ export async function runFrozenChecks(
     if (step !== first) result = combine(cmd, step);
     if (step.exitCode !== 0 || step.timedOut) return result;
     if (!nodeTestFiles(cmd).length) continue;
-    const summary = (label: string) =>
-      Number(
-        step.stdout.match(
-          new RegExp('^(?:#|ℹ) ' + label + ' ([0-9]+)\\s*$', 'm'),
-        )?.[1],
-      );
-    const passed = summary('pass');
-    if (
-      !(passed > 0) ||
-      passed !== summary('tests') ||
-      ['fail', 'cancelled', 'skipped', 'todo'].some(key => summary(key) !== 0)
-    )
-      throw Error('Incomplete Node test run: ' + cmd);
+    assertCompleteNodeTests(cmd, step.stdout);
   }
   if (conflictPort)
     return combine(

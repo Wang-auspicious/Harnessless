@@ -16,6 +16,7 @@ import './center-edge-task-drawer.css';
 
 export interface DrawerTaskItem {
   readonly id: string;
+  readonly historyId?: string;
   readonly code: string;
   readonly phaseCode: string;
   readonly phaseTitle: string;
@@ -28,7 +29,7 @@ export interface DrawerTaskItem {
 export interface CenterEdgeTaskDrawerProps {
   readonly sessionTitle: string;
   readonly plan: SessionPlanView | null;
-  readonly activeTaskId?: string | null;
+  readonly activeTask?: DrawerTaskItem | null;
   readonly language: StudioLang;
   readonly theme: 'light' | 'dark';
   readonly onOpenTaskInFlow: (task: DrawerTaskItem) => void;
@@ -54,6 +55,10 @@ function formatFullTaskCode(code: string): string {
     return `Task ${trimmed.replace(/^Task\s+/i, '').trim()}`;
   if (/^T\d/i.test(trimmed)) return `Task ${trimmed.slice(1)}`;
   return /^\d+(?:\.\d+)*$/.test(trimmed) ? `Task ${trimmed}` : trimmed;
+}
+
+function phaseBadge(phase: SessionPlanPhase): string {
+  return phase.id === 'spec-authoring' ? 'DOC' : `P${phase.order}`;
 }
 
 function toFlowStatus(status: SessionPlanTaskStatus): DrawerTaskItem['status'] {
@@ -104,13 +109,12 @@ export function toDrawerTaskItem(
   phase: SessionPlanPhase,
   task: SessionPlanTaskItem,
 ): DrawerTaskItem {
-  const phaseCode = `P${phase.order}`;
   const status = toFlowStatus(task.status);
   const fullCode = formatFullTaskCode(task.code);
   return {
     id: task.id,
     code: fullCode,
-    phaseCode,
+    phaseCode: phaseBadge(phase),
     phaseTitle: phase.title,
     title: task.title,
     status,
@@ -122,7 +126,7 @@ export function toDrawerTaskItem(
 export function CenterEdgeTaskDrawer({
   sessionTitle,
   plan,
-  activeTaskId = null,
+  activeTask = null,
   language,
   onOpenTaskInFlow,
   onPinnedChange,
@@ -333,7 +337,6 @@ export function CenterEdgeTaskDrawer({
         <div className="ced-body">
           {phases.map(phase => {
             const isAuthoring = phase === plan.authoringPhase;
-            const phaseCode = isAuthoring ? 'DOC' : `P${phase.order}`;
             const phaseLabel = isAuthoring
               ? t(language, '规格编写', 'Specification')
               : cleanPhaseLabel(phase.order, phase.title);
@@ -365,7 +368,7 @@ export function CenterEdgeTaskDrawer({
                       name={folded ? 'CaretRight' : 'CaretDown'}
                       size="xs"
                     />
-                    <span className="ced-phase-code">{phaseCode}</span>
+                    <span className="ced-phase-code">{phaseBadge(phase)}</span>
                     <span className="ced-phase-title" title={phaseLabel}>
                       {clampVisualName(phaseLabel, 26)}
                     </span>
@@ -380,7 +383,7 @@ export function CenterEdgeTaskDrawer({
                     {phase.tasks.map(task => (
                       <div
                         key={task.id}
-                        className={`ced-task-row ${activeTaskId === task.id ? 'is-active' : ''}`}
+                        className={`ced-task-row ${!activeTask?.historyId && activeTask?.id === task.id ? 'is-active' : ''}`}
                       >
                         <button
                           type="button"
@@ -413,17 +416,29 @@ export function CenterEdgeTaskDrawer({
                           ) : isDevelopmentComplete(task) &&
                             task.status !== 'completed' ? (
                             <span className="ced-task-code">
-                              {task.acceptance?.state === 'waiting'
+                              {task.acceptance?.canSupplement
                                 ? t(
                                     language,
-                                    '已开发 · 等依赖',
-                                    'Built · Waiting',
+                                    '已开发 · 待补证',
+                                    'Built · Evidence needed',
                                   )
-                                : t(
-                                    language,
-                                    '已开发 · 待验收',
-                                    'Built · Review',
-                                  )}
+                                : task.acceptance?.state === 'failed'
+                                  ? t(
+                                      language,
+                                      '已开发 · 待返修',
+                                      'Built · Repair needed',
+                                    )
+                                  : task.acceptance?.state === 'waiting'
+                                    ? t(
+                                        language,
+                                        '已开发 · 等依赖',
+                                        'Built · Waiting',
+                                      )
+                                    : t(
+                                        language,
+                                        '已开发 · 待验收',
+                                        'Built · Review',
+                                      )}
                             </span>
                           ) : task.status === 'in_review' ? (
                             <span className="ced-task-code">
@@ -471,6 +486,8 @@ export function CenterEdgeTaskDrawer({
                     <button
                       type="button"
                       className="ced-phase-head"
+                      aria-expanded={open}
+                      aria-label={hist.label}
                       onClick={() =>
                         setExpandedHistoryIds(prev => {
                           const next = new Set(prev);
@@ -486,7 +503,13 @@ export function CenterEdgeTaskDrawer({
                           size="xs"
                         />
                         <span className="ced-phase-title" title={hist.label}>
-                          {clampVisualName(hist.label, 24)}
+                          {open && hist.phases.length > 1
+                            ? t(
+                                language,
+                                `${hist.phases.length} 个阶段`,
+                                `${hist.phases.length} phases`,
+                              )
+                            : clampVisualName(hist.label, 24)}
                         </span>
                       </div>
                       <span className="ced-phase-count">
@@ -494,13 +517,26 @@ export function CenterEdgeTaskDrawer({
                         %)
                       </span>
                     </button>
-                    {open ? (
-                      <div className="ced-task-list">
-                        {hist.phases.flatMap(hp =>
-                          hp.tasks.map(ht => (
+                    {open &&
+                      hist.phases.map(hp => (
+                        <div key={hp.id} className="ced-task-list">
+                          {hist.phases.length > 1 && (
+                            <div className="ced-phase-left ced-history-phase">
+                              <span className="ced-phase-code">
+                                {phaseBadge(hp)}
+                              </span>
+                              <span
+                                className="ced-phase-title"
+                                title={hp.title}
+                              >
+                                {cleanPhaseLabel(hp.order, hp.title)}
+                              </span>
+                            </div>
+                          )}
+                          {hp.tasks.map(ht => (
                             <div
-                              key={`${hist.id}-${ht.id}`}
-                              className={`ced-task-row ${activeTaskId === ht.id ? 'is-active' : ''}`}
+                              key={ht.id}
+                              className={`ced-task-row ${activeTask?.historyId === hist.id && activeTask.id === ht.id ? 'is-active' : ''}`}
                             >
                               <button
                                 type="button"
@@ -509,7 +545,10 @@ export function CenterEdgeTaskDrawer({
                                 onClick={() => {
                                   setPinned(false);
                                   setHovered(false);
-                                  onOpenTaskInFlow(toDrawerTaskItem(hp, ht));
+                                  onOpenTaskInFlow({
+                                    ...toDrawerTaskItem(hp, ht),
+                                    historyId: hist.id,
+                                  });
                                 }}
                               >
                                 <span
@@ -526,10 +565,9 @@ export function CenterEdgeTaskDrawer({
                                 ) : null}
                               </button>
                             </div>
-                          )),
-                        )}
-                      </div>
-                    ) : null}
+                          ))}
+                        </div>
+                      ))}
                   </div>
                 );
               })}

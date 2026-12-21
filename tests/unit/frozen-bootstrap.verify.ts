@@ -2,6 +2,10 @@ import {taskPlanErrors} from '../../src/main/spec-workflow/task-plan.ts';
 import {parseTasksMarkdown} from '../../src/main/orchestration/spec-task-graph.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {linkSync, mkdirSync, writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {withVerificationDirectory} from '../../src/main/verification/sandbox/verification-directory.ts';
+import {readNodeScreenshots} from '../../src/main/verification/testing/run-acceptance.ts';
 import {guardCandidatePatch} from '../../src/main/daemon/runtime-watchdog.ts';
 import {
   bootstrapTaskIssues,
@@ -11,6 +15,26 @@ import {
   frozenTestFiles,
 } from '../../src/main/spec-workflow/initial-verification.ts';
 import {summarizeSessionPlan} from '../../src/shared/session-plan-types.ts';
+
+test('Node test output cannot attach screenshots outside the current isolated run or via a hard link', async () => {
+  await withVerificationDirectory('node-proof', async root => {
+    const dir = join(root, 'current run');
+    mkdirSync(dir);
+    const old = join(root, 'previous.png');
+    const file = join(dir, 'browser.png');
+    const png =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    writeFileSync(file, png, 'base64');
+    writeFileSync(old, png, 'base64');
+    const attach = (path: string) =>
+      readNodeScreenshots(dir, 'ℹ 截图：' + path + '；结果：result.json');
+    assert.equal(attach(file)[0]?.base64, png);
+    assert.throws(() => attach(old), /隔离目录/);
+    const linked = join(dir, 'linked.png');
+    linkSync(old, linked);
+    assert.throws(() => attach(linked), /独立文件/);
+  });
+});
 
 test('bootstrap pins a deferred start script only to a frozen dependent source file', () => {
   const scope = ['package.json', 'src/math.mjs', 'tests/math.test.mjs'];

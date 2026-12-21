@@ -27,6 +27,26 @@ export function nodeTestFiles(command: string) {
     : [];
 }
 
+export function nodeScreenshotPaths(output: string) {
+  return [
+    ...output.matchAll(
+      /(?:截图|screenshot)\s*[:：]\s*([^\r\n；;]+?\.png)(?=[；;\s]|$)/giu,
+    ),
+  ].map(match => match[1]!);
+}
+
+export function hasNodeScreenshot(receipt: {
+  taskTest?: string;
+  command: string;
+  output?: string;
+}) {
+  return (
+    receipt.taskTest === receipt.command &&
+    !!nodeTestFiles(receipt.command).length &&
+    !!nodeScreenshotPaths(receipt.output ?? '').length
+  );
+}
+
 export function frozenTestFiles(command: string) {
   const files: string[] = [];
   for (const step of command.split(' && ')) {

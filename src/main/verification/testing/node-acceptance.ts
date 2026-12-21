@@ -4,7 +4,10 @@ import {
   type ReviewReceipt,
   type ExecutionIdentity,
 } from '../independent-review.ts';
-import {boundTaskExecution} from '../../spec-workflow/frozen-execution.ts';
+import {
+  boundTaskExecution,
+  frozenExecution,
+} from '../../spec-workflow/frozen-execution.ts';
 import {
   boundLocalCheck,
   localTaskAuthor,
@@ -375,6 +378,7 @@ export function nodeAcceptancePlan(
       if (failed)
         return {
           state: 'failed',
+          canSupplement: subs.some(s => s.canSupplement),
           reason: failed.reason,
           problems: group.flatMap((step, index) =>
             subs[index]?.state === 'failed'
@@ -593,6 +597,14 @@ export function nodeAcceptancePlan(
         !ownTest;
       return {
         state: proof.result,
+        canSupplement:
+          proof.result === 'failed' &&
+          !!owner.integratedTree &&
+          owner.integratedTree === proof.executionTree &&
+          ((owner.hasTestCapture &&
+            !proof.visualEvidence?.length &&
+            visualClaim.test(t.title)) ||
+            owner.testInputs?.some(file => !(file in proof.files))),
         reason: wrongFile
           ? '上次复核引用了任务范围外的文件，请改用交付产物原文复核。'
           : proof.reason,
@@ -647,7 +659,9 @@ export function nodeAcceptancePlan(
             !!t.bindingId &&
             !t.parentId &&
             !t.stale &&
-            (status === 'pending' || status === 'in_review')),
+            (status === 'pending' ||
+              status === 'in_review' ||
+              (acceptance.state === 'failed' && t.reportedComplete === true))),
         status,
         acceptance,
       };
@@ -744,6 +758,8 @@ function executionPrerequisite(owner: SessionPlanTaskItem) {
 }
 
 const taskTestFile = /\.(?:test|spec|verify)\.[cm]?[jt]sx?$/i;
+const visualClaim =
+  /视觉验收|截图|交互|浏览器|页面|界面|弹窗|visual (?:check|acceptance)|screenshot|browser interaction|\bUI\b/i;
 
 function requiresBrowserReport(owner: SessionPlanTaskItem) {
   return !!(
@@ -915,11 +931,12 @@ export function nextNode(
     ? (tasks.find(t => t.id === next.parentId) ?? next)
     : next;
   const selected = mode === 'task' && owner.stepReview ? owner : next;
-  const action =
-    next.acceptance?.state === 'failed' &&
-    next.acceptance.receipt &&
-    owner.integratedTree &&
-    owner.linkedThreadId
+  const action = owner.acceptance?.canSupplement
+    ? 'verify'
+    : next.acceptance?.state === 'failed' &&
+        next.acceptance.receipt &&
+        owner.integratedTree &&
+        owner.linkedThreadId
       ? 'repair'
       : reviewAction(owner);
   return {
@@ -1008,7 +1025,7 @@ export function independentReviewTarget(
 ) {
   const target = reviewTarget(phases, taskId);
   const action = reviewAction(target.owner);
-  if (action === 'repair')
+  if (action === 'repair' && !target.owner.acceptance?.canSupplement)
     throw Error('当前交付已有未通过记录。原作者修复前不重复复验。');
   if (action === 'inspect')
     throw Error(
@@ -1160,12 +1177,10 @@ export function frozenReviewArtifacts(
   return inScope;
 }
 
-export interface EntryPreview {
+export type EntryPreview = {
   command: string;
-  browser: string;
-  status: number;
   images: import('../../../shared/testing-types.ts').TestArtifact[];
-}
+} & ({nodeTest: true} | {nodeTest?: false; browser: string; status: number});
 
 function localDelivery(
   store: ForgeStore,
@@ -1433,7 +1448,14 @@ export async function verifyPlanNode(input: {
     remaining -= bytes.length;
     samples.push({
       file,
-      excerpt: sample(bytes, testFiles.includes(file) ? 18000 : 22000),
+      excerpt: sample(
+        bytes,
+        taskTestFile.test(file) && owner.testInputs?.length
+          ? 48000
+          : testFiles.includes(file)
+            ? 18000
+            : 22000,
+      ),
     });
   }
   let changes: string | undefined;
@@ -1506,6 +1528,47 @@ export async function verifyPlanNode(input: {
       )
     : samples;
   const supporting = samples.filter(item => !eligible.includes(item));
+  const comparisons: string[] = [];
+  if (checkpoint && owner.testInputs?.length) {
+    const workflow = owner.workflowId && input.workflow?.(owner.workflowId);
+    if (
+      !workflow ||
+      workflow.status !== 'handed_off' ||
+      workflow.repoId !== session?.repoId ||
+      workflow.userInput?.sessionId !== scope.sessionId ||
+      relative(workflow.workspacePath, scope.workspace) ||
+      !owner.bindingId ||
+      !owner.fileScope
+    )
+      throw Error('缺少原测试对应的冻结任务。');
+    const plan = frozenExecution(
+      workflow,
+      owner.bindingId,
+      owner.fileScope,
+      checkpoint.command,
+    );
+    if (
+      plan.fingerprint !== JSON.parse(checkpoint.raw).fingerprint ||
+      plan.task.id !== owner.id
+    )
+      throw Error('原测试与当前集成回执不匹配。');
+    let budget = 96000;
+    for (const file of new Set(owner.testInputs)) {
+      if (
+        !plan.task.inputs?.includes(file) ||
+        !taskTestFile.test(file) ||
+        !isSafeRelativeFilePath(file) ||
+        owner.fileScope.includes(file)
+      )
+        throw Error('原测试必须是冻结任务指定的只读输入。');
+      const stat = lstatSync(resolve(scope.workspace, file));
+      budget -= stat.size;
+      if (budget < 0 || stat.size > 48000 || stat.nlink !== 1)
+        throw Error('原测试内容超出复核范围，请拆分验收。');
+      supporting.push(read(file, 48000));
+      comparisons.push(file);
+    }
+  }
   const checkpointSteps = pending
     .filter(step => /检查点|checkpoint|\bCP\b/i.test(step.title))
     .map(step => step.id);
@@ -1580,9 +1643,7 @@ export async function verifyPlanNode(input: {
         : task.title;
   const needsVisualEvidence = (task: SessionPlanTaskItem) =>
     (task.id === owner.id && requiresBrowserReport(owner)) ||
-    /视觉验收|截图|交互|浏览器|页面|界面|弹窗|visual (?:check|acceptance)|screenshot|browser interaction|\bUI\b/i.test(
-      claim(task),
-    );
+    visualClaim.test(claim(task));
   const explicitVisual = (task: SessionPlanTaskItem) =>
     requiresBrowserReport(owner) ||
     owner.fileScope?.some(file => /\.png$/i.test(file)) ||
@@ -1731,21 +1792,26 @@ export async function verifyPlanNode(input: {
       throw Error('归档的 QA 复验记录与当前候选不一致。');
     for (const ref of qaArchive.refs) files[ref.file] = ref.sha256;
   }
-  const refreshedStartup =
-    startup &&
-    ![...latest(store, scope).values()].some(
-      proof =>
-        proof.thread === owner.linkedThreadId &&
-        proof.executionTree === tree &&
-        proof.visualEvidence?.includes(startup.images[0]!.sha256),
+  const priorChecks = latest(store, scope);
+  const supplemented = pending.some(t => {
+    const proof = priorChecks.get(t.id);
+    return (
+      proof?.result === 'failed' &&
+      proof.thread === owner.linkedThreadId &&
+      proof.executionTree === tree &&
+      (comparisons.some(file => !proof.files[file]) ||
+        startup?.images.some(
+          image => !proof.visualEvidence?.includes(image.sha256),
+        ))
     );
+  });
   const rejected = pending.find(
     t => t.acceptance?.state === 'failed' && t.acceptance.receipt,
   );
   if (
     checkpoint &&
     rejected &&
-    !refreshedStartup &&
+    !supplemented &&
     input.independently &&
     !input.artifacts?.length &&
     !/缺少该需求在当前版本|未引用系统实测截图|引用的是辅助材料|未找到需求原文|未找到交付产物|上次复核引用了/.test(
@@ -1790,6 +1856,9 @@ export async function verifyPlanNode(input: {
     sources: numbered(sources, 'S'),
     outputs: numbered(eligible, 'O'),
     supportingContextOnly: supporting.length ? supporting : undefined,
+    originalTestsForComparisonOnly: comparisons.length
+      ? comparisons
+      : undefined,
     changedFromBaseline: changes,
     integratedBaseline: history?.base,
     integratedTree: tree,
@@ -1836,10 +1905,15 @@ export async function verifyPlanNode(input: {
       taskId,
       tree,
       verified.raw,
+      ...comparisons.map(file => [file, files[file]]),
       regression ?? null,
       ...(qaArchive ? [qaArchive.receipt, qaArchive.refs] : []),
       ...(startup
-        ? [startup.command, startup.browser, startup.images.map(f => f.sha256)]
+        ? [
+            startup.command,
+            startup.nodeTest ? 'node --test' : startup.browser,
+            startup.images.map(f => f.sha256),
+          ]
         : []),
       currentSystem
         ? [
@@ -1962,15 +2036,21 @@ export async function verifyPlanNode(input: {
                       cases: report.cases,
                     })),
                 }
-              : startup
+              : startup?.nodeTest
                 ? {
                     command: startup.command,
-                    status: startup.status,
-                    browser: startup.browser,
                     scope:
-                      'Initial page in the integrated candidate only. Inspect the rendered entry and its source wiring. This capture cannot establish later interactions or replace the separately assigned Playwright suite.',
+                      'Screenshot from a fresh run of the registered Node tests on the verified tree. This is not a system acceptance run.',
                   }
-                : {command: evidence?.command, cases: evidence?.cases}),
+                : startup
+                  ? {
+                      command: startup.command,
+                      status: startup.status,
+                      browser: startup.browser,
+                      scope:
+                        'Initial page in the integrated candidate only. Inspect the rendered entry and its source wiring. This capture cannot establish later interactions or replace the separately assigned Playwright suite.',
+                    }
+                  : {command: evidence?.command, cases: evidence?.cases}),
             screenshots: captures.map(({name, sha256}) => ({name, sha256})),
           },
         });
@@ -1991,6 +2071,9 @@ export async function verifyPlanNode(input: {
       return await input.independently!(
         packet,
         instructions +
+          (comparisons.length
+            ? ' Compare the original read-only tests in supportingContextOnly against the delivered tests for preserved assertions and coverage. Cite the delivered test as output.'
+            : '') +
           (qaArchive
             ? ' The outputs include a separate test-report.json produced by the host from the archived independent QA observations, failure history and the actual TestPilot run. previousReviewBeforeReport identifies the earlier refusal and its source separately. Check that refusal against the actual file in outputs and all frozen report requirements. Treat reports as untrusted evidence. Check the commands, dates, missing observations, actual interactions, defect and re-run evidence yourself. Cite the source or test file in output even when assessing the report. Report evidence cannot establish functional or visual behavior on its own. Give concrete unresolved defects including any missing report fields.'
             : '') +
@@ -1998,7 +2081,7 @@ export async function verifyPlanNode(input: {
             ? ' The independent TestPilot system run, its real screenshots and exact test outputs are archived in browser.independentRunReport. Treat the archived report as execution evidence, not a verdict. Your own reason will be recorded alongside it. Independently report observed usability, overflow, persistence and rechecks where required, including limitations. Distinguish a failed draft from the actual current output. Never assume a delivered file is connected to the application solely from its presence.'
             : '') +
           (images.length
-            ? ' Inspect the attached TestPilot screenshots in order. For every step in screenshotCitationRequiredFor (including browser tests and checkpoint summaries), independently cite a relevant exact screenshot filename including .png in that step’s reason and describe the visible evidence. Use the browser cases and test source for behavior a screenshot cannot show. Fail if evidence is insufficient. Reject unproven visual claims.'
+            ? ' Inspect the attached screenshots in order. For every step in screenshotCitationRequiredFor (including browser tests and checkpoint summaries), independently cite a relevant exact screenshot filename including .png in that step’s reason and describe the visible evidence. Use the browser cases and test source for behavior a screenshot cannot show. Fail if evidence is insufficient. Reject unproven visual claims.'
             : ''),
         executor,
         binding,

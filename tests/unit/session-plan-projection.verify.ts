@@ -307,6 +307,57 @@ test('maps done child threads to completed in both session-plan-projection and S
   }
 });
 
+test('appending a phase and reading a legacy snapshot agree on task numbers and identities', () => {
+  const spec = {
+    id: 'spec',
+    title: 'Requirements',
+    tasks: [{id: 'spec-0', title: 'Review', status: 'completed'}],
+  };
+  const build = {
+    id: 'build',
+    title: 'Implementation',
+    tasks: [
+      {id: 'build-0', title: 'Prepare', status: 'completed'},
+      {
+        id: '1.2.1',
+        title: 'Task 1.2.1 Print',
+        status: 'pending',
+        deps: ['build-0'],
+      },
+    ],
+  };
+  const initial = normalizePlanUpdatePayload({phases: [spec]})!;
+  const append = {mode: 'append_phase', phases: [build]};
+  const current = normalizePlanUpdatePayload(append, initial.phases)!;
+  assert.deepEqual(
+    current.phases.map(p => [p.title, p.tasks.map(t => [t.id, t.code])]),
+    [
+      ['Phase 1: Requirements', [['spec-0', 'Task 1.1']]],
+      [
+        'Phase 2: Implementation',
+        [
+          ['build-0', 'Task 2.1'],
+          ['1.2.1', 'Task 1.2.1'],
+        ],
+      ],
+    ],
+  );
+  assert.deepEqual(current.phases[1]!.tasks[1]!.deps, ['build-0']);
+  assert.deepEqual(normalizePlanUpdatePayload(append, current.phases), current);
+  const legacy = normalizePlanUpdatePayload({
+    phases: [
+      spec,
+      {
+        ...build,
+        title: 'Phase 1: Implementation',
+        order: 2,
+        tasks: [{...build.tasks[0], code: 'Task 1.1'}, build.tasks[1]],
+      },
+    ],
+  });
+  assert.deepEqual(legacy, current);
+});
+
 test('only the current published draft counts for an idle writer and never completes the planned implementation', () => {
   const env = createTempStore();
   try {
@@ -372,6 +423,7 @@ test('only the current published draft counts for an idle writer and never compl
     );
     const plan = view();
     assert.equal(plan.changeId, 'demo');
+    assert.equal(plan.authoringPhase?.tasks[0]?.code, 'DOC-1');
     assert.equal(plan.phases[0]!.tasks[0]!.title, 'Implement timer');
     assert.equal(plan.source, 'spec_tasks');
     assert.equal(plan.completedCount, 0);

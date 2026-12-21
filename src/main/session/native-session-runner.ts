@@ -3606,12 +3606,6 @@ export class NativeSessionRunner {
               reason: batch.notice,
             };
           } else if (toolName === 'plan_update') {
-            const normalized = normalizePlanUpdatePayload(args);
-            if (!normalized) {
-              throw new Error(
-                'plan_update requires a non-empty phases array (title + tasks[]) or items array with content/title and valid status (pending|in_progress|completed|blocked|failed).',
-              );
-            }
             const updateMode =
               args.mode === 'append_phase' || args.mode === 'amend'
                 ? args.mode
@@ -3626,25 +3620,20 @@ export class NativeSessionRunner {
                     !row.payload.changeId ||
                     row.payload.changeId === changeId),
               );
-            const priorPhases: typeof normalized.phases = priorSnapshot
-              ? activeSnapshotPhases(priorSnapshot, previous)
-              : [];
+            const priorPhases: NormalizedPlanUpdatePayload['phases'] =
+              priorSnapshot
+                ? activeSnapshotPhases(priorSnapshot, previous)
+                : [];
+            const normalized = normalizePlanUpdatePayload(args, priorPhases);
+            if (!normalized) {
+              throw new Error(
+                'plan_update requires a non-empty phases array (title + tasks[]) or items array with content/title and valid status (pending|in_progress|completed|blocked|failed).',
+              );
+            }
             if (updateMode === 'replace' || !priorPhases.length)
               validatePlanReplacement(priorPhases, normalized.phases);
             let effectivePhases = normalized.phases;
             if (updateMode === 'append_phase' && priorPhases.length > 0) {
-              const baseOrder = priorPhases.reduce(
-                (max, p) => Math.max(max, p.order ?? 0),
-                priorPhases.length,
-              );
-              const existingIds = new Set(priorPhases.map(p => p.id));
-              const appended = normalized.phases
-                .filter(p => !existingIds.has(p.id))
-                .map((p, idx) => ({
-                  ...p,
-                  order: baseOrder + idx + 1,
-                }));
-              effectivePhases = [...priorPhases, ...appended];
               validatePlanReplacement([], effectivePhases);
             } else if (priorPhases.length > 0) {
               // Lock immutable titles for existing tasks unless explicitly amended,
