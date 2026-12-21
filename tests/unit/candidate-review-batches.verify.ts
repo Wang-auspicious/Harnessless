@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {
   checkBatchReview,
+  returnedReviewBatches,
   browserRecheck,
   nodeAssertionExcerpts,
   referencedSuiteFile,
@@ -327,6 +328,62 @@ test('an executed suite in another batch needs both quotations and stays within 
   assert.equal(closes(line, web), false);
   assert.equal(closes(web, '+  assert.ok(true);'), false);
   assert.equal(closes(web, line), true);
+});
+
+test('each returned issue needs a citation from its own repair and a separate review of every batch', () => {
+  const header = (file: string) => 'diff --git a/' + file + ' b/' + file + '\n';
+  const parts = [
+    header('start.ts') + '+start();',
+    header('other.ts') + '+other();',
+    header('finish.ts') + '+finish();',
+  ];
+  const repairs = {first: parts[0]!, second: parts[2]!};
+  const openFindings = ['first', 'second'].map(id => ({
+    id,
+    kind: 'implementation' as const,
+    owner: 'core-builder' as const,
+    openedBy: 'returned',
+    summary: id,
+    openedRevision: id,
+  }));
+  const input = {
+    revision: 'current',
+    parts,
+    criteria: [],
+    repairs,
+    openFindings,
+    returnBatches: returnedReviewBatches(parts, repairs, openFindings),
+  } as unknown as Parameters<typeof checkBatchReview>[1];
+  const reply = (key: string, id?: string, evidence?: string) => ({
+    sessionHash: key.repeat(64),
+    text: JSON.stringify({
+      approved: true,
+      revision: 'current',
+      findings: [],
+      rechecks: id ? [{id, evidence}] : [],
+    }),
+  });
+  const first = reply('a', 'first', '+start();');
+  const middle = reply('b');
+  const last = reply('c', 'second', '+finish();');
+  const check = (...r: (typeof first)[]) =>
+    checkBatchReview('review', input, r);
+  const result = check(first, middle, last);
+  assert.equal(result.approved, true);
+  assert.deepEqual(
+    result.findings.map(f => f.verification?.note),
+    ['+start();', '+finish();'],
+  );
+  assert.equal(check(first, last).approved, false);
+  assert.equal(
+    check(first, middle, reply('c', 'second', '+start();')).approved,
+    false,
+  );
+  assert.equal(check(last, middle, first).approved, false);
+  assert.throws(
+    () => returnedReviewBatches(parts.slice(0, 2), repairs, openFindings),
+    /Missing returned/,
+  );
 });
 
 test('every diff batch needs its own approval for this revision', () => {

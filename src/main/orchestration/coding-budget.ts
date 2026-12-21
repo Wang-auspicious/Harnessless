@@ -1,3 +1,4 @@
+import type {TestExtension} from '../../shared/quality-acceptance.ts';
 import type {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
 
@@ -59,17 +60,20 @@ type Attempt = {
   grant_reason: string | null;
   status: string;
 };
-const taskLimit = 10;
+export const taskLimit = 10;
 export function budgetState(rows: Attempt[], total: number) {
   const last = rows.at(-1);
-  const candidates = rows.filter(
-    r =>
+  const revisions = rows.filter(
+    (r, i) =>
       r.candidate &&
+      // A byte-identical verification replay is a dispatch, not another business revision.
+      rows[i - 1]?.grant_reason !== 'replay' &&
       r.failure !== 'infrastructure' &&
       r.failure !== 'diagnosis' &&
       r.failure !== 'context' &&
       r.failure !== 'interrupted',
-  ).length;
+  );
+  const candidates = revisions.length;
   const lane = last?.lane ?? 'business';
   const failures = (kind: FailureClass) =>
     rows.filter(r => r.failure === kind).length;
@@ -83,16 +87,22 @@ export function budgetState(rows: Attempt[], total: number) {
     task: Math.max(0, taskLimit - rows.length),
     workflow: Math.max(0, 80 - total),
   };
+  const additions = revisions.filter(
+    r => r.grant_reason === 'test_append',
+  ).length;
   remaining[lane] = Math.max(
     0,
-    remaining[lane] + extra - Math.max(0, candidates - 1),
+    remaining[lane] + extra - Math.max(0, candidates - additions - 1),
   );
   if (
     rows.length === taskLimit &&
-    last?.grant_reason === 'task_limit' &&
-    last.status === 'failed' &&
-    last.failure === 'verification' &&
-    last.candidate &&
+    last?.status === 'failed' &&
+    ((last.grant_reason === 'task_limit' &&
+      last.failure === 'verification' &&
+      last.candidate) ||
+      (last.grant_reason === 'replay' &&
+        last.failure === 'blocked' &&
+        !last.candidate)) &&
     remaining[lane] > 0
   )
     remaining.task = 1;
@@ -175,12 +185,20 @@ export function frozenDispatch(
     .get(session, project, workflow, card);
 }
 
+export class TestAppend {
+  readonly scope: TestExtension;
+  constructor(scope: TestExtension) {
+    this.scope = scope;
+  }
+}
+
 export function reserveCoding(
   db: DatabaseSync,
   task: string,
   dispatch: string,
   attempt: number,
   key?: FrozenCard,
+  append?: TestAppend,
 ) {
   const prior = db
     .prepare('SELECT * FROM orch_coding_budget WHERE task=? LIMIT 1')
@@ -208,7 +226,40 @@ export function reserveCoding(
   )
     throw Error('Frozen coding identity changed');
   const limit = codingBudget(db, task);
-  if (limit?.reason) throw Error(JSON.stringify(limit));
+  if (append) {
+    if (
+      !(append instanceof TestAppend) ||
+      limit?.reason !== 'REVISION_LIMIT' ||
+      !limit.remaining.task ||
+      !limit.remaining.workflow ||
+      task !== append.scope.taskId ||
+      key.lane !== 'business' ||
+      !db
+        .prepare(
+          `SELECT 1 FROM orch_dispatches d
+          JOIN orch_dispatches p ON p.id=d.retry_of_dispatch_id AND p.run_id=d.run_id AND p.task_id=d.task_id AND p.status='completed'
+          JOIN orch_runs r ON r.id=d.run_id AND r.status='active'
+          JOIN orch_verification_budget v ON v.session=r.session_id AND v.workflow=? AND v.stage='review'
+          JOIN orch_dispatches a ON a.id=v.dispatch AND a.task_id=v.task AND a.status='failed'
+          WHERE d.id=? AND d.task_id=? AND d.attempt_number=? AND d.status='dispatched' AND p.id=?
+           AND p.provider_key=d.provider_key AND p.assignee_handle=d.assignee_handle AND p.worktree_path=d.worktree_path
+           AND v.dispatch=? AND v.grant_reason='test_append' AND v.evidence=? AND v.revision=?
+           AND json_extract(v.grant_detail,'$.extension.dispatchId')=p.id AND json_extract(v.grant_detail,'$.extension.taskId')=d.task_id
+           AND NOT EXISTS(SELECT 1 FROM orch_coding_budget other WHERE other.grant_reason='test_append' AND other.grant_detail=v.dispatch)`,
+        )
+        .get(
+          key.workflow,
+          dispatch,
+          task,
+          attempt,
+          append.scope.dispatchId,
+          append.scope.reviewDispatch,
+          append.scope.evidenceId,
+          append.scope.revision,
+        )
+    )
+      throw Error('Invalid test-only recovery');
+  } else if (limit?.reason) throw Error(JSON.stringify(limit));
   if (
     attempt > taskLimit &&
     (attempt !== taskLimit + 1 ||
@@ -219,7 +270,12 @@ export function reserveCoding(
            JOIN orch_coding_budget b ON b.task=p.task_id AND b.dispatch=p.id
            WHERE d.id=? AND d.task_id=? AND p.attempt_number=? AND p.status='failed'
            AND p.worktree_path=d.worktree_path AND p.assignee_handle=d.assignee_handle
-           AND b.grant_reason='task_limit' AND b.failure='verification'`,
+           AND ((b.grant_reason='task_limit' AND b.failure='verification') OR
+             (b.grant_reason='replay' AND b.failure='blocked' AND b.candidate IS NULL AND d.status='dispatched'
+              AND p.provider_key=d.provider_key AND json_valid(b.grant_detail)
+              AND EXISTS (SELECT 1 FROM orch_coding_budget s WHERE s.task=b.task AND s.dispatch=p.retry_of_dispatch_id
+                AND s.failure='verification' AND s.dispatch=json_extract(b.grant_detail,'$.source')
+                AND s.tree=json_extract(b.grant_detail,'$.tree'))))`,
         )
         .get(dispatch, task, taskLimit))
   )
@@ -235,7 +291,7 @@ export function reserveCoding(
   )
     throw Error('RESOURCE_LIMIT');
   db.prepare(
-    'INSERT INTO orch_coding_budget(dispatch,task,project,workflow,card,fingerprint,owner,lane) VALUES(?,?,?,?,?,?,?,?)',
+    'INSERT INTO orch_coding_budget(dispatch,task,project,workflow,card,fingerprint,owner,lane,grant_reason,grant_detail) VALUES(?,?,?,?,?,?,?,?,?,?)',
   ).run(
     dispatch,
     task,
@@ -245,6 +301,8 @@ export function reserveCoding(
     key.fingerprint,
     key.owner,
     key.lane,
+    append ? 'test_append' : null,
+    append?.scope.reviewDispatch ?? null,
   );
 }
 
@@ -267,7 +325,17 @@ export function verificationStarted(
     !row.failure
   )
     return;
-  // Preserve the interrupted digest. Only an untested tree may be submitted again.
+  const replay = db
+    .prepare(
+      `SELECT s.candidate,s.tree FROM orch_dispatches d
+      JOIN orch_dispatches p ON p.id=d.retry_of_dispatch_id AND p.task_id=d.task_id AND p.run_id=d.run_id
+      JOIN orch_coding_budget b ON b.dispatch=p.id AND b.task=d.task_id AND b.grant_reason='replay'
+      JOIN orch_coding_budget s ON s.dispatch=p.retry_of_dispatch_id AND s.task=d.task_id
+      WHERE d.id=? AND d.attempt_number=? AND d.status='dispatched'`,
+    )
+    .get(dispatch, taskLimit + 1);
+  if (replay && (replay.tree !== tree || replay.candidate !== digest))
+    throw Error('NO_PROGRESS: replay must match the saved tree and content');
   const prior = db
     .prepare(
       'SELECT candidate,tree,failure FROM orch_coding_budget WHERE task=? AND (candidate=? OR candidate GLOB ?) ORDER BY rowid DESC LIMIT 1',
@@ -276,9 +344,14 @@ export function verificationStarted(
   if (
     prior &&
     (prior.tree !== tree ||
-      !['infrastructure', 'context', 'diagnosis', 'interrupted'].includes(
-        String(prior.failure),
-      ))
+      (!(
+        replay &&
+        prior.candidate === digest &&
+        prior.failure === 'verification'
+      ) &&
+        !['infrastructure', 'context', 'diagnosis', 'interrupted'].includes(
+          String(prior.failure),
+        )))
   )
     throw Error('NO_PROGRESS: repeated or stale candidate');
   const result = db

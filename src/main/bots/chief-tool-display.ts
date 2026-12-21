@@ -347,6 +347,7 @@ export function chiefToolOutput(result: unknown): string | undefined {
     'outOfScopeFiles',
     'frozenFilesTouched',
     'testCommandsRun',
+    'pendingNodes',
   ] as const) {
     const list = compactStringList(record[listKey], 16);
     if (list) selected[listKey] = list;

@@ -172,6 +172,16 @@ export function pendingVerificationRetry(
   };
 }
 
+// Constructed by the host only after the returned candidate and its repair chain have been verified.
+export class ReturnVerification {
+  readonly previous: string;
+  readonly evidenceId: string;
+  constructor(previous: string, evidenceId: string) {
+    this.previous = previous;
+    this.evidenceId = evidenceId;
+  }
+}
+
 export function reserveVerification(
   db: DatabaseSync,
   session: string | null | undefined,
@@ -180,6 +190,7 @@ export function reserveVerification(
   attempt: number,
   binding: QualityTaskBinding,
   limit = 3,
+  returned?: ReturnVerification,
 ) {
   if (binding.stage === 'coding' || !session) return;
   const prior = db
@@ -196,7 +207,48 @@ export function reserveVerification(
   )
     throw Error('Verification scope changed');
   const snapshot = state(db, session, binding.workflowId, scope, limit);
-  if (snapshot.reason) throw Error(JSON.stringify(snapshot));
+  if (snapshot.reason) {
+    const stage = binding.stage;
+    if (
+      !(returned instanceof ReturnVerification) ||
+      (stage !== 'review' && stage !== 'system') ||
+      binding.candidateThreadId ||
+      binding.suite ||
+      snapshot.latest !== returned.previous ||
+      snapshot.remaining.workflow <= 0 ||
+      !['RESOURCE_LIMIT', 'FORMAL_LIMIT'].includes(snapshot.reason) ||
+      !db
+        .prepare(
+          `SELECT 1 FROM orch_quality_decisions h
+          JOIN orch_quality_attempts a ON a.id=h.evidence_id AND a.decision='PASS'
+          JOIN orch_tasks s ON s.id=a.task_id
+          JOIN orch_runs r ON r.id=s.run_id AND r.session_id=? AND r.status='active'
+          JOIN orch_dispatches d ON d.run_id=r.id AND d.id=? AND d.task_id=? AND d.retry_of_dispatch_id=?
+          JOIN orch_verification_budget v ON v.task=d.task_id AND v.dispatch=d.retry_of_dispatch_id AND v.workflow=? AND v.stage=?
+          WHERE h.evidence_id=? AND json_extract(h.decision_json,'$.action')='return'
+          AND (json_extract(h.decision_json,?)=v.dispatch OR
+           (v.stage='review' AND v.grant_reason='test_append' AND v.needs_recheck=1 AND EXISTS(
+             SELECT 1 FROM orch_dispatches last JOIN orch_coding_budget b ON b.grant_detail=last.id AND b.grant_reason='test_append'
+             JOIN orch_dispatches c ON c.id=b.dispatch AND c.status='completed' AND c.task_id=b.task
+             WHERE last.id=v.dispatch AND last.status='failed' AND last.run_id=r.id
+               AND last.retry_of_dispatch_id=json_extract(h.decision_json,'$.allowance.reviewDispatchId')
+               AND c.retry_of_dispatch_id=json_extract(v.grant_detail,'$.extension.dispatchId')
+               AND b.workflow=v.workflow AND b.task=json_extract(v.grant_detail,'$.extension.taskId')
+               AND b.tree IS NOT NULL AND b.failure IS NULL)))`,
+        )
+        .get(
+          session,
+          dispatch,
+          task,
+          returned.previous,
+          binding.workflowId,
+          stage,
+          returned.evidenceId,
+          '$.allowance.' + stage + 'DispatchId',
+        )
+    )
+      throw Error(JSON.stringify(snapshot));
+  }
   if (snapshot.latest && !prior)
     throw Error('Resume the original verification task for this workflow');
   db.prepare(

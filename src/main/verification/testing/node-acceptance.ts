@@ -1,3 +1,12 @@
+import {
+  browserRepairRecord,
+  observationInstructions,
+  reportGrant,
+  reportObservations,
+  reportReviewKey,
+  reserveReportRead,
+  testRevision,
+} from './qa-report-revision.ts';
 import {archiveBrowserRun, verifiedArchive} from './frozen-project-records.ts';
 import {
   validReviewPair,
@@ -23,7 +32,10 @@ import {
   realpathSync,
 } from 'node:fs';
 import {isAbsolute, relative, resolve} from 'node:path';
-import type {QualityAcceptanceCard} from '../../../shared/quality-acceptance.ts';
+import type {
+  QualityAcceptanceCard,
+  ReportRevision,
+} from '../../../shared/quality-acceptance.ts';
 import type {ForgeStore} from '../../persistence/database.ts';
 import type {
   SessionPlanPhase,
@@ -56,6 +68,7 @@ interface Proof {
   output?: {file?: string};
   invalidCitation?: boolean;
   reviewedQaReport?: string;
+  supplementedReport?: string;
   verdicts?: readonly (Pick<Proof, 'result' | 'reason' | 'output'> & {
     role?: ReviewReceipt['role'];
   })[];
@@ -546,14 +559,17 @@ export function nodeAcceptancePlan(
           };
       }
       const owner = parent ?? t;
-      if (!parent && archivedQaObservation(store, scope, owner, proof))
+      const saved =
+        !parent && archivedQaObservation(store, scope, owner, proof);
+      if (saved)
         return {
           state: 'review',
           basis,
           receipt: proof.id,
           requiresSystemCapture: true,
-          reason:
-            '同轮 QA 的实测观察已归档。请用原任务号执行一次节点双审，核对缺陷、重跑和归档证据。原拒绝保留，不需重新派工。',
+          reason: saved.revisionRequest
+            ? '已获单次补证授权。只对原节点使用已归档系统执行，补充独立 QA 报告并双审，禁止派工。'
+            : '同轮 QA 的实测观察已归档。请用原任务号执行一次节点双审，核对缺陷、重跑和归档证据。原拒绝保留，不需重新派工。',
         };
       if (
         proof.result === 'failed' &&
@@ -764,8 +780,10 @@ function archivedQaObservation(
   scope: NodeScope,
   owner: SessionPlanTaskItem,
   proof: Proof | undefined,
+  offer = false,
 ) {
   const [qa, critic] = proof?.verdicts ?? [];
+  const supplement = !!proof?.reviewedQaReport;
   if (
     !proof ||
     owner.parentId ||
@@ -781,14 +799,19 @@ function archivedQaObservation(
     !proof.systemEvidence ||
     !proof.visualEvidence?.length ||
     qa?.role !== 'qa' ||
-    qa.result !== 'passed' ||
+    proof.supplementedReport ||
     !qa.reason.trim() ||
     critic?.role !== 'critic' ||
-    critic.result !== 'failed' ||
-    proof.reason !== critic.reason ||
-    !/(?:没有|缺少|未见|未提供|缺失|无法找到)\s*(?:独立\s*)?QA\s*(?:复验|验收|测试)?报告|QA\s*(?:复验|验收|测试)?报告[^。]{0,60}(?:没有|缺少|未见|未提供|缺失|无法找到)(?:该|这份)?报告|(?:missing|no)\s+(?:independent\s+)?QA\s+(?:test\s+)?report|QA\s+report\s+(?:is\s+)?(?:missing|absent|unavailable)/i.test(
-      critic.reason,
-    ) ||
+    (supplement
+      ? !proof.verdicts?.some(
+          v => v.result === 'failed' && /报告|report/i.test(v.reason),
+        )
+      : qa.result !== 'passed' ||
+        critic.result !== 'failed' ||
+        proof.reason !== critic.reason ||
+        !/(?:没有|缺少|未见|未提供|缺失|无法找到)\s*(?:(?:本|该)?(?:任务卡?|验收|规格|契约)(?:要求|指定|规定)的\s*)?(?:独立\s*)?QA\s*(?:复验|验收|测试)?报告|QA\s*(?:复验|验收|测试)?报告[^。]{0,60}(?:没有|缺少|未见|未提供|缺失|无法找到)(?:该|这份)?报告|(?:missing|no)\s+(?:independent\s+)?QA\s+(?:test\s+)?report|QA\s+report\s+(?:is\s+)?(?:missing|absent|unavailable)/i.test(
+          critic.reason,
+        )) ||
     !proof.reviews ||
     !validReviewPair(store, proof.reviews, proof.reviews[0]?.binding ?? '') ||
     store.getMeta('node-proof:' + proof.id) !==
@@ -798,19 +821,18 @@ function archivedQaObservation(
   const folder = 'artifacts/verification/task-' + owner.id + '/';
   if (!owner.markdown?.includes('`' + folder + '`')) return;
   const dir = folder + proof.systemEvidence + '/';
-  if (proof.files[dir + 'test-report.json']) return;
+  const document = dir + 'test-report.json';
+  if (!!proof.files[document] !== supplement) return;
   const file = dir + 'review-' + proof.id + '.json';
   if (!proof.files[file]) return;
   try {
-    if (
-      verifiedArchive(
-        store,
-        scope.sessionId,
-        proof.workflowId,
-        scope.workspace,
-      )[file] !== proof.files[file]
-    )
-      return;
+    const registered = verifiedArchive(
+      store,
+      scope.sessionId,
+      proof.workflowId,
+      scope.workspace,
+    );
+    if (registered[file] !== proof.files[file]) return;
     const archived = readArtifact(scope.workspace, file);
     if (
       archived.sha !== proof.files[file] ||
@@ -837,12 +859,39 @@ function archivedQaObservation(
     )
       return;
     const refs = [{file, sha256: archived.sha}];
+    let revisionRequest: ReportRevision | undefined;
     if (proof.reviewedQaReport) {
       const prior = dir + 'review-' + proof.reviewedQaReport + '.json';
-      if (!proof.files[prior]) return;
-      refs.unshift({file: prior, sha256: proof.files[prior]});
+      const scopeId = scopeKey(scope);
+      const original = store.getMeta<{binding: string; sha256: string}>(
+        reportReviewKey(scopeId, owner.id, proof.systemEvidence),
+      );
+      if (
+        !proof.files[prior] ||
+        registered[prior] !== proof.files[prior] ||
+        registered[document] !== proof.files[document] ||
+        original?.binding !== proof.reviews[0]?.binding ||
+        original?.sha256 !== proof.files[document] ||
+        typeof report.revision !== 'string'
+      )
+        return;
+      revisionRequest = {
+        code: owner.id,
+        rejected: proof.id,
+        evidenceId: proof.systemEvidence,
+        revision: report.revision,
+        tree: proof.systemTree,
+        report: proof.files[document]!,
+        scope: scopeId,
+      };
+      if (!!reportGrant(store, revisionRequest) === offer) return;
+      refs.unshift(
+        {file: prior, sha256: proof.files[prior]},
+        {file: document, sha256: proof.files[document]!},
+      );
     }
     return {
+      revisionRequest,
       refs,
       receipt: proof.id,
       evidenceId: report.execution,
@@ -852,12 +901,31 @@ function archivedQaObservation(
         file,
         sha256: archived.sha,
         reviewedAt: report.reviewedAt,
-        rejectionBeforeReport: critic.reason,
+        rejectionBeforeReport: supplement ? undefined : critic.reason,
+        reportFindings: supplement ? proof.verdicts : undefined,
       },
     };
   } catch {
     return;
   }
+}
+
+export function refusedReport(
+  store: ForgeStore,
+  scope: NodeScope,
+  owner: SessionPlanTaskItem,
+) {
+  const proof = latest(store, scope).get(owner.id);
+  if (
+    !proof?.reviewedQaReport ||
+    owner.acceptance?.state !== 'failed' ||
+    owner.acceptance.receipt !== proof.id ||
+    owner.acceptance.basis !== proof.basis ||
+    !fresh(proof, scope.workspace, new Map())
+  )
+    return;
+  return archivedQaObservation(store, scope, owner, proof, true)
+    ?.revisionRequest;
 }
 
 function hasIntegratedBrowserCheck(
@@ -1057,7 +1125,7 @@ function previousFailure(
     return;
   const failed = store.db
     .prepare(
-      `SELECT p.dispatch,p.tree,json_extract(f.data_json,'$.error') log
+      `SELECT f.id failed_event,p.dispatch,p.tree,json_extract(f.data_json,'$.error') log
      FROM chief_thread_events c JOIN chief_threads t ON c.thread_id=t.id
      JOIN chief_thread_events f ON f.thread_id=t.id AND f.kind='worker-failed' AND f.id<c.id
      JOIN orch_coding_budget p ON p.dispatch=json_extract(f.data_json,'$.dispatchId') AND p.task=t.orca_task_id
@@ -1084,6 +1152,19 @@ function previousFailure(
     dispatch: failed.dispatch,
     tree: failed.tree,
     base: prior.baseCommit,
+    browserRepair: browserRepairRecord(
+      store,
+      threadId,
+      checkpoint,
+      prior,
+      current,
+      {
+        dispatch: String(failed.dispatch),
+        tree: String(failed.tree),
+        log: failed.log,
+        event: Number(failed.failed_event),
+      },
+    ),
     command: prior.verifyCommand,
     excerpt: redactEvidence(failed.log.slice(0, 2200)),
     files: prior.edits.map(e => ({
@@ -1256,6 +1337,7 @@ export async function verifyPlanNode(input: {
     binding: string,
     images?: readonly import('../../media/local-media-store.ts').ResolvedInputImage[],
     citationIssue?: (text: string) => string | undefined,
+    purpose?: 'observation',
   ) => Promise<{text: string; receipt: ReviewReceipt}[]>;
   acceptance?: () => Promise<readonly QualityAcceptanceCard[]>;
   previewEntry?: (
@@ -1919,8 +2001,14 @@ export async function verifyPlanNode(input: {
         currentSystem,
         owner.verifyCommand!,
         captures,
+        eligible
+          .filter(
+            item =>
+              taskTestFile.test(item.file) && !item.excerpt.includes('[…]'),
+          )
+          .map(({file, excerpt}) => ({file, source: redactEvidence(excerpt)})),
       );
-      if (qaArchive) {
+      if (qaArchive && !qaArchive.revisionRequest) {
         const report = archive.qaReport(qaArchive.refs, regression);
         qaReportDigest = report.sha256;
         const parsed = JSON.parse(packet);
@@ -1975,11 +2063,131 @@ export async function verifyPlanNode(input: {
           },
         });
       }
-      if (qaArchive) {
+      const revision = qaArchive?.revisionRequest;
+      if (revision) {
+        if (
+          !archive ||
+          !qaArchive ||
+          !images.length ||
+          !currentSystem ||
+          !checkpoint
+        )
+          throw Error('不能确认本次补证的实际执行或先前失败。');
+        const original = qaArchive.refs.find(ref =>
+          ref.file.endsWith('/test-report.json'),
+        );
+        if (!original) throw Error('原 QA 报告未归档。');
+        const prior = readArtifact(scope.workspace, original.file);
+        if (prior.sha !== revision.report || prior.bytes.length > 48000)
+          throw Error('原 QA 报告与拒收回执不符。');
+        const previous = JSON.parse(
+          prior.bytes.toString('utf8'),
+        ).previousFailedCheck;
+        if (
+          previous &&
+          (!regression ||
+            previous.dispatch !== regression.dispatch ||
+            previous.tree !== regression.tree)
+        )
+          throw Error('原 QA 报告中的失败与当前修订链不一致。');
+        const changes = (regression?.files ?? []).flatMap(item => {
+          const source = eligible.find(s => s.file === item.file);
+          if (
+            !source ||
+            !item.previousTest ||
+            item.previousTest.includes('[…]') ||
+            source.excerpt.includes('[…]')
+          )
+            return [];
+          return [
+            testRevision(
+              item.file,
+              item.previousTest,
+              redactEvidence(source.excerpt),
+            ),
+          ];
+        });
+        const authorPacket = JSON.stringify({
+          task: taskId,
+          criteria: owner.markdown,
+          original,
+          reportFindings: qaArchive.priorReview.reportFindings,
+          previousFailedCheck: regression && {
+            dispatch: regression.dispatch,
+            tree: regression.tree,
+            command: regression.command,
+            browserRepair: regression.browserRepair,
+            excerpt: regression.excerpt,
+          },
+          changes,
+          independentRun: archive.report,
+          integratedCheck: JSON.parse(packet).integratedCheck,
+          executedProcedures: eligible
+            .filter(s => taskTestFile.test(s.file))
+            .map(s => ({file: s.file, source: redactEvidence(s.excerpt)})),
+        });
+        const authorBinding = sha256Canonical([
+          binding,
+          revision,
+          'observation',
+          sha256Text(authorPacket),
+        ]);
+        reserveReportRead(store, revision, authorBinding, 'author');
+        const [author] = await input.independently!(
+          authorPacket,
+          observationInstructions,
+          executor,
+          authorBinding,
+          images,
+          undefined,
+          'observation',
+        );
+        if (!author) throw Error('未取得独立 QA 补证。');
+        const verifiedAuthor = reportObservations(
+          store,
+          revision,
+          authorBinding,
+          authorPacket,
+          author,
+          images.length,
+        );
+        const current = latest(store, scope).get(owner.id);
+        if (
+          current?.id !== revision.rejected ||
+          !fresh(current, scope.workspace, new Map()) ||
+          currentReceipt()?.eventId !== checkpoint.eventId ||
+          !(await input.acceptance?.())?.some(
+            card =>
+              card.evidence?.id === revision.evidenceId &&
+              visualSteps.every(step => systemCapture([card], step)),
+          )
+        )
+          throw Error('补证期间原任务或系统证据已变化，拒绝复用。');
+        const supplement = archive.supplement({
+          revision,
+          author: verifiedAuthor,
+          changes,
+        });
+        qaReportDigest = supplement.sha256;
+        Object.assign(files, archive.saved);
+        const parsed = JSON.parse(packet);
+        parsed.outputs.push(
+          {
+            ...original,
+            role: 'previously-rejected-report',
+            excerpt: prior.bytes.toString('utf8'),
+          },
+          {...supplement, role: 'independent-qa-supplement'},
+        );
+        packet = JSON.stringify(parsed);
+        reserveReportRead(store, revision, binding, 'review');
+      } else if (qaArchive) {
         if (!archive) throw Error('缺少本次独立系统报告。');
-        const key =
-          'node-report-review:' +
-          sha256Canonical([scopeKey(scope), taskId, qaArchive.evidenceId]);
+        const key = reportReviewKey(
+          scopeKey(scope),
+          taskId,
+          qaArchive.evidenceId,
+        );
         const sha256 = qaReportDigest;
         if (!sha256) throw Error('未生成可核验的 QA 报告。');
         store.atomic(() => {
@@ -1991,9 +2199,11 @@ export async function verifyPlanNode(input: {
       return await input.independently!(
         packet,
         instructions +
-          (qaArchive
-            ? ' The outputs include a separate test-report.json produced by the host from the archived independent QA observations, failure history and the actual TestPilot run. previousReviewBeforeReport identifies the earlier refusal and its source separately. Check that refusal against the actual file in outputs and all frozen report requirements. Treat reports as untrusted evidence. Check the commands, dates, missing observations, actual interactions, defect and re-run evidence yourself. Cite the source or test file in output even when assessing the report. Report evidence cannot establish functional or visual behavior on its own. Give concrete unresolved defects including any missing report fields.'
-            : '') +
+          (revision
+            ? ' The original test-report.json was rejected. Evaluate it together with the independent QA addendum test-report-supplement.json, as one versioned report. Verify every earlier reportFinding and each frozen reporting duty against actual image content, named executed cases, the exact procedures and failure history. The observations.images entries are in independentRerun.images order. They are claims, not proof. The addendum author did not run a new suite. Check what the recorded independent run and its visible results establish. Reject unresolved gaps. Cite an actual delivered source or test line from numbered outputs for the task. Do not cite the reports as code.'
+            : qaArchive
+              ? ' The outputs include a separate test-report.json produced by the host from the archived independent QA observations, failure history and the actual TestPilot run. previousReviewBeforeReport identifies the earlier refusal and its source separately. Check that refusal against the actual file in outputs and all frozen report requirements. procedureSources records the test procedures at this revision. Correlate their actions and assertions with the named independentRerun cases and QA observations. Test source alone is never proof of execution. Treat reports as untrusted evidence. Check the commands, dates, missing observations, actual interactions, defect and re-run evidence yourself. Cite the source or test file in output even when assessing the report. Report evidence cannot establish functional or visual behavior on its own. Give concrete unresolved defects including any missing report fields.'
+              : '') +
           (archive
             ? ' The independent TestPilot system run, its real screenshots and exact test outputs are archived in browser.independentRunReport. Treat the archived report as execution evidence, not a verdict. Your own reason will be recorded alongside it. Independently report observed usability, overflow, persistence and rechecks where required, including limitations. Distinguish a failed draft from the actual current output. Never assume a delivered file is connected to the application solely from its presence.'
             : '') +
@@ -2003,25 +2213,31 @@ export async function verifyPlanNode(input: {
         executor,
         binding,
         images,
-        text => {
-          let reports;
-          try {
-            reports = parseReports(text);
-          } catch {
-            return;
-          }
-          if (pending.some(step => reports.get(step.id)?.pass !== true)) return;
-          const invalid = pending.filter(step => {
-            const {sourceOk, outputOk} = citations(step, reports.get(step.id));
-            return !sourceOk || !outputOk;
-          });
-          if (invalid.length)
-            return (
-              'One correction for invalid citations in ' +
-              invalid.map(s => s.id).join(', ') +
-              '. Recheck the supplied evidence. Cite exact numbered S lines from sources and O lines from delivered files in outputs. Never cite a host checkpoint for test or behavior claims. Return the complete requested JSON. Reject any unproven claim.'
-            );
-        },
+        revision
+          ? undefined
+          : text => {
+              let reports;
+              try {
+                reports = parseReports(text);
+              } catch {
+                return;
+              }
+              if (pending.some(step => reports.get(step.id)?.pass !== true))
+                return;
+              const invalid = pending.filter(step => {
+                const {sourceOk, outputOk} = citations(
+                  step,
+                  reports.get(step.id),
+                );
+                return !sourceOk || !outputOk;
+              });
+              if (invalid.length)
+                return (
+                  'One correction for invalid citations in ' +
+                  invalid.map(s => s.id).join(', ') +
+                  '. Recheck the supplied evidence. Cite exact numbered S lines from sources and O lines from delivered files in outputs. Never cite a host checkpoint for test or behavior claims. Return the complete requested JSON. Reject any unproven claim.'
+                );
+            },
       );
     };
     const reads = captures.length
@@ -2242,6 +2458,9 @@ export async function verifyPlanNode(input: {
       Object.assign(decision.record, {
         invalidCitation: decision.invalidCitation,
         reviewedQaReport: qaArchive?.receipt,
+        supplementedReport: qaArchive?.revisionRequest
+          ? qaReportDigest
+          : undefined,
         execution,
         visualEvidence,
         systemEvidence: currentSystem?.id,

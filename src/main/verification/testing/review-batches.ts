@@ -403,7 +403,47 @@ export function pairSourceWithChecks(
   };
 }
 
+export function returnedReviewBatches(
+  parts: readonly string[],
+  repairs: Readonly<Record<string, string>>,
+  observations: readonly QualityFinding[],
+) {
+  if (!observations.length || parts.length === 1) return;
+  const batches: Record<string, number> = {};
+  for (const issue of observations) {
+    const headers =
+      issue.openedRevision &&
+      repairs[issue.openedRevision]
+        ?.split(/\r?\n/)
+        .filter(l => l.startsWith('diff --git '));
+    const index = headers
+      ? parts.findIndex(part =>
+          part.split(/\r?\n/).some(line => headers.includes(line)),
+        )
+      : -1;
+    if (index < 0)
+      throw Error('Missing returned task changes in the candidate review.');
+    batches[issue.id] = index;
+  }
+  return batches;
+}
+
 export function batchInput(input: Review, index: number) {
+  if (input.returnBatches) {
+    const openFindings = input.openFindings.filter(
+      f =>
+        !Object.hasOwn(input.returnBatches!, f.id) ||
+        input.returnBatches![f.id] === index,
+    );
+    const revisions = new Set(openFindings.map(f => f.openedRevision));
+    return {
+      ...input,
+      openFindings,
+      repairs: Object.fromEntries(
+        Object.entries(input.repairs).filter(([from]) => revisions.has(from)),
+      ),
+    };
+  }
   if (input.browserEvidence) {
     const browser = input.browserEvidence;
     const here = browser.target.index === index;
@@ -448,7 +488,11 @@ export function checkBatchReview(
   if (response.length > input.parts.length) return invalid();
   let result = invalid();
   const resolved = new Map(input.openFindings.map(f => [f.id, f]));
-  const scoped = input.supplement || input.dispute || input.browserEvidence;
+  const scoped =
+    input.supplement ||
+    input.dispute ||
+    input.browserEvidence ||
+    input.returnBatches;
   for (const [index, reply] of response.entries()) {
     if (
       !/^[a-f0-9]{64}$/.test(reply.sessionHash) ||

@@ -1763,6 +1763,15 @@ export interface IntegratedRepairSource {
     commit: string;
     tree: string;
     previousCommit: string;
+    extraNodeRepair?: boolean;
+    testExtension?: import('../../shared/quality-acceptance.ts').TestExtension;
+    replay?: import('../../shared/quality-acceptance.ts').ReplayProposal & {
+      blocked: string;
+      model: string;
+      cli: string;
+      sessionHash: string;
+    };
+    reason: string;
     evidenceId: string;
     issueId: string;
     lane: 'business' | 'acceptance';

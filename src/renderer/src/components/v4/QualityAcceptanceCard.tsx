@@ -94,6 +94,10 @@ const budgetLabels: Record<string, string> = {
   FORMAL_LIMIT: '正式额度用完',
   NO_PROGRESS: '连续无进展',
   TASK_LIMIT: '单卡派工特批 10 → 11',
+  TEST_EXTENSION: '只追加测试并增量复核',
+  REPORT_REVISION: '补充独立 QA 报告',
+  report: '报告复核',
+  REPLAY_LIMIT: '原提案复测特批 10 → 11',
   MANUAL_DIAGNOSIS: '需要人工诊断',
   REVISION_LIMIT: '修订额度用完',
 };
@@ -122,12 +126,16 @@ function RecoveryCard({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState(false);
+  const [note, setNote] = useState('');
   const label = (key: string) => t(language, budgetLabels[key] ?? key, key);
   async function grant() {
     if (busy || done || !window.harnessless?.grantRecovery) return;
     setBusy(true);
     try {
-      const {notified} = await window.harnessless.grantRecovery(r);
+      const {notified} = await window.harnessless.grantRecovery({
+        ...r,
+        note: r.replay || r.extension || r.reportRevision ? note : undefined,
+      });
       setDone(true);
       if (notified) await refresh();
       else
@@ -159,17 +167,35 @@ function RecoveryCard({
         {t(language, '有效候选', 'Distinct candidates')} {r.candidates}
       </p>
       <p>
-        {r.limit === 'TASK_LIMIT'
+        {r.reportRevision
           ? t(
               language,
-              '此卡已派工 10 次。仅允许原任务再派工 1 次，使用已有修订余额。工作流上限和全部检查不变。',
-              'This task has used 10 dispatches. Allow one more using the remaining revision budget. All workflow limits and checks still apply.',
+              '仅用现有系统实测和截图补充一次 QA 报告，再由新会话独立双审一次。保留原报告和拒收记录，不改候选、不增派工或系统验收。',
+              'One QA addendum using the archived run and images, followed by one fresh independent pair. Preserve all refusals. No code change, dispatch or system run.',
             )
-          : t(
-              language,
-              '仅追加本任务一次机会，继续原有检查和审批。',
-              'One attempt on this task only. All checks and approvals still apply.',
-            )}{' '}
+          : r.extension
+            ? t(
+                language,
+                '只允许原卡在指定测试文件末尾追加一次，修改后增量审校一次。保留原断言、业务代码和系统测试额度。',
+                'Allow one append to this test and one independent recheck of the new revision. Preserve earlier assertions, production code and the system test budget.',
+              )
+            : r.replay
+              ? t(
+                  language,
+                  '仅原样复测已保存的第 9 次提案。第 10 次未启动开发，保留失败记录。此次不调用开发模型，仍须通过全部验证和独立验收。',
+                  'Replay the saved ninth proposal unchanged. Dispatch ten did not start a worker. Keep both failures and every check. No new developer model call.',
+                )
+              : r.limit === 'TASK_LIMIT'
+                ? t(
+                    language,
+                    '此卡已派工 10 次。仅允许原任务再派工 1 次，使用已有修订余额。工作流上限和全部检查不变。',
+                    'This task has used 10 dispatches. Allow one more using the remaining revision budget. All workflow limits and checks still apply.',
+                  )
+                : t(
+                    language,
+                    '仅追加本任务一次机会，继续原有检查和审批。',
+                    'One attempt on this task only. All checks and approvals still apply.',
+                  )}{' '}
         {label(r.lane)} ·{' '}
         {t(language, '距硬上限剩余', 'Capacity before hard limit')}{' '}
         {r.remaining}
@@ -177,24 +203,107 @@ function RecoveryCard({
       <details>
         <summary>{t(language, '授权范围', 'Scope')}</summary>
         <pre>
-          {[r.workflowId, r.runId, r.taskId, r.threadId, r.dispatchId]
+          {[
+            r.workflowId,
+            r.runId,
+            r.taskId,
+            r.threadId,
+            r.dispatchId,
+            ...(r.extension
+              ? [
+                  r.extension.evidenceId,
+                  r.extension.issueId,
+                  r.extension.criterionId,
+                  r.extension.threadId,
+                  r.extension.taskId,
+                  r.extension.dispatchId,
+                  r.extension.revision,
+                  r.extension.tree,
+                  r.extension.file,
+                ]
+              : []),
+            r.reportRevision?.code,
+            r.reportRevision?.rejected,
+            r.reportRevision?.evidenceId,
+            r.reportRevision?.revision,
+            r.reportRevision?.tree,
+            r.reportRevision?.report,
+            r.replay?.dispatchId,
+            r.replay?.workerId,
+            r.replay?.tree,
+            r.replay?.digest,
+            ...(r.replay?.files ?? []),
+          ]
             .filter(Boolean)
             .join('\n')}
         </pre>
       </details>
+      {(r.replay || r.extension || r.reportRevision) && (
+        <label>
+          {r.extension || r.reportRevision
+            ? t(
+                language,
+                '授权依据（必填）',
+                'Authorization reference (required)',
+              )
+            : t(
+                language,
+                '授权依据（可选）',
+                'Authorization reference (optional)',
+              )}
+          <textarea
+            rows={2}
+            maxLength={500}
+            value={note}
+            onChange={e => setNote(e.target.value)}
+            disabled={busy || done}
+          />
+        </label>
+      )}
       {error && <p role="alert">{error}</p>}
       <div className="quality-acceptance-actions">
         <button
           type="button"
           className="sd-btn"
-          disabled={!window.harnessless?.grantRecovery || busy || done}
+          disabled={
+            !window.harnessless?.grantRecovery ||
+            busy ||
+            done ||
+            (!!(r.extension || r.reportRevision) && !note.trim())
+          }
           onClick={() => void grant()}
         >
           {done
             ? t(language, '已追加', 'Granted')
-            : r.limit === 'TASK_LIMIT'
-              ? t(language, '仅授权第 11 次派工', 'Allow dispatch 11 only')
-              : t(language, '授权一次并继续', 'Allow one attempt and resume')}
+            : r.reportRevision
+              ? t(
+                  language,
+                  '仅授权补充报告和双审各一次',
+                  'Allow one addendum and one review pair',
+                )
+              : r.extension
+                ? t(
+                    language,
+                    '仅授权补测和复核各一次',
+                    'Allow one test append and one recheck',
+                  )
+                : r.replay
+                  ? t(
+                      language,
+                      '仅授权原样复测一次',
+                      'Allow one unchanged replay',
+                    )
+                  : r.limit === 'TASK_LIMIT'
+                    ? t(
+                        language,
+                        '仅授权第 11 次派工',
+                        'Allow dispatch 11 only',
+                      )
+                    : t(
+                        language,
+                        '授权一次并继续',
+                        'Allow one attempt and resume',
+                      )}
         </button>
       </div>
     </section>
@@ -344,7 +453,7 @@ export function ProjectAcceptanceCards({
         .filter(r => r.sessionId === sessionId)
         .map(request => (
           <RecoveryCard
-            key={request.dispatchId}
+            key={request.reportRevision?.rejected ?? request.dispatchId}
             request={request}
             language={language}
             refresh={refresh}
@@ -352,7 +461,7 @@ export function ProjectAcceptanceCards({
         ))}
       {primaryCards.map(card => (
         <AcceptanceCard
-          key={card.taskId}
+          key={JSON.stringify([sessionId, card.taskId, card.evidence?.id])}
           card={card}
           root={root}
           sessionId={sessionId}
@@ -386,7 +495,11 @@ export function ProjectAcceptanceCards({
           {showOlder
             ? olderCards.map(card => (
                 <AcceptanceCard
-                  key={card.taskId}
+                  key={JSON.stringify([
+                    sessionId,
+                    card.taskId,
+                    card.evidence?.id,
+                  ])}
                   card={card}
                   root={root}
                   sessionId={sessionId}
@@ -426,7 +539,10 @@ function AcceptanceCard({
     }
   }, [defaultCollapsed, userToggledCollapse]);
   const [feedback, setFeedback] = useState('');
+  const [selected, setSelected] = useState(new Map<string, string>());
   const [returning, setReturning] = useState(false);
+  const [extend, setExtend] = useState(false);
+  const [authorization, setAuthorization] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [doc, setDoc] = useState<{name: string; content: string} | null>(null);
@@ -439,10 +555,44 @@ function AcceptanceCard({
     index: number;
   } | null>(null);
   const evidence = historyReport ?? card.evidence;
+  const progress = !historyReport && card.returnProgress;
+  const waitingNodes = card.pendingNodes?.filter(
+    code => !card.failedNodes?.some(node => node.code === code),
+  );
+  const historical =
+    !!historyReport || card.status === 'RETURNED' || card.status === 'STALE';
   const ready =
     !historyReport &&
     card.status === 'REVIEW_REQUIRED' &&
     Boolean(window.harnessless?.resolveQualityAcceptance);
+  const options = card.criteria.filter(c =>
+    card.returnableCriteria?.includes(c.id),
+  );
+  const canReturn =
+    ready ||
+    (!historyReport &&
+      options.length > 0 &&
+      card.status === 'BLOCKED' &&
+      Boolean(window.harnessless?.resolveQualityAcceptance));
+  const observations = [...selected].map(([criterionId, observation]) => ({
+    criterionId,
+    observation,
+  }));
+  const offer = card.returnAllowance;
+  const nodes =
+    offer?.nodes.filter(n =>
+      options.some(c => c.taskId === n.code && selected.has(c.id)),
+    ) ?? [];
+  const extra = nodes.filter(n => n.extraNodeRepair);
+  const canExtend =
+    !!offer &&
+    selected.size > 0 &&
+    nodes.length === selected.size &&
+    extra.length <= 1;
+  const returnLength = observations.reduce(
+    (n, o) => n + o.observation.length,
+    0,
+  );
   const cases = evidence?.reports.flatMap(item => item.report.cases) ?? [];
   const objective = card.criteria.filter(
     item => item.required && item.kind !== 'human_visual',
@@ -468,7 +618,12 @@ function AcceptanceCard({
   const passed = (id: string) => criterionStatus(id) === 'passed';
 
   async function act(action: 'approve' | 'return') {
-    if (!ready || !evidence || !window.harnessless?.resolveQualityAcceptance)
+    if (
+      busy ||
+      !(action === 'return' ? canReturn : ready) ||
+      !evidence ||
+      !window.harnessless?.resolveQualityAcceptance
+    )
       return;
     setBusy(true);
     setError('');
@@ -479,8 +634,16 @@ function AcceptanceCard({
         evidenceId: evidence.id,
         action,
         note: feedback,
+        ...(action === 'return' &&
+          canExtend &&
+          extend &&
+          offer && {allowance: {...offer, nodes, note: authorization}}),
+        ...(action === 'return' && observations.length ? {observations} : {}),
       });
       setReturning(false);
+      setSelected(new Map());
+      setExtend(false);
+      setAuthorization('');
       setFeedback('');
     } catch (error) {
       setError(error instanceof Error ? error.message : String(error));
@@ -557,7 +720,24 @@ function AcceptanceCard({
               {t(language, `${open.length} 项待复验`, `${open.length} open`)}
             </span>
           )}
-          {verified.length > 0 && (
+          {progress && (
+            <span className="acceptance-pending-count">
+              {t(language, '返工已集成', 'Repairs integrated')}{' '}
+              {progress.integrated}/{progress.total}
+              {progress.code && (
+                <>
+                  {' '}
+                  · {progress.code}{' '}
+                  {progress.state === 'running'
+                    ? t(language, '修订中', 'In progress')
+                    : progress.state === 'blocked'
+                      ? t(language, '已暂停', 'Blocked')
+                      : t(language, '待修订', 'Pending')}
+                </>
+              )}
+            </span>
+          )}
+          {!historical && verified.length > 0 && (
             <span>
               {t(
                 language,
@@ -566,7 +746,7 @@ function AcceptanceCard({
               )}
             </span>
           )}
-          {collapsed && cases.length > 0 && !open.length && (
+          {collapsed && !historical && cases.length > 0 && !open.length && (
             <span>
               {cases.filter(c => c.status === 'passed').length}/{cases.length}{' '}
               {t(language, '项通过', 'passed')}
@@ -621,14 +801,33 @@ function AcceptanceCard({
               <ReworkRows rows={verified} language={language} />
             </details>
           )}
-          {!historyReport && card.pendingNodes?.length ? (
+          {!historyReport && historical && evidence && (
+            <p>
+              {t(
+                language,
+                '以下为历史实测，不能用于当前候选交付。',
+                'Past checks cannot authorize delivery of the current candidate.',
+              )}
+            </p>
+          )}
+          {!historyReport &&
+            card.failedNodes?.map(node => (
+              <details key={node.code} open>
+                <summary>
+                  {t(language, '节点验收未通过', 'Node acceptance failed')} ·{' '}
+                  {node.code}
+                </summary>
+                <p>{node.reason}</p>
+              </details>
+            ))}
+          {!historyReport && waitingNodes?.length ? (
             <p>
               {t(
                 language,
                 '等待当前候选的节点双审',
                 'Waiting for independent node checks',
               )}{' '}
-              · {card.pendingNodes.join(', ')}
+              · {waitingNodes.join(', ')}
             </p>
           ) : null}
           {!historyReport && card.requirementTrace && (
@@ -657,7 +856,24 @@ function AcceptanceCard({
                         : t(language, ...statusLabels[stage.decision])}
                     </span>
                     {stage.budget && (
-                      <span>{budgetText(stage.budget.used, language)}</span>
+                      <span>
+                        {budgetText(stage.budget.used, language)}
+                        {stage.decision !== 'PASS' &&
+                          stage.evidenceId &&
+                          stage.budget.reason === 'RESOURCE_LIMIT' &&
+                          ' · ' +
+                            (stage.budget.remaining.workflow === 0
+                              ? t(
+                                  language,
+                                  '工作流派工已到上限',
+                                  'Workflow limit reached',
+                                )
+                              : t(
+                                  language,
+                                  '此阶段派工已到上限',
+                                  'Stage limit reached',
+                                ))}
+                      </span>
                     )}
                     {stage.evidenceId && (
                       <button
@@ -813,53 +1029,215 @@ function AcceptanceCard({
                       ? t(language, '已批准', 'Approved')
                       : t(language, '已退回', 'Returned')}{' '}
                     · {item.at} {item.note}
+                    {item.allowance && (
+                      <p>
+                        {t(language, '授权依据', 'Authorization reference')} ·{' '}
+                        {item.allowance.note}
+                      </p>
+                    )}
                   </li>
                 ))}
               </ul>
             </details>
           )}
-          {ready && (
+          {canReturn && (
             <div className="quality-acceptance-actions">
-              <button
-                className="sd-btn is-primary"
-                type="button"
-                disabled={!ready || busy}
-                onClick={() => void act('approve')}
-              >
-                {t(language, '确认验收及交付', 'Approve delivery')}
-              </button>
+              {ready && !returning && (
+                <button
+                  className="sd-btn is-primary"
+                  type="button"
+                  disabled={!ready || busy}
+                  onClick={() => void act('approve')}
+                >
+                  {t(language, '确认验收及交付', 'Approve delivery')}
+                </button>
+              )}
               <button
                 className="sd-btn"
                 type="button"
-                disabled={!ready || busy}
-                onClick={() => setReturning(value => !value)}
+                disabled={busy}
+                onClick={() => {
+                  setReturning(value => !value);
+                  setSelected(new Map());
+                  setFeedback('');
+                  setExtend(false);
+                  setAuthorization('');
+                }}
               >
-                {t(language, '退回修改', 'Return for changes')}
+                {returning
+                  ? t(language, '取消退回', 'Cancel')
+                  : t(language, '退回修改', 'Return for changes')}
               </button>
             </div>
           )}
-          {returning && ready && (
+          {returning && canReturn && (
             <form
+              className="acceptance-return"
               onSubmit={event => {
                 event.preventDefault();
                 void act('return');
               }}
             >
-              <label>
-                {t(language, '修改意见', 'Requested changes')}
-                <textarea
-                  value={feedback}
-                  onChange={event => setFeedback(event.target.value)}
-                  maxLength={1000}
-                  required
-                />
-              </label>
+              {options.length > 0 && (
+                <>
+                  <p>
+                    {t(
+                      language,
+                      '每张受影响的任务卡选一项，记录复现步骤和实际结果。退回会保留原回执，修订仍受原预算限制。',
+                      'Select one criterion per affected task. Describe the steps and actual result. Existing evidence and budget limits are preserved.',
+                    )}
+                  </p>
+                  {options.map(c => {
+                    const checked = selected.has(c.id);
+                    const disabled =
+                      !checked &&
+                      options.some(
+                        other =>
+                          other.taskId === c.taskId && selected.has(other.id),
+                      );
+                    return (
+                      <div className="acceptance-return-item" key={c.id}>
+                        <label>
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            disabled={disabled || busy}
+                            onChange={event => {
+                              const next = new Map(selected);
+                              if (event.target.checked) next.set(c.id, '');
+                              else next.delete(c.id);
+                              setSelected(next);
+                              setExtend(false);
+                            }}
+                          />
+                          <strong>
+                            {c.id} · {c.taskId}
+                          </strong>
+                          <span title={c.condition}>{c.condition}</span>
+                        </label>
+                        {checked && (
+                          <textarea
+                            required
+                            maxLength={1000}
+                            aria-label={
+                              c.id +
+                              ' ' +
+                              t(
+                                language,
+                                '复现步骤与实际结果',
+                                'Steps and actual result',
+                              )
+                            }
+                            placeholder={t(
+                              language,
+                              '复现步骤与实际结果',
+                              'Steps and actual result',
+                            )}
+                            value={selected.get(c.id)}
+                            onChange={event =>
+                              setSelected(
+                                new Map(selected).set(c.id, event.target.value),
+                              )
+                            }
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
+                </>
+              )}
+              {ready && !selected.size && (
+                <label>
+                  {t(language, '修改意见', 'Requested changes')}
+                  <textarea
+                    value={feedback}
+                    onChange={event => setFeedback(event.target.value)}
+                    maxLength={1000}
+                    required
+                  />
+                </label>
+              )}
+              {canExtend && offer && (
+                <div className="acceptance-bounded-return">
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={extend}
+                      disabled={busy}
+                      onChange={event => setExtend(event.target.checked)}
+                    />
+                    <strong>
+                      {t(
+                        language,
+                        '单次返工与复验授权',
+                        'One-time repair and verification allowance',
+                      )}
+                    </strong>
+                  </label>
+                  <p>
+                    {t(
+                      language,
+                      '仅使用所选原卡各一次已有派工。全部修订集成后，原 Run 仅对新候选追加系统审校和系统测试各一次。',
+                      'Use one remaining dispatch per selected task. Once all repairs are integrated, add one review and one system test for the new candidate on this run.',
+                    )}
+                  </p>
+                  {nodes.map(n => (
+                    <div key={n.dispatchId}>
+                      {n.code} · {n.dispatchId}
+                      {n.extraNodeRepair &&
+                        t(
+                          language,
+                          ' · 节点返工追加一次',
+                          ' · one extra node repair',
+                        )}
+                    </div>
+                  ))}
+                  <div>
+                    {card.runId} · {offer.reviewDispatchId} ·{' '}
+                    {offer.systemDispatchId}
+                  </div>
+                  {extend && (
+                    <label>
+                      {t(language, '授权依据', 'Authorization reference')}
+                      <textarea
+                        required
+                        maxLength={500}
+                        disabled={busy}
+                        value={authorization}
+                        onChange={e => setAuthorization(e.target.value)}
+                      />
+                    </label>
+                  )}
+                </div>
+              )}
+              {returnLength > 4000 && (
+                <p role="alert">
+                  {t(
+                    language,
+                    '合计最多 4000 字。',
+                    'Limit the total to 4,000 characters.',
+                  )}
+                </p>
+              )}
               <button
                 className="sd-btn"
                 type="submit"
-                disabled={busy || !feedback.trim()}
+                disabled={
+                  busy ||
+                  returnLength > 4000 ||
+                  (extend && (!canExtend || !authorization.trim())) ||
+                  (selected.size
+                    ? observations.some(o => !o.observation.trim())
+                    : !ready || !feedback.trim())
+                }
               >
-                {t(language, '提交修改意见', 'Submit feedback')}
+                {extend
+                  ? t(
+                      language,
+                      '按上述范围授权一次并退回',
+                      'Authorize once and return',
+                    )
+                  : t(language, '提交修改意见', 'Submit feedback')}
               </button>
             </form>
           )}

@@ -2045,15 +2045,22 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     base: string,
     review: boolean,
     requested?: string,
+    finding?: string,
   ) {
     const state = integration(thread, plan);
     const scope = plan.task.scope ?? [];
     const dependencies = [
       ...new Set(
         plan.rows.flatMap(row =>
-          plan.dependencies.has(row.id) && state.done.has(row.id)
-            ? (row.scope ?? [])
-            : [],
+          !state.done.has(row.id)
+            ? []
+            : plan.dependencies.has(row.id)
+              ? (row.scope ?? [])
+              : finding &&
+                  base === state.latest?.commit &&
+                  row.deps.includes(plan.task.id)
+                ? (row.scope ?? []).filter(file => finding.includes(file))
+                : [],
         ),
       ),
     ]
@@ -2279,7 +2286,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     if (
       state.latest?.commit !== repair.commit ||
       (!repair.system && state.latest.taskId !== plan.taskId) ||
-      state.checkpoints.filter(c => c.taskId === plan.taskId).length >= 3
+      state.checkpoints.filter(c => c.taskId === plan.taskId).length >=
+        (repair.system?.testExtension
+          ? repair.system.testExtension.nodeRepairs + 2
+          : 3 + Number(!!repair.system?.extraNodeRepair))
     )
       return;
     return repair;
@@ -2626,7 +2636,14 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           latestBase,
         ]);
       }
-      const snapshot = await frozenSources(thread, frozen, head, false);
+      const snapshot = await frozenSources(
+        thread,
+        frozen,
+        head,
+        false,
+        undefined,
+        repair?.system?.reason,
+      );
       inherited.push(
         'Host read-only dependencies (never edit): ' + JSON.stringify(snapshot),
       );
@@ -2799,6 +2816,58 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
               const active = sql
                 .prepare('SELECT dispatch_id FROM chief_threads WHERE id=?')
                 .get(thread.id)?.dispatch_id;
+              const extension = repair?.system?.testExtension;
+              const appendGrant =
+                typeof active === 'string' &&
+                sql
+                  .prepare(
+                    "SELECT grant_detail FROM orch_coding_budget WHERE dispatch=? AND grant_reason='test_append'",
+                  )
+                  .get(active);
+              if (
+                (appendGrant || extension) &&
+                (!extension ||
+                  !appendGrant ||
+                  extension.reviewDispatch !== appendGrant.grant_detail ||
+                  extension.threadId !== thread.id ||
+                  head !== extension.revision ||
+                  repair?.system?.lane !== 'acceptance' ||
+                  previous ||
+                  !currentPlan())
+              )
+                conflict('测试追加许可或候选已变化。');
+              const replay = repair?.system?.replay;
+              const replayGrant =
+                typeof active === 'string' &&
+                sql
+                  .prepare(
+                    `SELECT b.dispatch,b.grant_detail FROM orch_dispatches d
+                   JOIN orch_coding_budget b ON b.task=d.task_id AND b.dispatch=d.retry_of_dispatch_id
+                   WHERE d.id=? AND d.status='dispatched' AND b.grant_reason='replay'`,
+                  )
+                  .get(active);
+              if (replayGrant || replay) {
+                if (
+                  !replay ||
+                  !replayGrant ||
+                  replayGrant.dispatch !== replay.blocked ||
+                  JSON.parse(String(replayGrant.grant_detail)).digest !==
+                    replay.digest ||
+                  !previous ||
+                  saved?.data.dispatchId !== replay.dispatchId ||
+                  previous.threadId !== replay.workerId ||
+                  workerRun?.model !== replay.model ||
+                  workerRun.cliId !== replay.cli ||
+                  bot.botId !== thread.botId ||
+                  !currentPlan()
+                )
+                  conflict('原提案的回执、模型或复测授权已变化。');
+                event(thread.id, 'worker-replay', {
+                  workerId,
+                  dispatchId: active,
+                  source: replay,
+                });
+              }
               const priorCheck =
                 frozen &&
                 previous &&
@@ -2822,6 +2891,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                       )
                   : undefined;
               const result = await executeScopedBotEdit({
+                revalidateOnly: replay ? true : undefined,
                 incompleteCheck:
                   frozen && typeof active === 'string'
                     ? category => incompleteCheck(sql, active, category)
@@ -2861,6 +2931,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                         frozen,
                         head,
                         false,
+                        undefined,
+                        repair?.system?.reason,
                       );
                       const omission = request.missing.find(
                         m =>
@@ -2875,6 +2947,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                         head,
                         false,
                         omission.file,
+                        repair?.system?.reason,
                       );
                       return focused.sources.find(
                         s => s.readOnly && s.file === omission.file,
@@ -2892,6 +2965,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                     : undefined,
                 repair: !!repair,
                 systemRepair: repair?.system?.lane,
+                appendTest: extension?.file,
                 capture: (tree, command, report) => {
                   const images = report.artifacts?.filter(
                     f => f.mediaType === 'image/png',
@@ -3120,12 +3194,28 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                   }),
               });
               if (result.status !== 'done') conflict(result.content);
+              if (
+                replay &&
+                (result.artifact.treeSha !== replay.tree ||
+                  failedCheckpoint(thread)?.system?.replay?.digest !==
+                    replay.digest)
+              )
+                conflict('原样复测的候选或依据已变化。');
               const done = {
                 ...info,
                 summary: result.content,
-                model: result.modelLabel,
+                model: replay
+                  ? replay.cli + ' · ' + replay.model + ' (replay)'
+                  : result.modelLabel,
                 usage,
-                artifact: result.artifact,
+                artifact: replay
+                  ? {
+                      ...result.artifact,
+                      builderAttestedModel: replay.model,
+                      builderSessionHash: replay.sessionHash,
+                      replayedFrom: replay,
+                    }
+                  : result.artifact,
               };
               sql
                 .prepare('UPDATE chief_threads SET model_label=? WHERE id=?')
@@ -3575,7 +3665,9 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           !budget ||
           budget.reason ||
           plan?.fingerprint !== row.fingerprint ||
-          current.status !== 'running'
+          current.status !== 'running' ||
+          (history(thread.id, 'frozen-integration').length &&
+            !failedCheckpoint(current))
         )
           throw error;
         const failed = history(thread.id, 'worker-failed').at(-1)?.data;
@@ -4545,7 +4637,13 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       thread.botId === 'core-builder' ? boundPlan(thread) : undefined;
     const repair = frozen && failedCheckpoint(thread);
     const reopen = task.status === 'completed' && repair;
-    if (reopen && history(thread.id, 'node-repair').length >= 2)
+    if (
+      reopen &&
+      history(thread.id, 'node-repair').length >=
+        (reopen.system?.testExtension
+          ? reopen.system.testExtension.nodeRepairs + 1
+          : 2 + Number(!!reopen.system?.extraNodeRepair))
+    )
       return conflict('独立验收修订次数已达上限，保留失败证据。');
     master.runAcceptance.admitCodingScope(
       task,
@@ -4648,7 +4746,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         .prepare(
           `SELECT 1 FROM chief_thread_events s JOIN chief_thread_events e
         ON e.thread_id=s.thread_id AND e.id>s.id AND json_extract(e.data_json,'$.workerId')=json_extract(s.data_json,'$.workerId')
-        WHERE s.thread_id=? AND s.id>? AND s.kind='worker-start' AND e.kind IN ('worker-response','worker-end') LIMIT 1`,
+        WHERE s.thread_id=? AND s.id>? AND s.kind='worker-start' AND e.kind IN ('worker-response','worker-end','worker-replay') LIMIT 1`,
         )
         .get(thread.id, boundary);
       const category = codingFailure(sql, dispatch.id, reason);

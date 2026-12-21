@@ -1,4 +1,9 @@
 import {DatabaseSync} from 'node:sqlite';
+import {ForgeStore} from '../../src/main/persistence/database.ts';
+import {
+  grantReportRevision,
+  reserveReportRead,
+} from '../../src/main/verification/testing/qa-report-revision.ts';
 import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -8,6 +13,7 @@ import {OrchestrationStore} from '../../src/main/orchestration/store.ts';
 import {
   authorizeVerificationRetry,
   pendingVerificationRetry,
+  ReturnVerification,
   settleVerification,
   verificationBudget,
   verificationFailure,
@@ -135,6 +141,152 @@ test('one graph reserves atomically, retains protocol failures on restart and bi
   } finally {
     db.close();
     other.close();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('a return can reserve only its own next verification dispatch, once, even after a failed retry', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    const store = new OrchestrationStore(db);
+    const {runId, tasks} = store.verificationGraph('session', 'wf', 'verify', [
+      {
+        binding: {workflowId: 'wf', stage: 'review'},
+        title: 'review',
+        dependencies: [],
+      },
+      {
+        binding: {workflowId: 'wf', stage: 'system'},
+        title: 'QA',
+        dependencies: [0],
+      },
+    ]);
+    const review = tasks[0]!.id;
+    const system = tasks[1]!.id;
+    const dispatch = (taskId: string) =>
+      store.dispatchTask({
+        taskId,
+        runId,
+        providerKey: 'codex',
+        assigneeHandle: 'reviewer',
+        retryFailed: true,
+        immediateStart: true,
+        enqueueOutbox: false,
+      });
+    store.qualityAdmission = () => 3;
+    function exhaust(taskId: string) {
+      for (let i = 0; i < 3; i++) {
+        const {dispatch: d, dispatchCapability} = dispatch(taskId);
+        const proof = {id: taskId + i, revision: 'original'};
+        const decision = i === 2 ? 'PASS' : 'FAIL';
+        db.prepare('INSERT INTO orch_quality_attempts VALUES (?,?,?,?,?)').run(
+          proof.id,
+          taskId,
+          d.id,
+          decision,
+          JSON.stringify(proof),
+        );
+        settleVerification(db, taskId, d.id, 'formal', proof);
+        store.settleWorkerReport({
+          dispatchCapability,
+          taskId,
+          dispatchId: d.id,
+          outcome: i === 2 ? 'succeeded' : 'failed',
+          result: {},
+        });
+      }
+      return store.getLatestDispatchForTask(taskId)!.id;
+    }
+    const reviewDispatchId = exhaust(review);
+    const systemDispatchId = exhaust(system);
+    const evidence = system + '2';
+    const markReturned = db.prepare(
+      "UPDATE orch_tasks SET status='failed' WHERE id=? AND status='completed'",
+    );
+    markReturned.run(system);
+    markReturned.run(review);
+    const permit = new ReturnVerification(reviewDispatchId, evidence);
+    store.qualityAdmission = () => permit;
+    assert.throws(() => dispatch(review), /FORMAL_LIMIT/);
+    db.prepare('INSERT INTO orch_quality_decisions VALUES (?,?)').run(
+      evidence,
+      JSON.stringify({
+        action: 'return',
+        evidenceId: evidence,
+        allowance: {reviewDispatchId, systemDispatchId},
+      }),
+    );
+    for (const invalid of [
+      {previous: reviewDispatchId, evidenceId: evidence},
+      new ReturnVerification(systemDispatchId, evidence),
+      new ReturnVerification(reviewDispatchId, review + '2'),
+    ]) {
+      store.qualityAdmission = () => invalid;
+      assert.throws(() => dispatch(review), /FORMAL_LIMIT/);
+    }
+    assert.equal(verificationBudget(db, review)?.dispatches, 3);
+    store.qualityAdmission = () => permit;
+    const {dispatch: d, dispatchCapability} = dispatch(review);
+    assert.equal(
+      db
+        .prepare(
+          'SELECT retry_of_dispatch_id AS prior FROM orch_dispatches WHERE id=?',
+        )
+        .get(d.id)?.prior,
+      reviewDispatchId,
+    );
+    assert.equal(d.attemptNumber, 4);
+    store.settleWorkerReport({
+      dispatchCapability,
+      taskId: review,
+      dispatchId: d.id,
+      outcome: 'failed',
+      result: {reason: 'interrupted'},
+    });
+    assert.throws(() => dispatch(review), /FORMAL_LIMIT/);
+    assert.throws(() => dispatch(system), /incomplete dependencies/);
+    assert.equal(verificationBudget(db, review)?.dispatches, 4);
+    assert.equal(verificationBudget(db, system)?.dispatches, 3);
+  } finally {
+    db.close();
+  }
+});
+
+test('a rejected QA report has at most one authorized observation and one pair across restarts', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'qa-supplement-'));
+  const file = join(dir, 'db.sqlite');
+  const revision = {
+    code: '1.2.2',
+    scope: 'project-A',
+    rejected: 'refused',
+    report: 'report-v1',
+    tree: 'tree-A',
+    revision: 'commit-A',
+    evidenceId: 'run-A',
+  };
+  let store = new ForgeStore(file, {enableWalWorker: false});
+  try {
+    const reserve = (step: 'author' | 'review', overrides = {}) =>
+      reserveReportRead(store, {...revision, ...overrides}, 'binding', step);
+    assert.throws(() => reserve('author'), /单次授权/);
+    grantReportRevision(store, revision, 'One read-only report');
+    assert.throws(() => reserve('review'), /单次授权/);
+    assert.throws(() => reserve('author', {scope: 'other'}), /单次授权/);
+    assert.throws(() => reserve('author', {report: 'changed'}), /单次授权/);
+    assert.throws(() => reserve('author', {tree: 'changed'}), /单次授权/);
+    reserve('author');
+    store.close();
+    store = new ForgeStore(file, {enableWalWorker: false});
+    assert.throws(
+      () => grantReportRevision(store, revision, 'duplicate'),
+      /不能重复追加/,
+    );
+    assert.throws(() => reserve('author'), /单次授权/);
+    assert.throws(() => reserve('review', {rejected: 'new'}), /单次授权/);
+    reserve('review');
+    assert.throws(() => reserve('review'), /单次授权/);
+  } finally {
+    store.close();
     rmSync(dir, {recursive: true, force: true});
   }
 });

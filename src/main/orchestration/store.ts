@@ -1,10 +1,12 @@
 import {
   installVerificationBudget,
   reserveVerification,
+  ReturnVerification,
   settleVerification,
 } from './verification-budget.ts';
 import {
   installCodingBudget,
+  TestAppend,
   reserveCoding,
   authorizeCodingRetry,
   type FrozenCard,
@@ -820,11 +822,15 @@ export class OrchestrationStore {
       }
       const quality = this.getTaskQuality(task.id);
       let verificationLimit: number | undefined;
+      let returned: ReturnVerification | undefined;
+      let append: TestAppend | undefined;
       if (quality) {
         if (!this.qualityAdmission)
           throw new Error('Quality admission is unavailable.');
         const admitted = this.qualityAdmission(task, quality);
         if (typeof admitted === 'number') verificationLimit = admitted;
+        if (admitted instanceof ReturnVerification) returned = admitted;
+        if (admitted instanceof TestAppend) append = admitted;
       }
       if (
         task.deps.some(
@@ -937,6 +943,7 @@ export class OrchestrationStore {
           dispatchId,
           attemptNumber,
           params.frozenCard,
+          append,
         );
       else if (quality)
         reserveVerification(
@@ -947,6 +954,7 @@ export class OrchestrationStore {
           attemptNumber,
           quality,
           verificationLimit,
+          returned,
         );
       this.db
         .prepare(

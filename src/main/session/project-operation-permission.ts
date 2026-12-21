@@ -745,7 +745,16 @@ function routineOperation(
         const budget = row.orca_task_id
           ? codingBudget(store.db, String(row.orca_task_id))
           : undefined;
-        if (budget?.reason) return false;
+        if (
+          budget?.reason &&
+          !(
+            budget.reason === 'REVISION_LIMIT' &&
+            repair?.system?.testExtension &&
+            repair.system.testExtension.taskId === row.orca_task_id &&
+            repair.system.testExtension.dispatchId === row.dispatch_id
+          )
+        )
+          return false;
         if (
           !row.orca_task_id ||
           !row.dispatch_id ||
@@ -814,7 +823,9 @@ function routineOperation(
             repair.taskId !== binding.taskId ||
             (!repair.system && state.latest.taskId !== binding.taskId) ||
             state.checkpoints.filter(c => c.taskId === binding.taskId).length >=
-              3
+              (repair.system?.testExtension
+                ? repair.system.testExtension.nodeRepairs + 2
+                : 3 + Number(!!repair.system?.extraNodeRepair))
           : state.done.has(plan.task.id)) ||
         (!repair &&
           state.latest &&

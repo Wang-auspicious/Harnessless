@@ -2635,6 +2635,7 @@ export class NativeSessionRunner {
         return projected;
       };
       const stoppedRecoveries = new Set<string>();
+      let stoppedVerification: string | undefined;
       const pendingDecisions = () =>
         this.journalStore
           .pendingDecisions(session.id, post.channelId)
@@ -4495,6 +4496,16 @@ export class NativeSessionRunner {
                   ))
             )
               throw Error('验收工作流与当前项目交付不匹配。');
+            const pending =
+              owner.workflowId &&
+              owner.integratedTree &&
+              this.getRunAcceptance?.()?.pendingReturn(
+                session.id,
+                owner.workflowId,
+                undefined,
+                owner.id,
+              );
+            if (pending) throw Error(JSON.stringify(pending));
             const qa = this.bots.get('qa-visual-verifier');
             const critic = this.bots.get('independent-critic');
             if (args.artifacts !== undefined && !Array.isArray(args.artifacts))
@@ -4554,12 +4565,13 @@ export class NativeSessionRunner {
                 binding,
                 images,
                 citationIssue,
+                purpose,
               ) => {
                 validateReviewer(qa, 'qa', executor);
                 validateReviewer(critic, 'critic', executor);
                 if (qa.id === critic.id)
                   throw Error('独立审校和 QA 不能使用相同 Bot。');
-                const roles = [qa, critic] as const;
+                const roles = purpose === 'observation' ? [qa] : [qa, critic];
                 const reads = await Promise.all(
                   roles.map(async (bot, i) => {
                     const review = (instruction: string) =>
@@ -4686,7 +4698,7 @@ export class NativeSessionRunner {
                 'Independent review requires an enabled reviewer with a configured native CLI and model.',
               );
             }
-            result = await executeAcceptancePipeline({
+            const verification = await executeAcceptancePipeline({
               workflow: wf,
               sessionId: session.id,
               title: runTitle,
@@ -4884,6 +4896,9 @@ export class NativeSessionRunner {
                           enableTools: false,
                           systemPrompt:
                             reviewInstructions +
+                            (revInput.incremental
+                              ? ' This is a focused independent recheck of the appended test on the new revision. The only changed file is the indicated test. The other supplied files are context for the affected criterion. Evaluate the reported gap, any regression and the actual assertions. Cite the exact added evidence line from repairs to resolve the finding. Keep insufficient or weakened checks open. '
+                              : '') +
                             ' Use frozen assignment titles and files to locate each acceptance obligation. A missing assertion in a different suite is not by itself missing coverage. Report any real gap in the assigned suite. Review implementation defects wherever found. ' +
                             'This is the independent code review before the final system run. Inspect the implementation and the actual test assertions. The host separately requires runtime evidence for every frozen case and visual check at the final gate. A missing execution record for a later stage alone is not a code defect. Report missing tests and insufficient assertions. Do not claim any unseen execution. ' +
                             (runtimeCases
@@ -4904,6 +4919,7 @@ export class NativeSessionRunner {
                             criteria: revInput.criteria,
                             measurements: revInput.measurements,
                             openFindings: scope.openFindings,
+                            incremental: revInput.incremental,
                             frozenTestAssignments: assignments,
                             currentBrowserRun: browser && {
                               revision: browser.revision,
@@ -4938,7 +4954,7 @@ export class NativeSessionRunner {
                                     priorRevision: dispute.priorRevision,
                                   }
                                 : undefined,
-                            repairs: revInput.repairs,
+                            repairs: scope.repairs,
                             diff: part,
                             batch: index + 1,
                             total: revInput.parts.length,
@@ -5033,6 +5049,9 @@ export class NativeSessionRunner {
                 return replies;
               },
             });
+            stoppedVerification =
+              'stop' in verification && verification.stop ? wf.id : undefined;
+            result = verification;
           } else {
             const ownerMessage =
               toolName === 'bot_message' &&
@@ -6389,6 +6408,10 @@ export class NativeSessionRunner {
                 .filter(Boolean)
                 .join('\n\n');
             }
+            break;
+          }
+          if (stoppedVerification && managed?.id === stoppedVerification) {
+            followUpPaused = true;
             break;
           }
           if (

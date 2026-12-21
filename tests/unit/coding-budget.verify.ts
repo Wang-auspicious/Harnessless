@@ -396,62 +396,97 @@ test('a browser launch interrupted before execution keeps the bound dispatch wit
   }
 });
 
+function prepareFrozenRetries(db: DatabaseSync) {
+  const orch = new OrchestrationStore(db);
+  orch.qualityAdmission = () => {};
+  const run = orch.createRun({sessionId: 's', objective: 'test'});
+  const task = orch.createTask({
+    runId: run.id,
+    title: 'task',
+    spec: 'test',
+    quality: {workflowId: 'w', stage: 'coding'},
+  });
+  const dispatch = (tree = 'tree') =>
+    orch.dispatchTask({
+      taskId: task.id,
+      runId: run.id,
+      providerKey: 'codex',
+      assigneeHandle: 'worker',
+      worktreePath: tree,
+      immediateStart: true,
+      retryFailed: true,
+      frozenCard: {
+        repo: 'r',
+        workflow: 'w',
+        fingerprint: 'f',
+        owner: 'worker',
+        card: 'a',
+        lane: 'business',
+      },
+    });
+  const fail = (reason: string) => {
+    const {dispatch: d, dispatchCapability} = dispatch();
+    if (reason === 'test') verificationStarted(db, d.id, d.id, d.id);
+    codingFailure(db, d.id, reason);
+    orch.settleWorkerReport({
+      dispatchCapability,
+      taskId: task.id,
+      dispatchId: d.id,
+      outcome: 'failed',
+      result: {reason},
+    });
+    return d.id;
+  };
+  for (const reason of [
+    'MISSING_CONTEXT',
+    'EMPTY_PROPOSAL',
+    'test',
+    'MISSING_CONTEXT',
+    'EMPTY_PROPOSAL',
+    'test',
+    'MISSING_CONTEXT',
+    'EMPTY_PROPOSAL',
+  ])
+    fail(reason);
+  return {orch, task, dispatch, fail};
+}
+
+test('a replay after a blocked launch can recheck only the bound tree and consumes no second business revision', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    const {task, dispatch, fail} = prepareFrozenRetries(db);
+    const source = fail('test');
+    const blocked = fail('blocked');
+    assert.throws(() => dispatch(), /RESOURCE_LIMIT/);
+    db.prepare(
+      "UPDATE orch_coding_budget SET grant_reason='replay', grant_detail=? WHERE dispatch=?",
+    ).run(JSON.stringify({source, tree: source}), blocked);
+    assert.throws(() => dispatch('unrelated'), /RESOURCE_LIMIT/);
+    const replay = dispatch().dispatch.id;
+    assert.throws(
+      () => verificationStarted(db, replay, 'different', source),
+      /NO_PROGRESS/,
+    );
+    assert.throws(
+      () => verificationStarted(db, replay, source, 'modified'),
+      /NO_PROGRESS/,
+    );
+    verificationStarted(db, replay, source, source);
+    assert.equal(codingBudget(db, task.id)?.candidates, 3);
+    assert.equal(codingBudget(db, task.id)?.remaining.business, 1);
+    assert.equal(codingBudget(db, task.id)?.remaining.task, 0);
+    assert.equal(codingBudget(db, task.id)?.reason, 'RESOURCE_LIMIT');
+  } finally {
+    db.close();
+  }
+});
+
 test('one operator-bound task extension spends remaining revisions and cannot open a twelfth dispatch', () => {
   const db = new DatabaseSync(':memory:');
   const old = process.env.HARNESSLESS_TASK_LIMIT_DISPATCH;
   try {
-    const orch = new OrchestrationStore(db);
-    orch.qualityAdmission = () => {};
-    const run = orch.createRun({sessionId: 's', objective: 'test'});
-    const task = orch.createTask({
-      runId: run.id,
-      title: 'task',
-      spec: 'test',
-      quality: {workflowId: 'w', stage: 'coding'},
-    });
-    const dispatch = (tree = 'tree') =>
-      orch.dispatchTask({
-        taskId: task.id,
-        runId: run.id,
-        providerKey: 'codex',
-        assigneeHandle: 'worker',
-        worktreePath: tree,
-        immediateStart: true,
-        retryFailed: true,
-        frozenCard: {
-          repo: 'r',
-          workflow: 'w',
-          fingerprint: 'f',
-          owner: 'worker',
-          card: 'a',
-          lane: 'business',
-        },
-      });
-    const fail = (reason: string) => {
-      const {dispatch: d, dispatchCapability} = dispatch();
-      if (reason === 'test') verificationStarted(db, d.id, d.id, d.id);
-      codingFailure(db, d.id, reason);
-      orch.settleWorkerReport({
-        dispatchCapability,
-        taskId: task.id,
-        dispatchId: d.id,
-        outcome: 'failed',
-        result: {reason},
-      });
-      return d.id;
-    };
-    for (const reason of [
-      'MISSING_CONTEXT',
-      'EMPTY_PROPOSAL',
-      'test',
-      'MISSING_CONTEXT',
-      'EMPTY_PROPOSAL',
-      'test',
-      'MISSING_CONTEXT',
-      'EMPTY_PROPOSAL',
-      'ETIMEDOUT',
-    ])
-      fail(reason);
+    const {orch, task, dispatch, fail} = prepareFrozenRetries(db);
+    fail('ETIMEDOUT');
     const id = fail('test');
     const grant = (session: string) =>
       authorizeCodingRetry(db, session, task.id, id, 'human: TASK_LIMIT', true);

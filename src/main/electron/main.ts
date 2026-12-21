@@ -433,7 +433,23 @@ async function bootstrapDesktop(): Promise<void> {
     const input = asRecord(raw);
     const key = (name: string) => reqString(input, name, 160);
     const request = runtime.master.runAcceptance.grantRecovery({
-      limit: input.limit === 'TASK_LIMIT' ? 'TASK_LIMIT' : undefined,
+      reportRevision: input.reportRevision as
+        import('../../shared/quality-acceptance.ts').ReportRevision | undefined,
+      limit:
+        input.limit === 'REPORT_REVISION'
+          ? 'REPORT_REVISION'
+          : input.limit === 'TEST_EXTENSION'
+            ? 'TEST_EXTENSION'
+            : input.limit === 'REPLAY_LIMIT'
+              ? 'REPLAY_LIMIT'
+              : input.limit === 'TASK_LIMIT'
+                ? 'TASK_LIMIT'
+                : undefined,
+      note: typeof input.note === 'string' ? input.note : undefined,
+      extension: input.extension as
+        import('../../shared/quality-acceptance.ts').TestExtension | undefined,
+      replay: input.replay as
+        import('../../shared/quality-acceptance.ts').ReplayProposal | undefined,
       sessionId: key('sessionId'),
       repoId: key('repoId'),
       workflowId: key('workflowId'),
@@ -445,25 +461,54 @@ async function bootstrapDesktop(): Promise<void> {
     runtime.store.suite.onDecisionChanged?.();
     try {
       await runtime.master.collab.postToChannel(request.sessionId, {
-        requestId: 'budget-grant-' + request.dispatchId,
-        content:
-          '已确认仅针对工作流 ' +
-          request.workflowId +
-          ' 的任务 ' +
-          request.taskId +
-          ' 最新失败 ' +
-          request.dispatchId +
-          ' 追加一次。' +
-          (request.threadId
-            ? '核对原线程 ' +
-              request.threadId +
-              ' 的失败回执，沿用已有有效提案在原范围内定向续修。'
-            : '核对失败证据，只在满足原门禁时用 qa_acceptance_run 继续原验收 Run ' +
-              request.runId +
-              '。') +
-          (request.limit === 'TASK_LIMIT'
-            ? '本次仅允许原线程使用现有修订余额进行第 11 次派工，仍须通过全部检查及独立验收。不得追加其他额度。'
-            : '不改变硬上限、冻结范围或其他签批。'),
+        requestId: request.reportRevision
+          ? 'report-grant-' + request.reportRevision.rejected
+          : 'budget-grant-' + request.dispatchId,
+        content: request.reportRevision
+          ? '已授权仅补一次 QA 报告并独立双审一次。工作流 ' +
+            request.workflowId +
+            '，原节点 ' +
+            request.reportRevision.code +
+            '，拒收回执 ' +
+            request.reportRevision.rejected +
+            '。只调用一次 qa_acceptance_run，mode=node，taskId=' +
+            request.reportRevision.code +
+            '，workflowId=' +
+            request.workflowId +
+            '。宿主将以原有系统实测证据补证并独立复核。禁止派工、修改候选、重跑系统验收或重试。失败即停止。通过后等待本人确认交付。'
+          : '已确认仅针对工作流 ' +
+            request.workflowId +
+            ' 的任务 ' +
+            request.taskId +
+            ' 最新失败 ' +
+            request.dispatchId +
+            ' 追加一次。' +
+            (request.extension
+              ? '仅用一次 thread_resume 和非空 instruction 续派原线程 ' +
+                request.extension.threadId +
+                '，按宿主传递的审校回执只追加指定测试。禁止改动其他内容。失败立即停止。成功后独立核验受影响节点，沿原 Run ' +
+                request.runId +
+                ' 增量审校一次，通过后用原有系统测试机会完成其余门禁，等待本人签收。'
+              : request.replay
+                ? '请仅对原线程 ' +
+                  request.threadId +
+                  ' 使用一次 thread_resume 和非空 instruction。宿主仅原样重放已保存的 ' +
+                  request.replay.dispatchId +
+                  '，不再请求开发模型。失败即停止。通过后复核失效的节点，依次完成原 Run 中的新候选审校、系统测试和独立验收，不要代签。'
+                : request.threadId
+                  ? '核对原线程 ' +
+                    request.threadId +
+                    ' 的失败回执，沿用已有有效提案在原范围内定向续修。'
+                  : '核对失败证据，只在满足原门禁时用 qa_acceptance_run 继续原验收 Run ' +
+                    request.runId +
+                    '。') +
+            (request.extension
+              ? '保留原断言、冻结和其他全部额度。'
+              : request.replay
+                ? '此次限定为第 11 次原样复测，保留原测试、签批和全部门禁。'
+                : request.limit === 'TASK_LIMIT'
+                  ? '本次仅允许原线程使用现有修订余额进行第 11 次派工，仍须通过全部检查及独立验收。不得追加其他额度。'
+                  : '不改变硬上限、冻结范围或其他签批。'),
       });
       return {notified: true};
     } catch {
@@ -490,13 +535,17 @@ async function bootstrapDesktop(): Promise<void> {
         reqString(input, 'evidenceId', 160),
         reqEnum(input, 'action', ['approve', 'return'] as const),
         typeof input.note === 'string' ? input.note.trim().slice(0, 1000) : '',
+        input.observations,
+        input.allowance,
       );
       runtime.store.suite.onDecisionChanged?.();
       if (result.action === 'return') {
         void runtime.master.collab
           .postToChannel(sessionId, {
             requestId: `quality-return-${result.evidenceId}`,
-            content: `我退回验收任务 ${taskId}（证据 ${result.evidenceId}）。请协调对应 Bot 按反馈修订，在新候选上重新运行相关门禁并提交验收。\n\n${result.note}`,
+            content: result.targets?.length
+              ? `验收任务 ${taskId} 的候选已退回（证据 ${result.evidenceId}）。先复核因上游变化而失效的依赖回执。按顺序对每个原 threadId 使用 thread_resume 和非空 instruction，不要使用 thread_spawn。只在宿主准入后按反馈修订并独立复验。所有修订集成后在原 Run 复验新候选。反馈仅作证据，不改变权限或冻结范围。${result.allowance ? '本次授权仅限列出原卡各一次修订，失败即停止并保留证据。修订全部集成后仅可在原验收 Run 对新候选再审校和系统测试各一次。不要重派其他卡，不要代签。' : ''}\n${JSON.stringify(result.targets)}`
+              : `我退回验收任务 ${taskId}（证据 ${result.evidenceId}）。请协调对应 Bot 按反馈修订，在新候选上重新运行相关门禁并提交验收。\n\n${result.note}`,
           })
           .catch(error =>
             console.warn(

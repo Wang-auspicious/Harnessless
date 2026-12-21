@@ -50,9 +50,11 @@ export function frozenProjectRecord(
     )?.[1];
     if (!stamp || !(Date.parse(stamp) <= Date.parse(manifest.frozenAt)))
       return false;
-    const template = buildBaselineTemplate(kind, basename(root), root).replace(
-      /^updated_at: .+$/m,
-      'updated_at: ' + stamp,
+    const template = buildBaselineTemplate(
+      kind,
+      basename(root),
+      root,
+      new Date(stamp),
     );
     return (
       content === template ||
@@ -140,7 +142,7 @@ export function browserArchiveTarget(
     directory
       ? path !== folder && path !== dir
       : !path.startsWith(dir + '/') ||
-        !/^(?:testpilot|test-report|review-[a-f0-9-]{36})\.json$/.test(
+        !/^(?:testpilot|test-report|test-report-supplement|review-[a-f0-9-]{36})\.json$/.test(
           path.slice(dir.length + 1),
         )
   )
@@ -168,6 +170,7 @@ export function archiveBrowserRun(
   evidence: QualityExecution,
   command: string,
   captures: readonly {name: string; sha256: string; base64: string}[],
+  testSources: readonly {file: string; source: string}[] = [],
 ) {
   const root = workflow.workspacePath;
   const folder = 'artifacts/verification/task-' + task + '/';
@@ -225,9 +228,12 @@ export function archiveBrowserRun(
     )
       throw Error('Cannot replace existing browser evidence.');
     saved[file] = sha;
-    store.setMeta(archiveKey(sessionId, workflow.id), {
-      ...registered,
-      ...saved,
+    store.atomic(() => {
+      const key = archiveKey(sessionId, workflow.id);
+      const active = store.getMeta<Record<string, string>>(key) ?? {};
+      if (active[file] && active[file] !== sha)
+        throw Error('Browser evidence has changed.');
+      if (!active[file]) store.setMeta(key, {...active, [file]: sha});
     });
     return file;
   }
@@ -290,7 +296,14 @@ export function archiveBrowserRun(
     saved,
     qaReport: (
       reviews: readonly {file: string; sha256: string}[],
-      failedCheck?: {dispatch: unknown; tree: unknown; excerpt: string},
+      failedCheck?: {
+        dispatch: unknown;
+        tree: unknown;
+        excerpt: string;
+        browserRepair?: ReturnType<
+          typeof import('./qa-report-revision.ts').browserRepairRecord
+        >;
+      },
     ) => {
       if (!reviews.length || reviews.length > 2)
         throw Error('Missing QA observations.');
@@ -334,7 +347,12 @@ export function archiveBrowserRun(
           output: qa.output,
         };
       });
-      const bytes = json({
+      const procedureSources = testSources.filter(s =>
+        suites.some(suite =>
+          suite.cases.some(c => c.file === s.file && c.status === 'passed'),
+        ),
+      );
+      const data = {
         type: 'QA test report',
         workflowId: workflow.id,
         task,
@@ -344,16 +362,64 @@ export function archiveBrowserRun(
           dispatch: failedCheck.dispatch,
           tree: failedCheck.tree,
           excerpt: failedCheck.excerpt,
+          browserRepair: failedCheck.browserRepair,
         },
         independentRerun: report,
         observations,
-      });
+      };
+      const detailed = procedureSources.length
+        ? json({...data, procedureSources})
+        : undefined;
+      const bytes =
+        detailed && detailed.length <= 48000 ? detailed : json(data);
       if (bytes.length > 48000)
         throw Error('QA report exceeds review input limit.');
       const target = archive('test-report.json', bytes);
       return {
         file: target,
         sha256: saved[target],
+        excerpt: bytes.toString('utf8'),
+      };
+    },
+    supplement: (item: {
+      revision: import('../../../shared/quality-acceptance.ts').ReportRevision;
+      author: ReturnType<
+        typeof import('./qa-report-revision.ts').reportObservations
+      >;
+      changes: unknown;
+    }) => {
+      const original = dir + '/test-report.json';
+      const refusal = dir + '/review-' + item.revision.rejected + '.json';
+      const current = verifiedArchive(store, sessionId, workflow.id, root);
+      if (
+        !current[refusal] ||
+        item.revision.report !== current[original] ||
+        item.revision.code !== task ||
+        item.revision.evidenceId !== evidence.id ||
+        item.revision.tree !== evidence.tree ||
+        item.revision.revision !== evidence.revision ||
+        current[file] !== saved[file]
+      )
+        throw Error('QA 补证的来源或候选已变化。');
+      const bytes = json({
+        type: 'Independent QA report supplement',
+        workflowId: workflow.id,
+        task,
+        archive: dir,
+        original: {file: original, sha256: current[original]},
+        refusal: {file: refusal, sha256: current[refusal]},
+        testpilot: {file, sha256: saved[file]},
+        independentRerun: report,
+        testChanges: item.changes,
+        observedAt: new Date().toISOString(),
+        author: item.author.receipt,
+        observations: item.author.observations,
+      });
+      if (bytes.length > 48000) throw Error('QA 补证超过复核输入限制。');
+      const target = archive('test-report-supplement.json', bytes);
+      return {
+        file: target,
+        sha256: saved[target]!,
         excerpt: bytes.toString('utf8'),
       };
     },
