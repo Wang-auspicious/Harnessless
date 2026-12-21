@@ -240,7 +240,7 @@ function nodeAction(node: NonNullable<ReturnType<typeof nextNode>>) {
     );
   if (node.action === 'repair')
     return (
-      'Inspect all rejected steps and the saved proposal together. Resume only the bound engineering thread to fix the in-scope code or tests. Keep all assertions. The host collects screenshots on verification. Never dispatch a text editor to collect browser evidence. If browserChecks lists dependent tasks, leave their interaction and screenshot checks to them. Finish this task and its node checks before dispatching dependents. Do not run system QA before all required suites are integrated. ' +
+      'Inspect the rejected steps and resume only the bound engineering thread. For missing coverage in committed tests, request new independent regression cases appended at EOF. Keep every old case, title and assertion unchanged. Never request insertion inside committed cases or require the total test count to stay fixed. The host collects screenshots on verification. Never dispatch a text editor to collect browser evidence. If browserChecks lists dependent tasks, leave their interaction and screenshot checks to them. Finish this task and its node checks before dispatching dependents. Do not run system QA before all required suites are integrated. ' +
       JSON.stringify(node.prerequisite)
     );
   if (node.requiresSystemCapture)
@@ -5344,18 +5344,20 @@ export class NativeSessionRunner {
         lateResults.push({workflowId: pre.workflowId, summary});
         return true;
       };
-      const needsHuman = () =>
+      const pendingApproval = () =>
         listOpenFormalDecisions(this.store.db, [session.id]).length > 0 ||
         !!this.store.db
           .prepare(
             "SELECT 1 FROM v4_command_approvals WHERE session_id=? AND status='pending' LIMIT 1",
           )
-          .get(session.id) ||
+          .get(session.id);
+      const hasNewReply = () =>
         !!this.store.db
           .prepare(
             "SELECT 1 FROM v4_collab_posts WHERE session_id=? AND channel_id=? AND author_kind='human' AND rowid>(SELECT rowid FROM v4_collab_posts WHERE id=?) LIMIT 1",
           )
           .get(session.id, post.channelId, post.id);
+      const needsHuman = () => pendingApproval() || hasNewReply();
       const active =
         !locked && (turn.workerReports?.length || executeBatch)
           ? liveAssignments()
@@ -6692,10 +6694,10 @@ export class NativeSessionRunner {
             !!turn.inFlightWorkers,
           decision:
             pendingReviewDecision ||
-            blockedByPrompt ||
-            needsHuman() ||
+            pendingApproval() ||
             pendingDecisions().length > 0,
-          paused: followUpPaused,
+          paused: followUpPaused || blockedByPrompt,
+          newerReply: hasNewReply(),
         });
         if (hold) {
           finalText = hold;

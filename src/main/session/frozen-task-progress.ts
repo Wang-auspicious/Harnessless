@@ -578,6 +578,7 @@ export function deliveryHold(
     waiting?: boolean;
     decision?: boolean;
     paused?: boolean;
+    newerReply?: boolean;
     en?: boolean;
   } = {},
 ) {
@@ -607,6 +608,7 @@ export function deliveryHold(
     !open.length &&
     !waiting &&
     !decision &&
+    !flags.newerReply &&
     !paused &&
     view.totalCount === items.length &&
     view.completedCount === items.length
@@ -632,6 +634,26 @@ export function deliveryHold(
       (en ? 'Missing task cards · ' : '缺少任务卡 · ') +
         view.missingTaskCards!.join('、'),
     );
+  const repairs = items.filter(
+    t => isDevelopmentComplete(t) && t.acceptance?.state === 'failed',
+  );
+  for (const task of repairs) {
+    const failed = open.filter(
+      t => t.parentId === task.id && t.acceptance?.state === 'failed',
+    );
+    const label = task.acceptance?.canSupplement
+      ? en
+        ? 'Evidence needed'
+        : '待补证'
+      : en
+        ? 'Repair needed'
+        : '待返修';
+    lines.push(
+      label +
+        ' · ' +
+        (failed.length ? failed : [task]).map(t => t.id).join(en ? ', ' : '、'),
+    );
+  }
   for (const [status, label] of [
     ['blocked', en ? 'Blocked' : '阻塞'],
     ['failed', en ? 'Failed' : '失败'],
@@ -639,9 +661,11 @@ export function deliveryHold(
     ['in_progress', en ? 'In progress' : '执行中'],
     ['pending', en ? 'Pending' : '待执行'],
   ] as const) {
-    const ids = open
+    const ids = items
       .filter(
-        t => (isDevelopmentComplete(t) ? 'in_review' : t.status) === status,
+        t =>
+          !repairs.includes(t) &&
+          (isDevelopmentComplete(t) ? 'in_review' : t.status) === status,
       )
       .map(t => t.id);
     if (ids.length)

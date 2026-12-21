@@ -8,6 +8,7 @@ import {readFileSync, realpathSync} from 'node:fs';
 import {join, relative} from 'node:path';
 import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
 import {isConfiguredVerifyCommand} from '../../shared/repository-verification.ts';
+import {frozenDispatch} from '../orchestration/coding-budget.ts';
 import type {ForgeStore} from '../persistence/database.ts';
 import {sha256Text, sha256Canonical} from '../core/canonical-json.ts';
 import {scopesOverlap} from '../core/glob-scope.ts';
@@ -269,6 +270,78 @@ interface BoundTask {
 
 const GIT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
+function failedRepairWithoutCandidate(
+  store: ForgeStore,
+  sessionId: string,
+  repoId: string,
+  task: BoundTask,
+  threadId: string,
+  receipt: {eventId: number; commitSha: string; tree: string; raw: string},
+) {
+  const db = store.db;
+  if (
+    !db
+      .prepare(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='orch_coding_budget'",
+      )
+      .get()
+  )
+    return false;
+  const owner = frozenDispatch(
+    db,
+    sessionId,
+    repoId,
+    task.workflowId,
+    task.taskId,
+  );
+  if (
+    !owner ||
+    owner.id !== threadId ||
+    typeof owner.dispatch !== 'string' ||
+    owner.fingerprint !== JSON.parse(receipt.raw).fingerprint ||
+    owner.status !== owner.task_status ||
+    !['failed', 'dispatched'].includes(String(owner.status))
+  )
+    return false;
+
+  // After admission the thread points at the retry, until its own writer starts.
+  const failure = db
+    .prepare(
+      `SELECT json_extract(f.data_json,'$.workerId') AS worker
+    FROM orch_dispatches d
+    JOIN orch_dispatches p ON p.id=CASE WHEN d.status='dispatched' THEN d.retry_of_dispatch_id ELSE d.id END
+      AND p.task_id=d.task_id AND p.status='failed' AND p.worktree_path=d.worktree_path
+    JOIN chief_thread_events f ON f.thread_id=? AND f.kind='worker-failed'
+      AND json_extract(f.data_json,'$.dispatchId')=p.id
+    JOIN chief_thread_events r ON r.thread_id=f.thread_id AND r.kind='node-repair'
+      AND r.id>? AND r.id<f.id AND json_extract(r.data_json,'$.base')=?
+    JOIN orch_dispatches first ON first.id=json_extract(r.data_json,'$.dispatchId')
+      AND first.task_id=d.task_id AND first.attempt_number<=p.attempt_number
+    JOIN orch_coding_budget original ON original.dispatch=first.retry_of_dispatch_id
+      AND original.task=d.task_id AND original.tree=?
+    WHERE d.id=? AND EXISTS (SELECT 1 FROM chief_thread_events s WHERE s.thread_id=f.thread_id
+      AND s.kind='worker-start' AND s.id>r.id AND s.id<f.id
+      AND json_extract(s.data_json,'$.workerId')=json_extract(f.data_json,'$.workerId'))
+    AND NOT EXISTS (SELECT 1 FROM chief_thread_events n WHERE n.thread_id=f.thread_id
+      AND n.kind IN ('worker-start','worker-end') AND json_extract(n.data_json,'$.readOnly') IS NOT 1
+      AND (n.id>f.id OR (n.kind='worker-end' AND n.id>r.id)))
+    AND NOT EXISTS (SELECT 1 FROM orch_dispatches a LEFT JOIN orch_coding_budget b ON b.dispatch=a.id
+      WHERE a.task_id=d.task_id AND a.attempt_number>=first.attempt_number
+      AND (b.dispatch IS NULL OR b.candidate IS NOT NULL OR b.tree IS NOT NULL))`,
+    )
+    .get(
+      threadId,
+      receipt.eventId,
+      receipt.commitSha,
+      receipt.tree,
+      owner.dispatch,
+    );
+  return (
+    typeof failure?.worker === 'string' &&
+    !store.v4.getScopedEditReceipt(failure.worker)
+  );
+}
+
 export function boundTaskExecution(
   store: ForgeStore,
   sessionId: string,
@@ -352,9 +425,21 @@ export function boundTaskExecution(
     };
   };
   const verified = receipt();
-  const unchanged = !!verified && !row.newer_writer;
+  const emptyRepair =
+    !!verified &&
+    !!row.newer_writer &&
+    failedRepairWithoutCandidate(
+      store,
+      sessionId,
+      String(row.repo_id),
+      task,
+      thread.id,
+      verified,
+    );
+  const unchanged = !!verified && (!row.newer_writer || emptyRepair);
   const rejectedDispatch =
-    unchanged &&
+    !!verified &&
+    !row.newer_writer &&
     thread.status === 'failed' &&
     !!store.db
       .prepare(
@@ -376,7 +461,8 @@ export function boundTaskExecution(
     receipt: verified,
     legacyTree,
     unchanged,
-    rejectedDispatch,
+    retainedFailure:
+      rejectedDispatch || (emptyRepair && thread.status === 'failed'),
   };
 }
 

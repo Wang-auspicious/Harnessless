@@ -33,7 +33,11 @@ import {
   planIds,
 } from '../spec-workflow/acceptance-draft.ts';
 import {isProjectSessionId} from '../../shared/session-id-prefixes.ts';
-import {nodeDispatchBlock} from '../verification/testing/node-acceptance.ts';
+import {
+  nodeDispatchBlock,
+  originalTestInputs,
+  readOriginalTest,
+} from '../verification/testing/node-acceptance.ts';
 import {reviewInstructions} from '../verification/testing/quality-findings.ts';
 import {integrateConcurrentTask} from '../spec-workflow/frozen-integration.ts';
 import {runFrozenChecks} from '../spec-workflow/frozen-checks.ts';
@@ -2057,7 +2061,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         ),
       ),
     ]
-      .filter(file => !scope.includes(file) && dependencySource(file))
+      .filter(
+        file =>
+          !scope.includes(file) && dependencySource(file, plan.task.inputs),
+      )
       .sort();
     if (requested)
       dependencies.sort(
@@ -2084,6 +2091,21 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     const sources = [];
     const missing = [];
     let remaining = 96000;
+    const originals = [];
+    const repo = store.getRepository(thread.repoId);
+    if (!repo) deny('工程未登记。');
+    for (const file of originalTestInputs(plan.task, plan.rows)) {
+      if (file.includes('/') || !scope.includes('tests/' + file)) continue;
+      const original = readOriginalTest(repo.localPath, file);
+      remaining -= original.size;
+      if (remaining < 0) throw Error('只读原测试超出任务输入限制。');
+      originals.push({
+        file,
+        readOnly: true,
+        sha256: original.sha,
+        content: original.content,
+      });
+    }
     for (const file of files) {
       const entry = entries
         .split('\0')
@@ -2128,6 +2150,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       sources,
       missing,
       dependencyBytes: 96000 - remaining,
+      originalTestsForMigration: originals,
       requiredCommand: plan.taskTest,
     };
   }
@@ -2866,7 +2889,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                         m =>
                           m.reason === 'SOURCE_LIMIT' &&
                           reason.includes(m.file) &&
-                          dependencySource(m.file),
+                          dependencySource(m.file, frozen.task.inputs),
                       );
                       if (!omission || !currentPlan()) return;
                       const focused = await frozenSources(

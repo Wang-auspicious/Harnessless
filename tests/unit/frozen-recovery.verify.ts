@@ -108,6 +108,8 @@ test('saved test suffix resolves repeated anchors without changing the committed
 });
 
 test('dependency context excludes hidden, credential and verification paths', () => {
+  assert.equal(dependencySource('engine.js'), false);
+  assert.equal(dependencySource('engine.js', ['engine.js']), true);
   for (const file of ['index.html', 'src/app.mjs', 'src/components/Button.tsx'])
     assert.equal(dependencySource(file), true);
   for (const file of [
@@ -120,8 +122,10 @@ test('dependency context excludes hidden, credential and verification paths', ()
     'src/secrets.js',
     'src/.env',
     'tests/app.js',
-  ])
+  ]) {
     assert.equal(dependencySource(file), false);
+    assert.equal(dependencySource(file, [file]), false);
+  }
 });
 
 test('only complete retry decisions with matching category can admit a new attempt', () => {

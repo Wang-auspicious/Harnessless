@@ -45,6 +45,7 @@ import {
   nodeRepairFindings,
   historicalSignoffs,
   nodeAcceptancePlan,
+  originalTestInputs,
 } from '../verification/testing/node-acceptance.ts';
 import {SessionJournalStore} from './session-journal-store.ts';
 import {draftDocumentWorkflow} from '../spec-workflow/draft-document-gate.ts';
@@ -829,11 +830,7 @@ function parseSpecTasksMarkdown(
       ...(item.reqIds.length > 0 ? {reqIds: item.reqIds} : {}),
       ...(item.scope && item.scope.length > 0 ? {fileScope: item.scope} : {}),
       ...(item.inputs?.length
-        ? {
-            testInputs: item.inputs.filter(file =>
-              /\.(?:test|spec|verify)\.[cm]?[jt]sx?$/i.test(file),
-            ),
-          }
+        ? {testInputs: originalTestInputs(item, parsed.tasks)}
         : {}),
       ...(item.depsDeclared || item.deps.length ? {deps: item.deps} : {}),
       ...(item.verifyCommand ? {verifyCommand: item.verifyCommand} : {}),
@@ -1549,7 +1546,7 @@ export function projectSessionPlan(
               const integratedTree = row?.receipt?.tree;
               // Admission claims the thread before dispatch. Check repair eligibility against the unchanged candidate.
               const retain =
-                row?.rejectedDispatch ||
+                row?.retainedFailure ||
                 (row?.unchanged &&
                   row.id === options?.repairThreadId &&
                   row.status === 'running');
@@ -1560,7 +1557,7 @@ export function projectSessionPlan(
                     integratedTree,
                     reportedComplete:
                       row.unchanged &&
-                      (row.status === 'ready' || row.rejectedDispatch),
+                      (row.status === 'ready' || row.retainedFailure),
                     hasTestCapture:
                       row.receipt && hasNodeScreenshot(row.receipt),
                     linkedThreadId: String(row.id),

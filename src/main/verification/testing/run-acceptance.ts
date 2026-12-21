@@ -460,7 +460,7 @@ export class RunAcceptance {
       const cp = execution?.receipt;
       if (
         !cp ||
-        (execution.status !== 'ready' && !execution.rejectedDispatch) ||
+        (execution.status !== 'ready' && !execution.retainedFailure) ||
         !execution.unchanged ||
         execution.id !== linkedThreadId ||
         cp.tree !== integratedTree ||
@@ -2434,7 +2434,8 @@ export class RunAcceptance {
         );
         if (
           !lane ||
-          (lane === 'business' && !frozen.task.scope!.some(dependencySource))
+          (lane === 'business' &&
+            !frozen.task.scope!.some(file => dependencySource(file)))
         )
           return [];
         return [

@@ -150,7 +150,7 @@ export async function diagnoseAssertion(
   let available = 64000;
   for (const file of [
     failure.file,
-    ...(frozen.task.scope ?? []).filter(dependencySource),
+    ...(frozen.task.scope ?? []).filter(file => dependencySource(file)),
   ]) {
     const blob = context.tree + ':' + file;
     const size = Number(

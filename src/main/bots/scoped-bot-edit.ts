@@ -1620,7 +1620,7 @@ async function runScopedEdit(
       '已请求实时模型为授权文件生成修改。',
     );
     const testGuidance = input.repair
-      ? 'Repair the specific rejected checkpoint against the integrated files. Leave passing tests and their assertions intact. Reuse all existing tests. Add a focused regression only inside the frozen scope.'
+      ? 'Repair only the rejected checkpoint in the frozen scope. For missing coverage in committed tests, use append to add standalone cases at EOF with new titles, direct assertions and explicit negative checks. Reuse existing helpers. Preserve the entire committed file. If the goal suggests inserting into old cases, cover those exact inputs in new cases instead. Follow committedPrefix rules for an unintegrated suffix.'
       : input.frozen?.inheritedSuite
         ? 'The host reruns the frozen regression suite from dependency commits. Do not modify tests or report unobserved results.\n'
         : input.frozen?.taskTest || (initialization && !initialization.http)

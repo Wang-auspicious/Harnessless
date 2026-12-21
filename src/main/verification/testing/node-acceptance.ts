@@ -16,6 +16,7 @@ import {checkedScreens} from '../../bots/visual-run.ts';
 import {TaskGitCandidate} from '../../git/task-git-candidate.ts';
 import {SandboxProcessRunner} from '../sandbox/process-runner.ts';
 import {isSafeRelativeFilePath} from '../../spec-workflow/scoped-file-path.ts';
+import type {ParsedTaskMdItem} from '../../orchestration/spec-task-graph.ts';
 import {createHash, randomUUID} from 'node:crypto';
 import {withVerificationDirectory} from '../sandbox/verification-directory.ts';
 import {
@@ -163,7 +164,7 @@ function checkArtifactName(file: string) {
     throw Error('请选择项目中的普通交付文件。');
   return file;
 }
-function readArtifact(workspace: string, file: string) {
+function readArtifact(workspace: string, file: string, originalTest = false) {
   const root = realpathSync(workspace);
   checkArtifactName(file);
   const path = resolve(root, file);
@@ -174,6 +175,8 @@ function readArtifact(workspace: string, file: string) {
   )
     throw Error('不能跨工作区读取验收文件。');
   const stat = lstatSync(path);
+  if (originalTest && (stat.size > 48000 || stat.nlink !== 1))
+    throw Error('原测试超出大小限制或存在硬链接。');
   if (!stat.isFile() || !stat.size || stat.size > 24 * 1024 * 1024)
     throw Error('验收文件为空、过大或不是普通文件。');
   const bytes = readFileSync(path);
@@ -758,6 +761,23 @@ function executionPrerequisite(owner: SessionPlanTaskItem) {
 }
 
 const taskTestFile = /\.(?:test|spec|verify)\.[cm]?[jt]sx?$/i;
+
+export function originalTestInputs(
+  task: ParsedTaskMdItem,
+  rows: readonly ParsedTaskMdItem[],
+) {
+  return [...new Set(task.inputs)].filter(
+    file =>
+      taskTestFile.test(file) && !rows.some(row => row.scope?.includes(file)),
+  );
+}
+
+export function readOriginalTest(workspace: string, file: string) {
+  if (!taskTestFile.test(file) || !isSafeRelativeFilePath(file))
+    throw Error('原测试必须是冻结任务指定的只读输入。');
+  const {bytes, sha} = readArtifact(workspace, file, true);
+  return {file, sha, content: sample(bytes, 48000), size: bytes.length};
+}
 const visualClaim =
   /视觉验收|截图|交互|浏览器|页面|界面|弹窗|visual (?:check|acceptance)|screenshot|browser interaction|\bUI\b/i;
 
@@ -1553,19 +1573,17 @@ export async function verifyPlanNode(input: {
     )
       throw Error('原测试与当前集成回执不匹配。');
     let budget = 96000;
+    const originals = originalTestInputs(plan.task, plan.rows);
     for (const file of new Set(owner.testInputs)) {
-      if (
-        !plan.task.inputs?.includes(file) ||
-        !taskTestFile.test(file) ||
-        !isSafeRelativeFilePath(file) ||
-        owner.fileScope.includes(file)
-      )
+      if (!originals.includes(file))
         throw Error('原测试必须是冻结任务指定的只读输入。');
-      const stat = lstatSync(resolve(scope.workspace, file));
-      budget -= stat.size;
-      if (budget < 0 || stat.size > 48000 || stat.nlink !== 1)
+      const original = readOriginalTest(scope.workspace, file);
+      budget -= original.size;
+      remaining -= original.size;
+      if (budget < 0 || remaining < 0)
         throw Error('原测试内容超出复核范围，请拆分验收。');
-      supporting.push(read(file, 48000));
+      files[file] = original.sha;
+      supporting.push({file, excerpt: original.content});
       comparisons.push(file);
     }
   }
