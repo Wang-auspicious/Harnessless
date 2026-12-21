@@ -20,29 +20,9 @@ import {detectWorktreePullRequest} from '../git/thread-pr-tracker.ts';
 import {handleHostControlRpc} from '../providers/host-control-plane-bridge.ts';
 import type {V4RouteHelpers} from './v4-routes.ts';
 
-function ensureThreadUserMetaTable(db: DatabaseSync): void {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS v4_thread_user_meta (
-      thread_id TEXT PRIMARY KEY,
-      pinned INTEGER,
-      unread INTEGER,
-      completed INTEGER,
-      custom_title TEXT,
-      section TEXT,
-      parent_thread_id TEXT,
-      forked_from_thread_id TEXT,
-      archived INTEGER,
-      keep_awake INTEGER,
-      pr_json TEXT,
-      updated_at TEXT NOT NULL
-    )
-  `);
-}
-
 export function readThreadUserMetaMap(
   db: DatabaseSync,
 ): Map<string, ThreadUserMeta & {prJson?: string | null}> {
-  ensureThreadUserMetaTable(db);
   const rows = db.prepare('SELECT * FROM v4_thread_user_meta').all() as Record<
     string,
     unknown
@@ -91,7 +71,6 @@ export function upsertThreadUserMeta(
   threadId: string,
   patch: Partial<ThreadUserMeta> & {prJson?: string | null},
 ): void {
-  ensureThreadUserMetaTable(db);
   const existing = db
     .prepare('SELECT * FROM v4_thread_user_meta WHERE thread_id=?')
     .get(threadId) as

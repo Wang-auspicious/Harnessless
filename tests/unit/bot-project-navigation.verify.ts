@@ -11,11 +11,78 @@ import {
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
+import {resolveBotBridgeForHost} from '../../src/main/bots/bot-bridge.ts';
 import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
+import {upsertThreadUserMeta} from '../../src/main/daemon/runtime-media-and-thread-routes.ts';
 import type {
   CollabPostRecord,
   V4SessionDetail,
 } from '../../src/shared/v4-types.ts';
+
+test('global Bot Home sees its visible work and refreshes it after archival', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'bot-home-summary-'));
+  const app = new ForgeRuntime({
+    dataDir: join(root, 'data'),
+    seedDemoOnEmpty: false,
+  });
+  try {
+    const {master, store} = app;
+    const workspace = join(root, 'maple');
+    mkdirSync(workspace);
+    const {session} = await master.onboardFolder({
+      folderPath: workspace,
+      executionMode: 'local',
+    });
+    const bridge = resolveBotBridgeForHost(store.db, master.botWorkspaces);
+    const assign = (botId: string, title: string) =>
+      bridge.dispatchThreadFromBot({
+        bots: master.botWorkspaces,
+        hostStore: store,
+        sessionId: session.id,
+        repoId: session.repoId,
+        botId,
+        title,
+        goal: 'Review delivery',
+      }).threadId;
+    const threadId = assign('pm-analyst', 'Maple schedule');
+    assign('architect-lead', 'Maple interfaces');
+    const groups = master.botGroups;
+    const ask = async (project?: string) => {
+      let prompt: string | undefined;
+      master.gateway.invokeAgentModel = async input => {
+        prompt = input.systemPrompt;
+        return {
+          mode: 'live-api',
+          modelLabel: 'fixture',
+          providerName: 'fixture',
+          text: 'Ready',
+        };
+      };
+      const room = groups.openHome('pm-analyst', project);
+      await groups.sendMessage({
+        groupId: room.id,
+        text: 'What is in progress?',
+      });
+      await groups.waitForIdle();
+      assert.ok(prompt);
+      return prompt;
+    };
+
+    const fresh = await ask();
+    assert.ok(fresh.includes(session.workspacePath));
+    assert.match(fresh, /Maple schedule/);
+    assert.doesNotMatch(fresh, /Maple interfaces/);
+    assert.doesNotMatch(await ask(workspace), /Maple schedule/);
+
+    upsertThreadUserMeta(store.db, threadId, {archived: true});
+    const after = await ask();
+    assert.doesNotMatch(after, /Maple schedule/);
+    assert.ok(after.includes(session.workspacePath));
+  } finally {
+    await app.stop();
+    rmSync(root, {recursive: true, force: true});
+  }
+});
 
 test('Bot inventory and its read-only delegation reference exact registered conversations for same-name repositories', async () => {
   const root = mkdtempSync(join(tmpdir(), 'forge-bot-project-reference-'));

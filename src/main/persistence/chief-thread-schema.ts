@@ -12,6 +12,20 @@ export function initChiefThreadSchema(db: DatabaseSync) {
     CREATE TABLE IF NOT EXISTS v4_removed_threads (
       thread_id TEXT PRIMARY KEY REFERENCES chief_threads(id) ON DELETE CASCADE
     );
+    CREATE TABLE IF NOT EXISTS v4_thread_user_meta (
+      thread_id TEXT PRIMARY KEY,
+      pinned INTEGER,
+      unread INTEGER,
+      completed INTEGER,
+      custom_title TEXT,
+      section TEXT,
+      parent_thread_id TEXT,
+      forked_from_thread_id TEXT,
+      archived INTEGER,
+      keep_awake INTEGER,
+      pr_json TEXT,
+      updated_at TEXT NOT NULL
+    );
     CREATE VIEW IF NOT EXISTS v4_visible_chief_threads AS
       SELECT t.* FROM chief_threads t WHERE NOT EXISTS (
         SELECT 1 FROM v4_removed_threads r WHERE r.thread_id=t.id

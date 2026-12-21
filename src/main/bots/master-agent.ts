@@ -69,6 +69,7 @@ import {
 } from 'node:path';
 import {listChannelHistoryMarkers} from './channel-history.ts';
 import {BOT_INBOX_SESSION_ID} from '../../shared/bot-chat.ts';
+import {botHomeRoomId} from '../../shared/bot-group.ts';
 import {
   applyTaskMutation,
   decomposeSpecToTasks,
@@ -547,44 +548,57 @@ export class MasterAgentEngine {
       getInheritExternalMcp: () => this.store.v4.getInheritExternalMcpSetting(),
       publish: event => this.publish(event as V4SseEvent),
       getBotActiveWorkSummary: botId => {
-        try {
-          const rows = this.store.db
-            .prepare(
-              `SELECT id, title, status, model_label, cwd, updated_at
-               FROM chief_threads
-               WHERE bot_id=? AND archived=0
-               ORDER BY updated_at DESC
-               LIMIT 8`,
-            )
-            .all(botId) as Array<{
-            id: string;
-            title: string;
-            status: string;
-            model_label: string;
-            cwd: string;
-            updated_at: string;
-          }>;
-          const projects = this.store.v4
-            .listWorkspaceSessions()
-            .slice(0, 8)
-            .map(s => `- ${s.title} (${s.workspacePath || s.repoId || s.id})`);
-          const lines: string[] = [];
-          if (rows.length > 0) {
-            lines.push('### 当前关联工作树线程（实时计算，不写入 MEMORY.md）');
-            for (const r of rows) {
-              const folder = r.cwd.split(/[\\/]/).filter(Boolean).at(-1) || '';
-              lines.push(
-                `- [${r.status}] ${r.title}${folder ? ` @ ${folder}` : ''}${r.model_label ? ` (${r.model_label})` : ''}`,
-              );
-            }
+        const workspaces = this.store.v4.listWorkspaceSessions().filter(s => {
+          const repo = this.store.getRepository(s.repoId);
+          return repo && currentRepository(this.store, repo);
+        });
+        const rows = this.store.db
+          .prepare(
+            `SELECT COALESCE(NULLIF(trim(m.custom_title), ''), t.title) AS title,
+                    t.status, t.model_label, t.worktree_path
+             FROM v4_visible_chief_threads t
+             JOIN v4_master_sessions s ON s.id=t.session_id AND s.session_kind='workspace'
+             LEFT JOIN v4_thread_user_meta m ON m.thread_id=t.id
+             WHERE t.bot_id=? AND t.status<>'archived'
+               AND (t.repo_id IN (SELECT value FROM json_each(?))
+                    OR (t.repo_id='' AND t.source_session_id=?))
+               AND NOT EXISTS (SELECT 1 FROM v4_removed_conversations
+                               WHERE session_id IN (t.session_id,t.source_session_id))
+               AND COALESCE(m.archived, EXISTS(
+                 SELECT 1 FROM v4_rewound_threads WHERE thread_id=t.id
+               ))=0
+             ORDER BY t.updated_at DESC, t.id LIMIT 8`,
+          )
+          .all(
+            botId,
+            JSON.stringify(workspaces.map(s => s.repoId)),
+            botHomeRoomId(botId),
+          ) as Array<{
+          title: string;
+          status: string;
+          model_label: string;
+          worktree_path: string;
+        }>;
+        const lines: string[] = [];
+        if (rows.length > 0) {
+          lines.push('### 当前关联工作树线程（实时计算，不写入 MEMORY.md）');
+          for (const r of rows) {
+            const folder = r.worktree_path
+              .split(/[\\/]/)
+              .filter(Boolean)
+              .at(-1);
+            lines.push(
+              `- [${r.status}] ${r.title}${folder ? ` @ ${folder}` : ''}${r.model_label ? ` (${r.model_label})` : ''}`,
+            );
           }
-          if (projects.length > 0) {
-            lines.push('### 可调度项目工作区', ...projects);
-          }
-          return lines.join('\n');
-        } catch {
-          return '';
         }
+        if (workspaces.length > 0) {
+          lines.push('### 可调度项目工作区');
+          for (const s of workspaces.slice(0, 8)) {
+            lines.push(`- ${s.projectName || s.title} (${s.workspacePath})`);
+          }
+        }
+        return lines.join('\n');
       },
       homeHostTools: [
         ...this.chiefTools.definitions
