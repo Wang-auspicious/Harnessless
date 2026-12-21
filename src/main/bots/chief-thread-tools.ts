@@ -1491,6 +1491,15 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       return result;
     } catch (error) {
       const latestStatus = getChiefThread(store, thread.id)?.status;
+      if (
+        kind === 'verify' &&
+        latestStatus === 'running' &&
+        error instanceof ForgeError &&
+        error.details?.reason === 'GATE_NOT_CONFIGURED'
+      ) {
+        status(thread.id, current.status, current.error);
+        throw error;
+      }
       if (latestStatus !== 'paused' && latestStatus !== 'awaiting_human') {
         const message = error instanceof Error ? error.message : String(error);
         status(thread.id, 'failed', message);
@@ -2555,6 +2564,9 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       isBootstrapEmptyRepoFiles(
         files.filter(file => !file.startsWith('docs/')),
       );
+    let originalTests: Awaited<
+      ReturnType<typeof frozenSources>
+    >['originalTestsForMigration'] = [];
     const currentPlan = () =>
       source.authorizationCurrent?.() !== false &&
       !source.signal?.aborted &&
@@ -2650,6 +2662,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         ]);
       }
       const snapshot = await frozenSources(thread, frozen, head, false);
+      originalTests = snapshot.originalTestsForMigration;
       inherited.push(
         'Host read-only dependencies (never edit): ' + JSON.stringify(snapshot),
       );
@@ -2855,6 +2868,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                         verificationStarted(sql, active, tree, content)
                     : undefined,
                 frozen,
+                originalTests,
                 visualReview:
                   frozen && spec.fileScope.some(f => /\.png$/i.test(f))
                     ? {
@@ -2928,7 +2942,13 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                     });
                 },
                 initialize,
-                initialTestStillCurrent: currentPlan,
+                initialTestStillCurrent: () =>
+                  currentPlan() &&
+                  originalTests.every(
+                    test =>
+                      readOriginalTest(repo.localPath, test.file).sha ===
+                      test.sha256,
+                  ),
                 draftSources: draft ? draftSources : undefined,
                 sourceWorkflow: draft?.userInput ? draft : undefined,
                 checkTestPlan:
@@ -7264,7 +7284,15 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           const manifest = JSON.parse(raw);
           if (typeof manifest?.scripts?.[script] === 'string')
             command = 'npm run ' + script;
-          else if (input.gateSuite !== 'full') conflict('仓库未定义所选门禁。');
+          else if (input.gateSuite !== 'full')
+            throw new ForgeError(
+              'CONFLICT',
+              pinned
+                ? '仓库未定义所选门禁，未执行命令。请用 qa_acceptance_run mode=node 复核原集成任务。'
+                : '仓库未定义所选门禁，未执行命令。',
+              409,
+              {reason: 'GATE_NOT_CONFIGURED'},
+            );
         }
         if (!isConfiguredVerifyCommand(command))
           conflict('仓库尚未配置可执行验收命令。');

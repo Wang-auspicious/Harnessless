@@ -122,11 +122,25 @@ export function taskReviewHistory(store: ForgeStore, eventId: number) {
   }
   return {base: String(current.base), firstTree: String(current.tree), gaps};
 }
+const missingBrowserEvidence =
+  '缺少该需求在当前版本上的独立浏览器实测和截图，需由 QA 运行交互验收。';
+
 function citationOnly(proof: Proof) {
   if (proof.result !== 'failed') return false;
+  const rejected = proof.verdicts?.filter(v => v.result === 'failed');
+  // Earlier hosts reported an omitted filename as missing evidence even with attached images.
+  if (
+    proof.reviews?.length === 2 &&
+    proof.verdicts?.length === 2 &&
+    proof.visualEvidence?.length &&
+    !proof.systemEvidence &&
+    rejected?.length === 1 &&
+    rejected[0]!.reason === missingBrowserEvidence &&
+    proof.verdicts.some(v => v.result === 'passed' && v.reason.includes('.png'))
+  )
+    return true;
   if (proof.invalidCitation !== undefined) return proof.invalidCitation;
   // Earlier hosts stored an invalid checkpoint citation as a failed task.
-  const rejected = proof.verdicts?.filter(v => v.result === 'failed');
   return (
     !!proof.reviews &&
     proof.verdicts?.length === 2 &&
@@ -1910,6 +1924,14 @@ export async function verifyPlanNode(input: {
   let qaReportDigest: string | undefined;
   let visualEvidence: string[] = [];
   let screenshotNames: string[] = [];
+  const missingScreenshotCitation = (
+    step: SessionPlanTaskItem,
+    reason: string,
+  ) =>
+    needsVisualEvidence(step) &&
+    screenshotNames.length > 0 &&
+    !!(currentSystem || ((tree || local) && !explicitVisual(step))) &&
+    !screenshotNames.some(name => reason.slice(0, 650).includes(name));
   let answers: string[];
   const verified = checkpoint ?? local;
   if (verified && session && input.independently) {
@@ -2112,15 +2134,27 @@ export async function verifyPlanNode(input: {
             return;
           }
           if (pending.some(step => reports.get(step.id)?.pass !== true)) return;
+          const missingImages = pending.filter(step =>
+            missingScreenshotCitation(
+              step,
+              String(reports.get(step.id)?.reason ?? ''),
+            ),
+          );
           const invalid = pending.filter(step => {
             const {sourceOk, outputOk} = citations(step, reports.get(step.id));
-            return !sourceOk || !outputOk;
+            return !sourceOk || !outputOk || missingImages.includes(step);
           });
           if (invalid.length)
             return (
               'One correction for invalid citations in ' +
               invalid.map(s => s.id).join(', ') +
-              '. Recheck the supplied evidence. Cite exact numbered S lines from sources and O lines from delivered files in outputs. Never cite a host checkpoint for test or behavior claims. Return the complete requested JSON. Reject any unproven claim.'
+              '. Recheck the supplied evidence. Cite exact numbered S lines from sources and O lines from delivered files in outputs. Never cite a host checkpoint for test or behavior claims.' +
+              (missingImages.length
+                ? ' For ' +
+                  missingImages.map(s => s.id).join(', ') +
+                  ' inspect the attached images and cite the exact relevant filename from browser.screenshots in that step’s reason with the visible observation.'
+                : '') +
+              ' Return the complete requested JSON. Reject any unproven claim.'
             );
         },
       );
@@ -2265,7 +2299,12 @@ export async function verifyPlanNode(input: {
       reason = '表格缺少针对原要求的实测，不能靠抽取的片段通过。';
     }
 
-    if (passed && needsVisualEvidence(task)) {
+    const missingImage = passed && missingScreenshotCitation(task, reason);
+    if (missingImage) {
+      passed = false;
+      reason =
+        '当前复核未引用已有截图文件名，请对原候选重新核验截图并说明可见证据。';
+    } else if (passed && needsVisualEvidence(task)) {
       const intermediate =
         visualEvidence.length > 0 &&
         screenshotNames.some(name => reason.includes(name)) &&
@@ -2274,17 +2313,9 @@ export async function verifyPlanNode(input: {
       if (!intermediate) {
         cards ??= (await input.acceptance?.()) ?? [];
       }
-      if (
-        currentSystem &&
-        !screenshotNames.some(name => reason.includes(name))
-      ) {
-        passed = false;
-        reason = '当前复核未引用系统实测截图文件名，需补充可核验的目检依据。';
-      }
       if (!intermediate && !systemCapture(cards ?? [], task)) {
         passed = false;
-        reason =
-          '缺少该需求在当前版本上的独立浏览器实测和截图，需由 QA 运行交互验收。';
+        reason = missingBrowserEvidence;
       }
     }
     const problems = matrix.filter(
@@ -2308,7 +2339,7 @@ export async function verifyPlanNode(input: {
     return {
       invalidCitation:
         report.pass === true &&
-        (!sourceOk || !outputOk) &&
+        (!sourceOk || !outputOk || missingImage) &&
         !wrong &&
         !problems.length,
       record: {

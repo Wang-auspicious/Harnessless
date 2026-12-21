@@ -276,7 +276,14 @@ function failedRepairWithoutCandidate(
   repoId: string,
   task: BoundTask,
   threadId: string,
-  receipt: {eventId: number; commitSha: string; tree: string; raw: string},
+  receipt: {
+    eventId: number;
+    commitSha: string;
+    tree: string;
+    raw: string;
+    command: string;
+    revision: number;
+  },
 ) {
   const db = store.db;
   if (
@@ -299,35 +306,51 @@ function failedRepairWithoutCandidate(
     owner.id !== threadId ||
     typeof owner.dispatch !== 'string' ||
     owner.fingerprint !== JSON.parse(receipt.raw).fingerprint ||
-    owner.status !== owner.task_status ||
-    !['failed', 'dispatched'].includes(String(owner.status))
+    !(
+      (owner.status === 'failed' &&
+        (owner.task_status === 'failed' || owner.task_status === 'ready')) ||
+      (owner.status === 'dispatched' && owner.task_status === 'dispatched')
+    )
   )
     return false;
 
-  // After admission the thread points at the retry, until its own writer starts.
+  // Admission can fail before a writer starts. Follow only the contiguous retry chain.
   const failure = db
     .prepare(
-      `SELECT json_extract(f.data_json,'$.workerId') AS worker
+      `SELECT json_extract(f.data_json,'$.workerId') AS worker,
+      json_extract(f.data_json,'$.error') AS error, p.worktree_path, budget.failure
     FROM orch_dispatches d
-    JOIN orch_dispatches p ON p.id=CASE WHEN d.status='dispatched' THEN d.retry_of_dispatch_id ELSE d.id END
-      AND p.task_id=d.task_id AND p.status='failed' AND p.worktree_path=d.worktree_path
     JOIN chief_thread_events f ON f.thread_id=? AND f.kind='worker-failed'
-      AND json_extract(f.data_json,'$.dispatchId')=p.id
+      AND json_extract(f.data_json,'$.readOnly')=0
+    JOIN orch_dispatches p ON p.id=json_extract(f.data_json,'$.dispatchId')
+      AND p.task_id=d.task_id AND p.status='failed' AND p.worktree_path=d.worktree_path
+    JOIN orch_coding_budget budget ON budget.dispatch=p.id
     JOIN chief_thread_events r ON r.thread_id=f.thread_id AND r.kind='node-repair'
       AND r.id>? AND r.id<f.id AND json_extract(r.data_json,'$.base')=?
+      AND json_extract(r.data_json,'$.taskId')=d.task_id
     JOIN orch_dispatches first ON first.id=json_extract(r.data_json,'$.dispatchId')
       AND first.task_id=d.task_id AND first.attempt_number<=p.attempt_number
     JOIN orch_coding_budget original ON original.dispatch=first.retry_of_dispatch_id
       AND original.task=d.task_id AND original.tree=?
     WHERE d.id=? AND EXISTS (SELECT 1 FROM chief_thread_events s WHERE s.thread_id=f.thread_id
       AND s.kind='worker-start' AND s.id>r.id AND s.id<f.id
+      AND json_extract(s.data_json,'$.readOnly')=0
       AND json_extract(s.data_json,'$.workerId')=json_extract(f.data_json,'$.workerId'))
     AND NOT EXISTS (SELECT 1 FROM chief_thread_events n WHERE n.thread_id=f.thread_id
-      AND n.kind IN ('worker-start','worker-end') AND json_extract(n.data_json,'$.readOnly') IS NOT 1
-      AND (n.id>f.id OR (n.kind='worker-end' AND n.id>r.id)))
+      AND json_extract(n.data_json,'$.readOnly') IS NOT 1
+      AND ((n.id>f.id AND n.kind IN ('worker-start','worker-failed'))
+        OR (n.id>r.id AND n.kind IN ('worker-end','node-repair'))))
     AND NOT EXISTS (SELECT 1 FROM orch_dispatches a LEFT JOIN orch_coding_budget b ON b.dispatch=a.id
+      LEFT JOIN orch_dispatches prev ON prev.id=a.retry_of_dispatch_id
       WHERE a.task_id=d.task_id AND a.attempt_number>=first.attempt_number
-      AND (b.dispatch IS NULL OR b.candidate IS NOT NULL OR b.tree IS NOT NULL))`,
+      AND (b.dispatch IS NULL OR b.candidate IS NOT NULL OR b.tree IS NOT NULL
+        OR b.task<>original.task OR b.fingerprint<>original.fingerprint OR b.owner<>original.owner
+        OR b.project<>original.project OR b.workflow<>original.workflow OR b.card<>original.card
+        OR a.worktree_path IS NOT d.worktree_path OR a.run_id<>d.run_id
+        OR prev.task_id IS NOT d.task_id OR prev.attempt_number IS NOT a.attempt_number-1
+        OR prev.worktree_path IS NOT d.worktree_path
+        OR (a.id<>d.id AND a.status<>'failed')
+        OR (a.attempt_number>p.attempt_number AND a.status='failed' AND b.failure IS NOT 'blocked')))`,
     )
     .get(
       threadId,
@@ -336,9 +359,29 @@ function failedRepairWithoutCandidate(
       receipt.tree,
       owner.dispatch,
     );
+  if (typeof failure?.worker !== 'string') return false;
+  const draft = store.v4.getScopedEditReceipt(failure.worker);
+  const qualityFailure = String(failure.error).startsWith('TEST_QUALITY:');
+  if (!draft) return !qualityFailure;
+  const scope: string[] = JSON.parse(String(owner.scope_json));
   return (
-    typeof failure?.worker === 'string' &&
-    !store.v4.getScopedEditReceipt(failure.worker)
+    failure.failure === 'protocol' &&
+    qualityFailure &&
+    Array.isArray(scope) &&
+    draft.sessionId === sessionId &&
+    draft.repoId === repoId &&
+    draft.baseCommit === receipt.commitSha &&
+    draft.verifyCommand === receipt.command &&
+    (draft.verifyCommandRevision ?? 0) === receipt.revision &&
+    typeof failure.worktree_path === 'string' &&
+    !relative(failure.worktree_path, draft.repositoryRoot) &&
+    draft.authorizedPaths.length === scope.length &&
+    scope.every(file => draft.authorizedPaths.includes(file)) &&
+    draft.edits.length > 0 &&
+    draft.edits.every(
+      edit =>
+        scope.includes(edit.path) && sha256Text(edit.content) === edit.sha256,
+    )
   );
 }
 
@@ -452,10 +495,13 @@ export function boundTaskExecution(
       JOIN orch_tasks a ON a.id=t.orca_task_id AND a.status='completed'
       JOIN orch_dispatches d ON d.id=t.dispatch_id AND d.task_id=a.id AND d.status='completed'
       WHERE t.id=? AND d.worktree_path=t.worktree_path
-        AND EXISTS (SELECT 1 FROM chief_thread_events n WHERE n.thread_id=t.id AND n.id>? AND n.kind IN ('resumed','instruction'))
+        AND (EXISTS (SELECT 1 FROM chief_thread_events n WHERE n.thread_id=t.id AND n.id>? AND n.kind IN ('resumed','instruction'))
+          OR (t.error='仓库未定义所选门禁。' AND NOT EXISTS (
+            SELECT 1 FROM chief_thread_events n WHERE n.thread_id=t.id AND n.id>?
+            AND n.kind IN ('gate','rollback','repair-base'))))
         AND NOT EXISTS (SELECT 1 FROM orch_dispatches n WHERE n.task_id=a.id AND n.attempt_number>d.attempt_number)`,
       )
-      .get(thread.id, verified.eventId);
+      .get(thread.id, verified.eventId, verified.eventId);
   return {
     ...thread,
     receipt: verified,

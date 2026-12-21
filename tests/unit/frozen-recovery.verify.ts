@@ -7,6 +7,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {
   parseFileEdits,
+  relocateNodeTest,
   reportedMissingDraft,
 } from '../../src/main/bots/scoped-bot-edit.ts';
 import {
@@ -16,6 +17,37 @@ import {
   reserveRecovery,
   recoveryHash,
 } from '../../src/main/bots/frozen-recovery.ts';
+
+test('migration rebases only declared Node imports into a new matching test', () => {
+  const original = [
+    "'use strict';",
+    "const test = require('node:test');",
+    "const app = require('./app.js');",
+    'const html = require.resolve("./index.html");',
+    "test('keep', () => assert.equal(app(html), './app.js'));",
+  ].join('\r\n');
+  const expected = original
+    .replace("require('./app.js')", "require('../app.js')")
+    .replace('resolve("./index.html")', 'resolve("../index.html")');
+  const path = 'tests/app.test.js';
+  const migrated = relocateNodeTest(original, ['app.js', 'index.html']);
+  assert.equal(migrated, expected);
+  assert.equal(relocateNodeTest(original, ['app.js']), undefined);
+  const migrate = (file: string, existing: string | null) =>
+    parseFileEdits(
+      JSON.stringify([{path, migrateFrom: file}]),
+      new Map([[path, existing]]),
+      false,
+      true,
+      undefined,
+      new Map([[path, migrated]]),
+    );
+  assert.deepEqual(migrate('app.test.js', null), {
+    edits: new Map([[path, expected]]),
+  });
+  assert.ok('reason' in migrate('../app.test.js', null));
+  assert.ok('reason' in migrate('app.test.js', original));
+});
 
 test('frozen proposal distinguishes no output, blockers and a real subset edit', () => {
   const source = new Map<string, string | null>([

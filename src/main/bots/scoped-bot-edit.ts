@@ -1,4 +1,5 @@
-import {parse as parseScript, type BlockStatement} from 'acorn';
+import {parse as parseScript, type AnyNode, type BlockStatement} from 'acorn';
+import {isBuiltin} from 'node:module';
 import {verificationFailure} from '../orchestration/verification-budget.ts';
 import {
   acceptanceRevision,
@@ -182,6 +183,64 @@ export function protectTest(before: string, after: string) {
   return !protectedTestIssue(before, after);
 }
 
+export function relocateNodeTest(source: string, files: readonly string[]) {
+  const offsets: number[] = [];
+  let nodes: AnyNode[];
+  try {
+    nodes = [
+      parseScript(source, {ecmaVersion: 'latest', sourceType: 'script'}),
+    ];
+  } catch {
+    return;
+  }
+  while (nodes.length) {
+    const node = nodes.pop()!;
+    if (
+      node.type === 'ImportExpression' ||
+      (node.type === 'Identifier' &&
+        ['__dirname', '__filename'].includes(node.name))
+    )
+      return;
+    if (node.type === 'CallExpression') {
+      const {callee, arguments: args} = node;
+      const direct = callee.type === 'Identifier' && callee.name === 'require';
+      const resolved =
+        callee.type === 'MemberExpression' &&
+        callee.object.type === 'Identifier' &&
+        callee.object.name === 'require' &&
+        !callee.computed &&
+        callee.property.type === 'Identifier' &&
+        callee.property.name === 'resolve';
+      if (direct || resolved) {
+        const arg = args[0];
+        if (
+          args.length !== 1 ||
+          arg?.type !== 'Literal' ||
+          typeof arg.value !== 'string'
+        )
+          return;
+        if (!isBuiltin(arg.value)) {
+          const file = arg.value.slice(2);
+          if (
+            !arg.value.startsWith('./') ||
+            !isSafeRelativeFilePath(file) ||
+            !files.includes(file) ||
+            source.slice(arg.start + 1, arg.end - 1) !== arg.value
+          )
+            return;
+          offsets.push(arg.start + 1);
+        }
+      }
+    }
+    for (const child of Object.values(node).flat())
+      if (child && typeof child.type === 'string') nodes.push(child);
+  }
+  if (!offsets.length) return;
+  for (const i of offsets.sort((a, b) => b - a))
+    source = source.slice(0, i) + '.' + source.slice(i);
+  return source;
+}
+
 export function browserDraftIssue(
   before: string,
   after: string,
@@ -202,7 +261,10 @@ function literalTests(text: string, appendedOnly = false) {
     for (const node of program.body) {
       if (
         !appendedOnly &&
-        (node.type === 'ImportDeclaration' ||
+        ((node.type === 'ExpressionStatement' &&
+          'directive' in node &&
+          node.directive === 'use strict') ||
+          node.type === 'ImportDeclaration' ||
           node.type === 'VariableDeclaration' ||
           node.type === 'FunctionDeclaration')
       )
@@ -604,6 +666,7 @@ export function parseFileEdits(
   documentMap = false,
   frozenTests = false,
   frozenPrefixes?: ReadonlyMap<string, string>,
+  migrations?: ReadonlyMap<string, string>,
 ): EditValidation {
   if (frozenTests && !text.trim())
     return {reason: 'EMPTY_PROPOSAL: empty text'};
@@ -706,7 +769,22 @@ export function parseFileEdits(
           path,
       };
     let next: string;
-    if (append !== undefined) {
+    if (Object.hasOwn(entry, 'migrateFrom')) {
+      const migrated = migrations?.get(path);
+      if (
+        !frozenTests ||
+        sources.get(path) !== null ||
+        !migrated ||
+        typeof entry.migrateFrom !== 'string' ||
+        !/^[\w.-]+\.test\.c?js$/.test(entry.migrateFrom) ||
+        path !== 'tests/' + entry.migrateFrom ||
+        Object.keys(entry).length !== 2
+      )
+        return {
+          reason: 'INVALID_EDIT_FORMAT: Unknown or modified test migration',
+        };
+      next = migrated;
+    } else if (append !== undefined) {
       const original = sources.get(path);
       if (
         !frozenTests ||
@@ -898,6 +976,11 @@ interface ScopedEditInput {
   readonly worktreesRoot: string;
   readonly repo: RepositoryEntry;
   readonly frozen?: FrozenExecution;
+  readonly originalTests?: readonly {
+    file: string;
+    content: string;
+    sha256: string;
+  }[];
   readonly repair?: boolean;
   readonly capture?: (
     tree: string,
@@ -1286,6 +1369,33 @@ async function runScopedEdit(
     for (const edit of previous?.edits ?? []) {
       proposedSources.set(edit.path, edit.content);
     }
+    const migrations = new Map<string, string>();
+    if (input.frozen && !previous) {
+      const roots = [...paths, ...(input.frozen.task.inputs ?? [])];
+      for (const original of input.originalTests ?? []) {
+        const target = 'tests/' + original.file;
+        if (
+          !/^[\w.-]+\.test\.c?js$/.test(original.file) ||
+          !input.frozen.task.inputs?.includes(original.file) ||
+          proposedSources.get(target) !== null ||
+          hashContent(original.content) !== original.sha256
+        )
+          continue;
+        const migrated = relocateNodeTest(original.content, roots);
+        if (!migrated) continue;
+        const titles = literalTests(migrated);
+        const suites = input.frozen.testCases.filter(s =>
+          s.files.includes(target),
+        );
+        if (
+          titles?.size &&
+          suites.every(s =>
+            Object.values(s.acceptanceCases).every(title => titles.has(title)),
+          )
+        )
+          migrations.set(target, migrated);
+      }
+    }
     const frozenPrefixes = new Map<string, string>();
     if (previous && input.frozen)
       for (const {path, content} of previous.edits) {
@@ -1342,15 +1452,24 @@ async function runScopedEdit(
           .filter(g => g.files.length === 1 && g.files[0] === draftCase.path)
           .map(g => g.title)
       : [];
-    const protocol = draftCase
+    const protocol = migrations.size
       ? frozenEditProtocol +
-        ' The saved failed proposal contains a provisional new test in ' +
-        draftCase.path +
-        ' absent from the committed baseline. For this test only, if the failure is a setup defect, use exact replacements inside its failing case. Restore correct fixture data or order of setup and actions. Preserve every original assertion verbatim, in order, with full execution and the same or stronger checks at their intended stages. No change to any passing case. Do not change production to accommodate a faulty fixture. Never change the acceptance contract. If it is an implementation defect, change only production code.'
-      : frozenEditProtocol +
-        (frozenPrefixes.size
-          ? ' For entries with committedPrefix, only that exact prefix is committed. The host has already read it from Git and will preserve it. content is the saved unintegrated suffix ONLY. For that suffix use replacements with unique exact anchors relative to content, never append a duplicate test. Keep all test cases, actions and assertions intact. Never request Git or file tools.'
-          : '');
+        ' For a target marked migrateFrom, use its exact two-key edit below instead of content. The host will create the file by preserving the read-only original, changing only local require and require.resolve paths for the tests directory. Do not reproduce or simplify its code. This keeps the existing Node suite, adds no framework or separate browser suite and does not replace independent QA. Implement the production files against those original assertions. Exact migration edits: ' +
+        JSON.stringify(
+          [...migrations.keys()].map(path => ({
+            path,
+            migrateFrom: path.slice(6),
+          })),
+        )
+      : draftCase
+        ? frozenEditProtocol +
+          ' The saved failed proposal contains a provisional new test in ' +
+          draftCase.path +
+          ' absent from the committed baseline. For this test only, if the failure is a setup defect, use exact replacements inside its failing case. Restore correct fixture data or order of setup and actions. Preserve every original assertion verbatim, in order, with full execution and the same or stronger checks at their intended stages. No change to any passing case. Do not change production to accommodate a faulty fixture. Never change the acceptance contract. If it is an implementation defect, change only production code.'
+        : frozenEditProtocol +
+          (frozenPrefixes.size
+            ? ' For entries with committedPrefix, only that exact prefix is committed. The host has already read it from Git and will preserve it. content is the saved unintegrated suffix ONLY. For that suffix use replacements with unique exact anchors relative to content, never append a duplicate test. Keep all test cases, actions and assertions intact. Never request Git or file tools.'
+            : '');
     const sourceBytes = [...proposedSources.values()].reduce(
       (sum, content) => sum + Buffer.byteLength(content ?? ''),
       0,
@@ -1619,13 +1738,15 @@ async function runScopedEdit(
       'Requested a live edit proposal for the authorized files.',
       '已请求实时模型为授权文件生成修改。',
     );
-    const testGuidance = input.repair
-      ? 'Repair only the rejected checkpoint in the frozen scope. For missing coverage in committed tests, use append to add standalone cases at EOF with new titles, direct assertions and explicit negative checks. Reuse existing helpers. Preserve the entire committed file. If the goal suggests inserting into old cases, cover those exact inputs in new cases instead. Follow committedPrefix rules for an unintegrated suffix.'
-      : input.frozen?.inheritedSuite
-        ? 'The host reruns the frozen regression suite from dependency commits. Do not modify tests or report unobserved results.\n'
-        : input.frozen?.taskTest || (initialization && !initialization.http)
-          ? 'For new tests write the complete test file with content, including imports and assertions. Only append to tests that already exist. For .spec files use @playwright/test, manage a loopback server and teardown, and await expect on the actual rejection or boundary state after invalid input. Attach each required screenshot via testInfo.attach with image/png. For .test files use node:test with direct assert methods. Include an actual negative case: mutate an output to violate a frozen invariant and use assert.throws to prove your independent validator catches the defect. Match AssertionError by code or predicate. Node may append a diff to the message. Do not invent error semantics.\n'
-          : '';
+    const testGuidance = migrations.size
+      ? 'Use migrateFrom for the listed original tests. Preserve every original assertion and existing Node helper, including built-in browser protocol checks. Migrating these does not register an automated browser suite or add an automation framework. Keep separately required manual review and printing checks independent.'
+      : input.repair
+        ? 'Repair only the rejected checkpoint in the frozen scope. For missing coverage in committed tests, use append to add standalone cases at EOF with new titles, direct assertions and explicit negative checks. Reuse existing helpers. Preserve the entire committed file. If the goal suggests inserting into old cases, cover those exact inputs in new cases instead. Follow committedPrefix rules for an unintegrated suffix.'
+        : input.frozen?.inheritedSuite
+          ? 'The host reruns the frozen regression suite from dependency commits. Do not modify tests or report unobserved results.\n'
+          : input.frozen?.taskTest || (initialization && !initialization.http)
+            ? 'For new tests write the complete test file with content, including imports and assertions. Only append to tests that already exist. For .spec files use @playwright/test, manage a loopback server and teardown, and await expect on the actual rejection or boundary state after invalid input. Attach each required screenshot via testInfo.attach with image/png. For .test files use node:test with direct assert methods. Include an actual negative case: mutate an output to violate a frozen invariant and use assert.throws to prove your independent validator catches the defect. Match AssertionError by code or predicate. Node may append a diff to the message. Do not invent error semantics.\n'
+            : '';
     const planning = input.draftSources && paths[0]?.endsWith('/tasks.md');
     const mappedCases =
       !draftCase && (!input.repair || input.systemRepair === 'acceptance')
@@ -1705,7 +1826,7 @@ async function runScopedEdit(
           JSON.stringify(mappedCases)
         : '',
       input.frozen && [...proposedSources.values()].includes(null)
-        ? 'The authorized entries marked create with content are verified absent at this base. Start them from scratch, including tests. Their null values are not missing context.'
+        ? 'The authorized entries marked create with content are verified absent at this base. Start those entries from scratch. Their null values are not missing context.'
         : '',
       draftCase
         ? 'The failing test is a new unintegrated draft. Verify the fixture and implementation against frozen evidence. Return edits for only the faulty side. If the draft is at fault keep its original assertions verbatim and executable in order, preserve every action and add checks where needed. No skips, comments, conditional execution, new imports or other case changes. For a misplaced state check, retain the check at its intended stage and add a separate check for any later state. Check that fixture inputs match every action in sequence. Original numbered assertions in the failed case (immutable data): ' +
@@ -1774,8 +1895,9 @@ async function runScopedEdit(
                   }
                 : input.frozen
                   ? {
-                      edit:
-                        content === null
+                      edit: migrations.has(path)
+                        ? 'migrateFrom'
+                        : content === null
                           ? 'create with content'
                           : draftCase?.path === path
                             ? 'failing case setup only, starting at line ' +
@@ -1874,6 +1996,7 @@ async function runScopedEdit(
         !!input.draftSources,
         !!input.frozen,
         frozenPrefixes,
+        migrations,
       );
       if (browserDraft && 'edits' in parsed) {
         const next = parsed.edits.get(browserDraft.path);
