@@ -122,6 +122,14 @@ export interface SpecReviewRound {
   readonly documentDigest?: string;
   readonly specDigest?: string;
   readonly requirementDigest?: string;
+  readonly effectiveDigest?: string;
+  readonly sourceCheck?: {
+    readonly token: string;
+    readonly verdict: 'OK' | 'GAP';
+    readonly actualModel: string;
+    readonly sessionId: string;
+    readonly operationId: string;
+  };
   readonly baseline?: readonly {file: string; content: string}[];
   readonly diagnostics?: {
     mode: 'focused' | 'complete';
@@ -174,7 +182,23 @@ export interface SpecFrozenFileDigest {
   readonly bytes: number;
 }
 
+export interface UserInputVersion {
+  readonly messageId: string;
+  readonly receivedAt: string;
+  readonly sha256: string;
+  readonly version: number;
+  readonly amendment?: string;
+}
+export interface UserInputHistory {
+  readonly sessionId: string;
+  readonly channelId: string;
+  readonly versions: readonly UserInputVersion[];
+  readonly digest: string;
+}
+
 export interface SpecFreezeManifest {
+  readonly sourceDigest?: string;
+  readonly effectiveDigest?: string;
   readonly frozenAt: string;
   readonly changeDir: string;
   readonly reviewRound: number;
@@ -206,6 +230,7 @@ export interface RequirementSpecWorkflow {
   readonly workspacePath: string;
   readonly projectName: string;
   readonly rawRequest: string;
+  readonly userInput?: UserInputHistory;
   readonly modules: readonly string[];
   readonly status: SpecWorkflowStatus;
   readonly grounding: CodebaseGroundingReport;

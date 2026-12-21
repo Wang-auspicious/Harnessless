@@ -1,4 +1,9 @@
 import {
+  installVerificationBudget,
+  reserveVerification,
+  settleVerification,
+} from './verification-budget.ts';
+import {
   installCodingBudget,
   reserveCoding,
   authorizeCodingRetry,
@@ -347,6 +352,11 @@ export interface OrchestrationStoreOptions {
   readonly cliCommand?: string;
 }
 
+export interface VerificationStep {
+  readonly binding: QualityTaskBinding;
+  readonly title: string;
+  readonly dependencies: readonly number[];
+}
 export class OrchestrationStore {
   readonly db: DatabaseSync;
   private readonly onWorkerReport?: (runId: string) => void;
@@ -359,7 +369,7 @@ export class OrchestrationStore {
   qualityAdmission?: (
     task: OrchTaskRecord,
     binding: QualityTaskBinding,
-  ) => void;
+  ) => unknown;
 
   constructor(db: DatabaseSync, options: OrchestrationStoreOptions = {}) {
     this.db = db;
@@ -369,6 +379,7 @@ export class OrchestrationStore {
     this.cliCommand = options.cliCommand ?? 'harnessless';
     initOrchestrationSchema(this.db);
     installCodingBudget(this.db);
+    installVerificationBudget(this.db);
   }
 
   subscribeMailArrived(
@@ -568,48 +579,99 @@ export class OrchestrationStore {
     readonly assignedProvider?: ProviderKey | null;
     readonly quality?: QualityTaskBinding;
   }): OrchTaskRecord {
-    return this.withImmediateTxn(() => {
-      const run = this.getRun(params.runId);
-      if (!run) throw new Error(`Unknown orchestration run ${params.runId}.`);
-      const deps = [...new Set((params.deps ?? []).filter(Boolean))];
-      for (const depId of deps) {
-        if (this.getTask(depId)?.runId !== run.id)
-          throw new Error(
-            `Dependency ${depId} does not belong to run ${run.id}.`,
-          );
-      }
-      let initialStatus: OrchTaskStatus = 'ready';
-      if (deps.length > 0) {
-        const allCompleted = deps.every(depId => {
-          const dep = this.getTask(depId);
-          return dep?.status === 'completed' && dep.quality?.stage !== 'system';
-        });
-        initialStatus = allCompleted ? 'ready' : 'pending';
-      }
-      const id = makeId('task');
-      const ts = nowIso();
-      this.db
-        .prepare(
-          `INSERT INTO orch_tasks
+    return this.withImmediateTxn(() => this.insertTask(params));
+  }
+  private insertTask(params: Parameters<OrchestrationStore['createTask']>[0]) {
+    const run = this.getRun(params.runId);
+    if (!run) throw new Error(`Unknown orchestration run ${params.runId}.`);
+    const deps = [...new Set((params.deps ?? []).filter(Boolean))];
+    for (const depId of deps) {
+      if (this.getTask(depId)?.runId !== run.id)
+        throw new Error(
+          `Dependency ${depId} does not belong to run ${run.id}.`,
+        );
+    }
+    let initialStatus: OrchTaskStatus = 'ready';
+    if (deps.length > 0) {
+      const allCompleted = deps.every(depId => {
+        const dep = this.getTask(depId);
+        return dep?.status === 'completed' && dep.quality?.stage !== 'system';
+      });
+      initialStatus = allCompleted ? 'ready' : 'pending';
+    }
+    const id = makeId('task');
+    const ts = nowIso();
+    this.db
+      .prepare(
+        `INSERT INTO orch_tasks
             (id, run_id, parent_task_id, title, spec, status, deps_json, assigned_provider, result_json, created_at, completed_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL)`,
+      )
+      .run(
+        id,
+        params.runId,
+        params.parentTaskId ?? null,
+        params.title,
+        params.spec,
+        initialStatus,
+        JSON.stringify(deps),
+        params.assignedProvider ?? null,
+        ts,
+      );
+    if (params.quality)
+      this.db
+        .prepare('INSERT INTO orch_task_quality VALUES (?, ?)')
+        .run(id, JSON.stringify(params.quality));
+    return this.getTask(id)!;
+  }
+
+  verificationGraph(
+    sessionId: string,
+    workflowId: string,
+    objective: string,
+    steps: readonly VerificationStep[],
+    requested?: string,
+  ) {
+    return this.withImmediateTxn(() => {
+      const prior = this.db
+        .prepare(
+          `SELECT DISTINCT r.id FROM orch_runs r JOIN orch_tasks t ON t.run_id=r.id JOIN orch_task_quality q ON q.task_id=t.id
+    WHERE r.session_id=? AND json_extract(q.binding_json,'$.workflowId')=? AND json_extract(q.binding_json,'$.stage')='system' AND json_extract(q.binding_json,'$.candidateThreadId') IS NULL`,
         )
-        .run(
-          id,
-          params.runId,
-          params.parentTaskId ?? null,
-          params.title,
-          params.spec,
-          initialStatus,
-          JSON.stringify(deps),
-          params.assignedProvider ?? null,
-          ts,
+        .all(sessionId, workflowId);
+      if (prior.length > 1 && !requested)
+        throw Error('Select the original acceptance run for this workflow.');
+      if (requested && !prior.some(r => r.id === requested))
+        throw Error(
+          'The retry must match the original acceptance workflow and dependency graph.',
         );
-      if (params.quality)
-        this.db
-          .prepare('INSERT INTO orch_task_quality VALUES (?, ?)')
-          .run(id, JSON.stringify(params.quality));
-      return this.getTask(id)!;
+      const existing =
+        requested ?? (prior.length ? String(prior[0]!.id) : undefined);
+      const runId = existing ?? this.createRun({sessionId, objective}).id;
+      const known = existing ? this.listTasks(runId) : [];
+      if (existing && known.length !== steps.length)
+        throw Error('Unexpected tasks in this acceptance run.');
+      const tasks: OrchTaskRecord[] = [];
+      for (const {binding, title, dependencies} of steps) {
+        const deps = dependencies.map(index => tasks[index]!.id);
+        const task =
+          known[tasks.length] ??
+          this.insertTask({runId, title, spec: title, deps, quality: binding});
+        if (
+          binding.workflowId !== workflowId ||
+          task.quality?.workflowId !== workflowId ||
+          task.quality?.stage !== binding.stage ||
+          task.quality.candidateThreadId ||
+          task.quality.suite !== binding.suite ||
+          task.deps.length !== deps.length ||
+          deps.some(d => !task.deps.includes(d))
+        )
+          throw Error(
+            'The retry must match the original acceptance workflow and dependency graph.',
+          );
+        tasks.push(task);
+      }
+      return {tasks, runId};
     });
   }
 
@@ -757,10 +819,12 @@ export class OrchestrationStore {
         );
       }
       const quality = this.getTaskQuality(task.id);
+      let verificationLimit: number | undefined;
       if (quality) {
         if (!this.qualityAdmission)
           throw new Error('Quality admission is unavailable.');
-        this.qualityAdmission(task, quality);
+        const admitted = this.qualityAdmission(task, quality);
+        if (typeof admitted === 'number') verificationLimit = admitted;
       }
       if (
         task.deps.some(
@@ -873,6 +937,16 @@ export class OrchestrationStore {
           dispatchId,
           attemptNumber,
           params.frozenCard,
+        );
+      else if (quality)
+        reserveVerification(
+          this.db,
+          run.sessionId,
+          task.id,
+          dispatchId,
+          attemptNumber,
+          quality,
+          verificationLimit,
         );
       this.db
         .prepare(
@@ -1110,6 +1184,12 @@ export class OrchestrationStore {
         )
         .run(nextDispatchStatus, nextFailureCount, error, ts, ts, dispatchId);
 
+      settleVerification(
+        this.db,
+        task.id,
+        dispatchId,
+        kind === 'launch' ? 'infrastructure' : 'diagnosis',
+      );
       // Reset to 'ready' (never 'pending') when retryable so it never strands waiting on deps.
       this.db
         .prepare('UPDATE orch_tasks SET status = ? WHERE id = ?')
@@ -1287,6 +1367,13 @@ export class OrchestrationStore {
       )
       .run(ts, params.dispatchId);
 
+    if (quality && quality.stage !== 'coding' && !evidence)
+      settleVerification(
+        this.db,
+        task.id,
+        params.dispatchId,
+        quality.stage === 'review' ? 'protocol' : 'diagnosis',
+      );
     const promotedTaskIds = accepted
       ? this.promoteReadyTasksInTxn(task.runId)
       : [];

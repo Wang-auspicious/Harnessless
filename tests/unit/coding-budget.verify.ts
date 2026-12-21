@@ -1,9 +1,15 @@
+import {initChiefThreadSchema} from '../../src/main/persistence/chief-thread-schema.ts';
 import {
+  browserDraftIssue,
   protectTest,
+  draftCaseIssue,
+  failedDraftCase,
+  preservesDraftCase,
   semanticEdits,
 } from '../../src/main/bots/scoped-bot-edit.ts';
 import {
   budgetState,
+  classifyFailure,
   recoveryStep,
 } from '../../src/main/orchestration/coding-budget.ts';
 import {DatabaseSync} from 'node:sqlite';
@@ -14,8 +20,11 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {OrchestrationStore} from '../../src/main/orchestration/store.ts';
 import {
+  authorizeCodingRetry,
   codingBudget,
   codingFailure,
+  incompleteCheck,
+  frozenDispatch,
   verificationStarted,
 } from '../../src/main/orchestration/coding-budget.ts';
 
@@ -108,6 +117,16 @@ test('frozen reservations survive restart, reject stale grants and charge only d
 });
 
 test('test edits cannot remove assertions, lower thresholds or skip failures', () => {
+  const finding =
+    'TEST_QUALITY: Happy-path-only test diff across tests/x.spec.mjs';
+  assert.equal(classifyFailure(finding, false), 'protocol');
+  assert.ok(recoveryStep('protocol', finding, false));
+  assert.equal(classifyFailure(finding, true), 'verification');
+  assert.equal(recoveryStep('blocked', finding, false), null);
+  assert.equal(
+    classifyFailure('scope violation: ' + finding, false),
+    'blocked',
+  );
   const test = "test('AC-1',()=>{\nexpect(count).toBe(8);\n});";
   for (const changed of [
     test.replace('8', '7'),
@@ -117,6 +136,18 @@ test('test edits cannot remove assertions, lower thresholds or skip failures', (
   ])
     assert.equal(protectTest(test, changed), false);
   assert.ok(protectTest(test, test + '\n// retain'));
+  const suite =
+    "test('list',async()=>{\nawait setup();\nawait expect(rows).toHaveCount(3);\n});";
+  const fixed = suite.replace('await setup()', 'await openList()');
+  assert.match(browserDraftIssue(suite, fixed, false)!, /append/);
+  assert.equal(browserDraftIssue(suite, fixed, true), undefined);
+  assert.match(
+    browserDraftIssue(suite, fixed.replace('Count(3)', 'Count(1)'), true)!,
+    /toHaveCount\(3\)/,
+  );
+  assert.ok(
+    browserDraftIssue(suite, fixed.replace('test(', 'test.skip('), true),
+  );
   const source = new Map([['src/a.js', 'const n=1;']]);
   assert.equal(
     semanticEdits(
@@ -135,6 +166,130 @@ test('test edits cannot remove assertions, lower thresholds or skip failures', (
     null,
   );
 });
+test('only an actual failed new test can correct its fixture without losing a check', () => {
+  const path = 'tests/store.test.mjs';
+  const testSource =
+    "import test from 'node:test';\ntest('reset', () => {\n  const store = empty();\n  store.clear();\n  assert.equal(store.size, 2);\n  assert.equal(store.size, 0);\n});\ntest('other', check);";
+  const command = 'node --test ' + path;
+  const log =
+    'Verification failed on fixture\n' +
+    command +
+    '\ntest at tests\\store.test.mjs:2:1\nAssertionError [ERR_ASSERTION]';
+  const span = failedDraftCase(path, testSource, command, log);
+  assert.ok(span);
+  assert.equal(
+    failedDraftCase(path, testSource, command, log.replace('2:1', '3:1')),
+    undefined,
+  );
+  assert.equal(
+    failedDraftCase(
+      path,
+      testSource,
+      command,
+      log
+        .replace('store.test', 'different.test')
+        .replace('store.test', 'different.test'),
+    ),
+    undefined,
+  );
+  assert.equal(
+    failedDraftCase(path, testSource, 'node --test tests/other.test.mjs', log),
+    undefined,
+  );
+  assert.equal(
+    failedDraftCase(path, testSource, command, log + '\ntimeout true'),
+    undefined,
+  );
+  const fixed = testSource
+    .replace('empty();\n  store.clear();', 'populated();')
+    .replace('size, 2);', 'size, 2);\n  store.clear();');
+  assert.ok(preservesDraftCase(testSource, fixed, span));
+  const append =
+    fixed + "\ntest('mapped', () => { assert.equal(empty().size, 0); });";
+  assert.ok(preservesDraftCase(testSource, append, span, ['mapped']));
+  const changedCheck = append
+    .replace('size, 2', 'size, 1')
+    .replace(
+      'assert.equal(empty().size, 0);',
+      'for (const x of []) { assert.equal(x, 0); }',
+    );
+  const issue = draftCaseIssue(testSource, changedCheck, span, ['mapped']);
+  assert.ok(issue);
+  assert.match(issue, /assertion #1/);
+  assert.match(issue, /Append only missing/);
+  assert.equal(classifyFailure(issue, false), 'protocol');
+  assert.equal(classifyFailure(issue, true), 'verification');
+  assert.ok(recoveryStep('protocol', issue, false));
+  assert.ok(!preservesDraftCase(testSource, changedCheck, span, ['mapped']));
+  for (const changed of [
+    append.replace('mapped', 'another'),
+    append.replace('assert.equal(empty().size, 0);', ''),
+    append.replace('assert.equal(empty()', 'return; assert.equal(empty()'),
+    append.replace("'mapped', ()", "'mapped', (assert)"),
+    append.replace(
+      'assert.equal(empty()',
+      'const assert = pretend; assert.equal(empty()',
+    ),
+    append + '\nsetup();',
+    append.replace('other', 'different'),
+  ])
+    assert.ok(!preservesDraftCase(testSource, changed, span, ['mapped']));
+  assert.ok(!preservesDraftCase(testSource, append, span));
+  for (const changed of [
+    fixed.replace('size, 2', 'size, 0'),
+    fixed.replace('store.clear();', 'return;'),
+    fixed.replace('  store.clear();', ''),
+    fixed.replace(
+      '  assert.equal(store.size, 2);',
+      '  if (false) {\n  assert.equal(store.size, 2);\n  }',
+    ),
+    fixed.replace(
+      '  assert.equal(store.size, 0);',
+      '  const text = \x60\n  assert.equal(store.size, 0);\n\x60;',
+    ),
+    fixed.replace('other', 'unrelated'),
+    fixed.replace("test('reset", "test.skip('reset"),
+    fixed.replace('  assert.equal(store.size, 2);', ''),
+    fixed.replace('  store.clear();', '  if (false) {'),
+  ])
+    assert.ok(!preservesDraftCase(testSource, changed, span));
+});
+
+test('mixed pre-candidate failures expose the existing three-attempt resume stop without spending a revision', () => {
+  const rows = (['context', 'protocol', 'context'] as const).map(
+    (failure, i) => ({
+      dispatch: String(i),
+      task: 'a',
+      lane: 'business' as const,
+      status: 'failed',
+      candidate: null,
+      failure,
+      grant_reason: null,
+    }),
+  );
+  assert.equal(budgetState(rows.slice(0, 2), 2).reason, null);
+  const halted = budgetState(rows, 3);
+  assert.equal(halted.reason, 'NO_PROGRESS');
+  assert.equal(halted.remaining.business, 3);
+  assert.equal(halted.remaining.task, 7);
+  const granted = [
+    ...rows.slice(0, 2),
+    {...rows[2]!, grant_reason: 'progress'},
+  ];
+  assert.equal(budgetState(granted, 3).reason, null);
+  assert.equal(budgetState(granted, 80).reason, 'RESOURCE_LIMIT');
+  assert.equal(
+    budgetState(
+      [
+        {...rows[0]!, candidate: 'tested', failure: 'verification'},
+        ...rows.slice(1),
+      ],
+      3,
+    ).reason,
+    null,
+  );
+});
+
 test('acceptance corrections and workflow ceiling remain separate from business', () => {
   const rows = ['initial', 'one', 'two'].map(candidate => ({
     dispatch: candidate,
@@ -148,4 +303,183 @@ test('acceptance corrections and workflow ceiling remain separate from business'
   assert.equal(budgetState(rows, 3).reason, 'REVISION_LIMIT');
   assert.equal(budgetState(rows, 3).remaining.business, 3);
   assert.equal(budgetState(rows.slice(0, 1), 80).reason, 'RESOURCE_LIMIT');
+});
+
+test('a browser launch interrupted before execution keeps the bound dispatch without spending a tested candidate', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    const orch = new OrchestrationStore(db);
+    initChiefThreadSchema(db);
+    db.exec(
+      "CREATE TABLE v4_master_sessions(id TEXT PRIMARY KEY); INSERT INTO v4_master_sessions VALUES('session')",
+    );
+    orch.qualityAdmission = () => {};
+    const run = orch.createRun({sessionId: 'session', objective: 'exercise'});
+    const task = orch.createTask({
+      runId: run.id,
+      title: 'scope',
+      spec: 'contract',
+      quality: {workflowId: 'wf', stage: 'coding'},
+    });
+    const dispatch = () =>
+      orch.dispatchTask({
+        runId: run.id,
+        taskId: task.id,
+        worktreePath: 'tree',
+        providerKey: 'codex',
+        assigneeHandle: 'core-builder',
+        immediateStart: true,
+        retryFailed: true,
+        frozenCard: {
+          repo: 'project',
+          workflow: 'wf',
+          card: 'card-A',
+          fingerprint: 'snapshot',
+          owner: 'core-builder',
+          lane: 'business',
+        },
+      });
+    const first = dispatch();
+    db.prepare(
+      "INSERT INTO chief_threads(id,session_id,source_session_id,repo_id,bot_id,title,goal,mode,status,scope_json,updated_at,orca_task_id,dispatch_id,worktree_path) VALUES('thread','session','session','project','core-builder','task','g','coding','running','[]','now',?,?,'tree')",
+    ).run(task.id, first.dispatch.id);
+    const owner = () =>
+      frozenDispatch(db, 'session', 'project', 'wf', 'card-A');
+    assert.equal(owner()?.task, task.id);
+    for (const key of [
+      ['session', 'project', 'wf', task.id],
+      ['foreign', 'project', 'wf', 'card-A'],
+      ['session', 'project', 'other', 'card-A'],
+      ['session', 'other', 'wf', 'card-A'],
+    ] as const)
+      assert.equal(
+        frozenDispatch(db, key[0], key[1], key[2], key[3]),
+        undefined,
+      );
+    verificationStarted(db, first.dispatch.id, 'a', 'proposal');
+    incompleteCheck(db, first.dispatch.id, 'infrastructure');
+    const fail = (d: typeof first) =>
+      orch.settleWorkerReport({
+        dispatchCapability: d.dispatchCapability,
+        taskId: task.id,
+        dispatchId: d.dispatch.id,
+        outcome: 'failed',
+        result: {reason: 'failed'},
+      });
+    assert.equal(
+      codingFailure(db, first.dispatch.id, 'failed'),
+      'infrastructure',
+    );
+    fail(first);
+    assert.equal(codingBudget(db, task.id)?.candidates, 0);
+    const second = dispatch();
+    assert.equal(owner(), undefined);
+    verificationStarted(db, second.dispatch.id, 'a', 'proposal');
+    assert.equal(
+      codingFailure(
+        db,
+        second.dispatch.id,
+        'failed assertion containing ENOENT and PNG_CONTEXT',
+      ),
+      'verification',
+    );
+    fail(second);
+    incompleteCheck(db, second.dispatch.id, 'context');
+    assert.equal(codingBudget(db, task.id)?.candidates, 1);
+    const third = dispatch();
+    assert.throws(
+      () => verificationStarted(db, third.dispatch.id, 'a', 'proposal'),
+      /NO_PROGRESS/,
+    );
+  } finally {
+    db.close();
+  }
+});
+
+test('one operator-bound task extension spends remaining revisions and cannot open a twelfth dispatch', () => {
+  const db = new DatabaseSync(':memory:');
+  const old = process.env.HARNESSLESS_TASK_LIMIT_DISPATCH;
+  try {
+    const orch = new OrchestrationStore(db);
+    orch.qualityAdmission = () => {};
+    const run = orch.createRun({sessionId: 's', objective: 'test'});
+    const task = orch.createTask({
+      runId: run.id,
+      title: 'task',
+      spec: 'test',
+      quality: {workflowId: 'w', stage: 'coding'},
+    });
+    const dispatch = (tree = 'tree') =>
+      orch.dispatchTask({
+        taskId: task.id,
+        runId: run.id,
+        providerKey: 'codex',
+        assigneeHandle: 'worker',
+        worktreePath: tree,
+        immediateStart: true,
+        retryFailed: true,
+        frozenCard: {
+          repo: 'r',
+          workflow: 'w',
+          fingerprint: 'f',
+          owner: 'worker',
+          card: 'a',
+          lane: 'business',
+        },
+      });
+    const fail = (reason: string) => {
+      const {dispatch: d, dispatchCapability} = dispatch();
+      if (reason === 'test') verificationStarted(db, d.id, d.id, d.id);
+      codingFailure(db, d.id, reason);
+      orch.settleWorkerReport({
+        dispatchCapability,
+        taskId: task.id,
+        dispatchId: d.id,
+        outcome: 'failed',
+        result: {reason},
+      });
+      return d.id;
+    };
+    for (const reason of [
+      'MISSING_CONTEXT',
+      'EMPTY_PROPOSAL',
+      'test',
+      'MISSING_CONTEXT',
+      'EMPTY_PROPOSAL',
+      'test',
+      'MISSING_CONTEXT',
+      'EMPTY_PROPOSAL',
+      'ETIMEDOUT',
+    ])
+      fail(reason);
+    const id = fail('test');
+    const grant = (session: string) =>
+      authorizeCodingRetry(db, session, task.id, id, 'human: TASK_LIMIT', true);
+    assert.throws(() => dispatch(), /RESOURCE_LIMIT/);
+    process.env.HARNESSLESS_TASK_LIMIT_DISPATCH = 'dsp_000000000000';
+    assert.equal(grant('s'), false);
+    process.env.HARNESSLESS_TASK_LIMIT_DISPATCH = id;
+    assert.equal(
+      orch.authorizeCodingRetry('s', task.id, id, 'normal grant'),
+      false,
+    );
+    assert.equal(grant('other'), false);
+    assert.equal(grant('s'), true);
+    assert.equal(grant('s'), false);
+    delete process.env.HARNESSLESS_TASK_LIMIT_DISPATCH;
+    assert.equal(codingBudget(db, task.id)?.remaining.business, 1);
+    assert.throws(() => dispatch('wrong worktree'), /RESOURCE_LIMIT/);
+    const next = fail('test');
+    process.env.HARNESSLESS_TASK_LIMIT_DISPATCH = next;
+    assert.equal(
+      authorizeCodingRetry(db, 's', task.id, next, 'human: TASK_LIMIT', true),
+      false,
+    );
+    assert.equal(codingBudget(db, task.id)?.remaining.business, 0);
+    assert.throws(() => dispatch(), /RESOURCE_LIMIT/);
+  } finally {
+    if (old === undefined) delete process.env.HARNESSLESS_TASK_LIMIT_DISPATCH;
+    else process.env.HARNESSLESS_TASK_LIMIT_DISPATCH = old;
+    db.close();
+  }
 });

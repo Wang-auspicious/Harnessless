@@ -42,6 +42,7 @@ export function parseTestResult(
   plan: TestPlan,
   data: unknown,
   coverageData?: unknown,
+  screenshot?: (name: unknown, body: unknown) => void,
 ) {
   const report = object(data);
   const {framework} = plan;
@@ -100,10 +101,17 @@ export function parseTestResult(
       for (const spec of rows(suite['specs'])) {
         for (const test of rows(spec['tests'])) {
           const outcome = test['status'];
-          const finalRun = rows(test['results']).at(-1);
-          for (const attempt of rows(test['results'])) {
+          const attempts = rows(test['results']);
+          const finalRun = attempts.at(-1);
+          for (const attempt of attempts) {
             for (const attachment of rows(attempt['attachments'])) {
               const body = attachment['body'];
+              if (
+                attempt === finalRun &&
+                attachment['contentType'] === 'image/png' &&
+                body !== undefined
+              )
+                screenshot?.(attachment['name'], body);
               if (
                 attachment['name'] !== 'harnessless-browser-diagnostics' ||
                 attachment['contentType'] !== 'application/json' ||
@@ -232,6 +240,8 @@ export function decideTestGate(input: {
       ] as const;
     }),
   );
+  const failed = cases.some(t => t.status === 'failed');
+  const skipped = cases.some(t => t.status === 'skipped');
   let defect: TestDefect | null = null;
   if (
     timedOut ||
@@ -258,7 +268,7 @@ export function decideTestGate(input: {
     reportError ||
     !cases.length ||
     plan.files.some(file => !cases.some(test => test.file === file)) ||
-    cases.some(t => t.status === 'skipped')
+    (skipped && !failed)
   ) {
     defect = {
       category: 'UNKNOWN',
@@ -266,13 +276,14 @@ export function decideTestGate(input: {
       summary:
         reportError ?? 'Required tests were skipped or none were collected.',
     };
-  } else if (exitCode !== 0 || cases.some(t => t.status === 'failed')) {
+  } else if (exitCode !== 0 || failed) {
     // An assertion failure alone cannot distinguish a bad expectation from a production defect.
     defect = {
       category: 'UNKNOWN',
       route: 'review',
-      summary:
-        'Required tests failed. Review assertion expectations against the frozen specification.',
+      summary: skipped
+        ? 'Required tests failed and other cases were skipped. Diagnose the failure first, then rerun the complete suite.'
+        : 'Required tests failed. Review assertion expectations against the frozen specification.',
     };
   } else if (Object.values(acceptance).some(status => status !== 'passed')) {
     defect = {
@@ -301,7 +312,7 @@ export function decideTestGate(input: {
       ? 'NOT_RUN'
       : defect.category === 'ENVIRONMENT_ERROR'
         ? 'BLOCKED'
-        : cases.some(test => test.status === 'skipped')
+        : skipped && !failed
           ? 'SKIPPED'
           : defect.route === 'review'
             ? 'REVIEW_REQUIRED'

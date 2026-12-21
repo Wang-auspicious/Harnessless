@@ -1,5 +1,6 @@
 import {
   cardCompilation,
+  currentCardCompilation,
   draftAuthorScope,
   nextDraftDocument,
 } from '../../src/main/spec-workflow/draft-document-gate.ts';
@@ -20,6 +21,9 @@ import test from 'node:test';
 import {BotGroupRuntime} from '../../src/main/bots/bot-group-runtime.ts';
 import {BotWorkspaceStore} from '../../src/main/bots/bot-workspace.ts';
 import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
+import {turnHostPermission} from '../../src/main/session/project-operation-permission.ts';
+import {localTaskPlan} from '../../src/main/spec-workflow/local-task-plan.ts';
+import {requirementDigest} from '../../src/main/spec-workflow/change-package-documents.ts';
 import {WorkspaceSuiteEngine} from '../../src/main/orchestration/workspace-suite-engine.ts';
 import {ForgeStore} from '../../src/main/persistence/database.ts';
 import {
@@ -994,6 +998,27 @@ test('T1 merges one repair, requires fresh votes and retires an older optional Q
         vote => vote.role === 'qa' && vote.stance === 'revise',
       ),
     );
+    assert.deepEqual(
+      service.reviewAssignments(rejected)[0]?.remainingObjections,
+      [
+        {
+          annotationId,
+          role: 'qa',
+          note: 'Check the isolated session in test.md.',
+        },
+      ],
+    );
+    const differentSnapshot = {
+      ...rejected,
+      reviewRounds: rejected.reviewRounds.map(round => ({
+        ...round,
+        documentDigest: '0'.repeat(64),
+      })),
+    };
+    assert.deepEqual(
+      service.reviewAssignments(differentSnapshot)[0]?.remainingObjections,
+      [],
+    );
     assert.throws(() => service.freezeWorkflow(wf.id), /阻塞级文档批注/);
     writeFileSync(
       path,
@@ -1007,6 +1032,10 @@ test('T1 merges one repair, requires fresh votes and retires an older optional Q
     assert.equal(missing.reviewRounds.at(-1)?.outcome, 'partial');
     assert.equal(missing.critiqueFindings[0]?.status, 'open');
     assert.deepEqual(draftReviewFindings(missing)[0]?.reviewNotes, []);
+    assert.deepEqual(
+      service.reviewAssignments(missing)[0]?.remainingObjections,
+      [],
+    );
     quote = 'Use a temporary profile and remove it on exit.';
     const verified = await service.runBotGroupReview(wf.id);
     assert.deepEqual(
@@ -1401,6 +1430,28 @@ test('staged workflow skips stub dump, preserves specialist modular specs/tasks 
     );
     assert.equal(reviewed.triage?.requiresHumanSignOff, false);
     assert.equal(reviewed.humanConfirmed, true);
+    const localAssignments = (rawRequest: string) => {
+      const candidate = {...reviewed, rawRequest};
+      const digest = requirementDigest(candidate);
+      return localTaskPlan({
+        ...candidate,
+        reviewRounds: candidate.reviewRounds.map(r => ({
+          ...r,
+          requirementDigest: digest,
+        })),
+      }).map(t => t.code);
+    };
+    assert.deepEqual(localAssignments('只做本地任务，无需冻结交接。'), [
+      '1.1.1',
+    ]);
+    assert.deepEqual(
+      localAssignments('按现有流程完成两阶段评审、冻结交接、派工和双审。'),
+      [],
+    );
+    assert.deepEqual(
+      localAssignments('Require a formal handoff before implementation.'),
+      [],
+    );
     assert.deepEqual(
       cardCompilation(reviewed)?.cards.map(c => c.file),
       ['tasks/Task-1.1.1.md'],
@@ -1491,8 +1542,67 @@ test('staged workflow skips stub dump, preserves specialist modular specs/tasks 
     const current = service.getWorkflow(wf.id);
     const batch = cardCompilation(current);
     assert.ok(batch);
+    const returned = {
+      ...current,
+      status: 'changes_requested' as const,
+      reviewRounds: [
+        ...current.reviewRounds,
+        ...[1, 2, 3].map(n => ({
+          ...current.reviewRounds.at(-1)!,
+          round: current.reviewRounds.length + n,
+          reviewStage: 'tasks_and_test' as const,
+          outcome: 'changes_requested' as const,
+          documentDigest: String(n).repeat(64),
+        })),
+      ],
+    };
+    const host = new ForgeRuntime({
+      dataDir: join(scratch, 'project-permissions'),
+      seedDemoOnEmpty: false,
+    });
+    try {
+      const {session} = await host.master.onboardFolder({folderPath: targetWs});
+      let choice: 'repair-once' | 'pause' | undefined;
+      const permission = turnHostPermission(
+        host.store,
+        session,
+        true,
+        undefined,
+        undefined,
+        undefined,
+        {
+          workflows: () => [returned],
+          enabled: id => ['architect-lead', 'chief-supervisor'].includes(id),
+          repairDecision: () => choice,
+        },
+      );
+      const request = {
+        action: 'compile_cards',
+        workflowId: returned.id,
+        documentDigest: batch.digest,
+      };
+      const check = (args = {}) =>
+        permission.consume('spec_workflow_run', {...request, ...args});
+      assert.ok(!check());
+      choice = 'pause';
+      assert.ok(!check());
+      choice = 'repair-once';
+      assert.ok(check());
+      assert.ok(!check({confirmSpec: true}));
+      assert.ok(!check({documentDigest: '0'.repeat(64)}));
+      assert.ok(!check({workflowId: 'other'}));
+    } finally {
+      await host.stop();
+    }
+    assert.ok(currentCardCompilation(current, batch.digest));
+    assert.ok(!currentCardCompilation(returned, batch.digest));
+    assert.ok(!currentCardCompilation(returned, batch.digest, 'pending'));
+    assert.ok(!currentCardCompilation(returned, batch.digest, 'pause'));
+    assert.ok(currentCardCompilation(returned, batch.digest, 'repair-once'));
+    assert.ok(!currentCardCompilation(returned, '0'.repeat(64), 'repair-once'));
     assert.equal(readFileSync(generated, 'utf8'), legacy + note);
     writeFileSync(generated, legacy + note + 'Concurrent edit.');
+    assert.ok(!currentCardCompilation(returned, batch.digest, 'repair-once'));
     assert.throws(() => service.compileTaskCards(wf.id, batch.digest));
     assert.match(readFileSync(generated, 'utf8'), /Concurrent edit\.$/);
     const migrated = service.reviseWorkflow(wf.id);
@@ -1585,24 +1695,84 @@ test('staged workflow skips stub dump, preserves specialist modular specs/tasks 
     assert.ok(specAfterFreeze.includes('SPECIALIST_PROSE_MARKER_REQ-01'));
     assert.ok(specAfterFreeze.includes('status: frozen'));
 
-    const handoff = service.handoffToTasks(wf.id, adapter, {sessionId: 'calc'});
-    service.store.save({...handoff.workflow, taskBindings: undefined});
-    assert.deepEqual(
-      service.frozenThreadTasks(targetWs, 'calc').map(t => [t.taskId, t.scope]),
-      [['task-1', ['src/math.ts', 'src/add.ts']]],
-    );
-    assert.deepEqual(service.frozenThreadTasks(targetWs, 'other'), []);
-    assert.equal(
-      service.checkDispatchReadiness(targetWs, wf.changeId, 'task-1').ready,
-      true,
-    );
-    service.store.save({
-      ...handoff.workflow,
-      taskBindings: undefined,
-      handedOffAt: '2000-01-01T00:00:00.000Z',
+    const dispatchHost = new ForgeRuntime({
+      dataDir: join(scratch, 'handoff-permissions'),
+      seedDemoOnEmpty: false,
     });
-    assert.deepEqual(service.frozenThreadTasks(targetWs, 'calc'), []);
-    service.store.save(handoff.workflow);
+    try {
+      const {session} = await dispatchHost.master.onboardFolder({
+        folderPath: targetWs,
+      });
+      const handoff = service.handoffToTasks(wf.id, adapter, {
+        sessionId: session.id,
+      });
+      const access = turnHostPermission(
+        dispatchHost.store,
+        session,
+        true,
+        undefined,
+        undefined,
+        undefined,
+        {
+          workflows: () => service.store.list(targetWs),
+          enabled: id => id === 'core-builder',
+          verifyFrozen: id => service.verifyFreezeIntegrity(id).ok,
+          ownsFrozenTask: (id, owner) =>
+            service
+              .frozenThreadTasks(targetWs, session.id)
+              .some(t => t.taskId === id && t.owner === owner),
+        },
+      );
+      const dispatch = {
+        repoId: session.repoId,
+        botId: 'core-builder',
+        threadKind: 'engineering',
+        autoStart: true,
+        title: 'Implement add',
+        goal: 'Implement the frozen task.',
+        orchTaskId: 'task-1',
+      };
+      const ref = {workflowId: wf.id, code: 'T1'};
+      const normalize = (overrides = {}) =>
+        access.normalizeDispatch('thread_spawn', {
+          ...dispatch,
+          assignments: [ref],
+          ...overrides,
+        });
+      assert.deepEqual(normalize(), dispatch);
+      assert.ok(access.consume('thread_spawn', dispatch));
+      for (const invalid of [
+        {assignments: [{...ref, code: 'T2'}]},
+        {assignments: [{...ref, workflowId: 'other'}]},
+        {assignments: [ref, ref]},
+        {repoId: 'other'},
+        {targetFiles: ['src/math.ts']},
+        {model: 'other'},
+      ]) {
+        assert.throws(() => normalize(invalid), /MIXED_DISPATCH/);
+      }
+      service.store.save({...handoff.workflow, taskBindings: undefined});
+      assert.deepEqual(
+        service
+          .frozenThreadTasks(targetWs, session.id)
+          .map(t => [t.taskId, t.scope]),
+        [['task-1', ['src/math.ts', 'src/add.ts']]],
+      );
+      assert.deepEqual(service.frozenThreadTasks(targetWs, 'other'), []);
+      assert.equal(
+        service.checkDispatchReadiness(targetWs, wf.changeId, 'task-1').ready,
+        true,
+      );
+      service.store.save({
+        ...handoff.workflow,
+        taskBindings: undefined,
+        handedOffAt: '2000-01-01T00:00:00.000Z',
+      });
+      assert.deepEqual(service.frozenThreadTasks(targetWs, session.id), []);
+      service.store.save(handoff.workflow);
+    } finally {
+      await dispatchHost.stop();
+    }
     // Living revise bumps version cleanly on the same changeId!
     const revised = service.reviseWorkflow(wf.id, {bumpVersion: true});
     assert.equal(revised.changeId, 'chg-staged-modular');

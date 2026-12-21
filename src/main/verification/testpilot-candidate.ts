@@ -39,6 +39,38 @@ export function protectedTestChanges(
     : [];
 }
 
+export function pinnedBrowserManifest(
+  manifest: Buffer,
+  lock: Buffer,
+  pin: string,
+) {
+  const text = manifest.toString('utf8').trim();
+  if (pin !== sha256Text(text + '\n' + lock.toString('utf8')))
+    throw Error('Pinned browser inputs changed.');
+  const pkg = JSON.parse(text);
+  if (
+    pkg.dependencies ||
+    pkg.devDependencies ||
+    pkg.optionalDependencies ||
+    pkg.peerDependencies ||
+    pkg.workspaces
+  )
+    return manifest;
+  const {packages} = JSON.parse(lock.toString('utf8'));
+  const tools = packages?.['']?.dependencies;
+  const runner = tools?.['@playwright/test'];
+  if (
+    typeof runner !== 'string' ||
+    !/^\d+\.\d+\.\d+$/.test(runner) ||
+    Object.keys(tools).length !== 1 ||
+    packages['node_modules/@playwright/test']?.version !== runner
+  )
+    return manifest;
+  return Buffer.from(
+    JSON.stringify({private: true, dependencies: {'@playwright/test': runner}}),
+  );
+}
+
 export async function runCandidateTestSuite(
   input: Parameters<typeof executeTestSuite>[0],
 ) {
@@ -71,6 +103,7 @@ export async function runCandidateTestSuite(
   )
     return execute();
   let provisionedLock: Buffer | undefined;
+  let provisionedManifest: ((manifest: Buffer) => Buffer) | undefined;
   if (
     !lstatSync(join(cwd, 'package-lock.json'), {
       throwIfNoEntry: false,
@@ -89,8 +122,11 @@ export async function runCandidateTestSuite(
     ) {
       const lock = readFileSync(path);
       const pkg = readFileSync(join(cwd, 'package.json'), 'utf8').trim();
-      if (pin === sha256Text(pkg + '\n' + lock.toString('utf8')))
+      if (pin === sha256Text(pkg + '\n' + lock.toString('utf8'))) {
         provisionedLock = lock;
+        provisionedManifest = manifest =>
+          pinnedBrowserManifest(manifest, lock, pin);
+      }
     }
     if (!provisionedLock)
       return unexecutedTestReport(
@@ -102,6 +138,7 @@ export async function runCandidateTestSuite(
     return await withOfflineNpmPreparation({
       worktree: cwd,
       provisionedLock,
+      provisionedManifest,
       verifyCommand: 'npm test',
       runner,
       timeoutMs: Math.min(plan.timeoutMs, 120_000),
@@ -134,4 +171,112 @@ export async function suiteDigest(
     entries.every(e => /^100(?:644|755) [0-9a-f]+ 0\t/.test(e))
     ? sha256Text(output)
     : null;
+}
+
+export async function extendsSuite(
+  git: TaskGitCandidate,
+  checkout: string,
+  base: string,
+  head: string,
+  files: readonly string[],
+  owned: readonly string[],
+) {
+  if (![base, head].every(id => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(id)))
+    return false;
+  let extensions = 0;
+  for (const file of files) {
+    if (!/^tests\/[\w-]+\.(?:test|spec)\.[cm]?js$/.test(file)) return false;
+    const entries = await Promise.all(
+      [base, head].map(async id =>
+        /^100(644|755) blob ([0-9a-f]+)\t/.exec(
+          await git.git(checkout, ['ls-tree', id, '--', file]),
+        ),
+      ),
+    );
+    const [before, after] = entries;
+    if (!before || !after || before[1] !== after[1]) return false;
+    if (before[2] === after[2]) continue;
+    if (!owned.includes(file)) return false;
+    const versions: string[] = [];
+    for (const oid of [before[2]!, after[2]!]) {
+      const size = Number(await git.git(checkout, ['cat-file', '-s', oid]));
+      if (!(size > 0 && size <= 128000)) return false;
+      const text = await git.git(checkout, ['cat-file', 'blob', oid]);
+      if (
+        Buffer.byteLength(text) !== size ||
+        text.includes('\0') ||
+        text.includes('\uFFFD')
+      )
+        return false;
+      versions.push(text);
+    }
+    const prefix = versions[0]!;
+    const suffix = versions[1]!.slice(prefix.length);
+    if (
+      !versions[1]!.startsWith(prefix) ||
+      !suffix.trim() ||
+      (!prefix.endsWith('\n') && !/^\r?\n/.test(suffix))
+    )
+      return false;
+    extensions++;
+  }
+  return extensions > 0;
+}
+
+export async function extendsReviewedSuite(
+  git: TaskGitCandidate,
+  checkout: string,
+  base: string,
+  head: string,
+  files: readonly string[],
+  checkpoints: readonly {
+    base: string;
+    commit: string;
+    taskId: string;
+    authorized: readonly string[];
+  }[],
+) {
+  const start = checkpoints.findIndex(c => c.base === base);
+  if (
+    start < 0 ||
+    !files.length ||
+    !files.every(file => /^tests\/[\w-]+\.(?:test|spec)\.[cm]?js$/.test(file))
+  )
+    return false;
+  const owners = new Map<string, string>();
+  let from = base;
+  let extended = false;
+  for (const cp of checkpoints.slice(start)) {
+    if (
+      cp.base !== from ||
+      ![from, cp.commit].every(s => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(s))
+    )
+      return false;
+    const changed = await git.git(checkout, [
+      '--literal-pathspecs',
+      'diff',
+      '--name-only',
+      '--no-renames',
+      '--no-ext-diff',
+      '--no-textconv',
+      from,
+      cp.commit,
+      '--',
+      ...files,
+    ]);
+    if (changed.trim()) {
+      const owned = files.filter(
+        file => cp.authorized.includes(file) || owners.get(file) === cp.taskId,
+      );
+      if (!(await extendsSuite(git, checkout, from, cp.commit, files, owned)))
+        return false;
+      for (const file of changed.trim().split(/\r?\n/)) {
+        if (!owned.includes(file)) return false;
+        owners.set(file, cp.taskId);
+      }
+      extended = true;
+    }
+    from = cp.commit;
+  }
+  return extended && from === head;
 }

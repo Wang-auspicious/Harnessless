@@ -494,6 +494,7 @@ export class MasterAgentEngine {
         getSpecWorkflows: () => this.specWorkflows,
         getRunAcceptance: () => this.runAcceptance,
         onNodePassed: () => {
+          this.store.suite.onDecisionChanged?.();
           void resumeChiefThreadQueue({
             master: this,
             store: this.store,

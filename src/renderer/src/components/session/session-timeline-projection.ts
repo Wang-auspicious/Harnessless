@@ -14,6 +14,7 @@ import type {NativeProviderPrompt} from '../../../../shared/native-provider-prom
 import {
   classifyTurnFailureText,
   codexThreadHasActiveWriter,
+  isProviderUsageLimit,
   isTruncatedOrProtocolFailureText,
   readStoredTurnNotice,
 } from '../../../../shared/turn-notice-classifier.ts';
@@ -1319,7 +1320,16 @@ export function projectSessionTimeline(input: {
         activeTurn.turnId === entry.turnId &&
         isActiveTurnState(activeTurn.state);
       const isTurnCompleted = latestTurn?.state === 'completed';
+      // A provider quota blocks automatic retries, but the user can resume after reset.
+      const manualQuotaRetry =
+        entry.kind === 'turn_error' &&
+        latestTurn?.state === 'failed' &&
+        latestTurn.attemptId === entry.attemptId &&
+        (payload.errorKind === 'usage_limit' ||
+          (payload.errorKind === 'transport_unavailable' &&
+            isProviderUsageLimit(asString(payload.reason))));
       const retryable =
+        manualQuotaRetry ||
         payload.retryable !== false ||
         isLegacyCodexTimeout(entry) ||
         notice.errorType === 'active_writer';

@@ -1,3 +1,4 @@
+import {nativeScope} from '../providers/native-usage.ts';
 import {
   cloneNativeSessionAtTail,
   executeNativeRewind,
@@ -184,6 +185,7 @@ export interface BotTurnSettledEvent {
 export class BotGroupRuntime {
   readonly store: BotGroupStore;
   private readonly dataDir: string;
+  private readonly usageDb: DatabaseSync;
   private readonly botWorkspaces: BotWorkspaceStore;
   private readonly gateway: BotGroupRuntimeOptions['gateway'];
   private readonly resolveScreens: BotGroupRuntimeOptions['resolveScreens'];
@@ -233,6 +235,7 @@ export class BotGroupRuntime {
   private readonly onDispatchStarted?: BotGroupRuntimeOptions['onDispatchStarted'];
 
   constructor(options: BotGroupRuntimeOptions) {
+    this.usageDb = options.db;
     this.store = new BotGroupStore(options.db);
     this.budget = options.budget ?? new ExecutionTopologyBudget();
     this.onDispatchStarted = options.onDispatchStarted;
@@ -2178,7 +2181,13 @@ export class BotGroupRuntime {
           sessionFile: coldReview ? undefined : sessionFile,
         },
         bot: executionBot,
-        thinkingLevel: run?.thinkingLevel,
+        thinkingLevel:
+          run?.thinkingLevel ??
+          (coldReview &&
+          cli === bot.primaryCli &&
+          executionBot.model === bot.model
+            ? bot.thinkingLevel
+            : undefined),
         permissionMode:
           run?.permissionMode ??
           this.roomPermissionModes.get(group.id) ??
@@ -2253,7 +2262,7 @@ export class BotGroupRuntime {
       };
       const outcome = this.customInvoke
         ? await this.customInvoke(invokeInput)
-        : await this.defaultInvokeMember(
+        : await this.invokeMeteredMember(
             invokeInput,
             calls => {
               if (!this.journalStore || !isCurrentAttempt()) return;
@@ -2632,6 +2641,23 @@ export class BotGroupRuntime {
         this.activeTurns.delete(delivery.operationId);
       }
     }
+  }
+
+  private invokeMeteredMember(
+    ...args: Parameters<BotGroupRuntime['defaultInvokeMember']>
+  ) {
+    const [input] = args;
+    return nativeScope(
+      this.usageDb,
+      {
+        role: input.bot.id,
+        session: input.sessionId,
+        operation: input.operationId,
+        workspace:
+          input.reviewWorkspace ?? input.group.projectPath ?? undefined,
+      },
+      () => this.defaultInvokeMember(...args),
+    );
   }
 
   private async defaultInvokeMember(

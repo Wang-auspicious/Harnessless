@@ -1,5 +1,8 @@
+import {bootstrapTaskIssues, formalBootstrap} from './initial-verification.ts';
+import {extractAtoms} from './requirement-trace.ts';
 import {draftScope} from './acceptance-draft.ts';
 import {
+  taskOwnership,
   taskDispatchErrors,
   taskPlanErrors,
   taskCardUpdates,
@@ -47,14 +50,14 @@ export function draftDocumentWorkflow<
   );
 }
 
-export function reviewBudgetExhausted(
-  rounds: readonly Pick<
-    RequirementSpecWorkflow['reviewRounds'][number],
-    'reviewStage' | 'outcome' | 'documentDigest' | 'specDigest' | 'round'
-  >[],
-) {
+type ReviewHistory = readonly Pick<
+  RequirementSpecWorkflow['reviewRounds'][number],
+  'reviewStage' | 'outcome' | 'documentDigest' | 'specDigest' | 'round'
+>[];
+
+export function reviewRepairCount(rounds: ReviewHistory) {
   const last = rounds.at(-1);
-  if (last?.outcome !== 'changes_requested') return false;
+  if (last?.outcome !== 'changes_requested') return 0;
   const rejected = new Set<string | number>();
   for (let i = rounds.length - 1; i >= 0; i--) {
     const r = rounds[i]!;
@@ -66,7 +69,11 @@ export function reviewBudgetExhausted(
         : r.documentDigest;
     rejected.add(digest ?? r.round);
   }
-  return rejected.size >= 3;
+  return Math.max(0, rejected.size - 1);
+}
+
+export function reviewBudgetExhausted(rounds: ReviewHistory) {
+  return reviewRepairCount(rounds) >= 2;
 }
 
 export function draftInputs(workflow: RequirementSpecWorkflow, target: string) {
@@ -142,6 +149,22 @@ export function cardCompilation(workflow: RequirementSpecWorkflow) {
   return {cards, digest: sha256Canonical([plan, inputs])};
 }
 
+export function currentCardCompilation(
+  workflow: RequirementSpecWorkflow,
+  digest: unknown,
+  decision?: 'pending' | 'pause' | 'repair-once',
+) {
+  if (
+    typeof digest !== 'string' ||
+    !/^[a-f0-9]{64}$/.test(digest) ||
+    decision === 'pending' ||
+    decision === 'pause' ||
+    (reviewBudgetExhausted(workflow.reviewRounds) && decision !== 'repair-once')
+  )
+    return false;
+  return cardCompilation(workflow)?.digest === digest;
+}
+
 function draftTaskPlan(workflow: RequirementSpecWorkflow) {
   const path = join(
     workflow.workspacePath,
@@ -150,11 +173,12 @@ function draftTaskPlan(workflow: RequirementSpecWorkflow) {
     workflow.changeId,
     'tasks.md',
   );
-  const parsed = parseTasksMarkdown(
-    readFileSync(path, 'utf8'),
-    workflow.changeId,
-  );
-  return {tasks: parsed.tasks, issues: taskDispatchErrors(parsed)};
+  const markdown = readFileSync(path, 'utf8');
+  const parsed = parseTasksMarkdown(markdown, workflow.changeId);
+  const issues = taskDispatchErrors(parsed);
+  if (formalBootstrap(workflow))
+    issues.push(...bootstrapTaskIssues(markdown, parsed.tasks, true));
+  return {tasks: parsed.tasks, issues};
 }
 
 export function nextDraftDocument(workflow: RequirementSpecWorkflow) {
@@ -166,6 +190,18 @@ export function nextDraftDocument(workflow: RequirementSpecWorkflow) {
   if (!files.includes('proposal.md'))
     return {botId: 'pm-analyst', file: 'proposal.md'};
   if (!files.includes('prd.md')) return {botId: 'pm-analyst', file: 'prd.md'};
+  if (workflow.userInput) {
+    const [prd] = reviewDocuments(workflow, file => file === prefix + 'prd.md');
+    const result = extractAtoms(workflow, prd!.content);
+    if (result.issues.length)
+      return {
+        botId: 'pm-analyst',
+        file: 'prd.md',
+        issues: result.issues
+          .slice(0, 12)
+          .map(i => [i.code, i.source, i.detail].join(' ')),
+      };
+  }
   if (workflow.triage?.requiresDesignDoc && !files.includes('design.md'))
     return {botId: 'architect-lead', file: 'design.md'};
   const needSpec = workflow.modules.find(
@@ -307,18 +343,38 @@ export function checkDraftDocument(
   path: string,
   text: string,
   sourcePaths?: readonly string[],
+  workflow?: RequirementSpecWorkflow,
 ) {
   const type = draftDocumentType(path);
-  const errors = validateOpenSpecDocumentContent(text, type).errors;
+  const errors = [...validateOpenSpecDocumentContent(text, type).errors];
   const status = extractFrontmatterMap(text)?.fields.status;
+  if (path.includes('/tasks/') && formalBootstrap(workflow)) {
+    for (const [, meta] of text.matchAll(
+      /^\s*<!--\s*(id:[^\r\n]*?)\s*-->[ \t]*$/gm,
+    )) {
+      if (
+        /\sowner:(?!core-builder(?:\s|$))|\sverifier:(?!qa-visual-verifier(?:\s|$))/.test(
+          meta!,
+        )
+      )
+        errors.push(
+          taskOwnership +
+            ' Omit duplicate task row metadata from individual cards.',
+        );
+    }
+  }
+  if (path.endsWith('/tasks.md')) {
+    const parsed = parseTasksMarkdown(text, basename(dirname(path)));
+    errors.push(
+      ...taskPlanErrors(
+        parsed,
+        sourcePaths,
+        formalBootstrap(workflow) ? {markdown: text, formal: true} : undefined,
+      ),
+    );
+  }
   return [
     ...errors,
-    ...(path.endsWith('/tasks.md')
-      ? taskPlanErrors(
-          parseTasksMarkdown(text, basename(dirname(path))),
-          sourcePaths,
-        )
-      : []),
     ...(status && status !== 'draft' ? ['草稿写入要求 status: draft。'] : []),
   ].map(message => path + ' · ' + message);
 }

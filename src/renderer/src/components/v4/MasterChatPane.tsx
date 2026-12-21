@@ -174,6 +174,7 @@ export interface MasterChatPaneProps {
   readonly unreadQueue: readonly UnreadQueueItem[];
   readonly onRefreshModels?: () => void;
   readonly onOpenDecision?: (item: SuperAgentAttentionItem) => void;
+  readonly nativeSelection?: ConversationRunOptions;
   readonly chiefDefault?: Pick<
     import('../../../../shared/bot-group.ts').BotSidebarBotSummary,
     'primaryCli' | 'model' | 'apiModel' | 'thinkingLevel'
@@ -358,6 +359,7 @@ function MasterChatContent({
   unreadQueue,
   pendingCommandApprovals = [],
   chiefDefault,
+  nativeSelection,
   onRefreshModels,
   onOpenDecision,
   inspectorOpen,
@@ -492,9 +494,18 @@ function MasterChatContent({
   );
   const [branchFilter, setBranchFilter] = useState('');
   const chiefHome =
-    session?.id === BOT_INBOX_SESSION_ID || chiefDefault?.thinkingLevel
+    session?.id === BOT_INBOX_SESSION_ID ||
+    chiefDefault?.thinkingLevel ||
+    chiefDefault?.apiModel
       ? chiefDefault
-      : undefined;
+      : nativeSelection?.cliId
+        ? {
+            primaryCli: nativeSelection.cliId,
+            model: nativeSelection.model,
+            thinkingLevel: nativeSelection.thinkingLevel,
+            apiModel: undefined,
+          }
+        : undefined;
   const profileKey = chiefHome?.thinkingLevel
     ? [chiefHome.primaryCli, chiefHome.model, chiefHome.thinkingLevel].join('/')
     : '';

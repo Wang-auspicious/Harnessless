@@ -300,6 +300,17 @@ export function CenterEdgeTaskDrawer({
                       `已完成 ${doneCount} / ${totalCount} 个任务`,
                       `${doneCount} / ${totalCount} tasks done`,
                     )}
+              {plan.historicalSignoffs && (
+                <span>
+                  {' '}
+                  ·{' '}
+                  {t(
+                    language,
+                    `历史签收 ${plan.historicalSignoffs.passed.length}/${plan.totalCount}，执行身份缺失 ${plan.historicalSignoffs.missingExecutionIdentity.join('、')}`,
+                    `Historical approvals ${plan.historicalSignoffs.passed.length}/${plan.totalCount}, missing execution identity ${plan.historicalSignoffs.missingExecutionIdentity.join(', ')}`,
+                  )}
+                </span>
+              )}
             </span>
             <strong>{pct}%</strong>
           </div>

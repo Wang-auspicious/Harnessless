@@ -23,6 +23,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
 import {
+  frozenReviewArtifacts,
+  taskReviewHistory,
   nextNode,
   nodeDispatchBlock,
   verifyPlanNode,
@@ -1407,6 +1409,38 @@ test('a finished T1 task retains independent step receipts across a partial revi
     assert.equal(nextNode(readPlan())?.action, 'verify');
     event('frozen-integration', {...checkpoint, candidate: 'd'.repeat(40)});
     assert.equal(nextNode(readPlan())?.action, 'execute');
+    const record = {...checkpoint, fingerprint: 'freeze', origin: 'init'};
+    const integrated = (base: string, commit: string) =>
+      Number(
+        event('frozen-integration', {
+          ...record,
+          base,
+          commit,
+          systemRepair: {evidenceId: 'qa-1'},
+        }).lastInsertRowid,
+      );
+    integrated('init', 'task-first');
+    event('repair-base', {
+      from: 'task-first',
+      commit: 'peer',
+      evidence: 'qa-1',
+    });
+    integrated('peer', 'task-repair');
+    const last = integrated('task-repair', 'task-second');
+    assert.deepEqual(taskReviewHistory(store, last), {
+      base: 'init',
+      firstTree: checkpoint.tree,
+      gaps: [{from: 'task-first', to: 'peer'}],
+    });
+    event('repair-base', {
+      from: 'task-second',
+      commit: 'unrelated',
+      evidence: 'qa-other',
+    });
+    assert.equal(
+      taskReviewHistory(store, integrated('unrelated', 'foreign'))?.base,
+      'unrelated',
+    );
     store.db.exec('ROLLBACK TO execution_receipt; RELEASE execution_receipt');
     const scope = {
       workspace,
@@ -1565,4 +1599,62 @@ test('a claimed step needs independent evidence and a changed input revokes depe
   } finally {
     env.cleanup();
   }
+});
+
+test('a frozen node never borrows another task’s delivery evidence', () => {
+  const own = ['src/clock.mjs', 'tests/clock.test.mjs'];
+  const prior = ['src/duration.mjs', 'tests/duration.test.mjs'];
+  const task = {
+    id: 'T2',
+    code: 'T2',
+    title: 'Clock',
+    phaseId: 'p',
+    phaseTitle: 'Phase',
+    status: 'completed',
+    updatedAt: '2026-12-20T01:15:00Z',
+    workflowId: 'wf',
+    bindingId: 't2',
+    linkedThreadId: 'clock',
+    fileScope: own,
+    stepReview: 'batch',
+    integratedTree: 'a'.repeat(40),
+  } as const;
+  const sibling = {
+    ...task,
+    id: 'T1',
+    code: 'T1',
+    title: 'Duration',
+    bindingId: 't1',
+    linkedThreadId: 'duration',
+    fileScope: prior,
+    integratedTree: 'b'.repeat(40),
+    acceptance: {state: 'passed' as const, reason: 'Signed'},
+  };
+  const inventory = [...own, ...prior];
+  const declared = ['src/clock.mjs'];
+  assert.deepEqual(
+    frozenReviewArtifacts(task, [task, sibling], declared, inventory),
+    own,
+  );
+  for (const other of [
+    {...sibling, workflowId: 'foreign'},
+    {...sibling, bindingId: task.bindingId},
+    {...sibling, integratedTree: undefined},
+    {...sibling, acceptance: {state: 'review' as const, reason: 'Incomplete'}},
+    {...sibling, parentId: 'T1'},
+  ])
+    assert.throws(
+      () => frozenReviewArtifacts(task, [task, other], declared, inventory),
+      /NODE_ARTIFACT_SCOPE/,
+    );
+  for (const paths of [
+    prior,
+    [...own, '../src/duration.mjs'],
+    [...own, 'src/unknown.mjs'],
+    [own[1]!, ...prior],
+  ])
+    assert.throws(
+      () => frozenReviewArtifacts(task, [task, sibling], declared, paths),
+      /NODE_ARTIFACT_SCOPE/,
+    );
 });

@@ -1,10 +1,22 @@
-import {codingBudget} from '../orchestration/coding-budget.ts';
+import {uncommittedProposal} from '../bots/frozen-recovery.ts';
+import {bootstrapTestFile} from '../spec-workflow/initial-verification.ts';
+import {
+  permittedBuildPath,
+  permittedSource,
+} from '../spec-workflow/local-task-files.ts';
+import {browserArchiveTarget} from '../verification/testing/frozen-project-records.ts';
+import {readAcceptancePlan} from '../verification/testing/acceptance-plan.ts';
+import {codingBudget, frozenDispatch} from '../orchestration/coding-budget.ts';
 import {validReviewFilter} from '../codex/codex-review-files.ts';
-import {failedIntegratedNode} from './session-plan-projection.ts';
+import {
+  failedIntegratedNode,
+  type IntegratedRepairSource,
+} from './session-plan-projection.ts';
 import {validDraft} from '../spec-workflow/acceptance-draft.ts';
 import {
   availableWorkflow,
   packageEntry,
+  projectEntry,
 } from '../spec-workflow/spec-workflow-store.ts';
 import {
   boundLocalTask,
@@ -15,6 +27,7 @@ import {localCheckCommands} from '../spec-workflow/local-task-command.ts';
 import {inWorkflowScope} from './workflow-scope.ts';
 import {
   frozenExecution,
+  boundTaskExecution,
   integrationState,
   independentRetryBase,
   pinnedVerificationAllowed,
@@ -32,6 +45,7 @@ import {isAbsolute, relative} from 'node:path';
 import {isBotInboxConversation} from '../../shared/bot-chat.ts';
 import {
   isDraftDocumentPath,
+  currentCardCompilation,
   draftAuthorScope,
   draftDocumentWorkflow,
 } from '../spec-workflow/draft-document-gate.ts';
@@ -131,6 +145,7 @@ export function checkThreadOperation(
   toolName: string,
   args: Args,
   workflow: (id: string) => RequirementSpecWorkflow | null | undefined,
+  acceptance?: AutoScope['acceptance'],
 ) {
   if (
     typeof args.threadId === 'string' &&
@@ -213,7 +228,7 @@ export function checkThreadOperation(
       !(
         typeof args.instruction === 'string' &&
         args.instruction.trim() &&
-        failedIntegratedNode(store, session.id, args.threadId)
+        failedIntegratedNode(store, session.id, args.threadId, acceptance)
       )
     )
       throw Error(
@@ -296,12 +311,61 @@ export function projectControlOperation(
 }
 
 interface AutoScope {
+  coordinatorName?(): string | undefined;
+  acceptance?: IntegratedRepairSource;
   verifyFrozen?(workflowId: string): boolean;
+  repairDecision?(
+    workflow: RequirementSpecWorkflow,
+  ): 'pending' | 'pause' | 'repair-once' | undefined;
   canReviewLocal?(workflowId: string, taskId: string): boolean;
   workflows(): readonly RequirementSpecWorkflow[];
   enabled(botId: string): boolean;
-  ownsFrozenTask?(id: string): boolean;
+  ownsFrozenTask?(id: string, owner?: string): boolean;
   sameRoute?(botId: string, cli: unknown, model: unknown): boolean;
+}
+
+function draftRequirements(value: unknown) {
+  if (value === undefined) return true;
+  if (!Array.isArray(value) || value.length > 200) return false;
+  const ids = new Set<string>();
+  const fields = [
+    'reqId',
+    'title',
+    'detail',
+    'verificationCheck',
+    'owner',
+    'deltaKind',
+  ];
+  return value.every(item => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
+    const row = item as Record<string, unknown>;
+    if (
+      !Object.keys(row).every(k => fields.includes(k) || k === 'moduleName') ||
+      !fields.every(k => typeof row[k] === 'string' && row[k].trim()) ||
+      !Object.values(row).every(
+        v => typeof v === 'string' && v.length <= 8000 && !v.includes('\0'),
+      ) ||
+      !['ADDED', 'MODIFIED', 'REMOVED'].includes(String(row.deltaKind)) ||
+      !/^REQ-[\w-]{1,96}$/.test(String(row.reqId)) ||
+      ids.has(String(row.reqId)) ||
+      !/^[\w-]{1,80}$/.test(String(row.owner))
+    )
+      return false;
+    ids.add(String(row.reqId));
+    return true;
+  });
+}
+function currentSystemRun(
+  store: ForgeStore,
+  sessionId: string,
+  workflowId: string,
+  runId: string,
+) {
+  return !!store.db
+    .prepare(
+      "SELECT 1 FROM orch_runs r JOIN orch_tasks t ON t.run_id=r.id JOIN orch_task_quality q ON q.task_id=t.id WHERE r.id=? AND r.session_id=? AND r.status='active' AND json_extract(q.binding_json,'$.stage')='system' AND json_extract(q.binding_json,'$.workflowId')=?",
+    )
+    .get(runId, sessionId, workflowId);
 }
 
 function routineOperation(
@@ -315,6 +379,105 @@ function routineOperation(
     Object.keys(args).every(k => keys.includes(k));
   const bot = args.botId;
   if (tool === 'bot_list' || tool === 'workspace_list_projects') return only();
+  if (
+    tool === 'qa_acceptance_run' &&
+    (args.mode === 'run' || args.mode === undefined)
+  ) {
+    if (
+      !only('mode', 'workflowId', 'retryRunId', 'runTitle', 'taskId') ||
+      typeof args.workflowId !== 'string' ||
+      (args.runTitle !== undefined &&
+        (typeof args.runTitle !== 'string' ||
+          args.runTitle.length > 240 ||
+          /[\0\r\n]/.test(args.runTitle))) ||
+      process.env['HARNESSLESS_ALLOW_TRUSTED_TESTPILOT'] !== '1'
+    )
+      return false;
+    const wf = scope.workflows().find(w => w.id === args.workflowId);
+    if (
+      !wf ||
+      wf.status !== 'handed_off' ||
+      !wf.integrity?.ok ||
+      !wf.freezeManifest ||
+      relative(session.workspacePath, wf.workspacePath) ||
+      !scope.enabled('independent-critic') ||
+      !scope.enabled('qa-visual-verifier') ||
+      !scope.verifyFrozen?.(wf.id) ||
+      !wf.taskBindings?.length ||
+      (args.taskId !== undefined &&
+        (args.mode !== 'run' ||
+          typeof args.taskId !== 'string' ||
+          !wf.taskBindings.some(b => b.code === args.taskId))) ||
+      !wf.taskBindings.every(
+        t =>
+          t.frozenAt === wf.freezeManifest?.frozenAt &&
+          scope.ownsFrozenTask?.(t.taskId),
+      )
+    )
+      return false;
+    try {
+      if (
+        args.retryRunId !== undefined &&
+        (typeof args.retryRunId !== 'string' ||
+          !currentSystemRun(store, session.id, wf.id, args.retryRunId))
+      )
+        return false;
+      const plan = readAcceptancePlan(
+        wf.acceptancePlan,
+        wf.requirements.map(r => r.reqId),
+      );
+      if (!plan.suites.size) return false;
+      const repo = session.repoId && store.getRepository(session.repoId);
+      if (
+        !repo ||
+        wf.repoId !== repo.id ||
+        wf.userInput?.sessionId !== session.id
+      )
+        return false;
+      const allowed = new Set<string>();
+      for (const binding of wf.taskBindings) {
+        const owner = frozenDispatch(
+          store.db,
+          session.id,
+          repo.id,
+          wf.id,
+          binding.taskId,
+        );
+        const bound = boundTaskExecution(store, session.id, {
+          ...binding,
+          workflowId: wf.id,
+        });
+        if (
+          !owner ||
+          owner.status !== 'completed' ||
+          owner.task_status !== 'completed' ||
+          !bound?.receipt ||
+          bound.id !== owner.id
+        )
+          return false;
+        const frozen = frozenExecution(
+          wf,
+          binding.taskId,
+          JSON.parse(String(owner.scope_json)),
+          repo.verifyCommand,
+        );
+        if (!frozen.entry || owner.fingerprint !== frozen.fingerprint)
+          return false;
+        for (const file of frozen.task.scope ?? []) allowed.add(file);
+      }
+      return [...plan.suites.values()].every(
+        suite =>
+          ['node', 'playwright'].includes(suite.framework) &&
+          !suite.double &&
+          suite.files.length > 0 &&
+          suite.files.every(
+            file => allowed.has(file) && bootstrapTestFile(file),
+          ),
+      );
+    } catch {
+      return false;
+    }
+  }
   if (tool === 'qa_acceptance_run' && args.mode === 'node')
     return (
       only('mode', 'taskId', 'artifacts', 'workflowId', 'runTitle') &&
@@ -361,6 +524,24 @@ function routineOperation(
             .get(runId, session.id)))
     );
   }
+  if (tool === 'thread_read_report') {
+    try {
+      const {dispatchId} = chiefToolSchemas.thread_read_report.parse(args);
+      return (
+        only('dispatchId', 'offset') &&
+        !!store.db
+          .prepare(
+            `SELECT 1 FROM orch_dispatches d
+         JOIN orch_runs r ON r.id=d.run_id
+         JOIN v4_master_sessions s ON s.id=r.session_id
+         WHERE d.id=? AND s.id=? AND s.repo_id=? AND d.status NOT IN ('pending','dispatched')`,
+          )
+          .get(dispatchId, session.id, session.repoId)
+      );
+    } catch {
+      return false;
+    }
+  }
   if (
     tool === 'thread_inspect_diff' ||
     tool === 'thread_inspect_trace' ||
@@ -382,7 +563,7 @@ function routineOperation(
       const claim = tool === 'thread_verify_claim';
       if (
         claim
-          ? !only('threadId', 'command', 'timeoutMs')
+          ? !only('threadId', 'command', 'timeoutMs', 'outputs', 'readFiles')
           : !only('threadId', 'gateSuite') || args.gateSuite !== 'fast'
       )
         return false;
@@ -400,7 +581,8 @@ function routineOperation(
       if (
         !repo ||
         wf?.status !== 'handed_off' ||
-        !scope.ownsFrozenTask?.(cp.taskId)
+        !scope.verifyFrozen?.(wf.id) ||
+        !scope.ownsFrozenTask?.(cp.taskId, String(row.bot_id))
       )
         return false;
       const plan = frozenExecution(
@@ -416,6 +598,11 @@ function routineOperation(
           claim ? args.command : undefined,
         ) ||
         plan.task.owner !== row.bot_id ||
+        [args.outputs, args.readFiles].some(
+          files =>
+            files !== undefined &&
+            JSON.stringify(files) !== JSON.stringify(plan.task.scope),
+        ) ||
         cp.verification?.exitCode !== 0
       )
         return false;
@@ -437,13 +624,24 @@ function routineOperation(
     }
   }
   if (tool === 'thread_resume' || tool === 'thread_steer') {
+    const sender = 'senderKind' in args || 'senderName' in args;
     if (
+      (sender &&
+        (tool !== 'thread_steer' ||
+          args.senderKind !== 'bot' ||
+          typeof args.senderName !== 'string' ||
+          !args.senderName ||
+          args.senderName !== scope.coordinatorName?.())) ||
       !only(
         'threadId',
         'instruction',
-        ...(tool === 'thread_steer' ? ['action'] : []),
+        ...(tool === 'thread_steer'
+          ? ['action', 'senderKind', 'senderName', 'mode']
+          : []),
       ) ||
-      (tool === 'thread_steer' && args.action !== 'continue') ||
+      (tool === 'thread_steer' &&
+        (args.action !== 'continue' ||
+          (args.mode !== undefined && args.mode !== 'single_worker'))) ||
       typeof args.instruction !== 'string' ||
       !args.instruction.trim()
     )
@@ -465,7 +663,13 @@ function routineOperation(
       AND NOT EXISTS(SELECT 1 FROM chief_thread_events WHERE thread_id=? AND kind='runtime-override')`,
         )
         .get(threadId, session.repoId, session.id, threadId);
-      if (!row || !scope.enabled(String(row.bot_id))) return false;
+      if (
+        !row ||
+        !scope.enabled(String(row.bot_id)) ||
+        (args.mode !== undefined &&
+          (!row.orca_task_id || args.mode !== row.mode))
+      )
+        return false;
       const paths = JSON.parse(String(row.scope_json));
       if (!Array.isArray(paths) || !paths.every(p => typeof p === 'string'))
         return false;
@@ -484,16 +688,21 @@ function routineOperation(
           session.repoId,
           id => scope.workflows().find(w => w.id === id),
         );
-        if (task) return task.current;
+        if (task) return !sender && task.current;
       }
       const draft = draftDocumentWorkflow(scope.workflows(), paths);
       if (draft)
         return (
           !!row.worktree_path &&
           !row.orca_task_id &&
+          (!sender ||
+            (row.session_id === session.id &&
+              row.mode === 'single_worker' &&
+              !row.dispatch_id)) &&
           draftAuthorScope(draft, row.bot_id, paths)
         );
       if (
+        sender ||
         row.bot_id !== 'core-builder' ||
         row.session_id !== session.id ||
         row.mode !== 'single_worker' ||
@@ -508,7 +717,12 @@ function routineOperation(
         .get(threadId);
       if (!saved) return false;
       const binding = JSON.parse(String(saved.data_json));
-      const repair = failedIntegratedNode(store, session.id, threadId);
+      const repair = failedIntegratedNode(
+        store,
+        session.id,
+        threadId,
+        scope.acceptance,
+      );
       const beforeDispatch =
         tool === 'thread_resume' &&
         row.orca_task_id &&
@@ -596,9 +810,9 @@ function routineOperation(
       );
       if (
         (repair
-          ? plan.initial ||
-            state.latest?.commit !== repair ||
-            state.latest.taskId !== binding.taskId ||
+          ? state.latest?.commit !== repair.commit ||
+            repair.taskId !== binding.taskId ||
+            (!repair.system && state.latest.taskId !== binding.taskId) ||
             state.checkpoints.filter(c => c.taskId === binding.taskId).length >=
               3
           : state.done.has(plan.task.id)) ||
@@ -615,17 +829,32 @@ function routineOperation(
       const attempts = store.db
         .prepare(
           `SELECT kind, json_extract(data_json,'$.workerId') worker FROM chief_thread_events
-           WHERE thread_id=? AND kind IN ('worker-failed','worker-end') ORDER BY id DESC LIMIT 3`,
+           WHERE thread_id=? AND kind IN ('worker-failed','worker-end') ORDER BY id DESC LIMIT 10`,
         )
         .all(threadId);
       if (!repair && state.latest && state.latest.commit !== row.base_commit) {
-        const last = attempts[0];
-        const saved =
-          last?.kind === 'worker-failed' && last.worker
-            ? store.v4.getScopedEditReceipt(String(last.worker))
-            : undefined;
-        if (
-          !saved ||
+        const end = attempts.findIndex(a => a.kind === 'worker-end');
+        const saved = attempts
+          .slice(0, end < 0 ? attempts.length : end)
+          .map(a => a.worker && store.v4.getScopedEditReceipt(String(a.worker)))
+          .find(
+            (
+              r,
+            ): r is NonNullable<
+              ReturnType<typeof store.v4.getScopedEditReceipt>
+            > => !!r,
+          );
+        if (!saved) {
+          if (
+            !uncommittedProposal(
+              store.db,
+              threadId,
+              String(row.base_commit),
+              plan,
+            )
+          )
+            return false;
+        } else if (
           saved.baseCommit !== row.base_commit ||
           saved.sessionId !== session.id ||
           saved.repoId !== repo.id ||
@@ -637,11 +866,32 @@ function routineOperation(
           return false;
       }
       if (
-        attempts.length === 3 &&
-        attempts.every(
-          a =>
-            a.kind === 'worker-failed' &&
-            (!a.worker || !store.v4.getScopedEditReceipt(String(a.worker))),
+        attempts.length >= 3 &&
+        attempts
+          .slice(0, 3)
+          .every(
+            a =>
+              a.kind === 'worker-failed' &&
+              (!a.worker || !store.v4.getScopedEditReceipt(String(a.worker))),
+          ) &&
+        !(
+          row.orca_task_id &&
+          row.dispatch_id &&
+          store.db
+            .prepare(
+              `SELECT 1 FROM orch_coding_budget WHERE dispatch=? AND task=? AND project=?
+               AND workflow=? AND card=? AND fingerprint=? AND owner=?
+               AND grant_reason='progress' AND length(trim(grant_detail))>0`,
+            )
+            .get(
+              row.dispatch_id,
+              row.orca_task_id,
+              session.repoId,
+              plan.workflowId,
+              plan.taskId,
+              plan.fingerprint,
+              row.bot_id,
+            )
         )
       )
         return false;
@@ -773,6 +1023,57 @@ function routineOperation(
     if (args.sessionId !== undefined && args.sessionId !== session.id)
       return false;
     const records = scope.workflows();
+    if (args.orchTaskId !== undefined) {
+      if (
+        bot !== 'core-builder' ||
+        typeof args.orchTaskId !== 'string' ||
+        !only(
+          'repoId',
+          'botId',
+          'threadKind',
+          'title',
+          'goal',
+          'autoStart',
+          'orchTaskId',
+          'priority',
+          'mode',
+          'sessionId',
+          'assignments',
+        )
+      )
+        return false;
+      const {orchTaskId, assignments} =
+        chiefToolSchemas.thread_spawn.parse(args);
+      const ref = assignments?.[0];
+      const matches = records.filter(
+        w =>
+          w.status === 'handed_off' &&
+          w.freezeManifest &&
+          w.integrity?.ok &&
+          (!w.repoId || w.repoId === session.repoId) &&
+          !relative(session.workspacePath, w.workspacePath) &&
+          (!w.userInput || w.userInput.sessionId === session.id) &&
+          !!orchTaskId &&
+          w.handedOffTaskIds.includes(orchTaskId) &&
+          w.taskBindings?.some(
+            t =>
+              t.taskId === orchTaskId &&
+              t.frozenAt === w.freezeManifest?.frozenAt &&
+              (!assignments ||
+                (assignments.length === 1 &&
+                  ref?.workflowId === w.id &&
+                  ref.code === t.code)),
+          ),
+      );
+      const [workflow] = matches;
+      return (
+        !!workflow &&
+        matches.length === 1 &&
+        inWorkflowScope(store, session.id, session.repoId)(workflow) &&
+        !!scope.verifyFrozen?.(workflow.id) &&
+        !!scope.ownsFrozenTask?.(args.orchTaskId, bot)
+      );
+    }
     if (args.assignments !== undefined) {
       if (
         !only(
@@ -816,29 +1117,6 @@ function routineOperation(
       });
     }
     if (
-      bot === 'core-builder' &&
-      only(
-        'repoId',
-        'botId',
-        'threadKind',
-        'title',
-        'goal',
-        'autoStart',
-        'orchTaskId',
-        'priority',
-        'mode',
-        'sessionId',
-      )
-    )
-      return (
-        typeof args.orchTaskId === 'string' &&
-        records.some(
-          w =>
-            w.freezeManifest &&
-            w.handedOffTaskIds.includes(String(args.orchTaskId)),
-        )
-      );
-    if (
       !only(
         'repoId',
         'botId',
@@ -867,7 +1145,15 @@ function routineOperation(
     return false;
   if (args.action === 'ground')
     return (
-      only('action', 'changeId', 'rawRequest', 'nonGoals', 'extraGuidance') &&
+      only(
+        'action',
+        'changeId',
+        'rawRequest',
+        'nonGoals',
+        'extraGuidance',
+        'requirements',
+      ) &&
+      draftRequirements(args.requirements) &&
       (args.extraGuidance === undefined ||
         (typeof args.extraGuidance === 'string' &&
           args.extraGuidance.length <= 4000 &&
@@ -895,7 +1181,14 @@ function routineOperation(
         typeof args.workflowId === 'string' ||
         typeof change === 'string') &&
       validReviewFields &&
+      (args.sourcePage === undefined ||
+        (args.action === 'status' &&
+          typeof args.workflowId === 'string' &&
+          typeof args.sourcePage === 'number' &&
+          Number.isSafeInteger(args.sourcePage) &&
+          args.sourcePage > 0)) &&
       only(
+        'sourcePage',
         'action',
         'workflowId',
         'changeId',
@@ -918,13 +1211,26 @@ function routineOperation(
     return false;
   switch (args.action) {
     case 'compile_cards':
-      return (
-        only('action', 'workflowId', 'changeId', 'documentDigest') &&
-        wf.status === 'drafting' &&
-        typeof args.documentDigest === 'string' &&
-        /^[a-f0-9]{64}$/.test(args.documentDigest) &&
-        scope.enabled('architect-lead')
-      );
+      if (
+        !only('action', 'workflowId', 'changeId', 'documentDigest') ||
+        !scope.enabled('architect-lead') ||
+        !scope.enabled('chief-supervisor') ||
+        relative(session.workspacePath, wf.workspacePath) ||
+        (wf.repoId && wf.repoId !== session.repoId) ||
+        (wf.userInput && wf.userInput.sessionId !== session.id) ||
+        !inWorkflowScope(store, session.id, session.repoId)(wf) ||
+        !availableWorkflow(wf)
+      )
+        return false;
+      try {
+        return currentCardCompilation(
+          wf,
+          args.documentDigest,
+          scope.repairDecision?.(wf),
+        );
+      } catch {
+        return false;
+      }
     case 'freeze':
       return (
         only('action', 'workflowId', 'changeId') &&
@@ -944,6 +1250,13 @@ function routineOperation(
         ) && validReviewFields
       );
     case 'revise': {
+      if (args.recordUserInput === true)
+        return (
+          only('action', 'workflowId', 'recordUserInput') &&
+          wf.repoId === session.repoId &&
+          wf.userInput?.sessionId === session.id &&
+          scope.enabled('chief-supervisor')
+        );
       if ('acceptancePlan' in args)
         return (
           only('action', 'workflowId', 'changeId', 'acceptancePlan') &&
@@ -1035,18 +1348,111 @@ export function turnHostPermission(
       (!store.getMeta('project-host-control-v1:' + session.repoId) || !!grant())
     );
   };
-  const rejected = new Set<string>();
-  function review(tool: string, raw: Args) {
+  function integratedOutput(file: string, requireStart = false) {
+    const project = session.repoId;
+    if (!auto || !project) return;
+    const workflows = auto
+      .workflows()
+      .filter(
+        w =>
+          w.status === 'handed_off' &&
+          w.repoId === project &&
+          w.userInput?.sessionId === session.id &&
+          !relative(w.workspacePath, session.workspacePath),
+      );
+    const wf = workflows.length === 1 ? workflows[0] : undefined;
     if (
-      !auto ||
-      (tool !== 'review_read_file' && tool !== 'review_list_directory')
+      !wf?.integrity?.ok ||
+      !wf.freezeManifest ||
+      !wf.taskBindings?.length ||
+      !auto.verifyFrozen?.(wf.id)
     )
       return;
+    const repo = store.getRepository(project);
+    if (!repo) return;
+    for (const task of wf.taskBindings) {
+      if (
+        task.frozenAt !== wf.freezeManifest.frozenAt ||
+        !wf.handedOffTaskIds.includes(task.taskId)
+      )
+        continue;
+      const owner = frozenDispatch(
+        store.db,
+        session.id,
+        project,
+        wf.id,
+        task.taskId,
+      );
+      if (!owner) continue;
+      const scope = JSON.parse(String(owner.scope_json));
+      if (!Array.isArray(scope) || !scope.includes(file)) continue;
+      const plan = frozenExecution(wf, task.taskId, scope, repo.verifyCommand);
+      const bound = boundTaskExecution(store, session.id, {
+        ...task,
+        workflowId: wf.id,
+      });
+      if (
+        !bound?.receipt ||
+        bound.id !== owner.id ||
+        (requireStart && plan.entry?.scripts?.start !== 'node ' + file) ||
+        plan.fingerprint !== owner.fingerprint ||
+        !plan.task.scope?.includes(file) ||
+        !auto.ownsFrozenTask?.(task.taskId, plan.task.owner)
+      )
+        return;
+      const state = integrationState(
+        store,
+        repo.id,
+        session.id,
+        plan,
+        repo.verifyCommandRevision ?? 0,
+        repo.verifyCommand,
+      );
+      const cp = state.checkpoints.filter(c => c.taskId === task.taskId).at(-1);
+      if (
+        cp?.tree === bound.receipt.tree &&
+        cp.commit === bound.receipt.commitSha
+      )
+        return {file, tree: cp.tree};
+    }
+    return;
+  }
+  function review(tool: string, raw: Args) {
+    if (tool !== 'review_read_file' && tool !== 'review_list_directory') return;
     const {path, start} = raw;
-    if (typeof path !== 'string' || !/^docs\/changes\//i.test(path)) return;
+    if (typeof path !== 'string') return 'blocked';
+    const normalized = path.replaceAll('\\', '/').replace(/^\.\//, '');
+    const directory = tool === 'review_list_directory';
+    const rootListing = directory && path === '.';
+    if (!rootListing && !isSafeRelativeFilePath(normalized)) return 'blocked';
+    if (!auto) return;
+    const archive = /^artifacts\/verification\/task-([\w.-]+)(?:\/|$)/.exec(
+      normalized,
+    );
+    const managed = /^docs\/changes\//i.test(normalized);
+    const source = /^(?:src|tests?)(?:\/|$)/.test(normalized);
+    const manifest =
+      !directory &&
+      (normalized === 'package.json' || normalized === 'README.md');
+    const startCandidate =
+      !directory &&
+      /^[\w-]+\.[cm]?js$/.test(normalized) &&
+      permittedSource(normalized) &&
+      !/(?:^|[._-])(?:env|private|auth|credentials?|cookies?|keys?|tokens?)(?:[._-]|$)/i.test(
+        normalized,
+      );
+    if (
+      !rootListing &&
+      !managed &&
+      !source &&
+      !manifest &&
+      !startCandidate &&
+      !archive
+    )
+      return;
     if (
       !canUseAuto() ||
-      !isSafeRelativeFilePath(path) ||
+      (!rootListing && !isSafeRelativeFilePath(path)) ||
       !validReviewFilter(tool, raw) ||
       Object.keys(raw).some(
         k => !['path', 'start', 'description', 'lines', 'contains'].includes(k),
@@ -1058,7 +1464,88 @@ export function turnHostPermission(
           start < 1))
     )
       return 'blocked';
-    const directory = tool === 'review_list_directory';
+    if (archive) {
+      if (!session.repoId) return 'blocked';
+      const workflows = auto
+        .workflows()
+        .filter(inWorkflowScope(store, session.id, session.repoId))
+        .filter(
+          w =>
+            w.repoId === session.repoId &&
+            w.status === 'handed_off' &&
+            w.userInput?.sessionId === session.id &&
+            !relative(session.workspacePath, w.workspacePath),
+        );
+      const wf = workflows.length === 1 ? workflows[0] : undefined;
+      const binding = wf?.taskBindings?.find(b => b.code === archive[1]);
+      if (
+        !wf?.integrity?.ok ||
+        !wf.freezeManifest?.sourceDigest ||
+        wf.userInput?.digest !== wf.freezeManifest.sourceDigest ||
+        !binding ||
+        binding.frozenAt !== wf.freezeManifest.frozenAt ||
+        !wf.handedOffTaskIds.includes(binding.taskId) ||
+        !availableWorkflow(wf) ||
+        !auto.verifyFrozen?.(wf.id) ||
+        !auto.ownsFrozenTask?.(binding.taskId)
+      )
+        return 'blocked';
+      try {
+        return (
+          browserArchiveTarget(
+            store,
+            session.id,
+            wf,
+            binding.code,
+            path,
+            directory,
+          ) ?? 'blocked'
+        );
+      } catch {
+        return 'blocked';
+      }
+    }
+    if (rootListing) return 'allowed';
+    if (startCandidate) {
+      if (projectEntry(session.workspacePath, path, false) === 'unsafe')
+        return 'blocked';
+      return integratedOutput(path, true);
+    }
+    if (manifest) {
+      const entry = projectEntry(session.workspacePath, path, false);
+      if (entry !== 'unsafe') {
+        const target = integratedOutput(path);
+        if (target) return target;
+      }
+      if (entry !== 'available')
+        return entry === 'missing' ? 'missing' : 'blocked';
+      return;
+    }
+    if (source) {
+      if (
+        !permittedBuildPath(path) ||
+        !/^[\p{L}\d_./-]+$/u.test(path) ||
+        /(?:^|[./_-])(?:api[-_]?keys?|secrets?|passwords?|tokens?|credentials?|cookies?|keys?|private|auth|env)(?:[./_-]|$)/i.test(
+          path,
+        )
+      )
+        return 'blocked';
+      const entry = projectEntry(session.workspacePath, path, directory);
+      if (
+        !directory &&
+        entry !== 'unsafe' &&
+        permittedSource(path) &&
+        !/\.json$/i.test(path)
+      ) {
+        const target = integratedOutput(path);
+        if (target) return target;
+      }
+      if (entry === 'missing') return 'missing';
+      if (entry !== 'available') return 'blocked';
+      if (!directory && (!permittedSource(path) || /\.json$/i.test(path)))
+        return;
+      return 'allowed';
+    }
     const [, , change, ...rest] = path.split('/');
     const file = rest.join('/');
     if (
@@ -1069,8 +1556,6 @@ export function turnHostPermission(
           )
     )
       return 'blocked';
-    const target = tool + ':' + path;
-    if (rejected.has(target)) return 'blocked';
     const w = auto
       .workflows()
       .filter(inWorkflowScope(store, session.id, session.repoId))
@@ -1104,17 +1589,106 @@ export function turnHostPermission(
               w.generatedFiles.includes(path) ||
               isDraftDocumentPath(w.changeId, path))
           ))
-    ) {
-      rejected.add(target);
+    )
       return 'blocked';
-    }
     return 'allowed';
   }
-  const blockedReview = (tool: string, args: Args) =>
-    review(tool, args) === 'blocked';
+  const missingSystemInputs = (tool: string, args: Args) => {
+    if (
+      tool !== 'qa_acceptance_run' ||
+      (args.mode !== undefined && args.mode !== 'run') ||
+      !auto ||
+      !canUseAuto() ||
+      !session.repoId
+    )
+      return;
+    const project = session.repoId;
+    const workflows = auto
+      .workflows()
+      .filter(
+        w =>
+          w.status === 'handed_off' &&
+          w.repoId === project &&
+          w.userInput?.sessionId === session.id &&
+          !relative(session.workspacePath, w.workspacePath) &&
+          (args.workflowId === undefined || args.workflowId === w.id),
+      );
+    const wf = workflows.length === 1 ? workflows[0] : undefined;
+    if (
+      !wf?.freezeManifest ||
+      !wf.integrity?.ok ||
+      !wf.taskBindings?.length ||
+      !wf.taskBindings.every(
+        t =>
+          t.frozenAt === wf.freezeManifest?.frozenAt &&
+          wf.handedOffTaskIds.includes(t.taskId),
+      ) ||
+      !store.db
+        .prepare(
+          'SELECT 1 FROM orch_coding_budget WHERE project=? AND workflow=?',
+        )
+        .get(project, wf.id)
+    )
+      return;
+    return wf.taskBindings.flatMap(t => {
+      const dispatch = frozenDispatch(
+        store.db,
+        session.id,
+        project,
+        wf.id,
+        t.taskId,
+      );
+      const bound = boundTaskExecution(store, session.id, {
+        ...t,
+        workflowId: wf.id,
+      });
+      return dispatch?.status === 'completed' &&
+        dispatch.task_status === 'completed' &&
+        bound?.receipt &&
+        bound.id === dispatch.id
+        ? []
+        : [t.code];
+    });
+  };
+  const recoveryStop = (tool: string, args: Args) => {
+    if (
+      (tool !== 'thread_resume' &&
+        !(tool === 'thread_steer' && args.action === 'continue')) ||
+      typeof args.threadId !== 'string' ||
+      !auto ||
+      !canUseAuto()
+    )
+      return;
+    const task = store.db
+      .prepare(
+        `SELECT t.orca_task_id id,d.status FROM v4_visible_chief_threads t
+       JOIN orch_dispatches d ON d.id=t.dispatch_id AND d.task_id=t.orca_task_id
+       JOIN orch_runs r ON r.id=d.run_id AND r.session_id=t.session_id
+       WHERE t.id=? AND t.session_id=? AND t.source_session_id=? AND t.repo_id=?
+         AND t.thread_kind='engineering' AND t.operation IS NULL AND r.status='active'
+         AND ((t.status='failed' AND d.status='failed') OR (t.status='ready' AND d.status='completed'))`,
+      )
+      .get(args.threadId, session.id, session.id, session.repoId);
+    if (!task) return;
+    const reason = codingBudget(store.db, String(task.id))?.reason;
+    if (task.status === 'completed' && reason !== 'RESOURCE_LIMIT') return;
+    return reason;
+  };
+  const blockedReview = (tool: string, args: Args) => {
+    const decision = review(tool, args);
+    return (
+      decision === 'blocked' ||
+      decision === 'missing' ||
+      !!recoveryStop(tool, args)
+    );
+  };
   const autonomous = (tool: string, raw: Args) => {
     const decision = review(tool, raw);
-    if (decision) return decision === 'allowed';
+    if (decision)
+      return (
+        decision === 'allowed' ||
+        (typeof decision === 'object' && 'archive' in decision)
+      );
     const args = {...raw};
     if (typeof args.description === 'string') delete args.description;
     return (
@@ -1165,7 +1739,115 @@ export function turnHostPermission(
       notify?.(waiting.size > 0);
     },
     autonomous,
+    normalizeDispatch(tool: string, args: Args) {
+      if (
+        tool === 'thread_spawn' &&
+        args.botId === 'core-builder' &&
+        typeof args.orchTaskId === 'string' &&
+        store.db
+          .prepare(
+            `SELECT 1 FROM orch_tasks t JOIN orch_runs r ON r.id=t.run_id
+          JOIN orch_task_quality q ON q.task_id=t.id
+          WHERE t.id=? AND r.session_id=? AND json_extract(q.binding_json,'$.stage') IN ('review','system','integration','module')`,
+          )
+          .get(args.orchTaskId, session.id)
+      )
+        throw Error(
+          'VERIFICATION_TASK_READ_ONLY: No worker started. This ID belongs to verification. Do not assign it to a developer or reopen the specification. Use only the active repair.threadId from the current finding, or wait for an existing recovery decision if there is no such target.',
+        );
+      if (
+        tool === 'qa_acceptance_run' &&
+        args.mode === 'node' &&
+        args.retryRunId !== undefined
+      ) {
+        const {retryRunId, ...node} = args;
+        if (
+          typeof retryRunId !== 'string' ||
+          typeof args.workflowId !== 'string' ||
+          !currentSystemRun(store, session.id, args.workflowId, retryRunId)
+        )
+          throw Error(
+            '不匹配的系统验收运行。节点复核请仅传当前 workflowId、taskId 和 mode=node。',
+          );
+        return node;
+      }
+      if (
+        tool === 'thread_verify_claim' &&
+        typeof args.threadId === 'string' &&
+        (args.outputs !== undefined ||
+          args.readFiles !== undefined ||
+          args.buildRoot !== undefined) &&
+        store.db
+          .prepare(
+            `SELECT 1 FROM chief_thread_events e JOIN chief_threads t ON t.id=e.thread_id
+          WHERE e.kind='frozen-task-binding' AND t.id=? AND t.repo_id=? AND t.session_id=? AND t.source_session_id=?`,
+          )
+          .get(args.threadId, session.repoId, session.id, session.id)
+      ) {
+        if (!autonomous(tool, args))
+          throw Error(
+            'FROZEN_CHECK_REQUIRED: No command ran. Use the registered task command on the integrated tree without local publication fields. For a citation error retry qa_acceptance_run mode=node.',
+          );
+        const claim = {...args};
+        delete claim.outputs;
+        delete claim.readFiles;
+        return claim;
+      }
+      if (
+        tool !== 'thread_spawn' ||
+        args.orchTaskId === undefined ||
+        args.assignments === undefined
+      )
+        return args;
+      if (!autonomous(tool, args))
+        throw Error(
+          'MIXED_DISPATCH: No work started. Check the current workflow and owner. For a frozen handoff use only orchTaskId. Omit assignments, targetFiles and runtime overrides.',
+        );
+      const canonical = {...args};
+      delete canonical.assignments;
+      return canonical;
+    },
     blockedReview,
+    reviewTarget(tool: string, args: Args) {
+      if (tool !== 'review_read_file' && tool !== 'review_list_directory')
+        return;
+      const result = review(tool, args);
+      return typeof result === 'object' ? result : undefined;
+    },
+    missingSystemInputs,
+    recoveryStop,
+    visibleEntry(parent: unknown, path: string, directory: boolean) {
+      if (
+        auto &&
+        typeof parent === 'string' &&
+        parent.startsWith('artifacts/verification/task-')
+      ) {
+        const scope = review('review_list_directory', {path: parent});
+        return (
+          typeof scope === 'object' &&
+          'archive' in scope &&
+          !!scope.entries?.includes(path + (directory ? '/' : ''))
+        );
+      }
+      if (parent === '.' && auto) {
+        if (
+          !canUseAuto() ||
+          !(
+            directory
+              ? /^(?:docs|src|tests?)$/
+              : /^(?:package\.json|README\.md)$/i
+          ).test(path) ||
+          projectEntry(session.workspacePath, path, directory) !== 'available'
+        )
+          return false;
+      }
+      return !blockedReview(
+        directory ? 'review_list_directory' : 'review_read_file',
+        {path},
+      );
+    },
+    missingReview: (tool: string, args: Args) =>
+      typeof args.path === 'string' && review(tool, args) === 'missing',
     approvalContext,
     confirmed(tool: string, args: Args) {
       receipts.push({

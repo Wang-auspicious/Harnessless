@@ -1,3 +1,4 @@
+import {previousNativeSelection} from '../session/previous-native-selection.ts';
 import {currentRepository} from '../persistence/project-identity.ts';
 import {sessionWorkflowScope} from '../session/workflow-scope.ts';
 import {availableWorkflow} from './spec-workflow-store.ts';
@@ -2740,9 +2741,25 @@ export class RequirementsCollabEngine {
     const storedRun = this.db
       .prepare('SELECT options_json FROM v4_post_run_options WHERE post_id=?')
       .get(post.id);
-    const run = storedRun
+    const explicit = storedRun
       ? parseJson<ConversationRunOptions>(String(storedRun.options_json), {})
       : undefined;
+    const prior =
+      !benchmarkModelLocked() &&
+      !explicit?.cliId &&
+      !explicit?.providerId &&
+      !explicit?.model &&
+      !this.chief.providerRoute
+        ? (this.chief.configuredNativeSelection ??
+          previousNativeSelection(this.store, session.id, post.channelId))
+        : undefined;
+    const run = prior
+      ? {
+          ...explicit,
+          ...prior,
+          thinkingLevel: explicit?.thinkingLevel ?? prior.thinkingLevel,
+        }
+      : explicit;
     const mode = run?.mode ?? session.executionMode;
     if (mode === 'local' && !benchmarkModelLocked()) {
       const summary = workspaceProjectSummary(

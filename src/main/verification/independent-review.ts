@@ -42,7 +42,7 @@ function isSessionHash(value: unknown): value is string {
   return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 }
 
-export function verifiedWorker(
+export function workerExecutionIdentity(
   worker: {
     readonly readOnly: boolean;
     readonly botId: string;
@@ -69,7 +69,7 @@ export function verifiedWorker(
     artifact.verification?.exitCode !== 0
   )
     return;
-  const identity = {
+  return {
     botId,
     workerId: worker.workerId,
     model: artifact.builderAttestedModel,
@@ -77,6 +77,12 @@ export function verifiedWorker(
       artifact.builderSessionHash ??
       (providerSessionId ? sha256Text(providerSessionId) : undefined),
   };
+}
+
+export function verifiedWorker(
+  ...args: Parameters<typeof workerExecutionIdentity>
+) {
+  const identity = workerExecutionIdentity(...args);
   return hasExecutionReceipt(identity) ? identity : undefined;
 }
 

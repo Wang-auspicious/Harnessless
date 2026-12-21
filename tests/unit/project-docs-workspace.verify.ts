@@ -158,6 +158,24 @@ test('ConsistencyGate enforces version lineage, REQ traceability, real-env tests
 
     const specPath = `${chg}/spec.md`;
     const spec = readProjectDoc(ws, specPath).content;
+    const heading = [
+      '## REQ-ID 追踪',
+      '| REQ-ID | Clause |',
+      '| --- | --- |',
+      '| REQ-01 | Refresh |',
+    ].join('\n');
+    writeProjectDoc(ws, specPath, spec + '\n' + heading);
+    assert.deepEqual(runConsistencyGate(join(ws, chg)).traceability.reqIds, [
+      'REQ-01',
+    ]);
+    writeProjectDoc(
+      ws,
+      specPath,
+      spec + '\n' + heading + '\n| REQ-ID | Identify |',
+    );
+    const declared = runConsistencyGate(join(ws, chg));
+    assert.deepEqual(declared.traceability.reqIds, ['REQ-01', 'REQ-ID']);
+    assert.equal(declared.canDispatch, false);
     writeProjectDoc(
       ws,
       specPath,

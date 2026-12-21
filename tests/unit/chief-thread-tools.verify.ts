@@ -1,3 +1,4 @@
+import {turnHostPermission} from '../../src/main/session/project-operation-permission.ts';
 import {recordCheckpointMemory} from '../../src/main/memory/checkpoint-memory.ts';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
@@ -312,6 +313,7 @@ test('chief threads use real worktrees and PTYs, restrict writes, and advance on
     });
     const draft = {
       ...spec,
+      mode: 'single_worker' as const,
       threadKind: 'engineering' as const,
       botId: 'pm-analyst',
       autoStart: false,
@@ -359,6 +361,35 @@ test('chief threads use real worktrees and PTYs, restrict writes, and advance on
     assert.equal(duplicate.id, initial.id);
     assert.equal(duplicate.status, 'starting');
     assert.equal(initial.status, 'ready');
+    const permission = turnHostPermission(
+      runtime.store,
+      detail.session,
+      true,
+      undefined,
+      undefined,
+      undefined,
+      {
+        workflows: () => runtime.master.specWorkflows.store.list(root),
+        enabled: id => id === 'pm-analyst',
+        coordinatorName: () => 'Coordinator',
+      },
+    );
+    const request = {
+      action: 'continue',
+      threadId: initial.id,
+      instruction: 'Clarify the proposal.',
+      senderKind: 'bot',
+      senderName: 'Coordinator',
+    };
+    assert.ok(permission.consume('thread_steer', request));
+    for (const change of [
+      {senderKind: 'human'},
+      {senderName: 'Other'},
+      {threadId: thread.id},
+      {action: 'rollback'},
+      {model: 'other'},
+    ])
+      assert.ok(!permission.consume('thread_steer', {...request, ...change}));
     if (process.env.CHIEF_VERIFY_EVIDENCE) {
       proof.mainHeadAfter = git(root, 'rev-parse', 'HEAD');
       proof.trackedMainChanges = git(root, 'status', '--porcelain');

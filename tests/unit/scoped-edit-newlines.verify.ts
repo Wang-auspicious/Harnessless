@@ -126,6 +126,32 @@ test('explicit append preserves the frozen prefix and cannot target production c
   assert.ok('reason' in parse(path, {content: 'overwrite'}));
 });
 
+test('a new frozen test accepts the exact submitted bytes and still requires every new target', () => {
+  const files = new Map<string, string | null>([
+    ['src/page.mjs', null],
+    ['tests/page.test.mjs', null],
+  ]);
+  const source = {path: 'src/page.mjs', content: 'export const value = 1;'};
+  const suite = {
+    path: 'tests/page.test.mjs',
+    append: 'import test from "node:test";\n',
+  };
+  const parse = (entries: unknown[]) =>
+    parseFileEdits(JSON.stringify(entries), files, false, true);
+  assert.deepEqual(parse([source, suite]), {
+    edits: new Map([
+      [source.path, source.content],
+      [suite.path, suite.append],
+    ]),
+  });
+  assert.deepEqual(parse([suite]), {
+    reason: 'MISSING_SOURCE_FILE: src/page.mjs',
+  });
+  assert.ok('reason' in parse([{path: source.path, append: 'wrong'}, suite]));
+  assert.ok('reason' in parse([source, {...suite, append: ' '}]));
+  assert.ok('reason' in parse([source, {...suite, content: 'duplicate'}]));
+});
+
 test('only a frozen append can resolve a repeated test suffix at EOF', () => {
   const path = 'tests/history.spec.mjs';
   const source = 'first();\r\n});\r\nsecond();\r\n});\r\n';

@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {realpath} from 'node:fs/promises';
 import {
   browserFilePreview,
@@ -200,6 +201,9 @@ export async function readReviewPage(
   tool: string,
   args: Record<string, unknown>,
   visible?: (path: string, directory: boolean) => boolean,
+  target?:
+    | {file: string; tree: string}
+    | {file: string; archive: string; entries?: string[]; sha256?: string},
 ): Promise<string> {
   const path = args.path;
   const start = args.start ?? 1;
@@ -216,7 +220,18 @@ export async function readReviewPage(
       `Use at most ${maxLines} positive line numbers or ${maxTerms} nonempty literal terms per file. Do not combine the filters.`,
     );
   const scope = {root: await realpath(cwd), singleLink: true};
+  if (target && target.file !== path) throw Error('Review target changed.');
+  const archive = target && 'archive' in target ? target : undefined;
+  const integrated = target && 'tree' in target ? target : undefined;
   if (tool === 'review_list_directory') {
+    if (archive) {
+      if (!archive.entries) throw Error('Unregistered QA directory.');
+      const entries = archive.entries;
+      return JSON.stringify({
+        entries: entries.slice(start - 1, start + 99),
+        nextStart: start + 99 < entries.length ? start + 100 : null,
+      });
+    }
     const entries = (await directoryEntries(scope, path)).filter(
       e => !visible || visible(e.path, e.kind === 'directory'),
     );
@@ -230,8 +245,47 @@ export async function readReviewPage(
   }
   if (tool !== 'review_read_file')
     throw new Error('Unknown repository review tool.');
+  if (integrated) {
+    const {TaskGitCandidate} = await import('../git/task-git-candidate.ts');
+    const {SandboxProcessRunner} =
+      await import('../verification/sandbox/process-runner.ts');
+    const {redactEvidence} =
+      await import('../verification/testing/quality-findings.ts');
+    const git = new TaskGitCandidate(new SandboxProcessRunner());
+    const bytes = await git.readTreeFile(
+      scope.root,
+      integrated.tree,
+      path,
+      128_000,
+    );
+    return (
+      'Integrated tree ' +
+      integrated.tree +
+      ' (verified output, not a pending proposal)\n' +
+      numberedPage(
+        path,
+        redactEvidence(new TextDecoder('utf-8', {fatal: true}).decode(bytes)),
+        start - 1,
+        args,
+      )
+    );
+  }
   const file = await browserFilePreview(scope, path);
   if (file.kind !== 'text')
     throw new Error(`Cannot review ${file.kind} file as text: ${path}`);
+  if (archive) {
+    if (
+      createHash('sha256').update(file.content).digest('hex') !== archive.sha256
+    )
+      throw Error('Archived QA evidence changed.');
+    const {redactEvidence} =
+      await import('../verification/testing/quality-findings.ts');
+    return numberedPage(
+      file.path,
+      redactEvidence(file.content),
+      start - 1,
+      args,
+    );
+  }
   return numberedPage(file.path, file.content, start - 1, args);
 }

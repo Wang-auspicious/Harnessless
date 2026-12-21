@@ -1,4 +1,9 @@
-import {verifiedWorker} from '../verification/independent-review.ts';
+import {readAcceptancePlan} from '../verification/testing/acceptance-plan.ts';
+import {workerObligations} from './requirement-trace.ts';
+import {
+  hasExecutionReceipt,
+  workerExecutionIdentity,
+} from '../verification/independent-review.ts';
 import {readFileSync, realpathSync} from 'node:fs';
 import {join, relative} from 'node:path';
 import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
@@ -13,6 +18,8 @@ import {
 import {fixedLoopbackPort} from './static-entry-verification.ts';
 import {
   initialTask,
+  inheritedTests,
+  taskDependencies,
   frozenPythonModule,
   initialVerification,
   frozenTestFiles,
@@ -42,6 +49,22 @@ export function frozenVisualCards(wf: RequirementSpecWorkflow) {
   );
 }
 
+export function scopedTestCases(
+  suites: ReturnType<typeof readAcceptancePlan>['suites'],
+  command: string,
+  scope: readonly string[],
+) {
+  const files = frozenTestFiles(command);
+  return [...suites].flatMap(([key, suite]) =>
+    (suite.framework === 'node' || suite.framework === 'playwright') &&
+    suite.files.length &&
+    suite.files.every(file => scope.includes(file) && files.includes(file)) &&
+    Object.keys(suite.acceptanceCases).length
+      ? [{key, files: suite.files, acceptanceCases: suite.acceptanceCases}]
+      : [],
+  );
+}
+
 export function frozenExecution(
   wf: RequirementSpecWorkflow,
   taskId: string,
@@ -52,6 +75,7 @@ export function frozenExecution(
   const binding = wf.taskBindings?.find(b => b.taskId === taskId);
   if (
     !manifest ||
+    manifest.sourceDigest !== wf.userInput?.digest ||
     !wf.integrity?.ok ||
     !binding ||
     binding.frozenAt !== manifest.frozenAt ||
@@ -106,30 +130,13 @@ export function frozenExecution(
   const initial = first === task ? entry : undefined;
   const command = task.verifyCommand ?? initial?.command ?? '';
   const tests = frozenTestFiles(command);
-  const dependencies = new Set(task.deps);
-  for (const id of dependencies) {
-    for (const dep of rows.find(t => t.id === id)?.deps ?? [])
-      dependencies.add(dep);
-  }
+  const dependencies = taskDependencies(task, rows);
   const inheritedSuite =
     !!entry &&
-    tests.length > 0 &&
-    scope.length > 0 &&
-    scope.every(file => file.endsWith('.md')) &&
+    inheritedTests(command, scope, rows, dependencies) &&
     command
       .split(' && ')
-      .every(step => card.includes(step) && qa.includes(step)) &&
-    tests.every(file => {
-      const owners = rows.filter(t => t.scope?.includes(file));
-      return (
-        owners.length > 0 &&
-        owners.every(
-          owner =>
-            dependencies.has(owner.id) &&
-            frozenTestFiles(owner.verifyCommand ?? '').includes(file),
-        )
-      );
-    });
+      .every(step => card.includes(step) && qa.includes(step));
   const taskTest =
     inheritedSuite ||
     (tests.length && tests.every(file => scope.includes(file)))
@@ -151,6 +158,7 @@ export function frozenExecution(
   });
   const fingerprint = sha256Canonical([
     manifest.frozenAt,
+    ...(manifest.sourceDigest ? [manifest.sourceDigest] : []),
     manifest.files.filter(
       f =>
         !f.relPath.endsWith('/tasks.md') && !f.relPath.endsWith('/evidence.md'),
@@ -170,6 +178,17 @@ export function frozenExecution(
     entry,
     entryCard,
     taskTest,
+    testCases:
+      taskTest && !inheritedSuite && wf.userInput && wf.acceptancePlan
+        ? scopedTestCases(
+            readAcceptancePlan(
+              wf.acceptancePlan,
+              wf.requirements.map(req => req.reqId),
+            ).suites,
+            taskTest,
+            scope,
+          )
+        : [],
     inheritedSuite,
     documentationTests: inheritedSuite
       ? [
@@ -198,7 +217,24 @@ export function frozenExecution(
         : undefined,
     card,
     context: JSON.stringify({
+      userRequirements: workerObligations(
+        wf,
+        documents.find(d => d.name === 'prd.md')?.content ?? '',
+        task.reqIds,
+      ),
       card,
+      ...(wf.userInput
+        ? {
+            readOnlyDependents: rows
+              .filter(row => row.deps.includes(task.id))
+              .map(row => ({
+                id: row.id,
+                scope: row.scope,
+                requirements: row.reqIds,
+                verification: row.verifyCommand,
+              })),
+          }
+        : {}),
       documents: [{name: 'test.md', content: qa}, ...documents],
     }),
   };
@@ -217,6 +253,11 @@ export interface IntegrationCheckpoint {
   tree: string;
   revision: number;
   commandHash: string;
+  systemRepair?: {
+    lane: 'acceptance' | 'business';
+    evidenceId: string;
+    issueId: string;
+  };
 }
 
 interface BoundTask {
@@ -257,6 +298,7 @@ export function boundTaskExecution(
     .get(sessionId, task.workflowId, task.taskId, task.code);
   if (!row || (task.frozenAt && row.frozen_at !== task.frozenAt)) return;
   const thread = {id: String(row.id), status: String(row.status)};
+  let legacyTree: string | undefined;
   const receipt = () => {
     if (typeof row.checkpoint !== 'string' || typeof row.worker !== 'string')
       return;
@@ -277,13 +319,22 @@ export function boundTaskExecution(
       !GIT_ID.test(cp.candidate)
     )
       return;
-    const executor = verifiedWorker(
+    const executor = workerExecutionIdentity(
       worker,
       String(row.bot_id),
       cp.candidate,
       row.provider_session_id ? String(row.provider_session_id) : undefined,
     );
-    if (!executor) return;
+    if (!hasExecutionReceipt(executor)) {
+      if (
+        executor &&
+        !executor.sessionHash &&
+        executor.workerId &&
+        executor.model
+      )
+        legacyTree = cp.tree;
+      return;
+    }
     return {
       executor,
       raw: row.checkpoint,
@@ -298,7 +349,7 @@ export function boundTaskExecution(
       exitCode: 0,
     };
   };
-  return {...thread, receipt: receipt()};
+  return {...thread, receipt: receipt(), legacyTree};
 }
 
 export function pinnedVerificationAllowed(

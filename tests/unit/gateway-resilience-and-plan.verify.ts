@@ -93,6 +93,11 @@ it('classifies usage limits vs transient retries up to maxRetries=10 cleanly', a
   });
   assert.equal(usageNotice.kind, 'usage_limit');
   assert.equal(usageNotice.retryable, false);
+  const codex = classifyModelFailure({
+    error: new Error('You’ve hit your usage limit. Try again later.'),
+  });
+  assert.equal(codex.kind, 'usage_limit');
+  assert.equal(codex.retryable, false);
   assert.equal(usageNotice.label, 'Usage limit reached');
 
   const retries: number[] = [];

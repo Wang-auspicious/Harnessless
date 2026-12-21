@@ -1,3 +1,4 @@
+import {isProviderUsageLimit} from '../../shared/turn-notice-classifier.ts';
 import {
   DEFAULT_CLI_PERMISSION_MODE,
   type CliPermissionMode,
@@ -589,11 +590,7 @@ function cliFailure(result: LocalCliInvokeResult): string {
   ) {
     return `${target}: sign-in required`;
   }
-  if (
-    /FreeUsageLimitError|GoUsageLimitError|usage limit reached|insufficient_quota|quota exhausted/i.test(
-      result.stderr,
-    )
-  ) {
+  if (isProviderUsageLimit(result.stderr)) {
     return `${target}: ${redactProviderDiagnostic(result.stderr)}`;
   }
   if (/rate.limit|\b429\b/i.test(result.stderr)) {

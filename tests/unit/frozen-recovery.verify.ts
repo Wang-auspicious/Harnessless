@@ -5,7 +5,10 @@ import {join} from 'node:path';
 import {initChiefThreadSchema} from '../../src/main/persistence/chief-thread-schema.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {parseFileEdits} from '../../src/main/bots/scoped-bot-edit.ts';
+import {
+  parseFileEdits,
+  reportedMissingDraft,
+} from '../../src/main/bots/scoped-bot-edit.ts';
 import {
   dependencySource,
   parseRecovery,
@@ -50,8 +53,58 @@ test('frozen proposal distinguishes no output, blockers and a real subset edit',
     {path: 'src/a.js', replacements: [{before: 'a\nb', after: 'x\ny'}]},
   ]);
   assert.deepEqual(parse(edit), {edits: new Map([['src/a.js', 'x\r\ny']])});
+  assert.deepEqual(parse(edit + '}'), parse(edit));
+  for (const extra of ['}}', '{}', '}{', ' text', ',{}]']) {
+    assert.deepEqual(parse(edit + extra), {
+      reason: 'INVALID_EDIT_FORMAT: invalid JSON',
+    });
+  }
+  assert.deepEqual(parse('[{"path":"other.js","content":"x"}]}'), {
+    reason: 'SCOPE_CONFLICT: 包含未授权路径',
+  });
+  const draft = {path: 'tests/form.spec.mjs', content: 'test()'};
+  assert.equal(
+    reportedMissingDraft('MISSING_SOURCE_FILE: `tests/form.spec.mjs`', [draft]),
+    draft,
+  );
+  for (const reason of [
+    'MISSING_CONTEXT: elsewhere/tests/form.spec.mjs',
+    'MISSING_CONTEXT: tests/form.spec.mjs.old',
+    'SCOPE_CONFLICT: tests/form.spec.mjs',
+  ])
+    assert.equal(reportedMissingDraft(reason, [draft]), undefined);
   source.set('src/new.js', null);
   assert.deepEqual(parse(edit), {reason: 'MISSING_SOURCE_FILE: src/new.js'});
+});
+
+test('saved test suffix resolves repeated anchors without changing the committed baseline', () => {
+  const path = 'tests/service.test.mjs';
+  const prefix = 'test("first", run);\r\nstop();\r\n';
+  const suffix = 'test("next", start);\r\nassert.ok(status);\r\nstop();\r\n';
+  const source = new Map([[path, prefix + suffix]]);
+  const parse = (before: string, after: string) =>
+    parseFileEdits(
+      JSON.stringify([{path, replacements: [{before, after}]}]),
+      source,
+      false,
+      true,
+      new Map([[path, prefix]]),
+    );
+  assert.deepEqual(parse('stop();', 'await stop();'), {
+    edits: new Map([
+      [
+        path,
+        prefix +
+          'test("next", start);\r\nassert.ok(status);\r\nawait stop();\r\n',
+      ],
+    ]),
+  });
+  for (const bad of [
+    parse('first', 'changed'),
+    parse('assert.ok(status);', ''),
+    parse('test(', 'test.skip('),
+  ])
+    assert.ok('reason' in bad);
 });
 
 test('dependency context excludes hidden, credential and verification paths', () => {

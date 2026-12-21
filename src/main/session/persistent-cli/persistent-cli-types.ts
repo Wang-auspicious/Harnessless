@@ -17,6 +17,7 @@ import type {WebFetchCall} from '../../providers/web-fetch-receipts.ts';
 export type PersistentCliId = 'pi' | 'codex' | 'claude';
 
 export interface PersistentTurnContextUsage {
+  readonly reasoningTokens?: number;
   readonly inputTokens?: number;
   readonly outputTokens?: number;
   readonly cacheReadTokens?: number;

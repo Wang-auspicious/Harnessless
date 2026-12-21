@@ -179,7 +179,7 @@ export function readChiefWorkerReport(
   if (!page)
     throw new ForgeError(
       'NOT_FOUND',
-      '当前来源消息没有这段已结算的回执。',
+      '当前来源消息没有这段已结算的回执。恢复原工程线程时请用 thread_inspect_trace 核对已知 threadId，不要反复请求其他消息的回执。',
       404,
     );
   return page;

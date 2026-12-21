@@ -1,0 +1,372 @@
+import {createHash} from 'node:crypto';
+import {
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs';
+import {projectEntry} from '../../spec-workflow/spec-workflow-store.ts';
+import type {ForgeStore} from '../../persistence/database.ts';
+import type {QualityExecution} from '../../../shared/quality-acceptance.ts';
+import {basename, join, relative} from 'node:path';
+import type {RequirementSpecWorkflow} from '../../../shared/spec-workflow.ts';
+import {BASELINE_FILENAMES} from '../../spec-workflow/doc-consistency-gate.ts';
+import {buildBaselineTemplate} from '../../spec-workflow/project-docs-workspace.ts';
+import {listDocAnnotations} from '../../spec-workflow/doc-review-annotations.ts';
+
+// Only the untracked planning sidecars written by the host can accompany an integrated Git candidate.
+export function frozenProjectRecord(
+  wf: RequirementSpecWorkflow,
+  status: string,
+  hasArchive = false,
+): boolean {
+  const manifest = wf.freezeManifest;
+  if (
+    !status.startsWith('?? docs/') ||
+    !manifest?.sourceDigest ||
+    manifest.sourceDigest !== wf.userInput?.digest ||
+    !wf.integrity?.ok
+  )
+    return false;
+  const file = status.slice(3);
+  const kind = BASELINE_FILENAMES.find(name => file === 'docs/' + name);
+  if (!kind && file !== 'docs/.review-annotations.json') return false;
+  const root = realpathSync(wf.workspacePath);
+  if (projectEntry(root, file, false) !== 'available') return false;
+  const path = join(root, file);
+  const stat = lstatSync(path, {throwIfNoEntry: false});
+  if (
+    !stat?.isFile() ||
+    stat.nlink !== 1 ||
+    stat.size > 1024 * 1024 ||
+    relative(root, realpathSync(path)).replaceAll('\\', '/') !== file
+  )
+    return false;
+  const content = readFileSync(path, 'utf8');
+  if (kind) {
+    const stamp = /^updated_at: (\d{4}-\d\d-\d\dT[\d:.]+Z)$/m.exec(
+      content,
+    )?.[1];
+    if (!stamp || !(Date.parse(stamp) <= Date.parse(manifest.frozenAt)))
+      return false;
+    const template = buildBaselineTemplate(kind, basename(root), root).replace(
+      /^updated_at: .+$/m,
+      'updated_at: ' + stamp,
+    );
+    return (
+      content === template ||
+      (hasArchive &&
+        kind === 'CONTEXT.md' &&
+        content === template.replace(/^- artifacts\/\n/m, ''))
+    );
+  }
+  const {gate, annotations} = listDocAnnotations(root);
+  return (
+    gate.ok &&
+    annotations.length > 0 &&
+    annotations.every(
+      item =>
+        item.updatedAt <= manifest.frozenAt &&
+        manifest.files.some(f => f.relPath === item.filePath) &&
+        wf.critiqueFindings.some(
+          f =>
+            f.annotationId === item.id &&
+            f.authorBotId === item.raisedById &&
+            f.status === 'resolved' &&
+            item.status === 'resolved',
+        ),
+    )
+  );
+}
+
+const archiveKey = (sessionId: string, workflowId: string) =>
+  'system-browser-archive:' + sessionId + ':' + workflowId;
+const digest = (bytes: Buffer) =>
+  createHash('sha256').update(bytes).digest('hex');
+const archivePath =
+  /^artifacts\/verification\/task-[\w.-]+\/qa-[a-f0-9-]{36}\/[\w.-]+\.(?:png|json)$/;
+
+export function verifiedArchive(
+  store: ForgeStore,
+  sessionId: string,
+  workflowId: string,
+  root: string,
+) {
+  const files =
+    store.getMeta<Record<string, string>>(archiveKey(sessionId, workflowId)) ??
+    {};
+  for (const [file, sha] of Object.entries(files)) {
+    const path = join(root, file);
+    if (
+      !archivePath.test(file) ||
+      projectEntry(root, file, false) !== 'available' ||
+      lstatSync(path).size > 8 * 1024 * 1024 ||
+      digest(readFileSync(path)) !== sha
+    )
+      throw Error('QA archive missing or changed: ' + file);
+  }
+  return files;
+}
+
+export function browserArchiveTarget(
+  store: ForgeStore,
+  sessionId: string,
+  wf: RequirementSpecWorkflow,
+  task: string,
+  path: string,
+  directory: boolean,
+) {
+  const latest = store.db
+    .prepare(
+      `SELECT a.id, a.decision, t.status FROM orch_quality_attempts a
+       JOIN orch_tasks t ON t.id=a.task_id JOIN orch_runs r ON r.id=t.run_id
+       JOIN orch_task_quality q ON q.task_id=t.id
+       WHERE r.session_id=? AND r.status='active'
+         AND json_extract(q.binding_json,'$.stage')='system'
+         AND json_extract(q.binding_json,'$.workflowId')=?
+       ORDER BY a.rowid DESC LIMIT 1`,
+    )
+    .get(sessionId, wf.id);
+  if (
+    latest?.decision !== 'PASS' ||
+    latest.status !== 'completed' ||
+    typeof latest.id !== 'string'
+  )
+    return;
+  const folder = 'artifacts/verification/task-' + task;
+  const dir = folder + '/' + latest.id;
+  if (
+    directory
+      ? path !== folder && path !== dir
+      : !path.startsWith(dir + '/') ||
+        !/^(?:testpilot|test-report|review-[a-f0-9-]{36})\.json$/.test(
+          path.slice(dir.length + 1),
+        )
+  )
+    return;
+  const registered = verifiedArchive(store, sessionId, wf.id, wf.workspacePath);
+  if (!registered[dir + '/testpilot.json']) return;
+  if (directory) {
+    const entries =
+      path === folder
+        ? [dir + '/']
+        : Object.keys(registered)
+            .filter(p => p.startsWith(dir + '/'))
+            .sort();
+    return {file: path, archive: latest.id, entries};
+  }
+  const sha256 = registered[path];
+  if (sha256) return {file: path, archive: latest.id, sha256};
+}
+
+export function archiveBrowserRun(
+  store: ForgeStore,
+  sessionId: string,
+  workflow: RequirementSpecWorkflow,
+  task: string,
+  evidence: QualityExecution,
+  command: string,
+  captures: readonly {name: string; sha256: string; base64: string}[],
+) {
+  const root = workflow.workspacePath;
+  const folder = 'artifacts/verification/task-' + task + '/';
+  const manifest = workflow.freezeManifest;
+  const binding = workflow.taskBindings?.find(b => b.code === task);
+  const plan = 'docs/changes/' + workflow.changeId + '/test.md';
+  const frozen = manifest?.files.find(f => f.relPath === plan);
+  if (
+    !/^[\w.-]{1,40}$/.test(task) ||
+    !/^qa-[a-f0-9-]{36}$/.test(evidence.id) ||
+    workflow.userInput?.sessionId !== sessionId ||
+    !workflow.integrity?.ok ||
+    !manifest?.sourceDigest ||
+    !frozen ||
+    !binding ||
+    binding.frozenAt !== manifest.frozenAt ||
+    evidence.decision !== 'PASS' ||
+    !captures.length ||
+    projectEntry(root, plan, false) !== 'available'
+  )
+    throw Error('Missing frozen browser archive authorization.');
+  const bytes = readFileSync(join(root, plan));
+  if (
+    digest(bytes) !== frozen.sha256 ||
+    !bytes.toString('utf8').includes('`' + folder + '`')
+  )
+    throw Error('Browser evidence location is not in the frozen test plan.');
+  const dir = folder + evidence.id;
+  let segment = '';
+  for (const part of dir.split('/')) {
+    segment += (segment ? '/' : '') + part;
+    if (projectEntry(root, segment, true) === 'missing')
+      mkdirSync(join(root, segment));
+    if (projectEntry(root, segment, true) !== 'available')
+      throw Error('Unsafe browser evidence directory.');
+  }
+  const registered = verifiedArchive(store, sessionId, workflow.id, root);
+  const saved: Record<string, string> = {};
+  function archive(name: string, content: Buffer) {
+    const file = dir + '/' + name;
+    if (
+      !archivePath.test(file) ||
+      content.length > 8 * 1024 * 1024 ||
+      projectEntry(root, dir, true) !== 'available'
+    )
+      throw Error('Invalid evidence path or size.');
+    const sha = digest(content);
+    const state = projectEntry(root, file, false);
+    if (state === 'missing')
+      writeFileSync(join(root, file), content, {flag: 'wx'});
+    else if (
+      state !== 'available' ||
+      lstatSync(join(root, file)).size !== content.length ||
+      digest(readFileSync(join(root, file))) !== sha
+    )
+      throw Error('Cannot replace existing browser evidence.');
+    saved[file] = sha;
+    store.setMeta(archiveKey(sessionId, workflow.id), {
+      ...registered,
+      ...saved,
+    });
+    return file;
+  }
+  const images = captures.map(({name, base64, sha256}, i) => {
+    const bytes = Buffer.from(base64, 'base64');
+    const label = name
+      .split('/')
+      .at(-1)
+      ?.replace(/(?:-[a-f0-9]{40})?\.png$/i, '')
+      .replace(/[^\w.-]/g, '_')
+      .slice(0, 56);
+    if (
+      digest(bytes) !== sha256 ||
+      bytes.toString('hex', 0, 16) !== '89504e470d0a1a0a0000000d49484452' ||
+      !evidence.files.some(
+        f =>
+          f.name === name && f.sha256 === sha256 && f.mediaType === 'image/png',
+      )
+    )
+      throw Error('Screenshot content does not match the system evidence.');
+    return {
+      file: archive(i + 1 + '-' + label + '.png', bytes),
+      name,
+      sha256,
+      width: bytes.readUInt32BE(16),
+      height: bytes.readUInt32BE(20),
+    };
+  });
+  const suites = evidence.reports
+    .filter(x => x.report.framework === 'playwright')
+    .map(({key, report}) => ({
+      key,
+      command: report.command,
+      browserUserAgent: report.browserUserAgent,
+      exitCode: report.exitCode,
+      durationMs: report.durationMs,
+      passed: report.cases.filter(c => c.status === 'passed').length,
+      failed: report.cases.filter(c => c.status === 'failed').length,
+      cases: report.cases,
+      acceptance: report.acceptance,
+    }));
+  if (!suites.length) throw Error('Missing independent browser execution.');
+  const report = {
+    workflowId: workflow.id,
+    task,
+    execution: evidence.id,
+    revision: evidence.revision,
+    tree: evidence.tree,
+    startedAt: evidence.startedAt,
+    finishedAt: evidence.finishedAt,
+    requestedCommand: command,
+    suites,
+    images,
+  };
+  const json = (item: unknown) =>
+    Buffer.from(JSON.stringify(item, null, 2) + '\n');
+  const file = archive('testpilot.json', json(report));
+  return {
+    report: {...report, file},
+    saved,
+    qaReport: (
+      reviews: readonly {file: string; sha256: string}[],
+      failedCheck?: {dispatch: unknown; tree: unknown; excerpt: string},
+    ) => {
+      if (!reviews.length || reviews.length > 2)
+        throw Error('Missing QA observations.');
+      const observations = reviews.map(ref => {
+        if (
+          !ref.file.startsWith(dir + '/review-') ||
+          !archivePath.test(ref.file) ||
+          (saved[ref.file] ?? registered[ref.file]) !== ref.sha256 ||
+          projectEntry(root, ref.file, false) !== 'available' ||
+          lstatSync(join(root, ref.file)).size > 1024 * 1024
+        )
+          throw Error('Missing bound QA receipt.');
+        const bytes = readFileSync(join(root, ref.file));
+        if (digest(bytes) !== ref.sha256) throw Error('Changed QA receipt.');
+        const data = JSON.parse(bytes.toString('utf8'));
+        const row = data.verdicts?.find((r: {task: string}) => r.task === task);
+        const qa = row?.verdicts?.find((v: {role: string}) => v.role === 'qa');
+        const author = row?.reviewers?.find(
+          (r: {role: string}) => r.role === 'qa',
+        );
+        if (
+          data.execution !== evidence.id ||
+          data.revision !== evidence.revision ||
+          data.tree !== evidence.tree ||
+          !author?.requestId ||
+          !author.botId ||
+          !author.model ||
+          qa?.result !== 'passed' ||
+          typeof qa.reason !== 'string' ||
+          !qa.reason.trim() ||
+          !data.reviewedAt ||
+          ref.file !== dir + '/review-' + row.receipt + '.json'
+        )
+          throw Error('Unverified QA observation.');
+        return {
+          ...ref,
+          reviewedAt: data.reviewedAt,
+          author,
+          observation: qa.reason,
+          source: qa.source,
+          output: qa.output,
+        };
+      });
+      const bytes = json({
+        type: 'QA test report',
+        workflowId: workflow.id,
+        task,
+        archive: dir,
+        testpilot: {file, sha256: saved[file]},
+        previousFailedCheck: failedCheck && {
+          dispatch: failedCheck.dispatch,
+          tree: failedCheck.tree,
+          excerpt: failedCheck.excerpt,
+        },
+        independentRerun: report,
+        observations,
+      });
+      if (bytes.length > 48000)
+        throw Error('QA report exceeds review input limit.');
+      const target = archive('test-report.json', bytes);
+      return {
+        file: target,
+        sha256: saved[target],
+        excerpt: bytes.toString('utf8'),
+      };
+    },
+    review: (id: string, verdicts: unknown) =>
+      archive(
+        'review-' + id + '.json',
+        json({
+          execution: evidence.id,
+          revision: evidence.revision,
+          tree: evidence.tree,
+          reviewedAt: new Date().toISOString(),
+          verdicts,
+        }),
+      ),
+  };
+}

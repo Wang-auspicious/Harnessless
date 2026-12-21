@@ -748,7 +748,7 @@ export async function handleOrchestrationRoute(
         workspacePath: reqString(body, 'workspacePath', 512),
         changeId: optStr(body, 'changeId', 120),
         independent: body.independent === true,
-        rawRequest: reqString(body, 'rawRequest', 8000),
+        rawRequest: reqString(body, 'rawRequest', 96_000),
         modules: parseStringArray(body.modules),
         requirements: Array.isArray(body.requirements)
           ? (body.requirements as ReqRequirementSpec[])

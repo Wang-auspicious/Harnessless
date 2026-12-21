@@ -1,7 +1,10 @@
+import {taskPlanErrors} from '../../src/main/spec-workflow/task-plan.ts';
+import {parseTasksMarkdown} from '../../src/main/orchestration/spec-task-graph.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {guardCandidatePatch} from '../../src/main/daemon/runtime-watchdog.ts';
 import {
+  bootstrapTaskIssues,
   initialPackageMatches,
   initialVerification,
   nodeTestFiles,
@@ -294,4 +297,68 @@ test('frozen suites admit only exact test files and never forward shell fragment
     unit,
   ])
     assert.deepEqual(frozenTestFiles(unit + ' && ' + bad), []);
+});
+
+test('a formal bootstrap cannot publish local-only builds or detach test owners during revision', () => {
+  const plan = [
+    '- [ ] **Task 1.1.1** First <!-- id:1.1.1 deps:- scope:package.json,src/a.mjs,tests/a.test.mjs verify:node --test tests/a.test.mjs -->',
+    '- [ ] **Task 1.1.2** Page <!-- id:1.1.2 deps:1.1.1 scope:index.html,tests/b.spec.mjs verify:npx playwright test tests/b.spec.mjs -->',
+    '- [ ] **Task 1.1.3** Guide <!-- id:1.1.3 deps:1.1.2 scope:README.md verify:node --test tests/a.test.mjs -->',
+  ].join('\n');
+  const check = (md: string, formal = true) =>
+    bootstrapTaskIssues(md, parseTasksMarkdown(md).tasks, formal);
+  assert.deepEqual(check(plan), []);
+  const scripts = (s: string) =>
+    check(plan.replace('\n', '\n  - ' + s + '\n')).join(' ');
+  assert.match(
+    scripts(
+      'scripts.test 为 node --test tests/*.test.mjs，scripts.test:e2e 为 playwright test',
+    ),
+    /script aliases.*test:e2e.*exact first task/,
+  );
+  assert.match(scripts('scripts.start = node index.mjs'), /Quote the exact/);
+  assert.equal(
+    scripts('scripts.test = \x60node --test tests/a.test.mjs\x60'),
+    '',
+  );
+  const local = plan
+    .replace(
+      'index.html,tests/b.spec.mjs',
+      'scripts/build.mjs,scripts/check.mjs,dist/index.html generated:dist/index.html',
+    )
+    .replace(
+      'npx playwright test tests/b.spec.mjs',
+      'node scripts/build.mjs && node scripts/check.mjs',
+    );
+  assert.deepEqual(check(local, false), []);
+  const errors = taskPlanErrors(parseTasksMarkdown(local), [], {
+    markdown: local,
+    formal: true,
+  }).join(' ');
+  assert.match(errors, /Remove generated metadata/);
+  assert.doesNotMatch(errors, /needs a builder/);
+  assert.match(check(local).join(' '), /1.1.2 needs a frozen test/);
+  assert.match(
+    check(plan.replace('index.html,', '')).join(' '),
+    /1.1.2 has no product/,
+  );
+  assert.match(
+    check(plan.replace('index.html,', 'index.html,package.json,')).join(' '),
+    /Later tasks cannot replace/,
+  );
+  assert.match(
+    check(plan.replace('index.html,', 'index.html,tests/other.test.js,')).join(
+      ' ',
+    ),
+    /outside its exact/,
+  );
+  assert.match(
+    check(
+      plan.replace(
+        'deps:1.1.2 scope:README.md verify:node --test tests/a.test.mjs',
+        'deps:1.1.1 scope:README.md verify:npx playwright test tests/b.spec.mjs',
+      ),
+    ).join(' '),
+    /1.1.3 needs a frozen test/,
+  );
 });

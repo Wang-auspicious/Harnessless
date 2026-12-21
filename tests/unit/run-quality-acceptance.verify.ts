@@ -1,3 +1,21 @@
+import {createHash} from 'node:crypto';
+import {browserArchiveTarget} from '../../src/main/verification/testing/frozen-project-records.ts';
+import {readReviewPage} from '../../src/main/codex/codex-review-files.ts';
+import {missingTestTitles} from '../../src/main/bots/scoped-bot-edit.ts';
+import {scopedTestCases} from '../../src/main/spec-workflow/frozen-execution.ts';
+import {testFindings} from '../../src/main/verification/testing/quality-findings.ts';
+import {decideTestGate} from '../../src/main/verification/testing/report.ts';
+import {TaskGitCandidate} from '../../src/main/git/task-git-candidate.ts';
+import {
+  extendsSuite,
+  extendsReviewedSuite,
+  pinnedBrowserManifest,
+} from '../../src/main/verification/testpilot-candidate.ts';
+import {
+  failedAssertion,
+  diagnosedFinding,
+} from '../../src/main/verification/testing/assertion-diagnosis.ts';
+import {repairLane} from '../../src/main/verification/testing/run-acceptance.ts';
 import {existingChange} from './existing-change.ts';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
@@ -25,6 +43,39 @@ import {
   previewMeasurements,
   readTableCheck,
 } from '../../src/main/verification/testing/table-check.ts';
+
+test('only the pinned dependency-free candidate can borrow the exact Playwright runner for offline staging', () => {
+  const manifest = Buffer.from('{"scripts":{"start":"node app.mjs"}}');
+  const lock = Buffer.from(
+    '{"packages":{"":{"dependencies":{"@playwright/test":"1.58.0"}},"node_modules/@playwright/test":{"version":"1.58.0"}}}',
+  );
+  const pin = createHash('sha256')
+    .update(manifest)
+    .update('\n')
+    .update(lock)
+    .digest('hex');
+  const staged = pinnedBrowserManifest(manifest, lock, pin);
+  assert.deepEqual(JSON.parse(staged.toString()), {
+    private: true,
+    dependencies: {'@playwright/test': '1.58.0'},
+  });
+  assert.equal(manifest.toString(), '{"scripts":{"start":"node app.mjs"}}');
+  assert.throws(
+    () => pinnedBrowserManifest(Buffer.from('{}'), lock, pin),
+    /changed/,
+  );
+  assert.throws(
+    () => pinnedBrowserManifest(manifest, Buffer.from('{}'), pin),
+    /changed/,
+  );
+  const deps = Buffer.from('{"dependencies":{"example":"1.0.0"}}');
+  const another = createHash('sha256')
+    .update(deps)
+    .update('\n')
+    .update(lock)
+    .digest('hex');
+  assert.equal(pinnedBrowserManifest(deps, lock, another), deps);
+});
 
 test('TSV previews count quoted records without inventing acceptance targets', () => {
   const root = mkdtempSync(join(tmpdir(), 'hl-measure-'));
@@ -130,6 +181,38 @@ const acceptancePlan = {
     ],
   },
 };
+
+test('a passing test under another name leaves its frozen criterion open for scoped repair', () => {
+  const {suites} = readAcceptancePlan(acceptancePlan, ['REQ-01']);
+  const key = 'Arithmetic/Add';
+  const file = 'tests/add.test.mjs';
+  const command = 'node --test ' + file;
+  const scope = ['math.mjs', file];
+  const registered = scopedTestCases(suites, command, scope);
+  assert.deepEqual(scopedTestCases(suites, command, ['math.mjs']), []);
+  assert.deepEqual(
+    scopedTestCases(suites, 'node --test tests/total.test.mjs', scope),
+    [],
+  );
+  const wrong = "test('adds operands', run); // adds two operands";
+  assert.deepEqual(missingTestTitles(registered, new Map([[file, wrong]])), [
+    {suite: key, files: [file], id: 'AC-ADD', title: 'adds two operands'},
+  ]);
+  assert.deepEqual(
+    missingTestTitles(
+      registered,
+      new Map([[file, wrong + "\ntest('adds two operands', run);"]]),
+    ),
+    [],
+  );
+  assert.deepEqual(
+    missingTestTitles(
+      registered,
+      new Map([[file, 'test(computeTitle(), run);']]),
+    ),
+    [],
+  );
+});
 
 test('a successful Worker cannot promote a failed or unexecuted required suite, and an approval expires when the candidate changes', async () => {
   assert.throws(
@@ -360,6 +443,76 @@ test('combines real operations', () => assert.equal(add(add(2, 3), add(1, 4)), 1
     const failing = dispatch(module.id);
     const failed = await quality.execute(module.id, failing.dispatch.id);
     assert.equal(failed?.reports[0]?.report.cases[0]?.status, 'failed');
+    assert.ok(failed);
+    const selected = readAcceptancePlan(
+      workflow.acceptancePlan,
+      workflow.requirements.map(r => r.reqId),
+    );
+    const failure = failedAssertion(
+      failed.findings ?? [],
+      failed.reports,
+      selected.criteria.map(c => ({...c, taskId: '1.1.1'})),
+    );
+    assert.ok(failure);
+    const {issue, criterion, file, log} = failure;
+    const scope = ['math.mjs', file];
+    assert.equal(
+      repairLane(failed, issue, criterion, scope, selected.suites),
+      undefined,
+    );
+    const files = new Map(
+      scope.map(path => [path, readFileSync(join(workspace, path), 'utf8')]),
+    );
+    const reply = {
+      id: issue.id,
+      criterionId: criterion.id,
+      kind: 'implementation',
+      file: 'math.mjs',
+      quote: files.get('math.mjs')!.trim(),
+      observed: log.trim().slice(0, 100),
+      reason: 'The operator subtracts instead of adding.',
+    };
+    const diagnose = (overrides: Partial<typeof reply>) =>
+      diagnosedFinding(
+        failure,
+        files,
+        JSON.stringify({...reply, ...overrides}),
+        'read-only',
+      );
+    assert.equal(diagnose({observed: 'invented result'}), undefined);
+    assert.equal(diagnose({file}), undefined);
+    assert.equal(diagnose({criterionId: 'foreign'}), undefined);
+    const localized = diagnose({});
+    assert.ok(localized);
+    assert.equal(
+      repairLane(
+        {...failed, charge: 'business', findings: [localized]},
+        localized,
+        criterion,
+        scope,
+        selected.suites,
+      ),
+      'business',
+    );
+    const bug = diagnose({
+      file,
+      kind: 'verification',
+      quote: files.get(file)!.trim(),
+    });
+    assert.ok(bug);
+    const diagnosed = {
+      ...failed,
+      charge: 'acceptance' as const,
+      findings: [bug],
+    };
+    assert.equal(
+      repairLane(diagnosed, bug, criterion, scope, selected.suites),
+      'acceptance',
+    );
+    assert.equal(
+      repairLane(diagnosed, bug, criterion, ['math.mjs'], selected.suites),
+      undefined,
+    );
     done(failing);
     assert.equal(orch.getDispatch(failing.dispatch.id)?.status, 'completed');
     assert.equal(orch.getTask(module.id)?.status, 'failed');
@@ -396,6 +549,81 @@ test('combines real operations', () => assert.equal(add(add(2, 3), add(1, 4)), 1
       passed?.findings?.find(f => f.measurementFile === 'result.tsv')
         ?.verification?.evidenceId,
       passed?.id,
+    );
+    assert.ok(passed);
+    const entry = passed.reports[0]!;
+    const plan = selected.suites.get(entry.key)!;
+    const cases = entry.report.cases.map(c => ({...c, name: 'adds operands'}));
+    const mixedFailures = decideTestGate({
+      ...entry.report,
+      plan,
+      exitCode: 1,
+      cases: [
+        {...cases[0]!, status: 'failed'},
+        {...cases[0]!, name: 'next', status: 'skipped'},
+      ],
+    });
+    assert.equal(mixedFailures.decision, 'REVIEW_REQUIRED');
+    assert.equal(mixedFailures.passed, false);
+    const gate = decideTestGate({...entry.report, plan, cases});
+    assert.equal(gate.acceptance[criterion.id], 'not_run');
+    assert.equal(gate.decision, 'FAIL');
+    const reports = [{...entry, report: {...entry.report, ...gate, cases}}];
+    const gaps = testFindings(
+      'missing',
+      reports,
+      [],
+      selected.suites,
+      new Map(),
+      [],
+    );
+    const gap = gaps[0]!;
+    const missing = {
+      ...passed,
+      id: 'missing',
+      reports,
+      findings: gaps,
+      charge: 'acceptance' as const,
+      decision: gate.decision,
+    };
+    assert.equal(
+      repairLane(missing, gap, criterion, scope, selected.suites),
+      'acceptance',
+    );
+    assert.equal(
+      repairLane(missing, gap, criterion, ['math.mjs'], selected.suites),
+      undefined,
+    );
+    assert.equal(
+      repairLane(
+        {...missing, testDigests: {}},
+        gap,
+        criterion,
+        scope,
+        selected.suites,
+      ),
+      undefined,
+    );
+    assert.equal(
+      repairLane(
+        {...missing, reports: passed.reports},
+        gap,
+        criterion,
+        scope,
+        selected.suites,
+      ),
+      undefined,
+    );
+    assert.equal(
+      testFindings(
+        passed.id,
+        passed.reports,
+        gaps,
+        selected.suites,
+        new Map(),
+        [],
+      )[0]?.verification?.evidenceId,
+      passed.id,
     );
     done(retried);
     const integrating = dispatch(integration.id);
@@ -504,6 +732,56 @@ test('combines real operations', () => assert.equal(add(add(2, 3), add(1, 4)), 1
       'BLOCKED',
     );
     done(system);
+    const dir = 'artifacts/verification/task-1/' + candidate.id;
+    const archiveFile = dir + '/testpilot.json';
+    const root = join(temp, 'archive');
+    mkdirSync(join(root, dir), {recursive: true});
+    writeFileSync(join(root, archiveFile), '{}\n');
+    writeFileSync(join(root, dir, 'other.json'), '{}\n');
+    const digest = createHash('sha256').update('{}\n').digest('hex');
+    store.setMeta('system-browser-archive:' + session.id + ':' + workflow.id, {
+      [archiveFile]: digest,
+    });
+    const read = (path: string, who = session.id) =>
+      browserArchiveTarget(
+        store,
+        who,
+        {...workflow, workspacePath: root},
+        '1',
+        path,
+        path === dir,
+      );
+    assert.deepEqual(read(dir)?.entries, [archiveFile]);
+    assert.equal(read(dir + '/other.json'), undefined);
+    assert.equal(read(archiveFile, 'other'), undefined);
+    const pinned = read(archiveFile);
+    assert.equal(pinned?.sha256, digest);
+    writeFileSync(join(root, archiveFile), '{"edited":true}\n');
+    assert.throws(() => read(archiveFile), /changed/);
+    await assert.rejects(
+      readReviewPage(
+        root,
+        'review_read_file',
+        {path: archiveFile},
+        undefined,
+        pinned,
+      ),
+      /changed/,
+    );
+    const locale = process.env.LC_ALL;
+    try {
+      process.env.LC_ALL = locale === 'C' ? 'en_US' : 'C';
+      assert.equal(
+        (await quality.card(session.id, acceptance.id)).status,
+        'STALE',
+      );
+      await assert.rejects(
+        quality.decide(session.id, acceptance.id, candidate.id, 'approve', ''),
+      );
+    } finally {
+      if (locale === undefined) delete process.env.LC_ALL;
+      else process.env.LC_ALL = locale;
+    }
     assert.equal(
       (await quality.card(session.id, acceptance.id)).status,
       'REVIEW_REQUIRED',
@@ -547,6 +825,60 @@ test('combines real operations', () => assert.equal(add(add(2, 3), add(1, 4)), 1
       (await quality.card(session.id, acceptance.id)).history[0]?.evidenceId,
       candidate.id,
     );
+    const candidateGit = new TaskGitCandidate(new SandboxProcessRunner());
+    const testFile = 'tests/add.test.mjs';
+    const filePath = join(workspace, testFile);
+    const source = readFileSync(filePath, 'utf8');
+    const changedSuite = async (content: string, owner = [testFile]) => {
+      writeFileSync(filePath, content);
+      git('add', '--', testFile);
+      return extendsSuite(
+        candidateGit,
+        workspace,
+        candidate.revision,
+        git('write-tree'),
+        [testFile],
+        owner,
+      );
+    };
+    const extended =
+      source + "\ntest('zero', () => assert.equal(add(0, 0), 0));\n";
+    assert.equal(await changedSuite(extended), true);
+    assert.equal(await changedSuite(extended, ['tests/other.test.mjs']), false);
+    const first = git('write-tree');
+    await changedSuite(
+      extended + "\ntest('one', () => assert.equal(add(1, 0), 1));\n",
+    );
+    const second = git('write-tree');
+    const chain = [
+      {
+        base: candidate.revision,
+        commit: first,
+        authorized: [testFile],
+        taskId: 'owner',
+      },
+      {base: first, commit: second, authorized: [], taskId: 'owner'},
+    ];
+    const verifyChain = (steps: typeof chain) =>
+      extendsReviewedSuite(
+        candidateGit,
+        workspace,
+        candidate.revision,
+        second,
+        [testFile],
+        steps,
+      );
+    assert.equal(await verifyChain(chain), true);
+    assert.equal(
+      await verifyChain([chain[0]!, {...chain[1]!, taskId: 'other'}]),
+      false,
+    );
+    assert.equal(
+      await verifyChain([{...chain[0]!, authorized: []}, chain[1]!]),
+      false,
+    );
+    assert.equal(await verifyChain(chain.slice(1)), false);
+    assert.equal(await changedSuite(extended.replace('3), 5', '3), 1')), false);
   } finally {
     store.close();
     if (trusted === undefined)

@@ -335,6 +335,36 @@ test('project authority survives reopening and each dispatch observes revocation
         description: 'ground',
       }),
     );
+    const ground = {
+      action: 'ground',
+      changeId: 'demo',
+      requirements: [
+        {
+          reqId: 'REQ-FEE-01',
+          title: 'Fee',
+          detail: 'Round up',
+          deltaKind: 'ADDED',
+          owner: 'core-builder',
+          verificationCheck: 'node --test tests/fee.test.mjs',
+        },
+      ],
+    };
+    assert.ok(auto.consume('spec_workflow_run', ground));
+    assert.ok(
+      !auto.consume('spec_workflow_run', {
+        ...ground,
+        requirements: [{...ground.requirements[0], path: '../outside'}],
+      }),
+    );
+    assert.ok(
+      !auto.consume('spec_workflow_run', {...ground, confirmSpec: true}),
+    );
+    assert.ok(
+      !auto.consume('spec_workflow_run', {
+        ...ground,
+        runtimeEnvSetup: 'npm install',
+      }),
+    );
     assert.ok(!auto.consume('bot_wake', {...wake, repoId: 'other'}));
     assert.ok(
       !auto.consume('bot_message', {
@@ -530,10 +560,72 @@ test('managed MCP reads and independent requests cannot revive a displaced chang
     assert.throws(() => service.getWorkflow(original.id), /Restore/);
     renameSync(join(base, 'saved-proposal'), join(project, path));
     assert.equal(service.getWorkflow(original.id).id, original.id);
+    for (const outside of [
+      '../_playbooks/openspec-writing-playbook.md',
+      'docs\\..\\..\\file.md',
+      'C:/secrets.md',
+    ]) {
+      requestRead(outside);
+      assert.ok(permission.blockedReview(tool, {path: outside}));
+      permission.confirmed(tool, {path: outside});
+      assert.ok(!permission.consume(tool, {path: outside}));
+    }
+    const list = 'review_list_directory';
+    const manifest = {path: 'package.json'};
+    assert.ok(permission.missingReview(tool, manifest));
+    assert.ok(permission.blockedReview(tool, manifest));
+    assert.ok(!permission.consume(tool, manifest));
+    writeFileSync(join(project, manifest.path), '{}');
+    assert.ok(!permission.missingReview(tool, manifest));
+    assert.ok(!permission.blockedReview(tool, manifest));
+    assert.ok(!permission.consume(tool, manifest));
+    assert.ok(permission.missingReview(list, {path: 'tests'}));
+    assert.ok(permission.blockedReview(list, {path: 'tests'}));
+    assert.ok(!permission.consume(list, {path: 'tests'}));
+    assert.ok(!permission.missingReview(list, {path: '../outside'}));
+    assert.ok(!permission.missingReview(list, {path: '.secrets'}));
+    mkdirSync(join(project, 'tests'));
+    assert.ok(!permission.blockedReview(list, {path: 'tests'}));
+    assert.ok(permission.consume(list, {path: 'tests'}));
+    assert.ok(!permission.consume(list, {path: 'tests', command: 'run'}));
+    writeFileSync(join(project, '.env'), 'private');
+    mkdirSync(join(project, 'unrelated'));
+    assert.ok(permission.consume(list, {path: '.'}));
+    assert.ok(!permission.consume(list, {path: '.', command: 'run'}));
+    assert.ok(!permission.consume(list, {path: '.', contains: ['private']}));
+    assert.ok(!permission.consume(tool, {path: '.'}));
+    const index = JSON.parse(
+      await readReviewPage(project, list, {path: '.'}, (name, isDir) =>
+        permission.visibleEntry('.', name, isDir),
+      ),
+    );
+    assert.ok(index.entries.includes('tests/'));
+    assert.ok(!index.entries.includes('.env'));
+    assert.ok(!index.entries.includes('unrelated/'));
+    const source = 'tests/example.test.mjs';
+    writeFileSync(join(project, source), 'export const value = 42;');
+    assert.ok(permission.consume(tool, {path: source}));
+    for (const name of ['auth.js', 'api-key.js', 'data.json', '.env']) {
+      writeFileSync(join(project, 'tests', name), 'protected');
+      assert.ok(!permission.consume(tool, {path: 'tests/' + name}));
+    }
+    linkSync(join(project, source), join(base, 'linked'));
+    assert.ok(!permission.consume(tool, {path: source}));
     const missing = 'docs/changes/practice/design.md';
     requestRead(missing);
     assert.ok(permission.blockedReview(tool, {path: missing}));
     assert.ok(!permission.consume(tool, {path: missing}));
+    writeFileSync(join(project, missing), 'Published in this turn');
+    service.store.save({
+      ...original,
+      status: 'changes_requested',
+      generatedFiles: [path, missing],
+    });
+    assert.ok(permission.consume(tool, {path: missing}));
+    assert.match(
+      await readReviewPage(project, tool, {path: missing}),
+      /Published in this turn/,
+    );
     assert.ok(!permission.consume(tool, {path, start: 0}));
     assert.ok(
       !permission.consume(tool, {path: 'docs/changes/practice/../proposal.md'}),

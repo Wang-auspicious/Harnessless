@@ -1,0 +1,581 @@
+import type {RequirementSpecWorkflow as Workflow} from '../../shared/spec-workflow.ts';
+import type {QualityExecution} from '../../shared/quality-acceptance.ts';
+import {ForgeError} from '../../shared/errors.ts';
+import {sha256Canonical} from '../core/canonical-json.ts';
+import {parseTasksMarkdown} from '../orchestration/spec-task-graph.ts';
+import {readAcceptancePlan} from '../verification/testing/acceptance-plan.ts';
+import {sourceLines, inputPolicy} from './user-input.ts';
+
+type Result = Pick<QualityExecution, 'id' | 'revision' | 'tree' | 'reports'> &
+  Partial<Pick<QualityExecution, 'decision'>>;
+type Document = {file: string; content: string};
+type Line = ReturnType<typeof sourceLines>[number];
+const block =
+  /^[ \t]*`{3}source-map[ \t]*\r?\n([\s\S]*?)^[ \t]*`{3}[ \t]*\r?$/gm;
+const requirement = /\bREQ-[\w-]+\b/g;
+const decisions =
+  /撤销|取消|不再|移除|删除|不需要|排除|改[成为]|更改|改成|(?:明确|批准|同意).{0,16}(?:范围|取舍|不做|暂缓|豁免)|\b(?:replace|withdraw|remove|exclude|instead|no longer|waive|change|drop)\b/i;
+export const extractionInstructions = [
+  'PM: In prd.md include exactly one fenced source-map block. Use every nonblank source line ID given in Business request. One row per independently verifiable obligation, repeat the line ID for independent subconditions. Shared constraints can have multiple rows, one per applicable REQ-ID. A prohibition gets a separate prohibit row. Write in the user language except literal schema fields and identifiers. Keep the same row order on revision.',
+  'Inside the source-map fence every active row has four mandatory fields: S1.3 REQ-01 must normalized obligation (replace with real line and registered ID, even for engineering constraints). Use must, prohibit, should, may, not EARS syntax inside this fence. Optional type suffix e.g. must:interaction. Keep numeric limits, sets, units, defaults, polarity, ordering and flexible qualifications intact. Do not reproduce private user text.',
+  'Headings and non-requirements: S1.2 context rationale. For a superseded or excluded clause only: S1.5 replaced S2.1 rationale OR S1.5 excluded S2.1 rationale (requires an explicit later user decision). Unresolved contradictions: S1.6 conflict question. All active registered IDs also appear in the PRD narrative. This block is an index, not a separate task list.',
+].join(' ');
+export const sourceTestInstructions =
+  'Use only the listed taskIds verbatim, including their stage number. Never infer sequential taskIds. For every required automated criterion map the ID to an exact executable test title in acceptanceCases in a suite named Module/Name. Keep manual and workflow audit steps in the narrative. Include sourceIds on EACH criterion in the acceptance-plan block, e.g. "sourceIds":["S1.3","S1.4"]. Use only the PM source-map lines belonging to the same registered REQ-ID. Cover every mandatory and prohibited clause with a concrete required executable assertion. A line ID means all its obligations for that requirement. Use individual U1.3.1 atom IDs instead for subsets. Group compatible checks; do not invent cases or one task per source. Preserve explicit exceptions and existing required checks.';
+export const sourceSpecInstructions =
+  'Link each active REQ-ID to the corresponding normative clauses of a modular spec. Use exact limits, sets, defaults and exceptions from the source-map. Keep task grouping separate from the number of clauses.';
+export function authorInstructions(path: string) {
+  if (path.endsWith('/prd.md')) return extractionInstructions;
+  if (path.endsWith('/test.md')) return sourceTestInstructions;
+  if (path.endsWith('/spec.md')) return sourceSpecInstructions;
+  return '';
+}
+type Issue = {code: string; source: string; detail: string; target: string};
+type Atom = {
+  id: string;
+  source: string;
+  start: number;
+  end: number;
+  requirement: string;
+  type: string;
+  modality: string;
+  statement: string;
+  constraints: string[];
+};
+const numeric = (text: string) =>
+  text
+    .normalize('NFKC')
+    .replace(/^\s*(?:[-*]|\d+[.、)](?=\s|[^\d]))\s*/, '')
+    .match(/\d+(?:\.\d+)?\s*%?/g)
+    ?.map(x => x.trim().replace(/\s+/g, '')) ?? [];
+const prohibition =
+  /禁止|不得|不允许|严禁|\b(?:must not|shall not|do not|never|forbid(?:den|s)?|prohibit(?:ed|s)?)\b/i;
+function expandLinks(row: string) {
+  const matched =
+    /^(S\d+\.\d+)\s+(REQ-[\w-]+(?:\s*[,，]\s*REQ-[\w-]+)+)\s+(.+)$/u.exec(
+      row.trim(),
+    );
+  if (!matched) return [row];
+  return matched[2]!
+    .split(/\s*[,，]\s*/u)
+    .map(id => [matched[1], id, matched[3]].join(' '));
+}
+export function extractAtoms(w: Workflow, prd: string) {
+  const lines = sourceLines(w).filter(l => l.text.trim());
+  const byId = new Map(lines.map(l => [l.id, l]));
+  const registered = new Set(w.requirements.map(r => r.reqId));
+  const issues: Issue[] = [];
+  const issue = (code: string, source: string, detail: string) =>
+    issues.push({code, source, detail, target: 'prd.md'});
+  const matches = Array.from(prd.matchAll(block));
+  const atoms: Atom[] = [];
+  const dispositions: {
+    source: string;
+    status: string;
+    note: string;
+    decision?: string;
+  }[] = [];
+  const counted = new Set<string>();
+  const nonactive = new Set<string>();
+  const seen = new Set<string>();
+  const ordinals = new Map<string, number>();
+  if (matches.length !== 1)
+    issue('SOURCE_MAP', 'prd.md', 'Expected exactly one source-map block.');
+  for (const raw of (matches[0]?.[1] ?? '')
+    .split(/\r?\n/)
+    .flatMap(expandLinks)) {
+    if (!raw.trim()) continue;
+    const [id = '', kind = '', ...tail] = raw.trim().split(/\s+/);
+    const line = byId.get(id);
+    if (!line || !tail.length) {
+      issue(
+        'SOURCE_REF',
+        id.slice(0, 50),
+        'Unknown line or missing statement.',
+      );
+      continue;
+    }
+    const key = [id, kind, ...tail].join(' ');
+    if (seen.has(key) || nonactive.has(id)) {
+      issue('DUPLICATE_SOURCE', id, 'Duplicate or inconsistent disposition.');
+      continue;
+    }
+    seen.add(key);
+    if (kind === 'conflict') {
+      issue(
+        'SOURCE_CONFLICT',
+        id,
+        'Resolve this user conflict before approval.',
+      );
+      continue;
+    }
+    if (kind === 'context') {
+      if (
+        counted.has(id) ||
+        /(?:必须|禁止|不得|不允许|无需|至少|最多|默认|\d\s*%|\b(?:must|shall|required|default)\b)/i.test(
+          line.text,
+        )
+      ) {
+        issue(
+          'SOURCE_CONTEXT',
+          id,
+          'An explicit constraint cannot be discarded as context.',
+        );
+        continue;
+      }
+      dispositions.push({source: id, status: kind, note: tail.join(' ')});
+      nonactive.add(id);
+    } else if (kind === 'excluded' || kind === 'replaced') {
+      const decision = byId.get(tail[0]!);
+      if (
+        !decision ||
+        version(decision) <= version(line) ||
+        !decisions.test(decision.text) ||
+        tail.length < 2
+      ) {
+        issue(
+          'UNAPPROVED_EXCEPTION',
+          id,
+          'Cite an explicit later user change and specify the affected clause.',
+        );
+        continue;
+      }
+      dispositions.push({
+        source: id,
+        status: kind,
+        note: tail.slice(1).join(' '),
+        decision: decision.id,
+      });
+    } else {
+      const [word, type] = tail[0]!.split(':');
+      const mode = word?.toLowerCase().replace(/^shall$/, 'must');
+      if (
+        !registered.has(kind) ||
+        !mode ||
+        !['must', 'prohibit', 'should', 'may'].includes(mode) ||
+        tail.length < 2 ||
+        tail[0]!.split(':').length > 2 ||
+        (type !== undefined && !/^[\p{L}-]{1,32}$/u.test(type))
+      ) {
+        issue(
+          'ATOM_SCHEMA',
+          id,
+          'Use Sx.y <registered REQ-ID> must|prohibit|should|may <statement>. IDs: ' +
+            [...registered].join(', '),
+        );
+        continue;
+      }
+      const i = (ordinals.get(id) ?? 0) + 1;
+      ordinals.set(id, i);
+      const statement = tail.slice(1).join(' ');
+      if (
+        atoms.some(
+          a =>
+            a.source === id &&
+            a.requirement === kind &&
+            a.statement === statement,
+        )
+      ) {
+        issue(
+          'DUPLICATE_SOURCE',
+          id,
+          'Repeat a source ID for different subconditions or REQ-IDs only. This same statement already exists for ' +
+            kind +
+            '.',
+        );
+        continue;
+      }
+      atoms.push({
+        id: 'U' + id.slice(1) + '.' + i,
+        source: id,
+        start: line.start,
+        end: line.end,
+        requirement: kind,
+        type: type ?? (mode === 'prohibit' ? 'constraint' : 'behavior'),
+        modality: mode,
+        statement,
+        constraints: numeric(statement),
+      });
+    }
+    counted.add(id);
+  }
+  const missing = lines.filter(l => !counted.has(l.id)).map(l => l.id);
+  if (missing.length) issue('SOURCE_OMISSION', missing[0]!, missing.join(', '));
+  if (!atoms.length)
+    issue('EMPTY_EXTRACTION', 'prd.md', 'No active obligations.');
+  for (const line of lines) {
+    const rows = atoms.filter(a => a.source === line.id);
+    if (
+      !rows.length ||
+      dispositions.some(d => d.source === line.id && d.decision)
+    )
+      continue;
+    if (
+      /必须|应当|务必|禁止|不得|不允许|不能|\b(?:must|shall|mandatory|required)\b/i.test(
+        line.text,
+      ) &&
+      rows.every(a => ['may', 'should'].includes(a.modality))
+    )
+      issue(
+        'WEAKENED_MODALITY',
+        line.id,
+        'A mandatory clause cannot be only advisory.',
+      );
+    if (
+      prohibition.test(line.text) &&
+      !rows.some(
+        a => a.modality === 'prohibit' || prohibition.test(a.statement),
+      )
+    )
+      issue(
+        'LOST_PROHIBITION',
+        line.id,
+        'Use a separate row: ' +
+          line.id +
+          ' <registered REQ-ID> prohibit <forbidden action and condition>.',
+      );
+    const absent = numeric(line.text).filter(
+      n => !rows.some(a => a.constraints.includes(n)),
+    );
+    if (absent.length)
+      issue(
+        'SOURCE_NUMBER',
+        line.id,
+        'Preserve original numbers: ' + absent.join(', '),
+      );
+  }
+  return {
+    atoms,
+    issues,
+    dispositions,
+    lines,
+    counted,
+    missing,
+    prd: prd.replace(block, ''),
+  };
+}
+function version(line: Line) {
+  return Number(line.id.slice(1).split('.')[0]);
+}
+function ratio<T>(rows: readonly T[], predicate: (row: T) => boolean) {
+  const total = rows.length;
+  const covered = rows.filter(predicate).length;
+  return {covered, total, fraction: total ? covered / total : null};
+}
+function contains(text: string, id: string) {
+  return (text.match(requirement) ?? ([] as string[])).includes(id);
+}
+type Stage = 'spec' | 'tasks_and_test';
+export function workerObligations(
+  w: Workflow,
+  prd: string,
+  reqs: readonly string[],
+) {
+  if (!w.userInput) return;
+  const extracted = extractAtoms(w, prd);
+  if (
+    extracted.issues.length ||
+    w.freezeManifest?.effectiveDigest !== effectiveDigest(w, extracted)
+  )
+    throw new ForgeError(
+      'CONFLICT',
+      'Invalid frozen source index. Verify the approved version.',
+      409,
+    );
+  return {
+    policy: inputPolicy,
+    digest: w.userInput.digest,
+    obligations: extracted.atoms.filter(a => reqs.includes(a.requirement)),
+  };
+}
+function effectiveDigest(
+  w: Workflow,
+  {atoms, dispositions}: ReturnType<typeof extractAtoms>,
+) {
+  return sha256Canonical({source: w.userInput?.digest, atoms, dispositions});
+}
+export function traceInputs(
+  w: Workflow,
+  docs: readonly Document[],
+  stage: Stage,
+  run?: Result,
+) {
+  const get = (name: string) =>
+    docs.find(d => d.file === 'docs/changes/' + w.changeId + '/' + name)
+      ?.content ?? '';
+  const extracted = extractAtoms(w, get('prd.md'));
+  const {issues, atoms, dispositions, prd, lines, counted} = extracted;
+  const specs = docs.filter(
+    d =>
+      d.file.startsWith('docs/changes/' + w.changeId + '/') &&
+      d.file.endsWith('/spec.md'),
+  );
+  const ids = w.requirements.map(r => r.reqId);
+  const issue = (
+    code: string,
+    source: string,
+    target: string,
+    detail: string,
+  ) => issues.push({code, source, target, detail});
+  if (new Set(ids).size !== ids.length)
+    issue(
+      'DUPLICATE_REQUIREMENT',
+      'registry',
+      'prd.md',
+      'Duplicate registered requirement',
+    );
+  const requirements = ids.map(id => {
+    const links = specs.filter(d => contains(d.content, id)).map(d => d.file);
+    if (!contains(prd, id))
+      issue(
+        'MISSING_PRD',
+        id,
+        'prd.md',
+        'Missing narrative requirement outside source-map.',
+      );
+    if (!links.length)
+      issue(
+        'MISSING_SPEC',
+        id,
+        'spec.md',
+        'Missing modular specification reference.',
+      );
+    return {
+      id,
+      prd: contains(prd, id),
+      specs: links,
+      design: contains(get('design.md'), id),
+    };
+  });
+  const tasks =
+    stage === 'spec'
+      ? []
+      : parseTasksMarkdown(get('tasks.md'), w.changeId).tasks.filter(t =>
+          docs.some(d =>
+            d.file.endsWith(
+              '/' +
+                (t.specFile ||
+                  'tasks/' +
+                    (/^T/i.test(t.id) ? t.id : 'Task-' + t.id) +
+                    '.md'),
+            ),
+          ),
+        );
+  let plan: ReturnType<typeof readAcceptancePlan> | undefined;
+  if (stage === 'tasks_and_test') {
+    if (!w.acceptancePlan)
+      issue(
+        'MISSING_TEST_PLAN',
+        'test.md',
+        'test.md',
+        'Register the QA-authored acceptance-plan.',
+      );
+    else
+      try {
+        plan = readAcceptancePlan(w.acceptancePlan, ids);
+      } catch (e) {
+        issue('INVALID_TEST_PLAN', 'test.md', 'test.md', String(e));
+      }
+  }
+  const criteria = plan?.criteria ?? [];
+  const suites = [...(plan?.suites ?? [])];
+  for (const c of criteria) {
+    const refs = c.sourceIds ?? [];
+    if (
+      !refs.length ||
+      new Set(refs).size !== refs.length ||
+      refs.some(
+        ref =>
+          !atoms.some(
+            a =>
+              a.requirement === c.requirementId &&
+              (a.id === ref || a.source === ref),
+          ),
+      )
+    )
+      issue(
+        'INVALID_SOURCE_LINK',
+        c.id,
+        'test.md',
+        'Use sourceIds for the same registered requirement: ' + c.requirementId,
+      );
+  }
+  const rows = atoms.map(a => {
+    const req = requirements.find(r => r.id === a.requirement)!;
+    const assigned = tasks.filter(t => t.reqIds.includes(req.id));
+    const checks = criteria.filter(
+      c =>
+        c.requirementId === req.id &&
+        c.required &&
+        assigned.some(t => t.id === c.taskId) &&
+        c.sourceIds?.some(id => id === a.source || id === a.id),
+    );
+    const required = ['must', 'prohibit'].includes(a.modality);
+    const cases = checks.flatMap(c =>
+      suites.flatMap(([key, s]) =>
+        Object.hasOwn(s.acceptanceCases, c.id)
+          ? [{key, id: c.id, task: c.taskId, test: s.acceptanceCases[c.id]}]
+          : [],
+      ),
+    );
+    if (required && stage !== 'spec') {
+      if (!assigned.length)
+        issue(
+          'NO_TASK',
+          a.id,
+          'tasks.md',
+          'Bind ' + req.id + ' to a task and its task card.',
+        );
+      if (!cases.length)
+        issue(
+          'NO_ASSERTION',
+          a.id,
+          'test.md',
+          'Missing required executable assertion for ' +
+            a.source +
+            ' ' +
+            req.id,
+        );
+    }
+    const outcomes = cases.map(
+      c =>
+        run?.reports.find(
+          r =>
+            r.key === c.key &&
+            r.testDigest &&
+            Object.hasOwn(r.report.acceptance, c.id),
+        )?.report,
+    );
+    const tested =
+      !!cases.length &&
+      outcomes.every(
+        (r, i) =>
+          r && ['passed', 'failed'].includes(r.acceptance[cases[i]!.id]!),
+      );
+    const passed =
+      tested &&
+      outcomes.every(
+        (r, i) =>
+          r?.passed === true &&
+          !r.timedOut &&
+          r.exitCode === 0 &&
+          r.acceptance[cases[i]!.id] === 'passed',
+      );
+    return {
+      ...a,
+      required,
+      prd: req.prd,
+      specs: req.specs,
+      design: req.design,
+      tasks: assigned.map(t => t.id),
+      files: [...new Set(assigned.flatMap(t => t.scope ?? []))],
+      criteria: checks.map(c => c.id),
+      cases,
+      tested,
+      passed,
+      evidence: tested ? run?.id : undefined,
+      revision: tested ? run?.revision : undefined,
+    };
+  });
+  const mandatory = rows.filter(r => r.required);
+  const coverage = {
+    input: ratio(lines, l => counted.has(l.id)),
+    requirement: ratio(rows, r => r.prd),
+    specification: ratio(requirements, r => r.specs.length > 0),
+    tasks: ratio(
+      requirements,
+      r => r.specs.length > 0 && tasks.some(t => t.reqIds.includes(r.id)),
+    ),
+    criteria: ratio(mandatory, r => r.criteria.length > 0),
+    planned: ratio(mandatory, r => r.cases.length > 0),
+    verified: ratio(mandatory, r => r.passed),
+  };
+  const digest = effectiveDigest(w, extracted);
+  return {rows, coverage, dispositions, issues, digest};
+}
+export function requireTrace(
+  w: Workflow,
+  docs: readonly Document[],
+  stage: Stage,
+  run?: Result,
+) {
+  if (!w.userInput) return;
+  const trace = traceInputs(w, docs, stage, run);
+  if (w.freezeManifest && w.freezeManifest.effectiveDigest !== trace.digest)
+    trace.issues.push({
+      code: 'STALE_SOURCE',
+      source: 'source-map',
+      target: 'prd.md',
+      detail: 'Approved obligations changed.',
+    });
+  if (
+    run &&
+    (!w.freezeManifest ||
+      (run.decision !== undefined && run.decision !== 'PASS') ||
+      !run.revision ||
+      !run.tree ||
+      trace.rows.some(r => r.required && !r.passed))
+  )
+    trace.issues.push({
+      code: 'UNVERIFIED',
+      source: 'candidate',
+      target: 'test.md',
+      detail: 'Missing current execution evidence.',
+    });
+  if (trace.issues.length) {
+    const diagnostic = {
+      errorCode: 'REQUIREMENT_TRACE',
+      issues: trace.issues.slice(0, 15),
+      count: trace.issues.length,
+      recoverable: true,
+      suggestedRepair:
+        'Repair only affected clauses and their references. Preserve earlier valid user decisions.',
+    };
+    throw new ForgeError(
+      'CONFLICT',
+      JSON.stringify(diagnostic),
+      409,
+      diagnostic,
+    );
+  }
+  return trace;
+}
+export function traceTable(w: Workflow, trace: ReturnType<typeof traceInputs>) {
+  return [
+    '## Requirement traceability',
+    'Source SHA-256 ' + w.userInput!.digest,
+    'Effective obligations SHA-256 ' + trace.digest,
+    'Coverage counts structural links. Passing tests and independent acceptance require separate current receipts.',
+    ...(trace.rows.find(r => r.revision)
+      ? ['Candidate ' + trace.rows.find(r => r.revision)?.revision]
+      : []),
+    '| Atom | Source | Mode | Requirement | Spec | Tasks | Files in scope | Checks | Evidence |',
+    '|---|---|---|---|---|---|---|---|---|',
+    ...trace.rows.map(r =>
+      [
+        '',
+        r.id,
+        r.source,
+        r.modality,
+        r.requirement,
+        r.specs.join(', '),
+        r.tasks.join(', '),
+        r.files.map(f => f.replaceAll('|', '%7C')).join(', '),
+        r.criteria.join(', '),
+        r.evidence ? (r.passed ? 'PASS ' : 'FAIL ') + r.evidence : 'unverified',
+        '',
+      ].join(' | '),
+    ),
+    ...trace.dispositions.map(
+      d =>
+        '- ' +
+        d.source +
+        ' ' +
+        d.status +
+        (d.decision ? ' by ' + d.decision : ''),
+    ),
+    ...Object.entries(trace.coverage).map(
+      ([name, v]) => '- ' + name + ' ' + v.covered + '/' + v.total,
+    ),
+  ].join('\n');
+}

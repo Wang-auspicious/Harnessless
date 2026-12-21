@@ -1,3 +1,4 @@
+import {previousNativeSelection} from './previous-native-selection.ts';
 import {currentRepository} from '../persistence/project-identity.ts';
 import {sessionWorkflowScope} from './workflow-scope.ts';
 import {
@@ -40,6 +41,8 @@ import {
 import type {ConversationPlanItem, V4SseEvent} from '../../shared/v4-types.ts';
 import {
   failedCandidateCheck,
+  nodeRepairFindings,
+  historicalSignoffs,
   nodeAcceptancePlan,
 } from '../verification/testing/node-acceptance.ts';
 import {SessionJournalStore} from './session-journal-store.ts';
@@ -1466,6 +1469,7 @@ export function projectSessionPlan(
     }
   }
 
+  const missingIdentity = new Map<string, string>();
   if (phases.length === 0 && diskSpecPhases.length > 0) {
     source = 'spec_tasks';
     updatedAt = frozen?.frozenAt ?? diskSpecUpdatedAt;
@@ -1485,6 +1489,7 @@ export function projectSessionPlan(
                 workflowId: draft.id,
               });
               const integratedTree = row?.receipt?.tree;
+              if (row?.legacyTree) missingIdentity.set(task.id, row.legacyTree);
               return row
                 ? {
                     ...task,
@@ -1715,7 +1720,21 @@ export function projectSessionPlan(
     ...(previousPlans.length > 0 ? {previousPlans} : {}),
     updatedAt: updatedAt || new Date().toISOString(),
   });
-  return authoringPhase ? {...plan, authoringPhase} : plan;
+  const prior =
+    activeChangeId && ws
+      ? historicalSignoffs(
+          store,
+          {sessionId, channelId, workspace: ws, changeId: activeChangeId},
+          phases,
+          missingIdentity,
+        )
+      : undefined;
+  return {
+    ...plan,
+    ...(authoringPhase ? {authoringPhase} : {}),
+    ...(prior ? {historicalSignoffs: prior} : {}),
+    nativeSelection: previousNativeSelection(store, sessionId, channelId),
+  };
 }
 
 export function publishSessionPlanUpdate(
@@ -1734,10 +1753,27 @@ export function publishSessionPlanUpdate(
   return plan;
 }
 
+export interface IntegratedRepairSource {
+  directedRepairs(
+    sessionId: string,
+    workflowId: string,
+  ): readonly {
+    threadId: string;
+    taskId: string;
+    commit: string;
+    tree: string;
+    previousCommit: string;
+    evidenceId: string;
+    issueId: string;
+    lane: 'business' | 'acceptance';
+  }[];
+}
+
 export function failedIntegratedNode(
   store: ForgeStore,
   sessionId: string,
   threadId: string,
+  acceptance?: IntegratedRepairSource,
 ) {
   const thread = store.db
     .prepare(
@@ -1767,6 +1803,9 @@ export function failedIntegratedNode(
   )
     return;
   if (
+    plan.phases.some(p =>
+      p.tasks.some(t => t.id === cp.code && t.acceptance?.state === 'failed'),
+    ) &&
     failedCandidateCheck(
       store,
       {
@@ -1780,5 +1819,29 @@ export function failedIntegratedNode(
       threadId,
     )
   )
-    return String(cp.commit);
+    return {
+      commit: String(cp.commit),
+      previousCommit: String(cp.commit),
+      taskId: String(cp.taskId),
+      failures: nodeRepairFindings(
+        plan.phases.flatMap(p => p.tasks),
+        cp.code,
+      ),
+      system: undefined,
+    };
+  const system = acceptance
+    ?.directedRepairs(sessionId, cp.workflowId)
+    .find(
+      r =>
+        r.threadId === threadId &&
+        r.taskId === cp.taskId &&
+        r.previousCommit === cp.commit,
+    );
+  if (system)
+    return {
+      commit: system.commit,
+      previousCommit: system.previousCommit,
+      taskId: system.taskId,
+      system,
+    };
 }

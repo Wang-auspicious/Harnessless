@@ -1,3 +1,4 @@
+import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
 import {
   parseTasksMarkdown,
   type ParsedTaskMdItem,
@@ -132,6 +133,210 @@ function initialPlan(markdown: string, scope: readonly string[]) {
 
 export function plannedInitialTest(markdown: string, scope: readonly string[]) {
   return initialPlan(markdown, scope)?.test;
+}
+
+export function formalBootstrap(w?: RequirementSpecWorkflow) {
+  const probes = w?.grounding?.probes;
+  return !!(
+    w?.userInput &&
+    w.triage?.requiresHumanSignOff &&
+    !w.freezeManifest &&
+    !w.reviewRounds.some(
+      r => r.reviewStage === 'tasks_and_test' && r.outcome === 'approved',
+    ) &&
+    probes?.testsAndVcs.isGitRepo &&
+    probes.testsAndVcs.otherFileCount === 0 &&
+    !probes.structure.sourceRoots.length &&
+    !probes.structure.configFiles.includes('package.json')
+  );
+}
+
+export const nodeBootstrapContract =
+  'For a new Node project declare package.json and its scripts only on the initial module if needed. Declare scripts.test as the exact first verify command. No wildcards or additional aliases. For a start script the initial task must quote the exact Node entry command between backticks: `scripts.start` = `node relative/entry.mjs` with the actual entry in scope here or in a dependent task. Each coding task owns a real deliverable and its scoped, assertion-bearing check. Use node --test tests/<name>.test.mjs or npx playwright test tests/<name>.spec.mjs with @playwright/test. Use flat tests/ paths, distinct suites and exact commands in the QA narrative. A Playwright suite cannot run as node --test. A local-only builder + check pair is not a frozen test. Plan the source files, omit generated metadata, and exercise any build inside the test. Never assign a test-only coding task. The builder implements the tests, independent QA executes and signs.';
+
+export function bootstrapTestFile(file: string) {
+  return /^tests\/[\w-]+\.(?:test|spec)\.[cm]?js$/.test(file);
+}
+
+export function protectedTestPath(path: string) {
+  return /(?:^|\/)(?:tests?|__tests__|e2e|(?:vitest|vite|jest|playwright)\.config\.[^/]+|pytest\.ini|conftest\.py|setup\.cfg|\.coveragerc)(?:\/|$)/i.test(
+    path,
+  );
+}
+
+export function taskDependencies(
+  task: ParsedTaskMdItem,
+  rows: readonly ParsedTaskMdItem[],
+) {
+  const dependencies = new Set(task.deps);
+  for (const id of dependencies) {
+    for (const dep of rows.find(t => t.id === id)?.deps ?? [])
+      dependencies.add(dep);
+  }
+  return dependencies;
+}
+
+export function inheritedTests(
+  command: string,
+  scope: readonly string[],
+  rows: readonly ParsedTaskMdItem[],
+  dependencies: ReadonlySet<string>,
+) {
+  const tests = frozenTestFiles(command);
+  return (
+    tests.length > 0 &&
+    scope.length > 0 &&
+    scope.every(file => file.endsWith('.md')) &&
+    tests.every(file => {
+      const owners = rows.filter(t => t.scope?.includes(file));
+      return (
+        owners.length > 0 &&
+        owners.every(
+          owner =>
+            dependencies.has(owner.id) &&
+            frozenTestFiles(owner.verifyCommand ?? '').includes(file),
+        )
+      );
+    })
+  );
+}
+
+export function usesNodeBootstrap(rows: readonly ParsedTaskMdItem[]) {
+  return (
+    rows.some(t => !t.parentId && t.scope?.includes('package.json')) ||
+    !!rows.find(t => !t.parentId)?.verifyCommand?.startsWith('node --test ')
+  );
+}
+
+export function bootstrapTaskIssues(
+  markdown: string,
+  items: readonly ParsedTaskMdItem[],
+  formal: boolean,
+) {
+  const rows = items.filter(row => !row.parentId);
+  const first = rows[0];
+  const errors: string[] = [];
+  if (!first || !usesNodeBootstrap(rows)) return errors;
+  if (rows.slice(1).some(t => t.scope?.includes('package.json')))
+    errors.push(
+      'Declare all scripts in the initial package.json task, including start if needed. Later tasks cannot replace verification scripts. Use explicit test file commands.',
+    );
+  if (rows.slice(1).some(t => !t.deps.length))
+    errors.push(
+      'Every later task must depend directly or transitively on the initial Node task.',
+    );
+  if (
+    first.deps.length ||
+    !first.scope ||
+    !plannedInitialTest(markdown, first.scope)
+  )
+    errors.push(
+      'First Node task must have no deps and include the actual test file. Set verify to node --test <scoped-file>.test.js (.mjs and .cjs also supported). If using package.json, include it here and match scripts.test to verify.',
+    );
+  if (!formal) return errors;
+  if (first.scope?.includes('package.json') && first.verifyCommand) {
+    const body = markdown
+      .split(/\r?\n/)
+      .slice(first.lineNumber, rows[1] ? rows[1].lineNumber - 1 : undefined)
+      .join('\n');
+    errors.push(
+      ...initialScriptIssues(markdown, first.scope, body, first.verifyCommand),
+    );
+  }
+  for (const t of rows) {
+    const scope = t.scope ?? [];
+    const files = frozenTestFiles(t.verifyCommand ?? '');
+    const documentation = inheritedTests(
+      t.verifyCommand ?? '',
+      scope,
+      rows,
+      taskDependencies(t, rows),
+    );
+    const unmatched = scope.filter(
+      file => protectedTestPath(file) && !files.includes(file),
+    );
+    const examples = unmatched
+      .filter(bootstrapTestFile)
+      .map(
+        file =>
+          (file.includes('.spec.') ? 'npx playwright test ' : 'node --test ') +
+          file,
+      );
+    if (unmatched.length)
+      errors.push(
+        t.id +
+          ' cannot modify independent checks outside its exact verify command: ' +
+          unmatched.join(', ') +
+          (examples.length
+            ? '. Compatible direct test command for these files: ' +
+              examples.join(' && ') +
+              '. Exercise setup from inside the test.'
+            : ''),
+      );
+    if (t.generated?.length)
+      errors.push(
+        t.id +
+          ' declares generated outputs for local execution. Remove generated metadata and output directories. Exercise the build inside the declared test. Attach actual screenshots through Playwright.',
+      );
+    if (
+      !files.length ||
+      files.some(
+        f => !bootstrapTestFile(f) || (!documentation && !scope.includes(f)),
+      )
+    )
+      errors.push(
+        t.id +
+          ' needs a frozen test command matching its scoped files. Received ' +
+          t.verifyCommand +
+          '. Only node --test tests/<name>.test.mjs or npx playwright test tests/<name>.spec.mjs steps. No npm script alias, shell, builder or script prefix. Include the actual test file in scope.',
+      );
+    if (!scope.some(p => !protectedTestPath(p)))
+      errors.push(
+        t.id +
+          ' has no product deliverable outside independent tests. Group its test with the implementation it verifies.',
+      );
+  }
+  if (errors.length) errors.push(nodeBootstrapContract);
+  return errors;
+}
+
+export function initialScriptIssues(
+  markdown: string,
+  scope: readonly string[],
+  body: string,
+  command: string,
+) {
+  const issues: string[] = [];
+  const scripts = [...body.matchAll(/\bscripts\.([\w-]+(?::[\w-]+)?)/g)].map(
+    m => m[1]!,
+  );
+  const other = scripts.filter(
+    name => !['start', 'test', 'test:browser'].includes(name),
+  );
+  if (other.length)
+    issues.push(
+      'Remove unsupported script aliases from the initial manifest: ' +
+        [...new Set(other)].join(', ') +
+        '. Keep their checks as direct task and QA commands.',
+    );
+  if (
+    scripts.includes('test') &&
+    (/\bnode --test [^\r\n\x60，；。]*\*/.test(body) || !body.includes(command))
+  )
+    issues.push(
+      'Declare scripts.test as the exact first task command ' +
+        command +
+        ' without wildcard or extra flags.',
+    );
+  if (
+    scripts.includes('start') &&
+    !initialVerification(markdown, scope, body + '\n' + command, command)
+      ?.scripts?.start
+  )
+    issues.push(
+      'Quote the exact scripts.start Node entry command in backticks in the initial task. Use one real file owned by this task or a dependent card.',
+    );
+  return issues;
 }
 
 export function initialVerification(

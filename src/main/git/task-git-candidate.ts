@@ -17,6 +17,7 @@ import {
   toNamespacedPath,
 } from 'node:path';
 import type {ISandboxProcessRunner} from '../verification/sandbox/contracts.ts';
+import {isSafeRelativeFilePath} from '../spec-workflow/scoped-file-path.ts';
 import {ForgeError} from '../../shared/errors.ts';
 
 export class TaskGitCandidate {
@@ -60,6 +61,43 @@ export class TaskGitCandidate {
       );
     }
     return result.stdout;
+  }
+
+  async readTreeFile(root: string, tree: string, file: string, limit: number) {
+    if (
+      !isSafeRelativeFilePath(file) ||
+      !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(tree) ||
+      !Number.isSafeInteger(limit) ||
+      limit < 1
+    )
+      throw Error('Invalid integration tree or path.');
+    const entry = await this.git(root, [
+      '--literal-pathspecs',
+      'ls-tree',
+      '-lz',
+      tree,
+      '--',
+      file,
+    ]);
+    const match =
+      /^100(?:644|755) blob ([0-9a-f]{40}|[0-9a-f]{64}) +([0-9]+)\t([^\0]+)\0$/.exec(
+        entry,
+      );
+    const size = Number(match?.[2]);
+    if (
+      !match ||
+      match[3] !== file ||
+      !Number.isSafeInteger(size) ||
+      size <= 0 ||
+      size > limit
+    )
+      throw Error('当前树中的产物缺失、为空、非普通文件或超出复核限制。');
+    const bytes = Buffer.from(
+      await this.git(root, ['cat-file', 'blob', match[1]!]),
+    );
+    if (bytes.length !== size || bytes.includes(0))
+      throw Error('读取集成文本不完整。');
+    return bytes;
   }
 
   async matchesAppliedCandidate(

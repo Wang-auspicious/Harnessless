@@ -336,6 +336,28 @@ test('#028 preserves repeated short legacy user posts and gates canRetry on comp
   assert.equal(legacyCount, 1);
   assert.equal(journalCount, 1);
 
+  const quota = projectSessionTimeline({
+    entries: [
+      makeEntry({
+        entryId: 'provider-quota',
+        seq: 1,
+        attemptId: 4,
+        kind: 'turn_error',
+        payload: {
+          reason:
+            'Model gateway: codex · gpt-6-luna (You’ve hit your usage limit.)',
+          errorKind: 'transport_unavailable',
+          retryable: false,
+        },
+      }),
+    ],
+    activeTurn: null,
+    latestTurn: makeTurn({state: 'failed', attemptId: 4}),
+    language: 'en',
+  }).find(block => block.kind === 'turn_notice');
+  assert.equal(quota?.notice.kind, 'usage_limit');
+  assert.equal(quota?.canRetry, true);
+
   const nonRetryableBlocks = projectSessionTimeline({
     entries: [
       makeEntry({

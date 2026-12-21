@@ -217,7 +217,21 @@ export const EXTRA_HOST_TOOLS: readonly HostControlToolDefinition[] = [
         },
         workflowId: {type: 'string'},
         changeId: {type: 'string'},
-        rawRequest: {type: 'string'},
+        rawRequest: {
+          type: 'string',
+          description: 'Legacy display hint only. Ground binds the human post.',
+        },
+        recordUserInput: {
+          type: 'boolean',
+          description:
+            'On revise, bind only the actual current user supplement. No agent-supplied text, no signoff.',
+        },
+        sourcePage: {
+          type: 'integer',
+          minimum: 1,
+          description:
+            'On status with a specific workflowId, read this 1-based input page (business data only).',
+        },
         runtimeEnvSetup: {type: 'string'},
         nonGoals: {type: 'array', items: {type: 'string'}},
         reviewStage: {
@@ -274,7 +288,7 @@ export const EXTRA_HOST_TOOLS: readonly HostControlToolDefinition[] = [
   {
     name: 'qa_acceptance_run',
     description:
-      'Execute the evidence-driven QA acceptance pipeline (TestPilot unit/integration/browser suites + screenshot capture + independent review receipt) for a frozen workflow. Use mode=node with taskId and up to 16 distinct workspace-relative text outputs in artifacts (including declared targets) to verify the returned pendingCheck or next task ID. For completed T1 tasks, pass the parent ID once to independently verify all outstanding steps together. Explicit step IDs limit verification to one step. Supply actual deliverables, never just test code. Repair a failed node before dependent work. Use mode=measure for non-approving TSV checks, including an ordinary folder. Preview IDs are optional and cannot authorize acceptance. Use {file: relative .tsv, operation: rows|nonempty|sum|columns|rowSumMismatches, column: required for nonempty/sum/rowSumMismatches}. Omit expected to inspect unknown counts or columns. Never use zero as a placeholder. For comparison and for every frozen check include expected (integer or names for columns). For rowSumMismatches include {column: total field, addends: field names to sum per row, expected: 0}. Freeze the same check without id as criterion.tableCheck. Use the returned rework list to route each defect. Pass its runId as retryRunId after repairs to recheck outstanding work and refresh stale evidence.',
+      'Execute the evidence-driven QA acceptance pipeline (TestPilot unit/integration/browser suites + screenshot capture + independent review receipt) for a frozen workflow. Use mode=node with the returned pendingCheck or next task ID as taskId. Omit artifacts for a frozen integrated task. The host reads its declared outputs and tests from that integration tree, which may differ from the project checkout. If explicit artifacts are needed, use up to 16 distinct workspace-relative text outputs from this task only. For completed T1 tasks, pass the parent ID once to independently verify all outstanding steps together. Explicit step IDs limit verification to one step. Supply actual deliverables, never just test code. Repair a failed node before dependent work. Use mode=measure for non-approving TSV checks, including an ordinary folder. Preview IDs are optional and cannot authorize acceptance. Use {file: relative .tsv, operation: rows|nonempty|sum|columns|rowSumMismatches, column: required for nonempty/sum/rowSumMismatches}. Omit expected to inspect unknown counts or columns. Never use zero as a placeholder. For comparison and for every frozen check include expected (integer or names for columns). For rowSumMismatches include {column: total field, addends: field names to sum per row, expected: 0}. Freeze the same check without id as criterion.tableCheck. Use the returned rework list to route each defect. Pass its runId as retryRunId after repairs to recheck outstanding work and refresh stale evidence.',
     inputSchema: {
       type: 'object',
       properties: {

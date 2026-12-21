@@ -73,12 +73,21 @@ export function reviewScope(
   acceptance?: string,
 ) {
   const before = last?.baseline ?? [];
+  const lines = (content: string | undefined) =>
+    content
+      ?.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, header =>
+        header.replace(
+          /^updated_at:[ \t]*\d{4}-\d{2}-\d{2}T[\d:.+-]+Z?[ \t]*\r?$/m,
+          'updated_at:',
+        ),
+      )
+      .split(/\r?\n/) ?? [];
   const changes = [];
   let size = 0,
     total = 0;
   for (const file of new Set([...before, ...docs].map(d => d.file))) {
-    const old = before.find(d => d.file === file)?.content?.split('\n') ?? [];
-    const next = docs.find(d => d.file === file)?.content?.split('\n') ?? [];
+    const old = lines(before.find(d => d.file === file)?.content);
+    const next = lines(docs.find(d => d.file === file)?.content);
     total += Math.max(old.length, next.length);
     let i = 0,
       end = 0;

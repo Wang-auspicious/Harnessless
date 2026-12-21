@@ -95,6 +95,20 @@ export function readAcceptancePlan(
     if (typeof item.required !== 'boolean')
       return fail(`${id} must declare required.`);
     ids.add(id);
+    const refs = item.sourceIds;
+    if (
+      refs !== undefined &&
+      (!Array.isArray(refs) ||
+        !refs.length ||
+        refs.length > 512 ||
+        new Set(refs).size !== refs.length ||
+        refs.some(
+          v =>
+            typeof v !== 'string' ||
+            !/^(S[1-9]\d*\.[1-9]\d*|U[1-9]\d*\.[1-9]\d*\.[1-9]\d*)$/.test(v),
+        ))
+    )
+      return fail(id + ' has invalid sourceIds.');
     const tableCheck =
       item.tableCheck === undefined
         ? undefined
@@ -104,6 +118,8 @@ export function readAcceptancePlan(
     return {
       id,
       requirementId,
+      ...(typeof item.taskId === 'string' ? {taskId: item.taskId} : {}),
+      ...(Array.isArray(refs) ? {sourceIds: refs as string[]} : {}),
       condition: reqString(item, 'condition', 1000),
       kind: reqEnum(item, 'kind', acceptanceKinds),
       required: item.required,

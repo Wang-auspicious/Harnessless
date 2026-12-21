@@ -1,3 +1,5 @@
+import {createRequire} from 'node:module';
+import {findChromiumBinary} from '../verification/sandbox/chromium.ts';
 import type {ISandboxProcessRunner} from '../verification/sandbox/contracts.ts';
 
 export function fixedLoopbackPort(card: string, qa: string) {
@@ -156,12 +158,21 @@ export function verifyDocumentedStart(
   runner: ISandboxProcessRunner,
   cwd: string,
   file: string,
+  preview?: {signal?: AbortSignal},
 ) {
+  const browser = preview
+    ? [
+        createRequire(import.meta.url).resolve('playwright'),
+        findChromiumBinary(),
+      ]
+    : [];
   return runner.run({
     executable: 'node',
-    args: ['--input-type=module', '-', file],
+    args: ['--input-type=module', '-', file, ...browser],
     cwd,
-    timeoutMs: 18000,
+    signal: preview?.signal,
+    timeoutMs: preview ? 30000 : 18000,
+    maxOutputChars: preview ? 5_000_000 : 4000,
     stdinText: String.raw`
 import {spawn} from 'node:child_process';
 import {readFileSync,realpathSync} from 'node:fs';
@@ -169,15 +180,17 @@ import {resolve} from 'node:path';
 import {once} from 'node:events';
 import {createServer} from 'node:net';
 import assert from 'node:assert/strict';
-const entry=process.argv[2];
+import {createRequire} from 'node:module';
+const [entry,driver,executablePath]=process.argv.slice(2);
 assert.equal(realpathSync(entry),resolve(entry));
+assert.equal(realpathSync('package.json'),resolve('package.json'));
 assert.equal(JSON.parse(readFileSync('package.json','utf8')).scripts.start,'node '+entry);
 const probe=createServer();
 probe.listen(0,'127.0.0.1');
 await once(probe,'listening');
 const port=probe.address().port;
 await new Promise(done=>probe.close(done));
-const child=spawn(process.execPath,[entry],{env:{...process.env,PORT:String(port)},windowsHide:true,timeout:12000,stdio:['ignore','pipe','inherit']});
+const child=spawn(process.execPath,[entry],{env:{...process.env,PORT:String(port)},windowsHide:true,timeout:driver?26000:12000,stdio:['ignore','pipe','inherit']});
 try {
  const url='http://127.0.0.1:'+port;
  const text=(await once(child.stdout,'data',{signal:AbortSignal.timeout(7000)}))[0].toString();
@@ -185,7 +198,37 @@ try {
  const r=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(3000)});
  assert.equal(r.status,200);
  assert.equal(child.exitCode,null);
- console.log(JSON.stringify({start:'node '+entry,node:process.version,url,status:r.status}));
+ await r.body?.cancel();
+ const proof={start:'node '+entry,node:process.version,url,status:r.status};
+ if(driver){
+  const {chromium}=createRequire(import.meta.url)(driver);
+  const browser=await chromium.launch({executablePath,chromiumSandbox:true,headless:true,timeout:6000,
+    args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1','--force-webrtc-ip-handling-policy=disable_non_proxied_udp']});
+  try {
+   const context=await browser.newContext({viewport:{width:1280,height:800},acceptDownloads:false,serviceWorkers:'block'});
+   const errors=[];
+   await context.routeWebSocket(/.*/,ws=>ws.close());
+   await context.route('**/*', route=>{
+    const req=route.request();
+    const u=new URL(req.url());
+    if(u.origin===url&&!u.username&&!u.password&&req.method()==='GET'&&(!req.isNavigationRequest()||u.href===url+'/'))return route.continue();
+    if(['document','script','stylesheet'].includes(req.resourceType()))errors.push('Blocked external resource');
+    return route.abort();
+   });
+   const page=await context.newPage();
+   page.on('pageerror',()=>errors.push('Page error'));
+   page.on('response',r=>{if(r.status()>=400&&['document','script','stylesheet'].includes(r.request().resourceType()))errors.push('HTTP '+r.status())});
+   const response=await page.goto(url+'/',{timeout:5000,waitUntil:'load'});
+   assert.equal(response?.status(),200);
+   assert.match(response.headers()['content-type']??'',/^text\/html\b/i);
+   proof.browser=browser.version();
+   proof.png=(await page.screenshot({type:'png',timeout:3500})).toString('base64');
+   assert.equal(page.url(),url+'/');
+   assert.equal(child.exitCode,null);
+   assert.deepEqual(errors,[]);
+  } finally {await browser.close()}
+ }
+ console.log(JSON.stringify(proof));
 }finally{child.kill()}
 `,
   });

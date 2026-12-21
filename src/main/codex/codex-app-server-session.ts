@@ -1,3 +1,4 @@
+import {nativeAttempt, CodexUsage} from '../providers/native-usage.ts';
 import {spawn, type ChildProcessWithoutNullStreams} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {sha256Text} from '../core/canonical-json.ts';
@@ -351,6 +352,8 @@ export class CodexAppServerSession implements PersistentCliHandle {
   private currentPermissionMode: CliPermissionMode;
   private lastTurnId = '';
   private completedTurns = 0;
+  private readonly usageCounter = new CodexUsage();
+  private retries = 0;
   private activeTurn: ActiveCodexTurn | null = null;
   private _lastUsedAt = Date.now();
   private closed = false;
@@ -702,6 +705,13 @@ export class CodexAppServerSession implements PersistentCliHandle {
   }
 
   async runTurn(req: PersistentCliTurnRequest): Promise<LocalCliInvokeResult> {
+    return nativeAttempt('codex', req.model ?? this.currentModel, () =>
+      this.executeTurn(req),
+    );
+  }
+  private async executeTurn(
+    req: PersistentCliTurnRequest,
+  ): Promise<LocalCliInvokeResult> {
     if (!this.isAlive) {
       throw new Error('Codex app-server process is no longer alive.');
     }
@@ -743,7 +753,16 @@ export class CodexAppServerSession implements PersistentCliHandle {
     if (this.threadId && !this.spec.strictToolFree)
       req.onThreadStarted?.(this.threadId);
 
-    return await new Promise<LocalCliInvokeResult>(resolve => {
+    this.retries = 0;
+    this.usageCounter.begin(
+      !!this.spec.resumeSessionId && !this.spec.strictToolFree,
+    );
+    return await new Promise<LocalCliInvokeResult>(finish => {
+      const resolve = (r: LocalCliInvokeResult) =>
+        finish({
+          ...r,
+          measured: {...this.usageCounter.finish(), retries: this.retries},
+        });
       let resolveSettled!: () => void;
       const settledPromise = new Promise<void>(r => {
         resolveSettled = r;
@@ -996,6 +1015,7 @@ export class CodexAppServerSession implements PersistentCliHandle {
         threadId: this.threadId,
         turnId: keptTurnId,
       });
+      this.usageCounter.invalidate();
       this.lastTurnId = keptTurnId;
       this.completedTurns = targetIdx;
       this._lastUsedAt = Date.now();
@@ -1345,6 +1365,7 @@ export class CodexAppServerSession implements PersistentCliHandle {
         asObj(params.error).codexErrorInfo === 'serverOverloaded'
           ? 'server_overloaded'
           : 'stream_retry';
+      this.retries++;
       turn.req.onProviderRetry?.(turn.providerRetry);
       return;
     }
@@ -1391,11 +1412,16 @@ export class CodexAppServerSession implements PersistentCliHandle {
           typeof total.cachedInputTokens === 'number'
             ? total.cachedInputTokens
             : undefined,
+        reasoningTokens:
+          typeof total.reasoningOutputTokens === 'number'
+            ? total.reasoningOutputTokens
+            : undefined,
         contextWindow:
           typeof envelope.modelContextWindow === 'number'
             ? envelope.modelContextWindow
             : undefined,
       };
+      if (incomingTurnId && envelope.total) this.usageCounter.observe(usage);
       turn.tokenCounts = usage;
       turn.req.onContextUsage?.(usage);
       return;

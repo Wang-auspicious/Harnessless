@@ -554,3 +554,89 @@ test('总管只在需要人处理时发通知，工具归属与重投绑定到�
     rmSync(root, {recursive: true, force: true});
   }
 });
+
+test(
+  'workspace continuations use the configured chief route even when the legacy coordinator differs',
+  {timeout: 30000},
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), 'hl-chief-selection-'));
+    const runtime = new ForgeRuntime({
+      dataDir: join(root, 'data'),
+      seedDemoOnEmpty: false,
+    });
+    try {
+      await runtime.start();
+      const {master} = runtime;
+      master.chiefHeartbeat.setPaused(true);
+      const folderPath = join(root, 'project');
+      mkdirSync(folderPath);
+      const {session} = await master.onboardFolder({
+        folderPath,
+        title: 'Selection',
+      });
+      const legacy = master.gateway
+        .listAgents()
+        .find(a => a.handle === 'coordinator')!;
+      master.gateway.updateAgentBinding(legacy.id, {
+        bindingKind: 'cli_harness',
+        harnessId: 'codex',
+        modelId: 'legacy-sentinel',
+      });
+      master.botWorkspaces.update('chief-supervisor', {
+        primaryCli: 'codex',
+        model: 'gpt-6-luna',
+        thinkingLevel: 'high',
+      });
+      const channelId = master.collab.getPrimaryChannelId(session.id);
+      master.sessionRunner.runCli = async input => {
+        assert.equal(input.cliId, 'codex');
+        assert.equal(
+          input.thinkingLevel,
+          input.model === 'explicit-sentinel' ? 'low' : 'high',
+        );
+        return {
+          ok: true,
+          cliId: input.cliId,
+          model: input.model ?? '',
+          attestedModel: input.model,
+          providerSessionId: input.resumeSessionId ?? 'native-' + input.model,
+          text: 'Selection recorded',
+          stderr: '',
+          durationMs: 1,
+          exitCode: 0,
+          timedOut: false,
+        };
+      };
+      const send = async (content: string, explicit = false) => {
+        await master.collab.postToChannel(session.id, {
+          content,
+          channelId,
+          ...(explicit
+            ? {
+                composerRun: {
+                  cliId: 'codex' as const,
+                  model: 'explicit-sentinel',
+                  thinkingLevel: 'low' as const,
+                },
+              }
+            : {}),
+        });
+        return master.sessionRunner.getBinding(session.id, channelId);
+      };
+      assert.equal(
+        (await send('Review my selection', true))?.model,
+        'explicit-sentinel',
+      );
+      const resumed = await send('Continue the authorized repair');
+      assert.equal(resumed?.model, 'gpt-6-luna');
+      assert.equal(resumed.providerSessionId, 'native-gpt-6-luna');
+      assert.equal(
+        master.gateway.listAgents().find(a => a.id === legacy.id)?.modelId,
+        'legacy-sentinel',
+      );
+    } finally {
+      await runtime.stop();
+      rmSync(root, {recursive: true, force: true});
+    }
+  },
+);
