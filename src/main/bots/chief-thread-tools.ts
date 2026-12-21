@@ -34,7 +34,7 @@ import {
 } from '../spec-workflow/acceptance-draft.ts';
 import {isProjectSessionId} from '../../shared/session-id-prefixes.ts';
 import {nodeDispatchBlock} from '../verification/testing/node-acceptance.ts';
-import {reviewInstructions} from '../verification/testing/quality-findings.ts';
+import {candidateReviewInstructions} from '../verification/testing/quality-findings.ts';
 import {integrateConcurrentTask} from '../spec-workflow/frozen-integration.ts';
 import {runFrozenChecks} from '../spec-workflow/frozen-checks.ts';
 import {WorktreeLockManager} from '../git/worktree-lock.ts';
@@ -5073,7 +5073,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           ? await master.runAcceptance.reviewInput(orchMeta.taskId)
           : null;
       if (review) {
-        instruction += `\n\n${reviewInstructions}\n${JSON.stringify({revision: review.revision, criteria: review.criteria, measurements: review.measurements, diff: review.diff, openFindings: review.openFindings, repairs: review.repairs})}`;
+        instruction += `\n\n${candidateReviewInstructions(!!review.frozenObligations)}\n${JSON.stringify({revision: review.revision, criteria: review.criteria, frozenObligations: review.frozenObligations, measurements: review.measurements, diff: review.diff, openFindings: review.openFindings, repairs: review.repairs})}`;
       }
       const qualityEvidence =
         orchMeta && !discussionOnly

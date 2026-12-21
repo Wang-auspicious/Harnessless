@@ -16,12 +16,12 @@ const requirement = /\bREQ-[\w-]+\b/g;
 const decisions =
   /撤销|取消|不再|移除|删除|不需要|排除|改[成为]|更改|改成|(?:明确|批准|同意).{0,16}(?:范围|取舍|不做|暂缓|豁免)|\b(?:replace|withdraw|remove|exclude|instead|no longer|waive|change|drop)\b/i;
 export const extractionInstructions = [
-  'PM: In prd.md include exactly one fenced source-map block. Use every nonblank source line ID given in Business request. One row per independently verifiable obligation, repeat the line ID for independent subconditions. Shared constraints can have multiple rows, one per applicable REQ-ID. A prohibition gets a separate prohibit row. Write in the user language except literal schema fields and identifiers. Keep the same row order on revision.',
+  'PM: In prd.md include exactly one fenced source-map block. Use every nonblank source line ID given in Business request. One row per independently verifiable obligation, repeat the line ID for independent subconditions. Split a list of invalid inputs or prohibited outcomes into individually testable rows under the same REQ-ID. Shared constraints can have multiple rows, one per applicable REQ-ID. A prohibition gets a separate prohibit row. Write in the user language except literal schema fields and identifiers. Keep the same row order on revision.',
   'Inside the source-map fence every active row has four mandatory fields: S1.3 REQ-01 must normalized obligation (replace with real line and registered ID, even for engineering constraints). Use must, prohibit, should, may, not EARS syntax inside this fence. Optional type suffix e.g. must:interaction. Keep numeric limits, sets, units, defaults, polarity, ordering and flexible qualifications intact. Do not reproduce private user text.',
   'Headings and non-requirements: S1.2 context rationale. For a superseded or excluded clause only: S1.5 replaced S2.1 rationale OR S1.5 excluded S2.1 rationale (requires an explicit later user decision). Unresolved contradictions: S1.6 conflict question. All active registered IDs also appear in the PRD narrative. This block is an index, not a separate task list.',
 ].join(' ');
 export const sourceTestInstructions =
-  'Use only the listed taskIds verbatim, including their stage number. Never infer sequential taskIds. For every required automated criterion map the ID to an exact executable test title in acceptanceCases in a suite named Module/Name. Keep manual and workflow audit steps in the narrative. Include sourceIds on EACH criterion in the acceptance-plan block, e.g. "sourceIds":["S1.3","S1.4"]. Use only the PM source-map lines belonging to the same registered REQ-ID. Cover every mandatory and prohibited clause with a concrete required executable assertion. A line ID means all its obligations for that requirement. Use individual U1.3.1 atom IDs instead for subsets. Group compatible checks; do not invent cases or one task per source. Preserve explicit exceptions and existing required checks.';
+  'Use only the listed taskIds verbatim, including their stage number. Never infer sequential taskIds. For every required automated criterion map the ID to an exact executable test title in acceptanceCases in a suite named Module/Name. Keep manual and workflow audit steps in the narrative. Include sourceIds on EACH criterion in the acceptance-plan block, e.g. "sourceIds":["S1.3","S1.4"]. Use only the PM source-map lines belonging to the same registered REQ-ID. Cover every mandatory and prohibited clause with a concrete required executable assertion. A line ID means all its obligations for that requirement. Use individual U1.3.1 atom IDs instead for subsets. Group compatible checks only when every subcondition has a specific action and an observable result. Map user-facing sequences and failure paths to a check at the actual interaction boundary. A state transition tested in isolation does not prove the interface reaches that state correctly. Do not invent cases or one task per source. Preserve explicit exceptions and existing required checks.';
 export const sourceSpecInstructions =
   'Link each active REQ-ID to the corresponding normative clauses of a modular spec. Use exact limits, sets, defaults and exceptions from the source-map. Keep task grouping separate from the number of clauses.';
 export function authorInstructions(path: string) {
@@ -414,7 +414,17 @@ export function traceInputs(
     const cases = checks.flatMap(c =>
       suites.flatMap(([key, s]) =>
         Object.hasOwn(s.acceptanceCases, c.id)
-          ? [{key, id: c.id, task: c.taskId, test: s.acceptanceCases[c.id]}]
+          ? [
+              {
+                key,
+                id: c.id,
+                task: c.taskId,
+                test: s.acceptanceCases[c.id],
+                framework: s.framework,
+                level: s.level,
+                files: s.files,
+              },
+            ]
           : [],
       ),
     );

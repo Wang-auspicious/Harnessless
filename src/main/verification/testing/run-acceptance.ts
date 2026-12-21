@@ -38,6 +38,7 @@ import {
   traceTable,
 } from '../../spec-workflow/requirement-trace.ts';
 import {reviewDocuments} from '../../spec-workflow/change-package-documents.ts';
+import {sourceReviewMap} from '../../spec-workflow/source-review.ts';
 import {
   boundTaskExecution,
   frozenExecution,
@@ -1990,8 +1991,14 @@ export class RunAcceptance {
       for (const result of proof.measurements ?? [])
         measurements.set(result.criterionId, result);
     }
+    const obligations = workflow.userInput
+      ? requireTrace(workflow, reviewDocuments(workflow), 'tasks_and_test')
+      : undefined;
     return {
       environment,
+      ...(obligations && {
+        frozenObligations: sourceReviewMap(obligations, redact),
+      }),
       measurements: [...measurements.values()],
       previousEvidenceId: previous?.id,
       ...(incremental && {incremental}),

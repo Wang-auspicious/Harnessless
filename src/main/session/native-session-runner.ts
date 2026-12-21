@@ -137,7 +137,7 @@ import {
   type BatchReply,
 } from '../verification/testing/review-batches.ts';
 import {
-  reviewInstructions,
+  candidateReviewInstructions,
   reviewFindings,
 } from '../verification/testing/quality-findings.ts';
 import type {RunAcceptance} from '../verification/testing/run-acceptance.ts';
@@ -4760,6 +4760,9 @@ export class NativeSessionRunner {
                 const hash = (s: string) =>
                   createHash('sha256').update(s).digest('hex');
                 const {previousEvidenceId: prior, ...material} = revInput;
+                const reviewInstructions = candidateReviewInstructions(
+                  !!revInput.frozenObligations,
+                );
                 const checkRoute = () => {
                   const current = this.bots.get(reviewer.id);
                   if (
@@ -4917,6 +4920,7 @@ export class NativeSessionRunner {
                           userPrompt: JSON.stringify({
                             revision: revInput.revision,
                             criteria: revInput.criteria,
+                            frozenObligations: revInput.frozenObligations,
                             measurements: revInput.measurements,
                             openFindings: scope.openFindings,
                             incremental: revInput.incremental,
