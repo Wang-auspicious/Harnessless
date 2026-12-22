@@ -21,7 +21,11 @@ import {
 } from '../verification/testing/node-acceptance.ts';
 import {readNodeScreenshots} from '../verification/testing/run-acceptance.ts';
 import {matchesFrozenProject} from '../verification/testing/frozen-project-records.ts';
-import {permittedSource, projectFilesCurrent, readLocalSource} from './local-task-files.ts';
+import {
+  permittedSource,
+  projectFilesCurrent,
+  readLocalSource,
+} from './local-task-files.ts';
 import {BrowserArtifacts} from '../verification/testing/executor.ts';
 import {projectSessionPlan} from '../session/session-plan-projection.ts';
 import {SpecWorkflowStore} from './spec-workflow-store.ts';
@@ -167,14 +171,24 @@ async function bindProjectFiles(
   tree: string,
 ) {
   const {repo, plan} = context;
-  if (plan.rows.some(row => row.id !== plan.task.id && !plan.dependencies.has(row.id)))
+  if (
+    plan.rows.some(
+      row => row.id !== plan.task.id && !plan.dependencies.has(row.id),
+    )
+  )
     throw Error('仅覆盖全部模块的终验任务可登记项目目录复测。');
   const files: Record<string, string> = {};
   for (const row of plan.rows) {
     for (const file of row.scope ?? []) {
-      if (!permittedSource(file)) throw Error('不支持项目目录复测的文件：' + file);
+      if (!permittedSource(file))
+        throw Error('不支持项目目录复测的文件：' + file);
       const source = readLocalSource(repo.localPath, file, 512 * 1024);
-      const blob = await git.readTreeFile(repo.localPath, tree, file, 512 * 1024);
+      const blob = await git.readTreeFile(
+        repo.localPath,
+        tree,
+        file,
+        512 * 1024,
+      );
       if (source === null || lines(source) !== lines(blob.toString('utf8')))
         throw Error('项目交付文件与终验提交不一致：' + file);
       files[file] = sha256Text(source);
@@ -192,10 +206,23 @@ async function checkProjectRoot(
 ) {
   const {repo, workflow, base} = context;
   const root = repo.localPath;
-  const dirty = await git.git(root, ['status', '--porcelain=v1', '--untracked-files=all']);
+  const dirty = await git.git(root, [
+    'status',
+    '--porcelain=v1',
+    '--untracked-files=all',
+  ]);
   if (
-    (await git.git(root, ['--no-replace-objects', 'rev-parse', 'HEAD'])).trim() !== base.origin ||
-    !(await matchesFrozenProject(git, workflow, base.origin, dirty, [], Object.keys(files))) ||
+    (
+      await git.git(root, ['--no-replace-objects', 'rev-parse', 'HEAD'])
+    ).trim() !== base.origin ||
+    !(await matchesFrozenProject(
+      git,
+      workflow,
+      base.origin,
+      dirty,
+      [],
+      Object.keys(files),
+    )) ||
     !projectFilesCurrent(root, files)
   )
     throw Error('项目基线、已登记文件或工作区状态已变化。');
@@ -324,9 +351,20 @@ async function checkLocalTree(
       [],
       signal,
     );
-  const checked = await git.verifyTree(root, worktreesRoot, parent, tree, execute);
+  const checked = await git.verifyTree(
+    root,
+    worktreesRoot,
+    parent,
+    tree,
+    execute,
+  );
   let result = checked.result;
-  if (projectFiles && !checked.inputsChanged && !result.timedOut && result.exitCode === 0) {
+  if (
+    projectFiles &&
+    !checked.inputsChanged &&
+    !result.timedOut &&
+    result.exitCode === 0
+  ) {
     await checkProjectRoot(git, context, projectFiles);
     runs.length = 0;
     images.length = 0;

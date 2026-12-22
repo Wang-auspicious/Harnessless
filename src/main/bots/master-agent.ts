@@ -1439,7 +1439,11 @@ export class MasterAgentEngine {
         name => name !== '.git' && name !== '.gitignore',
       );
       if (entries.length === 0) {
-        writeFileSync(join(absPath, 'README.md'), bootstrapReadme(folderName), 'utf8');
+        writeFileSync(
+          join(absPath, 'README.md'),
+          bootstrapReadme(folderName),
+          'utf8',
+        );
       }
       await this.worktrees.ensureGitRepoInitialized(
         absPath,

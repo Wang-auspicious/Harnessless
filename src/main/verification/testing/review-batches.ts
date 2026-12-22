@@ -36,7 +36,9 @@ export async function reviewParts(
   const parts: string[] = [];
   const nodeTests = new Set(
     [...(suites?.values() ?? [])].flatMap(s =>
-      s.framework === 'node' && !s.double && Object.keys(s.acceptanceCases).length
+      s.framework === 'node' &&
+      !s.double &&
+      Object.keys(s.acceptanceCases).length
         ? s.files
         : [],
     ),
@@ -51,9 +53,13 @@ export async function reviewParts(
       '--',
       path,
     ]);
-    const fileLimit = nodeTests.has(path) &&
-      section.startsWith('diff --git a/' + path + ' b/' + path + '\nnew file mode 100644\n')
-        ? 2 * limit : limit;
+    const fileLimit =
+      nodeTests.has(path) &&
+      section.startsWith(
+        'diff --git a/' + path + ' b/' + path + '\nnew file mode 100644\n',
+      )
+        ? 2 * limit
+        : limit;
     if (
       !section.startsWith('diff --git ') ||
       section.length > fileLimit ||
@@ -493,12 +499,13 @@ export function needsEvidenceCorrection(input: Review, text: string) {
     return (
       ids.size > 0 &&
       value.revision === input.revision &&
-      value.approved === true &&
       Array.isArray(value.findings) &&
       !value.findings.length &&
       Array.isArray(value.rechecks) &&
-      value.rechecks.length === ids.size &&
-      value.rechecks.every((r: {id: string}) => ids.delete(r.id)) &&
+      ((value.approved === false && !value.rechecks.length) ||
+        (value.approved === true &&
+          value.rechecks.length === ids.size &&
+          value.rechecks.every((r: {id: string}) => ids.delete(r.id)))) &&
       !reviewFindings('format', input, text).valid
     );
   } catch {

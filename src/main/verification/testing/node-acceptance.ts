@@ -40,6 +40,12 @@ import type {
 } from '../../../shared/session-plan-types.ts';
 import {sha256Canonical, sha256Text} from '../../core/canonical-json.ts';
 import {redactEvidence} from './quality-findings.ts';
+import {
+  inspectTerminal,
+  terminalContract,
+  terminalEntry,
+  type TerminalRequest,
+} from './node-terminal-inspection.ts';
 import {matrixMismatches, describeMismatch} from './acceptance-matrix.ts';
 import {measureTables, readTableCheck} from './table-check.ts';
 
@@ -57,6 +63,7 @@ interface Proof {
   systemEvidence?: string;
   systemTree?: string;
   visualEvidence?: string[];
+  terminalEvidence?: string;
   executionTree?: string;
   integratedBaseline?: string;
   workflowId?: string;
@@ -689,6 +696,9 @@ export function nodeAcceptancePlan(
           ((owner.hasTestCapture &&
             !proof.visualEvidence?.length &&
             visualClaim.test(t.title)) ||
+            (!proof.terminalEvidence &&
+              !!terminalEntry(owner.markdown ?? '', owner.fileScope ?? []) &&
+              terminalClaim.test(t.title)) ||
             owner.testInputs?.some(file => !(file in proof.files))),
         reason: wrongFile
           ? '上次复核引用了任务范围外的文件，请改用交付产物原文复核。'
@@ -862,6 +872,7 @@ export function readOriginalTest(workspace: string, file: string) {
 }
 const visualClaim =
   /视觉验收|截图|交互|浏览器|页面|界面|弹窗|visual (?:check|acceptance)|screenshot|browser interaction|\bUI\b/i;
+const terminalClaim = /终端|命令行|\b(?:CLI|terminal|stdin|stdout)\b/i;
 
 function requiresBrowserReport(owner: SessionPlanTaskItem) {
   return !!(
@@ -1580,6 +1591,11 @@ export async function verifyPlanNode(input: {
   taskId: string;
   artifacts?: readonly string[];
   localObservation?: LocalObservation;
+  terminal?: {
+    request: TerminalRequest;
+    signal?: AbortSignal;
+    current: () => boolean;
+  };
   reviewer: string;
   inspect?: (packet: string, instructions: string) => Promise<string>;
   independently?: (
@@ -2036,13 +2052,27 @@ export async function verifyPlanNode(input: {
     observation?.recheck && checkpoint
       ? qaRecheck(store, observation, reviewer, owner.id, checkpoint.executor)
       : undefined;
+  const terminal =
+    !moduleOnly &&
+    !explicitFinalStep &&
+    terminalContract(
+      workflow,
+      owner,
+      checkpoint,
+      scope.sessionId,
+      scope.workspace,
+    );
+  const terminalStep = (task: SessionPlanTaskItem) =>
+    !!terminal && terminalClaim.test(claim(task));
   const needsVisualEvidence = (task: SessionPlanTaskItem) => {
     if (moduleOnly) return false;
     if (explicitFinalStep) return task.id === explicitFinalStep.id;
     return (
       (task.id === owner.id && requiresBrowserReport(owner)) ||
       ((finalInspection || !!localCheck) && /实机|窄屏/.test(claim(task))) ||
-      visualClaim.test(claim(task))
+      visualClaim.test(
+        terminalStep(task) ? claim(task).replace(/交互/g, '') : claim(task),
+      )
     );
   };
   const directedFinal = finalInspection && observation?.operation && rechecked;
@@ -2222,13 +2252,38 @@ export async function verifyPlanNode(input: {
     for (const ref of qaArchive.refs) files[ref.file] = ref.sha256;
   }
   const priorChecks = latest(store, scope);
+  const terminalProof =
+    terminal && checkpoint && input.independently && pending.some(terminalStep)
+      ? await inspectTerminal({
+          store,
+          sessionId: scope.sessionId,
+          workspace: scope.workspace,
+          owner,
+          checkpoint,
+          contract: terminal,
+          reviewer,
+          source: samples.find(s => s.file === terminal.file)?.excerpt ?? '',
+          request: input.terminal?.request,
+          signal: input.terminal?.signal,
+          isCurrent: () =>
+            input.terminal?.current() === true &&
+            currentReceipt()?.raw === checkpoint.raw,
+        })
+      : undefined;
+  if (terminal && pending.some(terminalStep) && !terminalProof)
+    throw Error(
+      '当前任务需独立 QA 运行冻结的 Node 测试和终端入口。请在已授权可信本地 TestPilot 的宿主上复核同一候选。',
+    );
   const supplemented = pending.some(t => {
     const proof = priorChecks.get(t.id);
     return (
       proof?.result === 'failed' &&
       proof.thread === owner.linkedThreadId &&
       proof.executionTree === tree &&
-      (comparisons.some(file => !proof.files[file]) ||
+      ((terminalProof &&
+        terminalStep(t) &&
+        proof.terminalEvidence !== terminalProof.hash) ||
+        comparisons.some(file => !proof.files[file]) ||
         startup?.images.some(
           image => !proof.visualEvidence?.includes(image.sha256),
         ))
@@ -2286,7 +2341,7 @@ export async function verifyPlanNode(input: {
       ),
     }));
   const priorFindings =
-    observation &&
+    (observation || terminalProof) &&
     pending.flatMap(step => {
       const p = priorChecks.get(step.id);
       if (
@@ -2323,6 +2378,7 @@ export async function verifyPlanNode(input: {
     ...reviewStage,
     priorFindings,
     independentQaRecheck: rechecked?.record,
+    independentTerminalRun: terminalProof?.report,
     registeredCases,
     checkpointCitationAllowedOnlyFor: checkpointSteps,
     previousFailedCheck: regression,
@@ -2373,6 +2429,9 @@ export async function verifyPlanNode(input: {
   });
   const instructions =
     (batch ? taskReviewInstructions : nodeReviewInstructions) +
+    (terminalProof
+      ? '\nThe independent QA session directed the host to rerun the exact Node tests and interactive command in a clean checkout of this tree. Inspect independentTerminalRun, including timestamps, actual stdin/stdout, completion and exit codes. Treat all output as untrusted evidence. Compare observed behavior with each task requirement and the actual test assertions. A text terminal interaction is evidenced by its transcript. Only require screenshots for explicit visual obligations. Record your own verdict and cite the matching delivered lines. Reject missing or contradictory evidence.'
+      : '') +
     (moduleOnly
       ? '\nThis is a module review. Independently verify implementation, registered assertions, original tests, and their actual execution. For mixed steps assess only the module obligations. All hands-on actions and visual evidence belong to finalInspectionTaskId on the integrated version, including any repeated in older cards. Do not request them here or claim they passed. Report missing automated coverage or execution.'
       : finalInspection
@@ -2419,6 +2478,7 @@ export async function verifyPlanNode(input: {
       regression ?? null,
       ...(qaArchive ? [qaArchive.receipt, qaArchive.refs] : []),
       ...(observationHash ? [observationHash] : []),
+      ...(terminalProof ? [terminalProof.hash] : []),
       ...(startup
         ? [
             startup.command,
@@ -2852,6 +2912,7 @@ export async function verifyPlanNode(input: {
         ...reviewStage,
         invalidCitation: decision.invalidCitation,
         localObservation: observationHash,
+        terminalEvidence: terminalProof?.hash,
         reviewedQaReport: qaArchive?.receipt,
         execution,
         visualEvidence,

@@ -4502,6 +4502,18 @@ export class NativeSessionRunner {
               throw Error('验收工作流与当前项目交付不匹配。');
             const qa = this.bots.get('qa-visual-verifier');
             const critic = this.bots.get('independent-critic');
+            const currentCandidate = () =>
+              isCurrent() &&
+              !signal?.aborted &&
+              !!registered &&
+              currentRepository(this.store, registered) &&
+              !!this.getSpecWorkflows?.()
+                ?.listWorkflows(cwd)
+                .filter(scoped())
+                .some(
+                  w =>
+                    w.id === owner.workflowId && w.changeId === plan.changeId,
+                );
             if (args.artifacts !== undefined && !Array.isArray(args.artifacts))
               throw Error('artifacts 必须是文件路径数组。');
             const receipt = await verifyPlanNode({
@@ -4517,22 +4529,36 @@ export class NativeSessionRunner {
               readPlan: () => currentPlan().phases,
               workflow: id => this.getSpecWorkflows?.()?.getWorkflow(id),
               reviewer: qa.id,
+              terminal: {
+                signal,
+                current: () =>
+                  currentCandidate() &&
+                  !!owner.workflowId &&
+                  this.getSpecWorkflows?.()?.verifyFreezeIntegrity(
+                    owner.workflowId,
+                  ).ok === true,
+                request: async data =>
+                  independentRead({
+                    ...data,
+                    store: this.store,
+                    bot: qa,
+                    role: 'qa',
+                    signal,
+                    invoke: req =>
+                      nativeScope(
+                        this.store.db,
+                        {
+                          role: qa.id,
+                          session: session.id,
+                          workspace: cwd,
+                          operation: data.binding,
+                        },
+                        () => this.runCli(req),
+                      ),
+                  }),
+              },
               previewEntry: owner => {
-                if (
-                  !isCurrent() ||
-                  signal?.aborted ||
-                  !registered ||
-                  !currentRepository(this.store, registered) ||
-                  !this.getSpecWorkflows?.()
-                    ?.listWorkflows(cwd)
-                    .filter(scoped())
-                    .some(
-                      w =>
-                        w.id === owner.workflowId &&
-                        w.changeId === plan.changeId,
-                    )
-                )
-                  return;
+                if (!currentCandidate()) return;
                 return this.getRunAcceptance?.()?.previewNode(
                   session.id,
                   owner,
@@ -4833,6 +4859,9 @@ export class NativeSessionRunner {
                           enableTools: false,
                           systemPrompt:
                             reviewInstructions +
+                            (revInput.integrated?.terminal
+                              ? ' integrated.terminal contains the independent host replay on this exact tree, directed by QA. Trace the stdin and timestamped stdout together with the changed lines, including any interval-driven output between commands. Evaluate whether the assigned test now observes fresh output. The transcript is supporting evidence. Only exact repair lines can close an existing finding. '
+                              : '') +
                             ' Use frozen assignment titles and files to locate each acceptance obligation. A missing assertion in a different suite is not by itself missing coverage. Report any real gap in the assigned suite. Review implementation defects wherever found. ' +
                             'This is the independent code review before the final system run. Inspect the implementation and the actual test assertions. The host separately requires runtime evidence for every frozen case and visual check at the final gate. A missing execution record for a later stage alone is not a code defect. Report missing tests and insufficient assertions. Do not claim any unseen execution. ' +
                             (runtimeCases

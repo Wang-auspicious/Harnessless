@@ -488,7 +488,8 @@ export function boundTaskExecution(
     const projectFiles: Record<string, string> | undefined = local
       ? cp.localCheck.projectFiles
       : undefined;
-    if (projectFiles && !projectFilesCurrent(repo.localPath, projectFiles)) return;
+    if (projectFiles && !projectFilesCurrent(repo.localPath, projectFiles))
+      return;
     const executor =
       local ??
       (typeof row.worker === 'string' && row.mode !== 'local_verification'

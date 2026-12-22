@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {
   checkBatchReview,
+  needsEvidenceCorrection,
   browserRecheck,
   nodeAssertionExcerpts,
   referencedSuiteFile,
@@ -10,6 +11,43 @@ import {
   sourceDispute,
   pairSourceWithChecks,
 } from '../../src/main/verification/testing/review-batches.ts';
+
+test('an unexplained repair rejection needs correction and a reason cannot resolve a finding', () => {
+  const issue = {id: '171dca572d60e0d3c674', openedRevision: 'before'};
+  const input = {
+    revision: 'after',
+    openFindings: [issue],
+    criteria: [],
+    parts: ['+  render();'],
+    repairs: {before: '+  render();'},
+  } as unknown as Parameters<typeof checkBatchReview>[1];
+  const rejection = {
+    approved: false,
+    revision: 'after',
+    findings: [],
+    rechecks: [],
+  };
+  const empty = JSON.stringify(rejection);
+  assert.equal(checkBatchReview('review', input, empty).valid, false);
+  assert.equal(needsEvidenceCorrection(input, empty), true);
+  const reason =
+    '171dca572d60e0d3c674 The display still repeats the initial value.';
+  const explained = JSON.stringify({...rejection, unresolvedReason: reason});
+  const result = checkBatchReview('review', input, explained);
+  assert.equal(result.valid, true);
+  assert.equal(result.approved, false);
+  assert.equal(result.unresolvedReason, reason);
+  assert.deepEqual(result.findings, [issue]);
+  assert.equal(needsEvidenceCorrection(input, explained), false);
+  assert.equal(
+    checkBatchReview(
+      'review',
+      input,
+      JSON.stringify({...rejection, approved: true, unresolvedReason: reason}),
+    ).approved,
+    false,
+  );
+});
 
 test('a conflicting review needs an unchanged batch, a signed prior fix and fresh source evidence', () => {
   const file = 'src/limit.mjs';

@@ -6,6 +6,10 @@ import {linkSync, mkdirSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {withVerificationDirectory} from '../../src/main/verification/sandbox/verification-directory.ts';
 import {readNodeScreenshots} from '../../src/main/verification/testing/run-acceptance.ts';
+import {
+  readTerminalSteps,
+  terminalEntry,
+} from '../../src/main/verification/testing/node-terminal-inspection.ts';
 import {guardCandidatePatch} from '../../src/main/daemon/runtime-watchdog.ts';
 import {
   bootstrapTaskIssues,
@@ -17,6 +21,29 @@ import {
   frozenTestFiles,
 } from '../../src/main/spec-workflow/initial-verification.ts';
 import {summarizeSessionPlan} from '../../src/shared/session-plan-types.ts';
+
+test('a terminal inspection pins one in-scope entry and only accepts bounded stdin lines', () => {
+  const entry = (command: string) =>
+    terminalEntry('独立 QA 运行终端交互\r\n' + command + '\r\n', [
+      'src/main.mjs',
+      'src/other.js',
+      'test/main.test.js',
+    ]);
+  assert.equal(entry('node src/main.mjs'), 'src/main.mjs');
+  assert.equal(entry('node src/main.mjs && node src/other.js'), undefined);
+  assert.equal(entry('node src/main.mjs\nnode src/other.js'), undefined);
+  assert.equal(entry('node src/elsewhere.mjs'), undefined);
+  assert.equal(entry('node test/main.test.js'), undefined);
+  const step = {after: 'ready', waitMs: 250, input: 'continue'};
+  const packet = (input: string) => JSON.stringify({steps: [{...step, input}]});
+  assert.deepEqual(readTerminalSteps(packet('continue')), [step]);
+  assert.throws(() => readTerminalSteps(packet('continue\nquit')));
+  assert.throws(() =>
+    readTerminalSteps(
+      JSON.stringify({steps: [step], command: 'node src/other.js'}),
+    ),
+  );
+});
 
 test('a frozen regression migration can only replay explicitly named dependency checks before its own check', () => {
   const md = [

@@ -66,7 +66,11 @@ test('migration rebases only declared Node imports into a new matching test', ()
   assert.equal(retainsNodeMigration(expected, 'App/State', update), true);
   assert.equal(retainsNodeMigration(expected, 'Other', update), false);
   assert.equal(
-    retainsNodeMigration(expected, 'App/State', update.replace('app(html)', 'app(null)')),
+    retainsNodeMigration(
+      expected,
+      'App/State',
+      update.replace('app(html)', 'app(null)'),
+    ),
     false,
   );
   const valid = (after: string) =>

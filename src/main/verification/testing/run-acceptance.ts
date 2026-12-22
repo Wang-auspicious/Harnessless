@@ -6,6 +6,7 @@ import {BrowserArtifacts, MAX_TEST_ARTIFACTS} from './executor.ts';
 import {assertCompleteNodeTests} from '../../spec-workflow/frozen-checks.ts';
 import {withVerificationDirectory} from '../sandbox/verification-directory.ts';
 import type {EntryPreview} from './node-acceptance.ts';
+import {terminalReview} from './node-terminal-inspection.ts';
 import {verifyDocumentedStart} from '../../spec-workflow/static-entry-verification.ts';
 import type {SessionPlanTaskItem} from '../../../shared/session-plan-types.ts';
 import {dependencySource} from '../../bots/frozen-recovery.ts';
@@ -739,7 +740,11 @@ export class RunAcceptance {
           !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(cp.commit) ||
           state.checkpoints.some(item => item.origin !== revision) ||
           !(await matchesFrozenProject(
-            this.git, wf, revision, dirty, archived,
+            this.git,
+            wf,
+            revision,
+            dirty,
+            archived,
             Object.keys(bound.receipt.projectFiles ?? {}),
           )) ||
           rootKey(await this.git.commonDirectory(path)) !==
@@ -796,6 +801,14 @@ export class RunAcceptance {
             taskTest: bound.receipt.taskTest,
             output: redact(bound.receipt.output ?? ''),
             event: bound.receipt.eventId,
+            terminal: terminalReview(
+              this.store,
+              sessionId,
+              wf,
+              frozen,
+              bound.id,
+              bound.receipt,
+            ),
           },
         };
       }
@@ -1868,8 +1881,18 @@ export class RunAcceptance {
           (await git(['merge-base', formal.revision, revision])).trim() ===
             formal.revision;
         if (ancestors) {
-          const original = await reviewParts(git, baseline, formal.revision, plan.suites);
-          const prior = await reviewParts(git, baseline, earlier.revision, plan.suites);
+          const original = await reviewParts(
+            git,
+            baseline,
+            formal.revision,
+            plan.suites,
+          );
+          const prior = await reviewParts(
+            git,
+            baseline,
+            earlier.revision,
+            plan.suites,
+          );
           const conflict = sourceDispute(original, prior, formal, earlier);
           if (conflict && original[conflict.index] === parts[conflict.index]) {
             const paired = pairSourceWithChecks(
@@ -1960,7 +1983,7 @@ export class RunAcceptance {
       current.specDigest === input.specDigest &&
       current.previousEvidenceId === input.previousEvidenceId &&
       sha256Canonical(current) === sha256Canonical(input);
-    const {approved, valid, findings} = checkBatchReview(
+    const {approved, valid, findings, unresolvedReason} = checkBatchReview(
       id,
       current ?? input,
       matches ? response : '',
@@ -1994,9 +2017,10 @@ export class RunAcceptance {
             ? 'Candidate, plan or previous review changed while reviewing.'
             : !valid
               ? 'Review response or resolution evidence could not be verified.'
-              : open.length
-                ? `${open.length} independent review findings remain open.`
-                : 'Independent review requires follow-up.',
+              : (unresolvedReason ??
+                (open.length
+                  ? `${open.length} independent review findings remain open.`
+                  : 'Independent review requires follow-up.')),
         reports: [],
         files: [],
       },
