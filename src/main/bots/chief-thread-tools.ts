@@ -7787,14 +7787,22 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             screenshots: images.map(({name, sha256}) => ({name, sha256})),
             command: cmd,
             passed,
-            ...(reason && !result.timedOut && result.exitCode === 0
+            ...(result.outputRejected
               ? {
+                  outputRejected: true,
                   reason:
                     source.language === 'en'
-                      ? 'The command succeeded, but the output failed validation.'
-                      : '命令执行成功，但产物检查未通过。',
+                      ? 'The build output failed validation. The follow-up check did not run.'
+                      : '生成的文件未通过检查，后续验证未执行。',
                 }
-              : {}),
+              : reason && !result.timedOut && result.exitCode === 0
+                ? {
+                    reason:
+                      source.language === 'en'
+                        ? 'The command succeeded, but the output failed validation.'
+                        : '命令执行成功，但产物检查未通过。',
+                  }
+                : {}),
             scope: 'local-source',
             publication: output.id,
             sourceStamp: local.sourceStamp,
