@@ -940,6 +940,8 @@ interface ScopedEditInput {
   readonly timeoutDiagnosis?: {tree: string; signal?: AbortSignal};
   readonly systemRepair?: 'business' | 'acceptance';
   readonly appendTest?: string;
+  readonly returnFile?: string;
+  readonly browserRegression?: string;
   readonly beforeVerification?: (tree: string, content: string) => void;
   readonly incompleteCheck?: (
     category: 'infrastructure' | 'context' | 'diagnosis',
@@ -1211,7 +1213,7 @@ async function runScopedEdit(
   }
   record(
     `Created isolated worktree on branch ${worktree.branchName}. Base: ${worktree.baseCommitSha}. Scope: ${paths.join(', ')}.`,
-    `已创建隔离工作树，分支为 ${worktree.branchName}。基线为 ${worktree.baseCommitSha}，授权范围为 ${paths.join(', ')}。`,
+    `已创建隔离工作树，分支为 ${worktree.branchName}。基线为 ${worktree.baseCommitSha}，授权范围为 ${input.returnFile ?? paths.join(', ')}。`,
   );
   const visualScopeInfo = input.frozen
     ? visualScope(input.frozen, paths)
@@ -1621,7 +1623,10 @@ async function runScopedEdit(
       '已请求实时模型为授权文件生成修改。',
     );
     const testGuidance = input.appendTest
-      ? 'Only append one focused regression to the existing test file for the confirmed review issue. Preserve all earlier test names, code and assertions. Do not duplicate registered cases. Other files are read-only. Submit only an edit with path and append for ' +
+      ? (input.returnFile
+          ? 'Append focused executable regressions for each observed failure in this return. Keep existing fixtures and teardown, use separate isolated contexts for independent scenarios, and keep the frozen suite within its existing time limit. '
+          : 'Only append one focused regression to the existing test file for the confirmed review issue. ') +
+        'Preserve all earlier test names, code and assertions. Do not duplicate registered cases. Other files are read-only. Submit only an edit with path and append for ' +
         input.appendTest +
         '.'
       : input.systemRepair === 'business'
@@ -1740,11 +1745,12 @@ async function runScopedEdit(
       input.frozen && (!input.repair || input.systemRepair)
         ? 'Write allowlist (unchanged existing files may be omitted): ' +
           JSON.stringify(
-            [...sources.keys()].filter(
-              file =>
-                !input.systemRepair ||
-                (input.systemRepair === 'acceptance') ===
-                  file.startsWith('tests/'),
+            [...sources.keys()].filter(file =>
+              input.returnFile
+                ? file === input.returnFile
+                : !input.systemRepair ||
+                  (input.systemRepair === 'acceptance') ===
+                    file.startsWith('tests/'),
             ),
           )
         : '',
@@ -1792,9 +1798,10 @@ async function runScopedEdit(
                 : input.frozen
                   ? {
                       edit:
-                        input.systemRepair &&
-                        (input.systemRepair === 'acceptance') !==
-                          path.startsWith('tests/')
+                        (input.returnFile && input.returnFile !== path) ||
+                        (input.systemRepair &&
+                          (input.systemRepair === 'acceptance') !==
+                            path.startsWith('tests/'))
                           ? 'read only'
                           : content === null
                             ? 'create with content'
@@ -1896,6 +1903,17 @@ async function runScopedEdit(
         !!input.frozen,
         frozenPrefixes,
       );
+      if (
+        input.returnFile &&
+        'edits' in parsed &&
+        (parsed.edits.size !== 1 || !parsed.edits.has(input.returnFile))
+      )
+        return {
+          reason:
+            'Only the explicitly authorized file may change: ' +
+            input.returnFile,
+          retryable: true,
+        };
       if (browserDraft && 'edits' in parsed) {
         const next = parsed.edits.get(browserDraft.path);
         if (next !== undefined) {
@@ -2196,6 +2214,17 @@ async function runScopedEdit(
           '冻结测试只能在原文末尾追加断言，禁止覆盖既有测试。',
         );
     }
+  if (
+    input.returnFile &&
+    (!input.systemRepair ||
+      !input.frozen ||
+      edits.size !== 1 ||
+      !edits.has(input.returnFile))
+  )
+    return failure(
+      'Return scope changed.',
+      '本次退回只允许修改指定的一个文件。',
+    );
   if (input.appendTest) {
     const original = sources.get(input.appendTest)?.replace(/\r\n/g, '\n');
     const updated = edits.get(input.appendTest)?.replace(/\r\n/g, '\n');
@@ -2649,7 +2678,12 @@ async function runScopedEdit(
           verifyCommand,
           timeoutMs,
           input.frozen,
-          input.frozen?.documentationTests ?? [],
+          input.browserRegression
+            ? [
+                ...(input.frozen?.documentationTests ?? []),
+                input.browserRegression,
+              ]
+            : (input.frozen?.documentationTests ?? []),
           undefined,
           undefined,
           (cmd, report) => {

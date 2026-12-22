@@ -341,8 +341,57 @@ describe('Core Domain & Cognitive Memory Invariants', () => {
     const check =
       "await expect(page.getByRole('alert')).toContainText('输入不能为空');";
     assert.equal(browserTests(check).passed, true);
+    const saveFailure =
+      "await expect(page.getByRole('alert')).toContainText('保存失败');";
+    assert.equal(browserTests(saveFailure).passed, true);
+    const before =
+      "await expect(page.getByRole('heading', {name:'Step A'})).toBeVisible();";
+    const after = before.replace('Step A', 'Step B');
+    const confirm = "await page.getByRole('button', {name:'Next'}).click();";
+    const cancel = "page.once('dialog', d => d.dismiss());";
+    const accept = "page.once('dialog', async d => { await d.accept(); });";
+    const clear = "await page.getByRole('button',{name:'Clear'}).click();";
+    const kept = "await expect(page.locator('li')).toHaveCount(1);";
+    const removed = kept.replace('Count(1)', 'Count(0)');
+    const both = cancel + clear + kept + accept + clear + removed;
+    assert.equal(browserTests(both).passed, true);
+    for (const partial of [
+      both.replace(cancel, accept),
+      both.replace(kept, removed),
+      both.replace(accept, ''),
+      both.replace(clear, ''),
+      both.replace(removed, removed.replace('li', 'other')),
+      both.replace('d.dismiss()', 'other.dismiss()'),
+      JSON.stringify(both),
+    ])
+      assert.equal(browserTests(partial).passed, false);
+    const twice = 'await page.mouse.dblclick(x,y);';
+    const tap = 'await page.touchscreen.tap(x,y);';
+    const transition =
+      "await expect(page.getByRole('status')).toHaveText('Saved');" +
+      before +
+      confirm +
+      after;
+    for (const input of [twice, tap + tap])
+      assert.equal(browserTests(input + transition).passed, true);
+    for (const line of [
+      tap + transition,
+      tap + tap.replace('x,y', 'a,b') + transition,
+      twice + before + after,
+      twice + before + confirm + before,
+      twice + before + confirm + before.replace('name:', 'name: '),
+      twice + before + confirm + after.replace('heading', 'button'),
+      twice + before + confirm + after.replace('page.', 'other.'),
+      twice + before + confirm + '/*' + after + '*/',
+      JSON.stringify(twice + transition),
+    ])
+      assert.equal(browserTests(line).passed, false);
     for (const line of [
       '// ' + check,
+      '// ' + saveFailure,
+      "await expect(page.getByText('保存失败')).toHaveText('提交成功');",
+      "await expect(alert).not.toContainText('保存失败');",
+      "await expect(alert).toContainText('保存失败次数为零');",
       JSON.stringify(check),
       "await expect(page.getByText('不能为空')).toHaveText('提交成功');",
       "await expect('不能为空').toHaveText('不能为空');",

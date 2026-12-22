@@ -95,7 +95,9 @@ export interface ForgePreloadBridge {
       | 'runId'
       | 'replay'
       | 'extension'
+      | 'reviewRecovery'
       | 'reportRevision'
+      | 'regression'
     > & {limit?: string; note?: string},
   ): Promise<{notified: boolean}>;
   resolveQualityAcceptance?(input: {

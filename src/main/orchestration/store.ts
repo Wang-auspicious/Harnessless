@@ -7,6 +7,7 @@ import {
 import {
   installCodingBudget,
   TestAppend,
+  ReturnedEdit,
   reserveCoding,
   authorizeCodingRetry,
   type FrozenCard,
@@ -823,14 +824,15 @@ export class OrchestrationStore {
       const quality = this.getTaskQuality(task.id);
       let verificationLimit: number | undefined;
       let returned: ReturnVerification | undefined;
-      let append: TestAppend | undefined;
+      let append: TestAppend | ReturnedEdit | undefined;
       if (quality) {
         if (!this.qualityAdmission)
           throw new Error('Quality admission is unavailable.');
         const admitted = this.qualityAdmission(task, quality);
         if (typeof admitted === 'number') verificationLimit = admitted;
         if (admitted instanceof ReturnVerification) returned = admitted;
-        if (admitted instanceof TestAppend) append = admitted;
+        if (admitted instanceof TestAppend || admitted instanceof ReturnedEdit)
+          append = admitted;
       }
       if (
         task.deps.some(

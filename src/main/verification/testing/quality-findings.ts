@@ -252,6 +252,7 @@ export function reviewFindings(
     revision: string;
     criteria: readonly QualityCriterion[];
     repairs: Readonly<Record<string, string>>;
+    batchDiff?: string;
     sourceEvidence?: SourceDispute;
     supportingAssertions?: readonly string[];
     executedCases?: Readonly<
@@ -283,6 +284,20 @@ export function reviewFindings(
     !Array.isArray(result.findings)
   )
     return invalid();
+  if (input.batchDiff && result.approved) {
+    const {evidence, rationale} = result.basis ?? {};
+    if (
+      typeof evidence !== 'string' ||
+      typeof rationale !== 'string' ||
+      rationale.trim().length < 16 ||
+      !/^(?!\+\+\+|---)[+-].*[\p{L}\d]/u.test(evidence) ||
+      !input.batchDiff
+        .split(/\r?\n/)
+        .some(line => line.trimEnd() === evidence.trimEnd()) ||
+      result.unresolvedReason
+    )
+      return invalid();
+  }
   const raised = new Set<string>();
   let malformed = false;
   for (const item of result.findings) {
@@ -348,7 +363,7 @@ export function reviewFindings(
       issue.openedRevision === input.revision &&
       input.coverageLines?.[issue.id]?.includes(quoted) &&
       typeof check.rationale === 'string' &&
-      check.rationale.trim().length >= 12;
+      check.rationale.trim().length >= (input.batchDiff ? 24 : 12);
     if (
       !issue ||
       raised.has(issue.id) ||
@@ -404,7 +419,12 @@ export function reviewFindings(
     !verified.size &&
     (!result.approved || pending.size) &&
     !(
-      (input.coverageLines || input.sourceEvidence || input.executedCases) &&
+      (input.coverageLines ||
+        input.sourceEvidence ||
+        input.executedCases ||
+        (input.batchDiff &&
+          typeof result.unresolvedReason === 'string' &&
+          result.unresolvedReason.trim().length >= 16)) &&
       !result.approved &&
       pending.size
     )

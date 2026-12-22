@@ -1,3 +1,7 @@
+import {
+  confirmReturnAllowance,
+  hasReturnedRegression,
+} from '../../src/main/verification/testing/candidate-return.ts';
 import {initChiefThreadSchema} from '../../src/main/persistence/chief-thread-schema.ts';
 import {
   browserDraftIssue,
@@ -394,6 +398,176 @@ test('a browser launch interrupted before execution keeps the bound dispatch wit
   } finally {
     db.close();
   }
+});
+
+test('a paired return cannot be split, reordered or redirected to a different file', () => {
+  const targets = ['app', 'browser'].map((code, i) => ({
+    code,
+    taskId: 'card-' + i,
+    threadId: 'thread-' + i,
+    dispatchId: 'prior-' + i,
+    previousCommit: 'rev-' + i,
+    issueId: 'issue-' + i,
+    criterionId: 'AC-' + i,
+    observation: 'observed',
+  }));
+  const nodes = targets.map(({code, dispatchId, criterionId}, i) => ({
+    code,
+    dispatchId,
+    extraNodeRepair: i === 0,
+    restriction: {
+      criterionId,
+      dispatchId,
+      lane: i === 0 ? ('business' as const) : ('acceptance' as const),
+      file: i === 0 ? 'src/app.mjs' : 'tests/site.spec.mjs',
+      attempt: 12,
+      taskId: 'orch-' + i,
+    },
+  }));
+  const expected = {
+    reviewDispatchId: 'review',
+    systemDispatchId: 'system',
+    nodes,
+  };
+  const chosen = {...expected, note: 'Only this candidate'};
+  assert.deepEqual(confirmReturnAllowance(expected, targets, chosen), chosen);
+  assert.throws(() =>
+    confirmReturnAllowance(expected, targets.slice(0, 1), {
+      ...chosen,
+      nodes: nodes.slice(0, 1),
+    }),
+  );
+  assert.throws(() =>
+    confirmReturnAllowance(expected, targets.slice().reverse(), chosen),
+  );
+  const changed = structuredClone(chosen);
+  changed.nodes[1]!.restriction.file = 'tests/other.spec.mjs';
+  assert.throws(() => confirmReturnAllowance(expected, targets, changed));
+  assert.throws(() =>
+    confirmReturnAllowance(
+      expected,
+      targets.map(t => ({...t, criterionId: 'AC-other'})),
+      chosen,
+    ),
+  );
+});
+
+test('a paired browser edit requires the upstream implementation to have passed the protected suite on its own tree', () => {
+  const file = 'tests/browser.spec.mjs';
+  const tree = 'a'.repeat(40);
+  const repair = {
+    lane: 'business' as const,
+    evidenceId: 'run',
+    issueId: 'issue',
+  };
+  const browserRegression = {
+    tree,
+    command: 'npx playwright test tests/browser.spec.mjs',
+    passed: 3,
+    casesDigest: 'b'.repeat(64),
+  };
+  const integrated = {tree, systemRepair: {...repair, browserRegression}};
+  assert.ok(hasReturnedRegression(integrated, file));
+  assert.equal(
+    hasReturnedRegression({tree, systemRepair: repair}, file),
+    false,
+  );
+  assert.equal(
+    hasReturnedRegression({...integrated, tree: 'c'.repeat(40)}, file),
+    false,
+  );
+  assert.equal(
+    hasReturnedRegression(integrated, 'tests/other.spec.mjs'),
+    false,
+  );
+  assert.equal(
+    hasReturnedRegression(
+      {
+        tree,
+        systemRepair: {
+          ...repair,
+          browserRegression: {...browserRegression, passed: 0},
+        },
+      },
+      file,
+    ),
+    false,
+  );
+});
+
+test('an additional browser observation binds both case sets and the actual upstream worker candidate', () => {
+  const file = 'tests/browser.spec.mjs';
+  const request = {
+    sessionId: 's',
+    repoId: 'r',
+    workflowId: 'w',
+    evidenceId: 'qa',
+    dispatchId: 'prior',
+    revision: '1'.repeat(40),
+    tree: '2'.repeat(40),
+    file: 'src/app.mjs',
+    observation: 'observed failure',
+    digest: 'a'.repeat(64),
+    comparison: {suite: 'b'.repeat(64), total: 2},
+  };
+  const original = {
+    tree: request.tree,
+    command: 'npx playwright test ' + file,
+    passed: 3,
+    casesDigest: 'c'.repeat(64),
+  };
+  const baseline = {
+    revision: request.revision,
+    tree: request.tree,
+    suite: request.comparison.suite,
+    casesDigest: 'd'.repeat(64),
+    passed: 1,
+    failedCases: ['tap'],
+    logDigest: 'e'.repeat(64),
+    durationMs: 1100,
+  };
+  const candidate = '3'.repeat(40),
+    tree = '4'.repeat(40);
+  const success = {
+    ...baseline,
+    revision: candidate,
+    tree,
+    passed: 2,
+    failedCases: [],
+    logDigest: 'f'.repeat(64),
+  };
+  const gate = {request, baseline, original};
+  const repaired = {...original, tree};
+  const check = (comparison: typeof baseline | undefined, browser = repaired) =>
+    hasReturnedRegression(
+      {
+        candidate,
+        tree,
+        systemRepair: {
+          lane: 'business',
+          evidenceId: 'qa',
+          issueId: 'issue',
+          browserRegression: {...browser, comparison},
+        },
+      },
+      file,
+      gate,
+    );
+  assert.ok(check(success));
+  assert.equal(check(undefined), false);
+  for (const change of [
+    {revision: request.revision},
+    {tree: request.tree},
+    {casesDigest: original.casesDigest},
+    {suite: request.digest},
+    {logDigest: baseline.logDigest},
+    {passed: 1, failedCases: ['tap']},
+  ])
+    assert.equal(check({...success, ...change}), false);
+  assert.equal(
+    check(success, {...repaired, casesDigest: baseline.casesDigest}),
+    false,
+  );
 });
 
 function prepareFrozenRetries(db: DatabaseSync) {

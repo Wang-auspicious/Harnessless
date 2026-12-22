@@ -1,7 +1,16 @@
 import {DatabaseSync} from 'node:sqlite';
 import {ForgeStore} from '../../src/main/persistence/database.ts';
+import {SessionJournalStore} from '../../src/main/session/session-journal-store.ts';
+import {
+  nativeAttempt,
+  nativeScope,
+} from '../../src/main/providers/native-usage.ts';
+import {sha256Canonical} from '../../src/main/core/canonical-json.ts';
 import {
   grantReportRevision,
+  interruptedReportRead,
+  linkReportReview,
+  linkedReportReview,
   reserveReportRead,
 } from '../../src/main/verification/testing/qa-report-revision.ts';
 import {mkdtempSync, rmSync} from 'node:fs';
@@ -285,9 +294,166 @@ test('a rejected QA report has at most one authorized observation and one pair a
     assert.throws(() => reserve('review', {rejected: 'new'}), /单次授权/);
     reserve('review');
     assert.throws(() => reserve('review'), /单次授权/);
+    const citation = {
+      ...revision,
+      evidenceId: 'run-B',
+      citationReview: {images: 15, digest: 'a'.repeat(64)},
+    };
+    const post = {
+      id: 'post-citation',
+      authorKind: 'human' as const,
+      parentPostId: null,
+      sessionId: 'session',
+      channelId: 'channel',
+      content: 'Review the stored evidence only.',
+    };
+    assert.throws(() => linkReportReview(store, post, 'workflow', citation));
+    grantReportRevision(store, citation, 'One unchanged report review');
+    assert.equal(linkedReportReview(store, post), undefined);
+    linkReportReview(store, post, 'workflow', citation);
+    store.close();
+    store = new ForgeStore(file, {enableWalWorker: false});
+    assert.deepEqual(linkedReportReview(store, post), {
+      revision: citation,
+      workflowId: 'workflow',
+    });
+    assert.equal(
+      linkedReportReview(store, {...post, id: 'other-post'}),
+      undefined,
+    );
+    for (const changed of [
+      {channelId: 'elsewhere'},
+      {content: 'changed'},
+      {sessionId: 'other'},
+    ])
+      assert.throws(() => linkedReportReview(store, {...post, ...changed}));
+    assert.throws(() => linkReportReview(store, post, 'workflow', citation));
+    const review = () =>
+      reserveReportRead(store, citation, 'second-binding', 'review');
+    assert.throws(
+      () => reserveReportRead(store, citation, 'author-binding', 'author'),
+      /单次授权/,
+    );
+    assert.throws(
+      () =>
+        reserveReportRead(
+          store,
+          {...citation, report: 'changed'},
+          'binding',
+          'review',
+        ),
+      /单次授权/,
+    );
+    review();
+    store.close();
+    store = new ForgeStore(file, {enableWalWorker: false});
+    assert.throws(review, /单次授权/);
+    assert.throws(() => linkedReportReview(store, post), /已预约/);
   } finally {
     store.close();
     rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('only a shutdown with no decision from either independent reader permits a single bound recovery', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'qa-interruption-'));
+  const file = join(workspace, 'test.sqlite');
+  const scope = {workspace, sessionId: 's', channelId: 'c'};
+  const revision = {
+    code: 'task',
+    scope: 'scope',
+    rejected: 'proof',
+    report: 'report',
+    tree: 'tree',
+    revision: 'version',
+    evidenceId: 'run',
+    citationReview: {images: 2, digest: 'b'.repeat(64)},
+  };
+  let store = new ForgeStore(file, {enableWalWorker: false});
+  try {
+    new SessionJournalStore(store);
+    grantReportRevision(store, revision, 'original pair');
+    reserveReportRead(store, revision, 'operation', 'review');
+    const recover = () => interruptedReportRead(store, revision, scope, 'wf');
+    const event = (output: string) =>
+      JSON.stringify({
+        tool: 'qa_acceptance_run',
+        input: {mode: 'node', workflowId: 'wf', taskId: 'task'},
+        output,
+      });
+    store.db
+      .exec(`INSERT INTO session_turns(turn_id,session_id,channel_id,source_post_id,state,started_at,updated_at)
+     VALUES('turn','s','c','post','interrupted','2020-01-01','2099-01-01')`);
+    store.db
+      .prepare(
+        `INSERT INTO session_journal_entries(entry_id,session_id,channel_id,turn_id,kind,item_key,status,payload_json,created_at,updated_at)
+       VALUES('event','s','c','turn','tool_call','call','failed',?,'2020-01-01','2099-01-01')`,
+      )
+      .run(event('User cancelled'));
+    for (const role of ['independent-critic', 'qa-visual-verifier']) {
+      await nativeScope(
+        store.db,
+        {role, operation: 'operation', workspace, session: 's'},
+        () =>
+          nativeAttempt('codex', 'model', async () => ({
+            cliId: 'codex',
+            model: 'model',
+            text: '',
+            stderr: '',
+            ok: false,
+            timedOut: false,
+            exitCode: 1,
+            durationMs: 12,
+            isolatedSessionHash: sha256Canonical(role),
+          })),
+      );
+    }
+    store.db.exec('UPDATE native_attempts SET duration=12');
+    assert.equal(recover(), undefined);
+    store.db
+      .prepare(
+        "UPDATE session_journal_entries SET payload_json=? WHERE entry_id='event'",
+      )
+      .run(event('Runtime shutting down'));
+    store.close();
+    store = new ForgeStore(file, {enableWalWorker: false});
+    const interruption = recover();
+    assert.ok(interruption);
+    assert.equal(
+      interruptedReportRead(
+        store,
+        revision,
+        {...scope, channelId: 'other'},
+        'wf',
+      ),
+      undefined,
+    );
+    assert.equal(
+      interruptedReportRead(store, revision, scope, 'other'),
+      undefined,
+    );
+    store.db.exec('SAVEPOINT partial');
+    store.db.exec(
+      "UPDATE native_attempts SET ok=1,attested=model WHERE role='qa-visual-verifier'",
+    );
+    assert.equal(recover(), undefined);
+    store.db.exec('ROLLBACK TO partial; RELEASE partial');
+    const retry = {...revision, interruption};
+    grantReportRevision(store, retry, 'explicit recovery');
+    assert.throws(() => reserveReportRead(store, retry, 'unrelated', 'review'));
+    const read = () =>
+      reserveReportRead(
+        store,
+        retry,
+        sha256Canonical(['operation', interruption]),
+        'review',
+      );
+    read();
+    assert.throws(read, /单次授权/);
+    assert.equal(interruptedReportRead(store, retry, scope, 'wf'), undefined);
+  } finally {
+    store.close();
+    rmSync(workspace, {recursive: true, force: true});
   }
 });
 

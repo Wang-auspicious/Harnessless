@@ -748,8 +748,21 @@ function routineOperation(
         if (
           budget?.reason &&
           !(
-            budget.reason === 'REVISION_LIMIT' &&
+            (budget.reason === 'RESOURCE_LIMIT' ||
+              (budget.reason === 'REVISION_LIMIT' &&
+                repair?.system?.restriction?.lane === 'acceptance')) &&
+            tool === 'thread_resume' &&
+            repair?.system?.restriction &&
+            repair.system.restriction.taskId === row.orca_task_id &&
+            repair.system.restriction.dispatchId === row.dispatch_id
+          ) &&
+          !(
+            tool === 'thread_resume' &&
             repair?.system?.testExtension &&
+            budget.reason ===
+              (repair.system.testExtension.paired
+                ? 'RESOURCE_LIMIT'
+                : 'REVISION_LIMIT') &&
             repair.system.testExtension.taskId === row.orca_task_id &&
             repair.system.testExtension.dispatchId === row.dispatch_id
           )
@@ -825,7 +838,7 @@ function routineOperation(
             state.checkpoints.filter(c => c.taskId === binding.taskId).length >=
               (repair.system?.testExtension
                 ? repair.system.testExtension.nodeRepairs + 2
-                : 3 + Number(!!repair.system?.extraNodeRepair))
+                : 3 + (repair.system?.extraNodeRepairs ?? 0))
           : state.done.has(plan.task.id)) ||
         (!repair &&
           state.latest &&
@@ -1683,6 +1696,33 @@ export function turnHostPermission(
     if (!task) return;
     const reason = codingBudget(store.db, String(task.id))?.reason;
     if (task.status === 'completed' && reason !== 'RESOURCE_LIMIT') return;
+    if (
+      (task.status === 'completed' || task.status === 'failed') &&
+      tool === 'thread_resume' &&
+      session.id &&
+      auto.acceptance &&
+      typeof args.instruction === 'string' &&
+      args.instruction.trim()
+    ) {
+      const directed = failedIntegratedNode(
+        store,
+        session.id,
+        args.threadId,
+        auto.acceptance,
+      );
+      if (
+        (task.status === 'completed' ||
+          (task.status === 'failed' && directed?.system?.observationRetry)) &&
+        directed?.system?.testExtension?.paired &&
+        directed.system.testExtension.taskId === task.id
+      )
+        return;
+      if (
+        directed?.system?.restriction?.taskId === task.id &&
+        (task.status === 'completed' || directed?.system?.contextRetry)
+      )
+        return;
+    }
     return reason;
   };
   const blockedReview = (tool: string, args: Args) => {

@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {
+  batchInput,
+  assignmentSupplement,
+  evidenceCorrection,
   checkBatchReview,
   returnedReviewBatches,
   browserRecheck,
@@ -334,7 +337,7 @@ test('each returned issue needs a citation from its own repair and a separate re
   const header = (file: string) => 'diff --git a/' + file + ' b/' + file + '\n';
   const parts = [
     header('start.ts') + '+start();',
-    header('other.ts') + '+other();',
+    header('other.ts') + 'new file mode 100644\n+other();',
     header('finish.ts') + '+finish();',
   ];
   const repairs = {first: parts[0]!, second: parts[2]!};
@@ -380,6 +383,122 @@ test('each returned issue needs a citation from its own repair and a separate re
     false,
   );
   assert.equal(check(last, middle, first).approved, false);
+
+  const strict = {...input, requireBatchBasis: true} as const;
+  const cited = (r: typeof first, evidence: string) => ({
+    ...r,
+    text: JSON.stringify({
+      ...JSON.parse(r.text),
+      basis: {evidence, rationale: 'This line calls the expected operation.'},
+    }),
+  });
+  const review = (r: typeof first) =>
+    checkBatchReview('review', strict, [
+      cited(first, '+start();'),
+      r,
+      cited(last, '+finish();'),
+    ]);
+  assert.equal(review(middle).approved, false);
+  assert.equal(review(cited(middle, '+start();')).approved, false);
+  assert.equal(review(cited(middle, '+other();')).approved, true);
+  const empty = JSON.stringify({
+    revision: 'current',
+    approved: false,
+    findings: [],
+    rechecks: [],
+  });
+  const scope = batchInput(strict, 0);
+  assert.equal(evidenceCorrection(scope, empty), 'rejection');
+  assert.equal(
+    evidenceCorrection(scope, empty.replace('current', 'old')),
+    undefined,
+  );
+  const reason = JSON.stringify({
+    ...JSON.parse(empty),
+    unresolvedReason: 'The first branch cannot reach the expected operation.',
+  });
+  assert.equal(evidenceCorrection(scope, reason), undefined);
+  const blocked = checkBatchReview('review', strict, [
+    {...first, text: reason},
+  ]);
+  assert.equal(blocked.valid, true);
+  assert.equal(blocked.approved, false);
+  assert.equal(blocked.findings.filter(f => !f.verification).length, 2);
+
+  const action = "+await input.press('Enter');";
+  const proof = '+await expect(page).toHaveTitle("submitted");';
+  const diff = parts.map((p, i) =>
+    i === 2
+      ? p.replace(
+          '+finish();',
+          [
+            'new file mode 100644',
+            '+finish();',
+            '+await submit.click();',
+            action,
+            proof,
+          ].join('\n'),
+        )
+      : p,
+  );
+  const dispute = {
+    issueId: 'gap',
+    criterionId: 'ac',
+    assigned: 'other.ts',
+    browser: 'finish.ts',
+  };
+  const supplement = assignmentSupplement(diff, dispute, 'test both controls');
+  assert.equal(supplement?.index, 1);
+  assert.equal(
+    assignmentSupplement(
+      diff.map(p => p.replace('new file mode 100644\n+other', '+other')),
+      dispute,
+      'test both controls',
+    ),
+    undefined,
+  );
+  assert.equal(
+    assignmentSupplement(diff, dispute, 'X'.repeat(30000)),
+    undefined,
+  );
+  const revised = {
+    ...strict,
+    parts: diff,
+    supplement,
+    openFindings: [
+      ...openFindings,
+      {
+        ...openFindings[0]!,
+        kind: 'verification' as const,
+        id: 'gap',
+        openedRevision: 'current',
+      },
+    ],
+  };
+  const verifyGap = (evidence: string) =>
+    checkBatchReview('review', revised, [
+      cited(first, '+start();'),
+      cited(
+        {
+          ...middle,
+          text: JSON.stringify({
+            ...JSON.parse(middle.text),
+            rechecks: [
+              {
+                id: 'gap',
+                evidence,
+                rationale:
+                  'The title changes to submitted for the two input methods.',
+              },
+            ],
+          }),
+        },
+        '+other();',
+      ),
+      cited(last, '+finish();'),
+    ]);
+  assert.equal(verifyGap(action).approved, false);
+  assert.equal(verifyGap(proof).approved, true);
   assert.throws(
     () => returnedReviewBatches(parts.slice(0, 2), repairs, openFindings),
     /Missing returned/,

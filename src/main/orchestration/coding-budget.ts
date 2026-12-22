@@ -1,6 +1,11 @@
-import type {TestExtension} from '../../shared/quality-acceptance.ts';
+import type {
+  TestExtension,
+  QualityHumanDecision,
+  ReturnFile,
+} from '../../shared/quality-acceptance.ts';
 import type {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
+import {sha256Canonical} from '../core/canonical-json.ts';
 
 export type FrozenCard = {
   repo: string;
@@ -185,6 +190,487 @@ export function frozenDispatch(
     .get(session, project, workflow, card);
 }
 
+export class ReturnedEdit {
+  readonly scope: ReturnFile;
+  readonly evidenceId: string;
+  constructor(scope: ReturnFile, evidenceId: string) {
+    this.scope = scope;
+    this.evidenceId = evidenceId;
+  }
+}
+
+export function failedReturnContext(
+  db: DatabaseSync,
+  task: string,
+  previous: string,
+  failed: string,
+  evidence: string,
+  revision: string,
+) {
+  return db
+    .prepare(
+      `SELECT d.completed_at FROM orch_dispatches d
+ JOIN orch_dispatches p ON p.id=d.retry_of_dispatch_id AND p.run_id=d.run_id AND p.task_id=d.task_id AND p.status='completed'
+ JOIN orch_coding_budget b ON b.task=d.task_id AND b.dispatch=d.id AND b.failure='context'
+ JOIN orch_coding_budget old ON old.dispatch=p.id AND old.task=b.task AND old.fingerprint=b.fingerprint AND old.owner=b.owner
+ JOIN chief_threads t ON t.orca_task_id=b.task AND t.repo_id=b.project AND t.bot_id=b.owner
+ JOIN chief_thread_events e ON e.thread_id=t.id AND e.kind='worker-response' AND json_extract(e.data_json,'$.dispatchId')=d.id
+ JOIN chief_thread_events f ON f.thread_id=t.id AND f.kind='worker-failed' AND f.id>e.id AND json_extract(f.data_json,'$.dispatchId')=d.id
+ WHERE d.id=? AND d.task_id=? AND p.id=? AND d.attempt_number=? AND p.attempt_number=d.attempt_number-1
+ AND d.status='failed' AND d.failure_count=0 AND d.capability_revoked_at IS NOT NULL AND d.completed_at IS NOT NULL
+ AND p.provider_key=d.provider_key AND p.assignee_handle=d.assignee_handle AND p.worktree_path=d.worktree_path
+ AND b.candidate IS NULL AND b.tree IS NULL AND b.grant_reason='scoped_return' AND b.grant_detail=?
+ AND old.grant_reason=b.grant_reason AND old.grant_detail=b.grant_detail AND old.failure IS NULL AND old.candidate IS NOT NULL
+ AND json_extract(e.data_json,'$.workerId')=json_extract(f.data_json,'$.workerId')
+ AND json_extract(e.data_json,'$.receipt.toolFree')=1 AND json_extract(e.data_json,'$.receipt.baseCommit')=?
+ AND json_extract(e.data_json,'$.receipt.actualModel') IS NOT NULL
+ AND CASE WHEN json_valid(json_extract(e.data_json,'$.text')) THEN json_extract(json_extract(e.data_json,'$.text'),'$.status') END='MISSING_CONTEXT'
+ AND NOT EXISTS(SELECT 1 FROM v4_scoped_edit_receipts s WHERE s.thread_id=json_extract(e.data_json,'$.workerId'))
+ AND NOT EXISTS(SELECT 1 FROM chief_thread_events x WHERE x.thread_id=t.id AND x.kind='worker-end' AND json_extract(x.data_json,'$.dispatchId')=d.id)`,
+    )
+    .get(failed, task, previous, taskLimit + 3, evidence, revision);
+}
+
+function observedPredecessor(
+  db: DatabaseSync,
+  scope: ReturnFile,
+  evidenceId: string,
+) {
+  const row = db
+    .prepare(
+      `SELECT d.retry_of_dispatch_id previous FROM orch_dispatches d
+ JOIN orch_coding_budget b ON b.dispatch=d.id AND b.task=d.task_id AND b.failure IS NULL AND b.candidate IS NOT NULL
+ JOIN orch_dispatches p ON p.id=d.retry_of_dispatch_id AND p.task_id=d.task_id AND p.run_id=d.run_id AND p.attempt_number=d.attempt_number-1
+ JOIN orch_runs r ON r.id=d.run_id AND r.status='active'
+ JOIN chief_threads t ON t.session_id=r.session_id AND t.repo_id=b.project AND t.orca_task_id=d.task_id AND t.bot_id=b.owner AND t.dispatch_id=d.id
+ JOIN meta_kv g ON g.key='return-observation:'||b.grant_detail
+ JOIN meta_kv h ON h.key='return-context:'||b.grant_detail AND json_extract(h.value_json,'$.regression.retryOf')=p.id
+ JOIN chief_thread_events e ON e.id=(SELECT max(id) FROM chief_thread_events WHERE thread_id=t.id AND kind='frozen-integration')
+ WHERE d.id=? AND d.task_id=? AND d.attempt_number=? AND d.status='completed' AND d.completed_at IS NOT NULL AND d.capability_revoked_at IS NOT NULL
+ AND b.grant_reason='scoped_return' AND b.grant_detail=? AND b.lane='business'
+ AND p.provider_key=d.provider_key AND p.worktree_path=d.worktree_path AND p.assignee_handle=d.assignee_handle
+ AND json_extract(g.value_json,'$.via')='trusted-window' AND length(trim(json_extract(g.value_json,'$.note')))>0
+ AND json_extract(g.value_json,'$.regression.dispatchId')=d.id AND json_extract(g.value_json,'$.regression.file')=?
+ AND json_extract(g.value_json,'$.regression.workflowId')=b.workflow AND json_extract(g.value_json,'$.regression.repoId')=b.project
+ AND json_extract(g.value_json,'$.regression.sessionId')=r.session_id AND json_extract(g.value_json,'$.regression.evidenceId')=b.grant_detail
+ AND json_extract(g.value_json,'$.regression.tree')=b.tree AND json_extract(g.value_json,'$.proof.tree')=b.tree
+ AND json_extract(g.value_json,'$.regression.revision')=json_extract(e.data_json,'$.commit')
+ AND json_extract(g.value_json,'$.proof.revision')=json_extract(e.data_json,'$.commit')
+ AND json_extract(g.value_json,'$.proof.suite')=json_extract(g.value_json,'$.regression.comparison.suite')
+ AND json_array_length(g.value_json,'$.proof.failedCases')>0
+ AND json_extract(g.value_json,'$.proof.passed')+json_array_length(g.value_json,'$.proof.failedCases')=json_extract(g.value_json,'$.regression.comparison.total')
+ AND json_extract(e.data_json,'$.base')=json_extract(h.value_json,'$.regression.revision')
+ AND json_extract(e.data_json,'$.tree')=b.tree AND json_extract(e.data_json,'$.systemRepair.browserRegression.tree')=b.tree
+ AND json_extract(e.data_json,'$.systemRepair.evidenceId')=b.grant_detail AND json_extract(e.data_json,'$.systemRepair.lane')='business'`,
+    )
+    .get(
+      scope.dispatchId,
+      scope.taskId,
+      scope.attempt - 1,
+      evidenceId,
+      scope.file,
+    );
+  if (!row) throw Error('Invalid return observation');
+  return String(row.previous);
+}
+
+function replayPredecessor(
+  db: DatabaseSync,
+  scope: ReturnFile,
+  evidenceId: string,
+) {
+  const row = db
+    .prepare(
+      `SELECT d.retry_of_dispatch_id previous
+    FROM orch_dispatches d JOIN orch_coding_budget b ON b.dispatch=d.id AND b.task=d.task_id
+    JOIN meta_kv g ON g.key='return-test-replay:'||b.grant_detail
+    JOIN chief_threads t ON t.orca_task_id=b.task AND t.dispatch_id=d.id AND t.bot_id=b.owner
+    JOIN chief_thread_events w ON w.thread_id=t.id AND w.id=json_extract(g.value_json,'$.proposal.test.eventId') AND w.kind='worker-response'
+      AND json_extract(w.data_json,'$.dispatchId')=d.id AND json_extract(w.data_json,'$.workerId')=json_extract(g.value_json,'$.proposal.workerId')
+    JOIN v4_scoped_edit_receipts s ON s.thread_id=json_extract(w.data_json,'$.workerId') AND s.session_id=t.session_id
+    WHERE d.id=? AND d.task_id=? AND d.attempt_number=? AND d.status='failed' AND d.failure_count=0
+     AND d.completed_at IS NOT NULL AND d.capability_revoked_at IS NOT NULL
+     AND b.grant_reason='scoped_return' AND b.grant_detail=? AND b.failure='protocol' AND b.tree IS NULL AND b.candidate IS NULL
+     AND json_extract(g.value_json,'$.via')='trusted-window' AND length(trim(json_extract(g.value_json,'$.note')))>0
+     AND json_extract(g.value_json,'$.proposal.dispatchId')=d.id AND json_extract(g.value_json,'$.proposal.test.attempt')=d.attempt_number+1
+     AND json_extract(g.value_json,'$.proposal.test.evidenceId')=b.grant_detail AND json_extract(g.value_json,'$.proposal.files[0]')=?
+     AND json_extract(g.value_json,'$.proposal.test.sha256')=json_extract(s.receipt_json,'$.edits[0].sha256')
+     AND json_extract(g.value_json,'$.proposal.test.base')=json_extract(s.receipt_json,'$.baseCommit')`,
+    )
+    .get(
+      scope.dispatchId,
+      scope.taskId,
+      scope.attempt - 1,
+      evidenceId,
+      scope.file,
+    );
+  if (!row) throw Error('Invalid test proposal replay');
+  return String(row.previous);
+}
+
+function validateSuiteRepair(
+  db: DatabaseSync,
+  task: string,
+  dispatch: string,
+  attempt: number,
+  key: FrozenCard,
+  grant: ReturnedEdit,
+  decision: QualityHumanDecision,
+) {
+  const {scope, evidenceId} = grant;
+  const gap = decision.allowance?.testGap;
+  const target = decision.targets?.[0];
+  const replay = !!gap && attempt === gap.attempt + 1;
+  const original = replay
+    ? replayPredecessor(db, scope, evidenceId)
+    : scope.dispatchId;
+  if (
+    !gap ||
+    !target ||
+    decision.targets?.length !== 1 ||
+    decision.action !== 'return' ||
+    decision.evidenceId !== evidenceId ||
+    decision.allowance?.systemDispatchId !== gap.systemDispatch ||
+    !decision.allowance.note.trim() ||
+    decision.allowance.nodes.length !== 1 ||
+    scope.lane !== 'acceptance' ||
+    scope.taskId !== task ||
+    scope.attempt !== attempt ||
+    gap.attempt + Number(replay) !== attempt ||
+    original !== target.dispatchId ||
+    target.taskId !== key.card ||
+    scope.criterionId !== target.criterionId ||
+    !gap.criteria.includes(scope.criterionId) ||
+    sha256Canonical(decision.allowance.nodes[0]?.restriction ?? null) !==
+      sha256Canonical({...scope, dispatchId: original, attempt: gap.attempt})
+  )
+    throw Error('Invalid node test grant');
+  const row = db
+    .prepare(
+      `SELECT n.proof,m.value_json,sys.report_json FROM orch_dispatches d
+    JOIN orch_dispatches last ON last.id=d.retry_of_dispatch_id AND last.run_id=d.run_id AND last.task_id=d.task_id
+      AND last.attempt_number=d.attempt_number-1 AND last.id=?
+      AND last.provider_key=d.provider_key AND last.worktree_path=d.worktree_path AND last.assignee_handle=d.assignee_handle
+    JOIN orch_dispatches p ON p.id=? AND p.run_id=d.run_id AND p.task_id=d.task_id
+    JOIN orch_runs r ON r.id=d.run_id AND r.status='active'
+    JOIN orch_coding_budget b ON b.dispatch=p.id AND b.task=p.task_id AND b.failure IS NULL AND b.candidate IS NOT NULL
+    JOIN chief_threads t ON t.id=? AND t.session_id=r.session_id AND t.source_session_id=t.session_id
+      AND t.repo_id=b.project AND t.orca_task_id=p.task_id AND t.dispatch_id=last.id AND t.bot_id=b.owner
+    JOIN orch_quality_attempts sys ON sys.id=? AND sys.dispatch_id=? AND sys.decision='PASS'
+    JOIN orch_tasks st ON st.id=sys.task_id AND st.status='failed'
+    JOIN orch_runs sr ON sr.id=st.run_id AND sr.session_id=r.session_id AND sr.status='active'
+    JOIN orch_verification_budget v ON v.dispatch=sys.dispatch_id AND v.evidence=sys.id AND v.stage='system' AND v.session=r.session_id AND v.workflow=b.workflow
+    JOIN session_node_checks n ON n.scope=? AND n.task_id=? AND n.seq=(SELECT MAX(seq) FROM session_node_checks WHERE scope=n.scope AND task_id=n.task_id)
+    JOIN meta_kv m ON m.key='node-proof:'||?
+    WHERE d.id=? AND d.task_id=? AND d.attempt_number=? AND d.status='dispatched'
+      AND p.attempt_number=? AND p.status='completed' AND p.completed_at IS NOT NULL AND p.capability_revoked_at IS NOT NULL
+      AND p.provider_key=d.provider_key AND p.worktree_path=d.worktree_path AND p.assignee_handle=d.assignee_handle
+      AND b.project=? AND b.workflow=? AND b.card=? AND b.fingerprint=? AND b.tree=? AND b.owner=?
+      AND (SELECT count(*) FROM chief_thread_events e WHERE e.thread_id=t.id AND e.kind='node-repair')=?
+      AND NOT EXISTS(SELECT 1 FROM orch_quality_attempts newer WHERE newer.task_id=st.id AND newer.rowid>sys.rowid)
+      AND NOT EXISTS(SELECT 1 FROM orch_coding_budget used WHERE used.grant_detail=sys.id AND used.dispatch<>?)`,
+    )
+    .get(
+      scope.dispatchId,
+      original,
+      target.threadId,
+      evidenceId,
+      gap.systemDispatch,
+      gap.scope,
+      target.code,
+      gap.receipt,
+      dispatch,
+      task,
+      attempt,
+      gap.attempt - 1,
+      key.repo,
+      key.workflow,
+      key.card,
+      key.fingerprint,
+      gap.executionTree,
+      key.owner,
+      gap.repairs + Number(replay),
+      replay ? scope.dispatchId : '',
+    );
+  if (!row) throw Error('Stale or used test repair');
+  const proof = JSON.parse(String(row.proof));
+  const system = JSON.parse(String(row.report_json));
+  if (
+    JSON.parse(String(row.value_json)) !== gap.digest ||
+    sha256Canonical([gap.scope, target.code, proof]) !== gap.digest ||
+    proof.result !== 'failed' ||
+    proof.id !== gap.receipt ||
+    proof.thread !== target.threadId ||
+    proof.bindingId !== key.card ||
+    proof.workflowId !== key.workflow ||
+    proof.executionTree !== gap.executionTree ||
+    proof.systemEvidence !== system.id ||
+    system.id !== evidenceId ||
+    proof.systemTree !== system.tree ||
+    !proof.verdicts?.some(
+      (v: {output?: {file?: string}; result: string}) =>
+        v.result === 'failed' && v.output?.file === scope.file,
+    )
+  )
+    throw Error('Node rejection no longer matches the frozen suite');
+}
+
+function checkReturnedEdit(
+  db: DatabaseSync,
+  task: string,
+  dispatch: string,
+  attempt: number,
+  key: FrozenCard,
+  grant: ReturnedEdit,
+) {
+  const {scope, evidenceId} = grant;
+  const saved =
+    scope.lane === 'acceptance' &&
+    db
+      .prepare(
+        'SELECT decision_json FROM orch_quality_decisions WHERE evidence_id=?',
+      )
+      .get(evidenceId);
+  const decision = saved && JSON.parse(String(saved.decision_json));
+  if (decision?.allowance?.testGap)
+    return validateSuiteRepair(
+      db,
+      task,
+      dispatch,
+      attempt,
+      key,
+      grant,
+      decision,
+    );
+  const observed = attempt === taskLimit + 5 && scope.lane === 'business';
+  const retry =
+    observed || (attempt === taskLimit + 4 && scope.lane === 'business');
+  const previous = observed
+    ? observedPredecessor(db, scope, evidenceId)
+    : scope.dispatchId;
+  const regression =
+    (attempt === taskLimit + 3 || retry) && scope.lane === 'business';
+  const testReplay = attempt === taskLimit + 3 && scope.lane === 'acceptance';
+  let predecessor = testReplay
+    ? replayPredecessor(db, scope, evidenceId)
+    : scope.dispatchId;
+  if (retry) {
+    const extra = db
+      .prepare(
+        `SELECT json_extract(g.value_json,'$.regression.dispatchId') source, json_extract(g.value_json,'$.regression.revision') revision
+     FROM meta_kv g JOIN meta_kv h ON h.key='return-context:'||? AND json_extract(h.value_json,'$.regression.retryOf')=?
+     WHERE g.key='return-regression:'||? AND json_extract(h.value_json,'$.via')='trusted-window'
+     AND length(trim(json_extract(h.value_json,'$.note')))>0
+     AND json_extract(h.value_json,'$.regression.dispatchId')=json_extract(g.value_json,'$.regression.dispatchId')
+     AND json_extract(h.value_json,'$.proof.tree')=json_extract(g.value_json,'$.regression.tree')
+     AND json_extract(h.value_json,'$.proof.revision')=json_extract(g.value_json,'$.regression.revision')
+     AND json_extract(h.value_json,'$.proof.exitCode')=1`,
+      )
+      .get(evidenceId, previous, evidenceId);
+    if (
+      !extra ||
+      !failedReturnContext(
+        db,
+        task,
+        String(extra.source),
+        previous,
+        evidenceId,
+        String(extra.revision),
+      )
+    )
+      throw Error('Invalid return context retry');
+    predecessor = String(extra.source);
+  }
+  if (
+    (!regression && !testReplay && attempt !== taskLimit + 2) ||
+    scope.attempt !== attempt ||
+    scope.taskId !== task ||
+    key.lane !== 'business' ||
+    !db
+      .prepare(
+        `SELECT 1 FROM orch_dispatches d
+     JOIN orch_dispatches p ON p.id=? AND p.task_id=d.task_id AND p.run_id=d.run_id AND p.status='completed'
+     JOIN orch_coding_budget b ON b.dispatch=p.id AND b.task=p.task_id AND b.failure IS NULL
+     JOIN orch_runs r ON r.id=d.run_id AND r.status='active'
+     JOIN chief_threads t ON t.session_id=r.session_id AND t.repo_id=b.project AND t.dispatch_id=d.retry_of_dispatch_id AND t.orca_task_id=p.task_id
+     JOIN orch_quality_decisions h ON h.evidence_id=?
+     JOIN orch_quality_attempts a ON a.id=h.evidence_id AND a.decision='PASS'
+     JOIN orch_verification_budget v ON v.dispatch=a.dispatch_id AND v.evidence=a.id AND v.workflow=b.workflow AND v.session=r.session_id AND v.stage='system'
+     JOIN orch_tasks s ON s.id=v.task AND s.status='failed'
+     JOIN orch_runs sr ON sr.id=s.run_id AND sr.session_id=r.session_id AND sr.status='active'
+     JOIN json_each(h.decision_json,'$.allowance.nodes') n
+     LEFT JOIN meta_kv g ON g.key='return-regression:'||h.evidence_id AND ?=1
+     JOIN json_each(h.decision_json,'$.targets') x ON json_extract(x.value,'$.dispatchId')=
+       CASE WHEN g.key IS NULL THEN p.id ELSE p.retry_of_dispatch_id END
+     WHERE d.id=? AND d.task_id=? AND d.attempt_number=? AND d.retry_of_dispatch_id=? AND p.attempt_number=?
+      AND d.status='dispatched' AND d.provider_key=p.provider_key AND d.assignee_handle=p.assignee_handle AND d.worktree_path=p.worktree_path
+      AND p.completed_at IS NOT NULL AND p.capability_revoked_at IS NOT NULL
+      AND b.project=? AND b.workflow=? AND b.card=? AND b.fingerprint=? AND b.owner=t.bot_id
+      AND json_extract(h.decision_json,'$.action')='return'
+      AND json_extract(h.decision_json,'$.allowance.systemDispatchId')=v.dispatch
+      AND json_extract(n.value,'$.dispatchId')=json_extract(x.value,'$.dispatchId') AND json_extract(n.value,'$.code')=json_extract(x.value,'$.code')
+      AND json_extract(x.value,'$.threadId')=t.id AND json_extract(x.value,'$.taskId')=b.card
+      AND json_extract(x.value,'$.criterionId')=? AND json_extract(n.value,'$.restriction.criterionId')=json_extract(x.value,'$.criterionId')
+      AND json_extract(n.value,'$.restriction.taskId')=b.task AND json_extract(n.value,'$.restriction.dispatchId')=json_extract(x.value,'$.dispatchId')
+      AND json_extract(n.value,'$.restriction.file')=? AND json_extract(n.value,'$.restriction.lane')=?
+      AND json_extract(n.value,'$.restriction.attempt')=?
+      AND ((?=0 AND b.grant_reason IS NULL) OR (
+        json_extract(g.value_json,'$.via')='trusted-window' AND length(trim(json_extract(g.value_json,'$.note')))>0
+        AND json_extract(g.value_json,'$.regression.dispatchId')=p.id
+        AND json_extract(g.value_json,'$.regression.tree')=b.tree
+        AND json_extract(g.value_json,'$.regression.file')=json_extract(n.value,'$.restriction.file')
+        AND json_extract(g.value_json,'$.regression.sessionId')=r.session_id
+        AND json_extract(g.value_json,'$.regression.workflowId')=b.workflow
+        AND json_extract(g.value_json,'$.regression.repoId')=b.project
+        AND json_extract(g.value_json,'$.regression.evidenceId')=a.id
+        AND b.grant_reason='scoped_return' AND b.grant_detail=a.id
+        AND json_extract(n.value,'$.extraNodeRepair')=1
+        AND EXISTS(SELECT 1 FROM chief_thread_events e WHERE e.thread_id=t.id AND e.kind='frozen-integration'
+          AND e.id=(SELECT id FROM chief_thread_events WHERE thread_id=t.id AND kind='frozen-integration' ORDER BY id DESC LIMIT 1 OFFSET ?)
+          AND json_extract(e.data_json,'$.commit')=json_extract(g.value_json,'$.regression.revision')
+          AND json_extract(e.data_json,'$.tree')=b.tree AND json_extract(e.data_json,'$.base')=json_extract(a.report_json,'$.revision')
+          AND json_extract(e.data_json,'$.systemRepair.issueId')=json_extract(x.value,'$.issueId'))))
+      AND NOT EXISTS(SELECT 1 FROM orch_quality_attempts newer WHERE newer.task_id=s.id AND newer.rowid>a.rowid)
+      AND NOT EXISTS(SELECT 1 FROM orch_coding_budget used WHERE used.task=b.task AND used.grant_reason='scoped_return' AND used.dispatch NOT IN (p.id,d.retry_of_dispatch_id,?))`,
+      )
+      .get(
+        predecessor,
+        evidenceId,
+        Number(regression),
+        dispatch,
+        task,
+        attempt,
+        scope.dispatchId,
+        attempt - 1 - Number(retry) - Number(observed) - Number(testReplay),
+        key.repo,
+        key.workflow,
+        key.card,
+        key.fingerprint,
+        scope.criterionId,
+        scope.file,
+        scope.lane,
+        taskLimit + 2,
+        Number(regression),
+        Number(observed),
+        previous,
+      )
+  )
+    throw Error('Invalid scoped return');
+}
+
+function checkSourceRepair(
+  db: DatabaseSync,
+  scope: TestExtension,
+  attempt: number,
+) {
+  const pair = scope.paired!;
+  const source = pair.source!;
+  const approved = db
+    .prepare(
+      `SELECT g.value_json FROM orch_coding_budget p
+    JOIN orch_dispatches old ON old.id=p.dispatch AND old.task_id=p.task AND old.status='completed'
+    JOIN orch_quality_decisions h ON h.evidence_id=p.grant_detail AND json_extract(h.decision_json,'$.action')='return'
+    JOIN orch_dispatches review ON review.id=? AND review.status='failed'
+    JOIN orch_runs sr ON sr.id=review.run_id AND sr.status='active'
+    JOIN orch_runs cr ON cr.id=old.run_id AND cr.status='active' AND cr.session_id=sr.session_id
+    JOIN orch_verification_budget v ON v.dispatch=review.id AND v.task=review.task_id AND v.workflow=p.workflow AND v.session=sr.session_id AND v.grant_reason='source_repair'
+    JOIN orch_verification_budget a ON a.dispatch=review.retry_of_dispatch_id AND a.task=v.task AND a.workflow=v.workflow AND a.session=v.session
+    JOIN orch_coding_budget b ON b.grant_detail=a.dispatch AND b.grant_reason='test_append' AND b.workflow=v.workflow AND b.project=p.project
+    JOIN orch_dispatches t ON t.id=b.dispatch AND t.status='completed' AND t.task_id=b.task
+    JOIN orch_runs tr ON tr.id=t.run_id AND tr.session_id=sr.session_id AND tr.status='active'
+    JOIN meta_kv g ON g.key='return-observation:'||v.evidence
+    WHERE p.dispatch=? AND p.task=? AND p.grant_reason='scoped_return' AND p.grant_detail=? AND p.failure IS NULL
+    AND old.attempt_number=? AND a.grant_reason='test_append' AND json_extract(a.grant_detail,'$.extension.paired.returnId')=p.grant_detail
+    AND b.dispatch=? AND b.tree=? AND b.failure IS NULL AND b.task<>p.task AND b.candidate IS NOT NULL
+    AND v.granted_at IS NOT NULL AND v.needs_recheck=1 AND v.charge='recheck' AND v.stage='review'
+    AND json_extract(g.value_json,'$.via')='trusted-window' AND json_extract(g.value_json,'$.regression.dispatchId')=p.dispatch
+    AND json_extract(g.value_json,'$.regression.revision')=v.revision AND json_extract(g.value_json,'$.regression.tree')=b.tree
+    AND json_extract(g.value_json,'$.proof.tree')=b.tree AND json_array_length(g.value_json,'$.proof.failedCases')>0`,
+    )
+    .get(
+      scope.reviewDispatch,
+      scope.dispatchId,
+      scope.taskId,
+      pair.returnId,
+      attempt - 1,
+      source.testDispatch,
+      scope.tree,
+    );
+  return (
+    !!approved &&
+    source.testTree === scope.tree &&
+    pair.implementation === scope.file &&
+    sha256Canonical(JSON.parse(String(approved.value_json)).regression) ===
+      source.requestHash
+  );
+}
+
+function checkSourceContinuation(
+  db: DatabaseSync,
+  scope: TestExtension,
+  dispatch: string,
+  attempt: number,
+  key: FrozenCard,
+) {
+  const continuation = scope.continuation;
+  if (
+    !continuation ||
+    !scope.paired?.source ||
+    scope.paired.attempt !== attempt
+  )
+    return false;
+  const row = db
+    .prepare(
+      `SELECT v.grant_detail, g.value_json FROM orch_dispatches d
+    JOIN orch_dispatches f ON f.id=d.retry_of_dispatch_id AND f.task_id=d.task_id AND f.run_id=d.run_id
+    JOIN orch_runs r ON r.id=d.run_id AND r.status='active'
+    JOIN orch_coding_budget b ON b.dispatch=f.id AND b.task=f.task_id AND b.grant_reason='source_repair' AND b.failure='verification'
+    JOIN orch_verification_budget v ON v.dispatch=b.grant_detail AND v.session=r.session_id AND v.workflow=b.workflow
+    JOIN meta_kv g ON g.key='source-continuation:'||v.evidence
+    WHERE d.id=? AND d.task_id=? AND d.status='dispatched' AND d.attempt_number=? AND f.id=? AND f.attempt_number=d.attempt_number-1
+    AND f.status='failed' AND f.failure_count=0 AND f.capability_revoked_at IS NOT NULL AND f.retry_of_dispatch_id=?
+    AND f.provider_key=d.provider_key AND f.assignee_handle=d.assignee_handle AND f.worktree_path=d.worktree_path
+    AND b.candidate IS NOT NULL AND b.tree=? AND b.workflow=? AND b.project=? AND b.card=? AND b.fingerprint=? AND b.owner=?
+    AND v.grant_reason='source_repair' AND v.dispatch=? AND v.evidence=? AND v.revision=? AND v.needs_recheck=1
+    AND NOT EXISTS(SELECT 1 FROM orch_dispatches other WHERE other.retry_of_dispatch_id=f.id AND other.id<>d.id)`,
+    )
+    .get(
+      dispatch,
+      scope.taskId,
+      attempt,
+      scope.dispatchId,
+      continuation.original,
+      continuation.tree,
+      key.workflow,
+      key.repo,
+      key.card,
+      key.fingerprint,
+      key.owner,
+      scope.reviewDispatch,
+      scope.evidenceId,
+      scope.revision,
+    );
+  if (!row) return false;
+  const prior = JSON.parse(String(row.grant_detail));
+  const saved = JSON.parse(String(row.value_json));
+  return (
+    prior.via === 'trusted-window' &&
+    prior.extension?.paired?.attempt === attempt - 1 &&
+    !prior.extension.continuation &&
+    checkSourceRepair(db, prior.extension, attempt - 1) &&
+    saved.via === 'trusted-window' &&
+    !!saved.note?.trim() &&
+    sha256Canonical(saved.extension) === sha256Canonical(scope) &&
+    sha256Canonical({
+      ...prior.extension,
+      continuation,
+      dispatchId: scope.dispatchId,
+      nodeRepairs: prior.extension.nodeRepairs + 1,
+      paired: {...prior.extension.paired, attempt},
+    }) === sha256Canonical(scope)
+  );
+}
+
 export class TestAppend {
   readonly scope: TestExtension;
   constructor(scope: TestExtension) {
@@ -198,7 +684,7 @@ export function reserveCoding(
   dispatch: string,
   attempt: number,
   key?: FrozenCard,
-  append?: TestAppend,
+  append?: TestAppend | ReturnedEdit,
 ) {
   const prior = db
     .prepare('SELECT * FROM orch_coding_budget WHERE task=? LIMIT 1')
@@ -226,26 +712,85 @@ export function reserveCoding(
   )
     throw Error('Frozen coding identity changed');
   const limit = codingBudget(db, task);
-  if (append) {
+  const scoped = append instanceof ReturnedEdit;
+  if (scoped) {
+    if (
+      (limit?.reason !== 'RESOURCE_LIMIT' &&
+        !(
+          limit?.reason === 'REVISION_LIMIT' &&
+          append.scope.lane === 'acceptance'
+        )) ||
+      !limit.remaining.workflow ||
+      !prior
+    )
+      throw Error('RESOURCE_LIMIT');
+    checkReturnedEdit(db, task, dispatch, attempt, key, append);
+  } else if (append?.scope.continuation) {
     if (
       !(append instanceof TestAppend) ||
-      limit?.reason !== 'REVISION_LIMIT' ||
-      !limit.remaining.task ||
+      attempt !== taskLimit + 7 ||
+      !prior ||
+      task !== append.scope.taskId ||
+      key.lane !== 'business' ||
+      limit?.reason !== 'RESOURCE_LIMIT' ||
+      !!limit.remaining.task ||
+      !limit.remaining.workflow ||
+      !checkSourceContinuation(db, append.scope, dispatch, attempt, key)
+    )
+      throw Error('Invalid source continuation');
+  } else if (append) {
+    const paired = append.scope.paired;
+    if (
+      !(append instanceof TestAppend) ||
+      !limit ||
+      (paired
+        ? limit.reason !== 'RESOURCE_LIMIT' ||
+          limit.remaining.task !== 0 ||
+          paired.attempt !== attempt ||
+          !prior ||
+          (paired.source
+            ? attempt !== taskLimit + 6 ||
+              !checkSourceRepair(db, append.scope, attempt)
+            : attempt !== taskLimit + 4 ||
+              !db
+                .prepare(
+                  `SELECT 1 FROM orch_coding_budget p
+          JOIN orch_dispatches old ON old.id=p.dispatch AND old.task_id=p.task AND old.status='completed'
+          JOIN orch_verification_budget v ON v.dispatch=? AND v.workflow=p.workflow AND v.stage='review' AND v.granted_at IS NOT NULL
+          JOIN orch_dispatches review ON review.id=v.dispatch AND review.status='failed' AND review.task_id=v.task
+          JOIN orch_quality_decisions h ON h.evidence_id=p.grant_detail
+          JOIN orch_verification_budget c ON c.dispatch=review.retry_of_dispatch_id AND c.task=v.task AND c.grant_reason='review_coverage'
+          WHERE p.dispatch=? AND p.task=? AND p.tree=? AND p.grant_reason='scoped_return' AND p.grant_detail=?
+          AND p.failure IS NULL AND old.attempt_number=? AND c.revision=v.revision
+          AND json_extract(c.grant_detail,'$.scope.returnId')=p.grant_detail AND json_extract(h.decision_json,'$.action')='return'
+          AND json_extract(v.grant_detail,'$.via')='trusted-window' AND json_extract(v.grant_detail,'$.extension.paired.returnId')=p.grant_detail
+          AND json_extract(v.grant_detail,'$.extension.paired.attempt')=?`,
+                )
+                .get(
+                  append.scope.reviewDispatch,
+                  append.scope.dispatchId,
+                  task,
+                  append.scope.tree,
+                  paired.returnId,
+                  attempt - 1,
+                  attempt,
+                ))
+        : limit.reason !== 'REVISION_LIMIT' || !limit.remaining.task) ||
       !limit.remaining.workflow ||
       task !== append.scope.taskId ||
       key.lane !== 'business' ||
       !db
         .prepare(
-          `SELECT 1 FROM orch_dispatches d
+          `SELECT v.grant_detail FROM orch_dispatches d
           JOIN orch_dispatches p ON p.id=d.retry_of_dispatch_id AND p.run_id=d.run_id AND p.task_id=d.task_id AND p.status='completed'
           JOIN orch_runs r ON r.id=d.run_id AND r.status='active'
           JOIN orch_verification_budget v ON v.session=r.session_id AND v.workflow=? AND v.stage='review'
           JOIN orch_dispatches a ON a.id=v.dispatch AND a.task_id=v.task AND a.status='failed'
           WHERE d.id=? AND d.task_id=? AND d.attempt_number=? AND d.status='dispatched' AND p.id=?
            AND p.provider_key=d.provider_key AND p.assignee_handle=d.assignee_handle AND p.worktree_path=d.worktree_path
-           AND v.dispatch=? AND v.grant_reason='test_append' AND v.evidence=? AND v.revision=?
+           AND v.dispatch=? AND v.grant_reason=? AND v.evidence=? AND v.revision=?
            AND json_extract(v.grant_detail,'$.extension.dispatchId')=p.id AND json_extract(v.grant_detail,'$.extension.taskId')=d.task_id
-           AND NOT EXISTS(SELECT 1 FROM orch_coding_budget other WHERE other.grant_reason='test_append' AND other.grant_detail=v.dispatch)`,
+           AND NOT EXISTS(SELECT 1 FROM orch_coding_budget other WHERE other.grant_reason IN ('test_append','source_repair') AND other.grant_detail=v.dispatch)`,
         )
         .get(
           key.workflow,
@@ -254,13 +799,28 @@ export function reserveCoding(
           attempt,
           append.scope.dispatchId,
           append.scope.reviewDispatch,
+          paired?.source ? 'source_repair' : 'test_append',
           append.scope.evidenceId,
           append.scope.revision,
         )
     )
-      throw Error('Invalid test-only recovery');
+      throw Error('Invalid review-bound recovery');
+    const detail = db
+      .prepare(
+        'SELECT grant_detail FROM orch_verification_budget WHERE dispatch=?',
+      )
+      .get(append.scope.reviewDispatch);
+    const grant = JSON.parse(String(detail?.grant_detail));
+    if (
+      grant?.via !== 'trusted-window' ||
+      !grant.note?.trim() ||
+      sha256Canonical(grant.extension) !== sha256Canonical(append.scope)
+    )
+      throw Error('Review-bound authorization changed');
   } else if (limit?.reason) throw Error(JSON.stringify(limit));
   if (
+    !scoped &&
+    !append?.scope.paired &&
     attempt > taskLimit &&
     (attempt !== taskLimit + 1 ||
       !db
@@ -301,8 +861,16 @@ export function reserveCoding(
     key.fingerprint,
     key.owner,
     key.lane,
-    append ? 'test_append' : null,
-    append?.scope.reviewDispatch ?? null,
+    scoped
+      ? 'scoped_return'
+      : append?.scope.continuation
+        ? 'source_continuation'
+        : append?.scope.paired?.source
+          ? 'source_repair'
+          : append
+            ? 'test_append'
+            : null,
+    scoped ? append.evidenceId : (append?.scope.reviewDispatch ?? null),
   );
 }
 

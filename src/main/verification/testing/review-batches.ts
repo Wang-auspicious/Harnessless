@@ -215,6 +215,107 @@ export function browserRecheck(
   return target;
 }
 
+export function disputedAssignment(
+  report: QualityExecution,
+  suites: ReadonlyMap<string, TestPlan>,
+) {
+  const issues = report.findings?.filter(f => f.openedBy === report.id);
+  const issue = issues?.length === 1 ? issues[0] : undefined;
+  if (
+    !issue ||
+    issue.kind !== 'verification' ||
+    !issue.criterionId ||
+    issue.openedRevision !== report.revision ||
+    issue.verification
+  )
+    return;
+  const assignments = suiteAssignments(suites);
+  const named = issue.summary.replace(/^`/, '');
+  const files = assignments
+    .filter(
+      a =>
+        a.id === issue.criterionId && suites.get(a.suite)?.framework === 'node',
+    )
+    .flatMap(a => a.files)
+    .filter(
+      file =>
+        named.startsWith(file) && /^[\s`:：]/u.test(named.slice(file.length)),
+    );
+  const browserFiles = new Set(
+    assignments
+      .filter(
+        a =>
+          suites.get(a.suite)?.framework === 'playwright' &&
+          !suites.get(a.suite)?.double,
+      )
+      .flatMap(a => a.files),
+  );
+  if (files.length !== 1 || browserFiles.size !== 1) return;
+  return {
+    issueId: issue.id,
+    criterionId: issue.criterionId,
+    assigned: files[0]!,
+    browser: [...browserFiles][0]!,
+  };
+}
+
+// Supply adjacent browser actions and observable assertions without transferring the verdict.
+export function assignmentSupplement(
+  parts: readonly string[],
+  dispute: NonNullable<ReturnType<typeof disputedAssignment>>,
+  contract: string,
+) {
+  const locate = (file: string) =>
+    parts.flatMap((part, index) =>
+      part
+        .split(/\n(?=diff --git )/)
+        .flatMap(diff =>
+          diff.startsWith('diff --git a/' + file + ' b/' + file + '\n') &&
+          /^new file mode 100(?:644|755)$/m.test(diff)
+            ? [{index, diff}]
+            : [],
+        ),
+    );
+  const assigned = locate(dispute.assigned),
+    source = locate(dispute.browser);
+  if (!contract.trim() || assigned.length !== 1 || source.length !== 1) return;
+  const {index} = assigned[0]!,
+    browser = source[0]!;
+  if (index === 0 || browser.index <= index) return;
+  const rows = browser.diff.split(/\r?\n/);
+  const selected = new Set<number>();
+  for (const [i, line] of rows.entries())
+    if (/^\+.*\.press\s*\(/.test(line))
+      for (
+        let j = Math.max(0, i - 6);
+        j <= Math.min(rows.length - 1, i + 7);
+        j++
+      )
+        selected.add(j);
+  const lines = [...selected].map(i => rows[i]!.trimEnd());
+  const proof = lines.filter(l =>
+    /^\+\s*await\s+expect\(.+\)\.(?:not\.)?to\w+\(/.test(l),
+  );
+  if (!proof.length || !lines.some(l => /\.click\(/.test(l))) return;
+  const excerpts = {
+    [dispute.browser]: [...selected]
+      .map(i => (selected.has(i - 1) ? '' : '@@ excerpt @@\n') + rows[i])
+      .join('\n'),
+  };
+  if (
+    parts[index]!.length + JSON.stringify(excerpts).length + contract.length >
+    limit
+  )
+    return;
+  return {
+    index,
+    excerpts,
+    evidence: {[dispute.issueId]: proof},
+    contract,
+    dispute,
+  };
+}
+
 // A reviewer may see a different suite than the one carrying the frozen assertion.
 // Provide the actual added lines to a fresh reviewer without inventing a repair diff.
 export function coverageSupplement(
@@ -297,7 +398,13 @@ export function coverageSupplement(
       limit
   )
     return;
-  return {index: rejected, excerpts, evidence};
+  return {
+    index: rejected,
+    excerpts,
+    evidence,
+    contract: undefined,
+    dispute: undefined,
+  };
 }
 
 // A prior recheck can supply counterevidence, never a signature for the current tree.
@@ -428,16 +535,25 @@ export function returnedReviewBatches(
   return batches;
 }
 
-export function batchInput(input: Review, index: number) {
+export function batchInput(review: Review, index: number) {
+  const input = {
+    ...review,
+    batchDiff: review.requireBatchBasis ? review.parts[index] : undefined,
+  };
   if (input.returnBatches) {
-    const openFindings = input.openFindings.filter(
-      f =>
-        !Object.hasOwn(input.returnBatches!, f.id) ||
-        input.returnBatches![f.id] === index,
+    const openFindings = input.openFindings.filter(f =>
+      input.supplement?.dispute?.issueId === f.id
+        ? input.supplement.index === index
+        : !Object.hasOwn(input.returnBatches!, f.id) ||
+          input.returnBatches![f.id] === index,
     );
     const revisions = new Set(openFindings.map(f => f.openedRevision));
     return {
       ...input,
+      coverageLines:
+        input.supplement?.index === index
+          ? input.supplement.evidence
+          : undefined,
       openFindings,
       repairs: Object.fromEntries(
         Object.entries(input.repairs).filter(([from]) => revisions.has(from)),
@@ -516,13 +632,25 @@ export function checkBatchReview(
     ? {...result, findings}
     : invalid();
 }
-export function needsEvidenceCorrection(input: Review, text: string) {
+export function evidenceCorrection(
+  input: ReturnType<typeof batchInput>,
+  text: string,
+) {
   try {
     const value = JSON.parse(
       text.trim().replace(/^```(?:json)?\s*|\s*```$/gi, ''),
     );
+    if (
+      value.revision !== input.revision ||
+      !Array.isArray(value.findings) ||
+      value.findings.length ||
+      reviewFindings('format', input, text).valid
+    )
+      return;
+    if (input.batchDiff && typeof value.approved === 'boolean')
+      return value.approved ? 'approval' : 'rejection';
     const ids = new Set(input.openFindings.map(i => i.id));
-    return (
+    if (
       ids.size > 0 &&
       value.revision === input.revision &&
       value.approved === true &&
@@ -530,10 +658,10 @@ export function needsEvidenceCorrection(input: Review, text: string) {
       !value.findings.length &&
       Array.isArray(value.rechecks) &&
       value.rechecks.length === ids.size &&
-      value.rechecks.every((r: {id: string}) => ids.delete(r.id)) &&
-      !reviewFindings('format', input, text).valid
-    );
+      value.rechecks.every((r: {id: string}) => ids.delete(r.id))
+    )
+      return 'approval';
   } catch {
-    return false;
+    return;
   }
 }

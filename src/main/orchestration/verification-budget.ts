@@ -209,6 +209,23 @@ export function reserveVerification(
   const snapshot = state(db, session, binding.workflowId, scope, limit);
   if (snapshot.reason) {
     const stage = binding.stage;
+    // Standalone orchestration stores do not carry the desktop approval ledger.
+    const continuation =
+      returned &&
+      stage === 'review' &&
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta_kv'",
+        )
+        .get()
+        ? db
+            .prepare(
+              `SELECT m.value_json FROM orch_verification_budget v
+          JOIN meta_kv m ON m.key='source-continuation:'||v.evidence
+          WHERE v.dispatch=? AND v.session=? AND v.workflow=? AND v.grant_reason='source_repair'`,
+            )
+            .get(returned.previous, session, binding.workflowId)?.value_json
+        : null;
     if (
       !(returned instanceof ReturnVerification) ||
       (stage !== 'review' && stage !== 'system') ||
@@ -227,12 +244,52 @@ export function reserveVerification(
           JOIN orch_verification_budget v ON v.task=d.task_id AND v.dispatch=d.retry_of_dispatch_id AND v.workflow=? AND v.stage=?
           WHERE h.evidence_id=? AND json_extract(h.decision_json,'$.action')='return'
           AND (json_extract(h.decision_json,?)=v.dispatch OR
-           (v.stage='review' AND v.grant_reason='test_append' AND v.needs_recheck=1 AND EXISTS(
-             SELECT 1 FROM orch_dispatches last JOIN orch_coding_budget b ON b.grant_detail=last.id AND b.grant_reason='test_append'
+           (v.stage='review' AND v.granted_at IS NOT NULL
+            AND json_extract(v.grant_detail,'$.via')='trusted-window'
+            AND json_extract(v.grant_detail,'$.scope.returnId')=h.evidence_id
+            AND json_extract(v.grant_detail,'$.scope.evidenceId')=v.evidence
+            AND json_extract(v.grant_detail,'$.scope.revision')=v.revision
+            AND EXISTS(SELECT 1 FROM orch_dispatches last JOIN orch_quality_attempts failed ON failed.id=v.evidence
+              WHERE last.id=v.dispatch AND last.status='failed' AND last.run_id=r.id AND last.task_id=d.task_id
+              AND ((v.grant_reason='review_protocol' AND v.charge='protocol'
+                  AND last.retry_of_dispatch_id=json_extract(h.decision_json,'$.allowance.reviewDispatchId'))
+                OR (v.grant_reason='review_coverage' AND v.charge='recheck' AND v.needs_recheck=1 AND EXISTS(
+                  SELECT 1 FROM orch_dispatches original JOIN orch_verification_budget p ON p.dispatch=original.id
+                  WHERE original.id=last.retry_of_dispatch_id AND original.run_id=last.run_id AND p.task=v.task
+                    AND original.retry_of_dispatch_id=json_extract(h.decision_json,'$.allowance.reviewDispatchId')
+                    AND p.grant_reason='review_protocol' AND p.charge='protocol' AND p.revision=v.revision
+                    AND json_extract(p.grant_detail,'$.scope.returnId')=h.evidence_id)))
+              AND failed.task_id=last.task_id AND failed.dispatch_id=last.id AND failed.decision='REVIEW_REQUIRED'
+              AND json_extract(failed.report_json,'$.tree')=json_extract(v.grant_detail,'$.scope.tree'))) OR
+           (v.stage='review' AND v.grant_reason IN ('test_append','source_repair') AND v.needs_recheck=1 AND EXISTS(
+             SELECT 1 FROM orch_dispatches last JOIN orch_coding_budget b ON b.grant_detail=last.id AND (b.grant_reason=v.grant_reason OR (v.grant_reason='source_repair' AND b.grant_reason='source_continuation'))
              JOIN orch_dispatches c ON c.id=b.dispatch AND c.status='completed' AND c.task_id=b.task
              WHERE last.id=v.dispatch AND last.status='failed' AND last.run_id=r.id
-               AND last.retry_of_dispatch_id=json_extract(h.decision_json,'$.allowance.reviewDispatchId')
-               AND c.retry_of_dispatch_id=json_extract(v.grant_detail,'$.extension.dispatchId')
+               AND ((v.grant_reason='test_append' AND last.retry_of_dispatch_id=json_extract(h.decision_json,'$.allowance.reviewDispatchId'))
+                 OR (json_extract(v.grant_detail,'$.extension.paired.returnId')=h.evidence_id
+                   AND json_extract(v.grant_detail,'$.extension.paired.attempt')+(b.grant_reason='source_continuation')=c.attempt_number
+                   AND json_extract(v.grant_detail,'$.extension.evidenceId')=v.evidence
+                   AND json_extract(v.grant_detail,'$.extension.revision')=v.revision
+                   AND json_extract(v.grant_detail,'$.via')='trusted-window'
+                   AND EXISTS (SELECT 1 FROM orch_verification_budget prior WHERE prior.dispatch=last.retry_of_dispatch_id
+                     AND prior.task=v.task AND prior.session=v.session AND prior.workflow=v.workflow
+                     AND ((v.grant_reason='test_append' AND prior.grant_reason='review_coverage' AND prior.revision=v.revision
+                     AND json_extract(prior.grant_detail,'$.scope.returnId')=h.evidence_id)
+                     OR (v.grant_reason='source_repair' AND prior.grant_reason='test_append'
+                     AND json_extract(prior.grant_detail,'$.extension.paired.returnId')=h.evidence_id
+                     AND EXISTS(SELECT 1 FROM orch_coding_budget tc WHERE tc.grant_detail=prior.dispatch
+                      AND tc.grant_reason='test_append' AND tc.dispatch=json_extract(v.grant_detail,'$.extension.paired.source.testDispatch')
+                      AND tc.tree=json_extract(v.grant_detail,'$.extension.tree') AND tc.failure IS NULL))))))
+               AND ((b.grant_reason=v.grant_reason AND c.retry_of_dispatch_id=json_extract(v.grant_detail,'$.extension.dispatchId'))
+                 OR (b.grant_reason='source_continuation' AND EXISTS(
+                 SELECT 1 FROM orch_dispatches f JOIN orch_coding_budget paid ON paid.dispatch=f.id AND paid.task=f.task_id
+                 JOIN (SELECT ? AS value_json) g ON json_extract(g.value_json,'$.extension.evidenceId')=v.evidence
+                 WHERE f.id=c.retry_of_dispatch_id AND f.status='failed' AND f.run_id=c.run_id AND f.task_id=c.task_id
+                 AND paid.grant_reason='source_repair' AND paid.grant_detail=v.dispatch AND paid.failure='verification'
+                 AND f.retry_of_dispatch_id=json_extract(v.grant_detail,'$.extension.dispatchId')
+                 AND json_extract(g.value_json,'$.via')='trusted-window' AND json_extract(g.value_json,'$.extension.dispatchId')=f.id
+                 AND json_extract(g.value_json,'$.extension.paired.attempt')=c.attempt_number
+                 AND json_extract(g.value_json,'$.extension.continuation.tree')=paid.tree)))
                AND b.workflow=v.workflow AND b.task=json_extract(v.grant_detail,'$.extension.taskId')
                AND b.tree IS NOT NULL AND b.failure IS NULL)))`,
         )
@@ -245,6 +302,7 @@ export function reserveVerification(
           stage,
           returned.evidenceId,
           '$.allowance.' + stage + 'DispatchId',
+          continuation ?? null,
         )
     )
       throw Error(JSON.stringify(snapshot));

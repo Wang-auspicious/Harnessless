@@ -57,6 +57,7 @@ export interface TestCaseResult {
 }
 
 export interface TestDefect {
+  readonly observedCaseFailure?: boolean;
   readonly category:
     | 'TEST_BUG'
     | 'SOURCE_BUG'

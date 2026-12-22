@@ -444,7 +444,10 @@ export function AcceptanceDigestSection({
   return (
     <section className="qa-shell" data-testid="acceptance-digest-section">
       <header className="qa-header">
-        <h3 className="qa-header-title">{digest.projectName}</h3>
+        <h3 className="qa-header-title">
+          {t(language, '项目目录检查', 'Workspace checks')} ·{' '}
+          {digest.projectName}
+        </h3>
         <span
           className={'qa-status-badge ' + statusTone}
           data-testid="acceptance-doc-gate-pill"
