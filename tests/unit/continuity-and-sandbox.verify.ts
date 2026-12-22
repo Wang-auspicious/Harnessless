@@ -20,6 +20,31 @@ import {SandboxProcessRunner} from '../../src/main/verification/sandbox/process-
 
 import {withVerificationDirectory} from '../../src/main/verification/sandbox/verification-directory.ts';
 
+it('checks the whole verification chain before starting a project script', async () => {
+  await withVerificationDirectory('task-check', async root => {
+    const runner = new SandboxProcessRunner();
+    const verify = (cmd: string) =>
+      runner.runCommandString(cmd, root, 12000, [], undefined, {
+        repositoryRoot: root,
+      });
+    const source = join(root, 'entry.cjs');
+    const marker = join(root, 'ran');
+    writeFileSync(
+      source,
+      "require('node:fs').writeFileSync('ran',process.env.BROWSER+' '+process.env.PLAYWRIGHT_HTML_OPEN)",
+    );
+    writeFileSync(
+      join(root, 'package.json'),
+      JSON.stringify({scripts: {qa: 'node entry.cjs --headed'}}),
+    );
+    await assert.rejects(verify('node entry.cjs && npm run qa'), /后台运行/);
+    assert.ok(!existsSync(marker));
+    const result = await verify('node entry.cjs');
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.equal(readFileSync(marker, 'utf8'), 'none never');
+  });
+});
+
 it('retires the finished check without deleting another check or a nested working tree', async t => {
   await withVerificationDirectory('task-check', async active => {
     const input = join(active, 'source.ts');

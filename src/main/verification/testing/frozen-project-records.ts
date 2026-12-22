@@ -14,12 +14,18 @@ import type {RequirementSpecWorkflow} from '../../../shared/spec-workflow.ts';
 import {BASELINE_FILENAMES} from '../../spec-workflow/doc-consistency-gate.ts';
 import {buildBaselineTemplate} from '../../spec-workflow/project-docs-workspace.ts';
 import {listDocAnnotations} from '../../spec-workflow/doc-review-annotations.ts';
+import type {TaskGitCandidate} from '../../git/task-git-candidate.ts';
+import {
+  bootstrapIgnore,
+  bootstrapReadme,
+} from '../../git/bootstrap-templates.ts';
 
 // Only the untracked planning sidecars written by the host can accompany an integrated Git candidate.
 export function frozenProjectRecord(
   wf: RequirementSpecWorkflow,
   status: string,
   hasArchive = false,
+  projectFiles: readonly string[] = [],
 ): boolean {
   const manifest = wf.freezeManifest;
   if (
@@ -56,11 +62,22 @@ export function frozenProjectRecord(
       root,
       new Date(stamp),
     );
+    if (content === template || kind !== 'CONTEXT.md')
+      return content === template;
+    const added = new Set(hasArchive ? ['artifacts'] : []);
+    for (const file of projectFiles) {
+      const dir = file.split('/')[0]!;
+      if (
+        file.includes('/') &&
+        !wf.grounding.probes.structure.topDirs.includes(dir)
+      )
+        added.add(dir);
+    }
     return (
-      content === template ||
-      (hasArchive &&
-        kind === 'CONTEXT.md' &&
-        content === template.replace(/^- artifacts\/\n/m, ''))
+      content ===
+      template.replace(/^- ([^/\n]+)\/\n/gm, (line, dir) =>
+        added.has(dir) ? '' : line,
+      )
     );
   }
   const {gate, annotations} = listDocAnnotations(root);
@@ -79,6 +96,84 @@ export function frozenProjectRecord(
             item.status === 'resolved',
         ),
     )
+  );
+}
+
+async function missingBootstrapTemplates(
+  git: TaskGitCandidate,
+  wf: RequirementSpecWorkflow,
+  origin: string,
+) {
+  const {testsAndVcs: vcs, docsAndBaseline} = wf.grounding.probes;
+  const root = wf.workspacePath;
+  if (
+    vcs.branch !== 'harnessless/bootstrap' ||
+    !vcs.headSha ||
+    !origin.startsWith(vcs.headSha) ||
+    vcs.statusUnavailable ||
+    vcs.otherFileCount !== 0 ||
+    vcs.dirtyCount !== 2 ||
+    docsAndBaseline.hasReadme ||
+    (await git.git(root, ['branch', '--show-current'])).trim() !== vcs.branch ||
+    (
+      await git.git(root, [
+        '--no-replace-objects',
+        'rev-list',
+        '--parents',
+        '-1',
+        origin,
+      ])
+    ).trim() !== origin ||
+    (await git.git(root, [
+      '--no-replace-objects',
+      'ls-tree',
+      '-z',
+      '--name-only',
+      origin,
+    ])) !== '.gitignore\0README.md\0'
+  )
+    return false;
+  const read = async (file: string) =>
+    (await git.readTreeFile(root, origin, file, 1024)).toString('utf8');
+  return (
+    (await read('.gitignore')) === bootstrapIgnore &&
+    (await read('README.md')) === bootstrapReadme(basename(root))
+  );
+}
+
+export async function matchesFrozenProject(
+  git: TaskGitCandidate,
+  wf: RequirementSpecWorkflow,
+  origin: string,
+  dirty: string,
+  archived: readonly string[],
+  projectFiles: readonly string[] = [],
+  candidate?: string,
+) {
+  const allowed = new Set(
+    [
+      ...(wf.freezeManifest?.files.map(f => f.relPath) ?? []),
+      ...archived,
+      ...projectFiles,
+    ].map(file => '?? ' + file),
+  );
+  const extra = dirty
+    .split(/\r?\n/)
+    .filter(
+      line =>
+        line &&
+        !allowed.has(line) &&
+        !frozenProjectRecord(wf, line, !!archived.length, projectFiles),
+    );
+  if (candidate && extra.length)
+    await git.assertVerificationIdle(wf.workspacePath, candidate, extra);
+  return (
+    !extra.length ||
+    (!!projectFiles.length &&
+      extra.length === 2 &&
+      extra.includes(' D .gitignore') &&
+      extra.includes(' D README.md') &&
+      (await missingBootstrapTemplates(git, wf, origin)))
   );
 }
 

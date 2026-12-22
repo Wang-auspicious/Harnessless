@@ -368,6 +368,37 @@ function dependencyVersions(
     lookup.get(ref.replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase());
 }
 
+export function testEnvironmentIssue(
+  file: string,
+  body: string,
+): ConsistencyIssue | undefined {
+  const isolatedBrowser =
+    /(?:隔离|临时用户目录|--user-data-dir|isolated)/i.test(body) &&
+    /(?:Edge\b|Chrome\b|Chromium\b|Firefox\b|浏览器|browser)/i.test(body) &&
+    /(?:启动|打开|launch|open|file:\/\/)/i.test(body);
+  const hasEnvSection =
+    /(?:环境|部署|运行条件|environment|setup|deploy|runtime|sandbox)/i.test(
+      body,
+    ) || isolatedBrowser;
+  const hasRealExecCheck =
+    /(?:```|命令|command|curl|http|exit\s*(?:code\s*)?0|真实|e2e|黑盒|发消息|数据库|verify|npm\s+test|node\s+--test)/i.test(
+      body,
+    );
+  const isCodeReviewOnly =
+    /(?:^|\n)\s*(?:[-*#]+\s*)?(?:仅代码审查|code review only|只看代码)/i.test(
+      body,
+    );
+  if (hasEnvSection && hasRealExecCheck && !isCodeReviewOnly) return;
+  return {
+    code: 'WEAK_TEST_ENV',
+    severity: 'error',
+    file,
+    message: `${file} lacks concrete real-environment deployment setup or executable black-box verification checks.`,
+    fixHint:
+      'Include a Runtime Environment section (运行环境) with the setup, working directory, exact command and observable checks. Static review alone is insufficient.',
+  };
+}
+
 export function runConsistencyGate(
   changeDir: string,
   options?: {
@@ -529,35 +560,8 @@ export function runConsistencyGate(
 
   // 4. Real-Environment Verification Guard in test.md
   for (const testDoc of testDocs) {
-    const isolatedBrowser =
-      /(?:隔离|临时用户目录|--user-data-dir|isolated)/i.test(testDoc.body) &&
-      /(?:Edge\b|Chrome\b|Chromium\b|Firefox\b|浏览器|browser)/i.test(
-        testDoc.body,
-      ) &&
-      /(?:启动|打开|launch|open|file:\/\/)/i.test(testDoc.body);
-    const hasEnvSection =
-      /(?:环境|部署|运行条件|environment|setup|deploy|runtime|sandbox)/i.test(
-        testDoc.body,
-      ) || isolatedBrowser;
-    const hasRealExecCheck =
-      /(?:```|命令|command|curl|http|exit\s*(?:code\s*)?0|真实|e2e|黑盒|发消息|数据库|verify|npm\s+test|node\s+--test)/i.test(
-        testDoc.body,
-      );
-    const isCodeReviewOnly =
-      /(?:^|\n)\s*(?:[-*#]+\s*)?(?:仅代码审查|code review only|只看代码)/i.test(
-        testDoc.body,
-      );
-
-    if (!hasEnvSection || !hasRealExecCheck || isCodeReviewOnly) {
-      issues.push({
-        code: 'WEAK_TEST_ENV',
-        severity: 'error',
-        file: testDoc.relPath,
-        message: `${testDoc.relPath} lacks concrete real-environment deployment setup or executable black-box verification checks.`,
-        fixHint:
-          'Document exact runtime/sandbox setup and objective end-to-end execution checks (not static code review).',
-      });
-    }
+    const issue = testEnvironmentIssue(testDoc.relPath, testDoc.body);
+    if (issue) issues.push(issue);
   }
 
   // 5. Conciseness Advisory (without artificial scope enum)

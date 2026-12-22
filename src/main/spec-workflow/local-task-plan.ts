@@ -475,20 +475,7 @@ function downstreamCheckScripts(
       file => /\.html?$/i.test(file) && next.inputs?.includes(file),
     );
     if (outputs.length && !readsPage) return [];
-    try {
-      const steps = localCheckCommands(
-        {paths: [script], inputs: [], verify: next.verifyCommand},
-        next.verifyCommand,
-      );
-      const [check] = steps;
-      return steps.length === 1 &&
-        check?.script === script &&
-        (readsPage || check.report)
-        ? [script]
-        : [];
-    } catch {
-      return [];
-    }
+    return independentCheck([script], [], next.verifyCommand) ? [script] : [];
   });
 }
 
@@ -879,7 +866,12 @@ export function localTaskPlan(
     }
   }
   for (const task of tasks) {
-    if (!task.current || task.build || !/\s--out\s/.test(task.verify)) continue;
+    if (
+      !task.current ||
+      task.build ||
+      !independentCheck(task.paths, task.inputs, task.verify)
+    )
+      continue;
     const sites = tasks.filter(
       parent =>
         task.dependencies.includes(parent.code) &&
@@ -1477,8 +1469,12 @@ export function boundLocalCheck(
   )
     throw Error('Review workspace changed.');
   const task = boundLocalTask(store, threadId, sessionId, repoId, workflow);
+  if (!task)
+    throw Error(
+      'evidenceThreadId requires a local browser check. For an ordinary project consultation or user attachment, use readOnly=true and omit evidenceThreadId.',
+    );
   if (
-    !task?.current ||
+    !task.current ||
     task.active ||
     task.paused ||
     task.threadId !== threadId ||

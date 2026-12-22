@@ -22,7 +22,10 @@ const statusLabels: Record<Acceptance['status'], [string, string]> = {
   FAIL: ['测试失败', 'Tests failed'],
   BLOCKED: ['验收未通过', 'Acceptance blocked'],
   NOT_RUN: ['未执行验收', 'Acceptance pending execution'],
-  REVIEW_REQUIRED: ['等待人工验收', 'Ready for human acceptance'],
+  REVIEW_REQUIRED: [
+    '测试通过，待确认交付',
+    'Tests passed, awaiting delivery approval',
+  ],
   STALE: ['证据已过期', 'Evidence is stale'],
   APPROVED: ['已批准交付', 'Delivery approved'],
   RETURNED: ['已退回修改', 'Returned for revision'],
@@ -39,7 +42,7 @@ const stageNames: Record<AcceptanceStageResult['stage'], [string, string]> = {
   coding: ['实现', 'Implementation'],
   module: ['模块验证', 'Module'],
   integration: ['集成验证', 'Integration'],
-  review: ['独立审查', 'Review'],
+  review: ['验收检查', 'Acceptance checks'],
   system: ['整体验收', 'Acceptance'],
 };
 
@@ -143,7 +146,7 @@ function RecoveryCard({
     try {
       const {notified} = await window.harnessless.grantRecovery({
         ...r,
-        note: requireNote || r.replay ? note : undefined,
+        note: requireNote || r.replay || r.threadId ? note.trim() : undefined,
       });
       setDone(true);
       if (notified) await refresh();
@@ -392,7 +395,7 @@ function RecoveryCard({
             .join('\n')}
         </pre>
       </details>
-      {(requireNote || r.replay) && (
+      {!done && (requireNote || r.replay || r.threadId) && (
         <label>
           {requireNote
             ? t(
@@ -400,14 +403,29 @@ function RecoveryCard({
                 '授权依据（必填）',
                 'Authorization reference (required)',
               )
-            : t(
-                language,
-                '授权依据（可选）',
-                'Authorization reference (optional)',
-              )}
+            : r.replay
+              ? t(
+                  language,
+                  '授权依据（可选）',
+                  'Authorization reference (optional)',
+                )
+              : t(
+                  language,
+                  '给开发 Bot 的续修说明（可选）',
+                  'Repair notes for the developer (optional)',
+                )}
           <textarea
             rows={2}
-            maxLength={500}
+            maxLength={requireNote || r.replay ? 500 : 400}
+            placeholder={
+              requireNote || r.replay
+                ? undefined
+                : t(
+                    language,
+                    '补充本次失败的复现步骤或诊断结果，原授权范围不变。',
+                    'Share reproduction steps or findings for this attempt. The authorized scope stays the same.',
+                  )
+            }
             value={note}
             onChange={e => setNote(e.target.value)}
             disabled={busy || done}
@@ -1035,8 +1053,8 @@ function AcceptanceCard({
             <p>
               {t(
                 language,
-                '等待当前候选的节点双审',
-                'Waiting for independent node checks',
+                '等待当前候选的任务测试通过',
+                'Waiting for task tests to pass',
               )}{' '}
               · {waitingNodes.join(', ')}
             </p>
@@ -1110,6 +1128,14 @@ function AcceptanceCard({
               {cases.length}
             </p>
           )}
+          {!historyReport && card.checkout && (
+            <p>
+              {t(language, '测试版本目录', 'Tested checkout')}{' '}
+              <code className="quality-acceptance-checkout" dir="ltr">
+                {card.checkout}
+              </code>
+            </p>
+          )}
           {evidence && !open.length && evidence.decision !== 'PASS' && (
             <p>{evidence.reason}</p>
           )}
@@ -1126,7 +1152,7 @@ function AcceptanceCard({
                 <li key={item.id}>
                   <code>{item.id}</code> · {item.condition} ·{' '}
                   {item.kind === 'human_visual'
-                    ? t(language, '人工', 'Human review')
+                    ? t(language, '参考项', 'Reference only')
                     : criterionStatus(item.id).toUpperCase()}
                   {!item.required && ` · ${t(language, '非必需', 'Optional')}`}
                 </li>
@@ -1191,7 +1217,7 @@ function AcceptanceCard({
             )}
           </details>
           {!!evidence?.reports.length &&
-            (evidence.files.some(file => file.mediaType === 'image/png') ? (
+            evidence.files.some(file => file.mediaType === 'image/png') && (
               <details>
                 <summary>{t(language, '视觉证据', 'Visual evidence')}</summary>
                 <div className="quality-acceptance-actions">
@@ -1209,12 +1235,7 @@ function AcceptanceCard({
                     ))}
                 </div>
               </details>
-            ) : (
-              <p>
-                {card.visualNotApplicable ||
-                  t(language, '暂无候选截图', 'No candidate screenshots')}
-              </p>
-            ))}
+            )}
           {(card.history.length > 0 || card.attempts.length > 1) && (
             <details>
               <summary>{t(language, '验收历史', 'Acceptance history')}</summary>
@@ -1262,7 +1283,7 @@ function AcceptanceCard({
                 >
                   {busy
                     ? t(language, '正在保存验收决定…', 'Saving decision…')
-                    : t(language, '确认验收及交付', 'Approve delivery')}
+                    : t(language, '批准交付', 'Approve delivery')}
                 </button>
               )}
               <button

@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {
   normalizeThinkingLevelForModel,
+  parseCodexModelList,
   parseCodexModels,
   parseContextTokenCount,
   parsePiModels,
@@ -68,6 +69,34 @@ test('parseCodexModels & parseContextTokenCount normalize Codex reasoning levels
   assert.equal(codexModel.contextWindowTokens, 1_000_000);
   assert.equal(normalizeThinkingLevelForModel(codexModel, 'xhigh'), 'medium');
   assert.equal(normalizeThinkingLevelForModel(codexModel, 'high'), 'high');
+});
+
+test('Codex model/list uses the launch id and declared effort levels, excluding hidden aliases', () => {
+  const models = parseCodexModelList([
+    {
+      id: 'internal',
+      model: 'engine',
+      displayName: 'Engine',
+      inputModalities: ['text', 'image'],
+      isDefault: true,
+      supportedReasoningEfforts: [
+        {reasoningEffort: 'medium'},
+        {reasoningEffort: 'max'},
+      ],
+      defaultReasoningEffort: 'medium',
+    },
+    {model: 'hidden', hidden: true},
+    {model: 'engine'},
+    {model: 'text', supportedReasoningEfforts: []},
+  ]);
+  assert.deepEqual(
+    models.map(m => m.id),
+    ['engine', 'text'],
+  );
+  assert.equal(models[0]?.supportsImages, true);
+  assert.equal(normalizeThinkingLevelForModel(models[0], 'max'), 'max');
+  assert.equal(normalizeThinkingLevelForModel(models[0], 'high'), 'medium');
+  assert.equal(normalizeThinkingLevelForModel(models[1], 'high'), undefined);
 });
 
 test('live probeAgentModelsSync discovers Pi & Codex models and persists native Pi JSONL session', async () => {

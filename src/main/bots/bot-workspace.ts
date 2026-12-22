@@ -152,7 +152,7 @@ const templates: Template[] = [
     mission: '通过真实 Chromium 几何、测试退出码与可复现实验核查交付。',
     procedure:
       '确认基线与验收矩阵。收集独立运行证据，报告具体失败输入、期望与实际行为。',
-    tools: '测试、浏览器几何与对比度、截图、验收收据。',
+    tools: '自动化测试、浏览器行为断言和失败定位。',
   },
 ];
 function catalogToTemplate(entry: BotTemplateCatalogEntry): Template {
@@ -476,7 +476,29 @@ export class BotWorkspaceStore {
   }
   private syncBuiltInDocuments(): void {
     const priorDefaults: Readonly<Record<string, readonly string[]>> = {
+      'chief-supervisor/TOOLS.md': [
+        '24db5b2d48a6a6f22116e3d777f7383d2dd488c547c1b88b804aba22962a7160',
+      ],
+      'qa-visual-verifier/SOUL.md': [
+        'cb1a7b260d9abae41b1911f32d0a9aaa072fe2d30f895df1dd4d623d887b8363',
+      ],
+      'qa-visual-verifier/IDENTITY.md': [
+        '913726244970e446db56c2d884fd4c609f07ebffa4d5223dd497773eb82a5090',
+      ],
+      'qa-visual-verifier/AGENTS.md': [
+        'a12c3116a5db279b840386deb9d39eaeb2327110fced5c98b842c31444e12d92',
+      ],
+      'qa-visual-verifier/TOOLS.md': [
+        'dfb1df68f9d7fa68d60a5b951967e62713c0d5e985ba02543f50bab231c47589',
+      ],
+      'qa-visual-verifier/HEARTBEAT.md': [
+        'a34806e67aade4eb92285fe44a0718e18014949d71d6712d4c2a674f1fc0e242',
+      ],
+      '_playbooks/live-acceptance-and-changelog-playbook.md': [
+        '48200d7c9c67a6c1bbfd26026c9bc78f0599100d4f52df74043948696cc6cc55',
+      ],
       'chief-supervisor/AGENTS.md': [
+        'b2d7ecb611256bb69e7e1431a3bec6e0e2ad3c7473a4b41384480380f128014f',
         'd72b6e1b7ec30aa18892fc952682b92ed511b88808f533a8090e0a865b8fbda2',
         'e3d0c4e4bb89d13dc36d28fd6bd96abacdd65717a00c90732273c77134dc722f',
         'b45a9fa81691f03d1fd18f5cecd6dfaf294e8e32a3fa4ebfc8175d09ed72e202',
@@ -492,6 +514,7 @@ export class BotWorkspaceStore {
         'd13ccde777aa0801cbdddb7ae895fe0b2bed8c26ad7280d5932fa692561fcd60',
       ],
       'chief-supervisor/SOUL.md': [
+        '9d511ab041b00f7de62f9765e4e60a53df0c5bdbaf590808356bce238811b587',
         '727dc950e9ea71bdb0ea60a47cef28537ddeb54cd5c46804b43e80f0c68b0640',
         '58dc9418461946663c0a6c5c4d86dec51d6584b9a61b252a13e5185af58ba69a',
         '3c1b0f0b52001de36e347d2eff71e2f09da6a3c5bc3756c52277d08e478d905f',
@@ -509,6 +532,7 @@ export class BotWorkspaceStore {
         '80eb7304161fb0ea244ea9052c4e15bd6c1faf4b5832577bb3c9f2213502cfc5',
       ],
       '_playbooks/openspec-writing-playbook.md': [
+        '5615564c3ebdf1dcdd507e1e81b1befe0311c14bb9707a40a13fcda957ba2ba4',
         'd1b0edbbb4bb6bd27a235e74aad9b07eee73df69cd7b5f936d04048a5a25e462',
       ],
       '_playbooks/adversarial-review-protocol.md': [

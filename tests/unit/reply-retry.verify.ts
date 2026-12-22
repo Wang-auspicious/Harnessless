@@ -220,15 +220,22 @@ it('orders unsteerable messages per native conversation without blocking other p
       });
     const initial = send(first.id, 'Inspect the source folder.');
     await writing;
-    const followUp = send(first.id, 'Also inspect the build folder.');
+    t.mock.method(master.sessionRunner, 'steerActiveTurn', async () => true);
+    const followUp = master.collab.postToChannel(first.id, {
+      requestId: 'budget-grant-dsp_review',
+      content: 'Continue the original review using the single granted attempt.',
+      language: 'en',
+      allowCli: true,
+      skipSteerIfBusy: true,
+    });
     await send(second.id, 'Inspect the independent folder.');
     const queued = master.collab.getActiveTurn(first.id);
     const independent = master.collab.getActiveTurn(second.id);
-    t.mock.method(master.sessionRunner, 'steerActiveTurn', async () => true);
     const third = send(first.id, 'Inspect the release folder last.');
     const lastQueued = master.collab.getActiveTurn(first.id);
     release();
     const replies = await Promise.all([initial, followUp, third]);
+    assert.equal(replies[1].triggeredCommand, null);
     assert.equal(replies[2].triggeredCommand, null);
     assert.equal(lastQueued?.turnId, replies[2].post.id);
     assert.equal(lastQueued?.waitingForChannel, true);

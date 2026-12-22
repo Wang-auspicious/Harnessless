@@ -419,6 +419,7 @@ interface ChannelPostRequest {
   readonly authorName?: string;
   readonly language?: 'en' | 'zh-CN';
   readonly allowCli?: boolean;
+  readonly skipSteerIfBusy?: boolean;
   readonly requestId?: string;
   readonly quickChatScope?: QuickChatScope;
   readonly quickChatStore?: ForgeStore;
@@ -2016,6 +2017,7 @@ export class RequirementsCollabEngine {
       ...(input.thinkingLevel ? {thinkingLevel: input.thinkingLevel} : {}),
       ...(input.composerRun ? {composerRun: input.composerRun} : {}),
       allowCli: input.allowCli ?? null,
+      ...(input.skipSteerIfBusy ? {skipSteerIfBusy: true} : {}),
       quickChatSource: quickChatScope ?? null,
     });
     const accepted = this.store.atomic(() => {
@@ -2275,6 +2277,7 @@ export class RequirementsCollabEngine {
       if (
         activeTurn?.state === 'running' &&
         !activeTurn.waitingForChannel &&
+        !input.skipSteerIfBusy &&
         input.allowCli !== false &&
         !input.composerRun?.providerId &&
         !input.composerRun?.claudeTerminal &&

@@ -3679,7 +3679,7 @@ export function ForgeStudioApp(): ReactElement {
           <CenterEdgeTaskDrawer
             sessionTitle={detail.session.title}
             plan={sessionPlan}
-            activeTaskId={focusedFlowTask?.id ?? null}
+            activeTask={focusedFlowTask}
             language={language}
             theme={theme}
             onPinnedChange={setTaskDrawerPinned}

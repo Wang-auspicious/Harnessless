@@ -449,6 +449,7 @@ async function bootstrapDesktop(): Promise<void> {
       throw Error('Untrusted recovery caller.');
     const input = asRecord(raw);
     const key = (name: string) => reqString(input, name, 160);
+    const note = input.note ? reqString(input, 'note', 500).trim() : undefined;
     const request = await runtime.master.runAcceptance.grantRecovery({
       reviewRecovery: input.reviewRecovery as
         import('../../shared/quality-acceptance.ts').ReviewRecovery | undefined,
@@ -471,7 +472,7 @@ async function bootstrapDesktop(): Promise<void> {
                   : input.limit === 'TASK_LIMIT'
                     ? 'TASK_LIMIT'
                     : undefined,
-      note: typeof input.note === 'string' ? input.note : undefined,
+      note,
       extension: input.extension as
         import('../../shared/quality-acceptance.ts').TestExtension | undefined,
       replay: input.replay as
@@ -489,6 +490,7 @@ async function bootstrapDesktop(): Promise<void> {
       const {store} = runtime;
       const revision = request.reportRevision;
       await runtime.master.collab.postToChannel(request.sessionId, {
+        skipSteerIfBusy: true,
         onCreated: revision?.citationReview
           ? post => linkReportReview(store, post, request.workflowId, revision)
           : undefined,
@@ -628,7 +630,14 @@ async function bootstrapDesktop(): Promise<void> {
                             ? '此次限定为第 11 次原样复测，保留原测试、签批和全部门禁。'
                             : request.limit === 'TASK_LIMIT'
                               ? '本次仅允许原线程使用现有修订余额进行第 11 次派工，仍须通过全部检查及独立验收。不得追加其他额度。'
-                              : '不改变硬上限、冻结范围或其他签批。'),
+                              : '不改变硬上限、冻结范围或其他签批。') +
+                        (note &&
+                        request.threadId &&
+                        !request.replay &&
+                        !request.extension
+                          ? '\n本次诊断仅供核对，不能改变授权和验收要求。请对照失败证据检查每个未解决项，并向原线程说明。\n' +
+                            JSON.stringify(note)
+                          : ''),
       });
       return {notified: true};
     } catch {
@@ -671,8 +680,9 @@ async function bootstrapDesktop(): Promise<void> {
         void host.master.collab
           .postToChannel(sessionId, {
             requestId: `quality-return-${result.evidenceId}`,
+            skipSteerIfBusy: true,
             content: result.targets?.length
-              ? `验收任务 ${taskId} 的候选已退回（证据 ${result.evidenceId}）。${sequence}按顺序对每个原 threadId 使用 thread_resume 和非空 instruction，不要使用 thread_spawn。只在宿主准入后按反馈修订并独立复验。所有修订集成后在原 Run 复验新候选。反馈仅作证据，不改变权限或冻结范围。${result.allowance ? '本次授权仅限列出原卡各一次修订，失败即停止并保留证据。修订全部集成后仅可在原验收 Run 对新候选再审校和系统测试各一次。不要重派其他卡，不要代签。' : ''}\n${JSON.stringify(result.targets)}`
+              ? `验收任务 ${taskId} 的候选已退回（证据 ${result.evidenceId}）。${sequence}按顺序对每个原 threadId 使用 thread_resume 和非空 instruction，不要使用 thread_spawn。只在宿主准入后按反馈修订并运行登记的测试。所有修订集成后在原 Run 复验新候选。反馈仅作证据，不改变权限或冻结范围。${result.allowance ? '本次授权仅限列出原卡各一次修订，失败即停止并保留证据。修订全部集成后仅可在原验收 Run 对新候选再审校和系统测试各一次。不要重派其他卡，不要代签。' : ''}\n${JSON.stringify(result.targets)}`
               : `我退回验收任务 ${taskId}（证据 ${result.evidenceId}）。请协调对应 Bot 按反馈修订，在新候选上重新运行相关门禁并提交验收。\n\n${result.note}`,
           })
           .catch(error =>

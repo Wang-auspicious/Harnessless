@@ -271,7 +271,7 @@ export function AcceptanceDigestSection({
         <span style={{fontSize: 12.5, color: 'var(--cds-ink-muted)'}}>
           {t(
             language,
-            '正在汇总 QA 验收总览与实机证据…',
+            '正在汇总测试结果…',
             'Loading QA acceptance overview and evidence…',
           )}
         </span>
@@ -299,9 +299,6 @@ export function AcceptanceDigestSection({
   // Merge live probe runs into overview checks
   const effectiveChecks: AcceptanceCheckRow[] = digest.overviewChecks.map(
     row => {
-      if (row.id === 'human_visual' && humanConfirmed) {
-        return {...row, status: 'passed', statusText: '已确认'};
-      }
       if (row.status !== 'failed' && row.probeId && liveResults[row.probeId]) {
         const r = liveResults[row.probeId]!;
         return {
@@ -348,11 +345,10 @@ export function AcceptanceDigestSection({
   const autoPassed = liveTestCounts?.passed ?? digest.autoTestSummary.passed;
   const autoTotal = liveTestCounts?.total ?? digest.autoTestSummary.total;
 
-  const objectiveRows = effectiveChecks.filter(c => c.id !== 'human_visual');
-  const objectivePassedCount = objectiveRows.filter(
+  const objectivePassedCount = effectiveChecks.filter(
     c => c.status === 'passed',
   ).length;
-  const objectiveTotalCount = objectiveRows.length;
+  const objectiveTotalCount = effectiveChecks.length;
 
   const statusTone = humanConfirmed ? 'is-ok' : 'is-pending';
   const statusLabel = humanConfirmed
@@ -970,7 +966,7 @@ export function AcceptanceDigestSection({
             />
           )}
 
-          {canConfirm && (
+          {canConfirm && digest.humanConfirmItems.length > 0 && (
             <div className="qa-confirm-section">
               <div className="qa-confirm-heading">
                 {t(language, '需要用户确认', 'Requires User Confirmation')}

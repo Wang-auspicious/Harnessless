@@ -1,4 +1,5 @@
-import {parse as parseScript, type BlockStatement} from 'acorn';
+import {parse as parseScript, type AnyNode, type BlockStatement} from 'acorn';
+import {isBuiltin} from 'node:module';
 import {verificationFailure} from '../orchestration/verification-budget.ts';
 import {
   acceptanceRevision,
@@ -9,7 +10,7 @@ import {
   extractAtoms,
 } from '../spec-workflow/requirement-trace.ts';
 import {verifyDocumentedStart} from '../spec-workflow/static-entry-verification.ts';
-import {visualScope, inspectVisualRun} from './visual-run.ts';
+import {visualScope} from './visual-run.ts';
 import {isSafeRelativeFilePath} from '../spec-workflow/scoped-file-path.ts';
 import {
   bootstrapRevision,
@@ -20,14 +21,19 @@ import {
   renderTaskPlan,
 } from '../spec-workflow/task-plan.ts';
 import {
-  browserCases,
+  backgroundAcceptanceInstructions,
+  compactAcceptanceInstructions,
+} from '../spec-workflow/compact-acceptance.ts';
+import {
   browserTimeoutStep,
   diagnoseSavedTimeout,
   runFrozenChecks,
+  type FrozenCheckResult,
 } from '../spec-workflow/frozen-checks.ts';
 import type {FrozenExecution} from '../spec-workflow/frozen-execution.ts';
 import {
   initialPackageMatches,
+  inTestDirectory,
   formalBootstrap,
   nodeBootstrapContract,
 } from '../spec-workflow/initial-verification.ts';
@@ -182,6 +188,98 @@ export function protectTest(before: string, after: string) {
   return !protectedTestIssue(before, after);
 }
 
+export function relocateNodeTest(source: string, files: readonly string[]) {
+  const offsets: number[] = [];
+  let nodes: AnyNode[];
+  try {
+    nodes = [
+      parseScript(source, {ecmaVersion: 'latest', sourceType: 'script'}),
+    ];
+  } catch {
+    return;
+  }
+  while (nodes.length) {
+    const node = nodes.pop()!;
+    if (
+      node.type === 'ImportExpression' ||
+      (node.type === 'Identifier' &&
+        ['__dirname', '__filename'].includes(node.name))
+    )
+      return;
+    if (node.type === 'CallExpression') {
+      const {callee, arguments: args} = node;
+      const direct = callee.type === 'Identifier' && callee.name === 'require';
+      const resolved =
+        callee.type === 'MemberExpression' &&
+        callee.object.type === 'Identifier' &&
+        callee.object.name === 'require' &&
+        !callee.computed &&
+        callee.property.type === 'Identifier' &&
+        callee.property.name === 'resolve';
+      if (direct || resolved) {
+        const arg = args[0];
+        if (
+          args.length !== 1 ||
+          arg?.type !== 'Literal' ||
+          typeof arg.value !== 'string'
+        )
+          return;
+        if (!isBuiltin(arg.value)) {
+          const file = arg.value.slice(2);
+          if (
+            !arg.value.startsWith('./') ||
+            !isSafeRelativeFilePath(file) ||
+            !files.includes(file) ||
+            source.slice(arg.start + 1, arg.end - 1) !== arg.value
+          )
+            return;
+          offsets.push(arg.start + 1);
+        }
+      }
+    }
+    for (const child of Object.values(node).flat())
+      if (child && typeof child.type === 'string') nodes.push(child);
+  }
+  if (!offsets.length) return;
+  for (const i of offsets.sort((a, b) => b - a))
+    source = source.slice(0, i) + '.' + source.slice(i);
+  return source;
+}
+
+export function prepareNodeTestMigration(
+  original: string,
+  files: readonly string[],
+  suites: FrozenExecution['testCases'],
+  existing: string | null,
+) {
+  const source = relocateNodeTest(original, files);
+  if (!source) return;
+  const titles = literalTests(source);
+  if (
+    !titles?.size ||
+    !suites.every(s =>
+      Object.values(s.acceptanceCases).every(title => titles.has(title)),
+    )
+  )
+    return;
+  if (existing === null) return source;
+  const suite = suites.length === 1 && suites[0];
+  if (
+    !suite ||
+    !suite.key ||
+    existing.replace(/\r\n/g, '\n').includes(source.replace(/\r\n/g, '\n'))
+  )
+    return;
+  const nl = existing.includes('\r\n') ? '\r\n' : '\n';
+  const appended = [
+    ";require('node:test').describe(" + JSON.stringify(suite.key) + ', () => {',
+    source,
+    '});',
+    '',
+  ].join(nl);
+  return existing + nl + appended;
+}
+
 export function browserDraftIssue(
   before: string,
   after: string,
@@ -192,7 +290,56 @@ export function browserDraftIssue(
   return protectedTestIssue(before, after);
 }
 
-function literalTests(text: string, appendedOnly = false) {
+export function retainsNodeMigration(
+  source: string,
+  suite: string,
+  content: string,
+) {
+  const original = source.replace(/\r\n/g, '\n');
+  const text = content.replace(/\r\n/g, '\n');
+  const opening =
+    ";require('node:test').describe(" + JSON.stringify(suite) + ', () => {\n';
+  return (
+    text.startsWith(original) ||
+    (text.includes('\n' + opening + original + '\n') && text.endsWith('});\n'))
+  );
+}
+
+export function supplementsNodeMigration(
+  source: string,
+  suite: string,
+  previous: string | null,
+  content: string,
+) {
+  const lines = (value: string) => value.replace(/\r\n/g, '\n');
+  const original = lines(source);
+  const before = previous === null ? original : lines(previous);
+  const after = lines(content);
+  const end = '});\n';
+  let prefix = before;
+  let suffix = '';
+  if (previous !== null && !before.startsWith(original)) {
+    if (!retainsNodeMigration(original, suite, before)) return false;
+    prefix = before.slice(0, -end.length);
+    suffix = end;
+  }
+  if (
+    !after.startsWith(prefix) ||
+    !after.endsWith(suffix) ||
+    !protectTest(before, after)
+  )
+    return false;
+  const extra = after.slice(prefix.length, after.length - suffix.length);
+  return (
+    (prefix.endsWith('\n') || extra.startsWith('\n')) &&
+    !!literalTests(extra, 'supplement')
+  );
+}
+
+function literalTests(
+  text: string,
+  mode: 'source' | 'draft' | 'supplement' = 'source',
+) {
   const titles = new Set<string>();
   try {
     const program = parseScript(text, {
@@ -201,8 +348,11 @@ function literalTests(text: string, appendedOnly = false) {
     });
     for (const node of program.body) {
       if (
-        !appendedOnly &&
-        (node.type === 'ImportDeclaration' ||
+        mode === 'source' &&
+        ((node.type === 'ExpressionStatement' &&
+          'directive' in node &&
+          node.directive === 'use strict') ||
+          node.type === 'ImportDeclaration' ||
           node.type === 'VariableDeclaration' ||
           node.type === 'FunctionDeclaration')
       )
@@ -217,13 +367,16 @@ function literalTests(text: string, appendedOnly = false) {
       const [arg, callback] = node.expression.arguments;
       if (arg?.type !== 'Literal' || typeof arg.value !== 'string') return;
       if (
-        appendedOnly &&
+        mode !== 'source' &&
         (titles.has(arg.value) ||
+          !arg.value.trim() ||
           node.expression.arguments.length !== 2 ||
           callback?.type !== 'ArrowFunctionExpression' ||
-          callback.params.length > 0 ||
+          callback.params.length > (mode === 'draft' ? 0 : 1) ||
+          callback.params.some(p => p.type !== 'Identifier') ||
           callback.body.type !== 'BlockStatement' ||
-          !directDraftSteps(text, callback.body))
+          !callback.body.body.length ||
+          (mode === 'draft' && !directDraftSteps(text, callback.body)))
       )
         return;
       titles.add(arg.value);
@@ -257,7 +410,7 @@ export function failedDraftCase(
   log: string,
 ) {
   if (
-    !/^tests\/[\w.-]+\.test\.[cm]?js$/.test(path) ||
+    !/^tests?\/[\w.-]+\.test\.[cm]?js$/.test(path) ||
     !command.split(' && ').includes('node --test ' + path) ||
     !/^(?:验证失败。分支|Verification failed on )/.test(log) ||
     /超时：是|timeout true/.test(log) ||
@@ -267,7 +420,7 @@ export function failedDraftCase(
   const failures = [
     ...log
       .replaceAll('\\', '/')
-      .matchAll(/^test at (tests\/[\w.-]+):(\d+):\d+\s*$/gm),
+      .matchAll(/^test at (tests?\/[\w.-]+):(\d+):\d+\s*$/gm),
   ];
   if (failures.length !== 1 || failures[0]![1] !== path) return;
   const first = Number(failures[0]![2]) - 1;
@@ -383,7 +536,7 @@ export function draftCaseIssue(
     );
   if (next.end !== old.end) {
     const suffix = next.end.slice(old.end.length);
-    const added = literalTests(suffix, true);
+    const added = literalTests(suffix, 'draft');
     if (
       !missing.length ||
       (!old.end.endsWith('\n') && !/^\r?\n/.test(suffix)) ||
@@ -604,6 +757,7 @@ export function parseFileEdits(
   documentMap = false,
   frozenTests = false,
   frozenPrefixes?: ReadonlyMap<string, string>,
+  migrations?: ReadonlyMap<string, string>,
 ): EditValidation {
   if (frozenTests && !text.trim())
     return {reason: 'EMPTY_PROPOSAL: empty text'};
@@ -706,11 +860,28 @@ export function parseFileEdits(
           path,
       };
     let next: string;
-    if (append !== undefined) {
+    if (Object.hasOwn(entry, 'migrateFrom')) {
+      const migrated = migrations?.get(path);
       const original = sources.get(path);
       if (
         !frozenTests ||
-        !path.startsWith('tests/') ||
+        original === undefined ||
+        !migrated ||
+        (original !== null && !migrated.startsWith(original)) ||
+        typeof entry.migrateFrom !== 'string' ||
+        !/^[\w.-]+\.test\.c?js$/.test(entry.migrateFrom) ||
+        path !== 'tests/' + entry.migrateFrom ||
+        Object.keys(entry).length !== 2
+      )
+        return {
+          reason: 'INVALID_EDIT_FORMAT: Unknown or modified test migration',
+        };
+      next = migrated;
+    } else if (append !== undefined) {
+      const original = sources.get(path);
+      if (
+        !frozenTests ||
+        !inTestDirectory(path) ||
         original === undefined ||
         typeof append !== 'string' ||
         !append.trim() ||
@@ -738,7 +909,7 @@ export function parseFileEdits(
       if (original === null || original === undefined)
         return {reason: '新增文件缺少完整内容'};
       const prefix =
-        frozenTests && path.startsWith('tests/')
+        frozenTests && inTestDirectory(path)
           ? (frozenPrefixes?.get(path) ?? '')
           : '';
       if (!original.startsWith(prefix))
@@ -779,7 +950,7 @@ export function parseFileEdits(
         // Only the EOF match can preserve the entire frozen test prefix.
         if (
           frozenTests &&
-          path.startsWith('tests/') &&
+          inTestDirectory(path) &&
           replacements.length === 1 &&
           after.startsWith(before + localNewline) &&
           (next.endsWith(before) || next.endsWith(before + localNewline))
@@ -898,6 +1069,11 @@ interface ScopedEditInput {
   readonly worktreesRoot: string;
   readonly repo: RepositoryEntry;
   readonly frozen?: FrozenExecution;
+  readonly originalTests?: readonly {
+    file: string;
+    content: string;
+    sha256: string;
+  }[];
   readonly repair?: boolean;
   readonly capture?: (
     tree: string,
@@ -931,10 +1107,6 @@ interface ScopedEditInput {
     readonly previous?: ScopedEditReceipt;
     readonly persist: (receipt: ScopedEditReceipt) => void;
   };
-  readonly visualReview?: Pick<
-    Parameters<typeof inspectVisualRun>[0],
-    'store' | 'invoke' | 'signal' | 'bot' | 'thread'
-  >;
   readonly missingContext?: (reason: string) => Promise<unknown>;
   readonly failedProposalLog?: string;
   readonly timeoutDiagnosis?: {tree: string; signal?: AbortSignal};
@@ -1003,7 +1175,7 @@ async function runScopedEdit(
     agentId,
     threadId,
     goal,
-    paths,
+    paths: authorized,
     maxFiles = DEFAULT_MAX_SCOPED_FILES,
     context,
     isEn,
@@ -1013,6 +1185,8 @@ async function runScopedEdit(
     receipt,
     record,
   } = input;
+  const legacyVisual = input.frozen && visualScope(input.frozen, authorized);
+  const paths = legacyVisual ? [legacyVisual.test] : authorized;
   let modelLabel = 'Bot Dispatch';
   let builderAttestedModel: string | undefined;
   let builderSessionHash: string | undefined;
@@ -1046,7 +1220,7 @@ async function runScopedEdit(
     if (stage >= 0) reportStage(stage, false);
     return {status: 'failed', modelLabel, content: isEn ? en : zh};
   }
-  if (!validFileScope(paths, maxFiles)) {
+  if (!validFileScope(authorized, maxFiles)) {
     return failure(
       `Authorize between 1 and ${maxFiles} distinct relative repository file paths.`,
       `请授权 1 至 ${maxFiles} 个不同的仓库相对文件路径。`,
@@ -1135,8 +1309,8 @@ async function runScopedEdit(
   if (
     revalidateOnly &&
     (!previous ||
-      paths.length !== previous.authorizedPaths.length ||
-      !paths.every(path => previous.authorizedPaths.includes(path)))
+      authorized.length !== previous.authorizedPaths.length ||
+      !authorized.every(path => previous.authorizedPaths.includes(path)))
   ) {
     return failure(
       'Revalidation requires the exact scope of a saved failed proposal.',
@@ -1215,32 +1389,11 @@ async function runScopedEdit(
     `Created isolated worktree on branch ${worktree.branchName}. Base: ${worktree.baseCommitSha}. Scope: ${paths.join(', ')}.`,
     `已创建隔离工作树，分支为 ${worktree.branchName}。基线为 ${worktree.baseCommitSha}，授权范围为 ${input.returnFile ?? paths.join(', ')}。`,
   );
-  const visualScopeInfo = input.frozen
-    ? visualScope(input.frozen, paths)
-    : undefined;
-  const generated = new Map<string, Buffer>();
-  const retained = new Map<string, Buffer | null>();
   const targets = new Map<string, string>();
   const sources = new Map<string, string | null>();
   for (const path of paths) {
     const abs = worktrees.resolveInside(worktree.worktreePath, path);
     const info = lstatSync(abs, {throwIfNoEntry: false});
-    if (visualScopeInfo?.images.includes(path)) {
-      if (
-        !input.visualReview ||
-        revalidateOnly ||
-        !samePath(abs, resolve(worktree.worktreePath, path)) ||
-        previous?.edits.some(row => row.path === path) ||
-        (info && (!info.isFile() || info.nlink !== 1 || info.size > 9000000))
-      )
-        throw Error('PNG_CONTEXT: unsafe evidence path or unbound image');
-      const bytes = info ? readFileSync(abs) : null;
-      if (bytes && bytes.toString('hex', 0, 8) !== '89504e470d0a1a0a')
-        throw Error('PNG_CONTEXT: invalid existing PNG');
-      retained.set(path, bytes);
-      targets.set(path, abs);
-      continue;
-    }
     if (
       !samePath(abs, resolve(worktree.worktreePath, path)) ||
       (info && (!info.isFile() || info.size > MAX_FILE_BYTES))
@@ -1289,12 +1442,39 @@ async function runScopedEdit(
     for (const edit of previous?.edits ?? []) {
       proposedSources.set(edit.path, edit.content);
     }
+    const migrations = new Map<string, string>();
+    if (input.frozen && !previous) {
+      const roots = [...paths, ...(input.frozen.task.inputs ?? [])];
+      for (const original of input.originalTests ?? []) {
+        const target = 'tests/' + original.file;
+        const existing = proposedSources.get(target);
+        if (
+          !/^[\w.-]+\.test\.c?js$/.test(original.file) ||
+          !input.frozen.task.inputs?.includes(original.file) ||
+          existing === undefined ||
+          (existing !== null &&
+            (!input.repair || existing !== sources.get(target))) ||
+          hashContent(original.content) !== original.sha256
+        )
+          continue;
+        const suites = input.frozen.testCases.filter(s =>
+          s.files.includes(target),
+        );
+        const migrated = prepareNodeTestMigration(
+          original.content,
+          roots,
+          suites,
+          existing,
+        );
+        if (migrated) migrations.set(target, migrated);
+      }
+    }
     const frozenPrefixes = new Map<string, string>();
     if (previous && input.frozen)
       for (const {path, content} of previous.edits) {
         const committed = sources.get(path);
         if (
-          path.startsWith('tests/') &&
+          inTestDirectory(path) &&
           committed &&
           content.startsWith(committed) &&
           content.slice(committed.length).trim()
@@ -1345,15 +1525,24 @@ async function runScopedEdit(
           .filter(g => g.files.length === 1 && g.files[0] === draftCase.path)
           .map(g => g.title)
       : [];
-    const protocol = draftCase
+    const protocol = migrations.size
       ? frozenEditProtocol +
-        ' The saved failed proposal contains a provisional new test in ' +
-        draftCase.path +
-        ' absent from the committed baseline. For this test only, if the failure is a setup defect, use exact replacements inside its failing case. Restore correct fixture data or order of setup and actions. Preserve every original assertion verbatim, in order, with full execution and the same or stronger checks at their intended stages. No change to any passing case. Do not change production to accommodate a faulty fixture. Never change the acceptance contract. If it is an implementation defect, change only production code.'
-      : frozenEditProtocol +
-        (frozenPrefixes.size
-          ? ' For entries with committedPrefix, only that exact prefix is committed. The host has already read it from Git and will preserve it. content is the saved unintegrated suffix ONLY. For that suffix use replacements with unique exact anchors relative to content, never append a duplicate test. Keep all test cases, actions and assertions intact. Never request Git or file tools.'
-          : '');
+        ' For a target marked migrateFrom, use its exact two-key edit below instead of content or append. The host preserves the read-only original, adjusting only local require and require.resolve paths. For an existing test, the host appends the entire original inside its mapped node:test describe suite without modifying any committed lines. Keep all original tests even when earlier titles overlap. Do not reproduce or simplify the source. Include necessary production fixes in the same proposal. Exact migration edits: ' +
+        JSON.stringify(
+          [...migrations.keys()].map(path => ({
+            path,
+            migrateFrom: path.slice(6),
+          })),
+        )
+      : draftCase
+        ? frozenEditProtocol +
+          ' The saved failed proposal contains a provisional new test in ' +
+          draftCase.path +
+          ' absent from the committed baseline. For this test only, if the failure is a setup defect, use exact replacements inside its failing case. Restore correct fixture data or order of setup and actions. Preserve every original assertion verbatim, in order, with full execution and the same or stronger checks at their intended stages. No change to any passing case. Do not change production to accommodate a faulty fixture. Never change the acceptance contract. If it is an implementation defect, change only production code.'
+        : frozenEditProtocol +
+          (frozenPrefixes.size
+            ? ' For entries with committedPrefix, only that exact prefix is committed. The host has already read it from Git and will preserve it. content is the saved unintegrated suffix ONLY. For that suffix use replacements with unique exact anchors relative to content, never append a duplicate test. Keep all test cases, actions and assertions intact. Never request Git or file tools.'
+            : '');
     const sourceBytes = [...proposedSources.values()].reduce(
       (sum, content) => sum + Buffer.byteLength(content ?? ''),
       0,
@@ -1394,7 +1583,7 @@ async function runScopedEdit(
     const formalPlan =
       input.newTaskPlan?.formal ?? formalBootstrap(input.sourceWorkflow);
     const buildInstruction = formalPlan
-      ? 'For formal Node work omit generated outputs from scope and use an empty generated array. Plan source files with direct Node or Playwright test commands. Browser evidence goes in test attachments, never a directory in task scope.'
+      ? 'For formal Node work omit generated outputs from scope and use an empty generated array. Plan source files with direct Node or Playwright test commands. Use automated UI assertions. Keep test reports, videos and screenshots out of task scope.'
       : 'Put the builder and generated output in scope and declare generated only in that final integration task. Use the exact build && check commands.';
     const originalTasks =
       paths.length === 1 && paths[0]?.endsWith('/tasks.md')
@@ -1444,6 +1633,9 @@ async function runScopedEdit(
                       : ' Return only the JSON array of edits.'),
             input.draftSources ? draftInstructions : '',
             input.checkTestPlan ? planInstructions : '',
+            input.checkTestPlan && input.sourceWorkflow?.triage?.tier === 'T1'
+              ? compactAcceptanceInstructions
+              : '',
             paths[0]?.endsWith('/tasks.md') &&
             formalBootstrap(input.sourceWorkflow)
               ? nodeBootstrapContract
@@ -1633,14 +1825,16 @@ async function runScopedEdit(
         ? 'Repair only the evidenced implementation defect against the integrated sources. All tests and their configuration are read-only. Do not append or change tests. Omit unchanged files. The host runs the frozen tests.'
         : input.systemRepair === 'acceptance'
           ? 'Only append a focused regression to the authorized test file for the confirmed finding. Do not edit source files, setup, configuration or earlier tests. Keep existing named cases and assertions intact. Return only the changed test.'
-          : input.repair
-            ? 'Repair the specific rejected checkpoint against the integrated files. Leave passing tests and their assertions intact. Reuse all existing tests. Add a focused regression only inside the frozen scope.'
-            : input.frozen?.inheritedSuite
-              ? 'The host reruns the frozen regression suite from dependency commits. Do not modify tests or report unobserved results.\n'
-              : input.frozen?.taskTest ||
-                  (initialization && !initialization.http)
-                ? 'For new tests write the complete test file with content, including imports and assertions. Only append to tests that already exist. For .spec files use @playwright/test, manage a loopback server and teardown, and await expect on the actual rejection or boundary state after invalid input. Attach each required screenshot via testInfo.attach with image/png. For .test files use node:test with direct assert methods. Include an actual negative case: mutate an output to violate a frozen invariant and use assert.throws to prove your independent validator catches the defect. Match AssertionError by code or predicate. Node may append a diff to the message. Do not invent error semantics.\n'
-                : '';
+          : migrations.size
+            ? 'Use migrateFrom for the listed original tests. Preserve every original assertion and existing Node helper, including built-in browser protocol checks. Migrating these does not register an automated browser suite or add an automation framework. Use the registered automated assertions without a manual replay.'
+            : input.repair
+              ? 'Repair only the rejected checkpoint in the frozen scope. For missing coverage in committed tests, use append to add standalone cases at EOF with new titles, direct assertions and explicit negative checks. Reuse existing helpers. Preserve the entire committed file. If the goal suggests inserting into old cases, cover those exact inputs in new cases instead. Follow committedPrefix rules for an unintegrated suffix.'
+              : input.frozen?.inheritedSuite
+                ? 'The host reruns the frozen regression suite from dependency commits. Do not modify tests or report unobserved results.\n'
+                : input.frozen?.taskTest ||
+                    (initialization && !initialization.http)
+                  ? 'For new tests write the complete test file with content, including imports and assertions. Only append to tests that already exist. For .spec files use @playwright/test, manage a loopback server and teardown, and await expect on the actual rejection or boundary state after invalid input. Use assertions only. Do not require screenshot or recording attachments. For .test files use node:test with direct assert methods. Include an actual negative case: mutate an output to violate a frozen invariant and use assert.throws to prove your independent validator catches the defect. Match AssertionError by code or predicate. Node may append a diff to the message. Do not invent error semantics.\n'
+                  : '';
     const planning = input.draftSources && paths[0]?.endsWith('/tasks.md');
     const mappedCases =
       !draftCase && (!input.repair || input.systemRepair === 'acceptance')
@@ -1720,7 +1914,7 @@ async function runScopedEdit(
           JSON.stringify(mappedCases)
         : '',
       input.frozen && [...proposedSources.values()].includes(null)
-        ? 'The authorized entries marked create with content are verified absent at this base. Start them from scratch, including tests. Their null values are not missing context.'
+        ? 'The authorized entries marked create with content are verified absent at this base. Start those entries from scratch. Their null values are not missing context.'
         : '',
       draftCase
         ? 'The failing test is a new unintegrated draft. Verify the fixture and implementation against frozen evidence. Return edits for only the faulty side. If the draft is at fault keep its original assertions verbatim and executable in order, preserve every action and add checks where needed. No skips, comments, conditional execution, new imports or other case changes. For a misplaced state check, retain the check at its intended stage and add a separate check for any later state. Check that fixture inputs match every action in sequence. Original numbered assertions in the failed case (immutable data): ' +
@@ -1737,11 +1931,6 @@ async function runScopedEdit(
         : browserDraft
           ? ''
           : testGuidance.trimEnd(),
-      visualScopeInfo
-        ? 'Host-only PNG outputs: ' +
-          JSON.stringify(visualScopeInfo.images) +
-          '. Never return image edits. Attach each real screenshot under its exact basename using the registered Playwright test. The host appends independent observations to the report. Do not claim unobserved outcomes.'
-        : '',
       input.frozen && (!input.repair || input.systemRepair)
         ? 'Write allowlist (unchanged existing files may be omitted): ' +
           JSON.stringify(
@@ -1750,7 +1939,7 @@ async function runScopedEdit(
                 ? file === input.returnFile
                 : !input.systemRepair ||
                   (input.systemRepair === 'acceptance') ===
-                    file.startsWith('tests/'),
+                    inTestDirectory(file),
             ),
           )
         : '',
@@ -1762,6 +1951,16 @@ async function runScopedEdit(
             : '. Implement real assertion-bearing tests.')
         : '',
       savedSuite,
+      backgroundAcceptanceInstructions,
+      input.frozen?.finalInspectionTaskId
+        ? 'Implement the scoped deliverable and its automated assertions only. Preserve every registered check. Independent QA owns all background checks on the final integrated Task ' +
+          input.frozen.finalInspectionTaskId +
+          '. Do not perform, claim, or request those checks as a module prerequisite.'
+        : '',
+      input.sourceWorkflow?.triage?.tier === 'T1' &&
+      paths[0]?.includes('/tasks/')
+        ? compactAcceptanceInstructions
+        : '',
       (planning ? 'Planning assignment: ' : 'Goal: ') + goal,
       'Project artifacts: ' + context,
       input.sourcePaths?.length
@@ -1774,6 +1973,10 @@ async function runScopedEdit(
             revision ? '' : buildInstruction,
             taskOwnership,
             taskCheckFormat,
+            ...(input.newTaskPlan?.compact ||
+            input.sourceWorkflow?.triage?.tier === 'T1'
+              ? [compactAcceptanceInstructions]
+              : []),
           ]
         : []),
       input.draftStillCurrent && !input.newTaskPlan && !revision
@@ -1801,18 +2004,20 @@ async function runScopedEdit(
                         (input.returnFile && input.returnFile !== path) ||
                         (input.systemRepair &&
                           (input.systemRepair === 'acceptance') !==
-                            path.startsWith('tests/'))
+                            inTestDirectory(path))
                           ? 'read only'
-                          : content === null
-                            ? 'create with content'
-                            : draftCase?.path === path
-                              ? 'failing case setup only, starting at line ' +
-                                (draftCase.first + 1)
-                              : browserFixture && browserDraft?.path === path
-                                ? 'replacements in unintegrated setup only, preserve assertions'
-                                : path.startsWith('tests/')
-                                  ? 'append only'
-                                  : 'edit existing',
+                          : migrations.has(path)
+                            ? 'migrateFrom'
+                            : content === null
+                              ? 'create with content'
+                              : draftCase?.path === path
+                                ? 'failing case setup only, starting at line ' +
+                                  (draftCase.first + 1)
+                                : browserFixture && browserDraft?.path === path
+                                  ? 'replacements in unintegrated setup only, preserve assertions'
+                                  : inTestDirectory(path)
+                                    ? 'append only'
+                                    : 'edit existing',
                     }
                   : {}),
               ...(savedSuite && browserDraft?.path === path
@@ -1902,6 +2107,7 @@ async function runScopedEdit(
         !!input.draftSources,
         !!input.frozen,
         frozenPrefixes,
+        migrations,
       );
       if (
         input.returnFile &&
@@ -1972,6 +2178,15 @@ async function runScopedEdit(
       return 'reason' in parsed ? {...parsed, retryable: true} : parsed;
     };
     const normalizeAndCheckDraft = (files: Map<string, string>) => {
+      const migration = input.frozen?.migration;
+      if (
+        migration &&
+        (!migrations.has(migration) ||
+          files.get(migration) !== migrations.get(migration))
+      )
+        return [
+          'INVALID_EDIT_FORMAT: A frozen regression-only migration must preserve the complete declared original. Use the exact migrateFrom entry.',
+        ];
       const expected =
         draftCase && draftTitles.length && files.has(draftCase.path)
           ? input.frozen?.testCases.filter(s =>
@@ -2171,7 +2386,7 @@ async function runScopedEdit(
     }
     if (input.frozen) {
       for (const [file, content] of candidate.edits) {
-        if (!/^tests\//.test(file)) continue;
+        if (!inTestDirectory(file)) continue;
         const prior = proposedSources.get(file);
         if (!protectTest(prior ?? '', content))
           return failure(
@@ -2204,7 +2419,7 @@ async function runScopedEdit(
       const original = sources.get(file);
       if (
         original &&
-        /^tests\//.test(file) &&
+        inTestDirectory(file) &&
         !content
           .replace(/\r\n/g, '\n')
           .startsWith(original.replace(/\r\n/g, '\n'))
@@ -2246,7 +2461,7 @@ async function runScopedEdit(
   if (
     input.systemRepair &&
     [...edits.keys()].some(
-      file => (input.systemRepair === 'acceptance') !== /^tests\//.test(file),
+      file => (input.systemRepair === 'acceptance') !== inTestDirectory(file),
     )
   )
     return failure(
@@ -2276,7 +2491,7 @@ async function runScopedEdit(
     verifyCommand,
     verifyCommandRevision,
     retryWithOfflineNpm: retryWithOfflineNpm === true,
-    authorizedPaths: [...paths],
+    authorizedPaths: [...authorized],
     previousThreadId: previous?.threadId ?? null,
     edits: [...edits].map(([path, content]) => ({
       path,
@@ -2298,8 +2513,7 @@ async function runScopedEdit(
     writeFileSync(target, content, 'utf8');
   }
   const scopeMatches = (files: readonly string[]) =>
-    files.length === edits.size + generated.size &&
-    files.every(file => edits.has(file) || generated.has(file));
+    files.length === edits.size && files.every(file => edits.has(file));
   const scopedChanges = async () => {
     const files = await worktrees.snapshotWorkingTree(worktree.worktreePath);
     return scopeMatches(files);
@@ -2319,21 +2533,6 @@ async function runScopedEdit(
     }
   };
   const proposalStillIntact = () =>
-    [...retained].every(([file, original]) => {
-      const target = targets.get(file)!;
-      if (
-        !samePath(worktrees.resolveInside(worktree.worktreePath, file), target)
-      )
-        return false;
-      const bytes = generated.get(file) ?? original;
-      const info = lstatSync(target, {throwIfNoEntry: false});
-      return bytes
-        ? info?.isFile() &&
-            info.nlink === 1 &&
-            info.size === bytes.length &&
-            bytes.equals(readFileSync(target))
-        : !info;
-    }) &&
     [...sources].every(([path, original]) => {
       const target = targets.get(path);
       if (
@@ -2374,7 +2573,7 @@ async function runScopedEdit(
       'Git 暂存结果与完整提案不符。',
     );
   }
-  let verifiedTree = (await git.git(path, ['write-tree'])).trim();
+  const verifiedTree = (await git.git(path, ['write-tree'])).trim();
   const patch = await git.git(path, [
     '-c',
     'core.quotepath=false',
@@ -2414,7 +2613,7 @@ async function runScopedEdit(
     (initialization && !initialization.http) ||
     (input.frozen?.taskTest &&
       !input.frozen.inheritedSuite &&
-      (!input.repair || staged.some(path => /^tests?\//.test(path))))
+      (!input.repair || staged.some(inTestDirectory)))
   ) {
     const quality = analyzeTestQualityInDiff(patch);
     if (!quality.testCaseCount || !quality.assertionCount || !quality.passed) {
@@ -2437,157 +2636,6 @@ async function runScopedEdit(
       'Candidate rejected: ' + violations.join(' / '),
       '候选门禁拒绝：' + violations.join(' / '),
     );
-  let visualRun: Awaited<ReturnType<typeof inspectVisualRun>> | undefined;
-  if (visualScopeInfo) {
-    const visual = input.visualReview!;
-    const {
-      images: visualFiles,
-      test: visualTest,
-      doc: visualDoc,
-      command,
-    } = visualScopeInfo;
-    if (
-      !builderAttestedModel ||
-      !builderSessionHash ||
-      !input.builderBotId ||
-      !input.receipt ||
-      !(edits.get(visualDoc) ?? sources.get(visualDoc)) ||
-      !(edits.get(visualTest) ?? sources.get(visualTest))
-    )
-      throw Error('Missing bound visual review inputs');
-    const fingerprint = semanticEdits(edits, sources);
-    if (!fingerprint) throw Error('NO_PROGRESS: no substantive change');
-    input.beforeVerification?.(verifiedTree, fingerprint);
-    const pre = await git.verifyTree(
-      repositoryRoot,
-      worktreesRoot,
-      baseCommit,
-      verifiedTree,
-      async cwd =>
-        runCandidateTestSuite({
-          runner,
-          cwd,
-          blockedCommandPatterns: [],
-          signal: visual.signal,
-          plan: {
-            framework: 'playwright',
-            level: 'integration',
-            files: [visualTest],
-            afterCoding: true,
-            acceptanceCases: browserCases(input.frozen?.testCases, visualTest),
-            timeoutMs: 135000,
-          },
-        }),
-    );
-    visual.store.setMeta('visual-pre:' + threadId + ':' + verifiedTree, {
-      report: pre.result,
-      inputsChanged: pre.inputsChanged,
-    });
-    if (pre.inputsChanged || !verificationStillCurrent())
-      input.incompleteCheck?.('context');
-    else if (
-      !pre.result.passed &&
-      (pre.result.timedOut ||
-        (!pre.result.cases.length &&
-          pre.result.defect?.category === 'ENVIRONMENT_ERROR'))
-    )
-      input.incompleteCheck?.(
-        pre.result.timedOut ? 'diagnosis' : verificationFailure(pre.result.log),
-      );
-    if (pre.inputsChanged || !pre.result.passed || !verificationStillCurrent())
-      throw Error(
-        '当前浏览器测试未通过 ' +
-          JSON.stringify(pre.result.acceptance) +
-          ' ' +
-          JSON.stringify(pre.result.cases).slice(-1200) +
-          ' ' +
-          pre.result.log.slice(-1700),
-      );
-    visualRun = await inspectVisualRun({
-      ...visual,
-      visualFiles,
-      command,
-      repo: repo.id,
-      session: input.receipt!.sessionId,
-      task: input.frozen!.taskId,
-      workflow: input.frozen!.workflowId,
-      executor: {
-        botId: input.builderBotId!,
-        model: builderAttestedModel,
-        workerId: threadId,
-        sessionHash: builderSessionHash,
-      },
-      tree: verifiedTree,
-      report: pre.result,
-    });
-    if (
-      !proposalStillIntact() ||
-      !(await scopedChanges()) ||
-      !verificationStillCurrent()
-    )
-      throw Error('视觉验收候选漂移');
-    for (const f of visualRun.files) {
-      const target = targets.get(f.path)!;
-      if (!samePath(worktrees.resolveInside(path, f.path), target))
-        throw Error('截图目标漂移');
-      mkdirSync(dirname(target), {recursive: true});
-      if (retained.get(f.path)) {
-        if (
-          !lstatSync(target).isFile() ||
-          !readFileSync(target).equals(retained.get(f.path)!)
-        )
-          throw Error('stale image');
-        if (f.b.equals(retained.get(f.path)!)) continue;
-      }
-      writeFileSync(target, f.b, {flag: retained.get(f.path) ? 'w' : 'wx'});
-      generated.set(f.path, f.b);
-    }
-    if (!proposalStillIntact() || !verificationStillCurrent())
-      throw Error('Stale screenshot destination');
-    const finalDoc =
-      (edits.get(visualDoc) ?? sources.get(visualDoc)!) +
-      '\n' +
-      visualRun.summary;
-    if (Buffer.byteLength(finalDoc) > MAX_FILE_BYTES)
-      throw Error('Report size exceeds the text limit');
-    edits.set(visualDoc, finalDoc);
-    writeFileSync(targets.get(visualDoc)!, finalDoc, 'utf8');
-    await git.git(path, [
-      '--literal-pathspecs',
-      'add',
-      '--',
-      visualDoc,
-      ...visualFiles,
-    ]);
-    staged.push(...generated.keys());
-    if (!staged.includes(visualDoc)) staged.push(visualDoc);
-    verifiedTree = (await git.git(path, ['write-tree'])).trim();
-    const actual = (
-      await git.git(path, ['diff', '--cached', '--name-only', '-z', baseCommit])
-    )
-      .split('\0')
-      .filter(Boolean);
-    if (!scopeMatches(actual) || !proposalStillIntact())
-      throw Error('视觉交付范围不完整');
-    const finalPatch = await git.git(path, [
-      'diff',
-      '--no-ext-diff',
-      '--no-textconv',
-      '--no-renames',
-      baseCommit,
-      verifiedTree,
-    ]);
-    const issues = guardCandidatePatch(
-      finalPatch,
-      actual,
-      paths,
-      'engineer',
-      false,
-    );
-    if (protectedTestChanges(actual, testPolicy.values()).length)
-      throw Error('Protected verification file changed');
-    if (issues.length) throw Error(issues.join(' / '));
-  }
   const branchRef = `refs/heads/${worktree.branchName}`;
   const verifiedCandidateIntact = async () => {
     try {
@@ -2630,7 +2678,7 @@ async function runScopedEdit(
   const timeoutMs = benchmarkModelLocked()
     ? benchmarkTimeoutMs('verify')
     : 120_000;
-  let checked = !!visualRun;
+  let checked = false;
   let verifyTouchedFiles = false;
   const runCommand = async (checkout: string) => {
     if (!verificationStillCurrent()) {
@@ -2699,38 +2747,7 @@ async function runScopedEdit(
                 );
               return;
             }
-            if (
-              visualRun &&
-              visualScopeInfo &&
-              cmd === visualScopeInfo.command
-            ) {
-              const images = visualRun.files.map(f => f.a);
-              if (
-                !images.every(a =>
-                  report.artifacts?.some(
-                    x =>
-                      x.mediaType === 'image/png' &&
-                      x.name.split('/').at(-1) === a.name.split('/').at(-1),
-                  ),
-                )
-              )
-                throw Error('Missing final screenshot');
-              input.visualReview!.store.setMeta(
-                'visual-files:' + threadId + ':' + verifiedTree,
-                {
-                  receipt: visualRun.receipt,
-                  images: visualRun.files.map(f => ({
-                    path: f.path,
-                    sha256: f.a.sha256,
-                  })),
-                  finalCases: report.cases,
-                },
-              );
-              input.capture?.(verifiedTree, cmd, {
-                ...report,
-                artifacts: images,
-              });
-            } else input.capture?.(verifiedTree, cmd, report);
+            input.capture?.(verifiedTree, cmd, report);
           },
         ),
       )),
@@ -2851,7 +2868,7 @@ async function runScopedEdit(
     );
   };
   if (!verificationStillCurrent()) return staleVerification();
-  let verification: ProcessRunResult;
+  let verification: FrozenCheckResult;
   try {
     verification = await verify(false);
   } catch (error) {

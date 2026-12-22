@@ -125,6 +125,7 @@ export interface PersistentCliHandle {
 export function buildPersistentIdentity(spec: PersistentCliLaunchSpec): string {
   return JSON.stringify({
     cliId: spec.cliId,
+    ...(spec.cliId === 'codex' ? {model: spec.model?.trim() || null} : {}),
     conversationScope: spec.conversationScope,
     cwd: spec.cwd,
     readOnly: Boolean(spec.readOnly),

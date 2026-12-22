@@ -1,7 +1,14 @@
-import {cpSync, readdirSync, statSync, readFileSync} from 'node:fs';
+import {
+  cpSync,
+  lstatSync,
+  readdirSync,
+  statSync,
+  readFileSync,
+  realpathSync,
+} from 'node:fs';
 import {createRequire} from 'node:module';
 import {homedir} from 'node:os';
-import {dirname, isAbsolute, join} from 'node:path';
+import {dirname, isAbsolute, join, relative, resolve, sep} from 'node:path';
 
 function installed(paths: readonly (string | undefined)[]) {
   return paths.find(
@@ -93,7 +100,121 @@ export function findChromiumBinary() {
   );
 }
 
+export const backgroundTestEnv = {
+  CI: '1',
+  PWDEBUG: '',
+  PLAYWRIGHT_HTML_OPEN: 'never',
+  BROWSER: 'none',
+};
+
+function checkBrowserLaunch(source: string, file: string) {
+  const code = source
+    .split(/\r?\n/)
+    .filter(line => !/^\s*(?:\/\/|#)/.test(line))
+    .join('\n');
+  if (
+    /--(?:headed|no-headless)\b|\bheadless["']?\s*[:=]\s*(?:false|0)\b|\b(?:bringToFront|app\.focus|page\.pause|os\.startfile|webbrowser\.open(?:_new(?:_tab)?)?)\s*\(|\b(?:spawn|execFile|exec)(?:Sync)?\s*\(\s*['"](?:explorer(?:\.exe)?|open|xdg-open|start)(?=["'\s])/i.test(
+      code,
+    ) ||
+    /\bplaywright\s+(?:codegen\b|test\b[^\r\n]*?--(?:ui|debug)\b)|\bPWDEBUG\s*=\s*['"]?(?:1|console)\b/i.test(
+      code,
+    ) ||
+    (/--remote-debugging-(?:port|pipe)\b|\b(?:spawn|execFile)(?:Sync)?\s*\(\s*(?:['"][^'"\r\n]*(?:msedge|chrome|chromium|firefox)(?:\.exe)?['"]|process\.env\.(?:EDGE_PATH|CHROME_BIN|CHROMIUM_PATH))\s*,/i.test(
+      code,
+    ) &&
+      !/--headless\b/.test(code))
+  )
+    throw Error(
+      '验收只能在后台运行，请移除前台启动或抢焦操作并使用无头浏览器。' + file,
+    );
+}
+
+function checkLauncher(command: string, source: string) {
+  for (const part of command.split(/&&|\|\||[;\r\n]/)) {
+    if (
+      /^\s*(?:explorer(?:\.exe)?|open|xdg-open|start|start-process)\s+/i.test(
+        part,
+      ) ||
+      (/^\s*(?:msedge|chrome|chromium|firefox)(?:\.exe)?\s+/i.test(part) &&
+        !/\s--headless(?:\s|=|$)/i.test(part))
+    )
+      throw Error('验收不能调用桌面启动器或前台浏览器。' + source);
+  }
+  checkBrowserLaunch(command, source);
+}
+
+export function checkBackgroundCommand(
+  cwd: string,
+  executable: string,
+  args: readonly string[],
+) {
+  const name = executable
+    .split(/[\\/]/)
+    .at(-1)!
+    .replace(/\.(?:exe|cmd)$/i, '')
+    .toLowerCase();
+  checkLauncher(name + ' ' + args.join(' '), name);
+  if (name === 'node') {
+    const files = args.filter(
+      arg =>
+        /^[\w./-]+\.[cm]?js$/i.test(arg) &&
+        !isAbsolute(arg) &&
+        lstatSync(resolve(cwd, arg), {throwIfNoEntry: false})?.isFile(),
+    );
+    if (files.length) checkBackgroundTests(cwd, files);
+  }
+  if (/^(?:npm|pnpm|yarn)$/.test(name)) {
+    const script = ['run', 'run-script'].includes(args[0] ?? '')
+      ? args[1]
+      : args[0];
+    const file = join(cwd, 'package.json');
+    if (
+      !script ||
+      !/^[\w:.-]+$/.test(script) ||
+      !lstatSync(file, {throwIfNoEntry: false})?.isFile()
+    )
+      return;
+    const scripts = JSON.parse(
+      readFileSync(file, 'utf8').replace(/^\uFEFF/, ''),
+    ).scripts;
+    for (const key of ['pre' + script, script, 'post' + script]) {
+      const command = scripts?.[key];
+      if (typeof command === 'string')
+        checkLauncher(command, 'package.json / ' + key);
+    }
+  }
+}
+
+export function checkBackgroundTests(
+  cwd: string,
+  files: readonly string[],
+  playwright = false,
+) {
+  const paths = [...files];
+  if (playwright)
+    for (const ext of ['ts', 'js', 'mjs', 'cjs', 'mts', 'cts']) {
+      const file = 'playwright.config.' + ext;
+      if (lstatSync(join(cwd, file), {throwIfNoEntry: false})) paths.push(file);
+    }
+  const root = realpathSync(cwd);
+  for (const file of paths) {
+    const path = resolve(root, file);
+    const part = relative(root, path);
+    if (
+      !part ||
+      isAbsolute(part) ||
+      part === '..' ||
+      part.startsWith('..' + sep) ||
+      !lstatSync(path).isFile() ||
+      relative(path, realpathSync(path))
+    )
+      throw Error('验收脚本必须是项目内的普通文件。' + file);
+    checkBrowserLaunch(readFileSync(path, 'utf8'), file);
+  }
+}
+
 export function browserCheckRuntime(source: string) {
+  checkBrowserLaunch(source, '');
   const usesPlaywright =
     /\b(?:from\s*|import\s*(?:\(\s*)?|require\s*\(\s*)['"]playwright(?:-core)?['"]/.test(
       source,

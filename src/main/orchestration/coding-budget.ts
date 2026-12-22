@@ -103,8 +103,10 @@ export function budgetState(rows: Attempt[], total: number) {
     rows.length === taskLimit &&
     last?.status === 'failed' &&
     ((last.grant_reason === 'task_limit' &&
-      last.failure === 'verification' &&
-      last.candidate) ||
+      ((last.failure === 'verification' && last.candidate) ||
+        (last.failure === 'context' &&
+          !last.candidate &&
+          rows.some(r => r.status === 'completed' && r.candidate)))) ||
       (last.grant_reason === 'replay' &&
         last.failure === 'blocked' &&
         !last.candidate)) &&
@@ -830,7 +832,9 @@ export function reserveCoding(
            JOIN orch_coding_budget b ON b.task=p.task_id AND b.dispatch=p.id
            WHERE d.id=? AND d.task_id=? AND p.attempt_number=? AND p.status='failed'
            AND p.worktree_path=d.worktree_path AND p.assignee_handle=d.assignee_handle
-           AND ((b.grant_reason='task_limit' AND b.failure='verification') OR
+           AND ((b.grant_reason='task_limit' AND (
+              (b.failure='verification' AND b.candidate IS NOT NULL AND b.tree IS NOT NULL) OR
+              (b.failure='context' AND b.candidate IS NULL AND b.tree IS NULL))) OR
              (b.grant_reason='replay' AND b.failure='blocked' AND b.candidate IS NULL AND d.status='dispatched'
               AND p.provider_key=d.provider_key AND json_valid(b.grant_detail)
               AND EXISTS (SELECT 1 FROM orch_coding_budget s WHERE s.task=b.task AND s.dispatch=p.retry_of_dispatch_id
@@ -964,6 +968,7 @@ export function taskLimitRequest(
   db: DatabaseSync,
   task: string,
   expected: string,
+  retained?: {taskId: string; integratedTree?: string},
 ) {
   if (
     !/^dsp_[a-f0-9]{12}$/.test(expected) ||
@@ -980,12 +985,29 @@ export function taskLimitRequest(
         `SELECT 1 FROM orch_coding_budget b JOIN orch_dispatches d ON d.id=b.dispatch AND d.task_id=b.task
          WHERE b.task=? AND b.dispatch=? AND d.status='failed' AND d.attempt_number=?
          AND d.completed_at IS NOT NULL AND d.capability_revoked_at IS NOT NULL AND d.failure_count<3
-         AND b.failure='verification' AND b.tree IS NOT NULL AND b.candidate IS NOT NULL AND b.grant_reason IS NULL
+         AND b.grant_reason IS NULL AND (
+           (b.failure='verification' AND b.tree IS NOT NULL AND b.candidate IS NOT NULL)
+           OR (b.failure='context' AND b.tree IS NULL AND b.candidate IS NULL AND b.card=? AND EXISTS (
+             SELECT 1 FROM orch_dispatches p JOIN orch_coding_budget old ON old.dispatch=p.id AND old.task=p.task_id
+             WHERE p.task_id=d.task_id AND p.run_id=d.run_id AND p.status='completed'
+             AND p.worktree_path=d.worktree_path AND p.assignee_handle=d.assignee_handle
+             AND old.fingerprint=b.fingerprint AND old.card=b.card AND old.tree=? AND old.candidate IS NOT NULL AND old.failure IS NULL
+             AND old.project=b.project AND old.workflow=b.workflow AND old.owner=b.owner
+             AND NOT EXISTS (SELECT 1 FROM orch_dispatches later JOIN orch_coding_budget l ON l.dispatch=later.id
+               WHERE later.task_id=d.task_id AND later.attempt_number>p.attempt_number
+               AND (l.candidate IS NOT NULL OR l.tree IS NOT NULL)))))
          AND (SELECT COUNT(*) FROM orch_coding_budget WHERE task=b.task)=?
          AND NOT EXISTS (SELECT 1 FROM orch_dispatches x WHERE x.task_id=b.task AND
            (x.attempt_number>d.attempt_number OR x.status IN ('pending','dispatched')))`,
       )
-      .get(task, expected, taskLimit, taskLimit)
+      .get(
+        task,
+        expected,
+        taskLimit,
+        retained?.taskId ?? null,
+        retained?.integratedTree ?? null,
+        taskLimit,
+      )
   );
 }
 
@@ -996,13 +1018,14 @@ export function authorizeCodingRetry(
   expected: string,
   reason: string,
   extendTaskLimit = false,
+  retained?: {taskId: string; integratedTree?: string},
 ) {
   const state = codingBudget(db, task);
   if (
     !reason.trim() ||
     !state ||
     !(extendTaskLimit
-      ? taskLimitRequest(db, task, expected)
+      ? taskLimitRequest(db, task, expected, retained)
       : ['NO_PROGRESS', 'REVISION_LIMIT', 'MANUAL_DIAGNOSIS'].includes(
           state.reason ?? '',
         ))

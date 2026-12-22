@@ -5,6 +5,7 @@ import {
   checkExcerpt,
 } from '../verification/testing/check-diagnostic.ts';
 import {checkInlineScripts} from './inline-script-check.ts';
+import {assertCompleteNodeTests} from './frozen-checks.ts';
 import {
   checkGeneratedPage,
   checkIsolatedSite,
@@ -21,7 +22,11 @@ import {
 } from 'node:fs';
 import {withVerificationDirectory} from '../verification/sandbox/verification-directory.ts';
 import {dirname, join, posix, relative, resolve} from 'node:path';
-import {browserCheckRuntime} from '../verification/sandbox/chromium.ts';
+import {
+  backgroundTestEnv,
+  browserCheckRuntime,
+  checkBackgroundTests,
+} from '../verification/sandbox/chromium.ts';
 import {reviewGeneratedPages} from '../verification/testing/generated-page-review.ts';
 import {browserArtifacts} from '../verification/testing/executor.ts';
 import {localCheckCommands} from './local-task-command.ts';
@@ -349,239 +354,267 @@ export async function verifyPublishedTask(
   const {files, inputs} = checkFiles(workspace, task, output, script);
   const paths = [...files.keys()];
   const manifests = moduleTypes(workspace, paths);
-  return withVerificationDirectory('task-check', async cwd => {
-    for (const [file, content] of [...files, ...manifests]) {
-      const path = join(cwd, file);
-      mkdirSync(dirname(path), {recursive: true});
-      writeFileSync(path, content, {flag: 'wx'});
-    }
-    const build = task.build
-      ? stageBuildInputs(
-          workspace,
-          cwd,
-          task.build,
-          new Set([...paths, ...manifests.keys()]),
-        )
-      : undefined;
-    const images = build
-      ? new Map<string, string>()
-      : stageImages(
-          workspace,
-          cwd,
-          files,
-          task.inputs,
-          task.readFiles ?? [],
-          task.generatedInputs,
-        );
-    for (const {report} of commands) {
-      if (report) mkdirSync(dirname(join(cwd, report)), {recursive: true});
-    }
-    const browser =
-      commands.at(-1)?.executable === 'node'
-        ? browserCheckRuntime(files.get(script)!)
-        : undefined;
-    const scratch = mkdtempSync(join(cwd, 'tmp-'));
-    const siteInput = task.build?.siteInput;
-    const location = siteInput && commands[0]?.site;
-    const checkSite = () => {
-      if (!siteInput) return;
-      try {
-        if (
-          location &&
-          checkIsolatedSite(cwd, location).digest === siteInput.digest
-        )
-          return;
-        return 'The rebuilt pages differ from the checked dependency.';
-      } catch (error) {
-        return String(error);
+  return withVerificationDirectory(
+    'task-check',
+    async cwd => {
+      for (const [file, content] of [...files, ...manifests]) {
+        const path = join(cwd, file);
+        mkdirSync(dirname(path), {recursive: true});
+        writeFileSync(path, content, {flag: 'wx'});
       }
-    };
-    const extraEnv = {
-      ...(location ? {HARNESSLESS_TEST_SITE_DIR: join(cwd, location)} : {}),
-      TMPDIR: scratch,
-      TEMP: scratch,
-      TMP: scratch,
-      ...browser?.stage(cwd),
-    };
-    const started = Date.now();
-    const run = ({
-      executable,
-      args,
-    }: ReturnType<typeof localCheckCommands>[number]) =>
-      runner.run({
+      const build = task.build
+        ? stageBuildInputs(
+            workspace,
+            cwd,
+            task.build,
+            new Set([...paths, ...manifests.keys()]),
+          )
+        : undefined;
+      const images = build
+        ? new Map<string, string>()
+        : stageImages(
+            workspace,
+            cwd,
+            files,
+            task.inputs,
+            task.readFiles ?? [],
+            task.generatedInputs,
+          );
+      for (const {report} of commands) {
+        if (report) mkdirSync(dirname(join(cwd, report)), {recursive: true});
+      }
+      checkBackgroundTests(
+        cwd,
+        commands.map(c => c.script),
+      );
+      const browser =
+        commands.at(-1)?.executable === 'node'
+          ? browserCheckRuntime(files.get(script)!)
+          : undefined;
+      const scratch = mkdtempSync(join(cwd, 'tmp-'));
+      const siteInput = task.build?.siteInput;
+      const location = siteInput && commands[0]?.site;
+      const checkSite = () => {
+        if (!siteInput) return;
+        try {
+          if (
+            location &&
+            checkIsolatedSite(cwd, location).digest === siteInput.digest
+          )
+            return;
+          return 'The rebuilt pages differ from the checked dependency.';
+        } catch (error) {
+          return String(error);
+        }
+      };
+      const extraEnv = {
+        ...backgroundTestEnv,
+        ...(location ? {HARNESSLESS_TEST_SITE_DIR: join(cwd, location)} : {}),
+        TMPDIR: scratch,
+        TEMP: scratch,
+        TMP: scratch,
+        ...browser?.stage(cwd),
+      };
+      const started = Date.now();
+      const run = ({
         executable,
         args,
-        cwd,
-        extraEnv,
-        signal,
-        timeoutMs: Math.max(1, budget - (Date.now() - started)),
-      });
-    let result = await run(commands[0]!);
-    let changes: Map<string, string> | undefined;
-    const firstPassed = !result.timedOut && result.exitCode === 0;
-    let validationError = firstPassed ? checkSite() : undefined;
-    const preparationFailed = Boolean(
-      siteInput && (!firstPassed || validationError),
-    );
-    let outputRejected = false;
-    if (firstPassed && build && task.build?.outputs.length) {
-      try {
-        changes = build.outputs();
-      } catch (error) {
-        if (!(error instanceof InvalidFileContentError)) throw error;
-        validationError = error.message + ' The follow-up check did not run.';
-        outputRejected = true;
-      }
-    }
-    if (commands[1] && firstPassed && !validationError) {
-      const checked = await run(commands[1]!);
-      result = {
-        ...checked,
-        stdout: [result.stdout, checked.stdout]
-          .filter(text => text.trim())
-          .join('\n'),
-        stderr: [result.stderr, checked.stderr]
-          .filter(text => text.trim())
-          .join('\n'),
-        durationMs: result.durationMs + checked.durationMs,
+      }: ReturnType<typeof localCheckCommands>[number]) =>
+        runner.run({
+          executable,
+          args,
+          cwd,
+          extraEnv,
+          signal,
+          timeoutMs: Math.max(1, budget - (Date.now() - started)),
+        });
+      const checkError = (
+        step: (typeof commands)[number],
+        result: Awaited<ReturnType<typeof run>>,
+      ) => {
+        if (result.timedOut || result.exitCode !== 0) return;
+        if (step.executable === 'node' && step.args[0] === '--test') {
+          try {
+            assertCompleteNodeTests(
+              'node --test ' + step.script,
+              result.stdout,
+            );
+          } catch (error) {
+            return String(error);
+          }
+        }
+        return checkSite();
       };
-      validationError = checkSite();
-      if (build && changes) {
-        const after = build.outputs();
-        for (const [file, content] of changes) {
-          if (after.get(file) !== content)
-            throw Error('Verification changed the generated file: ' + file);
+      let result = await run(commands[0]!);
+      let changes: Map<string, string> | undefined;
+      let error = checkError(commands[0]!, result);
+      const preparationFailed = Boolean(
+        siteInput && (error || result.timedOut || result.exitCode !== 0),
+      );
+      const firstPassed = !result.timedOut && result.exitCode === 0;
+      let outputRejected = false;
+      if (firstPassed && !error && build && task.build?.outputs.length) {
+        try {
+          changes = build.outputs();
+        } catch (reason) {
+          if (!(reason instanceof InvalidFileContentError)) throw reason;
+          error = reason.message + ' The follow-up check did not run.';
+          outputRejected = true;
         }
       }
-    }
-    const {report: reportFile, site} = commands.at(-1)!;
-    let report: LocalCheckReport | undefined = validationError
-      ? {error: validationError}
-      : reportFile
-        ? readCheckReport(cwd, reportFile)
-        : undefined;
-    const browserStepFailed = Boolean(
-      siteInput && browser && !preparationFailed && report?.failedAfterProgress,
-    );
-    if (
-      !report &&
-      result.exitCode === 0 &&
-      result.stdout.trim().startsWith('{')
-    ) {
-      try {
-        const value: unknown = JSON.parse(result.stdout);
-        if (value && typeof value === 'object' && !Array.isArray(value)) {
-          const error = reportFailure(value as Record<string, unknown>);
-          if (error)
-            report = {error, digest: sha256Text(result.stdout), images: []};
-        }
-      } catch {
-        // Ordinary console output need not be JSON.
-      }
-    }
-    if (
-      (site || changes) &&
-      !report?.error &&
-      result.exitCode === 0 &&
-      !result.timedOut
-    ) {
-      try {
-        const inputs = new Set(
-          build?.inputs ?? [...paths, ...images.keys(), ...manifests.keys()],
-        );
-        const pages: string[] = [];
-        let digest: string | undefined;
-        if (site) {
-          const output = checkIsolatedSite(cwd, site);
-          digest = output.digest;
-          pages.push(...output.pages);
-          for (const file of output.resources) inputs.add(file);
-        } else if (changes) {
-          const hashes = new Map<string, string>();
+      if (commands[1] && firstPassed && !error) {
+        const checked = await run(commands[1]!);
+        error = checkError(commands[1], checked);
+        result = {
+          ...checked,
+          stdout: [result.stdout, checked.stdout]
+            .filter(text => text.trim())
+            .join('\n'),
+          stderr: [result.stderr, checked.stderr]
+            .filter(text => text.trim())
+            .join('\n'),
+          durationMs: result.durationMs + checked.durationMs,
+        };
+        if (build && changes) {
+          const after = build.outputs();
           for (const [file, content] of changes) {
-            if (
-              /\.html?$/i.test(file) &&
-              checkGeneratedPage(cwd, file, content)
-            )
-              hashes.set(file, sha256Text(content));
-          }
-          if (hashes.size) {
-            digest = sha256Canonical([...hashes]);
-            pages.push(...hashes.keys());
+            if (after.get(file) !== content)
+              throw Error('Verification changed the generated file: ' + file);
           }
         }
-        if (digest) {
-          const captures = pages.length
-            ? await reviewGeneratedPages(
+      }
+      const {report: reportFile, site} = commands.at(-1)!;
+      let report: LocalCheckReport | undefined = error
+        ? {error}
+        : reportFile
+          ? readCheckReport(cwd, reportFile)
+          : undefined;
+      const browserStepFailed = Boolean(
+        siteInput &&
+        browser &&
+        !preparationFailed &&
+        report?.failedAfterProgress,
+      );
+      if (
+        !report &&
+        result.exitCode === 0 &&
+        result.stdout.trim().startsWith('{')
+      ) {
+        try {
+          const value: unknown = JSON.parse(result.stdout);
+          if (value && typeof value === 'object' && !Array.isArray(value)) {
+            const error = reportFailure(value as Record<string, unknown>);
+            if (error)
+              report = {error, digest: sha256Text(result.stdout), images: []};
+          }
+        } catch {
+          // Ordinary console output need not be JSON.
+        }
+      }
+      if (
+        (site || changes) &&
+        !report?.error &&
+        result.exitCode === 0 &&
+        !result.timedOut
+      ) {
+        try {
+          const inputs = new Set(
+            build?.inputs ?? [...paths, ...images.keys(), ...manifests.keys()],
+          );
+          const pages: string[] = [];
+          let digest: string | undefined;
+          if (site) {
+            const output = checkIsolatedSite(cwd, site);
+            digest = output.digest;
+            pages.push(...output.pages);
+            for (const file of output.resources) inputs.add(file);
+          } else if (changes) {
+            const hashes = new Map<string, string>();
+            for (const [file, content] of changes) {
+              if (
+                /\.html?$/i.test(file) &&
+                checkGeneratedPage(cwd, file, content)
+              )
+                hashes.set(file, sha256Text(content));
+            }
+            if (hashes.size) {
+              digest = sha256Canonical([...hashes]);
+              pages.push(...hashes.keys());
+            }
+          }
+          if (digest) {
+            if (pages.length)
+              await reviewGeneratedPages(
                 cwd,
                 inputs,
                 pages,
                 started + budget,
                 site,
-              )
-            : [];
-          report = {digest, images: captures, error: undefined};
+              );
+            report = {digest};
+          }
+        } catch (error) {
+          report = {error: String(error)};
         }
-      } catch (error) {
-        report = {error: String(error)};
       }
-    }
-    build?.validate();
+      build?.validate();
 
-    for (const [file, digest] of images) {
-      for (const root of [workspace, cwd]) {
-        const bytes = readIndexedImage(root, file);
-        if (
-          !bytes ||
-          createHash('sha256').update(bytes).digest('hex') !== digest
-        )
-          throw Error('Image input changed during the check: ' + file);
+      for (const [file, digest] of images) {
+        for (const root of [workspace, cwd]) {
+          const bytes = readIndexedImage(root, file);
+          if (
+            !bytes ||
+            createHash('sha256').update(bytes).digest('hex') !== digest
+          )
+            throw Error('Image input changed during the check: ' + file);
+        }
+        inputs[file] = digest;
       }
-      inputs[file] = digest;
-    }
-    const current = checkFiles(workspace, task, output, script);
-    const types = moduleTypes(workspace, paths);
-    if (
-      manifests.size !== types.size ||
-      [...manifests].some(
-        ([name, type]) =>
-          types.get(name) !== type || readLocalSource(cwd, name) !== type,
-      ) ||
-      [...files].some(
-        ([name, content]) =>
-          current.files.get(name) !== content ||
-          readLocalSource(cwd, name, Buffer.byteLength(content)) !== content,
+      const current = checkFiles(workspace, task, output, script);
+      const types = moduleTypes(workspace, paths);
+      if (
+        manifests.size !== types.size ||
+        [...manifests].some(
+          ([name, type]) =>
+            types.get(name) !== type || readLocalSource(cwd, name) !== type,
+        ) ||
+        [...files].some(
+          ([name, content]) =>
+            current.files.get(name) !== content ||
+            readLocalSource(cwd, name, Buffer.byteLength(content)) !== content,
+        )
       )
-    )
-      throw Error('Task inputs changed during the check.');
-    return {
-      ...result,
-      report,
-      preparationFailed,
-      outputRejected,
-      browserStepFailed,
-      inputs,
-      inputStamp: build
-        ? undefined
-        : checkInputStamp(workspace, inputs, task.paths, command),
-      buildDigest: build?.digest,
-      buildStamp: build?.stamp,
-      publish:
-        build &&
-        changes &&
-        !report?.error &&
-        !result.timedOut &&
-        result.exitCode === 0
-          ? () =>
-              publishLocalSources(
-                workspace,
-                build.original,
-                changes,
-                MAX_BUILD_FILE_BYTES,
-              )
-          : undefined,
-    };
-  });
+        throw Error('Task inputs changed during the check.');
+      return {
+        ...result,
+        report,
+        preparationFailed,
+        outputRejected,
+        browserStepFailed,
+        inputs,
+        inputStamp: build
+          ? undefined
+          : checkInputStamp(workspace, inputs, task.paths, command),
+        buildDigest: build?.digest,
+        buildStamp: build?.stamp,
+        publish:
+          build &&
+          changes &&
+          !report?.error &&
+          !result.timedOut &&
+          result.exitCode === 0
+            ? () =>
+                publishLocalSources(
+                  workspace,
+                  build.original,
+                  changes,
+                  MAX_BUILD_FILE_BYTES,
+                )
+            : undefined,
+      };
+    },
+    workspace,
+  );
 }
 
 export async function checkLocalSources(

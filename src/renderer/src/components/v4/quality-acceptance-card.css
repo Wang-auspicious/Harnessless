@@ -105,6 +105,9 @@
 .quality-acceptance-card > p {
   margin: 0;
 }
+.quality-acceptance-checkout {
+  user-select: all;
+}
 .quality-acceptance-card > details {
   border-block-start: 1px solid var(--ws-border);
   padding-block-start: 0.5rem;

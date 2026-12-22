@@ -2,12 +2,14 @@ import {readAcceptancePlan} from '../verification/testing/acceptance-plan.ts';
 import {workerObligations} from './requirement-trace.ts';
 import {
   hasExecutionReceipt,
+  localExecutionIdentity,
   workerExecutionIdentity,
 } from '../verification/independent-review.ts';
 import {readFileSync, realpathSync} from 'node:fs';
 import {join, relative} from 'node:path';
 import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
 import {isConfiguredVerifyCommand} from '../../shared/repository-verification.ts';
+import {frozenDispatch} from '../orchestration/coding-budget.ts';
 import type {ForgeStore} from '../persistence/database.ts';
 import {sha256Text, sha256Canonical} from '../core/canonical-json.ts';
 import {scopesOverlap} from '../core/glob-scope.ts';
@@ -17,15 +19,19 @@ import {
 } from '../orchestration/spec-task-graph.ts';
 import {fixedLoopbackPort} from './static-entry-verification.ts';
 import {
+  codingScopeConflict,
   initialTask,
   inheritedTests,
+  regressionMigration,
   taskDependencies,
   frozenPythonModule,
   initialVerification,
   frozenTestFiles,
   nodeTestFiles,
 } from './initial-verification.ts';
+import {compactInspectionTask} from './compact-acceptance.ts';
 import {isSafeRelativeFilePath} from './scoped-file-path.ts';
+import {projectFilesCurrent} from './local-task-files.ts';
 
 export function frozenVisualCards(wf: RequirementSpecWorkflow) {
   const manifest = wf.freezeManifest;
@@ -113,6 +119,24 @@ export function frozenExecution(
     throw Error('Frozen task scope mismatch.');
   const card = read(taskCardFile(task.id, task.specFile));
   const qa = read('test.md');
+  const finalInspectionTaskId =
+    wf.triage?.tier === 'T1' &&
+    wf.userInput &&
+    rows.every(row =>
+      wf.taskBindings?.some(
+        b =>
+          b.code === row.id &&
+          b.frozenAt === manifest.frozenAt &&
+          wf.handedOffTaskIds.includes(b.taskId),
+      ),
+    )
+      ? compactInspectionTask(
+          rows,
+          row =>
+            row === task ? card : read(taskCardFile(row.id, row.specFile)),
+          qa,
+        )
+      : undefined;
   const first = initialTask(rows);
   const entryCard =
     first === task
@@ -131,6 +155,13 @@ export function frozenExecution(
   const command = task.verifyCommand ?? initial?.command ?? '';
   const tests = frozenTestFiles(command);
   const dependencies = taskDependencies(task, rows);
+  const migration =
+    entry &&
+    card.includes(command) &&
+    qa.includes(command) &&
+    command.startsWith(entry.command + ' && ')
+      ? regressionMigration(task, rows, dependencies)
+      : undefined;
   const inheritedSuite =
     !!entry &&
     inheritedTests(command, scope, rows, dependencies) &&
@@ -139,6 +170,7 @@ export function frozenExecution(
       .every(step => card.includes(step) && qa.includes(step));
   const taskTest =
     inheritedSuite ||
+    migration ||
     (tests.length && tests.every(file => scope.includes(file)))
       ? command
       : /^npm(?:\.cmd)? test$/.test(command) &&
@@ -170,6 +202,7 @@ export function frozenExecution(
     changeId: wf.changeId,
     frozenAt: manifest.frozenAt,
     fingerprint,
+    finalInspectionTaskId,
     taskId,
     task,
     rows,
@@ -178,6 +211,7 @@ export function frozenExecution(
     entry,
     entryCard,
     taskTest,
+    migration,
     testCases:
       taskTest && !inheritedSuite && wf.userInput && wf.acceptancePlan
         ? scopedTestCases(
@@ -251,6 +285,7 @@ export interface BrowserRegression {
 
 export interface IntegrationCheckpoint {
   workflowId: string;
+  taskTest?: string;
   frozenAt: string;
   fingerprint: string;
   taskId: string;
@@ -280,6 +315,121 @@ interface BoundTask {
 
 const GIT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
+function failedRepairWithoutCandidate(
+  store: ForgeStore,
+  sessionId: string,
+  repoId: string,
+  task: BoundTask,
+  threadId: string,
+  receipt: {
+    eventId: number;
+    commitSha: string;
+    tree: string;
+    raw: string;
+    command: string;
+    revision: number;
+  },
+) {
+  const db = store.db;
+  if (
+    !db
+      .prepare(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='orch_coding_budget'",
+      )
+      .get()
+  )
+    return false;
+  const owner = frozenDispatch(
+    db,
+    sessionId,
+    repoId,
+    task.workflowId,
+    task.taskId,
+  );
+  if (
+    !owner ||
+    owner.id !== threadId ||
+    typeof owner.dispatch !== 'string' ||
+    owner.fingerprint !== JSON.parse(receipt.raw).fingerprint ||
+    !(
+      (owner.status === 'failed' &&
+        (owner.task_status === 'failed' || owner.task_status === 'ready')) ||
+      (owner.status === 'dispatched' && owner.task_status === 'dispatched')
+    )
+  )
+    return false;
+
+  // Admission can fail before a writer starts. Follow only the contiguous retry chain.
+  const failure = db
+    .prepare(
+      `SELECT json_extract(f.data_json,'$.workerId') AS worker,
+      json_extract(f.data_json,'$.error') AS error, p.worktree_path, budget.failure
+    FROM orch_dispatches d
+    JOIN chief_thread_events f ON f.thread_id=? AND f.kind='worker-failed'
+      AND json_extract(f.data_json,'$.readOnly')=0
+    JOIN orch_dispatches p ON p.id=json_extract(f.data_json,'$.dispatchId')
+      AND p.task_id=d.task_id AND p.status='failed' AND p.worktree_path=d.worktree_path
+    JOIN orch_coding_budget budget ON budget.dispatch=p.id
+    JOIN chief_thread_events r ON r.thread_id=f.thread_id AND r.kind='node-repair'
+      AND r.id>? AND r.id<f.id AND json_extract(r.data_json,'$.base')=?
+      AND json_extract(r.data_json,'$.taskId')=d.task_id
+    JOIN orch_dispatches first ON first.id=json_extract(r.data_json,'$.dispatchId')
+      AND first.task_id=d.task_id AND first.attempt_number<=p.attempt_number
+    JOIN orch_coding_budget original ON original.dispatch=first.retry_of_dispatch_id
+      AND original.task=d.task_id AND original.tree=?
+    WHERE d.id=? AND EXISTS (SELECT 1 FROM chief_thread_events s WHERE s.thread_id=f.thread_id
+      AND s.kind='worker-start' AND s.id>r.id AND s.id<f.id
+      AND json_extract(s.data_json,'$.readOnly')=0
+      AND json_extract(s.data_json,'$.workerId')=json_extract(f.data_json,'$.workerId'))
+    AND NOT EXISTS (SELECT 1 FROM chief_thread_events n WHERE n.thread_id=f.thread_id
+      AND json_extract(n.data_json,'$.readOnly') IS NOT 1
+      AND ((n.id>f.id AND n.kind IN ('worker-start','worker-failed'))
+        OR (n.id>r.id AND n.kind IN ('worker-end','node-repair'))))
+    AND NOT EXISTS (SELECT 1 FROM orch_dispatches a LEFT JOIN orch_coding_budget b ON b.dispatch=a.id
+      LEFT JOIN orch_dispatches prev ON prev.id=a.retry_of_dispatch_id
+      WHERE a.task_id=d.task_id AND a.attempt_number>=first.attempt_number
+      AND (b.dispatch IS NULL OR b.candidate IS NOT NULL OR b.tree IS NOT NULL
+        OR b.task<>original.task OR b.fingerprint<>original.fingerprint OR b.owner<>original.owner
+        OR b.project<>original.project OR b.workflow<>original.workflow OR b.card<>original.card
+        OR a.worktree_path IS NOT d.worktree_path OR a.run_id<>d.run_id
+        OR prev.task_id IS NOT d.task_id OR prev.attempt_number IS NOT a.attempt_number-1
+        OR prev.worktree_path IS NOT d.worktree_path
+        OR (a.id<>d.id AND a.status<>'failed')
+        OR (a.attempt_number>p.attempt_number AND a.status='failed' AND b.failure IS NOT 'blocked')))`,
+    )
+    .get(
+      threadId,
+      receipt.eventId,
+      receipt.commitSha,
+      receipt.tree,
+      owner.dispatch,
+    );
+  if (typeof failure?.worker !== 'string') return false;
+  const draft = store.v4.getScopedEditReceipt(failure.worker);
+  const qualityFailure = String(failure.error).startsWith('TEST_QUALITY:');
+  if (!draft) return !qualityFailure;
+  const scope: string[] = JSON.parse(String(owner.scope_json));
+  return (
+    failure.failure === 'protocol' &&
+    qualityFailure &&
+    Array.isArray(scope) &&
+    draft.sessionId === sessionId &&
+    draft.repoId === repoId &&
+    draft.baseCommit === receipt.commitSha &&
+    draft.verifyCommand === receipt.command &&
+    (draft.verifyCommandRevision ?? 0) === receipt.revision &&
+    typeof failure.worktree_path === 'string' &&
+    !relative(failure.worktree_path, draft.repositoryRoot) &&
+    draft.authorizedPaths.length === scope.length &&
+    scope.every(file => draft.authorizedPaths.includes(file)) &&
+    draft.edits.length > 0 &&
+    draft.edits.every(
+      edit =>
+        scope.includes(edit.path) && sha256Text(edit.content) === edit.sha256,
+    )
+  );
+}
+
 export function boundTaskExecution(
   store: ForgeStore,
   sessionId: string,
@@ -289,9 +439,11 @@ export function boundTaskExecution(
   // must not hide a new candidate that is still missing its receipt.
   const row = store.db
     .prepare(
-      `SELECT t.id, t.status, t.repo_id, t.bot_id, t.provider_session_id,
+      `SELECT t.id, t.status, t.repo_id, t.bot_id, t.provider_session_id, t.mode, t.dispatch_id,
       json_extract(b.data_json,'$.frozenAt') frozen_at, c.id checkpoint_id,
-      c.data_json checkpoint, e.data_json worker
+      c.data_json checkpoint, e.data_json worker,
+      EXISTS (SELECT 1 FROM chief_thread_events n WHERE n.thread_id=t.id AND n.id>c.id
+        AND n.kind IN ('worker-start','worker-end') AND json_extract(n.data_json,'$.readOnly') IS NOT 1) newer_writer
     FROM chief_threads t
     JOIN v4_master_sessions s ON s.id=t.session_id AND s.repo_id=t.repo_id
     JOIN chief_thread_events b ON b.thread_id=t.id AND b.kind='frozen-task-binding'
@@ -311,10 +463,8 @@ export function boundTaskExecution(
   const thread = {id: String(row.id), status: String(row.status)};
   let legacyTree: string | undefined;
   const receipt = () => {
-    if (typeof row.checkpoint !== 'string' || typeof row.worker !== 'string')
-      return;
+    if (typeof row.checkpoint !== 'string') return;
     const cp = JSON.parse(row.checkpoint);
-    const worker = JSON.parse(row.worker);
     const repo = store.getRepository(String(row.repo_id));
     if (
       !repo ||
@@ -330,13 +480,41 @@ export function boundTaskExecution(
       !GIT_ID.test(cp.candidate)
     )
       return;
-    const executor = workerExecutionIdentity(
-      worker,
-      String(row.bot_id),
-      cp.candidate,
-      row.provider_session_id ? String(row.provider_session_id) : undefined,
-    );
-    if (!hasExecutionReceipt(executor)) {
+    const local =
+      row.mode === 'local_verification' &&
+      row.bot_id === 'local-operator' &&
+      row.dispatch_id === null &&
+      !row.newer_writer &&
+      row.status === 'ready' &&
+      cp.localCheck?.id === row.id &&
+      cp.candidate === cp.commit &&
+      cp.localCheck?.command === cp.taskTest
+        ? localExecutionIdentity(
+            store,
+            sessionId,
+            String(row.repo_id),
+            thread.id,
+            row.checkpoint,
+          )
+        : undefined;
+    const projectFiles: Record<string, string> | undefined = local
+      ? cp.localCheck.projectFiles
+      : undefined;
+    if (projectFiles && !projectFilesCurrent(repo.localPath, projectFiles))
+      return;
+    const executor =
+      local ??
+      (typeof row.worker === 'string' && row.mode !== 'local_verification'
+        ? workerExecutionIdentity(
+            JSON.parse(row.worker),
+            String(row.bot_id),
+            cp.candidate,
+            row.provider_session_id
+              ? String(row.provider_session_id)
+              : undefined,
+          )
+        : undefined);
+    if (!executor || (!local && !hasExecutionReceipt(executor))) {
       if (
         executor &&
         !executor.sessionHash &&
@@ -348,6 +526,8 @@ export function boundTaskExecution(
     }
     return {
       executor,
+      local: !!local,
+      projectFiles,
       raw: row.checkpoint,
       eventId: Number(row.checkpoint_id),
       revision: repo.verifyCommandRevision ?? 0,
@@ -360,7 +540,73 @@ export function boundTaskExecution(
       exitCode: 0,
     };
   };
-  return {...thread, receipt: receipt(), legacyTree};
+  const verified = receipt();
+  const emptyRepair =
+    !!verified &&
+    !!row.newer_writer &&
+    failedRepairWithoutCandidate(
+      store,
+      sessionId,
+      String(row.repo_id),
+      task,
+      thread.id,
+      verified,
+    );
+  const unchanged = !!verified && (!row.newer_writer || emptyRepair);
+  const pausedAtScopeGate =
+    thread.status === 'paused' &&
+    !!verified &&
+    !row.newer_writer &&
+    !!store.db
+      .prepare(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='chief_heartbeat_threads'",
+      )
+      .get() &&
+    !!store.db
+      .prepare(
+        `SELECT 1 FROM chief_heartbeat_threads h
+         JOIN chief_thread_events e ON e.id=(SELECT max(id) FROM chief_thread_events
+           WHERE thread_id=h.id AND id>? AND kind='route-blocked')
+         WHERE h.id=? AND h.last_signal='failed' AND h.fingerprint=? AND h.consecutive>=2
+           AND h.checkpoint_id=? AND json_extract(e.data_json,'$.effect')='freeze_and_consult_critic'
+           AND json_extract(e.data_json,'$.reasonCodes')='["repeated_error_fingerprint"]'`,
+      )
+      .get(
+        verified.eventId,
+        thread.id,
+        sha256Text(codingScopeConflict),
+        'slice-' + verified.commitSha.slice(0, 12),
+      );
+  const rejectedDispatch =
+    !!verified &&
+    !row.newer_writer &&
+    (thread.status === 'failed' || pausedAtScopeGate) &&
+    !!store.db
+      .prepare(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='orch_dispatches'",
+      )
+      .get() &&
+    !!store.db
+      .prepare(
+        `SELECT 1 FROM chief_threads t
+      JOIN orch_tasks a ON a.id=t.orca_task_id AND a.status='completed'
+      JOIN orch_dispatches d ON d.id=t.dispatch_id AND d.task_id=a.id AND d.status='completed'
+      WHERE t.id=? AND d.worktree_path=t.worktree_path
+        AND (EXISTS (SELECT 1 FROM chief_thread_events n WHERE n.thread_id=t.id AND n.id>? AND n.kind IN ('resumed','instruction'))
+          OR (t.error='仓库未定义所选门禁。' AND NOT EXISTS (
+            SELECT 1 FROM chief_thread_events n WHERE n.thread_id=t.id AND n.id>?
+            AND n.kind IN ('gate','rollback','repair-base'))))
+        AND NOT EXISTS (SELECT 1 FROM orch_dispatches n WHERE n.task_id=a.id AND n.attempt_number>d.attempt_number)`,
+      )
+      .get(thread.id, verified.eventId, verified.eventId);
+  return {
+    ...thread,
+    receipt: verified,
+    legacyTree,
+    unchanged,
+    retainedFailure:
+      rejectedDispatch || (emptyRepair && thread.status === 'failed'),
+  };
 }
 
 export function pinnedVerificationAllowed(
@@ -402,14 +648,25 @@ export function integrationState(
 ) {
   const rows = store.db
     .prepare(
-      `SELECT e.data_json FROM chief_thread_events e JOIN chief_threads t ON t.id=e.thread_id
+      `SELECT e.data_json,t.id,t.mode,t.bot_id,t.dispatch_id FROM chief_thread_events e JOIN chief_threads t ON t.id=e.thread_id
  WHERE t.repo_id=? AND t.session_id=? AND e.kind='frozen-integration'
  AND json_extract(e.data_json,'$.workflowId')=? AND json_extract(e.data_json,'$.frozenAt')=? ORDER BY e.id`,
     )
     .all(repoId, sessionId, plan.workflowId, plan.frozenAt);
-  const checkpoints = rows.map(
-    r => JSON.parse(String(r.data_json)) as IntegrationCheckpoint,
-  );
+  const checkpoints = rows.map(r => {
+    const raw = String(r.data_json);
+    const cp = JSON.parse(raw);
+    if (
+      (r.mode === 'local_verification' || cp.localCheck) &&
+      (r.mode !== 'local_verification' ||
+        r.bot_id !== 'local-operator' ||
+        r.dispatch_id !== null ||
+        cp.localCheck?.id !== r.id ||
+        !localExecutionIdentity(store, sessionId, repoId, String(r.id), raw))
+    )
+      throw Error('本地集成记录与原始验证回执不一致。');
+    return cp as IntegrationCheckpoint;
+  });
   let latest: IntegrationCheckpoint | undefined;
   for (const cp of checkpoints) {
     if (

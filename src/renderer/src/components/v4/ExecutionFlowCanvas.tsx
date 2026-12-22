@@ -330,9 +330,21 @@ export function ExecutionFlowCanvas({
     [flowInput],
   );
 
+  // Archived plans and document writers are outside the current execution graph.
+  const drawerPreview =
+    focusedTask?.historyId || focusedTask?.phaseCode === 'DOC'
+      ? focusedTask
+      : null;
+
   useEffect(() => {
     if (focusedTask) {
       setDrillNodeId(null);
+      setInspectorTab('summary');
+      setInspectorCollapsed(false);
+      if (drawerPreview) {
+        setSelectedNodeId(null);
+        return;
+      }
       const matchedNode = overview.nodes.find(
         n =>
           n.linkedTaskId === focusedTask.id ||
@@ -349,10 +361,8 @@ export function ExecutionFlowCanvas({
           setSelectedNodeId('sub:' + child.id);
         }
       }
-      setInspectorTab('summary');
-      setInspectorCollapsed(false);
     }
-  }, [focusedTask, overview.nodes, effectiveParsedTasksMd]);
+  }, [focusedTask, drawerPreview, overview.nodes, effectiveParsedTasksMd]);
 
   const activeLevel = useMemo(() => {
     if (drillNodeId && overview.nodes.some(n => n.id === drillNodeId)) {
@@ -361,10 +371,11 @@ export function ExecutionFlowCanvas({
     return overview;
   }, [drillNodeId, overview, flowInput]);
 
-  const effectiveSelectedId =
-    (selectedNodeId && activeLevel.nodes.some(n => n.id === selectedNodeId)
-      ? selectedNodeId
-      : activeLevel.nodes[0]?.id) ?? null;
+  const effectiveSelectedId = drawerPreview
+    ? null
+    : ((selectedNodeId && activeLevel.nodes.some(n => n.id === selectedNodeId)
+        ? selectedNodeId
+        : activeLevel.nodes[0]?.id) ?? null);
 
   const selectedNode =
     activeLevel.nodes.find(n => n.id === effectiveSelectedId) ?? null;
@@ -400,7 +411,8 @@ export function ExecutionFlowCanvas({
     (activeLevel.level === 'overview' && selectedTask?.markdown) ||
     buildNodeMarkdownSummary(
       selectedNode,
-      focusedTask?.id === selectedNode?.linkedTaskId ? focusedTask : null,
+      drawerPreview ??
+        (focusedTask?.id === selectedNode?.linkedTaskId ? focusedTask : null),
       language,
     );
 
@@ -426,11 +438,16 @@ export function ExecutionFlowCanvas({
   }, [summaryMarkdown, selectedTask, language]);
 
   const taskVirtualPath = useMemo(() => {
-    const slug = (selectedTask?.code || selectedNode?.id || 'task')
+    const slug = (
+      drawerPreview?.code ||
+      selectedTask?.code ||
+      selectedNode?.id ||
+      'task'
+    )
       .replace(/[^a-zA-Z0-9._-]+/g, '-')
       .toLowerCase();
     return `tasks/${slug}.md`;
-  }, [selectedTask?.code, selectedNode?.id]);
+  }, [drawerPreview?.code, selectedTask?.code, selectedNode?.id]);
 
   const handleCopySummary = (): void => {
     void navigator.clipboard.writeText(summaryMarkdown).then(
@@ -817,7 +834,9 @@ export function ExecutionFlowCanvas({
                   name={inspectorCollapsed ? 'CaretRight' : 'CaretDown'}
                   size="xs"
                 />
-                <strong>{selectedNode?.title || '—'}</strong>
+                <strong>
+                  {drawerPreview?.code || selectedNode?.title || '—'}
+                </strong>
               </button>
               {selectedNode?.linkedThreadId && onSelectLiveThread ? (
                 <button
@@ -871,32 +890,33 @@ export function ExecutionFlowCanvas({
               ) : null}
 
               <div className="eflow-io-tabs" role="tablist">
-                {(['summary', 'logs', 'input', 'output', 'diff'] as const).map(
-                  tab => (
-                    <button
-                      key={tab}
-                      type="button"
-                      role="tab"
-                      data-testid={`flow-inspector-tab-${tab}`}
-                      aria-selected={inspectorTab === tab}
-                      className={`eflow-io-tab ${inspectorTab === tab ? 'is-active' : ''}`}
-                      onClick={() => {
-                        setInspectorTab(tab);
-                        if (inspectorCollapsed) setInspectorCollapsed(false);
-                      }}
-                    >
-                      {tab === 'summary'
-                        ? t(language, '规格', 'Spec')
-                        : tab === 'logs'
-                          ? t(language, '运行日志', 'Run Logs')
-                          : tab === 'input'
-                            ? 'Input'
-                            : tab === 'output'
-                              ? 'Output'
-                              : 'Diff'}
-                    </button>
-                  ),
-                )}
+                {(drawerPreview
+                  ? (['summary'] as const)
+                  : (['summary', 'logs', 'input', 'output', 'diff'] as const)
+                ).map(tab => (
+                  <button
+                    key={tab}
+                    type="button"
+                    role="tab"
+                    data-testid={`flow-inspector-tab-${tab}`}
+                    aria-selected={inspectorTab === tab}
+                    className={`eflow-io-tab ${inspectorTab === tab ? 'is-active' : ''}`}
+                    onClick={() => {
+                      setInspectorTab(tab);
+                      if (inspectorCollapsed) setInspectorCollapsed(false);
+                    }}
+                  >
+                    {tab === 'summary'
+                      ? t(language, '规格', 'Spec')
+                      : tab === 'logs'
+                        ? t(language, '运行日志', 'Run Logs')
+                        : tab === 'input'
+                          ? 'Input'
+                          : tab === 'output'
+                            ? 'Output'
+                            : 'Diff'}
+                  </button>
+                ))}
               </div>
 
               {inspectorTab === 'summary' && !inspectorCollapsed ? (
@@ -958,6 +978,15 @@ export function ExecutionFlowCanvas({
                     data-word-wrap="true"
                     data-testid="flow-task-md-summary"
                   >
+                    {drawerPreview && (
+                      <div className="eflow-frontmatter-strip">
+                        <span className="eflow-fm-chip">
+                          {drawerPreview.historyId &&
+                            t(language, '历史 · ', 'History · ')}
+                          {drawerPreview.phaseTitle}
+                        </span>
+                      </div>
+                    )}
                     {selectedTask?.bindingId &&
                       selectedTask.markdown &&
                       activeLevel.level === 'overview' && (

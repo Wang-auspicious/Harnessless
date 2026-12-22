@@ -84,7 +84,7 @@ function owner(
     !frozen.entry ||
     frozen.fingerprint !== row.fingerprint ||
     frozen.task.owner !== 'core-builder' ||
-    !frozen.task.scope?.some(dependencySource)
+    !frozen.task.scope?.some(file => dependencySource(file))
   )
     return invalid();
   const state = integrationState(

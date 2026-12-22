@@ -38,6 +38,7 @@ import {nodeAcceptanceLabel} from '../../../../main/orchestration/spec-task-grap
 import {
   displayedPlanProgress,
   isDevelopmentComplete,
+  planTaskDotStatus,
   type SessionPlanView,
 } from '../../../../shared/session-plan-types.ts';
 import './engineering-tasks.css';
@@ -1041,7 +1042,7 @@ export function EngineeringTasksView({
                   : plan.source !== 'threads' &&
                     t(
                       language,
-                      ` · 独立验收 ${plan.completedCount}/${plan.totalCount}`,
+                      ` · 验证通过 ${plan.completedCount}/${plan.totalCount}`,
                       ` · Verified ${plan.completedCount}/${plan.totalCount}`,
                     )}
                 {plan.historicalSignoffs && (
@@ -1083,12 +1084,7 @@ export function EngineeringTasksView({
                     }
                   >
                     <i
-                      className={
-                        'ced-task-dot is-' +
-                        (isDevelopmentComplete(task)
-                          ? 'completed'
-                          : task.status)
-                      }
+                      className={'ced-task-dot is-' + planTaskDotStatus(task)}
                       aria-hidden
                     />
                     <small>{task.code}</small>

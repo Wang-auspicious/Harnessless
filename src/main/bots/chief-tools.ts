@@ -80,7 +80,7 @@ const description: Record<ChiefToolName, string> = {
   bot_wake:
     '唤醒指定专职 Bot 的主聊并读取其模型配置。省略 cliId 和 model 即使用已保存配置。指定不同模型须给出 modelChangeReason 并经用户批准，批准后会修改默认配置。',
   bot_message:
-    '向专职 Bot 咨询或发起独立核查。项目实现或批量返修用 thread_spawn 绑定任务。先用 bot_list 查看队列，合并同项反馈。默认异步投递并使用目标 Bot 的模型。项目核查传当前 repoId 和 readOnly=true，使用独立只读会话，不指定目录或模型。独立审校 Bot 在这种项目范围内默认只读。复核当前任务生成的浏览器截图，传 readOnly=true 和对应工程线程的 evidenceThreadId。按任务难度提出不同模型时填写 modelChangeReason，只有用户批准后才会投递。',
+    '向专职 Bot 咨询或发起独立核查。项目实现或批量返修用 thread_spawn 绑定任务。先用 bot_list 查看队列，合并同项反馈。默认异步投递并使用目标 Bot 的模型。项目核查传当前 repoId 和 readOnly=true，使用独立只读会话，不指定目录或模型。独立审校 Bot 在这种项目范围内默认只读。用户附件、启动问题和普通咨询均省略 evidenceThreadId。只有明确要求查阅本地任务已存的浏览器测试截图，才传对应的本地核查线程编号。按任务难度提出不同模型时填写 modelChangeReason，只有用户批准后才会投递。',
   group_convene:
     '创建或复用绑定真实项目目录的多 Bot 讨论组，让多位专职 Bot 以全权限原生 CLI 真实读码并展开多视角讨论。',
   group_message:

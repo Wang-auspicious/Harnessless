@@ -16,6 +16,14 @@ import {
   initialScriptIssues,
   initialVerification,
 } from './initial-verification.ts';
+import {
+  backgroundAcceptanceInstructions,
+  backgroundPlanIssues,
+  compactInspectionTask,
+  compactPlanIssues,
+  compactCardIssues,
+  compactTestIssues,
+} from './compact-acceptance.ts';
 import {requireTrace, extractAtoms} from './requirement-trace.ts';
 import {suiteIssues} from '../verification/testing/qa-lead.ts';
 import type {ForgeStore} from '../persistence/database.ts';
@@ -34,7 +42,8 @@ import {
 import {requiredAcceptance, requiredBindings} from './review-scope.ts';
 
 export const planInstructions =
-  'QA: preserve existing test.md. Include one fenced acceptance-plan JSON block (opening line three backticks immediately followed by acceptance-plan, closing line three backticks alone). Each file belongs to a single suite. Keep exact executable task commands in the narrative, outside the JSON. Shape: {"criteria":[{"id":"AC-01","requirementId":"REQ-01","taskId":"1.1.1","required":true,"kind":"ui","condition":"observable assertion"}],"policy":{"schemaVersion":2,"tasks":{"Browser/Visual":{"framework":"playwright","level":"acceptance","files":["tests/visual.spec.mjs"],"acceptanceCases":{"AC-01":"exact test title"}}},"integrationGroups":[]}}. Replace example values with current IDs and real assertions. Cover EVERY registered requirement, link each AC to a card for that requirement. Preserve existing AC IDs and REQUIRED rows. Use functional, integration, nonfunctional, ui or human_visual. Use framework exactly playwright for UI (@playwright/test), node for node:test, or pytest/vitest/jest. Suite keys Module/Name without spaces, files only under tests/, test/, __tests__/ or e2e/. Manual checks remain in the narrative. No manual framework, no human_visual in automated mappings. Only when no browser suite exists, supply a top-level visualNotApplicable string. No commands or setup fields. Register with revise acceptancePlan={"fromTest":true}.';
+  'QA: preserve existing test.md. Include one fenced acceptance-plan JSON block (opening line three backticks immediately followed by acceptance-plan, closing line three backticks alone). Each file belongs to a single suite. Keep exact executable task commands in the narrative, outside the JSON. Shape: {"criteria":[{"id":"AC-01","requirementId":"REQ-01","taskId":"1.1.1","required":true,"kind":"ui","condition":"observable assertion"}],"policy":{"schemaVersion":2,"tasks":{"Browser/Visual":{"framework":"playwright","level":"acceptance","files":["tests/visual.spec.mjs"],"acceptanceCases":{"AC-01":"exact test title"}}},"integrationGroups":[]}}. Replace example values with current IDs and real assertions. Cover EVERY registered requirement, link each AC to a card for that requirement. Preserve existing AC IDs and REQUIRED rows. Use functional, integration, nonfunctional or ui. Use framework exactly playwright for UI (@playwright/test), node for node:test, or pytest/vitest/jest. Suite keys Module/Name without spaces, files only under tests/, test/, __tests__/ or e2e/. Use automated assertions only. Passing the registered tests is sufficient. No manual checks, evidence files, screenshots or replay steps are required. No commands or setup fields. Register with revise acceptancePlan={"fromTest":true}. ' +
+  backgroundAcceptanceInstructions;
 
 export function draftScope(w: RequirementSpecWorkflow) {
   return (
@@ -94,18 +103,24 @@ function linkedCards(w: RequirementSpecWorkflow, docs: DraftFiles) {
     docs.find(d => d.file.endsWith('/tasks.md'))?.content ?? '',
     w.changeId,
   );
-  const cards = tasks.tasks.filter(t =>
-    docs.some(d => d.file.endsWith('/' + taskCardFile(t.id, t.specFile))),
-  );
-  return {tasks, cards};
+  const card = (t: (typeof tasks.tasks)[number]) =>
+    docs.find(d => d.file.endsWith('/' + taskCardFile(t.id, t.specFile)))
+      ?.content;
+  const cards = tasks.tasks.filter(t => card(t) !== undefined);
+  const finalInspectionTaskId =
+    w.triage?.tier === 'T1'
+      ? compactInspectionTask(tasks.tasks, card)
+      : undefined;
+  return {tasks, cards, card, finalInspectionTaskId};
 }
 export function planReferences(w: RequirementSpecWorkflow, docs: DraftFiles) {
-  const {cards} = linkedCards(w, docs);
+  const {cards, finalInspectionTaskId} = linkedCards(w, docs);
   const {atoms} = extractAtoms(
     w,
     docs.find(d => d.file.endsWith('/prd.md'))?.content ?? '',
   );
   return {
+    ...(finalInspectionTaskId ? {finalInspectionTaskId} : {}),
     tasks: cards.map(t => ({
       taskId: t.id,
       requirements: t.reqIds,
@@ -367,15 +382,15 @@ const planRevision = dslObject({
 });
 
 export function acceptanceRevision(w: RequirementSpecWorkflow, text: string) {
-  if (
-    !draftScope(w) ||
-    !w.acceptancePlan ||
-    w.status !== 'changes_requested' ||
-    !formalBootstrap(w) ||
-    w.reviewRounds.at(-1)?.reviewStage !== 'tasks_and_test' ||
-    w.reviewRounds.at(-1)?.outcome !== 'changes_requested'
-  )
-    return;
+  if (!draftScope(w) || !w.acceptancePlan) return;
+  const last = w.reviewRounds.at(-1);
+  const afterApproval = w.userInput && last?.outcome === 'approved';
+  const repair =
+    w.status === 'changes_requested' &&
+    formalBootstrap(w) &&
+    last?.reviewStage === 'tasks_and_test' &&
+    last.outcome === 'changes_requested';
+  if (!afterApproval && !repair) return;
   const header = /^---\r?\n[\s\S]*?\r?\n---\r?\n/.exec(text)?.[0];
   if (!header) return;
   let prior: unknown;
@@ -408,9 +423,13 @@ export function acceptanceRevision(w: RequirementSpecWorkflow, text: string) {
   return {
     schema: planRevision.json,
     instructions:
+      'Include a Runtime Environment section (运行环境), working directory and concrete setup for the verification commands. ' +
+      (afterApproval
+        ? 'Keep all registered suite files and settings unchanged. For newly required source lines append a required criterion under additions and a matching executable case in the owning suite. Group compatible sourceIds on the new criterion. '
+        : '') +
       'Revise the existing QA draft as structured JSON. Author the complete Markdown narrative without YAML or an acceptance-plan block. Include exact verification commands, independent responsibilities, executable assertions and evidence. The host preserves the header, IDs, original source links, all registered criteria and policy settings. Supply conditions only for disputed AC IDs ' +
       JSON.stringify([...disputed.keys()]) +
-      '. Keep each existing test title verbatim. An AC can have additional checks in downstream integration suites for the same requirement. Use [] when unchanged. For a new obligation add an explicit criterion with sourceIds under additions, otherwise []. Return all original suites under their exact names, framework and level with the current task file paths. The host retains their original AC mappings and titles in each suite. Use cases:[] for no additions; list only additional checks with exact IDs and test titles. Additional Module/Name suites may have empty cases for supplementary checks. Map ui only to Playwright. Keep independent human_visual checks out of automatic case mappings; describe their actual inspection procedure in the narrative. Do not move or rename existing assertions. Never invent evidence. No tools. Schema: ' +
+      '. Keep each existing test title verbatim. An AC can have additional checks in downstream integration suites for the same requirement. Use [] when unchanged. For a new obligation add an explicit criterion with sourceIds under additions, otherwise []. Return all original suites under their exact names, framework and level with the current task file paths. The host retains their original AC mappings and titles in each suite. Use cases:[] for no additions; list only additional checks with exact IDs and test titles. Additional Module/Name suites may have empty cases for supplementary checks. Map ui only to Playwright. Retain legacy human_visual entries as context only. Use executable assertions for new acceptance checks. Never add a manual replay, screenshot or recording requirement. Do not move or rename existing assertions. Never invent evidence. No tools. Schema: ' +
       JSON.stringify(planRevision.json),
     render(raw: unknown) {
       const {narrative, conditions, additions, suites} =
@@ -552,11 +571,6 @@ export function compileDraft(
       'Remove policy.visualNotApplicable. Only use a top-level string when no browser suite exists.',
     );
   if (
-    plan.visualNotApplicable !== undefined &&
-    suites.some(s => s.framework === 'playwright')
-  )
-    issues.push('Remove visualNotApplicable when a Playwright suite exists.');
-  if (
     groups.some(
       g =>
         typeof g.suite !== 'object' ||
@@ -621,7 +635,7 @@ export function compileDraft(
       expectedSchema: planInstructions,
     });
   const reqs = w.requirements.map(r => r.reqId);
-  const {tasks, cards} = linkedCards(w, docs);
+  const {tasks, cards, card, finalInspectionTaskId} = linkedCards(w, docs);
   const allowedIds = cards.map(t => t.id);
   if (
     tasks.errors.length ||
@@ -632,6 +646,49 @@ export function compileDraft(
     )
   )
     reject('INCOMPLETE_TASKS', 'tasks.md', {allowedIds});
+  const compact = w.userInput && w.triage?.tier === 'T1' && !w.freezeManifest;
+  if (!w.freezeManifest) {
+    const issues = docs.flatMap(d =>
+      /\/(?:test\.md|tasks\.md|tasks\/[^/]+\.md)$/.test(d.file)
+        ? backgroundPlanIssues(d.file, d.content)
+        : [],
+    );
+    if (issues.length)
+      reject(
+        'INVALID_TASK_PLAN',
+        'test.md',
+        {issues},
+        backgroundAcceptanceInstructions,
+      );
+  }
+  if (compact) {
+    const markdown = docs.find(d => d.file.endsWith('/tasks.md'))!.content;
+    const issues = [
+      ...compactPlanIssues(markdown, tasks.tasks),
+      ...cards
+        .filter(t => !t.checked)
+        .flatMap(t => compactCardIssues(markdown, t, card(t)!)),
+    ];
+    if (issues.length)
+      reject(
+        'INVALID_TASK_PLAN',
+        'tasks.md',
+        {issues},
+        'Ask the architect to keep module automation and consolidate all background checks in the final task. Synchronize its card before QA.',
+      );
+    const duplicates = compactTestIssues(
+      test,
+      tasks.tasks,
+      finalInspectionTaskId,
+    );
+    if (duplicates.length)
+      reject(
+        'INVALID_MAPPING',
+        'test.md',
+        {issues: duplicates, finalInspectionTaskId},
+        'Keep module commands and automated assertions. Move repeated browser procedures to the final integrated inspection in test.md. Preserve every scenario and AC binding.',
+      );
+  }
   keys(plan, 'criteria policy visualNotApplicable', 'acceptancePlan');
   if (
     !Array.isArray(plan.criteria) ||
@@ -712,14 +769,13 @@ export function compileDraft(
     .map(l => l.id);
   const missingConfiguration = criteria.some(
     c =>
-      (c.kind === 'ui' || c.kind === 'human_visual') &&
+      c.kind === 'ui' &&
       !suites.some(
         s =>
           s.framework === 'playwright' &&
           Array.isArray(s.files) &&
           s.files.length &&
-          (c.kind === 'human_visual' ||
-            Object.hasOwn(record(s.acceptanceCases), String(c.id))),
+          Object.hasOwn(record(s.acceptanceCases), String(c.id)),
       ),
   )
     ? [
@@ -834,13 +890,19 @@ export function compileDraft(
     };
     const originalChecks: Fields[] = [];
     for (const [id, old] of entries) {
+      const prior = record(old);
+      const current = record(record(policy.tasks)[id]);
+      const {acceptanceCases: before, ...settings} = prior;
+      const {acceptanceCases: after, ...nextSettings} = current;
+      const cases = Object.keys(record(before));
       if (
-        sha256Canonical(old) ===
-        sha256Canonical(record(policy.tasks)[id] ?? null)
+        sha256Canonical(settings) === sha256Canonical(nextSettings) &&
+        cases.every(ac => record(before)[ac] === record(after)[ac]) &&
+        Object.keys(record(after)).every(
+          ac => hasCase(prior, ac) || (draftScope(w) && scoped(ac, current)),
+        )
       )
         continue;
-      const prior = record(old);
-      const cases = Object.keys(record(prior.acceptanceCases));
       const missing = !remap
         ? cases
         : cases.filter(
@@ -944,7 +1006,7 @@ export function compileDraft(
         },
         remap
           ? 'Restore the listed criteria. A current independent rejection permits QA to correct only its disputed condition and executable check in this unapproved draft. Keep all obligations and bindings. Only rebind cases to authorized task files with equivalent or stronger execution. For genuine requirement conflicts use impact analysis.'
-          : 'Use impact analysis and explicit change review before replacing existing checks.',
+          : 'Append new obligations as separate required criteria with sourceIds and executable cases in their scoped suites. Preserve registered criteria, titles, files and settings. Replacing checks requires impact analysis and explicit change review.',
         remap,
       );
   }
@@ -962,16 +1024,25 @@ export function validDraft(w: RequirementSpecWorkflow, input: unknown) {
   }
 }
 
-export function draftDiagnostic(
+export function inspectDraft(
   w: RequirementSpecWorkflow,
   docs: DraftFiles = reviewDocuments(w),
 ) {
   try {
-    compileDraft(w, {fromTest: true}, docs);
+    const plan = compileDraft(w, {fromTest: true}, docs);
+    return {
+      diagnostic: undefined,
+      needsRegistration:
+        sha256Canonical(plan) !== sha256Canonical(w.acceptancePlan ?? null),
+    };
   } catch (e) {
-    if (e instanceof ForgeError && e.details?.errorCode) return e.details;
+    if (e instanceof ForgeError && e.details?.errorCode)
+      return {diagnostic: e.details, needsRegistration: false};
     throw e;
   }
+}
+export function draftDiagnostic(w: RequirementSpecWorkflow, docs?: DraftFiles) {
+  return inspectDraft(w, docs).diagnostic;
 }
 export function preflightDraft(
   store: Pick<ForgeStore, 'getMeta' | 'setMeta'>,

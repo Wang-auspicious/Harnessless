@@ -123,6 +123,7 @@ export interface AcceptanceStageResult {
 }
 
 export interface QualityExecution {
+  readonly verificationMethod?: 'tests';
   readonly testOnlyParent?: string;
   readonly reviewedWithAssignedTests?: readonly string[];
   readonly charge?: VerificationCharge;
@@ -144,6 +145,7 @@ export interface QualityExecution {
   readonly reports: readonly {
     readonly key: string;
     readonly testDigest: string;
+    readonly reusedFrom?: string;
     readonly report: Omit<TestRunReport, 'artifacts'>;
   }[];
   readonly files: readonly {
@@ -215,6 +217,7 @@ export interface QualityHumanDecision {
 }
 
 export interface QualityAcceptanceCard {
+  readonly checkout?: string;
   readonly returnProgress?: {
     readonly integrated: number;
     readonly total: number;

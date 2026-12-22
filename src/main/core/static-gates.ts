@@ -184,6 +184,51 @@ export function detectProtectedConfigEdits(
   };
 }
 
+function assertsRejectedResult(
+  block: Extract<AnyNode, {type: 'BlockStatement'}>,
+) {
+  const results = new Set<string>();
+  for (const statement of block.body) {
+    if (statement.type === 'VariableDeclaration' && statement.kind === 'const')
+      for (const {id, init} of statement.declarations)
+        if (
+          id.type === 'Identifier' &&
+          (init?.type === 'CallExpression' ||
+            (init?.type === 'AwaitExpression' &&
+              init.argument.type === 'CallExpression'))
+        )
+          results.add(id.name);
+    if (
+      statement.type !== 'ExpressionStatement' ||
+      statement.expression.type !== 'CallExpression'
+    )
+      continue;
+    const {
+      callee,
+      arguments: [actual, expected],
+    } = statement.expression;
+    if (
+      callee.type === 'MemberExpression' &&
+      !callee.computed &&
+      callee.object.type === 'Identifier' &&
+      callee.object.name === 'assert' &&
+      callee.property.type === 'Identifier' &&
+      ['equal', 'strictEqual'].includes(callee.property.name) &&
+      expected?.type === 'Literal' &&
+      expected.value === false &&
+      actual?.type === 'MemberExpression' &&
+      !actual.computed &&
+      actual.property.type === 'Identifier' &&
+      actual.property.name === 'ok' &&
+      (actual.object.type === 'CallExpression' ||
+        (actual.object.type === 'Identifier' &&
+          results.has(actual.object.name)))
+    )
+      return true;
+  }
+  return false;
+}
+
 function callReceiver(node: AnyNode | undefined, method: string) {
   if (
     node?.type !== 'CallExpression' ||
@@ -345,8 +390,12 @@ function checksDialogDecision(
   return false;
 }
 
-function assertsBrowserBoundary(source: string) {
-  if (!/\.to(?:HaveText|ContainText|BeVisible|HaveCount)\s*\(/.test(source))
+function assertsValidationFailure(source: string) {
+  if (
+    !/\.(?:toHaveText|toContainText|toBeVisible|toHaveCount|equal|strictEqual)\s*\(/.test(
+      source,
+    )
+  )
     return false;
   try {
     const nodes: AnyNode[] = [
@@ -356,7 +405,8 @@ function assertsBrowserBoundary(source: string) {
       const node = nodes.pop()!;
       if (
         node.type === 'BlockStatement' &&
-        (checksRepeatedInput(node, source) ||
+        (assertsRejectedResult(node) ||
+          checksRepeatedInput(node, source) ||
           checksDialogDecision(node, source))
       )
         return true;
@@ -471,7 +521,7 @@ export function analyzeTestQualityInDiff(
   const hasNegativePathCheck =
     /\b(?:rejects|throws|toThrow|toBeRejected|assert\.throws|assert\.rejects|pytest\.raises|assertRaises)\b|\berr\s*!=\s*nil\b|\bstatus\s*(?:===?|==|!=)\s*[45]\d\d\b|\b(?:invalid|malformed|unauthorized|forbidden|conflict|not_found|timeout|panic|rejected|failed)\b/i.test(
       joined,
-    ) || sources.some(assertsBrowserBoundary);
+    ) || sources.some(assertsValidationFailure);
 
   const findings: string[] = [];
   if (testCaseCount > 0 && assertionCount === 0) {

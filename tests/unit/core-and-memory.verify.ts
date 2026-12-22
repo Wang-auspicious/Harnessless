@@ -327,6 +327,28 @@ describe('Core Domain & Cognitive Memory Invariants', () => {
     ].join('\n');
     assert.equal(analyzeTestQualityInDiff(solidTests).passed, true);
 
+    const rejectedInput = (check: string) =>
+      analyzeTestQualityInDiff(
+        [
+          '+++ b/tests/generate.test.js',
+          "+test('输入校验', () => {",
+          '+  const result = generate({count: 2.5});',
+          '+  ' + check,
+          "+  assert.equal(result.field, 'count');",
+          '+});',
+        ].join('\n'),
+      ).hasNegativePathCheck;
+    const rejection = 'assert.equal(result.ok, false);';
+    assert.equal(rejectedInput(rejection), true);
+    for (const line of [
+      '// ' + rejection,
+      JSON.stringify(rejection),
+      'assert.equal(result.ok, true);',
+      'assert.equal(result.visible, false);',
+      'const fixture = {ok: false}; assert.equal(fixture.ok, false);',
+    ])
+      assert.equal(rejectedInput(line), false);
+
     const browserTests = (check: string) =>
       analyzeTestQualityInDiff(
         [

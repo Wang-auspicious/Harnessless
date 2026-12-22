@@ -27,6 +27,14 @@ export function nodeTestFiles(command: string) {
     : [];
 }
 
+export function nodeScreenshotPaths(output: string) {
+  return [
+    ...output.matchAll(
+      /(?:截图|screenshot)\s*[:：]\s*([^\r\n；;]+?\.png)(?=[；;\s]|$)/giu,
+    ),
+  ].map(match => match[1]!);
+}
+
 export function frozenTestFiles(command: string) {
   const files: string[] = [];
   for (const step of command.split(' && ')) {
@@ -152,10 +160,17 @@ export function formalBootstrap(w?: RequirementSpecWorkflow) {
 }
 
 export const nodeBootstrapContract =
-  'For a new Node project declare package.json and its scripts only on the initial module if needed. Declare scripts.test as the exact first verify command. No wildcards or additional aliases. For a start script the initial task must quote the exact Node entry command between backticks: `scripts.start` = `node relative/entry.mjs` with the actual entry in scope here or in a dependent task. Each coding task owns a real deliverable and its scoped, assertion-bearing check. Use node --test tests/<name>.test.mjs or npx playwright test tests/<name>.spec.mjs with @playwright/test. Use flat tests/ paths, distinct suites and exact commands in the QA narrative. A Playwright suite cannot run as node --test. A local-only builder + check pair is not a frozen test. Plan the source files, omit generated metadata, and exercise any build inside the test. Never assign a test-only coding task. The builder implements the tests, independent QA executes and signs.';
+  'For a new Node project declare package.json and its scripts only on the initial module if needed. Declare scripts.test as the exact first verify command. No wildcards or additional aliases. For a start script the initial task must quote the exact Node entry command between backticks: `scripts.start` = `node relative/entry.mjs` with the actual entry in scope here or in a dependent task. Each coding task owns a real deliverable and its scoped, assertion-bearing check. Use node --test tests/<name>.test.mjs or npx playwright test tests/<name>.spec.mjs with @playwright/test. Use flat tests/ paths or the approved test/ directory for Node checks, distinct suites and exact commands in the QA narrative. A Playwright suite cannot run as node --test. A local-only builder + check pair is not a frozen test. Plan the source files, omit generated metadata, and exercise any build inside the test. Never assign a test-only coding task. The builder implements the tests, independent QA executes and signs.';
+
+export const codingScopeConflict =
+  'Coding tasks require a production file scope outside independent tests and their configuration.';
+
+export function inTestDirectory(file: string) {
+  return /^tests?\//.test(file);
+}
 
 export function bootstrapTestFile(file: string) {
-  return /^tests\/[\w-]+\.(?:test|spec)\.[cm]?js$/.test(file);
+  return /^(?:tests?\/[\w-]+\.test|tests\/[\w-]+\.spec)\.[cm]?js$/.test(file);
 }
 
 export function protectedTestPath(path: string) {
@@ -165,8 +180,8 @@ export function protectedTestPath(path: string) {
 }
 
 export function taskDependencies(
-  task: ParsedTaskMdItem,
-  rows: readonly ParsedTaskMdItem[],
+  task: {readonly deps?: readonly string[]},
+  rows: readonly {readonly id: string; readonly deps?: readonly string[]}[],
 ) {
   const dependencies = new Set(task.deps);
   for (const id of dependencies) {
@@ -199,6 +214,41 @@ export function inheritedTests(
       );
     })
   );
+}
+
+export function regressionMigration(
+  task: ParsedTaskMdItem,
+  rows: readonly ParsedTaskMdItem[],
+  dependencies: ReadonlySet<string>,
+) {
+  const target = task.scope?.[0];
+  if (
+    task.scope?.length !== 1 ||
+    !target ||
+    !/^tests\/[\w-]+\.test\.c?js$/.test(target) ||
+    !task.inputs?.includes(target.slice(6)) ||
+    rows.some(row => row !== task && row.scope?.includes(target))
+  )
+    return;
+  const steps = task.verifyCommand?.split(' && ') ?? [];
+  if (
+    steps.length < 2 ||
+    new Set(steps).size !== steps.length ||
+    steps.pop() !== 'node --test ' + target
+  )
+    return;
+  for (const cmd of steps) {
+    const files = nodeTestFiles(cmd);
+    if (files.length !== 1 || !task.inputs.includes(files[0]!)) return;
+    const owners = rows.filter(row => row.scope?.includes(files[0]!));
+    if (
+      owners.length !== 1 ||
+      !dependencies.has(owners[0]!.id) ||
+      owners[0]!.verifyCommand !== cmd
+    )
+      return;
+  }
+  return target;
 }
 
 export function usesNodeBootstrap(rows: readonly ParsedTaskMdItem[]) {
@@ -276,7 +326,7 @@ export function bootstrapTaskIssues(
     if (t.generated?.length)
       errors.push(
         t.id +
-          ' declares generated outputs for local execution. Remove generated metadata and output directories. Exercise the build inside the declared test. Attach actual screenshots through Playwright.',
+          ' declares generated outputs for local execution. Remove generated metadata and output directories. Exercise the build inside the declared test and assert the expected behavior.',
       );
     if (
       !files.length ||
@@ -288,7 +338,7 @@ export function bootstrapTaskIssues(
         t.id +
           ' needs a frozen test command matching its scoped files. Received ' +
           t.verifyCommand +
-          '. Only node --test tests/<name>.test.mjs or npx playwright test tests/<name>.spec.mjs steps. No npm script alias, shell, builder or script prefix. Include the actual test file in scope.',
+          '. Use node --test with a flat .test.js, .test.mjs or .test.cjs file in test/ or tests/, or npx playwright test tests/<name>.spec.mjs. No npm script alias, shell, builder or script prefix. Include the actual test file in scope.',
       );
     if (!scope.some(p => !protectedTestPath(p)))
       errors.push(
@@ -370,7 +420,7 @@ export function initialVerification(
     file =>
       /^[a-zA-Z0-9_][a-zA-Z0-9_/.-]*\.(mjs|cjs|js)$/.test(file) &&
       isSafeRelativeFilePath(file) &&
-      (scope.includes(file) || (test && !file.startsWith('tests/'))) &&
+      (scope.includes(file) || (test && !inTestDirectory(file))) &&
       card.includes('`node ' + file + '`'),
   );
   if (

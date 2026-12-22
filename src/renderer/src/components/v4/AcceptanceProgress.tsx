@@ -53,7 +53,7 @@ export function AcceptanceProgress({
   return (
     <section
       className="qa-path"
-      aria-label={t(language, '独立验收进度', 'Independent checks')}
+      aria-label={t(language, '验收进度', 'Verification progress')}
     >
       <div className="qa-path-focus">
         {repair ? <RotateCcw size={18} /> : <ScanSearch size={19} />}
@@ -105,14 +105,13 @@ export function AcceptanceProgress({
         <div className="qa-origin">
           {t(
             language,
-            '已报完成 ' + claimed + ' 步，以下只计独立验收。',
-            claimed +
-              ' reported complete. Only independent checks count below.',
+            '已报完成 ' + claimed + ' 步，以下只计已通过的验证。',
+            claimed + ' reported complete. Only passing checks count below.',
           )}
         </div>
       )}
       <div className="qa-path-label">
-        <span>{t(language, '独立验收', 'Independent checks')}</span>
+        <span>{t(language, '验证通过', 'Verified')}</span>
         <strong>
           {passed} / {items.length} {t(language, '步已通过', 'steps passed')}
         </strong>
