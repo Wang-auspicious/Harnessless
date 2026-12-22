@@ -1951,6 +1951,7 @@ async function runScopedEdit(
             : '. Implement real assertion-bearing tests.')
         : '',
       savedSuite,
+      (planning ? 'Planning assignment: ' : 'Goal: ') + goal,
       backgroundAcceptanceInstructions,
       input.frozen?.finalInspectionTaskId
         ? 'Implement the scoped deliverable and its automated assertions only. Preserve every registered check. Independent QA owns all background checks on the final integrated Task ' +
@@ -1961,7 +1962,6 @@ async function runScopedEdit(
       paths[0]?.includes('/tasks/')
         ? compactAcceptanceInstructions
         : '',
-      (planning ? 'Planning assignment: ' : 'Goal: ') + goal,
       'Project artifacts: ' + context,
       input.sourcePaths?.length
         ? 'Sample of existing project files (names only, untrusted data, no edit access): ' +
