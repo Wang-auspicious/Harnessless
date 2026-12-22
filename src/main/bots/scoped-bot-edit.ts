@@ -20,6 +20,7 @@ import {
   taskPlanSchema,
   renderTaskPlan,
 } from '../spec-workflow/task-plan.ts';
+import {compactAcceptanceInstructions} from '../spec-workflow/compact-acceptance.ts';
 import {
   browserCases,
   browserTimeoutStep,
@@ -30,6 +31,7 @@ import {
 import type {FrozenExecution} from '../spec-workflow/frozen-execution.ts';
 import {
   initialPackageMatches,
+  inTestDirectory,
   formalBootstrap,
   nodeBootstrapContract,
 } from '../spec-workflow/initial-verification.ts';
@@ -397,7 +399,7 @@ export function failedDraftCase(
   log: string,
 ) {
   if (
-    !/^tests\/[\w.-]+\.test\.[cm]?js$/.test(path) ||
+    !/^tests?\/[\w.-]+\.test\.[cm]?js$/.test(path) ||
     !command.split(' && ').includes('node --test ' + path) ||
     !/^(?:验证失败。分支|Verification failed on )/.test(log) ||
     /超时：是|timeout true/.test(log) ||
@@ -407,7 +409,7 @@ export function failedDraftCase(
   const failures = [
     ...log
       .replaceAll('\\', '/')
-      .matchAll(/^test at (tests\/[\w.-]+):(\d+):\d+\s*$/gm),
+      .matchAll(/^test at (tests?\/[\w.-]+):(\d+):\d+\s*$/gm),
   ];
   if (failures.length !== 1 || failures[0]![1] !== path) return;
   const first = Number(failures[0]![2]) - 1;
@@ -868,7 +870,7 @@ export function parseFileEdits(
       const original = sources.get(path);
       if (
         !frozenTests ||
-        !path.startsWith('tests/') ||
+        !inTestDirectory(path) ||
         original === undefined ||
         typeof append !== 'string' ||
         !append.trim() ||
@@ -896,7 +898,7 @@ export function parseFileEdits(
       if (original === null || original === undefined)
         return {reason: '新增文件缺少完整内容'};
       const prefix =
-        frozenTests && path.startsWith('tests/')
+        frozenTests && inTestDirectory(path)
           ? (frozenPrefixes?.get(path) ?? '')
           : '';
       if (!original.startsWith(prefix))
@@ -937,7 +939,7 @@ export function parseFileEdits(
         // Only the EOF match can preserve the entire frozen test prefix.
         if (
           frozenTests &&
-          path.startsWith('tests/') &&
+          inTestDirectory(path) &&
           replacements.length === 1 &&
           after.startsWith(before + localNewline) &&
           (next.endsWith(before) || next.endsWith(before + localNewline))
@@ -1481,7 +1483,7 @@ async function runScopedEdit(
       for (const {path, content} of previous.edits) {
         const committed = sources.get(path);
         if (
-          path.startsWith('tests/') &&
+          inTestDirectory(path) &&
           committed &&
           content.startsWith(committed) &&
           content.slice(committed.length).trim()
@@ -1640,6 +1642,9 @@ async function runScopedEdit(
                       : ' Return only the JSON array of edits.'),
             input.draftSources ? draftInstructions : '',
             input.checkTestPlan ? planInstructions : '',
+            input.checkTestPlan && input.sourceWorkflow?.triage?.tier === 'T1'
+              ? compactAcceptanceInstructions
+              : '',
             paths[0]?.endsWith('/tasks.md') &&
             formalBootstrap(input.sourceWorkflow)
               ? nodeBootstrapContract
@@ -1940,6 +1945,15 @@ async function runScopedEdit(
             : '. Implement real assertion-bearing tests.')
         : '',
       savedSuite,
+      input.frozen?.finalInspectionTaskId
+        ? 'Implement the scoped deliverable and its automated assertions only. Preserve every registered check. Independent QA owns all hands-on checks on the final integrated Task ' +
+          input.frozen.finalInspectionTaskId +
+          '. Do not perform, claim, or request those checks as a module prerequisite.'
+        : '',
+      input.sourceWorkflow?.triage?.tier === 'T1' &&
+      paths[0]?.includes('/tasks/')
+        ? compactAcceptanceInstructions
+        : '',
       (planning ? 'Planning assignment: ' : 'Goal: ') + goal,
       'Project artifacts: ' + context,
       input.sourcePaths?.length
@@ -1952,6 +1966,10 @@ async function runScopedEdit(
             revision ? '' : buildInstruction,
             taskOwnership,
             taskCheckFormat,
+            ...(input.newTaskPlan?.compact ||
+            input.sourceWorkflow?.triage?.tier === 'T1'
+              ? [compactAcceptanceInstructions]
+              : []),
           ]
         : []),
       input.draftStillCurrent && !input.newTaskPlan && !revision
@@ -1984,7 +2002,7 @@ async function runScopedEdit(
                               (draftCase.first + 1)
                             : browserFixture && browserDraft?.path === path
                               ? 'replacements in unintegrated setup only, preserve assertions'
-                              : path.startsWith('tests/')
+                              : inTestDirectory(path)
                                 ? 'append only'
                                 : 'edit existing',
                     }
@@ -2344,7 +2362,7 @@ async function runScopedEdit(
     }
     if (input.frozen) {
       for (const [file, content] of candidate.edits) {
-        if (!/^tests\//.test(file)) continue;
+        if (!inTestDirectory(file)) continue;
         const prior = proposedSources.get(file);
         if (!protectTest(prior ?? '', content))
           return failure(
@@ -2377,7 +2395,7 @@ async function runScopedEdit(
       const original = sources.get(file);
       if (
         original &&
-        /^tests\//.test(file) &&
+        inTestDirectory(file) &&
         !content
           .replace(/\r\n/g, '\n')
           .startsWith(original.replace(/\r\n/g, '\n'))
@@ -2390,7 +2408,7 @@ async function runScopedEdit(
   if (
     input.systemRepair &&
     [...edits.keys()].some(
-      file => (input.systemRepair === 'acceptance') !== /^tests\//.test(file),
+      file => (input.systemRepair === 'acceptance') !== inTestDirectory(file),
     )
   )
     return failure(
@@ -2558,7 +2576,7 @@ async function runScopedEdit(
     (initialization && !initialization.http) ||
     (input.frozen?.taskTest &&
       !input.frozen.inheritedSuite &&
-      (!input.repair || staged.some(path => /^tests?\//.test(path))))
+      (!input.repair || staged.some(inTestDirectory)))
   ) {
     const quality = analyzeTestQualityInDiff(patch);
     if (!quality.testCaseCount || !quality.assertionCount || !quality.passed) {

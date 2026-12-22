@@ -18,10 +18,12 @@ import {
 } from '../core/schema-dsl.ts';
 import {
   parseTasksMarkdown,
+  plannedTaskSteps,
   taskCardFile,
   type ParsedTasksMdResult,
   type ParsedTaskMdItem,
 } from '../orchestration/spec-task-graph.ts';
+import {arrangeCompactChecks, compactPlanIssues} from './compact-acceptance.ts';
 import {extractFrontmatterMap} from './openspec-write-guard.ts';
 
 const MAX_VERIFY_LENGTH = 500;
@@ -101,7 +103,7 @@ function header(
 function taskLines(
   task: TaskFields,
   deps: readonly string[],
-  independentQA = false,
+  {independentQA, compact}: {independentQA?: boolean; compact?: boolean} = {},
 ) {
   const {id} = task;
   return [
@@ -128,7 +130,7 @@ function taskLines(
       ' -->',
     ...task.steps.map(step => '  - ' + step),
     '  - 限制：' + task.limits,
-    '  - 验收：' + task.expected,
+    (compact ? '  - 模块自动化测试：' : '  - 验收：') + task.expected,
   ];
 }
 
@@ -207,11 +209,9 @@ export function bootstrapRevision(
         const start = row.lineNumber - 1;
         let end = start + 1;
         while (/^ {2}- /.test(lines[end] ?? '')) end++;
-        const replacement = taskLines(
-          {...next, inputs: row.inputs},
-          row.deps,
-          true,
-        );
+        const replacement = taskLines({...next, inputs: row.inputs}, row.deps, {
+          independentQA: true,
+        });
         if (
           replacement.join('\n').split('<!--').length !== 2 ||
           replacement.join('\n').split('-->').length !== 2
@@ -250,6 +250,7 @@ export function renderTaskPlan(
     dependencies: string[];
     needsBootstrap?: boolean;
     formal?: boolean;
+    compact?: boolean;
     maxFiles?: number;
   },
 ) {
@@ -268,6 +269,8 @@ export function renderTaskPlan(
     '实施清单',
   );
   const graph = ['```mermaid', 'flowchart TD'];
+  const planned = stages.flatMap(stage => stage.tasks);
+  const checks = input.compact ? arrangeCompactChecks(planned) : undefined;
   for (const [i, stage] of stages.entries()) {
     const checkpoint = 'CP-' + (i + 1);
     lines.push(
@@ -307,7 +310,21 @@ export function renderTaskPlan(
       const node = (code: string) => 'T' + code.replaceAll('.', '_');
       graph.push('  ' + node(id) + '[Task ' + id + '] --> ' + checkpoint);
       for (const dep of deps) graph.push('  ' + node(dep) + ' --> ' + node(id));
-      lines.push(...taskLines({...task, id}, deps, input.formal), '');
+      const steps = checks?.modules[planned.indexOf(task)] ?? task.steps;
+      if (!steps.length)
+        throw Error(
+          task.key +
+            ' needs a deliverable and its module test. Attach final QA to the last deliverable.',
+        );
+      lines.push(
+        ...taskLines({...task, id, steps}, deps, {
+          independentQA: input.formal || input.compact,
+          compact: input.compact,
+        }),
+      );
+      if (task === planned.at(-1) && checks?.inspection)
+        lines.push('  - ' + checks.inspection);
+      lines.push('');
     }
   }
   const body = lines.join('\n');
@@ -325,6 +342,7 @@ export function renderTaskPlan(
     [],
     input.needsBootstrap ? {markdown: text, formal: !!input.formal} : undefined,
   );
+  if (input.compact) errors.push(...compactPlanIssues(text, parsed.tasks));
   if (errors.length) throw Error(errors.join('\n'));
   if (
     parsed.stages.length !== stages.length ||
@@ -334,7 +352,6 @@ export function renderTaskPlan(
     )
   )
     throw Error('Stage names and gates must survive Markdown parsing.');
-  const planned = stages.flatMap(stage => stage.tasks);
   if (
     parsed.tasks.length !== planned.length ||
     parsed.tasks.some((task, i) => {
@@ -833,15 +850,12 @@ export function taskCardUpdates(
         ? []
         : [{file, previous, content, generated: false}];
     }
-    const steps: string[] = [];
-    for (let n = task.lineNumber; n < lines.length; n++) {
-      const match = /^ {2}- (.+)$/.exec(lines[n]!);
-      if (!match) break;
-      steps.push(match[1]!);
-    }
+    const steps = plannedTaskSteps(lines, task);
     if (
       steps.length < 2 ||
-      !steps.some(s => /^(?:(?:流程|计时|界面)?验收|Acceptance)[:：]/i.test(s))
+      !steps.some(s =>
+        /^(?:(?:流程|计时|界面)?验收|模块自动化测试|Acceptance)[:：]/i.test(s),
+      )
     )
       return [];
     const limits = steps.filter(step => step.startsWith('限制：'));

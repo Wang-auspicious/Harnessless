@@ -28,6 +28,7 @@ import {
   frozenTestFiles,
   nodeTestFiles,
 } from './initial-verification.ts';
+import {compactInspectionTask} from './compact-acceptance.ts';
 import {isSafeRelativeFilePath} from './scoped-file-path.ts';
 
 export function frozenVisualCards(wf: RequirementSpecWorkflow) {
@@ -116,6 +117,24 @@ export function frozenExecution(
     throw Error('Frozen task scope mismatch.');
   const card = read(taskCardFile(task.id, task.specFile));
   const qa = read('test.md');
+  const finalInspectionTaskId =
+    wf.triage?.tier === 'T1' &&
+    wf.userInput &&
+    rows.every(row =>
+      wf.taskBindings?.some(
+        b =>
+          b.code === row.id &&
+          b.frozenAt === manifest.frozenAt &&
+          wf.handedOffTaskIds.includes(b.taskId),
+      ),
+    )
+      ? compactInspectionTask(
+          rows,
+          row =>
+            row === task ? card : read(taskCardFile(row.id, row.specFile)),
+          qa,
+        )
+      : undefined;
   const first = initialTask(rows);
   const entryCard =
     first === task
@@ -181,6 +200,7 @@ export function frozenExecution(
     changeId: wf.changeId,
     frozenAt: manifest.frozenAt,
     fingerprint,
+    finalInspectionTaskId,
     taskId,
     task,
     rows,

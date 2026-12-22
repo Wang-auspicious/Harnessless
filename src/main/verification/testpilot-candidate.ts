@@ -1,5 +1,6 @@
 import {lstatSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {bootstrapTestFile} from '../spec-workflow/initial-verification.ts';
 import {sha256Text} from '../core/canonical-json.ts';
 import type {TestPlan} from '../../shared/testing-types.ts';
 import {readTestPolicy, TEST_POLICY_PATH} from './testing/qa-lead.ts';
@@ -185,7 +186,7 @@ export async function extendsSuite(
     return false;
   let extensions = 0;
   for (const file of files) {
-    if (!/^tests\/[\w-]+\.(?:test|spec)\.[cm]?js$/.test(file)) return false;
+    if (!bootstrapTestFile(file)) return false;
     const entries = await Promise.all(
       [base, head].map(async id =>
         /^100(644|755) blob ([0-9a-f]+)\t/.exec(
@@ -237,11 +238,7 @@ export async function extendsReviewedSuite(
   }[],
 ) {
   const start = checkpoints.findIndex(c => c.base === base);
-  if (
-    start < 0 ||
-    !files.length ||
-    !files.every(file => /^tests\/[\w-]+\.(?:test|spec)\.[cm]?js$/.test(file))
-  )
+  if (start < 0 || !files.length || !files.every(bootstrapTestFile))
     return false;
   const owners = new Map<string, string>();
   let from = base;

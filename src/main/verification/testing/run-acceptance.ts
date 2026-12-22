@@ -64,10 +64,11 @@ import {
 } from '../../orchestration/coding-budget.ts';
 import {randomUUID} from 'node:crypto';
 import {lstatSync, readFileSync, realpathSync, statSync} from 'node:fs';
-import {basename, isAbsolute, join, relative, sep} from 'node:path';
+import {basename, dirname, isAbsolute, join, relative, sep} from 'node:path';
 import type {FrozenExecution} from '../../spec-workflow/frozen-execution.ts';
 import {
   bootstrapTestFile,
+  inTestDirectory,
   frozenTestFiles,
   hasNodeScreenshot,
   initialPackageMatches,
@@ -198,7 +199,7 @@ export function repairLane(
   if (
     missing &&
     scope.includes(missing) &&
-    scope.every(file => file === missing || !file.startsWith('tests/'))
+    scope.every(file => file === missing || !inTestDirectory(file))
   )
     return 'acceptance' as const;
   const failure =
@@ -861,7 +862,7 @@ export class RunAcceptance {
       return [workflow.workspacePath, bootstrap.worktree].some(
         root =>
           !root ||
-          lstatSync(join(root, 'tests'), {
+          lstatSync(dirname(join(root, file)), {
             throwIfNoEntry: false,
           })?.isSymbolicLink() ||
           (extension

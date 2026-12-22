@@ -16,6 +16,11 @@ import {
   initialScriptIssues,
   initialVerification,
 } from './initial-verification.ts';
+import {
+  compactInspectionTask,
+  compactPlanIssues,
+  compactCardIssues,
+} from './compact-acceptance.ts';
 import {requireTrace, extractAtoms} from './requirement-trace.ts';
 import {suiteIssues} from '../verification/testing/qa-lead.ts';
 import type {ForgeStore} from '../persistence/database.ts';
@@ -94,18 +99,24 @@ function linkedCards(w: RequirementSpecWorkflow, docs: DraftFiles) {
     docs.find(d => d.file.endsWith('/tasks.md'))?.content ?? '',
     w.changeId,
   );
-  const cards = tasks.tasks.filter(t =>
-    docs.some(d => d.file.endsWith('/' + taskCardFile(t.id, t.specFile))),
-  );
-  return {tasks, cards};
+  const card = (t: (typeof tasks.tasks)[number]) =>
+    docs.find(d => d.file.endsWith('/' + taskCardFile(t.id, t.specFile)))
+      ?.content;
+  const cards = tasks.tasks.filter(t => card(t) !== undefined);
+  const finalInspectionTaskId =
+    w.triage?.tier === 'T1'
+      ? compactInspectionTask(tasks.tasks, card)
+      : undefined;
+  return {tasks, cards, card, finalInspectionTaskId};
 }
 export function planReferences(w: RequirementSpecWorkflow, docs: DraftFiles) {
-  const {cards} = linkedCards(w, docs);
+  const {cards, finalInspectionTaskId} = linkedCards(w, docs);
   const {atoms} = extractAtoms(
     w,
     docs.find(d => d.file.endsWith('/prd.md'))?.content ?? '',
   );
   return {
+    ...(finalInspectionTaskId ? {finalInspectionTaskId} : {}),
     tasks: cards.map(t => ({
       taskId: t.id,
       requirements: t.reqIds,
@@ -369,14 +380,13 @@ const planRevision = dslObject({
 export function acceptanceRevision(w: RequirementSpecWorkflow, text: string) {
   if (!draftScope(w) || !w.acceptancePlan) return;
   const last = w.reviewRounds.at(-1);
-  const afterSpec =
-    w.userInput && last?.reviewStage === 'spec' && last.outcome === 'approved';
+  const afterApproval = w.userInput && last?.outcome === 'approved';
   const repair =
     w.status === 'changes_requested' &&
     formalBootstrap(w) &&
     last?.reviewStage === 'tasks_and_test' &&
     last.outcome === 'changes_requested';
-  if (!afterSpec && !repair) return;
+  if (!afterApproval && !repair) return;
   const header = /^---\r?\n[\s\S]*?\r?\n---\r?\n/.exec(text)?.[0];
   if (!header) return;
   let prior: unknown;
@@ -409,7 +419,8 @@ export function acceptanceRevision(w: RequirementSpecWorkflow, text: string) {
   return {
     schema: planRevision.json,
     instructions:
-      (afterSpec
+      'Include a Runtime Environment section (运行环境), working directory and concrete setup for the verification commands. ' +
+      (afterApproval
         ? 'Keep all registered suite files and settings unchanged. For newly required source lines append a required criterion under additions and a matching executable case in the owning suite. Group compatible sourceIds on the new criterion. '
         : '') +
       'Revise the existing QA draft as structured JSON. Author the complete Markdown narrative without YAML or an acceptance-plan block. Include exact verification commands, independent responsibilities, executable assertions and evidence. The host preserves the header, IDs, original source links, all registered criteria and policy settings. Supply conditions only for disputed AC IDs ' +
@@ -625,7 +636,7 @@ export function compileDraft(
       expectedSchema: planInstructions,
     });
   const reqs = w.requirements.map(r => r.reqId);
-  const {tasks, cards} = linkedCards(w, docs);
+  const {tasks, cards, card, finalInspectionTaskId} = linkedCards(w, docs);
   const allowedIds = cards.map(t => t.id);
   if (
     tasks.errors.length ||
@@ -636,6 +647,23 @@ export function compileDraft(
     )
   )
     reject('INCOMPLETE_TASKS', 'tasks.md', {allowedIds});
+  const compact = w.userInput && w.triage?.tier === 'T1' && !w.freezeManifest;
+  if (compact) {
+    const markdown = docs.find(d => d.file.endsWith('/tasks.md'))!.content;
+    const issues = [
+      ...compactPlanIssues(markdown, tasks.tasks),
+      ...cards
+        .filter(t => !t.checked)
+        .flatMap(t => compactCardIssues(markdown, t, card(t)!)),
+    ];
+    if (issues.length)
+      reject(
+        'INVALID_TASK_PLAN',
+        'tasks.md',
+        {issues},
+        'Ask the architect to keep module automation and consolidate all hands-on checks in the final task. Synchronize its card before QA.',
+      );
+  }
   keys(plan, 'criteria policy visualNotApplicable', 'acceptancePlan');
   if (
     !Array.isArray(plan.criteria) ||
@@ -767,6 +795,20 @@ export function compileDraft(
         invalidId: c.requirementId,
         allowedIds: reqs,
       });
+    if (
+      compact &&
+      c.kind === 'human_visual' &&
+      (!finalInspectionTaskId || c.taskId !== finalInspectionTaskId)
+    )
+      reject(
+        'INVALID_TASK',
+        path + '.taskId',
+        {
+          invalidId: c.taskId,
+          allowedIds: finalInspectionTaskId ? [finalInspectionTaskId] : [],
+        },
+        'Bind hands-on acceptance only to the final integrated task. Preserve automatic module assertions.',
+      );
     const valid = cards
       .filter(t => t.reqIds.includes(String(c.requirementId)))
       .map(t => t.id);

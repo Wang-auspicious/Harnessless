@@ -23,6 +23,7 @@ import {
   draftScope,
 } from './acceptance-draft.ts';
 import {taskCardDigest, taskCheckFormat, taskOwnership} from './task-plan.ts';
+import {compactAcceptanceInstructions} from './compact-acceptance.ts';
 import {
   reviewScope,
   reviewRoles,
@@ -343,6 +344,8 @@ function computeNextStatus(
       : 'changes_requested';
   const hasCompleteReviewRound = hasFinalReview(workflow);
   const consistencyOk = workflow.consistencyReport?.ok === true;
+  if (hasCompleteReviewRound && workflow.consistencyReport?.ok === false)
+    return 'drafting';
   if (hasCompleteReviewRound && workflow.humanConfirmed && consistencyOk) {
     return 'ready_to_freeze';
   }
@@ -3756,6 +3759,9 @@ export class SpecWorkflowService {
       '## Evidence-Based Convergence Protocol (Orthogonal Perspectives)',
       stageFocus,
       ...(reviewStage === 'spec' ? [] : [taskOwnership, taskCheckFormat]),
+      ...(compact && reviewStage !== 'spec'
+        ? [compactAcceptanceInstructions]
+        : []),
       JSON.stringify({
         assigned: pending.map(a => ({
           annotation: a.id,

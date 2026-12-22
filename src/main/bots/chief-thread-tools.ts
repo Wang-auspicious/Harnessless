@@ -2985,6 +2985,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                         project: draft.projectName,
                         maxFiles: DEFAULT_MAX_SCOPED_FILES,
                         formal: formalBootstrap(draft),
+                        compact: draft.triage?.tier === 'T1',
                         needsBootstrap:
                           !isConfiguredVerifyCommand(repo.verifyCommand) &&
                           isBootstrapEmptyRepoFiles(
@@ -3134,7 +3135,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                         'Business request: ' + sourcePacket(draft),
                         ...(draft.triage?.tier === 'T1'
                           ? [
-                              'Compact T1. Use the smallest implementation and verification plan that covers the request. Reuse existing tooling. Prefer one portable command per check, isolated real interactions and observable outcomes. Do not invent a browser automation framework, extra platforms or separate tooling tasks. Keep implementation details for development. On revision address only open blockers and their direct dependencies.',
+                              'Compact T1. Use the smallest implementation and verification plan that covers the request. Reuse existing tooling. Prefer one portable automated command per module and observable outcomes. Consolidate real interactions into final independent acceptance. Do not invent a browser automation framework, extra platforms or separate tooling tasks. Keep implementation details for development. On revision address only open blockers and their direct dependencies.',
                             ]
                           : []),
                         'Registered requirements (data): ' +

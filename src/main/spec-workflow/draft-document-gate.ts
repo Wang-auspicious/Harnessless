@@ -1,6 +1,11 @@
 import {bootstrapTaskIssues, formalBootstrap} from './initial-verification.ts';
 import {extractAtoms} from './requirement-trace.ts';
+import {compactCardIssues, compactPlanIssues} from './compact-acceptance.ts';
 import {draftScope} from './acceptance-draft.ts';
+import {
+  parseDocFrontmatter,
+  testEnvironmentIssue,
+} from './doc-consistency-gate.ts';
 import {
   taskOwnership,
   taskDispatchErrors,
@@ -178,7 +183,9 @@ function draftTaskPlan(workflow: RequirementSpecWorkflow) {
   const issues = taskDispatchErrors(parsed);
   if (formalBootstrap(workflow))
     issues.push(...bootstrapTaskIssues(markdown, parsed.tasks, true));
-  return {tasks: parsed.tasks, issues};
+  if (workflow.triage?.tier === 'T1')
+    issues.push(...compactPlanIssues(markdown, parsed.tasks));
+  return {tasks: parsed.tasks, issues, markdown};
 }
 
 export function nextDraftDocument(workflow: RequirementSpecWorkflow) {
@@ -220,7 +227,7 @@ export function nextDraftDocument(workflow: RequirementSpecWorkflow) {
     return {reviewStage: 'spec'} as const;
   if (!files.includes('tasks.md'))
     return {botId: 'architect-lead', file: 'tasks.md'};
-  const {tasks, issues} = draftTaskPlan(workflow);
+  const {tasks, issues, markdown} = draftTaskPlan(workflow);
   if (issues.length)
     return {
       botId: 'architect-lead',
@@ -231,9 +238,27 @@ export function nextDraftDocument(workflow: RequirementSpecWorkflow) {
     if (task.checked || (task.parentId && !task.specFile)) continue;
     const file = taskCardFile(task.id, task.specFile);
     if (!files.includes(file)) return {botId: 'architect-lead', file};
+    if (workflow.triage?.tier === 'T1') {
+      const card = readFileSync(
+        join(workflow.workspacePath, prefix, file),
+        'utf8',
+      );
+      const corrections = compactCardIssues(markdown, task, card);
+      if (corrections.length)
+        return {botId: 'architect-lead', file, issues: corrections};
+    }
   }
   if (!files.includes('test.md'))
     return {botId: 'qa-visual-verifier', file: 'test.md'};
+  const environment = workflow.consistencyReport?.issues.find(
+    issue => issue.code === 'WEAK_TEST_ENV' && issue.file === 'test.md',
+  );
+  if (environment)
+    return {
+      botId: 'qa-visual-verifier',
+      file: 'test.md',
+      issues: [environment.fixHint],
+    };
   return {reviewStage: 'tasks_and_test'} as const;
 }
 
@@ -348,6 +373,10 @@ export function checkDraftDocument(
   const type = draftDocumentType(path);
   const errors = [...validateOpenSpecDocumentContent(text, type).errors];
   const status = extractFrontmatterMap(text)?.fields.status;
+  if (type === 'test') {
+    const issue = testEnvironmentIssue(path, parseDocFrontmatter(text).body);
+    if (issue) errors.push(issue.code + ' · ' + issue.fixHint);
+  }
   if (path.includes('/tasks/') && formalBootstrap(workflow)) {
     for (const [, meta] of text.matchAll(
       /^\s*<!--\s*(id:[^\r\n]*?)\s*-->[ \t]*$/gm,
@@ -365,6 +394,8 @@ export function checkDraftDocument(
   }
   if (path.endsWith('/tasks.md')) {
     const parsed = parseTasksMarkdown(text, basename(dirname(path)));
+    if (workflow?.triage?.tier === 'T1')
+      errors.push(...compactPlanIssues(text, parsed.tasks));
     errors.push(
       ...taskPlanErrors(
         parsed,

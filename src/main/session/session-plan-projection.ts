@@ -25,6 +25,7 @@ import type {SessionJournalEntry} from '../../shared/session-journal-types.ts';
 import type {ForgeStore} from '../persistence/database.ts';
 import {
   parseTasksMarkdown,
+  taskCardEntries,
   taskCardFile,
 } from '../orchestration/spec-task-graph.ts';
 import {
@@ -732,29 +733,12 @@ function readTaskSpecMarkdown(
 function taskCardSteps(task: SessionPlanTaskItem): SessionPlanTaskItem[] {
   if (!task.markdown || task.parentId) return [];
   const steps: SessionPlanTaskItem[] = [];
-  let inSteps = false;
-  let fenced = false;
-  for (const line of task.markdown.split(/\r?\n/)) {
-    if (/^\s*(?:```|~~~)/.test(line)) {
-      fenced = !fenced;
-      continue;
-    }
-    if (fenced) continue;
-    if (/^#{1,6}\s/.test(line)) {
-      inSteps =
-        /^#{1,6}\s+(?:\d+[.、)]\s*)?(?:具体任务内容|任务步骤|实施步骤|执行步骤|工作步骤|implementation steps|steps)(?:$|[\s:：（(])/i.test(
-          line,
-        );
-      continue;
-    }
-    if (!inSteps) continue;
-    const step = /^(?:[-*]\s+\[([ xX])\]|\d+[.)、])\s+(.+?)\s*$/.exec(line);
-    if (!step) continue;
+  for (const step of taskCardEntries(task.markdown)) {
     const number = steps.length + 1;
     steps.push({
       id: task.id + '/step-' + number,
       code: task.code + ' · ' + number,
-      title: step[2]!,
+      title: step.title,
       parentId: task.id,
       phaseId: task.phaseId,
       phaseTitle: task.phaseTitle,
@@ -763,12 +747,12 @@ function taskCardSteps(task: SessionPlanTaskItem): SessionPlanTaskItem[] {
       reqIds: task.reqIds,
       updatedAt: task.updatedAt,
       status:
-        step[1] === undefined
+        step.checked === undefined
           ? task.status
-          : step[1].toLowerCase() === 'x'
+          : step.checked
             ? 'completed'
             : 'pending',
-      ...(number > 1 && step[1] === undefined
+      ...(number > 1 && step.checked === undefined
         ? {deps: [steps[number - 2]!.id]}
         : {}),
     });

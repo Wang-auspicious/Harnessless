@@ -1,6 +1,7 @@
 import type {RequirementSpecWorkflow} from '../../../shared/spec-workflow.ts';
 import {frozenDispatch} from '../../orchestration/coding-budget.ts';
 import {frozenExecution} from '../../spec-workflow/frozen-execution.ts';
+import {bootstrapTestFile} from '../../spec-workflow/initial-verification.ts';
 import {dependencySource} from '../../bots/frozen-recovery.ts';
 import type {TaskGitCandidate} from '../../git/task-git-candidate.ts';
 import type {readAcceptancePlan} from './acceptance-plan.ts';
@@ -120,7 +121,7 @@ export async function diagnoseAssertion(
   if (
     !failure ||
     !plan.suites.get(failure.issue.suite!)?.files.includes(failure.file) ||
-    !/^tests\/[\w-]+\.(?:test|spec)\.[cm]?js$/.test(failure.file) ||
+    !bootstrapTestFile(failure.file) ||
     /(?:secret|credential|password|token)/i.test(failure.file)
   )
     return;

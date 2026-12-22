@@ -362,6 +362,12 @@ test('a formal bootstrap cannot publish local-only builds or detach test owners 
   const check = (md: string, formal = true) =>
     bootstrapTaskIssues(md, parseTasksMarkdown(md).tasks, formal);
   assert.deepEqual(check(plan), []);
+  const singular = plan.replaceAll('tests/a.test.mjs', 'test/a.test.mjs');
+  assert.deepEqual(check(singular), []);
+  assert.match(
+    check(singular.replace('test/a.test.mjs', 'tests/a.test.mjs')).join(' '),
+    /cannot modify independent checks/,
+  );
   const scripts = (s: string) =>
     check(plan.replace('\n', '\n  - ' + s + '\n')).join(' ');
   assert.match(
