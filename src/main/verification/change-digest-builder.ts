@@ -300,23 +300,169 @@ function discoverEvidenceProbesFromDocs(
 }
 
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
+const MAX_VISUAL_ARTIFACTS = 24;
+const MAX_VISUAL_SCAN_DEPTH = 4;
 
-function humanizeVisualCaption(fileName: string): string {
-  const stem = fileName.replace(/\.[^.]+$/, '');
-  const lower = stem.toLowerCase();
-  if (lower.includes('empty') && lower.includes('desktop'))
-    return '空态视图（桌面端）· 实机截图';
-  if (lower.includes('empty') && lower.includes('mobile'))
-    return '空态视图（移动端）· 实机截图';
+type VisualRole = 'before' | 'after' | 'neutral';
+
+interface RawVisualFile {
+  readonly relPath: string;
+  readonly fileName: string;
+  readonly dirParts: readonly string[];
+  readonly stem: string;
+  readonly role: VisualRole;
+  readonly cleanStem: string;
+  readonly slotDirKey: string;
+  readonly plainDirKey: string;
+  readonly group?: string;
+}
+
+function stripBeforeAfterAffix(stem: string): {
+  readonly role: VisualRole;
+  readonly cleanStem: string;
+} {
+  const suffixMatch = /^(.+?)[-_.\s]+(before|after)$/i.exec(stem);
+  if (suffixMatch) {
+    return {
+      role: suffixMatch[2]!.toLowerCase() as 'before' | 'after',
+      cleanStem: suffixMatch[1]!.trim(),
+    };
+  }
+  const prefixMatch = /^(before|after)[-_.\s]+(.+)$/i.exec(stem);
+  if (prefixMatch) {
+    return {
+      role: prefixMatch[1]!.toLowerCase() as 'before' | 'after',
+      cleanStem: prefixMatch[2]!.trim(),
+    };
+  }
+  const middleMatch = /^(.+?)[-_.\s]+(before|after)[-_.\s]+(.+)$/i.exec(stem);
+  if (middleMatch) {
+    return {
+      role: middleMatch[2]!.toLowerCase() as 'before' | 'after',
+      cleanStem: `${middleMatch[1]!.trim()}-${middleMatch[3]!.trim()}`,
+    };
+  }
+  return {role: 'neutral', cleanStem: stem};
+}
+
+function normalizePairStem(stem: string): string {
+  return stem
+    .toLowerCase()
+    .replace(/[-_.\s]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+function inferVisualViewport(
+  fileName: string,
+  relPath: string,
+): 'desktop' | 'mobile' {
+  const target = `${fileName} ${relPath}`;
+  return /(?:390|mobile|phone)/i.test(target) ? 'mobile' : 'desktop';
+}
+
+function inferVisualTheme(
+  fileName: string,
+  relPath: string,
+): 'light' | 'dark' | undefined {
+  const fileLower = fileName.toLowerCase();
+  if (fileLower.includes('dark')) return 'dark';
+  if (fileLower.includes('light')) return 'light';
+  const pathLower = relPath.toLowerCase();
+  if (pathLower.includes('dark')) return 'dark';
+  if (pathLower.includes('light')) return 'light';
+  return undefined;
+}
+
+function inferVisualGroup(dirParts: readonly string[]): string | undefined {
+  const filtered = dirParts.filter(
+    part => !/^(?:before|after|docs|changes)$/i.test(part),
+  );
+  const meaningful = filtered.at(-1);
+  return meaningful && meaningful !== 'artifacts' ? meaningful : undefined;
+}
+
+function humanizeVisualCaption(
+  fileName: string,
+  relPath = '',
+  overrideRole?: 'before' | 'after',
+): string {
+  const rawStem = fileName.replace(/\.[^.]+$/, '');
+  const {cleanStem} = stripBeforeAfterAffix(rawStem);
+  const displayStem = cleanStem || rawStem;
+  const lower = displayStem.toLowerCase();
+  const viewport = inferVisualViewport(fileName, relPath);
+  const theme = inferVisualTheme(fileName, relPath);
+  const roleTag =
+    overrideRole === 'before'
+      ? '改前基线 · '
+      : overrideRole === 'after'
+        ? '改后效果 · '
+        : '';
+
+  if (lower.includes('empty') && viewport === 'mobile')
+    return `${roleTag}空态视图（移动端）`;
+  if (lower.includes('empty')) return `${roleTag}空态视图（桌面端）`;
+  if (lower.includes('data') && viewport === 'mobile')
+    return `${roleTag}完整数据态（移动端）`;
   if (lower.includes('data') && lower.includes('desktop'))
-    return '完整数据态（桌面端）· 实机截图';
-  if (lower.includes('data') && lower.includes('mobile'))
-    return '完整数据态（移动端）· 实机截图';
-  if (lower.includes('interaction')) return '核心交互态 · 实机截图';
-  if (lower.includes('desktop')) return `${stem} · 桌面端实机截图`;
-  if (lower.includes('mobile') || lower.includes('390'))
-    return `${stem} · 移动端实机截图`;
-  return `${stem} · 视觉证据`;
+    return `${roleTag}完整数据态（桌面端）`;
+  if (lower.includes('interaction')) return `${roleTag}核心交互态`;
+
+  const readableName = displayStem
+    .replace(/[-_]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const metaParts: string[] = [];
+  if (theme === 'dark') metaParts.push('暗色');
+  else if (theme === 'light') metaParts.push('亮色');
+  if (viewport === 'mobile') metaParts.push('移动端');
+  else if (lower.includes('desktop')) metaParts.push('桌面端');
+  const suffix = metaParts.length ? ` · ${metaParts.join(' / ')}` : '';
+  return `${roleTag}${readableName}${suffix}`;
+}
+
+function classifyRawVisualFile(relPath: string): RawVisualFile {
+  const normalized = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
+  const segments = normalized.split('/');
+  const fileName = segments.at(-1) ?? normalized;
+  const dirParts = segments.slice(0, -1);
+  const stem = fileName.replace(/\.[^.]+$/, '');
+
+  let dirRole: VisualRole = 'neutral';
+  let slotIndex = -1;
+  for (let i = dirParts.length - 1; i >= 0; i -= 1) {
+    const seg = dirParts[i]!.toLowerCase();
+    if (seg === 'before' || seg === 'after') {
+      dirRole = seg;
+      slotIndex = i;
+      break;
+    }
+  }
+
+  const nameParsed = stripBeforeAfterAffix(stem);
+  const role: VisualRole = dirRole !== 'neutral' ? dirRole : nameParsed.role;
+  const cleanStem = nameParsed.cleanStem || stem;
+
+  const slotDirParts =
+    slotIndex >= 0
+      ? dirParts.map((part, idx) => (idx === slotIndex ? '__slot__' : part))
+      : [...dirParts];
+  const plainDirParts =
+    slotIndex >= 0
+      ? dirParts.filter((_, idx) => idx !== slotIndex)
+      : [...dirParts];
+
+  return {
+    relPath: normalized,
+    fileName,
+    dirParts,
+    stem,
+    role,
+    cleanStem,
+    slotDirKey: slotDirParts.join('/').toLowerCase(),
+    plainDirKey: plainDirParts.join('/').toLowerCase(),
+    group: inferVisualGroup(dirParts),
+  };
 }
 
 export function availableChanges(workspacePath: string): string[] {
@@ -397,46 +543,200 @@ function discoverEvidenceDocs(
   return docs;
 }
 
-function discoverVisualArtifacts(
+export function discoverVisualArtifacts(
   workspacePath: string,
   changeId: string | null,
 ): readonly AcceptanceVisualArtifact[] {
   const roots = [
-    'artifacts',
-    '.qa-artifacts',
-    'screenshots',
     ...(changeId
       ? [
+          `docs/changes/${changeId}/visual`,
+          `docs/changes/${changeId}/prototype`,
           `docs/changes/${changeId}/artifacts`,
           `docs/changes/${changeId}/screenshots`,
+          `docs/changes/${changeId}/evidence`,
         ]
       : []),
+    'artifacts',
+    'artifacts/visual',
+    'artifacts/before',
+    'artifacts/after',
+    'evidence',
+    '.qa-artifacts',
+    'screenshots',
   ];
-  const seen = new Set<string>();
-  const results: AcceptanceVisualArtifact[] = [];
-  for (const relDir of roots) {
-    const absDir = join(workspacePath, relDir);
-    if (!existsSync(absDir)) continue;
+  const rootAbs = resolve(workspacePath);
+  let realRoot = rootAbs;
+  try {
+    realRoot = realpathSync(rootAbs);
+  } catch {
+    return [];
+  }
+
+  const seenPaths = new Set<string>();
+  const rawFiles: RawVisualFile[] = [];
+
+  const scanDir = (absDir: string, relDir: string, depth: number) => {
+    if (depth > MAX_VISUAL_SCAN_DEPTH) return;
+    let realDir: string;
     try {
-      for (const ent of readdirSync(absDir, {withFileTypes: true})) {
-        if (!ent.isFile()) continue;
-        const ext = extname(ent.name).toLowerCase();
-        if (!IMAGE_EXTS.has(ext)) continue;
-        const relPath = `${relDir}/${ent.name}`.replace(/\\/g, '/');
-        if (seen.has(relPath)) continue;
-        seen.add(relPath);
-        results.push({
-          id: `img-${results.length + 1}`,
-          fileName: ent.name,
-          relPath,
-          caption: humanizeVisualCaption(ent.name),
-        });
-      }
+      realDir = realpathSync(absDir);
     } catch {
-      // ignore unreadable dirs
+      return;
+    }
+    if (realDir !== realRoot && !realDir.startsWith(`${realRoot}${sep}`)) {
+      return;
+    }
+    let entries;
+    try {
+      entries = readdirSync(absDir, {withFileTypes: true});
+    } catch {
+      return;
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const ent of entries) {
+      if (ent.name === 'node_modules' || ent.name === '.git') continue;
+      const childAbs = join(absDir, ent.name);
+      const childRel = `${relDir}/${ent.name}`.replace(/\\/g, '/');
+      if (ent.isDirectory()) {
+        scanDir(childAbs, childRel, depth + 1);
+        continue;
+      }
+      if (!ent.isFile() && !ent.isSymbolicLink()) continue;
+      const ext = extname(ent.name).toLowerCase();
+      if (!IMAGE_EXTS.has(ext)) continue;
+      if (seenPaths.has(childRel)) continue;
+      try {
+        const realFile = realpathSync(childAbs);
+        if (
+          realFile !== realRoot &&
+          !realFile.startsWith(`${realRoot}${sep}`)
+        ) {
+          continue;
+        }
+        if (!lstatSync(realFile).isFile()) continue;
+      } catch {
+        continue;
+      }
+      seenPaths.add(childRel);
+      rawFiles.push(classifyRawVisualFile(childRel));
+    }
+  };
+
+  for (const relDir of roots) {
+    const absDir = join(rootAbs, relDir);
+    if (!existsSync(absDir)) continue;
+    scanDir(absDir, relDir, 0);
+  }
+
+  const used = new Set<string>();
+  const artifacts: AcceptanceVisualArtifact[] = [];
+
+  const bySlotKey = new Map<string, RawVisualFile[]>();
+  for (const file of rawFiles) {
+    const key = `${file.slotDirKey}::${normalizePairStem(file.cleanStem)}`;
+    const bucket = bySlotKey.get(key) ?? [];
+    bucket.push(file);
+    bySlotKey.set(key, bucket);
+  }
+
+  const pushArtifact = (
+    primary: RawVisualFile,
+    before?: RawVisualFile,
+  ): void => {
+    used.add(primary.relPath);
+    if (before) used.add(before.relPath);
+    const viewport = inferVisualViewport(primary.fileName, primary.relPath);
+    const theme =
+      inferVisualTheme(primary.fileName, primary.relPath) ??
+      (before ? inferVisualTheme(before.fileName, before.relPath) : undefined);
+    artifacts.push({
+      id: `img-${artifacts.length + 1}`,
+      fileName: primary.fileName,
+      relPath: primary.relPath,
+      caption: humanizeVisualCaption(primary.fileName, primary.relPath),
+      beforeRelPath: before?.relPath,
+      beforeCaption: before
+        ? humanizeVisualCaption(before.fileName, before.relPath, 'before')
+        : undefined,
+      viewport,
+      theme,
+      group: primary.group ?? before?.group,
+    });
+  };
+
+  // Pass 1: exact same container/slot directory pairing (before/ + after/, or stem-before + stem-after/stem)
+  for (const group of bySlotKey.values()) {
+    const afters = group.filter(
+      f => f.role === 'after' && !used.has(f.relPath),
+    );
+    const befores = group.filter(
+      f => f.role === 'before' && !used.has(f.relPath),
+    );
+    const neutrals = group.filter(
+      f => f.role === 'neutral' && !used.has(f.relPath),
+    );
+
+    if (afters.length > 0 && befores.length > 0) {
+      const pairCount = Math.min(afters.length, befores.length);
+      for (let i = 0; i < pairCount; i += 1) {
+        pushArtifact(afters[i]!, befores[i]!);
+      }
+    }
+    const remainingBefores = befores.filter(f => !used.has(f.relPath));
+    if (neutrals.length > 0 && remainingBefores.length > 0) {
+      const pairCount = Math.min(neutrals.length, remainingBefores.length);
+      for (let i = 0; i < pairCount; i += 1) {
+        pushArtifact(neutrals[i]!, remainingBefores[i]!);
+      }
     }
   }
-  return results.slice(0, 12);
+
+  // Pass 2: cross-directory pairing when before/ is paired with a neutral image in its parent dir
+  const byPlainKey = new Map<string, RawVisualFile[]>();
+  for (const file of rawFiles) {
+    if (used.has(file.relPath)) continue;
+    const key = `${file.plainDirKey}::${normalizePairStem(file.cleanStem)}`;
+    const bucket = byPlainKey.get(key) ?? [];
+    bucket.push(file);
+    byPlainKey.set(key, bucket);
+  }
+  for (const group of byPlainKey.values()) {
+    const befores = group.filter(
+      f => f.role === 'before' && !used.has(f.relPath),
+    );
+    const targets = group.filter(
+      f => f.role !== 'before' && !used.has(f.relPath),
+    );
+    if (befores.length > 0 && targets.length > 0) {
+      const pairCount = Math.min(befores.length, targets.length);
+      for (let i = 0; i < pairCount; i += 1) {
+        pushArtifact(targets[i]!, befores[i]!);
+      }
+    }
+  }
+
+  // Pass 3: remaining unpaired single visuals
+  for (const file of rawFiles) {
+    if (used.has(file.relPath)) continue;
+    pushArtifact(file);
+  }
+
+  // Sort: paired before/after comparisons first, then desktop before mobile, then path order
+  artifacts.sort((a, b) => {
+    const pairDiff =
+      Number(Boolean(b.beforeRelPath)) - Number(Boolean(a.beforeRelPath));
+    if (pairDiff !== 0) return pairDiff;
+    const vpDiff =
+      (a.viewport === 'mobile' ? 1 : 0) - (b.viewport === 'mobile' ? 1 : 0);
+    if (vpDiff !== 0) return vpDiff;
+    return a.relPath.localeCompare(b.relPath);
+  });
+
+  return artifacts.slice(0, MAX_VISUAL_ARTIFACTS).map((item, idx) => ({
+    ...item,
+    id: `img-${idx + 1}`,
+  }));
 }
 
 export function resolveWorkspaceVisualArtifactPath(
@@ -444,7 +744,14 @@ export function resolveWorkspaceVisualArtifactPath(
   relPath: string,
 ): {readonly absPath: string; readonly mimeType: string} | null {
   const cleaned = relPath.replace(/\\/g, '/').replace(/^\/+/, '').trim();
-  if (!cleaned || cleaned.includes('..')) return null;
+  if (
+    !cleaned ||
+    cleaned.includes('..') ||
+    cleaned.includes('\0') ||
+    /^[a-zA-Z]:/.test(cleaned)
+  ) {
+    return null;
+  }
   const ext = extname(cleaned).toLowerCase();
   if (!IMAGE_EXTS.has(ext)) return null;
   const root = resolve(workspacePath);
@@ -452,7 +759,17 @@ export function resolveWorkspaceVisualArtifactPath(
   if (abs !== root && !abs.startsWith(`${root}${sep}`)) return null;
   if (!existsSync(abs)) return null;
   const relCheck = relative(root, abs);
-  if (relCheck.startsWith('..')) return null;
+  if (relCheck.startsWith('..') || !relCheck) return null;
+  try {
+    const realRoot = realpathSync(root);
+    const realAbs = realpathSync(abs);
+    if (realAbs !== realRoot && !realAbs.startsWith(`${realRoot}${sep}`)) {
+      return null;
+    }
+    if (!lstatSync(realAbs).isFile()) return null;
+  } catch {
+    return null;
+  }
   const mimeType =
     ext === '.png'
       ? 'image/png'

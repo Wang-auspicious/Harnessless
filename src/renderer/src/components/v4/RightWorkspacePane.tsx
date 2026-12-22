@@ -17,6 +17,11 @@ import {
   type ReactElement,
 } from 'react';
 import {lazyWithRetry} from '../../lib/lazy-with-retry.ts';
+import {v4Fetch} from '../../api/v4-client.ts';
+import type {
+  CheckpointRollbackContext,
+  CheckpointRollbackReceipt,
+} from './ExecutionFlowCanvas.tsx';
 import {
   PaneLoadingFallback,
   RecoverableErrorBoundary,
@@ -153,7 +158,10 @@ export interface RightWorkspacePaneProps {
   readonly sessionPlan?:
     import('../../../../shared/session-plan-types.ts').SessionPlanView | null;
   readonly focusedFlowTask?: DrawerTaskItem | null;
+  readonly focusedFlowNodeId?: string | null;
   readonly onClearFocusedFlowTask?: () => void;
+  readonly onClearFocusedFlowNode?: () => void;
+  readonly onRefreshSession?: () => Promise<void> | void;
   readonly rightBotGroupId?: string | null;
   readonly rightBotGroupName?: string | null;
   readonly bots?: readonly BotSidebarBotSummary[];
@@ -213,7 +221,10 @@ export function RightWorkspacePane({
   twinGraph = null,
   sessionPlan = null,
   focusedFlowTask = null,
+  focusedFlowNodeId = null,
   onClearFocusedFlowTask,
+  onClearFocusedFlowNode,
+  onRefreshSession,
   rightBotGroupId = null,
   rightBotGroupName = null,
   bots = [],
@@ -273,6 +284,44 @@ export function RightWorkspacePane({
       });
     }
     onSelectTab('doc');
+  };
+
+  const handleRollbackCheckpoint = async (
+    checkpointId: string,
+    context?: CheckpointRollbackContext,
+  ): Promise<CheckpointRollbackReceipt> => {
+    const sid = detail?.session.id;
+    if (!sid) {
+      throw new Error(
+        t(
+          language,
+          '当前无活跃会话，无法回退检查点',
+          'No active session for checkpoint rollback',
+        ),
+      );
+    }
+    const receipt = await v4Fetch<CheckpointRollbackReceipt>(
+      `/api/v4/sessions/${encodeURIComponent(sid)}/phase2/rewind-checkpoint`,
+      {
+        method: 'POST',
+        body: {
+          checkpointId,
+          targetSha: context?.targetSha ?? undefined,
+          taskId: context?.taskId ?? undefined,
+        },
+      },
+    );
+    window.dispatchEvent(
+      new CustomEvent('harnessless:spec-flow-updated', {
+        detail: {
+          sessionId: sid,
+          reason: 'checkpoint_rewound',
+          checkpointId,
+        },
+      }),
+    );
+    await onRefreshSession?.();
+    return receipt;
   };
 
   const tabs: readonly {
@@ -694,13 +743,19 @@ export function RightWorkspacePane({
                 sessionPlan={sessionPlan}
                 activePlan={detail?.activePlan ?? null}
                 twinGraph={twinGraph}
+                focusedNodeId={focusedFlowNodeId}
                 focusedTask={focusedFlowTask}
                 theme={theme}
                 language={language}
                 busy={busy}
                 onSelectLiveThread={onSelectLiveThread}
+                onRollbackCheckpoint={handleRollbackCheckpoint}
                 onOpenDocs={() => onSelectTab('doc')}
-                onClearFocusedTask={onClearFocusedFlowTask}
+                onOpenWorkspaceFile={openWorkspaceFileAtLine}
+                onClearFocusedTask={() => {
+                  onClearFocusedFlowTask?.();
+                  onClearFocusedFlowNode?.();
+                }}
               />
             ) : null}
 

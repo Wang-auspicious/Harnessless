@@ -1560,8 +1560,13 @@ async function runScopedEdit(
       );
     }
 
+    // Restore native worktree tools for real engineering edits (only OpenSpec draft JSON
+    // authoring and schema task-plan generation stay tool-free structured JSON).
     const useNativeWorktreeTools = Boolean(
-      allowCli && !suppliedSources && !input.frozen && !benchmarkModelLocked(),
+      allowCli &&
+      !input.draftSources &&
+      !input.newTaskPlan &&
+      !benchmarkModelLocked(),
     );
     if (useNativeWorktreeTools) {
       for (const [file, content] of proposedSources) {
@@ -1660,7 +1665,7 @@ async function runScopedEdit(
             systemHash: hashContent(activeSystemPrompt),
             promptBytes: Buffer.byteLength(promptText),
             promptHash: hashContent(promptText),
-            toolFree: true,
+            toolFree: !useNativeWorktreeTools,
             schema: false,
           }
         : undefined;
@@ -1684,7 +1689,7 @@ async function runScopedEdit(
               toolsOverride: 'read,edit,write,bash,grep,find,ls',
             }
           : {
-              toolFree: true,
+              toolFree: !useNativeWorktreeTools,
               ...(suppliedSources || input.frozen
                 ? {cwd: worktree.worktreePath}
                 : {}),
@@ -2094,7 +2099,11 @@ async function runScopedEdit(
           return {reason: String(error), retryable: true};
         }
       }
-      if (structured && !text.trim().startsWith('{')) {
+      if (
+        structured &&
+        !useNativeWorktreeTools &&
+        !text.trim().startsWith('{')
+      ) {
         return {
           reason:
             'Expected {"edits":[...]} with both before and after keys for each replacement. Return only that object.',

@@ -1,4 +1,10 @@
-import {useCallback, useEffect, useState, type ReactElement} from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactElement,
+} from 'react';
 import type {
   AcceptanceCheckRow,
   AcceptanceDigestPayload,
@@ -12,6 +18,7 @@ import {
   type LightboxImageItem,
 } from './ImageCarouselLightbox.tsx';
 import {UiMockPrototypeCard} from './UiMockPrototypeCard.tsx';
+import {VisualAcceptanceCarousel} from './VisualAcceptanceCarousel.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
 import {AcceptanceIssues} from './AcceptanceIssues.tsx';
 
@@ -168,6 +175,8 @@ export function AcceptanceDigestSection({
   const [visualImages, setVisualImages] = useState<
     Readonly<Record<string, string>>
   >({});
+  const visualImagesRef = useRef<Readonly<Record<string, string>>>({});
+  visualImagesRef.current = visualImages;
   const [lightbox, setLightbox] = useState<{
     readonly images: LightboxImageItem[];
     readonly index: number;
@@ -203,25 +212,39 @@ export function AcceptanceDigestSection({
   }, [load]);
 
   useEffect(() => {
-    if (activeTab !== 'visual' || !digest?.visualArtifacts.length) return;
+    if (
+      (activeTab !== 'visual' && activeTab !== 'overview') ||
+      !digest?.visualArtifacts.length
+    ) {
+      return;
+    }
+    const pathsToLoad = [
+      ...new Set(
+        digest.visualArtifacts.flatMap(art =>
+          art.beforeRelPath ? [art.relPath, art.beforeRelPath] : [art.relPath],
+        ),
+      ),
+    ].filter(relPath => !(relPath in visualImagesRef.current));
+    if (!pathsToLoad.length) return;
+
     let current = true;
     void Promise.all(
-      digest.visualArtifacts.map(async art => {
+      pathsToLoad.map(async relPath => {
         try {
           const res = await v4Fetch<{base64: string; mediaType: string}>(
-            apiBase + '/image?path=' + encodeURIComponent(art.relPath),
+            apiBase + '/image?path=' + encodeURIComponent(relPath),
           );
           return [
-            art.relPath,
+            relPath,
             'data:' + res.mediaType + ';base64,' + res.base64,
           ] as const;
         } catch {
-          return [art.relPath, ''] as const;
+          return [relPath, ''] as const;
         }
       }),
     ).then(entries => {
       if (current) {
-        setVisualImages(Object.fromEntries(entries));
+        setVisualImages(prev => ({...prev, ...Object.fromEntries(entries)}));
       }
     });
     return () => {
@@ -426,10 +449,28 @@ export function AcceptanceDigestSection({
   function openLightboxAt(path: string): void {
     const loaded =
       digest?.visualArtifacts.flatMap(art => {
-        const src = visualImages[art.relPath];
-        return src
-          ? [{src, alt: art.caption, fileName: art.fileName, path: art.relPath}]
-          : [];
+        const items: Array<LightboxImageItem & {readonly path: string}> = [];
+        const afterSrc = visualImages[art.relPath];
+        if (afterSrc) {
+          items.push({
+            src: afterSrc,
+            alt: art.caption,
+            fileName: art.fileName,
+            path: art.relPath,
+          });
+        }
+        if (art.beforeRelPath) {
+          const beforeSrc = visualImages[art.beforeRelPath];
+          if (beforeSrc) {
+            items.push({
+              src: beforeSrc,
+              alt: art.beforeCaption ?? `${art.caption} (Before)`,
+              fileName: art.beforeRelPath.split('/').at(-1) ?? art.fileName,
+              path: art.beforeRelPath,
+            });
+          }
+        }
+        return items;
       }) ?? [];
     const index = loaded.findIndex(image => image.path === path);
     if (index >= 0) {
@@ -576,6 +617,20 @@ export function AcceptanceDigestSection({
               })}
             </div>
           </details>
+          {digest.visualArtifacts.length > 0 ? (
+            <div
+              className="vac-overview-embed"
+              data-testid="qa-overview-visual-carousel"
+            >
+              <VisualAcceptanceCarousel
+                artifacts={digest.visualArtifacts}
+                images={visualImages}
+                language={language}
+                compact
+                onOpenFullscreen={openLightboxAt}
+              />
+            </div>
+          ) : null}
         </div>
       ) : null}
 
@@ -858,42 +913,12 @@ export function AcceptanceDigestSection({
         >
           {digest.visualArtifacts.length > 0 ? (
             <>
-              <div className="qa-visual-grid">
-                {digest.visualArtifacts.map(art => {
-                  const dataUrl = visualImages[art.relPath];
-                  return (
-                    <button
-                      key={art.id}
-                      type="button"
-                      className="qa-visual-tile"
-                      onClick={() => openLightboxAt(art.relPath)}
-                      title={art.relPath}
-                    >
-                      <div className="qa-visual-frame">
-                        {dataUrl ? (
-                          <img src={dataUrl} alt={art.caption} />
-                        ) : (
-                          <span
-                            style={{
-                              fontSize: 11.5,
-                              color: 'var(--cds-ink-muted)',
-                            }}
-                          >
-                            {art.relPath in visualImages
-                              ? t(language, '截图加载失败', 'Image unavailable')
-                              : t(
-                                  language,
-                                  '加载实机截图中…',
-                                  'Loading image…',
-                                )}
-                          </span>
-                        )}
-                      </div>
-                      <div className="qa-visual-caption">{art.caption}</div>
-                    </button>
-                  );
-                })}
-              </div>
+              <VisualAcceptanceCarousel
+                artifacts={digest.visualArtifacts}
+                images={visualImages}
+                language={language}
+                onOpenFullscreen={openLightboxAt}
+              />
 
               <div>
                 <button
@@ -902,8 +927,16 @@ export function AcceptanceDigestSection({
                   onClick={() => setShowPrototypePanel(v => !v)}
                 >
                   {showPrototypePanel
-                    ? '收起 UI Mock 5 场景原型沙箱'
-                    : '展开 UI Mock 5 场景原型沙箱'}
+                    ? t(
+                        language,
+                        '收起 UI Mock 5 场景原型沙箱',
+                        'Hide UI Mock prototype sandbox',
+                      )
+                    : t(
+                        language,
+                        '展开 UI Mock 5 场景原型沙箱',
+                        'Show UI Mock prototype sandbox',
+                      )}
                 </button>
                 {showPrototypePanel ? (
                   <div style={{marginTop: 10}}>

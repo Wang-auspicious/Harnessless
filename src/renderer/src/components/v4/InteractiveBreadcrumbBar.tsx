@@ -188,7 +188,16 @@ export function InteractiveBreadcrumbBar({
   const hoverTimerRef = useRef<number | null>(null);
   const hoverPointRef = useRef<{x: number; y: number} | null>(null);
   const closeAnimTimerRef = useRef<number | null>(null);
+  const closeTimerRef = useRef<number | null>(null);
+  const openViaRef = useRef<'hover' | 'click' | null>(null);
   const [clusterWidth, setClusterWidth] = useState<number>(720);
+
+  const clearCloseTimer = (): void => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  };
 
   const clearHoverTimer = (): void => {
     if (hoverTimerRef.current !== null) {
@@ -200,6 +209,8 @@ export function InteractiveBreadcrumbBar({
 
   const closeMenuAnimated = (): void => {
     clearHoverTimer();
+    clearCloseTimer();
+    openViaRef.current = null;
     if (!openSegmentId) return;
     const closingId = openSegmentId;
     setClosingSegmentId(closingId);
@@ -221,6 +232,9 @@ export function InteractiveBreadcrumbBar({
       }
       if (closeAnimTimerRef.current !== null) {
         window.clearTimeout(closeAnimTimerRef.current);
+      }
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
       }
     };
   }, []);
@@ -297,11 +311,16 @@ export function InteractiveBreadcrumbBar({
       return;
     }
     if (openSegmentId === seg.id) {
-      if (!opts?.fromHover) {
-        closeMenuAnimated();
+      if (opts?.fromHover) return;
+      if (openViaRef.current === 'hover') {
+        openViaRef.current = 'click';
+        return;
       }
+      closeMenuAnimated();
       return;
     }
+    clearCloseTimer();
+    openViaRef.current = opts?.fromHover ? 'hover' : 'click';
     if (closeAnimTimerRef.current !== null) {
       window.clearTimeout(closeAnimTimerRef.current);
       closeAnimTimerRef.current = null;
@@ -341,7 +360,7 @@ export function InteractiveBreadcrumbBar({
     hoverTimerRef.current = window.setTimeout(() => {
       hoverTimerRef.current = null;
       openSegmentMenu(seg, anchor, {fromHover: true});
-    }, 2000);
+    }, 1000);
   };
 
   const handleZoneMouseLeave = (nextTarget: EventTarget | null): void => {
@@ -353,9 +372,14 @@ export function InteractiveBreadcrumbBar({
       (menuRef.current?.contains(node) ||
         activeAnchorRef.current?.contains(node))
     ) {
+      clearCloseTimer();
       return;
     }
-    closeMenuAnimated();
+    clearCloseTimer();
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null;
+      closeMenuAnimated();
+    }, 300);
   };
 
   const handleSegmentKeyDown = (
@@ -500,14 +524,15 @@ export function InteractiveBreadcrumbBar({
                     aria-haspopup={hasMenu ? 'menu' : undefined}
                     aria-expanded={hasMenu ? isOpen : undefined}
                     onKeyDown={e => handleSegmentKeyDown(e, seg)}
-                    onMouseEnter={e =>
+                    onMouseEnter={e => {
+                      clearCloseTimer();
                       scheduleHoverOpen(
                         seg,
                         e.currentTarget,
                         e.clientX,
                         e.clientY,
-                      )
-                    }
+                      );
+                    }}
                     onMouseMove={e =>
                       scheduleHoverOpen(
                         seg,
@@ -689,6 +714,7 @@ export function InteractiveBreadcrumbBar({
               data-testid={`breadcrumb-dropdown-${openSegment.kind}`}
               style={{top: menuPos.top, left: menuPos.left}}
               onKeyDown={handleMenuKeyDown}
+              onMouseEnter={() => clearCloseTimer()}
               onMouseLeave={e => handleZoneMouseLeave(e.relatedTarget)}
             >
               {openSegment.items.map((entry, idx) => (

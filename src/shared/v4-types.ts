@@ -757,6 +757,24 @@ export type V4SseEvent =
       readonly type: 'v4.thread.event';
       readonly sessionId: string;
       readonly event: UnifiedThreadEventItem;
+    }
+  | {
+      readonly type: 'spec_flow_updated';
+      readonly sessionId: string;
+      readonly changeId: string;
+      readonly changedFiles: readonly string[];
+      readonly timestamp: string;
+      readonly payload?: Record<string, unknown>;
+    }
+  | {
+      readonly type: 'checkpoint.rewound';
+      readonly sessionId: string;
+      readonly checkpointId: string;
+      readonly backupRef: string;
+      readonly restoredFiles: readonly string[];
+      readonly removedFiles: readonly string[];
+      readonly resetTaskIds: readonly string[];
+      readonly rewoundAt: string;
     };
 
 export type UnifiedThreadStatus =

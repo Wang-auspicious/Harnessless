@@ -403,9 +403,10 @@ export class CodexAppServerSession implements PersistentCliHandle {
         'memories.generate_memories=false',
       );
     if (restricted) {
+      // Allow native shell/exec inside isolated scoped worktrees unless explicitly tool-free.
       args.push(
         ...restrictedCodexLaunchArgs(
-          Boolean(spec.scopedWorktree && spec.readOnly && !spec.strictToolFree),
+          Boolean(spec.scopedWorktree && !spec.strictToolFree),
         ),
       );
     }
@@ -686,21 +687,63 @@ export class CodexAppServerSession implements PersistentCliHandle {
           try {
             openResult = await this.request(openMethod, openParams);
           } catch (error) {
-            if (
-              !resume ||
-              !(error instanceof Error) ||
-              !codexThreadHasActiveWriter(error.message)
-            )
+            const msg = error instanceof Error ? error.message : String(error);
+            const oversizedResume =
+              resume && /exceeded \d+ bytes|nesting depth limit/i.test(msg);
+            if (oversizedResume) {
+              signal?.throwIfAborted();
+              const freshConfig = buildCodexThreadOpenConfig({
+                permissionMode: this.currentPermissionMode,
+                inheritExternalMcp: Boolean(this.spec.inheritExternalMcp),
+                servers,
+                hostTools:
+                  Boolean(this.spec.hostBridge?.bridgeScriptPath) &&
+                  !this.spec.strictToolFree &&
+                  !this.spec.scopedWorktree,
+                hostToolsOnly: this.spec.hostToolsOnly,
+                strictToolFree: this.spec.strictToolFree,
+                scopedWorktree: this.spec.scopedWorktree,
+                readOnly: this.spec.readOnly,
+                resume: false,
+              });
+              openResult = await this.request('thread/start', {
+                ephemeral:
+                  this.spec.strictToolFree ||
+                  this.spec.persistSession === false,
+                ...(requestedModel ? {model: requestedModel} : {}),
+                cwd: this.spec.cwd,
+                ...(this.spec.systemPrompt?.trim()
+                  ? {
+                      [restrictedMode
+                        ? 'baseInstructions'
+                        : 'developerInstructions']:
+                        this.spec.systemPrompt.trim(),
+                    }
+                  : {}),
+                ...freshConfig,
+                ...(this.spec.scopedWorktree &&
+                this.spec.readOnly &&
+                !this.spec.strictToolFree
+                  ? {dynamicTools: scopedReviewTools}
+                  : {}),
+              });
+            } else if (
+              resume &&
+              error instanceof Error &&
+              codexThreadHasActiveWriter(error.message)
+            ) {
+              signal?.throwIfAborted();
+              // Fork the persisted history before turn/start. Never replay a submitted turn.
+              openResult = await this.request('thread/fork', {
+                ...openParams,
+                ephemeral: this.spec.persistSession === false,
+                deferGoalContinuation: true,
+              });
+              if (asObj(openResult.thread).id === this.spec.resumeSessionId)
+                throw error;
+            } else {
               throw error;
-            signal?.throwIfAborted();
-            // Fork the persisted history before turn/start. Never replay a submitted turn.
-            openResult = await this.request('thread/fork', {
-              ...openParams,
-              ephemeral: this.spec.persistSession === false,
-              deferGoalContinuation: true,
-            });
-            if (asObj(openResult.thread).id === this.spec.resumeSessionId)
-              throw error;
+            }
           }
 
           const thread = asObj(openResult.thread);
