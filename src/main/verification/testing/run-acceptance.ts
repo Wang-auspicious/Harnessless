@@ -379,22 +379,27 @@ export class RunAcceptance {
   }
 
   async baseline(sessionId: string, workflowId: string) {
+    return (await this.currentCheckout(sessionId, workflowId)).revision;
+  }
+
+  async currentCheckout(sessionId: string, workflowId: string) {
     const workflow = this.specs.getWorkflow(workflowId);
     const session = this.store.v4.getSession(sessionId);
     if (
       !workflow.freezeManifest ||
       !workflow.integrity?.ok ||
       session?.sessionKind !== 'workspace' ||
+      (workflow.repoId && workflow.repoId !== session.repoId) ||
       !session.workspacePath ||
       rootKey(session.workspacePath) !== rootKey(workflow.workspacePath)
     )
       return conflict('An intact frozen plan in this workspace is required.');
-    return (
-      await this.identity(workflow.workspacePath, sessionId, {
-        workflowId,
-        stage: 'coding',
-      })
-    ).revision;
+    const {revision, checkout} = await this.identity(
+      workflow.workspacePath,
+      sessionId,
+      {workflowId, stage: 'coding'},
+    );
+    return {revision, checkout};
   }
 
   private async identity(
@@ -502,6 +507,7 @@ export class RunAcceptance {
           state.latest?.commit !== cp.commit ||
           !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(cp.commit) ||
           state.checkpoints.some(item => item.origin !== revision) ||
+          rootKey(await this.git.root(path)) !== rootKey(path) ||
           rootKey(await this.git.commonDirectory(path)) !==
             rootKey(await this.git.commonDirectory(root)) ||
           (await this.git.git(path, ['rev-parse', 'HEAD'])).trim() !==
@@ -536,6 +542,7 @@ export class RunAcceptance {
         return {
           revision: bound.receipt.commitSha,
           tree: bound.receipt.tree,
+          checkout: bound.receipt.projectFiles ? root : path,
           projectFiles: bound.receipt.projectFiles,
           extensions: wf.userInput
             ? state.checkpoints.map((item, index, checkpoints) => {
@@ -588,7 +595,7 @@ export class RunAcceptance {
     }
     if (dirty)
       return conflict('Candidate has staged, unstaged or untracked changes.');
-    return {revision, tree};
+    return {revision, tree, checkout: root};
   }
 
   admitCodingScope(
@@ -2068,6 +2075,7 @@ export class RunAcceptance {
       stages.some(stage => stage.evidenceId && stage.decision !== 'PASS')
     )
       status = 'BLOCKED';
+    let checkout: string | undefined;
     if (evidence?.decision === 'PASS') {
       try {
         const spec = this.admit(task, binding);
@@ -2076,6 +2084,7 @@ export class RunAcceptance {
           sessionId,
           binding,
         );
+        checkout = candidate.checkout;
         status =
           candidate.revision !== evidence.revision ||
           candidate.tree !== evidence.tree ||
@@ -2139,6 +2148,9 @@ export class RunAcceptance {
       runId: task.runId,
       stages,
       ...(pendingNodes.length && status === 'BLOCKED' ? {pendingNodes} : {}),
+      ...(checkout && (status === 'REVIEW_REQUIRED' || status === 'APPROVED')
+        ? {checkout}
+        : {}),
       requirementTrace,
       criteria: plan.criteria,
       visualNotApplicable: plan.visualNotApplicable,

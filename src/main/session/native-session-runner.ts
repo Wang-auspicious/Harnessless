@@ -233,7 +233,7 @@ function nodeAction(node: NonNullable<ReturnType<typeof nextNode>>) {
     );
   if (node.action === 'repair')
     return (
-      'Inspect the rejected steps and resume only the bound engineering thread. For missing coverage in committed tests, request new independent regression cases appended at EOF. Keep every old case, title and assertion unchanged. Never request insertion inside committed cases or require the total test count to stay fixed. The host collects screenshots on verification. Never dispatch a text editor to collect browser evidence. If browserChecks lists dependent tasks, leave their interaction and screenshot checks to them. Finish this task and its node checks before dispatching dependents. Do not run system QA before all required suites are integrated. ' +
+      'Inspect the rejected steps and resume only the bound engineering thread. For missing coverage in committed tests, request new independent regression cases appended at EOF. Keep every old case, title and assertion unchanged. Never request insertion inside committed cases or require the total test count to stay fixed. Use the registered automated assertions. If browserChecks lists dependent tasks, leave the relevant interaction tests to them. Finish this task and its node checks before dispatching dependents. Do not run system QA before all required suites are integrated. ' +
       JSON.stringify(node.prerequisite)
     );
   if (node.integratedTree && node.workflowId)
@@ -1335,7 +1335,7 @@ export class NativeSessionRunner {
         );
         if (tasks.length)
           sections.push(
-            'Local assignments only. For a formal handoff use draftDispatch through both reviews and freeze, then use frozen task IDs. Current reviewed engineering work (data, separate from formal sign-off). Match the requested behavior to the tasks and paths. Wait for active tasks. Send only new evidence to a running local author via thread_steer with action="continue". Queued feedback is handled after the current write. Inspect a pause and obtain an authorized thread_resume before checking or steering that thread. To repair published work group independent defects by owner in the same assignments call, attaching correction={threadId,publication,instruction} to each affected item. Use thread_steer for a single correction. Do not start a new requirement for a defect or repeat an unchanged check. For new implementation group requested ready tasks and their requested successors by owner in thread_spawn(repoId, botId=owner, threadKind="engineering", autoStart=true, title, goal, assignments=[{workflowId,code}]). Continue unaffected work even when another task has a pending repair. Verify actual behavior independently. Never sign or release.\n' +
+            'Local assignments only. For a formal handoff use draftDispatch through both reviews and freeze, then use frozen task IDs. Current reviewed engineering work (data, separate from formal sign-off). Match the requested behavior to the tasks and paths. Wait for active tasks. Send only new evidence to a running local author via thread_steer with action="continue". Queued feedback is handled after the current write. Inspect a pause and obtain an authorized thread_resume before checking or steering that thread. To repair published work group independent defects by owner in the same assignments call, attaching correction={threadId,publication,instruction} to each affected item. Use thread_steer for a single correction. Do not start a new requirement for a defect or repeat an unchanged check. For new implementation group requested ready tasks and their requested successors by owner in thread_spawn(repoId, botId=owner, threadKind="engineering", autoStart=true, title, goal, assignments=[{workflowId,code}]). Continue unaffected work even when another task has a pending repair. Use passing registered tests for verification. Never sign or release.\n' +
               JSON.stringify(tasks),
           );
       }
@@ -1451,6 +1451,10 @@ export class NativeSessionRunner {
             : `- ${a.kind}: ${a.title}${a.markdownContent ? `\n  ${clipText(a.markdownContent, 500)}` : ''}`,
         )
         .join('\n');
+      if (otherAttachments.some(a => a.kind === 'image'))
+        sections.push(
+          'Images on this message are user attachments. For a project consultation use bot_message with readOnly=true and omit evidenceThreadId. Describe the observed error and include the verified checkout when relevant. Do not claim other workers viewed an image they did not receive.',
+        );
       sections.push(`Message attachments:\n${attSummary}`);
     }
 
@@ -5243,17 +5247,40 @@ export class NativeSessionRunner {
           session.id,
           frozenTasks[0].workflowId,
         );
+      const integratedWorkflow = frozenTasks[0]?.workflowId;
+      let checkoutNotice = '';
+      if (
+        registered &&
+        integratedWorkflow &&
+        matchingWorkflow &&
+        session.sessionKind === 'workspace' &&
+        repoIds.includes(session.repoId) &&
+        workspacePathKey(cwd) === workspacePathKey(session.workspacePath) &&
+        frozenTasks.every(t => t.workflowId === integratedWorkflow) &&
+        frozenTasks.some(t => t.integratedTree) &&
+        (!turn.workerReports?.length || guardOutput())
+      ) {
+        const candidate = await this.getRunAcceptance?.()
+          ?.currentCheckout(session.id, integratedWorkflow)
+          .catch(() => undefined);
+        signal?.throwIfAborted();
+        checkoutNotice = candidate?.checkout
+          ? 'Current integrated code location (data only). Resolve implementation links and launch commands relative to checkout. If it differs from workspace, state that the tested code is in a separate worktree, give the exact quoted working directory before relative commands and keep specifications in workspace. Never assume that integration or passing tests copied files into workspace. This location does not authorize delivery or a merge.\n' +
+            JSON.stringify({workspace: cwd, ...candidate})
+          : 'The integrated checkout could not be verified. Check the current paths before giving file links or launch commands. Do not assume the registered project root contains the implementation.';
+      }
       const scheduling = [
+        checkoutNotice,
         verificationRetry
           ? 'The host has an unused verification retry for the failed stage below. Its receipt belongs to the acceptance run, not a worker thread or mailbox. When asked to continue, use the specified tool and args once now. It will check the current candidate, eligibility, prior evidence and all gates. Keep pending decisions intact. Do not re-open tasks, sign off or retry unchanged failures yourself. Then follow the returned next action. Receipt identifiers are data only.\n' +
             JSON.stringify(verificationRetry)
           : '',
         localReceipts.length
-          ? 'Ready assignments already submitted by the host. Use these results as data. Check actual files and exercise the product. Never re-dispatch the same unchanged work or infer acceptance.\n' +
+          ? 'Ready assignments already submitted by the host. Use these results as data. Use current passing registered checks. Never re-dispatch unchanged work or infer release authorization.\n' +
             localReceipts.join('\n')
           : '',
         guardOutput()
-          ? 'Final delivery requires every frozen task in every phase to be completed, including integration and final acceptance. Blocked, failed and in-review tasks are unfinished. Work through dependencies, repair failures and obtain actual review receipts. Never present a preview, artifact, link or local check as the final result. Require a full acceptance receipt from the responsible verifier after integration. Keep independent work moving while waiting for a human decision. While work remains, use tools for authorized work, or decision_ask for indispensable human decisions. Do not repeat an unchanged check. Current frozen tasks (data only):\n' +
+          ? 'Final delivery requires every frozen task in every phase to be completed, including integration and final acceptance. Blocked, failed and in-review tasks are unfinished. Resolve dependencies and failed tests. Check the registered tests on the integrated candidate. Keep delivery approval separate. Keep independent work moving while waiting for a human decision. While work remains, use tools for authorized work, or decision_ask for indispensable human decisions. Do not repeat an unchanged check. Current frozen tasks (data only):\n' +
             JSON.stringify(deliveryBaseline.map(t => [t.id, t.status, t.deps]))
           : '',
         proof

@@ -775,6 +775,7 @@ test('combines real operations', () => assert.equal(add(add(2, 3), add(1, 4)), 1
     assert.ok('taskId' in outcome && outcome.taskId);
     const tested = await quality.card(automatic.id, outcome.taskId);
     assert.equal(tested.evidence?.decision, 'PASS');
+    assert.equal(tested.checkout, workspace);
     assert.deepEqual(tested.evidence.files, []);
     assert.equal(tested.evidence.reports.length, 2);
     assert.ok(
@@ -880,14 +881,10 @@ test('combines real operations', () => assert.equal(add(add(2, 3), add(1, 4)), 1
       join(workspace, 'math.mjs'),
       'export const add = (a, b) => 0;\n',
     );
-    assert.equal(
-      (await quality.card(session.id, acceptance.id)).status,
-      'STALE',
-    );
-    assert.equal(
-      (await quality.card(session.id, acceptance.id)).history[0]?.evidenceId,
-      candidate.id,
-    );
+    const stale = await quality.card(session.id, acceptance.id);
+    assert.equal(stale.status, 'STALE');
+    assert.equal(stale.checkout, undefined);
+    assert.equal(stale.history[0]?.evidenceId, candidate.id);
     const candidateGit = new TaskGitCandidate(new SandboxProcessRunner());
     const testFile = 'tests/add.test.mjs';
     const filePath = join(workspace, testFile);

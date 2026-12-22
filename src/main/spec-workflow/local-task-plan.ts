@@ -1469,8 +1469,12 @@ export function boundLocalCheck(
   )
     throw Error('Review workspace changed.');
   const task = boundLocalTask(store, threadId, sessionId, repoId, workflow);
+  if (!task)
+    throw Error(
+      'evidenceThreadId requires a local browser check. For an ordinary project consultation or user attachment, use readOnly=true and omit evidenceThreadId.',
+    );
   if (
-    !task?.current ||
+    !task.current ||
     task.active ||
     task.paused ||
     task.threadId !== threadId ||

@@ -165,6 +165,7 @@ export interface QualityHumanDecision {
 }
 
 export interface QualityAcceptanceCard {
+  readonly checkout?: string;
   readonly pendingNodes?: readonly string[];
   readonly requirementTrace?: string;
   readonly stages?: readonly AcceptanceStageResult[];

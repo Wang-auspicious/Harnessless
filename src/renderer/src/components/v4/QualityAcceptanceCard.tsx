@@ -653,8 +653,8 @@ function AcceptanceCard({
             <p>
               {t(
                 language,
-                '等待当前候选的节点双审',
-                'Waiting for independent node checks',
+                '等待当前候选的任务测试通过',
+                'Waiting for task tests to pass',
               )}{' '}
               · {card.pendingNodes.join(', ')}
             </p>
@@ -709,6 +709,14 @@ function AcceptanceCard({
               {objective.length} · {t(language, '测试通过', 'Tests passed')}{' '}
               {cases.filter(item => item.status === 'passed').length}/
               {cases.length}
+            </p>
+          )}
+          {!historyReport && card.checkout && (
+            <p>
+              {t(language, '测试版本目录', 'Tested checkout')}{' '}
+              <code className="quality-acceptance-checkout" dir="ltr">
+                {card.checkout}
+              </code>
             </p>
           )}
           {evidence && !open.length && evidence.decision !== 'PASS' && (
