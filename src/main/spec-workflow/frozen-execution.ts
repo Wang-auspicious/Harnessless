@@ -277,6 +277,7 @@ export function frozenExecution(
 export type FrozenExecution = ReturnType<typeof frozenExecution>;
 export interface IntegrationCheckpoint {
   workflowId: string;
+  taskTest?: string;
   frozenAt: string;
   fingerprint: string;
   taskId: string;
@@ -523,8 +524,6 @@ export function boundTaskExecution(
       commitSha: cp.commit as string,
       base: cp.base as string,
       taskTest: cp.taskTest as string | undefined,
-      nodeScreenshotCommand: cp.verification.nodeScreenshotCommand as
-        string | undefined,
       output: cp.verification.output as string | undefined,
       command: repo.verifyCommand.trim(),
       exitCode: 0,

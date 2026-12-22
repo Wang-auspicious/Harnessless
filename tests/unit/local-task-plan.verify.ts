@@ -147,11 +147,16 @@ test('a private site check requires fresh, valid pages and cannot publish them',
     );
     assert.match(diagnostic?.error ?? '', /JSON \$\.steps\[0\]\.failure/);
     assert.doesNotMatch(diagnostic?.error ?? '', /private message|task-check-/);
+    const broken = await check(
+      "fs.writeFileSync(dir+'/index.html','<script>throw Error(\"broken page\")</script>')",
+    );
+    assert.match(broken?.error ?? '', /broken page/);
     const report = await check(
-      "fs.writeFileSync(dir+'/index.html','<main>Inventory</main>');fs.writeFileSync(dir+'/item.json','{}')",
+      "fs.writeFileSync(dir+'/index.html','<main>Inventory</main><script>document.title=\"Inventory\"</script>');fs.writeFileSync(dir+'/item.json','{}')",
     );
     assert.ok(report?.digest);
     assert.equal(report.error, undefined);
+    assert.equal(report.images, undefined);
     const verify =
       command + ' && node catalog/inspect.mjs --out .isolated/demo/check.json';
     const inspector = 'catalog/inspect.mjs';
@@ -166,14 +171,22 @@ test('a private site check requires fresh, valid pages and cannot publish them',
       verify,
       build: {...task.build, command: verify, siteInput},
     };
-    const inspect = async (step: string) => {
+    const inspect = async (step: string, testOnly = false) => {
+      const cmd = testOnly ? command + ' && node --test ' + inspector : verify;
+      const current = {
+        ...review,
+        verify: cmd,
+        build: {...review.build, command: cmd},
+      };
       const source = [
         "import fs from 'node:fs';",
         "const page=process.env.HARNESSLESS_TEST_SITE_DIR+'/index.html';",
-        "if(fs.readFileSync(page,'utf8')!=='<main>Inventory</main>')process.exit(5);",
+        "if(fs.readFileSync(page,'utf8')!=='<main>Inventory</main><script>document.title=\"Inventory\"</script>')process.exit(5);",
         'const result={};',
         step,
-        'fs.writeFileSync(process.argv[3], JSON.stringify(result));',
+        testOnly
+          ? ''
+          : 'fs.writeFileSync(process.argv[3], JSON.stringify(result));',
       ].join('\n');
       const files = publishLocalSources(
         root,
@@ -183,9 +196,9 @@ test('a private site check requires fresh, valid pages and cannot publish them',
       const run = await verifyPublishedTask(
         runner,
         root,
-        review,
-        {...review, files},
-        verify,
+        current,
+        {...current, files},
+        cmd,
       );
       assert.equal(run.exitCode, 0);
       assert.equal(run.publish, undefined);
@@ -193,6 +206,16 @@ test('a private site check requires fresh, valid pages and cannot publish them',
       assert.equal(existsSync(join(root, '.isolated')), false);
       return run.report?.error;
     };
+    const direct =
+      "import {test} from 'node:test';test('site',()=>fs.accessSync(page));";
+    assert.equal(await inspect(direct, true), undefined);
+    assert.match(
+      (await inspect(
+        "import {test} from 'node:test';test.skip('site',()=>{});",
+        true,
+      )) ?? '',
+      /Incomplete Node test run/,
+    );
     assert.equal(await inspect('result.passed=true;'), undefined);
     assert.match(
       (await inspect(

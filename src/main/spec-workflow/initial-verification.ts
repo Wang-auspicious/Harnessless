@@ -35,21 +35,6 @@ export function nodeScreenshotPaths(output: string) {
   ].map(match => match[1]!);
 }
 
-export function hasNodeScreenshot(receipt: {
-  taskTest?: string;
-  nodeScreenshotCommand?: string;
-  command: string;
-  output?: string;
-}) {
-  return (
-    !!nodeTestFiles(receipt.taskTest ?? '').length &&
-    (receipt.nodeScreenshotCommand !== undefined
-      ? receipt.nodeScreenshotCommand === receipt.taskTest
-      : receipt.taskTest === receipt.command &&
-        !!nodeScreenshotPaths(receipt.output ?? '').length)
-  );
-}
-
 export function frozenTestFiles(command: string) {
   const files: string[] = [];
   for (const step of command.split(' && ')) {
@@ -341,7 +326,7 @@ export function bootstrapTaskIssues(
     if (t.generated?.length)
       errors.push(
         t.id +
-          ' declares generated outputs for local execution. Remove generated metadata and output directories. Exercise the build inside the declared test. Attach actual screenshots through Playwright.',
+          ' declares generated outputs for local execution. Remove generated metadata and output directories. Exercise the build inside the declared test and assert the expected behavior.',
       );
     if (
       !files.length ||

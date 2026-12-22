@@ -269,23 +269,6 @@ export function verifyObligations(
   const critiqueFindings = w.critiqueFindings.map(f => {
     const link = bindings.find(b => b.id === f.id);
     if (!link) return f;
-    const plan = readAcceptancePlan(
-      w.acceptancePlan,
-      w.requirements.map(r => r.reqId),
-    );
-    const criterion = plan.criteria.find(c => c.id === link.test);
-    if (
-      criterion?.kind === 'ui' &&
-      !evidence.files.some(
-        file =>
-          file.mediaType === 'image/png' && file.criteria.includes(link.test),
-      )
-    )
-      throw new ForgeError(
-        'CONFLICT',
-        'Missing screenshot for ' + link.test,
-        409,
-      );
     const reports = evidence.reports.filter(r =>
       Object.hasOwn(r.report.acceptance, link.test),
     );

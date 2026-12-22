@@ -1,5 +1,4 @@
 import {backgroundTestEnv, checkBackgroundTests} from '../sandbox/chromium.ts';
-import {browserTraceVersion} from './browser-trace-version.ts';
 import {createHash} from 'node:crypto';
 import {
   closeSync,
@@ -31,14 +30,9 @@ import {decideTestGate, parseTestResult} from './report.ts';
 const nodeReporter = `export default async function* (events) {
   const cases = [];
   const errors = [];
-  const captures = [];
   let coverage;
   for await (const {type, data} of events) {
     if (type === 'test:coverage') coverage = data.summary.totals;
-    if (type === 'test:diagnostic' && /(?:截图|screenshot).*?\\.png/i.test(data.message)) {
-      if (captures.length >= 64) throw Error('Too many screenshot diagnostics');
-      captures.push(String(data.message).slice(0, 4096));
-    }
     if (type === 'test:stderr' && errors.length < 5) errors.push(String(data.message).slice(0, 1500));
     if (!['test:pass', 'test:fail'].includes(type) || (data.details?.type === 'suite' && !data.skip && !data.todo)) continue;
     if (type === 'test:fail' && errors.length < 5) errors.push(String(data.details?.error?.stack ?? '').slice(0, 1500));
@@ -46,7 +40,7 @@ const nodeReporter = `export default async function* (events) {
     if (cases.length >= 2000) throw new Error('Test report exceeded 2000 cases');
     cases.push({name: data.name, file: data.file, status: data.skip || data.todo ? 'skipped' : type === 'test:pass' ? 'passed' : 'failed'});
   }
-  yield JSON.stringify({cases, coverage, errors, captures});
+  yield JSON.stringify({cases, coverage, errors});
 };`;
 
 // Playwright JSON omits pending API calls. Titles and arguments may contain user input.
@@ -379,7 +373,7 @@ function frameworkCommand(plan: TestPlan, cwd: string, dir: string) {
             : `--reporter=json,${reporter}`,
           '--workers=1',
           '--retries=0',
-          '--trace=on',
+          '--trace=off',
           `--output=${join(dir, 'browser')}`,
           ...plan.files.map(
             file => `${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`,
@@ -502,11 +496,6 @@ export async function executeTestSuite(input: {
     let log = stripVTControlCharacters(
       [run.stdout, run.stderr].filter(Boolean).join('\n'),
     ).slice(-8_000);
-    const evidence = new BrowserArtifacts(
-      plan.framework === 'playwright' || plan.framework === 'node'
-        ? 'test'
-        : 'preview',
-    );
     let reportError: string | undefined;
     let result: ReturnType<typeof parseTestResult> = {
       cases: [],
@@ -522,37 +511,17 @@ export async function executeTestSuite(input: {
         log = [log, ...nodeErrors.filter(error => typeof error === 'string')]
           .join('\n')
           .slice(-8_000);
-      if (plan.framework === 'node') {
-        const captures = (json as {captures?: string[]})?.captures;
-        if (captures?.length) {
-          const output = captures.join('\n');
-          if (nodeScreenshotPaths(output).length)
-            readNodeScreenshots(dir, output, evidence);
-        }
-      }
       const coverage =
         command.coverage && lstatSync(command.coverage, {throwIfNoEntry: false})
           ? readJson(command.coverage)
           : plan.framework === 'node'
             ? (json as {coverage?: unknown})?.coverage
             : undefined;
-      result = parseTestResult(plan, json, coverage, (name, body) =>
-        evidence.screenshot(name, body),
-      );
+      result = parseTestResult(plan, json, coverage);
     } catch {
       reportError =
         'Missing, invalid or oversized structured framework output.';
     }
-    const collectedArtifacts = browserArtifacts(
-      join(dir, 'browser'),
-      undefined,
-      evidence,
-    );
-    const browserUserAgent =
-      plan.framework === 'playwright'
-        ? await browserTraceVersion(collectedArtifacts).catch(() => undefined)
-        : undefined;
-    reportError ??= evidence.error;
     const outcome = {
       plan,
       ...result,
@@ -561,14 +530,9 @@ export async function executeTestSuite(input: {
       timedOut: run.timedOut,
       log,
     };
-    const artifacts =
-      plan.framework === 'playwright' || collectedArtifacts.length > 0
-        ? collectedArtifacts
-        : undefined;
     return {
       ...result,
       ...decideTestGate(outcome),
-      ...(browserUserAgent ? {browserUserAgent} : {}),
       framework: plan.framework,
       level: plan.level,
       command: [command.executable, ...command.args].map(arg =>
@@ -581,7 +545,6 @@ export async function executeTestSuite(input: {
       durationMs: run.durationMs,
       timedOut: run.timedOut,
       log,
-      artifacts,
       ...(target ? {target} : {}),
       ...(plan.double ? {double: plan.double} : {}),
     };

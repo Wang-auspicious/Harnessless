@@ -475,20 +475,7 @@ function downstreamCheckScripts(
       file => /\.html?$/i.test(file) && next.inputs?.includes(file),
     );
     if (outputs.length && !readsPage) return [];
-    try {
-      const steps = localCheckCommands(
-        {paths: [script], inputs: [], verify: next.verifyCommand},
-        next.verifyCommand,
-      );
-      const [check] = steps;
-      return steps.length === 1 &&
-        check?.script === script &&
-        (readsPage || check.report)
-        ? [script]
-        : [];
-    } catch {
-      return [];
-    }
+    return independentCheck([script], [], next.verifyCommand) ? [script] : [];
   });
 }
 
@@ -879,7 +866,12 @@ export function localTaskPlan(
     }
   }
   for (const task of tasks) {
-    if (!task.current || task.build || !/\s--out\s/.test(task.verify)) continue;
+    if (
+      !task.current ||
+      task.build ||
+      !independentCheck(task.paths, task.inputs, task.verify)
+    )
+      continue;
     const sites = tasks.filter(
       parent =>
         task.dependencies.includes(parent.code) &&

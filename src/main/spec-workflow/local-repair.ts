@@ -19,7 +19,6 @@ import {
   originalTestInputs,
   readOriginalTest,
 } from '../verification/testing/node-acceptance.ts';
-import {readNodeScreenshots} from '../verification/testing/run-acceptance.ts';
 import {matchesFrozenProject} from '../verification/testing/frozen-project-records.ts';
 import {
   permittedSource,
@@ -35,7 +34,7 @@ import {
   integrationState,
 } from './frozen-execution.ts';
 import {runFrozenChecks} from './frozen-checks.ts';
-import {nodeScreenshotPaths, nodeTestFiles} from './initial-verification.ts';
+import {nodeTestFiles} from './initial-verification.ts';
 
 export interface LocalRepairRequest {
   sessionId: string;
@@ -307,7 +306,7 @@ async function checkLocalTree(
   signal?: AbortSignal,
   projectFiles?: Record<string, string>,
 ) {
-  const {repo, plan, taskTest} = context;
+  const {repo, plan} = context;
   const git = new TaskGitCandidate(runner);
   const root = realpathSync(repo.localPath);
   const runs: {
@@ -328,22 +327,14 @@ async function checkLocalTree(
       120000,
       {
         ...plan,
-        captureNode: (cmd, result, dir) => {
-          const evidence =
-            taskTest.split(' && ').includes(cmd) &&
-            !result.timedOut &&
-            result.exitCode === 0 &&
-            nodeScreenshotPaths(result.stdout).length
-              ? readNodeScreenshots(dir, result.stdout)
-              : [];
-          images.push(...evidence);
+        captureNode: (cmd, result) => {
           runs.push({
             command: cmd,
             exitCode: result.exitCode,
             stdout: result.stdout,
             stderr: result.stderr,
             durationMs: result.durationMs,
-            screenshots: evidence.map(i => i.name),
+            screenshots: [],
           });
         },
       },
@@ -360,16 +351,9 @@ async function checkLocalTree(
     if (checked.inputsChanged) throw Error('验证期间候选文件发生变化。');
     result = checked.result;
   }
-  if (
-    result.timedOut ||
-    result.exitCode !== 0 ||
-    !runs.length ||
-    images.length > 16 ||
-    images.reduce((s, f) => s + f.size, 0) > 8 * 1024 * 1024 ||
-    new Set(images.map(f => f.name)).size !== images.length
-  )
+  if (result.timedOut || result.exitCode !== 0 || !runs.length)
     throw Error(
-      '本地提交未通过冻结验证或截图不合规。' +
+      '本地提交未通过冻结测试。' +
         (result.stderr || result.stdout).slice(-1000),
     );
   return {runs, images, result};
@@ -672,7 +656,6 @@ export async function verifyLocalRepair(
       command: repo.verifyCommand,
       exitCode: result.exitCode,
       output: result.stdout.slice(-2000),
-      nodeScreenshotCommand: result.nodeScreenshotCommand,
     },
     localCheck: {
       id,

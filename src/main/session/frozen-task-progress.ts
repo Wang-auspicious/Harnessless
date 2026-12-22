@@ -621,7 +621,7 @@ export function deliveryHold(
   const lines = [
     en
       ? `Progress only · Developed ${developed} · Verified ${progress}. Final delivery is on hold.`
-      : `执行进度 · 开发完成 ${developed} · 独立验收 ${progress}，暂不交付最终结果。`,
+      : `执行进度 · 开发完成 ${developed} · 验证通过 ${progress}，暂不交付最终结果。`,
   ];
   if (changed)
     lines.push(
@@ -702,7 +702,7 @@ export function batchFollowUp(
   stage?: ReturnType<typeof runnableAcceptance>,
   options: {
     guidanceOnly?: boolean;
-    evidence?: {coverageComplete: boolean; manual: boolean};
+    evidence?: {coverageComplete: boolean};
   } = {},
 ) {
   const {guidanceOnly, evidence} = options;
@@ -803,7 +803,7 @@ export function batchFollowUp(
       const scope = dispatchScope(message);
       if (
         stage &&
-        (!evidence?.coverageComplete || evidence.manual) &&
+        !evidence?.coverageComplete &&
         scope === 'full' &&
         tasks.some(
           t =>

@@ -5,6 +5,7 @@ import {
   checkExcerpt,
 } from '../verification/testing/check-diagnostic.ts';
 import {checkInlineScripts} from './inline-script-check.ts';
+import {assertCompleteNodeTests} from './frozen-checks.ts';
 import {
   checkGeneratedPage,
   checkIsolatedSite,
@@ -415,21 +416,33 @@ export async function verifyPublishedTask(
           signal,
           timeoutMs: Math.max(1, budget - (Date.now() - started)),
         });
+      const checkError = (
+        step: (typeof commands)[number],
+        result: Awaited<ReturnType<typeof run>>,
+      ) => {
+        if (result.timedOut || result.exitCode !== 0) return;
+        if (step.executable === 'node' && step.args[0] === '--test') {
+          try {
+            assertCompleteNodeTests(
+              'node --test ' + step.script,
+              result.stdout,
+            );
+          } catch (error) {
+            return String(error);
+          }
+        }
+        return checkSite();
+      };
       let result = await run(commands[0]!);
       let changes: Map<string, string> | undefined;
-      let siteError =
-        !result.timedOut && result.exitCode === 0 ? checkSite() : undefined;
+      let error = checkError(commands[0]!, result);
       const preparationFailed = Boolean(
-        siteInput && (siteError || result.timedOut || result.exitCode !== 0),
+        siteInput && (error || result.timedOut || result.exitCode !== 0),
       );
-      if (
-        commands[1] &&
-        !result.timedOut &&
-        result.exitCode === 0 &&
-        !siteError
-      ) {
+      if (commands[1] && !result.timedOut && result.exitCode === 0 && !error) {
         if (!siteInput) changes = build?.outputs();
         const checked = await run(commands[1]!);
+        error = checkError(commands[1], checked);
         result = {
           ...checked,
           stdout: [result.stdout, checked.stdout]
@@ -440,7 +453,6 @@ export async function verifyPublishedTask(
             .join('\n'),
           durationMs: result.durationMs + checked.durationMs,
         };
-        siteError = checkSite();
         if (build && changes) {
           const after = build.outputs();
           for (const [file, content] of changes) {
@@ -450,8 +462,8 @@ export async function verifyPublishedTask(
         }
       }
       const {report: reportFile, site} = commands.at(-1)!;
-      let report: LocalCheckReport | undefined = siteError
-        ? {error: siteError}
+      let report: LocalCheckReport | undefined = error
+        ? {error}
         : reportFile
           ? readCheckReport(cwd, reportFile)
           : undefined;
@@ -509,16 +521,15 @@ export async function verifyPublishedTask(
             }
           }
           if (digest) {
-            const captures = pages.length
-              ? await reviewGeneratedPages(
-                  cwd,
-                  inputs,
-                  pages,
-                  started + budget,
-                  site,
-                )
-              : [];
-            report = {digest, images: captures, error: undefined};
+            if (pages.length)
+              await reviewGeneratedPages(
+                cwd,
+                inputs,
+                pages,
+                started + budget,
+                site,
+              );
+            report = {digest};
           }
         } catch (error) {
           report = {error: String(error)};

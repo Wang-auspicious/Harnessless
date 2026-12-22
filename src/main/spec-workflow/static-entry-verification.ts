@@ -172,7 +172,7 @@ export function verifyDocumentedStart(
     cwd,
     signal: preview?.signal,
     timeoutMs: preview ? 30000 : 18000,
-    maxOutputChars: preview ? 5_000_000 : 4000,
+    maxOutputChars: 4000,
     stdinText: String.raw`
 import {spawn} from 'node:child_process';
 import {readFileSync,realpathSync} from 'node:fs';
@@ -222,7 +222,6 @@ try {
    assert.equal(response?.status(),200);
    assert.match(response.headers()['content-type']??'',/^text\/html\b/i);
    proof.browser=browser.version();
-   proof.png=(await page.screenshot({type:'png',timeout:3500})).toString('base64');
    assert.equal(page.url(),url+'/');
    assert.equal(child.exitCode,null);
    assert.deepEqual(errors,[]);

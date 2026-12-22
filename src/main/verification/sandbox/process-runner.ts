@@ -31,6 +31,7 @@ import type {
 } from './contracts.ts';
 import {pnpmOfflineStoreEnvironment} from './pnpm-offline-store.ts';
 import {parseCommandChain} from './command-chain.ts';
+import {backgroundTestEnv, checkBackgroundCommand} from './chromium.ts';
 import {nodeExecutable} from './node-host.ts';
 import {
   sharedChildProcessRegistry,
@@ -669,6 +670,9 @@ export class SandboxProcessRunner implements ISandboxProcessRunner {
     }
 
     const steps = parseCommandChain(commandLine);
+    if (verification)
+      for (const step of steps)
+        checkBackgroundCommand(cwd, step.executable, step.args);
 
     const startedAt = Date.now();
     const stdoutParts: string[] = [];
@@ -712,7 +716,7 @@ export class SandboxProcessRunner implements ISandboxProcessRunner {
         executable,
         args,
         cwd,
-        extraEnv,
+        extraEnv: verification ? {...extraEnv, ...backgroundTestEnv} : extraEnv,
         timeoutMs: remainingTimeout,
         blockedCommandPatterns: blockedPatterns,
         signal,

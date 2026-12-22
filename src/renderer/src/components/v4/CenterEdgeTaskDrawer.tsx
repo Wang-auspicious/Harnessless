@@ -298,7 +298,7 @@ export function CenterEdgeTaskDrawer({
                 : showAcceptance
                   ? t(
                       language,
-                      `开发完成 ${doneCount}/${totalCount} · 独立验收 ${plan.completedCount}/${totalCount}`,
+                      `开发完成 ${doneCount}/${totalCount} · 验证通过 ${plan.completedCount}/${totalCount}`,
                       `Developed ${doneCount}/${totalCount} · Verified ${plan.completedCount}/${totalCount}`,
                     )
                   : t(

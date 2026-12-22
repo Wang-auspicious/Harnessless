@@ -14,12 +14,9 @@ import {
   checkBackgroundTests,
 } from '../verification/sandbox/chromium.ts';
 import {runCandidateTestSuite} from '../verification/testpilot-candidate.ts';
+import {isCompleteTestPass} from '../verification/testing/report.ts';
 import {withVerificationDirectory} from '../verification/sandbox/verification-directory.ts';
-import {
-  frozenTestFiles,
-  nodeScreenshotPaths,
-  nodeTestFiles,
-} from './initial-verification.ts';
+import {frozenTestFiles, nodeTestFiles} from './initial-verification.ts';
 
 export function browserCases(
   tests: FrozenExecution['testCases'] | undefined,
@@ -140,9 +137,7 @@ export function assertCompleteNodeTests(cmd: string, stdout: string) {
     throw Error('Incomplete Node test run: ' + cmd);
 }
 
-export type FrozenCheckResult = ProcessRunResult & {
-  readonly nodeScreenshotCommand?: string;
-};
+export type FrozenCheckResult = ProcessRunResult;
 
 export async function runFrozenChecks(
   runner: ISandboxProcessRunner,
@@ -211,10 +206,7 @@ export async function runFrozenChecks(
         timeoutMs,
       },
     });
-    const ok =
-      report.passed &&
-      report.cases.length > 0 &&
-      report.cases.every(c => c.status === 'passed');
+    const ok = isCompleteTestPass(report);
     capture?.(cmd, report);
     return {
       exitCode: ok ? 0 : 1,
@@ -253,20 +245,17 @@ export async function runFrozenChecks(
     );
     if (result.exitCode !== 0 || result.timedOut) return result;
   }
-  let nodeScreenshotCommand: string | undefined;
   for (const cmd of checks) {
     const step = cmd === primary ? first : await check(cmd);
     if (step !== first) result = combine(cmd, step);
     if (step.exitCode !== 0 || step.timedOut) return result;
     if (!nodeTestFiles(cmd).length) continue;
     assertCompleteNodeTests(cmd, step.stdout);
-    if (cmd === plan.taskTest && nodeScreenshotPaths(step.stdout).length)
-      nodeScreenshotCommand = cmd;
   }
   if (conflictPort)
     result = combine(
       'Loopback startup and conflict',
       await verifyLoopbackConflict(runner, cwd, conflictPort, signal),
     );
-  return nodeScreenshotCommand ? {...result, nodeScreenshotCommand} : result;
+  return result;
 }

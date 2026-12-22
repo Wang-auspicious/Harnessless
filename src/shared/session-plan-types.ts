@@ -14,7 +14,6 @@ export type SessionPlanSource = 'journal_plan' | 'spec_tasks' | 'threads';
 export interface NodeAcceptance {
   readonly previouslyPassed?: true;
   readonly canSupplement?: boolean;
-  readonly requiresSystemCapture?: boolean;
   readonly state:
     'ready' | 'waiting' | 'group' | 'review' | 'passed' | 'failed' | 'held';
   readonly reason: string;
@@ -32,7 +31,6 @@ export interface SessionPlanTaskItem {
   readonly localReceipt?: string;
   readonly integratedTree?: string;
   readonly testInputs?: readonly string[];
-  readonly hasTestCapture?: boolean;
   readonly id: string;
   readonly code: string;
   readonly parentId?: string;

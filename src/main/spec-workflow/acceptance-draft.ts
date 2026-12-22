@@ -42,7 +42,7 @@ import {
 import {requiredAcceptance, requiredBindings} from './review-scope.ts';
 
 export const planInstructions =
-  'QA: preserve existing test.md. Include one fenced acceptance-plan JSON block (opening line three backticks immediately followed by acceptance-plan, closing line three backticks alone). Each file belongs to a single suite. Keep exact executable task commands in the narrative, outside the JSON. Shape: {"criteria":[{"id":"AC-01","requirementId":"REQ-01","taskId":"1.1.1","required":true,"kind":"ui","condition":"observable assertion"}],"policy":{"schemaVersion":2,"tasks":{"Browser/Visual":{"framework":"playwright","level":"acceptance","files":["tests/visual.spec.mjs"],"acceptanceCases":{"AC-01":"exact test title"}}},"integrationGroups":[]}}. Replace example values with current IDs and real assertions. Cover EVERY registered requirement, link each AC to a card for that requirement. Preserve existing AC IDs and REQUIRED rows. Use functional, integration, nonfunctional, ui or human_visual. Use framework exactly playwright for UI (@playwright/test), node for node:test, or pytest/vitest/jest. Suite keys Module/Name without spaces, files only under tests/, test/, __tests__/ or e2e/. Only genuine physical obligations remain pending in the narrative. No manual framework, no human_visual in automated mappings. Only when no browser suite exists, supply a top-level visualNotApplicable string. No commands or setup fields. Register with revise acceptancePlan={"fromTest":true}. ' +
+  'QA: preserve existing test.md. Include one fenced acceptance-plan JSON block (opening line three backticks immediately followed by acceptance-plan, closing line three backticks alone). Each file belongs to a single suite. Keep exact executable task commands in the narrative, outside the JSON. Shape: {"criteria":[{"id":"AC-01","requirementId":"REQ-01","taskId":"1.1.1","required":true,"kind":"ui","condition":"observable assertion"}],"policy":{"schemaVersion":2,"tasks":{"Browser/Visual":{"framework":"playwright","level":"acceptance","files":["tests/visual.spec.mjs"],"acceptanceCases":{"AC-01":"exact test title"}}},"integrationGroups":[]}}. Replace example values with current IDs and real assertions. Cover EVERY registered requirement, link each AC to a card for that requirement. Preserve existing AC IDs and REQUIRED rows. Use functional, integration, nonfunctional or ui. Use framework exactly playwright for UI (@playwright/test), node for node:test, or pytest/vitest/jest. Suite keys Module/Name without spaces, files only under tests/, test/, __tests__/ or e2e/. Use automated assertions only. Passing the registered tests is sufficient. No manual checks, evidence files, screenshots or replay steps are required. No commands or setup fields. Register with revise acceptancePlan={"fromTest":true}. ' +
   backgroundAcceptanceInstructions;
 
 export function draftScope(w: RequirementSpecWorkflow) {
@@ -429,7 +429,7 @@ export function acceptanceRevision(w: RequirementSpecWorkflow, text: string) {
         : '') +
       'Revise the existing QA draft as structured JSON. Author the complete Markdown narrative without YAML or an acceptance-plan block. Include exact verification commands, independent responsibilities, executable assertions and evidence. The host preserves the header, IDs, original source links, all registered criteria and policy settings. Supply conditions only for disputed AC IDs ' +
       JSON.stringify([...disputed.keys()]) +
-      '. Keep each existing test title verbatim. An AC can have additional checks in downstream integration suites for the same requirement. Use [] when unchanged. For a new obligation add an explicit criterion with sourceIds under additions, otherwise []. Return all original suites under their exact names, framework and level with the current task file paths. The host retains their original AC mappings and titles in each suite. Use cases:[] for no additions; list only additional checks with exact IDs and test titles. Additional Module/Name suites may have empty cases for supplementary checks. Map ui only to Playwright. Keep independent human_visual checks out of automatic case mappings; describe their actual inspection procedure in the narrative. Do not move or rename existing assertions. Never invent evidence. No tools. Schema: ' +
+      '. Keep each existing test title verbatim. An AC can have additional checks in downstream integration suites for the same requirement. Use [] when unchanged. For a new obligation add an explicit criterion with sourceIds under additions, otherwise []. Return all original suites under their exact names, framework and level with the current task file paths. The host retains their original AC mappings and titles in each suite. Use cases:[] for no additions; list only additional checks with exact IDs and test titles. Additional Module/Name suites may have empty cases for supplementary checks. Map ui only to Playwright. Retain legacy human_visual entries as context only. Use executable assertions for new acceptance checks. Never add a manual replay, screenshot or recording requirement. Do not move or rename existing assertions. Never invent evidence. No tools. Schema: ' +
       JSON.stringify(planRevision.json),
     render(raw: unknown) {
       const {narrative, conditions, additions, suites} =
@@ -570,11 +570,6 @@ export function compileDraft(
     issues.push(
       'Remove policy.visualNotApplicable. Only use a top-level string when no browser suite exists.',
     );
-  if (
-    plan.visualNotApplicable !== undefined &&
-    suites.some(s => s.framework === 'playwright')
-  )
-    issues.push('Remove visualNotApplicable when a Playwright suite exists.');
   if (
     groups.some(
       g =>
@@ -774,14 +769,13 @@ export function compileDraft(
     .map(l => l.id);
   const missingConfiguration = criteria.some(
     c =>
-      (c.kind === 'ui' || c.kind === 'human_visual') &&
+      c.kind === 'ui' &&
       !suites.some(
         s =>
           s.framework === 'playwright' &&
           Array.isArray(s.files) &&
           s.files.length &&
-          (c.kind === 'human_visual' ||
-            Object.hasOwn(record(s.acceptanceCases), String(c.id))),
+          Object.hasOwn(record(s.acceptanceCases), String(c.id)),
       ),
   )
     ? [
@@ -825,20 +819,6 @@ export function compileDraft(
         invalidId: c.requirementId,
         allowedIds: reqs,
       });
-    if (
-      compact &&
-      c.kind === 'human_visual' &&
-      (!finalInspectionTaskId || c.taskId !== finalInspectionTaskId)
-    )
-      reject(
-        'INVALID_TASK',
-        path + '.taskId',
-        {
-          invalidId: c.taskId,
-          allowedIds: finalInspectionTaskId ? [finalInspectionTaskId] : [],
-        },
-        'Bind background acceptance only to the final integrated task. Preserve automatic module assertions.',
-      );
     const valid = cards
       .filter(t => t.reqIds.includes(String(c.requirementId)))
       .map(t => t.id);

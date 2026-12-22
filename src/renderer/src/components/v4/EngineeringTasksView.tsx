@@ -1042,7 +1042,7 @@ export function EngineeringTasksView({
                   : plan.source !== 'threads' &&
                     t(
                       language,
-                      ` · 独立验收 ${plan.completedCount}/${plan.totalCount}`,
+                      ` · 验证通过 ${plan.completedCount}/${plan.totalCount}`,
                       ` · Verified ${plan.completedCount}/${plan.totalCount}`,
                     )}
                 {plan.historicalSignoffs && (

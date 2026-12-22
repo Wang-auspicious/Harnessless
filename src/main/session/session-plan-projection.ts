@@ -19,7 +19,11 @@ import {
 } from 'node:fs';
 import {dirname, join, relative, isAbsolute} from 'node:path';
 import {boundTaskExecution} from '../spec-workflow/frozen-execution.ts';
-import {hasNodeScreenshot} from '../spec-workflow/initial-verification.ts';
+import {frozenTestFiles} from '../spec-workflow/initial-verification.ts';
+import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
+import type {QualityExecution} from '../../shared/quality-acceptance.ts';
+import {acceptanceSpecDigest} from '../verification/testing/acceptance-plan.ts';
+import {isCompleteTestPass} from '../verification/testing/report.ts';
 import {parseBotRoomSessionId} from '../../shared/bot-group.ts';
 import type {SessionJournalEntry} from '../../shared/session-journal-types.ts';
 import type {ForgeStore} from '../persistence/database.ts';
@@ -1336,6 +1340,60 @@ function coversDraftTasks(
   });
 }
 
+function passedSystemTests(
+  store: ForgeStore,
+  sessionId: string,
+  workflow: RequirementSpecWorkflow,
+) {
+  if (
+    !workflow.repoId ||
+    !workflow.freezeManifest ||
+    !workflow.integrity?.ok ||
+    !tableExists(store, 'orch_quality_attempts') ||
+    !tableExists(store, 'chief_thread_events')
+  )
+    return;
+  const latest = store.db
+    .prepare(
+      `SELECT a.report_json, t.status, d.status AS dispatch_status
+     FROM orch_quality_attempts a
+     JOIN orch_task_quality q ON q.task_id=a.task_id
+     JOIN orch_tasks t ON t.id=a.task_id JOIN orch_runs r ON r.id=t.run_id
+     JOIN orch_dispatches d ON d.id=a.dispatch_id AND d.task_id=t.id
+     WHERE r.session_id=? AND json_extract(q.binding_json,'$.workflowId')=?
+       AND json_extract(q.binding_json,'$.stage')='system'
+       AND json_extract(q.binding_json,'$.candidateThreadId') IS NULL
+     ORDER BY a.rowid DESC LIMIT 1`,
+    )
+    .get(sessionId, workflow.id);
+  if (latest?.status !== 'completed' || latest.dispatch_status !== 'completed')
+    return;
+  const result = JSON.parse(String(latest.report_json)) as QualityExecution;
+  if (
+    result.decision !== 'PASS' ||
+    result.specDigest !== acceptanceSpecDigest(workflow) ||
+    !result.reports?.length ||
+    result.reports.some(({report}) => !isCompleteTestPass(report))
+  )
+    return;
+  const head = store.db
+    .prepare(
+      `SELECT json_extract(e.data_json,'$.commit') AS revision, json_extract(e.data_json,'$.tree') AS tree
+     FROM chief_thread_events e JOIN chief_threads t ON t.id=e.thread_id
+     WHERE e.kind='frozen-integration' AND t.session_id=? AND t.repo_id=?
+       AND json_extract(e.data_json,'$.workflowId')=? AND json_extract(e.data_json,'$.frozenAt')=?
+     ORDER BY e.id DESC LIMIT 1`,
+    )
+    .get(
+      sessionId,
+      workflow.repoId,
+      workflow.id,
+      workflow.freezeManifest.frozenAt,
+    );
+  if (head?.revision === result.revision && head.tree === result.tree)
+    return result.id;
+}
+
 export function projectSessionPlan(
   store: ForgeStore,
   sessionId: string,
@@ -1509,6 +1567,9 @@ export function projectSessionPlan(
   }
 
   const missingIdentity = new Map<string, string>();
+  const passedTests = new Map<string, string>();
+  const systemTests =
+    handedOff && draft ? passedSystemTests(store, sessionId, draft) : undefined;
   if (phases.length === 0 && diskSpecPhases.length > 0) {
     source = 'spec_tasks';
     updatedAt = frozen?.frozenAt ?? diskSpecUpdatedAt;
@@ -1528,6 +1589,23 @@ export function projectSessionPlan(
                 workflowId: draft.id,
               });
               const integratedTree = row?.receipt?.tree;
+              if (
+                row?.unchanged &&
+                row.status === 'ready' &&
+                row.receipt &&
+                (systemTests ||
+                  (row.receipt.taskTest &&
+                    (row.receipt.taskTest === task.verifyCommand ||
+                      row.receipt.taskTest === row.receipt.command) &&
+                    frozenTestFiles(row.receipt.taskTest).length)) &&
+                draft.integrity?.ok &&
+                !task.stale &&
+                !task.writerBusy
+              )
+                passedTests.set(
+                  task.id,
+                  systemTests ?? String(row.receipt.eventId),
+                );
               // Admission claims the thread before dispatch. Check repair eligibility against the unchanged candidate.
               const retain =
                 row?.retainedFailure ||
@@ -1553,8 +1631,6 @@ export function projectSessionPlan(
                     reportedComplete:
                       row.unchanged &&
                       (row.status === 'ready' || row.retainedFailure),
-                    hasTestCapture:
-                      row.receipt && hasNodeScreenshot(row.receipt),
                     linkedThreadId: String(row.id),
                     status: reviewable
                       ? ('in_review' as const)
@@ -1598,16 +1674,19 @@ export function projectSessionPlan(
           current.excluded.length
             ? 'pending'
             : current.check;
+        const localReceipt =
+          current.reviewStamp && localTaskAuthor(store, current)
+            ? current.reviewStamp
+            : undefined;
+        if (!current.active && check === 'passed' && localReceipt)
+          passedTests.set(task.id, localReceipt);
         return {
           ...task,
           workflowId: draft.id,
           linkedThreadId: current.threadId,
           writerBusy: current.active,
           localCheck: current.active ? undefined : check,
-          localReceipt:
-            current.reviewStamp && localTaskAuthor(store, current)
-              ? current.reviewStamp
-              : undefined,
+          localReceipt,
           status: current.active
             ? 'in_progress'
             : check === 'passed'
@@ -1686,6 +1765,7 @@ export function projectSessionPlan(
         : reviewRound !== undefined
           ? 'changes_requested'
           : undefined,
+      passedTests,
     );
   }
   const previousPlans: SessionPlanHistoryEntry[] = [];

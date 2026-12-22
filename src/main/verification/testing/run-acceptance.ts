@@ -2,18 +2,8 @@ import {
   matchesFrozenProject,
   verifiedArchive,
 } from './frozen-project-records.ts';
-import {
-  BrowserArtifacts,
-  MAX_TEST_ARTIFACTS,
-  readNodeScreenshots,
-  requireTrustedTestPilot,
-} from './executor.ts';
-import {assertCompleteNodeTests} from '../../spec-workflow/frozen-checks.ts';
-import {withVerificationDirectory} from '../sandbox/verification-directory.ts';
-import type {EntryPreview} from './node-acceptance.ts';
-import {terminalReview} from './node-terminal-inspection.ts';
-import {verifyDocumentedStart} from '../../spec-workflow/static-entry-verification.ts';
-import type {SessionPlanTaskItem} from '../../../shared/session-plan-types.ts';
+import {requireTrustedTestPilot} from './executor.ts';
+import {isCompleteTestPass} from './report.ts';
 import {dependencySource} from '../../bots/frozen-recovery.ts';
 import {
   diagnoseAssertion,
@@ -25,11 +15,7 @@ import {
   projectSessionPlan,
 } from '../../session/session-plan-projection.ts';
 import {nodeExecutable} from '../sandbox/node-host.ts';
-import {
-  backgroundTestEnv,
-  checkBackgroundTests,
-  findChromiumBinary,
-} from '../sandbox/chromium.ts';
+import {findChromiumBinary} from '../sandbox/chromium.ts';
 import {authorizeVerificationRetry} from '../../orchestration/verification-budget.ts';
 import {
   authorizeCodingRetry,
@@ -74,21 +60,17 @@ import {
   codingBudget,
   frozenDispatch,
 } from '../../orchestration/coding-budget.ts';
-import {createHash, randomUUID} from 'node:crypto';
+import {randomUUID} from 'node:crypto';
 import {projectFilesCurrent} from '../../spec-workflow/local-task-files.ts';
-import {lstatSync, readFileSync, realpathSync, statSync} from 'node:fs';
+import {lstatSync, realpathSync, statSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import type {FrozenExecution} from '../../spec-workflow/frozen-execution.ts';
 import {
   bootstrapTestFile,
   codingScopeConflict,
   frozenTestFiles,
-  hasNodeScreenshot,
   inTestDirectory,
-  initialPackageMatches,
-  nodeTestFiles,
   protectedTestPath,
-  taskDependencies,
 } from '../../spec-workflow/initial-verification.ts';
 import {sha256Canonical} from '../../core/canonical-json.ts';
 import {TaskGitCandidate} from '../../git/task-git-candidate.ts';
@@ -116,13 +98,9 @@ import type {
   QualityTaskBinding,
   TableMeasurement,
 } from '../../../shared/quality-acceptance.ts';
-import {
-  testFindings,
-  screenshotGaps,
-  redactEvidence as redact,
-} from './quality-findings.ts';
+import {testFindings, redactEvidence as redact} from './quality-findings.ts';
 import {measureTables} from './table-check.ts';
-import {readAcceptancePlan} from './acceptance-plan.ts';
+import {acceptanceSpecDigest, readAcceptancePlan} from './acceptance-plan.ts';
 
 const conflict = (message: string): never => {
   throw new ForgeError('CONFLICT', message, 409);
@@ -182,7 +160,7 @@ function missingCaseFile(
     )
   )
     return;
-  const gaps = testFindings(evidence.id, [entry], [], suites, new Map(), []);
+  const gaps = testFindings(evidence.id, [entry], [], suites, []);
   if (gaps.some(g => g.id === issue.id && g.criterionId === criterion.id))
     return file;
 }
@@ -287,12 +265,10 @@ interface BrowserPreview {
   specDigest: string;
   testDigest: string;
   command: string[];
-  browser?: string;
   exitCode: number | null;
   durationMs: number;
   passed: boolean;
   cases: Array<{file: string; name: string; status: string}>;
-  screenshots: string[];
 }
 
 export {readNodeScreenshots} from './executor.ts';
@@ -393,220 +369,13 @@ export class RunAcceptance {
         !intermediate.every(([key]) => matching.some(dep => dep?.suite === key))
       )
         return conflict(
-          'G3 requires independent code review and all planned module and integration gates.',
+          'G3 requires passing acceptance tests and all planned module and integration gates.',
         );
     }
     return {
       ...context,
-      specDigest: sha256Canonical({
-        version: 1,
-        ...(workflow.userInput
-          ? {
-              source: workflow.userInput.digest,
-              obligations: workflow.freezeManifest.effectiveDigest,
-            }
-          : {}),
-        frozenAt: workflow.freezeManifest.frozenAt,
-        plan: workflow.acceptancePlan,
-        files: workflow.freezeManifest.files.filter(
-          file => !/\/(?:tasks|evidence)\.md$/.test(file.relPath),
-        ),
-      }),
+      specDigest: acceptanceSpecDigest(workflow)!,
     };
-  }
-
-  async previewNode(
-    sessionId: string,
-    owner: SessionPlanTaskItem,
-    signal?: AbortSignal,
-  ) {
-    const {workflowId, bindingId, fileScope, linkedThreadId, integratedTree} =
-      owner;
-    if (
-      !workflowId ||
-      !bindingId ||
-      !fileScope ||
-      !linkedThreadId ||
-      !integratedTree
-    )
-      return;
-    const resolve = () => {
-      const session = this.store.v4.getSessionOrThrow(sessionId);
-      const workflow = this.specs.getWorkflow(workflowId);
-      const repo = session.repoId && this.store.getRepository(session.repoId);
-      if (
-        !repo ||
-        session.sessionKind !== 'workspace' ||
-        workflow.status !== 'handed_off' ||
-        workflow.userInput?.sessionId !== sessionId ||
-        workflow.repoId !== session.repoId ||
-        !workflow.integrity?.ok ||
-        rootKey(workflow.workspacePath) !== rootKey(session.workspacePath) ||
-        rootKey(repo.localPath) !== rootKey(workflow.workspacePath)
-      )
-        return;
-      const execution = boundTaskExecution(this.store, sessionId, {
-        workflowId,
-        taskId: bindingId,
-        code: owner.id,
-        frozenAt: workflow.freezeManifest?.frozenAt,
-      });
-      const cp = execution?.receipt;
-      if (
-        !cp ||
-        (execution.status !== 'ready' && !execution.retainedFailure) ||
-        !execution.unchanged ||
-        execution.id !== linkedThreadId ||
-        cp.tree !== integratedTree ||
-        !cp.taskTest ||
-        !nodeTestFiles(cp.taskTest).length
-      )
-        return;
-      const plan = frozenExecution(
-        workflow,
-        bindingId,
-        fileScope,
-        repo.verifyCommand,
-      );
-      const start = plan.entry?.scripts?.start;
-      if (
-        plan.taskTest !== cp.taskTest ||
-        plan.fingerprint !== JSON.parse(cp.raw).fingerprint
-      )
-        return;
-      if (
-        hasNodeScreenshot(cp) &&
-        nodeTestFiles(cp.taskTest).every(file => fileScope.includes(file))
-      )
-        return {root: repo.localPath, cp, replay: cp.taskTest};
-      if (
-        process.env.HARNESSLESS_ALLOW_TRUSTED_TESTPILOT !== '1' ||
-        !plan.entry ||
-        plan.entry.http ||
-        !start ||
-        !/^node (?:[\w-]+\/)*[\w-]+\.[cm]?js$/.test(start) ||
-        !fileScope.includes(start.slice(5)) ||
-        !plan.card.includes('npm start') ||
-        plan.entry.command !== cp.command ||
-        !plan.rows.some(
-          t =>
-            t.verifyCommand?.startsWith('npx playwright test ') &&
-            taskDependencies(t, plan.rows).has(owner.id),
-        )
-      )
-        return;
-      return {root: repo.localPath, cp, start, entry: plan.entry};
-    };
-    const current = resolve();
-    if (!current) return;
-    const {root, cp} = current;
-    const key =
-      'node-entry:' +
-      sha256Canonical([sessionId, linkedThreadId, cp.eventId, cp.raw]);
-    const load = () => this.store.getMeta<EntryPreview>(key);
-    const saved = load();
-    if (saved) return saved;
-    if (current.replay !== undefined) {
-      const command = current.replay;
-      const checked = await this.git.verifyTree(
-        root,
-        root,
-        cp.commitSha,
-        cp.tree,
-        cwd =>
-          withVerificationDirectory('node-proof', async dir => {
-            checkBackgroundTests(cwd, nodeTestFiles(command));
-            const result = await this.runner.run({
-              executable: 'node',
-              args: ['--test', ...nodeTestFiles(command)],
-              cwd,
-              extraEnv: {
-                ...backgroundTestEnv,
-                TMP: dir,
-                TEMP: dir,
-                TMPDIR: dir,
-              },
-              timeoutMs: 120000,
-              signal,
-            });
-            if (result.timedOut || result.exitCode !== 0)
-              return conflict(
-                '同一集成候选的 Node 测试复跑未通过，无法补充截图。',
-              );
-            assertCompleteNodeTests(command, result.stdout);
-            return readNodeScreenshots(dir, result.stdout);
-          }),
-      );
-      if (
-        checked.inputsChanged ||
-        signal?.aborted ||
-        resolve()?.cp.raw !== cp.raw
-      )
-        return conflict('截图复验时集成候选发生变化。');
-      return this.store.atomic(() => {
-        const prior = load();
-        if (prior) return prior;
-        const receipt = {
-          command,
-          nodeTest: true as const,
-          images: checked.result,
-        };
-        this.store.setMeta(key, receipt);
-        return receipt;
-      });
-    }
-    const {start, entry} = current;
-    const checked = await this.git.verifyTree(
-      root,
-      root,
-      cp.commitSha,
-      cp.tree,
-      async cwd => {
-        const manifest = join(cwd, 'package.json');
-        if (
-          !lstatSync(manifest).isFile() ||
-          !initialPackageMatches(readFileSync(manifest, 'utf8'), entry)
-        )
-          return conflict('The frozen startup command changed.');
-        return verifyDocumentedStart(this.runner, cwd, start.slice(5), {
-          signal,
-        });
-      },
-    );
-    const result = checked.result;
-    if (
-      checked.inputsChanged ||
-      result.exitCode !== 0 ||
-      result.timedOut ||
-      signal?.aborted ||
-      resolve()?.cp.raw !== cp.raw
-    )
-      return conflict(
-        '未取得同一集成候选的启动页实测，检查启动命令、页面资源及浏览器。',
-      );
-    const proof = JSON.parse(result.stdout);
-    const images = new BrowserArtifacts();
-    images.screenshot('startup-1280.png', proof.png);
-    if (
-      images.error ||
-      !images.files.length ||
-      proof.start !== start ||
-      proof.status !== 200 ||
-      typeof proof.browser !== 'string'
-    )
-      return conflict('启动页取证不完整。');
-    return this.store.atomic(() => {
-      const prior = load();
-      if (prior) return prior;
-      const receipt = {
-        command: start,
-        status: proof.status,
-        browser: proof.browser,
-        images: images.files,
-      };
-      this.store.setMeta(key, receipt);
-      return receipt;
-    });
   }
 
   async baseline(sessionId: string, workflowId: string) {
@@ -769,20 +538,36 @@ export class RunAcceptance {
           tree: bound.receipt.tree,
           projectFiles: bound.receipt.projectFiles,
           extensions: wf.userInput
-            ? state.checkpoints.map(item => {
+            ? state.checkpoints.map((item, index, checkpoints) => {
                 const repair = item.systemRepair;
+                const row = frozen.rows.find(r => r.id === item.code);
+                const previous = checkpoints[index - 1];
+                const boundScope = wf.taskBindings?.some(
+                  b =>
+                    b.taskId === item.taskId &&
+                    b.code === item.code &&
+                    b.frozenAt === manifest.frozenAt,
+                )
+                  ? (row?.scope ?? [])
+                  : [];
+                const ownedRetry =
+                  !repair &&
+                  row?.owner === 'core-builder' &&
+                  item.taskTest &&
+                  item.taskTest === row.verifyCommand &&
+                  previous?.taskId === item.taskId &&
+                  previous.code === item.code &&
+                  previous.taskTest === item.taskTest;
                 const authorized =
                   repair?.lane === 'acceptance' &&
                   repair.evidenceId &&
-                  repair.issueId &&
-                  wf.taskBindings?.some(
-                    b =>
-                      b.taskId === item.taskId &&
-                      b.code === item.code &&
-                      b.frozenAt === manifest.frozenAt,
-                  )
-                    ? (frozen.rows.find(r => r.id === item.code)?.scope ?? [])
-                    : [];
+                  repair.issueId
+                    ? boundScope
+                    : ownedRetry
+                      ? frozenTestFiles(item.taskTest!).filter(f =>
+                          boundScope.includes(f),
+                        )
+                      : [];
                 return {
                   base: item.base,
                   commit: item.commit,
@@ -797,14 +582,6 @@ export class RunAcceptance {
             taskTest: bound.receipt.taskTest,
             output: redact(bound.receipt.output ?? ''),
             event: bound.receipt.eventId,
-            terminal: terminalReview(
-              this.store,
-              sessionId,
-              wf,
-              frozen,
-              bound.id,
-              bound.receipt,
-            ),
           },
         };
       }
@@ -965,7 +742,6 @@ export class RunAcceptance {
   private reusableSuite(
     task: OrchTaskRecord,
     binding: QualityTaskBinding,
-    sessionId: string,
     match: Pick<
       QualityExecution,
       'revision' | 'tree' | 'specDigest' | 'environment'
@@ -981,12 +757,15 @@ export class RunAcceptance {
         gate?.workflowId !== binding.workflowId ||
         gate.candidateThreadId !== binding.candidateThreadId ||
         (id !== task.id &&
-          (source.status !== 'completed' || gate.suite !== key))
+          (source.status !== 'completed' ||
+            (gate.suite !== key &&
+              !(gate.stage === 'review' && binding.stage === 'system'))))
       )
         continue;
       const prior = this.latest(id);
       if (
         !prior ||
+        (gate.stage === 'review' && prior.verificationMethod !== 'tests') ||
         prior.revision !== match.revision ||
         prior.tree !== match.tree ||
         prior.specDigest !== match.specDigest ||
@@ -1004,36 +783,8 @@ export class RunAcceptance {
       const entry = prior.reports.find(
         r => r.key === key && r.testDigest === digest,
       );
-      if (
-        !entry?.report.passed ||
-        entry.report.decision !== 'PASS' ||
-        entry.report.exitCode !== 0 ||
-        entry.report.timedOut ||
-        (entry.report.framework === 'playwright' &&
-          screenshotGaps([key], prior.files).size)
-      )
-        continue;
-      const artifacts = [];
-      for (const file of prior.files.filter(f => f.suite === key)) {
-        try {
-          const bytes = Buffer.from(
-            this.readFile(sessionId, prior.id, file.index).bytes,
-          );
-          if (createHash('sha256').update(bytes).digest('hex') !== file.sha256)
-            return;
-          artifacts.push({
-            ...file,
-            size: bytes.length,
-            base64: bytes.toString('base64'),
-          });
-        } catch {
-          return;
-        }
-      }
-      return {
-        id: entry.reusedFrom ?? prior.id,
-        result: {...entry.report, artifacts},
-      };
+      if (!entry || !isCompleteTestPass(entry.report)) continue;
+      return {id: entry.reusedFrom ?? prior.id, result: entry.report};
     }
   }
 
@@ -1045,14 +796,9 @@ export class RunAcceptance {
   ) {
     const task = this.orch.getTask(taskId);
     const binding = this.orch.getTaskQuality(taskId);
-    if (
-      !task ||
-      !binding ||
-      binding.stage === 'coding' ||
-      binding.stage === 'review'
-    )
-      return null;
+    if (!task || !binding || binding.stage === 'coding') return null;
     const {workflow, specDigest, plan, session} = this.admit(task, binding);
+    if (plan.suites.size) requireTrustedTestPilot();
     const environment = this.environment(plan);
     const startedAt = new Date().toISOString();
     const previous = this.previousEvidence(session.id, binding, specDigest);
@@ -1060,13 +806,12 @@ export class RunAcceptance {
     for (const prior of previous?.reports ?? [])
       testDigests.set(prior.key, prior.testDigest);
     let findings =
-      previous?.findings?.filter(issue => !issue.verification) ?? [];
+      binding.stage === 'review' && previous?.verificationMethod !== 'tests'
+        ? []
+        : (previous?.findings?.filter(issue => !issue.verification) ?? []);
     const id = `qa-${randomUUID()}`;
     let measurements: QualityExecution['measurements'] = [];
     const reports: Array<QualityExecution['reports'][number]> = [];
-    const files: Array<QualityExecution['files'][number]> = [];
-    const bytes: Buffer[] = [];
-    const overflow = new Set<string>();
     let revision = '';
     let tree = '';
     let decision: QualityExecution['decision'] = 'BLOCKED';
@@ -1092,14 +837,14 @@ export class RunAcceptance {
         });
         if (!currentReview)
           return conflict(
-            'Independent code review must pass for the exact candidate and plan.',
+            'The previous acceptance stage must pass for the exact candidate and plan.',
           );
       }
       const group = plan.policy.groups.find(
         item => `@integration/${item.id}` === binding.suite,
       );
       const keys =
-        binding.stage === 'system'
+        binding.stage === 'system' || binding.stage === 'review'
           ? [...plan.suites.keys()]
           : [binding.suite!, ...(group?.tasks ?? [])];
       const {projectFiles} = identity;
@@ -1164,12 +909,11 @@ export class RunAcceptance {
           const reuse = this.reusableSuite(
             task,
             binding,
-            session.id,
             {revision, tree, specDigest, environment},
             key,
             digest,
           );
-          const {artifacts, ...report} =
+          const report =
             reuse?.result ??
             (await runCandidateTestSuite({
               runner: this.runner,
@@ -1202,27 +946,6 @@ export class RunAcceptance {
             report: safeReport,
             ...(reuse ? {reusedFrom: reuse.id} : {}),
           });
-          for (const artifact of artifacts ?? []) {
-            const index =
-              files.length < MAX_TEST_ARTIFACTS
-                ? files.length
-                : artifact.mediaType === 'image/png'
-                  ? files.findIndex(f => f.mediaType === 'application/zip')
-                  : -1;
-            if (index < 0) {
-              if (artifact.mediaType === 'image/png') overflow.add(key);
-              continue;
-            }
-            files[index] = {
-              index,
-              name: redact(artifact.name),
-              mediaType: artifact.mediaType,
-              sha256: artifact.sha256,
-              suite: key,
-              criteria: Object.keys(suite.acceptanceCases),
-            };
-            bytes[index] = Buffer.from(artifact.base64, 'base64');
-          }
         }
       };
       const root = workflow.workspacePath;
@@ -1261,36 +984,20 @@ export class RunAcceptance {
             environment,
             charge: 'context',
             reports,
-            files,
+            verificationMethod: 'tests',
+            files: [],
           },
-          bytes,
+          [],
         );
-      const missingScreens = screenshotGaps(
-        binding.stage === 'system'
-          ? keys.filter(key => plan.suites.get(key)?.framework === 'playwright')
-          : [],
-        files,
-      );
-      for (const key of overflow)
-        missingScreens.set(
-          key,
-          'Missing visual evidence. The execution exceeded the 16-file screenshot limit.',
-        );
-      findings = testFindings(
-        id,
-        reports,
-        findings,
-        plan.suites,
-        missingScreens,
-        measurements,
-      );
+      findings = testFindings(id, reports, findings, plan.suites, measurements);
       const pending = findings.filter(item => !item.verification);
-      const failures = reports.filter(({report}) => !report.passed);
+      const failures = reports.filter(
+        ({report}) => !isCompleteTestPass(report),
+      );
       if (failures.length || pending.length) {
         const states = failures.map(({report}) => report.decision);
         decision =
           states.some(s => s === 'BLOCKED' || s === 'SKIPPED') ||
-          missingScreens.size ||
           measurements.some(m => m.decision === 'BLOCKED')
             ? 'BLOCKED'
             : states.includes('NOT_RUN')
@@ -1375,9 +1082,10 @@ export class RunAcceptance {
         measurements,
         testDigests: Object.fromEntries(testDigests),
         reports,
-        files,
+        verificationMethod: 'tests',
+        files: [],
       },
-      bytes,
+      [],
     );
   }
 
@@ -1510,15 +1218,9 @@ export class RunAcceptance {
             files,
           };
           if (
-            !report.passed ||
-            report.decision !== 'PASS' ||
+            !isCompleteTestPass(report) ||
             report.double ||
-            report.timedOut ||
-            report.exitCode !== 0 ||
-            !report.cases.length ||
-            report.cases.some(
-              c => c.status !== 'passed' || !suite.files.includes(c.file),
-            ) ||
+            report.cases.some(c => !suite.files.includes(c.file)) ||
             Object.entries(suite.acceptanceCases).some(
               ([id, title]) =>
                 report.acceptance[id] !== 'passed' ||
@@ -1612,10 +1314,9 @@ export class RunAcceptance {
       return;
     const prior = system.reports.find(r => r.key === target.suite);
     if (
-      !prior?.report.passed ||
-      prior.report.decision !== 'PASS' ||
+      !prior ||
+      !isCompleteTestPass(prior.report) ||
       prior.report.double ||
-      !prior.report.browserUserAgent ||
       !prior.testDigest
     )
       return;
@@ -1712,11 +1413,8 @@ export class RunAcceptance {
         snapshot.testDigest !== prior.testDigest ||
         !snapshot.passed ||
         snapshot.exitCode !== 0 ||
-        !snapshot.browser ||
         !snapshot.command.length ||
-        !snapshot.screenshots.length ||
-        snapshot.screenshots.some(s => !/^[a-f0-9]{64}$/.test(s)) ||
-        new Set(snapshot.screenshots).size !== snapshot.screenshots.length ||
+        !snapshot.cases.length ||
         snapshot.cases.some(
           c => c.status !== 'passed' || c.file !== target.file,
         ) ||
@@ -1783,9 +1481,6 @@ export class RunAcceptance {
     )
       return conflict('Review inputs changed during browser execution.');
     const report = checked.result;
-    const screenshots = (report.artifacts ?? [])
-      .filter(f => f.mediaType === 'image/png')
-      .map(f => f.sha256);
     const data: BrowserPreview = {
       dispatch: attempt.dispatchId,
       revision,
@@ -1794,23 +1489,15 @@ export class RunAcceptance {
       specDigest,
       testDigest: prior.testDigest,
       command: report.command.map(redact),
-      browser: report.browserUserAgent,
       exitCode: report.exitCode,
       durationMs: report.durationMs,
       passed: report.passed,
       cases: report.cases.map(c => ({...c, name: redact(c.name)})),
-      screenshots,
     };
     if (
-      !report.passed ||
-      report.decision !== 'PASS' ||
-      report.timedOut ||
-      report.exitCode !== 0 ||
+      !isCompleteTestPass(report) ||
       report.double ||
-      !report.browserUserAgent ||
-      !screenshots.length ||
-      new Set(screenshots).size !== screenshots.length ||
-      report.cases.some(c => c.status !== 'passed' || c.file !== target.file) ||
+      report.cases.some(c => c.file !== target.file) ||
       Object.values(target.cases).some(
         c =>
           report.cases.filter(t => t.name === c.name).length !== 1 ||
@@ -2393,7 +2080,13 @@ export class RunAcceptance {
           candidate.revision !== evidence.revision ||
           candidate.tree !== evidence.tree ||
           spec.specDigest !== evidence.specDigest ||
-          !this.currentEnvironment(plan, evidence, !!candidate.projectFiles)
+          !this.currentEnvironment(
+            plan,
+            evidence,
+            !!candidate.projectFiles ||
+              (!!candidate.integrated &&
+                evidence.verificationMethod === 'tests'),
+          )
             ? 'STALE'
             : 'REVIEW_REQUIRED';
       } catch {
@@ -2893,7 +2586,11 @@ export class RunAcceptance {
     );
   }
 
-  async reusableRejection(sessionId: string, taskId: string) {
+  async reusableRejection(
+    sessionId: string,
+    taskId: string,
+    retryRunId?: string,
+  ) {
     const task = this.orch.getTask(taskId);
     const binding = this.orch.getTaskQuality(taskId);
     const evidence = this.latest(taskId);
@@ -2923,17 +2620,21 @@ export class RunAcceptance {
       evidence.decision !== 'PASS'
     ) {
       if (
-        binding.stage === 'review' &&
-        (evidence.charge === 'formal' || evidence.charge === 'recheck')
-      ) {
-        const input = await this.reviewInput(taskId);
-        if (
-          input?.supplement ||
-          input?.dispute ||
-          input?.browserEvidence?.additionalSuites
-        )
-          return;
-      }
+        retryRunId === task.runId &&
+        evidence.verificationMethod === 'tests' &&
+        evidence.reports.some(r => !r.report.passed) &&
+        !verificationBudget(this.store.db, taskId)?.reason
+      )
+        return;
+      if (
+        evidence.verificationMethod !== 'tests' &&
+        (binding.stage === 'review' ||
+          (evidence.reports.length &&
+            evidence.reports.every(r => r.report.passed) &&
+            !evidence.measurements?.some(m => m.decision !== 'PASS')))
+      )
+        return;
+
       return evidence;
     }
   }

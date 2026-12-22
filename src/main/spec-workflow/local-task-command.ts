@@ -80,9 +80,7 @@ export function localCheckCommands(task: CheckSpec, command: string) {
       !script ||
       ((first || publishes) && !upstream && (options.length || !scoped)) ||
       (privateBuild && (!replay || first) && options[0] !== '--site-out') ||
-      (replay &&
-        !first &&
-        (!task.paths.includes(script) || options[0] !== '--out')) ||
+      (replay && !first && !task.paths.includes(script)) ||
       !(
         (executable === 'node' && /\.(?:[cm]?js|ts)$/i.test(script)) ||
         (/^python3?$/.test(executable) && /\.py$/i.test(script))

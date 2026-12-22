@@ -3,19 +3,12 @@ import type {
   VerificationStep,
 } from '../../orchestration/store.ts';
 import type {ProviderKey} from '../../orchestration/types.ts';
-import type {
-  QualityTaskBinding,
-  QualityExecution,
-} from '../../../shared/quality-acceptance.ts';
+import type {QualityTaskBinding} from '../../../shared/quality-acceptance.ts';
 import type {RequirementSpecWorkflow} from '../../../shared/spec-workflow.ts';
 import {VerificationCheckoutPending} from '../../git/task-git-candidate.ts';
 import {readAcceptancePlan} from './acceptance-plan.ts';
 import {requireTrustedTestPilot} from './executor.ts';
 import type {RunAcceptance} from './run-acceptance.ts';
-
-type ReviewInput = NonNullable<
-  Awaited<ReturnType<RunAcceptance['reviewInput']>>
->;
 
 type PipelineInput = {
   workflow: RequirementSpecWorkflow;
@@ -25,15 +18,7 @@ type PipelineInput = {
   orch: OrchestrationStore;
   acceptance: RunAcceptance;
   qaProvider: ProviderKey;
-  reviewProvider: ProviderKey;
-  review: (
-    data: ReviewInput,
-    executions: readonly QualityExecution[],
-  ) => Promise<string | import('./review-batches.ts').BatchReply[]>;
   diagnose?: import('./assertion-diagnosis.ts').DiagnoseAssertion;
-  reviewNode?: (
-    taskId: string,
-  ) => Promise<{ok: boolean; reason?: string} | undefined>;
   signal?: AbortSignal;
 };
 
@@ -119,7 +104,7 @@ async function runBatch(input: PipelineInput) {
   const objective = [...modules.values(), ...integrations.values()];
   const review = stage(
     'review',
-    'Independent review · ' + workflow.changeId,
+    'Registered acceptance tests · ' + workflow.changeId,
     objective.length ? objective : [coding],
   );
   const last = stage('system', 'System acceptance · ' + workflow.changeId, [
@@ -151,7 +136,6 @@ async function runBatch(input: PipelineInput) {
     completed.stages?.every(s => s.decision === 'PASS')
       ? completed
       : undefined;
-  const executions: QualityExecution[] = [];
   for (const task of current ? [] : tasks) {
     signal?.throwIfAborted();
     if (task.deps.some(id => orch.getTask(id)?.status !== 'completed'))
@@ -159,27 +143,21 @@ async function runBatch(input: PipelineInput) {
     const binding = task.quality!;
     if (
       task.status === 'failed' &&
-      (await acceptance.reusableRejection(sessionId, task.id))
+      (await acceptance.reusableRejection(sessionId, task.id, input.retryRunId))
     )
       continue;
     if (task.status === 'completed') {
       await acceptance.prepareRetry(sessionId, task.id);
-      if (orch.getTask(task.id)?.status === 'completed') {
-        const latest = acceptance.latest(task.id);
-        if (latest) executions.push(latest);
-        continue;
-      }
+      if (orch.getTask(task.id)?.status === 'completed') continue;
     }
-    const isReview = binding.stage === 'review';
-    const assigneeHandle = isReview
-      ? 'bot:independent-critic'
-      : 'bot:qa-visual-verifier';
+    const assigneeHandle = 'bot:qa-visual-verifier';
+
     for (let attempt = 0; attempt < 2; attempt++) {
       signal?.throwIfAborted();
       const {dispatch, dispatchCapability} = orch.dispatchTask({
         runId,
         taskId: task.id,
-        providerKey: isReview ? input.reviewProvider : input.qaProvider,
+        providerKey: input.qaProvider,
         assigneeHandle,
         immediateStart: true,
         retryFailed: true,
@@ -190,29 +168,13 @@ async function runBatch(input: PipelineInput) {
           succeeded = true;
           break;
         }
-        let evidence;
-        if (isReview) {
-          const data = await acceptance.reviewInput(task.id, {
-            dispatchId: dispatch.id,
-            signal,
-          });
-          if (!data) throw Error('No candidate for independent review.');
-          const startedAt = new Date().toISOString();
-          const response = await input.review(data, executions);
-          evidence = await acceptance.recordReview(
-            task.id,
-            dispatch.id,
-            data,
-            response,
-            startedAt,
-          );
-        } else
-          evidence = await acceptance.execute(
-            task.id,
-            dispatch.id,
-            signal,
-            input.diagnose,
-          );
+        const evidence = await acceptance.execute(
+          task.id,
+          dispatch.id,
+          signal,
+          input.diagnose,
+        );
+
         if (
           !attempt &&
           evidence &&
@@ -221,7 +183,6 @@ async function runBatch(input: PipelineInput) {
           acceptance.canRecover(task.id, dispatch.id, evidence.charge)
         )
           continue;
-        if (evidence) executions.push(evidence);
         succeeded = evidence?.decision === 'PASS';
         break;
       } catch (error) {
@@ -243,33 +204,8 @@ async function runBatch(input: PipelineInput) {
       }
     }
   }
-  let card = current ?? (await acceptance.card(sessionId, system));
-  let nodeReason: string | undefined;
-  if (
-    input.reviewNode &&
-    card.status === 'BLOCKED' &&
-    card.evidence?.decision === 'PASS'
-  ) {
-    for (const id of card.pendingNodes ?? []) {
-      signal?.throwIfAborted();
-      if (
-        !workflow.taskBindings?.some(t => t.code === id) ||
-        !card.pendingNodes?.includes(id)
-      )
-        continue;
-      const receipt = await input.reviewNode(id);
-      if (!receipt) break;
-      card = await acceptance.card(sessionId, system);
-      if (
-        !receipt.ok ||
-        card.status !== 'BLOCKED' ||
-        card.evidence?.decision !== 'PASS'
-      ) {
-        if (!receipt.ok) nodeReason = receipt.reason;
-        break;
-      }
-    }
-  }
+  const card = current ?? (await acceptance.card(sessionId, system));
+
   const stages = card.stages ?? [];
   const blocked = stages.filter(s => s.evidenceId && s.decision !== 'PASS');
   const repairs = blocked.length
@@ -296,17 +232,11 @@ async function runBatch(input: PipelineInput) {
     taskId: system,
     status: card.status,
     decision: blocked[0]?.decision ?? card.evidence?.decision ?? 'NOT_RUN',
-    reason:
-      nodeReason ||
-      blocked.map(s => s.reason).join(' · ') ||
-      card.evidence?.reason,
+    reason: blocked.map(s => s.reason).join(' · ') || card.evidence?.reason,
     evidenceId: card.evidence?.id ?? null,
     ...(card.evidence && {
       report: {
         revision: card.evidence.revision,
-        screenshots: card.evidence.files.filter(
-          f => f.mediaType === 'image/png',
-        ).length,
         suites: card.evidence.reports.map(({key, report, reusedFrom}) => ({
           key,
           decision: report.decision,
@@ -326,9 +256,7 @@ async function runBatch(input: PipelineInput) {
     ...(card.pendingNodes?.length
       ? {
           pendingNodes: card.pendingNodes,
-          next: nodeReason
-            ? 'Review the remaining node findings and supplement only missing evidence or fix the affected scope. Keep the system results.'
-            : 'System checks passed. Call qa_acceptance_run mode=node for the pending task IDs in dependency order, then check the human acceptance card. Do not repeat the same system checks.',
+          next: 'Check the outstanding task bindings on this candidate. Do not request screenshots, transcripts or a manual replay.',
         }
       : {}),
     ...(repairs.length

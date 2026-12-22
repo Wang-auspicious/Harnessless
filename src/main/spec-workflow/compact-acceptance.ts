@@ -6,7 +6,7 @@ import {
 import {frozenTestFiles, taskDependencies} from './initial-verification.ts';
 
 export const backgroundAcceptanceInstructions =
-  'Run one background batch per integrated candidate from the project directory with project-relative paths. Include every AC, exact input, assertion and evidence path in one report. Group all browser scenarios into one registered suite with one command. Reuse one isolated headless browser for desktop and narrow views. Attach actual screenshots to the report for each viewport. For node:test browser checks use the isolated OS temporary directory and emit t.diagnostic("screenshot: " + absolutePngPath) for each capture. Reset state for independent scenarios and keep it for linked steps. Load the actual local entry directly. Never open foreground windows, focus the desktop, reopen files in Explorer, use a personal browser profile or invoke OS print dialogs. Automate print-state assertions. Explicitly report exclusions and leave any genuinely physical requirements pending. Retry only failed, missing or stale evidence.';
+  'Run one background batch per integrated candidate from the project directory with project-relative paths. Map each required AC to its executable assertion and exact inputs. Use registered test outcomes for the batch result. Do not require screenshots, separate action logs or a manual replay. When browser tests are needed, group all scenarios into one registered suite with one command. Reuse one isolated headless browser for desktop and narrow views. Reset state for independent scenarios and keep it for linked steps. Load the actual local entry directly. Never open foreground windows, focus the desktop, reopen files in Explorer, use a personal browser profile or invoke OS print dialogs. Automate print-state assertions. Explicitly report exclusions and leave any genuinely physical requirements pending. Rerun only failed, missing or stale tests.';
 
 export const inspectionPrefix = '最终后台验收：';
 const legacyPrefix = '最终实机验收：';
@@ -14,12 +14,12 @@ export const isInspectionStep = (text: string) =>
   text.startsWith(inspectionPrefix) || text.startsWith(legacyPrefix);
 
 export const compactAcceptanceInstructions =
-  'T1: verify each module with its own executable automated assertions. UI state assertions are valid module work. Defer browser, screenshot and end-to-end checks to the last deliverable depending transitively on every module. For visible work include exactly one last step prefixed “最终后台验收：” there. Independent QA verifies the integrated candidate once after automation passes. Put detailed procedures once in test.md referencing that task. Keep ACs with their automated owners. Use existing tools. Do not invent a QA-only coding task. ' +
+  'T1: verify each module with its own executable automated assertions. UI state assertions are valid module work. Defer browser and end-to-end tests to the last deliverable depending transitively on every module. For visible work include exactly one last step prefixed “最终后台验收：” there. Run registered tests once on the integrated candidate. Put detailed procedures once in test.md referencing that task. Keep ACs with their automated owners. Use existing tools. Do not invent a QA-only coding task. ' +
   backgroundAcceptanceInstructions;
 
 const defaultInspection =
   inspectionPrefix +
-  '模块自动化通过后，由独立 QA 在项目目录内按 test.md 一次后台验收集成版本，汇总证据，仅补验失败、缺证或失效项。';
+  '在项目目录内按 test.md 一次后台运行集成版本的登记测试，汇总结果，只补跑失败、未执行或已失效的测试。';
 
 export function backgroundPlanIssues(path: string, text: string) {
   const issues: string[] = [];
@@ -184,7 +184,7 @@ export function compactPlanIssues(
     )
       issues.push(
         row.id +
-          ' 请保留模块自动化断言，把后台取证统一移至最后任务的“最终后台验收：”步骤，详见 test.md。',
+          ' 请保留模块自动化断言，把后台联测统一移至最后任务的“最终后台验收：”步骤，详见 test.md。',
       );
   }
   if (
@@ -216,7 +216,7 @@ export function compactCardIssues(
   )
     issues.push(row.id + ' 任务卡须与 tasks.md 的最终后台验收步骤一致。');
   if (entries.some(s => !isInspectionStep(s) && requestsInspection(s)))
-    issues.push(row.id + ' 开发步骤只做模块自动化测试，将后台取证合并到终验。');
+    issues.push(row.id + ' 开发步骤只做模块自动化测试，将后台联测合并到终验。');
   return issues;
 }
 

@@ -2,6 +2,7 @@ import type {
   TestCaseResult,
   TestDefect,
   TestPlan,
+  TestRunReport,
   BrowserDiagnostics,
 } from '../../../shared/testing-types.ts';
 
@@ -210,6 +211,18 @@ export function parseTestResult(
           : null),
     },
   };
+}
+
+export function isCompleteTestPass(report: TestRunReport) {
+  return (
+    report.passed &&
+    report.decision === 'PASS' &&
+    report.exitCode === 0 &&
+    !report.timedOut &&
+    report.cases.length > 0 &&
+    report.cases.every(test => test.status === 'passed') &&
+    Object.values(report.acceptance).every(status => status === 'passed')
+  );
 }
 
 export function decideTestGate(input: {

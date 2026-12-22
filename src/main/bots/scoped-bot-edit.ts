@@ -10,7 +10,7 @@ import {
   extractAtoms,
 } from '../spec-workflow/requirement-trace.ts';
 import {verifyDocumentedStart} from '../spec-workflow/static-entry-verification.ts';
-import {visualScope, inspectVisualRun} from './visual-run.ts';
+import {visualScope} from './visual-run.ts';
 import {isSafeRelativeFilePath} from '../spec-workflow/scoped-file-path.ts';
 import {
   bootstrapRevision,
@@ -25,7 +25,6 @@ import {
   compactAcceptanceInstructions,
 } from '../spec-workflow/compact-acceptance.ts';
 import {
-  browserCases,
   browserTimeoutStep,
   diagnoseSavedTimeout,
   runFrozenChecks,
@@ -1108,10 +1107,6 @@ interface ScopedEditInput {
     readonly previous?: ScopedEditReceipt;
     readonly persist: (receipt: ScopedEditReceipt) => void;
   };
-  readonly visualReview?: Pick<
-    Parameters<typeof inspectVisualRun>[0],
-    'store' | 'invoke' | 'signal' | 'bot' | 'thread'
-  >;
   readonly missingContext?: (reason: string) => Promise<unknown>;
   readonly failedProposalLog?: string;
   readonly timeoutDiagnosis?: {tree: string; signal?: AbortSignal};
@@ -1177,7 +1172,7 @@ async function runScopedEdit(
     agentId,
     threadId,
     goal,
-    paths,
+    paths: authorized,
     maxFiles = DEFAULT_MAX_SCOPED_FILES,
     context,
     isEn,
@@ -1187,6 +1182,8 @@ async function runScopedEdit(
     receipt,
     record,
   } = input;
+  const legacyVisual = input.frozen && visualScope(input.frozen, authorized);
+  const paths = legacyVisual ? [legacyVisual.test] : authorized;
   let modelLabel = 'Bot Dispatch';
   let builderAttestedModel: string | undefined;
   let builderSessionHash: string | undefined;
@@ -1220,7 +1217,7 @@ async function runScopedEdit(
     if (stage >= 0) reportStage(stage, false);
     return {status: 'failed', modelLabel, content: isEn ? en : zh};
   }
-  if (!validFileScope(paths, maxFiles)) {
+  if (!validFileScope(authorized, maxFiles)) {
     return failure(
       `Authorize between 1 and ${maxFiles} distinct relative repository file paths.`,
       `请授权 1 至 ${maxFiles} 个不同的仓库相对文件路径。`,
@@ -1309,8 +1306,8 @@ async function runScopedEdit(
   if (
     revalidateOnly &&
     (!previous ||
-      paths.length !== previous.authorizedPaths.length ||
-      !paths.every(path => previous.authorizedPaths.includes(path)))
+      authorized.length !== previous.authorizedPaths.length ||
+      !authorized.every(path => previous.authorizedPaths.includes(path)))
   ) {
     return failure(
       'Revalidation requires the exact scope of a saved failed proposal.',
@@ -1389,32 +1386,11 @@ async function runScopedEdit(
     `Created isolated worktree on branch ${worktree.branchName}. Base: ${worktree.baseCommitSha}. Scope: ${paths.join(', ')}.`,
     `已创建隔离工作树，分支为 ${worktree.branchName}。基线为 ${worktree.baseCommitSha}，授权范围为 ${paths.join(', ')}。`,
   );
-  const visualScopeInfo = input.frozen
-    ? visualScope(input.frozen, paths)
-    : undefined;
-  const generated = new Map<string, Buffer>();
-  const retained = new Map<string, Buffer | null>();
   const targets = new Map<string, string>();
   const sources = new Map<string, string | null>();
   for (const path of paths) {
     const abs = worktrees.resolveInside(worktree.worktreePath, path);
     const info = lstatSync(abs, {throwIfNoEntry: false});
-    if (visualScopeInfo?.images.includes(path)) {
-      if (
-        !input.visualReview ||
-        revalidateOnly ||
-        !samePath(abs, resolve(worktree.worktreePath, path)) ||
-        previous?.edits.some(row => row.path === path) ||
-        (info && (!info.isFile() || info.nlink !== 1 || info.size > 9000000))
-      )
-        throw Error('PNG_CONTEXT: unsafe evidence path or unbound image');
-      const bytes = info ? readFileSync(abs) : null;
-      if (bytes && bytes.toString('hex', 0, 8) !== '89504e470d0a1a0a')
-        throw Error('PNG_CONTEXT: invalid existing PNG');
-      retained.set(path, bytes);
-      targets.set(path, abs);
-      continue;
-    }
     if (
       !samePath(abs, resolve(worktree.worktreePath, path)) ||
       (info && (!info.isFile() || info.size > MAX_FILE_BYTES))
@@ -1604,7 +1580,7 @@ async function runScopedEdit(
     const formalPlan =
       input.newTaskPlan?.formal ?? formalBootstrap(input.sourceWorkflow);
     const buildInstruction = formalPlan
-      ? 'For formal Node work omit generated outputs from scope and use an empty generated array. Plan source files with direct Node or Playwright test commands. Browser evidence goes in test attachments, never a directory in task scope.'
+      ? 'For formal Node work omit generated outputs from scope and use an empty generated array. Plan source files with direct Node or Playwright test commands. Use automated UI assertions. Keep test reports, videos and screenshots out of task scope.'
       : 'Put the builder and generated output in scope and declare generated only in that final integration task. Use the exact build && check commands.';
     const originalTasks =
       paths.length === 1 && paths[0]?.endsWith('/tasks.md')
@@ -1842,7 +1818,7 @@ async function runScopedEdit(
         : input.frozen?.inheritedSuite
           ? 'The host reruns the frozen regression suite from dependency commits. Do not modify tests or report unobserved results.\n'
           : input.frozen?.taskTest || (initialization && !initialization.http)
-            ? 'For new tests write the complete test file with content, including imports and assertions. Only append to tests that already exist. For .spec files use @playwright/test, manage a loopback server and teardown, and await expect on the actual rejection or boundary state after invalid input. Attach each required screenshot via testInfo.attach with image/png. For .test files use node:test with direct assert methods. Include an actual negative case: mutate an output to violate a frozen invariant and use assert.throws to prove your independent validator catches the defect. Match AssertionError by code or predicate. Node may append a diff to the message. Do not invent error semantics.\n'
+            ? 'For new tests write the complete test file with content, including imports and assertions. Only append to tests that already exist. For .spec files use @playwright/test, manage a loopback server and teardown, and await expect on the actual rejection or boundary state after invalid input. Use assertions only. Do not require screenshot or recording attachments. For .test files use node:test with direct assert methods. Include an actual negative case: mutate an output to violate a frozen invariant and use assert.throws to prove your independent validator catches the defect. Match AssertionError by code or predicate. Node may append a diff to the message. Do not invent error semantics.\n'
             : '';
     const planning = input.draftSources && paths[0]?.endsWith('/tasks.md');
     const mappedCases =
@@ -1940,11 +1916,6 @@ async function runScopedEdit(
         : browserDraft
           ? ''
           : testGuidance.trimEnd(),
-      visualScopeInfo
-        ? 'Host-only PNG outputs: ' +
-          JSON.stringify(visualScopeInfo.images) +
-          '. Never return image edits. Attach each real screenshot under its exact basename using the registered Playwright test. The host appends independent observations to the report. Do not claim unobserved outcomes.'
-        : '',
       input.frozen && !input.repair
         ? 'Write allowlist (unchanged existing files may be omitted): ' +
           JSON.stringify([...sources.keys()])
@@ -2451,7 +2422,7 @@ async function runScopedEdit(
     verifyCommand,
     verifyCommandRevision,
     retryWithOfflineNpm: retryWithOfflineNpm === true,
-    authorizedPaths: [...paths],
+    authorizedPaths: [...authorized],
     previousThreadId: previous?.threadId ?? null,
     edits: [...edits].map(([path, content]) => ({
       path,
@@ -2473,8 +2444,7 @@ async function runScopedEdit(
     writeFileSync(target, content, 'utf8');
   }
   const scopeMatches = (files: readonly string[]) =>
-    files.length === edits.size + generated.size &&
-    files.every(file => edits.has(file) || generated.has(file));
+    files.length === edits.size && files.every(file => edits.has(file));
   const scopedChanges = async () => {
     const files = await worktrees.snapshotWorkingTree(worktree.worktreePath);
     return scopeMatches(files);
@@ -2494,21 +2464,6 @@ async function runScopedEdit(
     }
   };
   const proposalStillIntact = () =>
-    [...retained].every(([file, original]) => {
-      const target = targets.get(file)!;
-      if (
-        !samePath(worktrees.resolveInside(worktree.worktreePath, file), target)
-      )
-        return false;
-      const bytes = generated.get(file) ?? original;
-      const info = lstatSync(target, {throwIfNoEntry: false});
-      return bytes
-        ? info?.isFile() &&
-            info.nlink === 1 &&
-            info.size === bytes.length &&
-            bytes.equals(readFileSync(target))
-        : !info;
-    }) &&
     [...sources].every(([path, original]) => {
       const target = targets.get(path);
       if (
@@ -2549,7 +2504,7 @@ async function runScopedEdit(
       'Git 暂存结果与完整提案不符。',
     );
   }
-  let verifiedTree = (await git.git(path, ['write-tree'])).trim();
+  const verifiedTree = (await git.git(path, ['write-tree'])).trim();
   const patch = await git.git(path, [
     '-c',
     'core.quotepath=false',
@@ -2612,157 +2567,6 @@ async function runScopedEdit(
       'Candidate rejected: ' + violations.join(' / '),
       '候选门禁拒绝：' + violations.join(' / '),
     );
-  let visualRun: Awaited<ReturnType<typeof inspectVisualRun>> | undefined;
-  if (visualScopeInfo) {
-    const visual = input.visualReview!;
-    const {
-      images: visualFiles,
-      test: visualTest,
-      doc: visualDoc,
-      command,
-    } = visualScopeInfo;
-    if (
-      !builderAttestedModel ||
-      !builderSessionHash ||
-      !input.builderBotId ||
-      !input.receipt ||
-      !(edits.get(visualDoc) ?? sources.get(visualDoc)) ||
-      !(edits.get(visualTest) ?? sources.get(visualTest))
-    )
-      throw Error('Missing bound visual review inputs');
-    const fingerprint = semanticEdits(edits, sources);
-    if (!fingerprint) throw Error('NO_PROGRESS: no substantive change');
-    input.beforeVerification?.(verifiedTree, fingerprint);
-    const pre = await git.verifyTree(
-      repositoryRoot,
-      worktreesRoot,
-      baseCommit,
-      verifiedTree,
-      async cwd =>
-        runCandidateTestSuite({
-          runner,
-          cwd,
-          blockedCommandPatterns: [],
-          signal: visual.signal,
-          plan: {
-            framework: 'playwright',
-            level: 'integration',
-            files: [visualTest],
-            afterCoding: true,
-            acceptanceCases: browserCases(input.frozen?.testCases, visualTest),
-            timeoutMs: 135000,
-          },
-        }),
-    );
-    visual.store.setMeta('visual-pre:' + threadId + ':' + verifiedTree, {
-      report: pre.result,
-      inputsChanged: pre.inputsChanged,
-    });
-    if (pre.inputsChanged || !verificationStillCurrent())
-      input.incompleteCheck?.('context');
-    else if (
-      !pre.result.passed &&
-      (pre.result.timedOut ||
-        (!pre.result.cases.length &&
-          pre.result.defect?.category === 'ENVIRONMENT_ERROR'))
-    )
-      input.incompleteCheck?.(
-        pre.result.timedOut ? 'diagnosis' : verificationFailure(pre.result.log),
-      );
-    if (pre.inputsChanged || !pre.result.passed || !verificationStillCurrent())
-      throw Error(
-        '当前浏览器测试未通过 ' +
-          JSON.stringify(pre.result.acceptance) +
-          ' ' +
-          JSON.stringify(pre.result.cases).slice(-1200) +
-          ' ' +
-          pre.result.log.slice(-1700),
-      );
-    visualRun = await inspectVisualRun({
-      ...visual,
-      visualFiles,
-      command,
-      repo: repo.id,
-      session: input.receipt!.sessionId,
-      task: input.frozen!.taskId,
-      workflow: input.frozen!.workflowId,
-      executor: {
-        botId: input.builderBotId!,
-        model: builderAttestedModel,
-        workerId: threadId,
-        sessionHash: builderSessionHash,
-      },
-      tree: verifiedTree,
-      report: pre.result,
-    });
-    if (
-      !proposalStillIntact() ||
-      !(await scopedChanges()) ||
-      !verificationStillCurrent()
-    )
-      throw Error('视觉验收候选漂移');
-    for (const f of visualRun.files) {
-      const target = targets.get(f.path)!;
-      if (!samePath(worktrees.resolveInside(path, f.path), target))
-        throw Error('截图目标漂移');
-      mkdirSync(dirname(target), {recursive: true});
-      if (retained.get(f.path)) {
-        if (
-          !lstatSync(target).isFile() ||
-          !readFileSync(target).equals(retained.get(f.path)!)
-        )
-          throw Error('stale image');
-        if (f.b.equals(retained.get(f.path)!)) continue;
-      }
-      writeFileSync(target, f.b, {flag: retained.get(f.path) ? 'w' : 'wx'});
-      generated.set(f.path, f.b);
-    }
-    if (!proposalStillIntact() || !verificationStillCurrent())
-      throw Error('Stale screenshot destination');
-    const finalDoc =
-      (edits.get(visualDoc) ?? sources.get(visualDoc)!) +
-      '\n' +
-      visualRun.summary;
-    if (Buffer.byteLength(finalDoc) > MAX_FILE_BYTES)
-      throw Error('Report size exceeds the text limit');
-    edits.set(visualDoc, finalDoc);
-    writeFileSync(targets.get(visualDoc)!, finalDoc, 'utf8');
-    await git.git(path, [
-      '--literal-pathspecs',
-      'add',
-      '--',
-      visualDoc,
-      ...visualFiles,
-    ]);
-    staged.push(...generated.keys());
-    if (!staged.includes(visualDoc)) staged.push(visualDoc);
-    verifiedTree = (await git.git(path, ['write-tree'])).trim();
-    const actual = (
-      await git.git(path, ['diff', '--cached', '--name-only', '-z', baseCommit])
-    )
-      .split('\0')
-      .filter(Boolean);
-    if (!scopeMatches(actual) || !proposalStillIntact())
-      throw Error('视觉交付范围不完整');
-    const finalPatch = await git.git(path, [
-      'diff',
-      '--no-ext-diff',
-      '--no-textconv',
-      '--no-renames',
-      baseCommit,
-      verifiedTree,
-    ]);
-    const issues = guardCandidatePatch(
-      finalPatch,
-      actual,
-      paths,
-      'engineer',
-      false,
-    );
-    if (protectedTestChanges(actual, testPolicy.values()).length)
-      throw Error('Protected verification file changed');
-    if (issues.length) throw Error(issues.join(' / '));
-  }
   const branchRef = `refs/heads/${worktree.branchName}`;
   const verifiedCandidateIntact = async () => {
     try {
@@ -2805,7 +2609,7 @@ async function runScopedEdit(
   const timeoutMs = benchmarkModelLocked()
     ? benchmarkTimeoutMs('verify')
     : 120_000;
-  let checked = !!visualRun;
+  let checked = false;
   let verifyTouchedFiles = false;
   const runCommand = async (checkout: string) => {
     if (!verificationStillCurrent()) {
@@ -2869,38 +2673,7 @@ async function runScopedEdit(
                 );
               return;
             }
-            if (
-              visualRun &&
-              visualScopeInfo &&
-              cmd === visualScopeInfo.command
-            ) {
-              const images = visualRun.files.map(f => f.a);
-              if (
-                !images.every(a =>
-                  report.artifacts?.some(
-                    x =>
-                      x.mediaType === 'image/png' &&
-                      x.name.split('/').at(-1) === a.name.split('/').at(-1),
-                  ),
-                )
-              )
-                throw Error('Missing final screenshot');
-              input.visualReview!.store.setMeta(
-                'visual-files:' + threadId + ':' + verifiedTree,
-                {
-                  receipt: visualRun.receipt,
-                  images: visualRun.files.map(f => ({
-                    path: f.path,
-                    sha256: f.a.sha256,
-                  })),
-                  finalCases: report.cases,
-                },
-              );
-              input.capture?.(verifiedTree, cmd, {
-                ...report,
-                artifacts: images,
-              });
-            } else input.capture?.(verifiedTree, cmd, report);
+            input.capture?.(verifiedTree, cmd, report);
           },
         ),
       )),
@@ -3118,7 +2891,6 @@ async function runScopedEdit(
       verification: {
         command: verifyCommand,
         exitCode: verification.exitCode,
-        nodeScreenshotCommand: verification.nodeScreenshotCommand,
         output: [verification.stdout, verification.stderr]
           .filter(Boolean)
           .join('\n')

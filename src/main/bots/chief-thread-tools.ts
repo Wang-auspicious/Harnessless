@@ -2885,28 +2885,6 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                     : undefined,
                 frozen,
                 originalTests,
-                visualReview:
-                  frozen && spec.fileScope.some(f => /\.png$/i.test(f))
-                    ? {
-                        bot: master.botWorkspaces.get('qa-visual-verifier'),
-                        store,
-                        invoke: req =>
-                          nativeScope(
-                            sql,
-                            {
-                              role: 'visual-review',
-                              session: thread.sessionId,
-                              operation: workerId,
-                              thread: thread.id,
-                              workspace: store.getRepository(thread.repoId)
-                                ?.localPath,
-                            },
-                            () => invokeLocalCli(req),
-                          ),
-                        signal: source.signal,
-                        thread: thread.id,
-                      }
-                    : undefined,
                 missingContext: frozen
                   ? async reason => {
                       const request = await frozenSources(
@@ -5108,7 +5086,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         instruction += `\n\n${reviewInstructions}\n${JSON.stringify({revision: review.revision, criteria: review.criteria, measurements: review.measurements, diff: review.diff, openFindings: review.openFindings, repairs: review.repairs})}`;
       }
       const qualityEvidence =
-        orchMeta && !discussionOnly
+        orchMeta && !discussionOnly && !review
           ? await master.runAcceptance.execute(
               orchMeta.taskId,
               orchMeta.dispatchId,

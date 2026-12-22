@@ -22,7 +22,10 @@ const statusLabels: Record<Acceptance['status'], [string, string]> = {
   FAIL: ['测试失败', 'Tests failed'],
   BLOCKED: ['验收未通过', 'Acceptance blocked'],
   NOT_RUN: ['未执行验收', 'Acceptance pending execution'],
-  REVIEW_REQUIRED: ['等待人工验收', 'Ready for human acceptance'],
+  REVIEW_REQUIRED: [
+    '测试通过，待确认交付',
+    'Tests passed, awaiting delivery approval',
+  ],
   STALE: ['证据已过期', 'Evidence is stale'],
   APPROVED: ['已批准交付', 'Delivery approved'],
   RETURNED: ['已退回修改', 'Returned for revision'],
@@ -39,7 +42,7 @@ const stageNames: Record<AcceptanceStageResult['stage'], [string, string]> = {
   coding: ['实现', 'Implementation'],
   module: ['模块验证', 'Module'],
   integration: ['集成验证', 'Integration'],
-  review: ['独立审查', 'Review'],
+  review: ['验收检查', 'Acceptance checks'],
   system: ['整体验收', 'Acceptance'],
 };
 
@@ -724,7 +727,7 @@ function AcceptanceCard({
                 <li key={item.id}>
                   <code>{item.id}</code> · {item.condition} ·{' '}
                   {item.kind === 'human_visual'
-                    ? t(language, '人工', 'Human review')
+                    ? t(language, '参考项', 'Reference only')
                     : criterionStatus(item.id).toUpperCase()}
                   {!item.required && ` · ${t(language, '非必需', 'Optional')}`}
                 </li>
@@ -789,7 +792,7 @@ function AcceptanceCard({
             )}
           </details>
           {!!evidence?.reports.length &&
-            (evidence.files.some(file => file.mediaType === 'image/png') ? (
+            evidence.files.some(file => file.mediaType === 'image/png') && (
               <details>
                 <summary>{t(language, '视觉证据', 'Visual evidence')}</summary>
                 <div className="quality-acceptance-actions">
@@ -807,12 +810,7 @@ function AcceptanceCard({
                     ))}
                 </div>
               </details>
-            ) : (
-              <p>
-                {card.visualNotApplicable ||
-                  t(language, '暂无候选截图', 'No candidate screenshots')}
-              </p>
-            ))}
+            )}
           {(card.history.length > 0 || card.attempts.length > 1) && (
             <details>
               <summary>{t(language, '验收历史', 'Acceptance history')}</summary>
@@ -851,7 +849,7 @@ function AcceptanceCard({
                 disabled={!ready || busy}
                 onClick={() => void act('approve')}
               >
-                {t(language, '确认验收及交付', 'Approve delivery')}
+                {t(language, '批准交付', 'Approve delivery')}
               </button>
               <button
                 className="sd-btn"
