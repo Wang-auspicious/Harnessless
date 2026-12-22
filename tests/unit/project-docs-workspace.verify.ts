@@ -4,6 +4,8 @@ import {rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
+import type {RequirementSpecWorkflow} from '../../src/shared/spec-workflow.ts';
+import {frozenProjectRecord} from '../../src/main/verification/testing/frozen-project-records.ts';
 import {
   healConsistencyGate,
   parseDocFrontmatter,
@@ -18,6 +20,40 @@ import {
   readProjectDoc,
   writeProjectDoc,
 } from '../../src/main/spec-workflow/project-docs-workspace.ts';
+
+test('a frozen decision record survives UTC rollover but not an edited date or body', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'frozen-adr-'));
+  try {
+    initProjectBaselineDocs(root);
+    const path = 'docs/DECISIONS.md';
+    const original = readProjectDoc(root, path).content;
+    const prior = original
+      .replace(/updated_at: .+/, 'updated_at: 2024-02-29T23:59:59.999Z')
+      .replace(/\| \d{4}-\d\d-\d\d \|/, '| 2024-02-29 |');
+    const workflow = {
+      workspacePath: root,
+      integrity: {ok: true},
+      userInput: {digest: 'frozen'},
+      freezeManifest: {
+        sourceDigest: 'frozen',
+        frozenAt: '2024-03-01T00:00:00.000Z',
+      },
+    } as RequirementSpecWorkflow;
+    const accepted = (text: string) => {
+      writeProjectDoc(root, path, text);
+      return frozenProjectRecord(workflow, '?? ' + path);
+    };
+    assert.equal(accepted(prior), true);
+    assert.equal(
+      accepted(prior.replace('| 2024-02-29 |', '| 2024-03-01 |')),
+      false,
+    );
+    assert.equal(accepted(prior + 'extra\n'), false);
+    assert.equal(accepted(prior.replaceAll('2024-02-29', '2024-03-01')), false);
+  } finally {
+    await rm(root, {recursive: true, force: true});
+  }
+});
 
 test('document IDs resolve within the package and its baseline, with ambiguity and stale versions enforced', async () => {
   const root = mkdtempSync(join(tmpdir(), 'hl-doc-ids-'));

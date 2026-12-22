@@ -578,6 +578,7 @@ export function deliveryHold(
     waiting?: boolean;
     decision?: boolean;
     paused?: boolean;
+    newerReply?: boolean;
     en?: boolean;
   } = {},
 ) {
@@ -607,6 +608,7 @@ export function deliveryHold(
     !open.length &&
     !waiting &&
     !decision &&
+    !flags.newerReply &&
     !paused &&
     view.totalCount === items.length &&
     view.completedCount === items.length
@@ -619,7 +621,7 @@ export function deliveryHold(
   const lines = [
     en
       ? `Progress only · Developed ${developed} · Verified ${progress}. Final delivery is on hold.`
-      : `执行进度 · 开发完成 ${developed} · 独立验收 ${progress}，暂不交付最终结果。`,
+      : `执行进度 · 开发完成 ${developed} · 验证通过 ${progress}，暂不交付最终结果。`,
   ];
   if (changed)
     lines.push(
@@ -632,6 +634,26 @@ export function deliveryHold(
       (en ? 'Missing task cards · ' : '缺少任务卡 · ') +
         view.missingTaskCards!.join('、'),
     );
+  const repairs = items.filter(
+    t => isDevelopmentComplete(t) && t.acceptance?.state === 'failed',
+  );
+  for (const task of repairs) {
+    const failed = open.filter(
+      t => t.parentId === task.id && t.acceptance?.state === 'failed',
+    );
+    const label = task.acceptance?.canSupplement
+      ? en
+        ? 'Evidence needed'
+        : '待补证'
+      : en
+        ? 'Repair needed'
+        : '待返修';
+    lines.push(
+      label +
+        ' · ' +
+        (failed.length ? failed : [task]).map(t => t.id).join(en ? ', ' : '、'),
+    );
+  }
   for (const [status, label] of [
     ['blocked', en ? 'Blocked' : '阻塞'],
     ['failed', en ? 'Failed' : '失败'],
@@ -639,9 +661,12 @@ export function deliveryHold(
     ['in_progress', en ? 'In progress' : '执行中'],
     ['pending', en ? 'Pending' : '待执行'],
   ] as const) {
-    const ids = open
+    const ids = items
       .filter(
-        t => (isDevelopmentComplete(t) ? 'in_review' : t.status) === status,
+        t =>
+          t.status !== 'completed' &&
+          !repairs.includes(t) &&
+          (isDevelopmentComplete(t) ? 'in_review' : t.status) === status,
       )
       .map(t => t.id);
     if (ids.length)
@@ -677,7 +702,7 @@ export function batchFollowUp(
   stage?: ReturnType<typeof runnableAcceptance>,
   options: {
     guidanceOnly?: boolean;
-    evidence?: {coverageComplete: boolean; manual: boolean};
+    evidence?: {coverageComplete: boolean};
   } = {},
 ) {
   const {guidanceOnly, evidence} = options;
@@ -778,7 +803,7 @@ export function batchFollowUp(
       const scope = dispatchScope(message);
       if (
         stage &&
-        (!evidence?.coverageComplete || evidence.manual) &&
+        !evidence?.coverageComplete &&
         scope === 'full' &&
         tasks.some(
           t =>

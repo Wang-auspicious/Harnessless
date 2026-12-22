@@ -138,6 +138,7 @@ import {RequirementsCollabEngine} from '../spec-workflow/requirements-collab.ts'
 import {buildJournalItemKey} from '../../shared/session-journal-types.ts';
 import {UpstreamCommandHub} from '../orchestration/command-hub.ts';
 import {TaskGitCandidate} from '../git/task-git-candidate.ts';
+import {bootstrapIgnore, bootstrapReadme} from '../git/bootstrap-templates.ts';
 import {OrchestrationStore} from '../orchestration/index.ts';
 import {executionBudget} from '../orchestration/execution-topology-router.ts';
 
@@ -1432,11 +1433,7 @@ export class MasterAgentEngine {
     if (!hasExistingGit || !hasCommittedHead) {
       const gitignorePath = join(absPath, '.gitignore');
       if (!existsSync(gitignorePath)) {
-        writeFileSync(
-          gitignorePath,
-          'node_modules/\ndist/\ndist-renderer/\n.DS_Store\n*.log\n',
-          'utf8',
-        );
+        writeFileSync(gitignorePath, bootstrapIgnore, 'utf8');
       }
       const entries = readdirSync(absPath).filter(
         name => name !== '.git' && name !== '.gitignore',
@@ -1444,7 +1441,7 @@ export class MasterAgentEngine {
       if (entries.length === 0) {
         writeFileSync(
           join(absPath, 'README.md'),
-          `# ${folderName}\n\nInitialized by SDLC-Studio v4 Master Agent.\n`,
+          bootstrapReadme(folderName),
           'utf8',
         );
       }

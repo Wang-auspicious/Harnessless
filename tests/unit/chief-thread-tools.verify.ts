@@ -176,6 +176,11 @@ test('chief threads use real worktrees and PTYs, restrict writes, and advance on
     assert.equal(receipt.passed, true, receipt.stderr);
     assert.equal(receipt.commitSha, original);
     assert.equal(receipt.exitCode, 0);
+    await assert.rejects(
+      actions.verify_run_gates({threadId: thread.id, gateSuite: 'ui_probe'}),
+      /仓库未定义所选门禁/,
+    );
+    assert.equal(getChiefThread(runtime.store, thread.id)?.status, 'ready');
     const node = await actions.twin_update_checkpoint({
       threadId: thread.id,
       nodeId: 'tested',

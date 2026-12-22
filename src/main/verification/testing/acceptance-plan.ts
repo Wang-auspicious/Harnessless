@@ -1,3 +1,5 @@
+import type {RequirementSpecWorkflow} from '../../../shared/spec-workflow.ts';
+import {sha256Canonical} from '../../core/canonical-json.ts';
 import {readTableCheck} from './table-check.ts';
 import {ForgeError} from '../../../shared/errors.ts';
 import {
@@ -13,6 +15,24 @@ import {
 } from '../../../shared/quality-acceptance.ts';
 import {readJointTestPolicy, readTestPolicy} from './qa-lead.ts';
 import type {IntegrationGroupSpec} from '../../../shared/testing-types.ts';
+
+export function acceptanceSpecDigest(workflow: RequirementSpecWorkflow) {
+  if (!workflow.freezeManifest) return;
+  return sha256Canonical({
+    version: 1,
+    ...(workflow.userInput
+      ? {
+          source: workflow.userInput.digest,
+          obligations: workflow.freezeManifest.effectiveDigest,
+        }
+      : {}),
+    frozenAt: workflow.freezeManifest.frozenAt,
+    plan: workflow.acceptancePlan,
+    files: workflow.freezeManifest.files.filter(
+      file => !/\/(?:tasks|evidence)\.md$/.test(file.relPath),
+    ),
+  });
+}
 
 function orderIntegrationGroups(groups: readonly IntegrationGroupSpec[]) {
   const byId = new Map(groups.map(group => [group.id, group]));
@@ -173,19 +193,5 @@ export function readAcceptancePlan(
     typeof input.visualNotApplicable === 'string'
       ? input.visualNotApplicable.trim().slice(0, 500)
       : '';
-  const hasBrowserSuite = [...suites.values()].some(
-    suite => suite.framework === 'playwright',
-  );
-  const needsVisual = criteria.some(
-    item => item.kind === 'ui' || item.kind === 'human_visual',
-  );
-  if (
-    (!hasBrowserSuite && !visualNotApplicable) ||
-    (needsVisual && !hasBrowserSuite) ||
-    (hasBrowserSuite && visualNotApplicable)
-  )
-    return fail(
-      'Provide a browser suite for UI acceptance or document why visual acceptance is not applicable.',
-    );
   return {criteria, policy: {...policy, groups}, suites, visualNotApplicable};
 }

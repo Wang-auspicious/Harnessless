@@ -88,6 +88,17 @@ function readCodexModelsCacheFile(): ProbedModelCapability[] {
   }
 }
 
+export function rememberCodexCatalog(models: readonly ProbedModelCapability[]) {
+  const metadata = new Map(readCodexModelsCacheFile().map(m => [m.id, m]));
+  probeCache.set('codex', {
+    cliId: 'codex',
+    ok: true,
+    catalogOrigin: 'probe',
+    probedAt: Date.now(),
+    models: models.map(m => ({...metadata.get(m.id), ...m})),
+  });
+}
+
 function resolveDirectNodeCli(binary: string): string | null {
   if (binary !== 'pi') return null;
   const appData = process.env.APPDATA?.trim();

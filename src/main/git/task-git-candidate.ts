@@ -20,6 +20,16 @@ import type {ISandboxProcessRunner} from '../verification/sandbox/contracts.ts';
 import {isSafeRelativeFilePath} from '../spec-workflow/scoped-file-path.ts';
 import {ForgeError} from '../../shared/errors.ts';
 
+export class VerificationCheckoutPending extends ForgeError {
+  constructor() {
+    super(
+      'CONFLICT',
+      '同一候选的临时验收工作树尚未释放。请等待当前检查结束后核对回执，勿重复派工、申请授权或签署。',
+      409,
+    );
+  }
+}
+
 export class TaskGitCandidate {
   private readonly runner: ISandboxProcessRunner;
 
@@ -153,6 +163,43 @@ export class TaskGitCandidate {
     await this.git(repo, ['worktree', 'add', '--detach', path, commit]);
   }
 
+  async assertVerificationIdle(
+    repo: string,
+    commit: string,
+    extra?: readonly string[],
+  ) {
+    const temporary = /^\?\? \.hv-[a-zA-Z0-9]{6}\/$/;
+    if (extra && (!extra.length || !extra.every(line => temporary.test(line))))
+      return;
+    const root = realpathSync(repo);
+    const list = await this.git(root, [
+      'worktree',
+      'list',
+      '--porcelain',
+      '-z',
+    ]);
+    const pending = new Set<string>();
+    for (const record of list.split('\0\0')) {
+      const [path, head, mode] = record.split('\0');
+      if (
+        !path?.startsWith('worktree ') ||
+        head !== 'HEAD ' + commit ||
+        mode !== 'detached'
+      )
+        continue;
+      const dir = path.slice('worktree '.length);
+      const line = '?? ' + relative(root, dir) + '/';
+      if (
+        temporary.test(line) &&
+        lstatSync(dir, {throwIfNoEntry: false})?.isDirectory() &&
+        lstatSync(join(dir, '.git'), {throwIfNoEntry: false})?.isFile()
+      )
+        pending.add(line);
+    }
+    if (pending.size && (!extra || extra.every(line => pending.has(line))))
+      throw new VerificationCheckoutPending();
+  }
+
   async verifyTree<T>(
     repo: string,
     worktreesRoot: string,
@@ -162,7 +209,8 @@ export class TaskGitCandidate {
     integrationCommit?: (result: T) => string | null,
   ): Promise<{result: T; inputsChanged: boolean; tree?: string}> {
     let storage = realpathSync(worktreesRoot);
-    if (process.platform === 'win32') {
+    const inProject = !relative(realpathSync(repo), storage);
+    if (process.platform === 'win32' && !inProject) {
       const temp = realpathSync(tmpdir());
       const fromRepo = relative(realpathSync(repo), temp);
       // Node's package imports on Windows can fail when a transitive package.json reaches 260 characters.
@@ -175,7 +223,7 @@ export class TaskGitCandidate {
       )
         storage = temp;
     }
-    const checkout = mkdtempSync(join(storage, 'hv-'));
+    const checkout = mkdtempSync(join(storage, inProject ? '.hv-' : 'hv-'));
     try {
       await this.checkout(repo, checkout, base);
     } catch (error) {

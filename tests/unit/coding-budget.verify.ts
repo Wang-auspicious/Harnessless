@@ -1,3 +1,7 @@
+import {
+  confirmReturnAllowance,
+  hasReturnedRegression,
+} from '../../src/main/verification/testing/candidate-return.ts';
 import {initChiefThreadSchema} from '../../src/main/persistence/chief-thread-schema.ts';
 import {
   browserDraftIssue,
@@ -396,62 +400,267 @@ test('a browser launch interrupted before execution keeps the bound dispatch wit
   }
 });
 
+test('a paired return cannot be split, reordered or redirected to a different file', () => {
+  const targets = ['app', 'browser'].map((code, i) => ({
+    code,
+    taskId: 'card-' + i,
+    threadId: 'thread-' + i,
+    dispatchId: 'prior-' + i,
+    previousCommit: 'rev-' + i,
+    issueId: 'issue-' + i,
+    criterionId: 'AC-' + i,
+    observation: 'observed',
+  }));
+  const nodes = targets.map(({code, dispatchId, criterionId}, i) => ({
+    code,
+    dispatchId,
+    extraNodeRepair: i === 0,
+    restriction: {
+      criterionId,
+      dispatchId,
+      lane: i === 0 ? ('business' as const) : ('acceptance' as const),
+      file: i === 0 ? 'src/app.mjs' : 'tests/site.spec.mjs',
+      attempt: 12,
+      taskId: 'orch-' + i,
+    },
+  }));
+  const expected = {
+    reviewDispatchId: 'review',
+    systemDispatchId: 'system',
+    nodes,
+  };
+  const chosen = {...expected, note: 'Only this candidate'};
+  assert.deepEqual(confirmReturnAllowance(expected, targets, chosen), chosen);
+  assert.throws(() =>
+    confirmReturnAllowance(expected, targets.slice(0, 1), {
+      ...chosen,
+      nodes: nodes.slice(0, 1),
+    }),
+  );
+  assert.throws(() =>
+    confirmReturnAllowance(expected, targets.slice().reverse(), chosen),
+  );
+  const changed = structuredClone(chosen);
+  changed.nodes[1]!.restriction.file = 'tests/other.spec.mjs';
+  assert.throws(() => confirmReturnAllowance(expected, targets, changed));
+  assert.throws(() =>
+    confirmReturnAllowance(
+      expected,
+      targets.map(t => ({...t, criterionId: 'AC-other'})),
+      chosen,
+    ),
+  );
+});
+
+test('a paired browser edit requires the upstream implementation to have passed the protected suite on its own tree', () => {
+  const file = 'tests/browser.spec.mjs';
+  const tree = 'a'.repeat(40);
+  const repair = {
+    lane: 'business' as const,
+    evidenceId: 'run',
+    issueId: 'issue',
+  };
+  const browserRegression = {
+    tree,
+    command: 'npx playwright test tests/browser.spec.mjs',
+    passed: 3,
+    casesDigest: 'b'.repeat(64),
+  };
+  const integrated = {tree, systemRepair: {...repair, browserRegression}};
+  assert.ok(hasReturnedRegression(integrated, file));
+  assert.equal(
+    hasReturnedRegression({tree, systemRepair: repair}, file),
+    false,
+  );
+  assert.equal(
+    hasReturnedRegression({...integrated, tree: 'c'.repeat(40)}, file),
+    false,
+  );
+  assert.equal(
+    hasReturnedRegression(integrated, 'tests/other.spec.mjs'),
+    false,
+  );
+  assert.equal(
+    hasReturnedRegression(
+      {
+        tree,
+        systemRepair: {
+          ...repair,
+          browserRegression: {...browserRegression, passed: 0},
+        },
+      },
+      file,
+    ),
+    false,
+  );
+});
+
+test('an additional browser observation binds both case sets and the actual upstream worker candidate', () => {
+  const file = 'tests/browser.spec.mjs';
+  const request = {
+    sessionId: 's',
+    repoId: 'r',
+    workflowId: 'w',
+    evidenceId: 'qa',
+    dispatchId: 'prior',
+    revision: '1'.repeat(40),
+    tree: '2'.repeat(40),
+    file: 'src/app.mjs',
+    observation: 'observed failure',
+    digest: 'a'.repeat(64),
+    comparison: {suite: 'b'.repeat(64), total: 2},
+  };
+  const original = {
+    tree: request.tree,
+    command: 'npx playwright test ' + file,
+    passed: 3,
+    casesDigest: 'c'.repeat(64),
+  };
+  const baseline = {
+    revision: request.revision,
+    tree: request.tree,
+    suite: request.comparison.suite,
+    casesDigest: 'd'.repeat(64),
+    passed: 1,
+    failedCases: ['tap'],
+    logDigest: 'e'.repeat(64),
+    durationMs: 1100,
+  };
+  const candidate = '3'.repeat(40),
+    tree = '4'.repeat(40);
+  const success = {
+    ...baseline,
+    revision: candidate,
+    tree,
+    passed: 2,
+    failedCases: [],
+    logDigest: 'f'.repeat(64),
+  };
+  const gate = {request, baseline, original};
+  const repaired = {...original, tree};
+  const check = (comparison: typeof baseline | undefined, browser = repaired) =>
+    hasReturnedRegression(
+      {
+        candidate,
+        tree,
+        systemRepair: {
+          lane: 'business',
+          evidenceId: 'qa',
+          issueId: 'issue',
+          browserRegression: {...browser, comparison},
+        },
+      },
+      file,
+      gate,
+    );
+  assert.ok(check(success));
+  assert.equal(check(undefined), false);
+  for (const change of [
+    {revision: request.revision},
+    {tree: request.tree},
+    {casesDigest: original.casesDigest},
+    {suite: request.digest},
+    {logDigest: baseline.logDigest},
+    {passed: 1, failedCases: ['tap']},
+  ])
+    assert.equal(check({...success, ...change}), false);
+  assert.equal(
+    check(success, {...repaired, casesDigest: baseline.casesDigest}),
+    false,
+  );
+});
+
+function prepareFrozenRetries(db: DatabaseSync) {
+  const orch = new OrchestrationStore(db);
+  orch.qualityAdmission = () => {};
+  const run = orch.createRun({sessionId: 's', objective: 'test'});
+  const task = orch.createTask({
+    runId: run.id,
+    title: 'task',
+    spec: 'test',
+    quality: {workflowId: 'w', stage: 'coding'},
+  });
+  const dispatch = (tree = 'tree') =>
+    orch.dispatchTask({
+      taskId: task.id,
+      runId: run.id,
+      providerKey: 'codex',
+      assigneeHandle: 'worker',
+      worktreePath: tree,
+      immediateStart: true,
+      retryFailed: true,
+      frozenCard: {
+        repo: 'r',
+        workflow: 'w',
+        fingerprint: 'f',
+        owner: 'worker',
+        card: 'a',
+        lane: 'business',
+      },
+    });
+  const fail = (reason: string) => {
+    const {dispatch: d, dispatchCapability} = dispatch();
+    if (reason === 'test') verificationStarted(db, d.id, d.id, d.id);
+    codingFailure(db, d.id, reason);
+    orch.settleWorkerReport({
+      dispatchCapability,
+      taskId: task.id,
+      dispatchId: d.id,
+      outcome: 'failed',
+      result: {reason},
+    });
+    return d.id;
+  };
+  for (const reason of [
+    'MISSING_CONTEXT',
+    'EMPTY_PROPOSAL',
+    'test',
+    'MISSING_CONTEXT',
+    'EMPTY_PROPOSAL',
+    'test',
+    'MISSING_CONTEXT',
+    'EMPTY_PROPOSAL',
+  ])
+    fail(reason);
+  return {orch, task, dispatch, fail};
+}
+
+test('a replay after a blocked launch can recheck only the bound tree and consumes no second business revision', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    const {task, dispatch, fail} = prepareFrozenRetries(db);
+    const source = fail('test');
+    const blocked = fail('blocked');
+    assert.throws(() => dispatch(), /RESOURCE_LIMIT/);
+    db.prepare(
+      "UPDATE orch_coding_budget SET grant_reason='replay', grant_detail=? WHERE dispatch=?",
+    ).run(JSON.stringify({source, tree: source}), blocked);
+    assert.throws(() => dispatch('unrelated'), /RESOURCE_LIMIT/);
+    const replay = dispatch().dispatch.id;
+    assert.throws(
+      () => verificationStarted(db, replay, 'different', source),
+      /NO_PROGRESS/,
+    );
+    assert.throws(
+      () => verificationStarted(db, replay, source, 'modified'),
+      /NO_PROGRESS/,
+    );
+    verificationStarted(db, replay, source, source);
+    assert.equal(codingBudget(db, task.id)?.candidates, 3);
+    assert.equal(codingBudget(db, task.id)?.remaining.business, 1);
+    assert.equal(codingBudget(db, task.id)?.remaining.task, 0);
+    assert.equal(codingBudget(db, task.id)?.reason, 'RESOURCE_LIMIT');
+  } finally {
+    db.close();
+  }
+});
+
 test('one operator-bound task extension spends remaining revisions and cannot open a twelfth dispatch', () => {
   const db = new DatabaseSync(':memory:');
   const old = process.env.HARNESSLESS_TASK_LIMIT_DISPATCH;
   try {
-    const orch = new OrchestrationStore(db);
-    orch.qualityAdmission = () => {};
-    const run = orch.createRun({sessionId: 's', objective: 'test'});
-    const task = orch.createTask({
-      runId: run.id,
-      title: 'task',
-      spec: 'test',
-      quality: {workflowId: 'w', stage: 'coding'},
-    });
-    const dispatch = (tree = 'tree') =>
-      orch.dispatchTask({
-        taskId: task.id,
-        runId: run.id,
-        providerKey: 'codex',
-        assigneeHandle: 'worker',
-        worktreePath: tree,
-        immediateStart: true,
-        retryFailed: true,
-        frozenCard: {
-          repo: 'r',
-          workflow: 'w',
-          fingerprint: 'f',
-          owner: 'worker',
-          card: 'a',
-          lane: 'business',
-        },
-      });
-    const fail = (reason: string) => {
-      const {dispatch: d, dispatchCapability} = dispatch();
-      if (reason === 'test') verificationStarted(db, d.id, d.id, d.id);
-      codingFailure(db, d.id, reason);
-      orch.settleWorkerReport({
-        dispatchCapability,
-        taskId: task.id,
-        dispatchId: d.id,
-        outcome: 'failed',
-        result: {reason},
-      });
-      return d.id;
-    };
-    for (const reason of [
-      'MISSING_CONTEXT',
-      'EMPTY_PROPOSAL',
-      'test',
-      'MISSING_CONTEXT',
-      'EMPTY_PROPOSAL',
-      'test',
-      'MISSING_CONTEXT',
-      'EMPTY_PROPOSAL',
-      'ETIMEDOUT',
-    ])
-      fail(reason);
+    const {orch, task, dispatch, fail} = prepareFrozenRetries(db);
+    fail('ETIMEDOUT');
     const id = fail('test');
     const grant = (session: string) =>
       authorizeCodingRetry(db, session, task.id, id, 'human: TASK_LIMIT', true);
@@ -459,6 +668,24 @@ test('one operator-bound task extension spends remaining revisions and cannot op
     process.env.HARNESSLESS_TASK_LIMIT_DISPATCH = 'dsp_000000000000';
     assert.equal(grant('s'), false);
     process.env.HARNESSLESS_TASK_LIMIT_DISPATCH = id;
+    db.exec('SAVEPOINT retained_repair');
+    db.exec(`
+      UPDATE orch_dispatches SET status='completed' WHERE attempt_number=6;
+      UPDATE orch_coding_budget SET failure=NULL,tree='accepted-base'
+        WHERE dispatch=(SELECT id FROM orch_dispatches WHERE attempt_number=6);
+      UPDATE orch_coding_budget SET failure='context',tree=NULL,candidate=NULL
+        WHERE dispatch=(SELECT id FROM orch_dispatches WHERE attempt_number=10)`);
+    const resume = (integratedTree: string) =>
+      authorizeCodingRetry(db, 's', task.id, id, 'human: TASK_LIMIT', true, {
+        taskId: 'a',
+        integratedTree,
+      });
+    assert.equal(grant('s'), false);
+    assert.equal(resume('stale-base'), false);
+    assert.equal(resume('accepted-base'), true);
+    assert.equal(codingBudget(db, task.id)?.remaining.task, 1);
+    assert.equal(resume('accepted-base'), false);
+    db.exec('ROLLBACK TO retained_repair; RELEASE retained_repair');
     assert.equal(
       orch.authorizeCodingRetry('s', task.id, id, 'normal grant'),
       false,

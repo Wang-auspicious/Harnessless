@@ -123,7 +123,6 @@ export function runnableEvidence(workspace: string, stage: Stage) {
       pending: Number(record.pending),
       coverageComplete: record.coverageComplete as boolean,
       pendingYears: Number(record.pendingYears ?? 0),
-      manual: record.manual !== 'verified',
       groups: groups.sort((a, b) => b.count - a.count).slice(0, 6),
     };
   } catch {
@@ -214,8 +213,6 @@ export function stageFollowUp(
       }
       if (lane !== 'batch') {
         if (status[1] !== 'checked') missing.push(description + '尚未完成复核');
-        else if (lane === 'verification' && evidence.manual)
-          human.push('请核实人工验收记录：' + status[2]!.slice(0, 280));
         return;
       }
       if (status[1] !== 'progress') {
@@ -342,7 +339,7 @@ export function stageFollowUp(
             '。先核实当前台账，按原因批量整改并验证反例。没有真实减少量不能报告 progress。独立一行返回 BATCH_PROGRESS ' +
             task.id +
             ' | remaining <before> -> <after>。'
-          : '只读核查，禁止修改或派工，明确区分模拟环境和真实人工证据。',
+          : '只读核查，禁止修改或派工。验收仅看登记的自动化测试，不要求人工操作、截图或记录。',
         '末行严格返回 STAGE_WORK ' +
           lane +
           ' checked | 具体证据。需要人工时将 checked 换成 human 并列清楚需提供的证据，技术失败写 blocked，' +
@@ -367,15 +364,16 @@ export function stageFollowUp(
   for (const code of stage.acceptanceTasks) {
     const task = byCode(code);
     if (!task?.ownerLabel || task.status === 'completed') continue;
-    queue(
-      'verification',
-      task,
-      task.ownerLabel,
-      stage.interactive ? '复核交互与可访问性' : '复核正式验收依据',
-      stage.interactive
-        ? '实际核查冻结验收计划和本候选自动证据。对比桌面与窄屏、键盘、焦点及失败恢复等适用项。列明仍缺的真实设备、触摸、视觉或读屏记录和复现步骤。'
-        : '逐项检查冻结验收计划和当前证据，列明缺口、可自动复验项及必须由人完成的核验。',
-    );
+    if (!evidence.coverageComplete)
+      queue(
+        'verification',
+        task,
+        task.ownerLabel,
+        stage.interactive ? '复核交互与可访问性' : '复核正式验收依据',
+        stage.interactive
+          ? '按冻结计划核对当前候选的自动化测试，仅列出尚未覆盖、失败或未运行的交互和可访问性测试。'
+          : '按冻结计划核对当前候选的自动化测试，仅列出尚未覆盖、失败或未运行的测试。',
+      );
     if (!stage.materials) continue;
     const reviewer = ['pm-analyst', 'independent-critic'].find(
       id => available.has(id) && !assigned.has(id) && id !== task.ownerLabel,

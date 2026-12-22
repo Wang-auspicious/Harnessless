@@ -85,6 +85,28 @@ const signals = [
   ],
 ] as const;
 
+export function sourceReviewMap(trace: Trace, clean = (s: string) => s) {
+  const routes = new Map<string, Trace['rows'][number]['cases'][number]>();
+  for (const row of trace.rows)
+    for (const check of row.cases)
+      routes.set(JSON.stringify([check.id, check.key]), check);
+  return {
+    approved: trace.rows.map(r => ({
+      atom: r.id,
+      source: r.source,
+      requirement: r.requirement,
+      modality: r.modality,
+      statement: clean(r.statement),
+      tasks: r.tasks,
+      criteria: r.criteria,
+    })),
+    testRoutes: [...routes.values()].map(({test, ...rest}) => ({
+      ...rest,
+      test: test && clean(test),
+    })),
+  };
+}
+
 export function sourceChecks(
   w: Workflow,
   trace: Trace,
@@ -123,6 +145,7 @@ export function sourceChecks(
         ]
       : [
           'Independent critic and QA: use approved source obligations as fixed constraints. Check each necessary atom against card ownership and executable acceptance semantics. Check negative paths for prohibitions, boundary values for numbers, screen sizes and evidence for responsive interfaces, reopen and refresh for persistence, and a responsible owner plus concrete proof for REQUIRED. Never equate an ID, title or grouped check with actual coverage.',
+          'Follow each approved atom through its criteria to testRoutes. Check the action, the observable result and the layer the test actually exercises. For a user interaction, look for a counterexample where the model or module behaves correctly but the interface delivers a different action. For compound obligations check each input and failure mode. Accept equivalent coverage across suites, without imposing a particular tool.',
           'Do not reopen the upstream review unless a new counterexample proves an upstream defect. For a test or task gap, anchor the finding to the downstream file only.',
         ];
   return [
@@ -139,18 +162,7 @@ export function sourceChecks(
         d.status,
         d.decision,
       ]),
-      ...(stage === 'tasks_and_test'
-        ? {
-            approved: trace.rows.map(r => [
-              r.id,
-              r.requirement,
-              r.modality,
-              r.statement,
-              r.tasks,
-              r.criteria,
-            ]),
-          }
-        : {}),
+      ...(stage === 'tasks_and_test' ? sourceReviewMap(trace) : {}),
     }),
   ]
     .filter(Boolean)

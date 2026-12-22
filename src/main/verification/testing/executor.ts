@@ -1,4 +1,4 @@
-import {browserTraceVersion} from './browser-trace-version.ts';
+import {backgroundTestEnv, checkBackgroundTests} from '../sandbox/chromium.ts';
 import {createHash} from 'node:crypto';
 import {
   closeSync,
@@ -7,10 +7,12 @@ import {
   readSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   writeFileSync,
 } from 'node:fs';
 import {withVerificationDirectory} from '../sandbox/verification-directory.ts';
-import {join, resolve} from 'node:path';
+import {basename, isAbsolute, join, relative, resolve, sep} from 'node:path';
+import {nodeScreenshotPaths} from '../../spec-workflow/initial-verification.ts';
 import {pathToFileURL} from 'node:url';
 import {stripVTControlCharacters} from 'node:util';
 import {nodeExecutable} from '../sandbox/node-host.ts';
@@ -184,6 +186,32 @@ function pngWidth(path: string) {
   }
 }
 
+export function readNodeScreenshots(
+  dir: string,
+  output: string,
+  images = new BrowserArtifacts('test'),
+) {
+  for (const file of new Set(nodeScreenshotPaths(output))) {
+    const path = relative(dir, file);
+    if (
+      !isAbsolute(file) ||
+      isAbsolute(path) ||
+      path.startsWith('..' + sep) ||
+      !path ||
+      path.includes(':') ||
+      relative(file, realpathSync(file))
+    )
+      throw Error('测试截图必须位于本次隔离目录内。');
+    const stat = lstatSync(file);
+    if (!stat.isFile() || stat.nlink !== 1 || !images.canFit(stat.size))
+      throw Error('测试截图为空、超限或不是独立文件。');
+    images.screenshot(basename(file), readFileSync(file).toString('base64'));
+    if (images.error) throw Error(images.error);
+  }
+  if (!images.files.length) throw Error('本次测试没有提供实际截图。');
+  return images.files;
+}
+
 export function browserArtifacts(
   root: string,
   selected?: ReadonlySet<string>,
@@ -264,6 +292,7 @@ function frameworkCommand(plan: TestPlan, cwd: string, dir: string) {
         executable: node,
         args: [
           '--test',
+          '--test-concurrency=1',
           `--test-reporter=${pathToFileURL(reporter).href}`,
           `--test-reporter-destination=${report}`,
           ...(coverageEnabled ? ['--experimental-test-coverage'] : []),
@@ -344,7 +373,7 @@ function frameworkCommand(plan: TestPlan, cwd: string, dir: string) {
             : `--reporter=json,${reporter}`,
           '--workers=1',
           '--retries=0',
-          '--trace=on',
+          '--trace=off',
           `--output=${join(dir, 'browser')}`,
           ...plan.files.map(
             file => `${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`,
@@ -355,6 +384,13 @@ function frameworkCommand(plan: TestPlan, cwd: string, dir: string) {
       };
     }
   }
+}
+
+export function requireTrustedTestPilot() {
+  if (process.env.HARNESSLESS_ALLOW_TRUSTED_TESTPILOT !== '1')
+    throw Error(
+      '当前进程未启用受信任的本地 TestPilot。已保留原验收记录，请在启用本地测试的宿主中继续。',
+    );
 }
 
 export function unexecutedTestReport(
@@ -417,6 +453,11 @@ export async function executeTestSuite(input: {
     if (!lstatSync(resolve(cwd, file), {throwIfNoEntry: false})?.isFile())
       return unexecutedTestReport(plan, `Required test file missing: ${file}`);
   }
+  try {
+    checkBackgroundTests(cwd, plan.files, plan.framework === 'playwright');
+  } catch (error) {
+    return unexecutedTestReport(plan, String(error));
+  }
   return withVerificationDirectory('forge-testpilot', async dir => {
     const command = frameworkCommand(plan, cwd, dir);
     let run: ProcessRunResult;
@@ -426,6 +467,10 @@ export async function executeTestSuite(input: {
         args: command.args,
         extraEnv: {
           ...command.extraEnv,
+          ...(plan.framework === 'node'
+            ? {TMP: dir, TMPDIR: dir, TEMP: dir}
+            : {}),
+          ...backgroundTestEnv,
           HARNESSLESS_TEST_ARTIFACTS_DIR: join(dir, 'browser'),
           ...(target
             ? {
@@ -451,9 +496,6 @@ export async function executeTestSuite(input: {
     let log = stripVTControlCharacters(
       [run.stdout, run.stderr].filter(Boolean).join('\n'),
     ).slice(-8_000);
-    const evidence = new BrowserArtifacts(
-      plan.framework === 'playwright' ? 'test' : 'preview',
-    );
     let reportError: string | undefined;
     let result: ReturnType<typeof parseTestResult> = {
       cases: [],
@@ -475,23 +517,11 @@ export async function executeTestSuite(input: {
           : plan.framework === 'node'
             ? (json as {coverage?: unknown})?.coverage
             : undefined;
-      result = parseTestResult(plan, json, coverage, (name, body) =>
-        evidence.screenshot(name, body),
-      );
+      result = parseTestResult(plan, json, coverage);
     } catch {
       reportError =
         'Missing, invalid or oversized structured framework output.';
     }
-    const collectedArtifacts = browserArtifacts(
-      join(dir, 'browser'),
-      undefined,
-      evidence,
-    );
-    const browserUserAgent =
-      plan.framework === 'playwright'
-        ? await browserTraceVersion(collectedArtifacts).catch(() => undefined)
-        : undefined;
-    reportError ??= evidence.error;
     const outcome = {
       plan,
       ...result,
@@ -500,14 +530,9 @@ export async function executeTestSuite(input: {
       timedOut: run.timedOut,
       log,
     };
-    const artifacts =
-      plan.framework === 'playwright' || collectedArtifacts.length > 0
-        ? collectedArtifacts
-        : undefined;
     return {
       ...result,
       ...decideTestGate(outcome),
-      ...(browserUserAgent ? {browserUserAgent} : {}),
       framework: plan.framework,
       level: plan.level,
       command: [command.executable, ...command.args].map(arg =>
@@ -520,7 +545,6 @@ export async function executeTestSuite(input: {
       durationMs: run.durationMs,
       timedOut: run.timedOut,
       log,
-      artifacts,
       ...(target ? {target} : {}),
       ...(plan.double ? {double: plan.double} : {}),
     };

@@ -7,6 +7,10 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {
   parseFileEdits,
+  prepareNodeTestMigration,
+  retainsNodeMigration,
+  supplementsNodeMigration,
+  relocateNodeTest,
   reportedMissingDraft,
 } from '../../src/main/bots/scoped-bot-edit.ts';
 import {
@@ -16,6 +20,90 @@ import {
   reserveRecovery,
   recoveryHash,
 } from '../../src/main/bots/frozen-recovery.ts';
+
+test('migration rebases only declared Node imports into a new matching test', () => {
+  const original = [
+    "'use strict';",
+    "const test = require('node:test');",
+    "const app = require('./app.js');",
+    'const html = require.resolve("./index.html");',
+    "test('keep', () => assert.equal(app(html), './app.js'));",
+  ].join('\r\n');
+  const expected = original
+    .replace("require('./app.js')", "require('../app.js')")
+    .replace('resolve("./index.html")', 'resolve("../index.html")');
+  const path = 'tests/app.test.js';
+  const migrated = relocateNodeTest(original, ['app.js', 'index.html']);
+  assert.equal(migrated, expected);
+  assert.equal(relocateNodeTest(original, ['app.js']), undefined);
+  const migrate = (file: string, existing: string | null) =>
+    parseFileEdits(
+      JSON.stringify([{path, migrateFrom: file}]),
+      new Map([[path, existing]]),
+      false,
+      true,
+      undefined,
+      new Map([[path, migrated]]),
+    );
+  assert.deepEqual(migrate('app.test.js', null), {
+    edits: new Map([[path, expected]]),
+  });
+  assert.ok('reason' in migrate('../app.test.js', null));
+  assert.ok('reason' in migrate('app.test.js', original));
+  const suites = [
+    {key: 'App/State', files: [path], acceptanceCases: {'AC-01': 'keep'}},
+  ];
+  const baseline =
+    "const app = require('../app.js');\ntest('prior', () => assert.ok(app));\n";
+  const append = (text: string) =>
+    prepareNodeTestMigration(original, ['app.js', 'index.html'], suites, text);
+  const combined = append(baseline)!;
+  assert.ok(combined.startsWith(baseline));
+  assert.ok(combined.includes(expected));
+  assert.equal(append(combined), undefined);
+  const addition = "test('extra', async t => { assert.ok(t); });\n";
+  const update = combined.slice(0, -4) + addition + '});\n';
+  assert.equal(retainsNodeMigration(expected, 'App/State', update), true);
+  assert.equal(retainsNodeMigration(expected, 'Other', update), false);
+  assert.equal(
+    retainsNodeMigration(
+      expected,
+      'App/State',
+      update.replace('app(html)', 'app(null)'),
+    ),
+    false,
+  );
+  const valid = (after: string) =>
+    supplementsNodeMigration(expected, 'App/State', combined, after);
+  assert.equal(valid(update), true);
+  assert.equal(valid(update.replace('prior', 'renamed')), false);
+  assert.equal(valid(update.replace('app(html)', 'app(null)')), false);
+  assert.equal(valid(update.replace(addition, 'setup();\n' + addition)), false);
+  assert.equal(
+    valid(update.replace(addition, "test.skip('extra', () => {});\n")),
+    false,
+  );
+  assert.equal(
+    supplementsNodeMigration(
+      expected,
+      'App/State',
+      null,
+      expected + '\n' + addition,
+    ),
+    true,
+  );
+  assert.deepEqual(
+    parseFileEdits(
+      JSON.stringify([{path, migrateFrom: 'app.test.js'}]),
+      new Map([[path, baseline]]),
+      false,
+      true,
+      undefined,
+      new Map([[path, combined]]),
+    ),
+    {edits: new Map([[path, combined]])},
+  );
+});
 
 test('frozen proposal distinguishes no output, blockers and a real subset edit', () => {
   const source = new Map<string, string | null>([
@@ -108,6 +196,8 @@ test('saved test suffix resolves repeated anchors without changing the committed
 });
 
 test('dependency context excludes hidden, credential and verification paths', () => {
+  assert.equal(dependencySource('engine.js'), false);
+  assert.equal(dependencySource('engine.js', ['engine.js']), true);
   for (const file of ['index.html', 'src/app.mjs', 'src/components/Button.tsx'])
     assert.equal(dependencySource(file), true);
   for (const file of [
@@ -120,8 +210,10 @@ test('dependency context excludes hidden, credential and verification paths', ()
     'src/secrets.js',
     'src/.env',
     'tests/app.js',
-  ])
+  ]) {
     assert.equal(dependencySource(file), false);
+    assert.equal(dependencySource(file, [file]), false);
+  }
 });
 
 test('only complete retry decisions with matching category can admit a new attempt', () => {

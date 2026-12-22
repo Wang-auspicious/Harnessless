@@ -2,15 +2,69 @@ import {taskPlanErrors} from '../../src/main/spec-workflow/task-plan.ts';
 import {parseTasksMarkdown} from '../../src/main/orchestration/spec-task-graph.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {linkSync, mkdirSync, writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {withVerificationDirectory} from '../../src/main/verification/sandbox/verification-directory.ts';
+import {readNodeScreenshots} from '../../src/main/verification/testing/run-acceptance.ts';
 import {guardCandidatePatch} from '../../src/main/daemon/runtime-watchdog.ts';
 import {
   bootstrapTaskIssues,
   initialPackageMatches,
   initialVerification,
+  regressionMigration,
+  taskDependencies,
   nodeTestFiles,
   frozenTestFiles,
 } from '../../src/main/spec-workflow/initial-verification.ts';
 import {summarizeSessionPlan} from '../../src/shared/session-plan-types.ts';
+
+test('a frozen regression migration can only replay explicitly named dependency checks before its own check', () => {
+  const md = [
+    '- [ ] **Task 1.1.1** Engine <!-- id:1.1.1 deps:- scope:a.js,tests/a.test.js verify:node --test tests/a.test.js -->',
+    '- [ ] **Task 1.2.1** Migrate <!-- id:1.2.1 deps:1.1.1 scope:tests/b.test.js inputs:b.test.js,tests/a.test.js verify:node --test tests/a.test.js && node --test tests/b.test.js -->',
+  ].join('\n');
+  const target = (text: string) => {
+    const rows = parseTasksMarkdown(text).tasks;
+    return regressionMigration(
+      rows[1]!,
+      rows,
+      taskDependencies(rows[1]!, rows),
+    );
+  };
+  assert.equal(target(md), 'tests/b.test.js');
+  assert.equal(target(md.replace('inputs:b.test.js,', 'inputs:')), undefined);
+  assert.equal(target(md.replace('deps:1.1.1', 'deps:-')), undefined);
+  assert.equal(
+    target(
+      md.replace(
+        'verify:node --test tests/a.test.js -->',
+        'verify:node --test tests/c.test.js -->',
+      ),
+    ),
+    undefined,
+  );
+  assert.equal(target(md.replace(' && ', ' && echo OK && ')), undefined);
+});
+
+test('Node test output cannot attach screenshots outside the current isolated run or via a hard link', async () => {
+  await withVerificationDirectory('node-proof', async root => {
+    const dir = join(root, 'current run');
+    mkdirSync(dir);
+    const old = join(root, 'previous.png');
+    const file = join(dir, 'browser.png');
+    const png =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    writeFileSync(file, png, 'base64');
+    writeFileSync(old, png, 'base64');
+    const attach = (path: string) =>
+      readNodeScreenshots(dir, 'ℹ 截图：' + path + '；结果：result.json');
+    assert.equal(attach(file)[0]?.base64, png);
+    assert.throws(() => attach(old), /隔离目录/);
+    const linked = join(dir, 'linked.png');
+    linkSync(old, linked);
+    assert.throws(() => attach(linked), /独立文件/);
+  });
+});
 
 test('bootstrap pins a deferred start script only to a frozen dependent source file', () => {
   const scope = ['package.json', 'src/math.mjs', 'tests/math.test.mjs'];
@@ -184,7 +238,7 @@ test(
       await import('node:fs');
     const {join} = await import('node:path');
     const {tmpdir} = await import('node:os');
-    const {TaskGitCandidate} =
+    const {TaskGitCandidate, VerificationCheckoutPending} =
       await import('../../src/main/git/task-git-candidate.ts');
     const {SandboxProcessRunner} =
       await import('../../src/main/verification/sandbox/process-runner.ts');
@@ -266,6 +320,24 @@ test(
     );
     assert.match(merged.verification.output, /first/);
     assert.match(merged.verification.output, /second/);
+    const tree = await run('rev-parse', merged.commit + '^{tree}');
+    await git.verifyTree(path, path, merged.commit, tree, async () => {
+      const dirty = await run(
+        'status',
+        '--porcelain=v1',
+        '--untracked-files=all',
+      );
+      await assert.rejects(
+        git.assertVerificationIdle(path, merged.commit, [dirty]),
+        VerificationCheckoutPending,
+      );
+      await git.assertVerificationIdle(path, candidateBase, [dirty]);
+      await git.assertVerificationIdle(path, merged.commit, [
+        dirty,
+        '?? extra',
+      ]);
+    });
+    await git.assertVerificationIdle(path, merged.commit);
     assert.equal(await run('rev-parse', 'HEAD'), candidateBase);
     assert.equal(await run('status', '--porcelain'), '');
     await assert.rejects(
@@ -308,6 +380,12 @@ test('a formal bootstrap cannot publish local-only builds or detach test owners 
   const check = (md: string, formal = true) =>
     bootstrapTaskIssues(md, parseTasksMarkdown(md).tasks, formal);
   assert.deepEqual(check(plan), []);
+  const singular = plan.replaceAll('tests/a.test.mjs', 'test/a.test.mjs');
+  assert.deepEqual(check(singular), []);
+  assert.match(
+    check(singular.replace('test/a.test.mjs', 'tests/a.test.mjs')).join(' '),
+    /cannot modify independent checks/,
+  );
   const scripts = (s: string) =>
     check(plan.replace('\n', '\n  - ' + s + '\n')).join(' ');
   assert.match(

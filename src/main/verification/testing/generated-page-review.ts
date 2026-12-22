@@ -1,7 +1,6 @@
 import {createRequire} from 'node:module';
 import {extname} from 'node:path';
 import type {Browser, Route} from 'playwright';
-import {BrowserArtifacts} from './executor.ts';
 import {readBuildInput} from '../../spec-workflow/local-task-files.ts';
 import {findChromiumBinary} from '../sandbox/chromium.ts';
 
@@ -106,9 +105,7 @@ async function inspectPage(
       timeout: remaining(),
     });
     if (!response?.ok()) throw Error('Unable to load the registered page.');
-    const bytes = await page.screenshot({type: 'png', timeout: remaining()});
     if (errors.length) throw Error(errors.join(' | '));
-    return bytes;
   } catch (error) {
     throw Error(file + ' (' + width + 'px): ' + String(error).slice(0, 1000));
   } finally {
@@ -142,11 +139,10 @@ export async function reviewGeneratedPages(
       '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
     ],
   });
-  const images = new BrowserArtifacts();
   try {
-    for (const [index, file] of pages.entries()) {
+    for (const file of pages) {
       for (const viewport of VIEWPORTS) {
-        const bytes = await inspectPage(
+        await inspectPage(
           browser,
           root,
           inputs,
@@ -155,14 +151,8 @@ export async function reviewGeneratedPages(
           remaining,
           site,
         );
-        images.add(
-          'page-' + (index + 1) + '-' + viewport.width + '.png',
-          'image/png',
-          bytes,
-        );
       }
     }
-    return images.files;
   } finally {
     await browser.close();
   }

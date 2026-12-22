@@ -1,3 +1,8 @@
+export {
+  registerReturnObservation,
+  registerReportObservation,
+  registerVisualComparison,
+} from '../verification/testing/return-observation.ts';
 import {asRecord, reqEnum, reqString} from '../../shared/validation.ts';
 import {bindApprovalBadge} from './approval-badge.ts';
 import {
@@ -46,6 +51,7 @@ import {
 } from './renderer-recovery-watchdog.ts';
 import {discoverLocalClisAsync} from '../providers/local-cli-discovery.ts';
 import {ForgeRuntime} from '../daemon/runtime.ts';
+import {linkReportReview} from '../verification/testing/qa-report-revision.ts';
 import {
   desktopDataDirectory,
   runtimeNamespace,
@@ -64,6 +70,17 @@ let runtime: ForgeRuntime | null = null;
 let runtimeStarted: Promise<void> | undefined;
 let mainWindow: BrowserWindow | null = null;
 let activeRendererWatchdog: RendererRecoveryWatchdog | null = null;
+const savingDecisions = new Set<Promise<unknown>>();
+
+function logShutdownBoundary(stage: string) {
+  process.stdout.write(
+    JSON.stringify({
+      event: 'desktop_shutdown',
+      stage,
+      at: new Date().toISOString(),
+    }) + '\n',
+  );
+}
 
 for (const stream of [process.stdout, process.stderr]) {
   stream?.on('error', (err: NodeJS.ErrnoException) => {
@@ -432,8 +449,34 @@ async function bootstrapDesktop(): Promise<void> {
       throw Error('Untrusted recovery caller.');
     const input = asRecord(raw);
     const key = (name: string) => reqString(input, name, 160);
-    const request = runtime.master.runAcceptance.grantRecovery({
-      limit: input.limit === 'TASK_LIMIT' ? 'TASK_LIMIT' : undefined,
+    const note = input.note ? reqString(input, 'note', 500).trim() : undefined;
+    const request = await runtime.master.runAcceptance.grantRecovery({
+      reviewRecovery: input.reviewRecovery as
+        import('../../shared/quality-acceptance.ts').ReviewRecovery | undefined,
+      regression: input.regression as
+        | import('../../shared/quality-acceptance.ts').ReturnRegression
+        | undefined,
+      reportRevision: input.reportRevision as
+        import('../../shared/quality-acceptance.ts').ReportRevision | undefined,
+      limit:
+        input.limit === 'REVIEW_RECOVERY'
+          ? 'REVIEW_RECOVERY'
+          : input.limit === 'RETURN_REGRESSION'
+            ? 'RETURN_REGRESSION'
+            : input.limit === 'REPORT_REVISION'
+              ? 'REPORT_REVISION'
+              : input.limit === 'TEST_EXTENSION'
+                ? 'TEST_EXTENSION'
+                : input.limit === 'REPLAY_LIMIT'
+                  ? 'REPLAY_LIMIT'
+                  : input.limit === 'TASK_LIMIT'
+                    ? 'TASK_LIMIT'
+                    : undefined,
+      note,
+      extension: input.extension as
+        import('../../shared/quality-acceptance.ts').TestExtension | undefined,
+      replay: input.replay as
+        import('../../shared/quality-acceptance.ts').ReplayProposal | undefined,
       sessionId: key('sessionId'),
       repoId: key('repoId'),
       workflowId: key('workflowId'),
@@ -444,26 +487,157 @@ async function bootstrapDesktop(): Promise<void> {
     });
     runtime.store.suite.onDecisionChanged?.();
     try {
+      const {store} = runtime;
+      const revision = request.reportRevision;
       await runtime.master.collab.postToChannel(request.sessionId, {
-        requestId: 'budget-grant-' + request.dispatchId,
-        content:
-          '已确认仅针对工作流 ' +
-          request.workflowId +
-          ' 的任务 ' +
-          request.taskId +
-          ' 最新失败 ' +
-          request.dispatchId +
-          ' 追加一次。' +
-          (request.threadId
-            ? '核对原线程 ' +
-              request.threadId +
-              ' 的失败回执，沿用已有有效提案在原范围内定向续修。'
-            : '核对失败证据，只在满足原门禁时用 qa_acceptance_run 继续原验收 Run ' +
+        skipSteerIfBusy: true,
+        onCreated: revision?.citationReview
+          ? post => linkReportReview(store, post, request.workflowId, revision)
+          : undefined,
+        requestId: request.reportRevision
+          ? 'report-grant-' +
+            (request.reportRevision.interruption ??
+              request.reportRevision.rejected)
+          : 'budget-grant-' +
+            (request.extension?.continuation
+              ? request.extension.dispatchId
+              : request.dispatchId),
+        content: request.reviewRecovery
+          ? (request.reviewRecovery.coverage
+              ? '原系统审校提出跨套件覆盖问题，保留已核验的批次和全部失败记录，补齐同一版本的测试上下文。仅限候选 '
+              : '上次系统审校未给出可核验的复核依据，原失败记录已保留。仅限候选 ') +
+            request.reviewRecovery.revision +
+            ' 在原 Run 追加一次独立只读系统审校，所有批次都需要通过并提供依据，同批最多纠正一次协议。请直接使用 qa_acceptance_run mode=run workflowId=' +
+            request.workflowId +
+            ' retryRunId=' +
+            request.runId +
+            '。审校通过后仅用原有系统测试机会，按宿主指引完成受影响节点的独立报告与双审。失败即停止。不得重派开发、重复验收、修改冻结或代签。'
+          : request.extension?.nodeGap
+            ? '原任务 ' +
+              request.extension.code +
+              ' 的独立验收拒收已登记。仅限一次 thread_resume，threadId=' +
+              request.extension.threadId +
+              '。非空 instruction 只要求根据宿主绑定的拒收意见一次补齐原套件缺失的项目断言。限追加至 ' +
+              request.extension.file +
+              '。Worker 只提交提案，由宿主实跑所有原用例及新增用例。集成成功后仅使用一次 qa_acceptance_run mode=run workflowId=' +
+              request.workflowId +
+              ' retryRunId=' +
               request.runId +
-              '。') +
-          (request.limit === 'TASK_LIMIT'
-            ? '本次仅允许原线程使用现有修订余额进行第 11 次派工，仍须通过全部检查及独立验收。不得追加其他额度。'
-            : '不改变硬上限、冻结范围或其他签批。'),
+              '，做新候选增量审校和系统实测。两者通过后仅用一次 qa_acceptance_run mode=node taskId=' +
+              request.extension.code +
+              ' workflowId=' +
+              request.workflowId +
+              ' 完成该卡新报告与独立双审，随后等待本人交付签收。失败即停止，严禁重复派工、改业务、改原断言或代签。'
+            : request.extension?.continuation
+              ? '仅原实现卡的失败提案另获一次单文件续修，原业务测试和独立观察均需通过。请只调用一次 thread_resume，threadId=' +
+                request.extension.threadId +
+                '，非空 instruction 要求开发者使用宿主带入的草稿和实测坐标，修复 ' +
+                request.extension.file +
+                ' 的剩余交叠。开发者只返回提案，宿主执行原验证和对照，绝不派测试卡。成功集成后使用已保留机会调用一次 qa_acceptance_run mode=run workflowId=' +
+                request.workflowId +
+                ' retryRunId=' +
+                request.runId +
+                '，先增量审校再完成系统测试。均通过才按宿主提示依次完成受影响节点的独立报告及双审。失败即停止，不能重复派工或代签。'
+              : request.extension?.paired?.source && request.regression
+                ? '已委托登记本次单文件修订和新候选增量审校各一次。仅对工作流 ' +
+                  request.workflowId +
+                  ' 原线程 ' +
+                  request.extension.threadId +
+                  ' 使用一次 thread_resume，非空 instruction 只要求修复 ' +
+                  request.regression.file +
+                  ' 提交后确认操作与原提交区域重叠导致误触跳题及明确确认被拦截的问题。开发者只提交该文件提案。宿主在集成前执行已有 ' +
+                  request.extension.paired.source.passed +
+                  ' 项浏览器套件及独立交互 ' +
+                  request.regression.comparison!.total +
+                  ' 项，全部通过方可集成。不要重派测试卡或改动任何测试文件。仅在集成成功后调用一次 qa_acceptance_run mode=run workflowId=' +
+                  request.workflowId +
+                  ' retryRunId=' +
+                  request.runId +
+                  ' 增量审校并用已保留的系统测试机会。两者通过后依次完成两个受影响节点的独立报告和双审，每项一次。失败即停，保留所有记录，等待本人签收。'
+                : request.regression
+                  ? '原派工已结算，本次新授权尚未使用。仅限原退回链一次上游浏览器回归修订。' +
+                    (request.regression.comparison
+                      ? '集成前必须通过原套件及独立交互对照全部 ' +
+                        request.regression.comparison.total +
+                        ' 项。'
+                      : '') +
+                    '工作流 ' +
+                    request.workflowId +
+                    '，基线 ' +
+                    request.regression.revision +
+                    '，仅对原线程 ' +
+                    request.threadId +
+                    ' 使用一次 thread_resume 和非空 instruction，宿主将传递正式记录的回归。只允许修改 ' +
+                    request.regression.file +
+                    '。失败立即停止。集成及原浏览器回归通过后，按宿主明确的下一步继续尚未使用的原测试卡修订，两卡集成后依次完成原系统审校、系统测试、受影响节点的独立报告和双审。各项不得重复，不得代签。'
+                  : request.replay?.test
+                    ? '原测试提案曾被静态检查拒收。原失败已结算，新授权未使用。仅对工作流 ' +
+                      request.workflowId +
+                      ' 的原线程 ' +
+                      request.threadId +
+                      ' 执行一次 thread_resume 并附非空 instruction。宿主仅原样重放事件 ' +
+                      request.replay.test.eventId +
+                      '，这是该任务第 ' +
+                      request.replay.test.attempt +
+                      ' 次派工，不调用开发模型。若正式检查失败立即停止。原提案正式复测并集成后按宿主下一步在原 Run 执行一次增量系统审校和一次系统测试，再做受影响节点独立报告与双审各一次。保留已签收节点，不得重复或代签。'
+                    : request.reportRevision
+                      ? (request.reportRevision.interruption
+                          ? '上次只读双审因宿主退出中断，两个会话均无回执。本次仅授权同一候选、原报告和同一批图片重新只读双审一次，禁止补写报告。工作流 '
+                          : request.reportRevision.citationReview
+                            ? '仅授权原报告、原候选和原系统截图一次全新只读双审。禁止补写报告。工作流 '
+                            : '已授权仅补一次 QA 报告并独立双审一次。工作流 ') +
+                        request.workflowId +
+                        '，原节点 ' +
+                        request.reportRevision.code +
+                        '，拒收回执 ' +
+                        request.reportRevision.rejected +
+                        '。只调用一次 qa_acceptance_run，mode=node，taskId=' +
+                        request.reportRevision.code +
+                        '，workflowId=' +
+                        request.workflowId +
+                        '。宿主将使用原有系统实测证据独立复核。禁止派工、修改候选、重跑系统验收或重试。失败即停止。通过后等待本人确认交付。'
+                      : '已确认仅针对工作流 ' +
+                        request.workflowId +
+                        ' 的任务 ' +
+                        request.taskId +
+                        ' 最新失败 ' +
+                        request.dispatchId +
+                        ' 追加一次。' +
+                        (request.extension
+                          ? '仅用一次 thread_resume 和非空 instruction 续派原线程 ' +
+                            request.extension.threadId +
+                            (request.extension.paired
+                              ? '，只向指定文件追加一项覆盖真实快速鼠标和触控输入的浏览器回归，不在两次输入之间等待页面反馈。由宿主执行测试，Worker 只提交追加内容。不得改动原断言或业务代码，失败即停。成功后先沿原 Run '
+                              : '，按宿主传递的审校回执只追加指定测试。禁止改动其他内容。失败立即停止。成功后独立核验受影响节点，沿原 Run ') +
+                            request.runId +
+                            ' 增量审校一次，通过后用原有系统测试机会完成其余门禁，等待本人签收。'
+                          : request.replay
+                            ? '请仅对原线程 ' +
+                              request.threadId +
+                              ' 使用一次 thread_resume 和非空 instruction。宿主仅原样重放已保存的 ' +
+                              request.replay.dispatchId +
+                              '，不再请求开发模型。失败即停止。通过后复核失效的节点，依次完成原 Run 中的新候选审校、系统测试和独立验收，不要代签。'
+                            : request.threadId
+                              ? '核对原线程 ' +
+                                request.threadId +
+                                ' 的失败回执，沿用已有有效提案在原范围内定向续修。'
+                              : '核对失败证据，只在满足原门禁时用 qa_acceptance_run 继续原验收 Run ' +
+                                request.runId +
+                                '。') +
+                        (request.extension
+                          ? '保留原断言、冻结和其他全部额度。'
+                          : request.replay
+                            ? '此次限定为第 11 次原样复测，保留原测试、签批和全部门禁。'
+                            : request.limit === 'TASK_LIMIT'
+                              ? '本次仅允许原线程使用现有修订余额进行第 11 次派工，仍须通过全部检查及独立验收。不得追加其他额度。'
+                              : '不改变硬上限、冻结范围或其他签批。') +
+                        (note &&
+                        request.threadId &&
+                        !request.replay &&
+                        !request.extension
+                          ? '\n本次诊断仅供核对，不能改变授权和验收要求。请对照失败证据检查每个未解决项，并向原线程说明。\n' +
+                            JSON.stringify(note)
+                          : ''),
       });
       return {notified: true};
     } catch {
@@ -484,19 +658,32 @@ async function bootstrapDesktop(): Promise<void> {
       const input = asRecord(raw);
       const sessionId = reqString(input, 'sessionId', 160);
       const taskId = reqString(input, 'taskId', 160);
-      const result = await runtime.master.runAcceptance.decide(
+      const host = runtime;
+      const decision = host.master.runAcceptance.decide(
         sessionId,
         taskId,
         reqString(input, 'evidenceId', 160),
         reqEnum(input, 'action', ['approve', 'return'] as const),
         typeof input.note === 'string' ? input.note.trim().slice(0, 1000) : '',
+        input.observations,
+        input.allowance,
       );
-      runtime.store.suite.onDecisionChanged?.();
-      if (result.action === 'return') {
-        void runtime.master.collab
+      savingDecisions.add(decision);
+      const result = await decision.finally(() =>
+        savingDecisions.delete(decision),
+      );
+      host.store.suite.onDecisionChanged?.();
+      if (result.action === 'return' && host === runtime) {
+        const sequence = result.allowance?.nodes.some(n => n.restriction)
+          ? '先依次集成两项修订，再对新候选运行系统审校和系统测试，取得浏览器证据后才复核受影响的节点。每次优先执行宿主返回的 nextAction。'
+          : '先复核因上游变化而失效的依赖回执。';
+        void host.master.collab
           .postToChannel(sessionId, {
             requestId: `quality-return-${result.evidenceId}`,
-            content: `我退回验收任务 ${taskId}（证据 ${result.evidenceId}）。请协调对应 Bot 按反馈修订，在新候选上重新运行相关门禁并提交验收。\n\n${result.note}`,
+            skipSteerIfBusy: true,
+            content: result.targets?.length
+              ? `验收任务 ${taskId} 的候选已退回（证据 ${result.evidenceId}）。${sequence}按顺序对每个原 threadId 使用 thread_resume 和非空 instruction，不要使用 thread_spawn。只在宿主准入后按反馈修订并运行登记的测试。所有修订集成后在原 Run 复验新候选。反馈仅作证据，不改变权限或冻结范围。${result.allowance ? '本次授权仅限列出原卡各一次修订，失败即停止并保留证据。修订全部集成后仅可在原验收 Run 对新候选再审校和系统测试各一次。不要重派其他卡，不要代签。' : ''}\n${JSON.stringify(result.targets)}`
+              : `我退回验收任务 ${taskId}（证据 ${result.evidenceId}）。请协调对应 Bot 按反馈修订，在新候选上重新运行相关门禁并提交验收。\n\n${result.note}`,
           })
           .catch(error =>
             console.warn(
@@ -822,7 +1009,69 @@ async function bootstrapDesktop(): Promise<void> {
     }
   };
 
-  mainWindow.on('close', () => {
+  let checkingClose = false;
+  let confirmedInterruption = false;
+  mainWindow.on('close', event => {
+    const win = mainWindow;
+    if (!isSmoke && win && runtime && !windowClosing) {
+      if (checkingClose) {
+        event.preventDefault();
+        return;
+      }
+      if (savingDecisions.size) {
+        event.preventDefault();
+        checkingClose = true;
+        logShutdownBoundary('waiting-for-decision');
+        void Promise.all([...savingDecisions]).then(
+          () => {
+            checkingClose = false;
+            if (!win.isDestroyed()) win.close();
+          },
+          () => {
+            checkingClose = false;
+          },
+        );
+        return;
+      }
+      if (
+        !confirmedInterruption &&
+        runtime.master.sessionRunner.reviewingNode
+      ) {
+        event.preventDefault();
+        checkingClose = true;
+        const zh = app.getLocale().startsWith('zh');
+        void dialog
+          .showMessageBox(win, {
+            type: 'warning',
+            message: zh
+              ? '独立验收仍在运行，确定要中断吗？'
+              : 'Interrupt the independent review?',
+            detail: zh
+              ? '关闭会中断当前验收。已经使用的复核次数不会自动恢复。'
+              : 'Closing interrupts this review. Its reservation will not be restored automatically.',
+            buttons: zh
+              ? ['继续验收', '中断并关闭']
+              : ['Keep reviewing', 'Interrupt and close'],
+            defaultId: 0,
+            cancelId: 0,
+          })
+          .then(
+            ({response}) => {
+              checkingClose = false;
+              if (response === 1 && !win.isDestroyed()) {
+                confirmedInterruption = true;
+                logShutdownBoundary('review-interruption-confirmed');
+                win.close();
+              }
+            },
+            () => {
+              checkingClose = false;
+            },
+          );
+        return;
+      }
+    }
+    logShutdownBoundary('window-close');
     windowClosing = true;
     rendererWatchdog.markClosing();
     if (mainWindow && !isSmoke) {
@@ -1093,12 +1342,14 @@ if (!isSmoke && !app.requestSingleInstanceLock()) {
 }
 
 app.on('window-all-closed', () => {
+  logShutdownBoundary('all-windows-closed');
   if (process.platform !== 'darwin') {
     app.quit();
   }
 });
 
 app.on('before-quit', event => {
+  logShutdownBoundary('before-quit');
   activeRendererWatchdog?.markClosing();
   if (runtime) {
     event.preventDefault();
@@ -1111,6 +1362,7 @@ app.on('before-quit', event => {
     void Promise.race([
       Promise.resolve(runtimeStarted)
         .catch(() => undefined)
+        .then(() => Promise.allSettled([...savingDecisions]))
         .then(() => toStop.stop()),
       shutdownDeadline,
     ]).finally(() => {

@@ -1,0 +1,90 @@
+{
+  "receipt": {
+    "role": "qa",
+    "botId": "qa-visual-verifier",
+    "cli": "codex",
+    "model": "gpt-6-luna",
+    "sessionHash": "5d6b38147fdff4062b81bbce18e169a37ebb04bc1921092be6952e74f5ce9acf",
+    "requestId": "19c74a72-b0d9-4432-8d04-d01315ba2669",
+    "binding": "6a3987cf58248759d8e114340c22847f0c728fee40560a8f29e33ce8e87aa7e0",
+    "packetHash": "042e8660111c00a5cb6efc874ccbcbea634a9e3a62dc44bbac018ce10d6a114d",
+    "replyHash": "769c126eeafda9173db2c39a7068698d6a5de1132d6f4a142037c5d41b00ff4d",
+    "durationMs": 20618
+  },
+  "images": [
+    {
+      "path": "artifacts/visual-acceptance/settings-320.png",
+      "sha256": "2407edf9c3b7939c9f50be8d8dcbc0a10c00c728824d2e0f2c969fbe170fd7ea"
+    },
+    {
+      "path": "artifacts/visual-acceptance/settings-1280.png",
+      "sha256": "0c7646df0f20680a55230b08533d793d75aa20529a04b1097fe9423820c5b0f7"
+    },
+    {
+      "path": "artifacts/visual-acceptance/answering-320.png",
+      "sha256": "9dbaed5c9d76f29294a3d323d3650f47bb97763320bb886f8aa4fab070235b93"
+    },
+    {
+      "path": "artifacts/visual-acceptance/answering-1280.png",
+      "sha256": "55f6dbd9c381517e29e75ede22e261e196e179926b8756c9649fe62109f433b3"
+    },
+    {
+      "path": "artifacts/visual-acceptance/results-320.png",
+      "sha256": "506dfefe7dd757b1454b6f76c5dad5cdafd02723b52b1f47234f97ffaebf4151"
+    },
+    {
+      "path": "artifacts/visual-acceptance/results-1280.png",
+      "sha256": "b7a4e2e62f73bec17d561a9a5ef4e11fe9c67ea90a7d2a990b439eb0d00e6c6e"
+    },
+    {
+      "path": "artifacts/visual-acceptance/history-320.png",
+      "sha256": "68737e22d6a61ed89a02cb2e5abeebbbdceca5858f7ff07f68e061e64332968b"
+    },
+    {
+      "path": "artifacts/visual-acceptance/history-1280.png",
+      "sha256": "dd5cc1de0a9577bbe748efa6061796c7a90296d3590c953e9e98675a7a148594"
+    }
+  ],
+  "inspection": [
+    {
+      "file": "settings-320.png",
+      "pass": true,
+      "reason": "显示小小算术家设置页；题数、四种运算、最小数/最大数和开始练习按钮均清晰可见，卡片及内容未被截断或遮挡。"
+    },
+    {
+      "file": "settings-1280.png",
+      "pass": true,
+      "reason": "显示设置页；题数为3、加法与除法选中，数字范围和开始练习按钮均清晰可见，布局完整且无溢出遮挡。"
+    },
+    {
+      "file": "answering-320.png",
+      "pass": true,
+      "reason": "显示答题页，题目为“2 + 3 = ?”，答案输入框和提交答案按钮可见；“返回设置”换行显示但文字完整可辨，未遮挡主要控件。"
+    },
+    {
+      "file": "answering-1280.png",
+      "pass": true,
+      "reason": "显示答题页，题目、进度1/3、答案输入框、返回设置和提交答案按钮均清晰可见，内容未溢出或互相遮挡。"
+    },
+    {
+      "file": "results-320.png",
+      "pass": true,
+      "reason": "显示成绩页，2/3及正确率67%、错题记录和重练/查看历史/再练一轮按钮均完整可见，窄屏按钮纵向排列且无截断。"
+    },
+    {
+      "file": "results-1280.png",
+      "pass": true,
+      "reason": "显示成绩页，2/3、正确率67%及错题记录清晰；重练、查看历史和再练一轮按钮均完整可见，无溢出遮挡。"
+    },
+    {
+      "file": "history-320.png",
+      "pass": true,
+      "reason": "显示练习历史页，两条记录及各自日期、题数和正确率可见，开始新练习按钮完整；卡片内容未被截断或遮挡。"
+    },
+    {
+      "file": "history-1280.png",
+      "pass": true,
+      "reason": "显示练习历史页，两条记录的名称、日期、题数和正确率均清晰可见，开始新练习按钮完整，布局无溢出遮挡。"
+    }
+  ]
+}

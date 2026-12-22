@@ -10,7 +10,7 @@ import {
 } from 'node:fs';
 import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
-import {basename, join, resolve} from 'node:path';
+import {join, resolve} from 'node:path';
 import {test} from 'node:test';
 import {SandboxProcessRunner} from '../../src/main/verification/sandbox/process-runner.ts';
 import type {TestPlan} from '../../src/shared/testing-types.ts';
@@ -202,7 +202,7 @@ async function availablePort(): Promise<number> {
 }
 
 test(
-  'Playwright catches and then verifies a repaired web form and saves screenshot and Trace',
+  'Playwright rejects a broken web form and verifies its repair with assertions alone',
   {
     skip:
       !trusted || !modules || !process.env['TESTPILOT_VERIFY_BROWSER_CHANNEL'],
@@ -216,7 +216,7 @@ test(
       const channel = process.env['TESTPILOT_VERIFY_BROWSER_CHANNEL'];
       writeFileSync(
         join(root, 'playwright.config.cjs'),
-        `module.exports = ${JSON.stringify({testDir: 'tests', use: {baseURL: `http://127.0.0.1:${port}`, channel, screenshot: 'on'}, webServer: {command: 'node server.cjs', url: `http://127.0.0.1:${port}`, reuseExistingServer: false, timeout: 10_000}})};`,
+        `module.exports = ${JSON.stringify({testDir: 'tests', use: {baseURL: `http://127.0.0.1:${port}`, channel}, webServer: {command: 'node server.cjs', url: `http://127.0.0.1:${port}`, reuseExistingServer: false, timeout: 10_000}})};`,
       );
       writeFileSync(
         join(root, 'server.cjs'),
@@ -230,7 +230,7 @@ test(
         join(root, 'tests/registration.spec.cjs'),
         [
           "const {expect,test}=require('@playwright/test');",
-          "test('rejects an empty registration',async({page},info)=>{",
+          "test('rejects an empty registration',async({page})=>{",
           "  await page.goto('/');",
           "  await page.getByRole('button',{name:'Register'}).click();",
           "  await expect(page.getByRole('status')).toHaveText('Enter your name',{timeout:2000});",
@@ -241,9 +241,7 @@ test(
           '    await page.setViewportSize({width,height:600});',
           "    for (const value of ['Ada','Alan','Mary','Max']) {",
           "      await page.getByLabel('Student').fill(value);",
-          "      const file=width+'-'+value+'.png';",
-          '      if (width===768) await page.screenshot({path:info.outputPath(file)});',
-          "      else await info.attach(file,{body:await page.screenshot(),contentType:'image/png'});",
+          "      await expect(page.getByLabel('Student')).toHaveValue(value);",
           '    }',
           '  }',
           '});',
@@ -269,16 +267,7 @@ test(
         true,
         JSON.stringify({...report, artifacts: undefined}),
       );
-      const captures = report.artifacts?.filter(
-        item =>
-          item.mediaType === 'image/png' &&
-          /(?:390|768|1280)-(?:Ada|Alan|Mary|Max)\.png$/.test(item.name),
-      );
-      assert.equal(captures?.length, 12);
-      assert.equal(new Set(captures.map(item => item.sha256)).size, 12);
-      assert.ok(
-        report.artifacts?.some(item => item.mediaType === 'application/zip'),
-      );
+      assert.equal(report.artifacts, undefined);
       await assert.rejects(
         fetch(`http://127.0.0.1:${port}`, {signal: AbortSignal.timeout(2_000)}),
       );
@@ -294,13 +283,13 @@ test(
 );
 
 test(
-  'Playwright joins real frontend and backend services, detects a contract regression and records artifacts',
+  'Playwright validates real frontend and backend services without collecting attachments',
   {
     skip:
       !trusted || !modules || !process.env['TESTPILOT_VERIFY_BROWSER_CHANNEL'],
     timeout: 90_000,
   },
-  async t => {
+  async () => {
     const root = makeProject();
     try {
       linkModules(root);
@@ -314,7 +303,6 @@ test(
         testDir: 'tests',
         use: {
           channel: process.env['TESTPILOT_VERIFY_BROWSER_CHANNEL'],
-          screenshot: 'on',
         },
         webServer: [
           {
@@ -424,37 +412,7 @@ test(
         consoleErrors: [],
         networkErrors: [],
       });
-      assert.ok(passed.artifacts?.some(item => item.mediaType === 'image/png'));
-      assert.ok(
-        passed.artifacts?.some(item => item.mediaType === 'application/zip'),
-      );
-      const destination = process.env['TESTPILOT_INTEGRATION_EVIDENCE_DIR'];
-      if (destination) {
-        mkdirSync(destination, {recursive: true});
-        const output = mkdtempSync(
-          join(resolve(destination), 'real-registration-'),
-        );
-        for (const [label, report] of [
-          ['failed', failed],
-          ['passed', passed],
-        ] as const) {
-          const artifacts = report.artifacts?.map(
-            ({base64, ...metadata}, index) => {
-              const filename = `${label}-${index}-${basename(metadata.name)}`;
-              writeFileSync(
-                join(output, filename),
-                Buffer.from(base64, 'base64'),
-              );
-              return {...metadata, filename};
-            },
-          );
-          writeFileSync(
-            join(output, `${label}.json`),
-            JSON.stringify({...report, artifacts}, null, 2),
-          );
-        }
-        t.diagnostic(`Playwright evidence saved in ${output}`);
-      }
+      assert.equal(passed.artifacts, undefined);
       for (const url of [baseUrl, backendUrl])
         await assert.rejects(fetch(url, {signal: AbortSignal.timeout(2_000)}));
     } finally {

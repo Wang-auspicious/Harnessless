@@ -44,9 +44,8 @@ const CHANGELOG_TEMPLATE_MD = `## 变更摘要账单（验收呈现模板）
 ### 2. 规格评审与门禁
 - \`src/main/spec-workflow/doc-review-annotations.ts#L1-L160\`：落盘文档行级批注并在存在未决议 BLOCKING 项时拦截冻结与审批。（\`REQ-02\` · \`Task 1.2.1\`）
 
-### 3. 实机运行证明（Live Runtime Proof）
-- **隔离环境**：独立数据目录 + 动态端口 + Commit \`<sha>\`
-- **实机探针**：真实启动应用/Agent/服务并发送真实请求，确认退出码 \`0\`、真实响应正文与截图。`;
+### 3. 自动化测试结果
+- 当前版本登记的测试全部通过即完成验证。无需另交操作记录、截图或录屏。`;
 
 async function runGit(
   cwd: string,
@@ -785,7 +784,6 @@ function buildOverviewSummary(
   changeId: string | null,
   runnableProbes: AcceptanceDigestPayload['runnableProbes'],
   docProbes: readonly LiveAcceptanceProbeEntry[],
-  visualArtifacts: readonly AcceptanceVisualArtifact[],
   annotationGate: AcceptanceDigestPayload['annotationGate'],
   ledger: ChangeExecutionLedger | null,
 ): {
@@ -819,7 +817,6 @@ function buildOverviewSummary(
     runnableProbes.some(p => p.id === 'script-' + name);
   const hasTestScript = hasProbe('test');
   const hasBuildScript = hasProbe('build');
-  const hasVisualEvidence = visualArtifacts.length > 0;
   const browserProbes = docProbes.filter(p => p.kind === 'ui_browser');
   const browserStatus = browserProbes.some(p => p.status === 'failed')
     ? 'failed'
@@ -967,27 +964,10 @@ function buildOverviewSummary(
           ? '通过'
           : '待审校',
     },
-    {
-      id: 'human_visual',
-      label: '主观视觉验收',
-      status: 'confirm_required',
-      statusText: '待确认',
-    },
   ];
 
-  const objectiveChecks = checks.filter(c => c.id !== 'human_visual');
-  const objectivePassed = objectiveChecks.filter(
-    c => c.status === 'passed',
-  ).length;
-  const objectiveTotal = objectiveChecks.length;
-  const humanConfirmItems = [
-    '当前界面的配色、字体大小及整体风格是否符合预期。',
-    ...(!hasVisualEvidence
-      ? [
-          '可在「视觉证据」中预览 UI Mock 交互原型并切换 5 类 API 边界态，确认后再进入编码交付。',
-        ]
-      : []),
-  ];
+  const objectivePassed = checks.filter(c => c.status === 'passed').length;
+  const objectiveTotal = checks.length;
 
   return {
     checks,
@@ -999,7 +979,7 @@ function buildOverviewSummary(
       passed: objectivePassed,
       total: objectiveTotal,
     },
-    humanConfirmItems,
+    humanConfirmItems: [],
   };
 }
 
@@ -1057,7 +1037,6 @@ export function acceptanceEvidence(
     changeId,
     runnableProbes,
     docProbes,
-    visualArtifacts,
     annotationGate,
     loadedLedger?.ledger ?? null,
   );

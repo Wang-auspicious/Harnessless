@@ -4,6 +4,7 @@ import {readReviewPage} from '../../src/main/codex/codex-review-files.ts';
 import {missingTestTitles} from '../../src/main/bots/scoped-bot-edit.ts';
 import {scopedTestCases} from '../../src/main/spec-workflow/frozen-execution.ts';
 import {testFindings} from '../../src/main/verification/testing/quality-findings.ts';
+import {executeAcceptancePipeline} from '../../src/main/verification/testing/acceptance-pipeline.ts';
 import {decideTestGate} from '../../src/main/verification/testing/report.ts';
 import {TaskGitCandidate} from '../../src/main/git/task-git-candidate.ts';
 import {
@@ -156,7 +157,6 @@ const criteria = [
 ];
 const acceptancePlan = {
   criteria,
-  visualNotApplicable: 'Library with no user interface.',
   policy: {
     schemaVersion: 2,
     tasks: {
@@ -516,6 +516,14 @@ test('combines real operations', () => assert.equal(add(add(2, 3), add(1, 4)), 1
     done(failing);
     assert.equal(orch.getDispatch(failing.dispatch.id)?.status, 'completed');
     assert.equal(orch.getTask(module.id)?.status, 'failed');
+    assert.equal(
+      (await quality.reusableRejection(session.id, module.id))?.id,
+      failed.id,
+    );
+    assert.equal(
+      await quality.reusableRejection(session.id, module.id, runId),
+      undefined,
+    );
     assert.throws(() => dispatch(integration.id), /incomplete dependencies/);
     assert.throws(() => dispatch(review.id), /incomplete dependencies/);
     await assert.rejects(
@@ -565,18 +573,21 @@ test('combines real operations', () => assert.equal(add(add(2, 3), add(1, 4)), 1
     });
     assert.equal(mixedFailures.decision, 'REVIEW_REQUIRED');
     assert.equal(mixedFailures.passed, false);
+    assert.equal(mixedFailures.defect?.observedCaseFailure, true);
+    const corrupt = decideTestGate({
+      ...entry.report,
+      plan,
+      exitCode: 1,
+      cases: [{...cases[0]!, status: 'failed'}],
+      reportError: 'incomplete test report',
+    });
+    assert.equal(corrupt.decision, 'REVIEW_REQUIRED');
+    assert.equal(corrupt.defect?.observedCaseFailure, undefined);
     const gate = decideTestGate({...entry.report, plan, cases});
     assert.equal(gate.acceptance[criterion.id], 'not_run');
     assert.equal(gate.decision, 'FAIL');
     const reports = [{...entry, report: {...entry.report, ...gate, cases}}];
-    const gaps = testFindings(
-      'missing',
-      reports,
-      [],
-      selected.suites,
-      new Map(),
-      [],
-    );
+    const gaps = testFindings('missing', reports, [], selected.suites, []);
     const gap = gaps[0]!;
     const missing = {
       ...passed,
@@ -615,14 +626,8 @@ test('combines real operations', () => assert.equal(add(add(2, 3), add(1, 4)), 1
       undefined,
     );
     assert.equal(
-      testFindings(
-        passed.id,
-        passed.reports,
-        gaps,
-        selected.suites,
-        new Map(),
-        [],
-      )[0]?.verification?.evidenceId,
+      testFindings(passed.id, passed.reports, gaps, selected.suites, [])[0]
+        ?.verification?.evidenceId,
       passed.id,
     );
     done(retried);
@@ -640,6 +645,8 @@ test('combines real operations', () => assert.equal(add(add(2, 3), add(1, 4)), 1
       integrated?.reports.map(item => item.key),
       ['@integration/total', 'Arithmetic/Add'],
     );
+    assert.equal(integrated?.reports[1]?.reusedFrom, passed.id);
+    assert.equal(integrated?.reports[0]?.reusedFrom, undefined);
     done(integrating);
     assert.equal(orch.getTask(review.id)?.status, 'ready');
     const firstReview = dispatch(review.id);
@@ -731,7 +738,74 @@ test('combines real operations', () => assert.equal(add(add(2, 3), add(1, 4)), 1
       (await quality.card(session.id, acceptance.id)).status,
       'BLOCKED',
     );
+    assert.notEqual(candidate.tree, integrated?.tree);
+    assert.deepEqual(candidate.reports.map(r => r.key).sort(), [
+      '@integration/total',
+      'Arithmetic/Add',
+    ]);
+    for (const entry of candidate.reports) {
+      assert.equal(entry.reusedFrom, undefined);
+      assert.equal(entry.report.exitCode, 0);
+      assert.equal(entry.report.decision, 'PASS');
+    }
+    const activeLocale = process.env.LC_ALL;
+    try {
+      process.env.LC_ALL = activeLocale === 'C' ? 'en_US' : 'C';
+      await assert.rejects(
+        quality.prepareRetry(session.id, module.id),
+        /正在执行/,
+      );
+      assert.equal(orch.getTask(module.id)?.status, 'completed');
+    } finally {
+      if (activeLocale === undefined) delete process.env.LC_ALL;
+      else process.env.LC_ALL = activeLocale;
+    }
     done(system);
+    const automatic = store.v4.createSession({
+      hubId: hub.id,
+      repoId: repo.id,
+      workspacePath: workspace,
+      title: 'Registered tests',
+      sessionKind: 'workspace',
+      mode: 'team',
+      executionMode: 'local',
+    });
+    const verify = () =>
+      executeAcceptancePipeline({
+        workflow: specs.getWorkflow(workflow.id),
+        sessionId: automatic.id,
+        title: 'Verify arithmetic',
+        orch,
+        acceptance: quality,
+        qaProvider: 'codex',
+      });
+    const outcome = await verify();
+    assert.equal(outcome.ok, true, JSON.stringify(outcome));
+    assert.equal(outcome.status, 'REVIEW_REQUIRED');
+    assert.ok('taskId' in outcome && outcome.taskId);
+    const tested = await quality.card(automatic.id, outcome.taskId);
+    assert.equal(tested.evidence?.decision, 'PASS');
+    assert.equal(tested.checkout, workspace);
+    assert.deepEqual(tested.evidence.files, []);
+    assert.equal(tested.evidence.reports.length, 2);
+    assert.ok(
+      tested.evidence.reports.every(r => r.reusedFrom && r.report.passed),
+    );
+    assert.deepEqual(tested.history, []);
+    const repeat = await verify();
+    assert.ok('evidenceId' in repeat);
+    assert.equal(repeat.evidenceId, tested.evidence.id);
+    delete process.env.HARNESSLESS_ALLOW_TRUSTED_TESTPILOT;
+    try {
+      await assert.rejects(
+        quality.prepareRetry(session.id, acceptance.id),
+        /TestPilot/,
+      );
+      assert.equal(orch.getTask(acceptance.id)?.status, 'completed');
+      assert.equal(quality.latest(acceptance.id)?.id, candidate.id);
+    } finally {
+      process.env.HARNESSLESS_ALLOW_TRUSTED_TESTPILOT = '1';
+    }
     const dir = 'artifacts/verification/task-1/' + candidate.id;
     const archiveFile = dir + '/testpilot.json';
     const root = join(temp, 'archive');
@@ -817,14 +891,10 @@ test('combines real operations', () => assert.equal(add(add(2, 3), add(1, 4)), 1
       join(workspace, 'math.mjs'),
       'export const add = (a, b) => 0;\n',
     );
-    assert.equal(
-      (await quality.card(session.id, acceptance.id)).status,
-      'STALE',
-    );
-    assert.equal(
-      (await quality.card(session.id, acceptance.id)).history[0]?.evidenceId,
-      candidate.id,
-    );
+    const stale = await quality.card(session.id, acceptance.id);
+    assert.equal(stale.status, 'STALE');
+    assert.equal(stale.checkout, undefined);
+    assert.equal(stale.history[0]?.evidenceId, candidate.id);
     const candidateGit = new TaskGitCandidate(new SandboxProcessRunner());
     const testFile = 'tests/add.test.mjs';
     const filePath = join(workspace, testFile);

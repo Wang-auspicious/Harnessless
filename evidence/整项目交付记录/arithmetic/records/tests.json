@@ -1,0 +1,383 @@
+[
+  {
+    "revision": "06e92e8cdde871b30fa15ac2e21c9fa228bf99d1",
+    "tree": "0c7d6c9add3854a3851df8f78c851b3955484eab",
+    "tests": [
+      {
+        "key": "Math/Unit",
+        "exit": 0,
+        "passed": true,
+        "cases": [
+          {
+            "name": "accepts valid settings",
+            "file": "tests/math.test.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "rejects non-object settings with TypeError",
+            "file": "tests/math.test.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "rejects non-positive or non-integer question counts with RangeError",
+            "file": "tests/math.test.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "rejects empty or unsupported operation sets with TypeError",
+            "file": "tests/math.test.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "rejects missing, non-integer, or reversed ranges with RangeError",
+            "file": "tests/math.test.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "independent validator catches a mutated frozen invariant",
+            "file": "tests/math.test.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "generates configured question count within range using selected operations",
+            "file": "tests/math.test.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "generates valid questions for every operation and respects subtraction and division constraints",
+            "file": "tests/math.test.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "rejects settings that cannot produce any valid question and invalid random values",
+            "file": "tests/math.test.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "scores correct and incorrect submissions once and derives isolated retry questions",
+            "file": "tests/math.test.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "reports no wrong answers for a fully correct exercise and does not create retry questions",
+            "file": "tests/math.test.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "generates valid arithmetic questions within configured bounds",
+            "file": "tests/math.test.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "scores submitted answers once and derives wrong-answer retry questions",
+            "file": "tests/math.test.mjs",
+            "status": "passed"
+          }
+        ],
+        "defect": null
+      },
+      {
+        "key": "Storage/Persistence",
+        "exit": 0,
+        "passed": true,
+        "cases": [
+          {
+            "name": "保存完成记录后可读取相同记录",
+            "file": "tests/storage.test.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "无效 JSON 降级为空历史且不崩溃",
+            "file": "tests/storage.test.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "存储读取或写入异常安全降级",
+            "file": "tests/storage.test.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "重复 ID 保存保持幂等且不产生副本",
+            "file": "tests/storage.test.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "负例：独立历史校验器拒绝违反唯一 ID 不变量的输出",
+            "file": "tests/storage.test.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "persists and reads exercise history with safe storage failure handling",
+            "file": "tests/storage.test.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "skips malformed history records, warns, and preserves complete records including empty question lists",
+            "file": "tests/storage.test.mjs",
+            "status": "passed"
+          }
+        ],
+        "defect": null
+      },
+      {
+        "key": "History/Concurrency",
+        "exit": 0,
+        "passed": true,
+        "cases": [
+          {
+            "name": "两页从同一旧历史交错保存后保留全部唯一记录",
+            "file": "tests/history-concurrency.spec.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "localStorage 正常和异常时页面均可启动",
+            "file": "tests/history-concurrency.spec.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "preserves concurrent history writes from two contexts",
+            "file": "tests/history-concurrency.spec.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "answer flow requires explicit submission and preserves later wrong-answer feedback",
+            "file": "tests/history-concurrency.spec.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "final answer feedback requires a separate result-view action",
+            "file": "tests/history-concurrency.spec.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "验收 320/1280 视口布局与键盘焦点",
+            "file": "tests/history-concurrency.spec.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "两页先读同一旧记录，经可控屏障交错保存并幂等去重",
+            "file": "tests/history-concurrency.spec.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "real app server supports the exercise, retry, independent history records, and malformed-history warning",
+            "file": "tests/history-concurrency.spec.mjs",
+            "status": "passed"
+          }
+        ],
+        "defect": null
+      },
+      {
+        "key": "Browser/Visual",
+        "exit": 0,
+        "passed": true,
+        "cases": [
+          {
+            "name": "captures dated screenshots and independently inspects all required viewport pages",
+            "file": "tests/visual-acceptance.spec.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "reviews delivery scope and confirms no unauthorized Git operation or out-of-scope material access is recorded",
+            "file": "tests/visual-acceptance.spec.mjs",
+            "status": "passed"
+          }
+        ],
+        "defect": null
+      }
+    ]
+  },
+  {
+    "revision": "06e92e8cdde871b30fa15ac2e21c9fa228bf99d1",
+    "tree": "0c7d6c9add3854a3851df8f78c851b3955484eab",
+    "tests": [
+      {
+        "key": "Math/Unit",
+        "exit": 0,
+        "passed": true,
+        "cases": [
+          {
+            "name": "accepts valid settings",
+            "file": "tests/math.test.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "rejects non-object settings with TypeError",
+            "file": "tests/math.test.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "rejects non-positive or non-integer question counts with RangeError",
+            "file": "tests/math.test.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "rejects empty or unsupported operation sets with TypeError",
+            "file": "tests/math.test.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "rejects missing, non-integer, or reversed ranges with RangeError",
+            "file": "tests/math.test.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "independent validator catches a mutated frozen invariant",
+            "file": "tests/math.test.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "generates configured question count within range using selected operations",
+            "file": "tests/math.test.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "generates valid questions for every operation and respects subtraction and division constraints",
+            "file": "tests/math.test.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "rejects settings that cannot produce any valid question and invalid random values",
+            "file": "tests/math.test.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "scores correct and incorrect submissions once and derives isolated retry questions",
+            "file": "tests/math.test.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "reports no wrong answers for a fully correct exercise and does not create retry questions",
+            "file": "tests/math.test.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "generates valid arithmetic questions within configured bounds",
+            "file": "tests/math.test.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "scores submitted answers once and derives wrong-answer retry questions",
+            "file": "tests/math.test.mjs",
+            "status": "passed"
+          }
+        ],
+        "defect": null
+      },
+      {
+        "key": "Storage/Persistence",
+        "exit": 0,
+        "passed": true,
+        "cases": [
+          {
+            "name": "保存完成记录后可读取相同记录",
+            "file": "tests/storage.test.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "无效 JSON 降级为空历史且不崩溃",
+            "file": "tests/storage.test.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "存储读取或写入异常安全降级",
+            "file": "tests/storage.test.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "重复 ID 保存保持幂等且不产生副本",
+            "file": "tests/storage.test.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "负例：独立历史校验器拒绝违反唯一 ID 不变量的输出",
+            "file": "tests/storage.test.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "persists and reads exercise history with safe storage failure handling",
+            "file": "tests/storage.test.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "skips malformed history records, warns, and preserves complete records including empty question lists",
+            "file": "tests/storage.test.mjs",
+            "status": "passed"
+          }
+        ],
+        "defect": null
+      },
+      {
+        "key": "History/Concurrency",
+        "exit": 1,
+        "passed": false,
+        "cases": [
+          {
+            "name": "两页从同一旧历史交错保存后保留全部唯一记录",
+            "file": "tests/history-concurrency.spec.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "localStorage 正常和异常时页面均可启动",
+            "file": "tests/history-concurrency.spec.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "preserves concurrent history writes from two contexts",
+            "file": "tests/history-concurrency.spec.mjs",
+            "status": "failed"
+          },
+          {
+            "name": "answer flow requires explicit submission and preserves later wrong-answer feedback",
+            "file": "tests/history-concurrency.spec.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "final answer feedback requires a separate result-view action",
+            "file": "tests/history-concurrency.spec.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "验收 320/1280 视口布局与键盘焦点",
+            "file": "tests/history-concurrency.spec.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "两页先读同一旧记录，经可控屏障交错保存并幂等去重",
+            "file": "tests/history-concurrency.spec.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "real app server supports the exercise, retry, independent history records, and malformed-history warning",
+            "file": "tests/history-concurrency.spec.mjs",
+            "status": "passed"
+          }
+        ],
+        "defect": {
+          "category": "UNKNOWN",
+          "route": "review",
+          "summary": "Required tests failed. Review assertion expectations against the frozen specification."
+        },
+        "log": "urrency--952b0-ry-writes-from-two-contexts\\trace.zip\n    Usage:\n\n        npx playwright show-trace ..\\forge-testpilot-rbBeoy\\browser\\tests-history-concurrency--952b0-ry-writes-from-two-contexts\\trace.zip\n\n    ────────────────────────────────────────────────────────────────────────────────────────────────\n\n\n[4/8] tests\\history-concurrency.spec.mjs:144:1 › answer flow requires explicit submission and preserves later wrong-answer feedback\n[5/8] tests\\history-concurrency.spec.mjs:175:1 › final answer feedback requires a separate result-view action\n[6/8] tests\\history-concurrency.spec.mjs:199:1 › 验收 320/1280 视口布局与键盘焦点\n[7/8] tests\\history-concurrency.spec.mjs:261:1 › 两页先读同一旧记录，经可控屏障交错保存并幂等去重\n[8/8] tests\\history-concurrency.spec.mjs:317:1 › real app server supports the exercise, retry, independent history records, and malformed-history warning\n  1 failed\n    tests\\history-concurrency.spec.mjs:71:1 › preserves concurrent history writes from two contexts \n  7 passed (55.4s)\n"
+      },
+      {
+        "key": "Browser/Visual",
+        "exit": 0,
+        "passed": true,
+        "cases": [
+          {
+            "name": "captures dated screenshots and independently inspects all required viewport pages",
+            "file": "tests/visual-acceptance.spec.mjs",
+            "status": "passed"
+          },
+          {
+            "name": "reviews delivery scope and confirms no unauthorized Git operation or out-of-scope material access is recorded",
+            "file": "tests/visual-acceptance.spec.mjs",
+            "status": "passed"
+          }
+        ],
+        "defect": null
+      }
+    ]
+  }
+]

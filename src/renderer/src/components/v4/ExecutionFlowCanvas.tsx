@@ -900,9 +900,21 @@ export function ExecutionFlowCanvas({
     [flowInput],
   );
 
+  // Archived plans and document writers are outside the current execution graph.
+  const drawerPreview =
+    focusedTask?.historyId || focusedTask?.phaseCode === 'DOC'
+      ? focusedTask
+      : null;
+
   useEffect(() => {
     if (focusedTask) {
       setDrillNodeId(null);
+      setInspectorTab('summary');
+      setInspectorCollapsed(false);
+      if (drawerPreview) {
+        setSelectedNodeId(null);
+        return;
+      }
       const matchedNode = overview.nodes.find(
         n =>
           n.linkedTaskId === focusedTask.id ||
@@ -919,10 +931,8 @@ export function ExecutionFlowCanvas({
           setSelectedNodeId('sub:' + child.id);
         }
       }
-      setInspectorTab('summary');
-      setInspectorCollapsed(false);
     }
-  }, [focusedTask, overview.nodes, effectiveParsedTasksMd]);
+  }, [focusedTask, drawerPreview, overview.nodes, effectiveParsedTasksMd]);
 
   const persistedCheckpointIds = useMemo(
     () =>
@@ -1148,10 +1158,11 @@ export function ExecutionFlowCanvas({
     });
   }, []);
 
-  const effectiveSelectedId =
-    (selectedNodeId && activeLevel.nodes.some(n => n.id === selectedNodeId)
-      ? selectedNodeId
-      : activeLevel.nodes[0]?.id) ?? null;
+  const effectiveSelectedId = drawerPreview
+    ? null
+    : ((selectedNodeId && activeLevel.nodes.some(n => n.id === selectedNodeId)
+        ? selectedNodeId
+        : activeLevel.nodes[0]?.id) ?? null);
 
   const selectedNode =
     activeLevel.nodes.find(n => n.id === effectiveSelectedId) ?? null;
@@ -1187,7 +1198,8 @@ export function ExecutionFlowCanvas({
     (activeLevel.level === 'overview' && selectedTask?.markdown) ||
     buildNodeMarkdownSummary(
       selectedNode,
-      focusedTask?.id === selectedNode?.linkedTaskId ? focusedTask : null,
+      drawerPreview ??
+        (focusedTask?.id === selectedNode?.linkedTaskId ? focusedTask : null),
       language,
     );
 
@@ -1260,11 +1272,16 @@ export function ExecutionFlowCanvas({
   }, [activeLevel, overview, selectedNode, flowInput]);
 
   const taskVirtualPath = useMemo(() => {
-    const slug = (selectedTask?.code || selectedNode?.id || 'task')
+    const slug = (
+      drawerPreview?.code ||
+      selectedTask?.code ||
+      selectedNode?.id ||
+      'task'
+    )
       .replace(/[^a-zA-Z0-9._-]+/g, '-')
       .toLowerCase();
     return `tasks/${slug}.md`;
-  }, [selectedTask?.code, selectedNode?.id]);
+  }, [drawerPreview?.code, selectedTask?.code, selectedNode?.id]);
 
   const handleCopySummary = (): void => {
     void navigator.clipboard.writeText(summaryMarkdown).then(
@@ -1792,13 +1809,15 @@ export function ExecutionFlowCanvas({
                   name={inspectorCollapsed ? 'CaretRight' : 'CaretDown'}
                   size="xs"
                 />
-                {selectedNode ? (
+                {selectedNode && !drawerPreview ? (
                   <span className="eflow-doc-crumb-icon" aria-hidden="true">
                     {renderFlowNodeIcon(selectedNode, theme, 14)}
                   </span>
                 ) : null}
-                <strong title={selectedNode?.title || ''}>
-                  {selectedNode?.title || '—'}
+                <strong
+                  title={drawerPreview?.code || selectedNode?.title || ''}
+                >
+                  {drawerPreview?.code || selectedNode?.title || '—'}
                 </strong>
               </button>
             </div>
@@ -1833,7 +1852,8 @@ export function ExecutionFlowCanvas({
                 </div>
               ) : null}
 
-              {selectedNode &&
+              {!drawerPreview &&
+              selectedNode &&
               isRollbackableNode(selectedNode, persistedCheckpointIds) ? (
                 <button
                   type="button"
@@ -1852,7 +1872,9 @@ export function ExecutionFlowCanvas({
                 </button>
               ) : null}
 
-              {selectedNode?.linkedThreadId && onSelectLiveThread ? (
+              {!drawerPreview &&
+              selectedNode?.linkedThreadId &&
+              onSelectLiveThread ? (
                 <button
                   type="button"
                   className="eflow-action-icon-btn"
@@ -1863,7 +1885,7 @@ export function ExecutionFlowCanvas({
                 </button>
               ) : null}
 
-              {selectedNode?.linkedTaskId && onRetryTask ? (
+              {!drawerPreview && selectedNode?.linkedTaskId && onRetryTask ? (
                 <button
                   type="button"
                   className="eflow-action-icon-btn"
@@ -1995,7 +2017,19 @@ export function ExecutionFlowCanvas({
                     data-testid="flow-task-md-summary"
                   >
                     <MarkdownFrontmatterBlock
-                      fields={parsedSummary.fields}
+                      fields={
+                        drawerPreview
+                          ? [
+                              {
+                                key: drawerPreview.historyId
+                                  ? 'history'
+                                  : 'phase',
+                                value: drawerPreview.phaseTitle,
+                              },
+                              ...parsedSummary.fields,
+                            ]
+                          : parsedSummary.fields
+                      }
                       testId="flow-task-frontmatter"
                     />
                     <MpMarkdown

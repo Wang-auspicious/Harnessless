@@ -16,6 +16,8 @@ export function nodeAcceptanceLabel(
   language: string,
 ) {
   if (!item.acceptance) return '';
+  if (item.acceptance.state === 'review' && item.acceptance.previouslyPassed)
+    return language === 'en' ? 'Passed before · Recheck' : '曾通过 · 待复验';
   const labels = {
     ready: ['待执行', 'Ready'],
     waiting: ['等前置', 'Waiting'],
@@ -115,6 +117,48 @@ export interface ParsedTaskMdStage {
   readonly stageId: string;
   readonly name: string;
   readonly gate?: string;
+}
+
+export function plannedTaskSteps(
+  lines: readonly string[],
+  row: ParsedTaskMdItem,
+) {
+  const steps: string[] = [];
+  for (let i = row.lineNumber; i < lines.length; i++) {
+    const match = /^ {2}- (.+)$/.exec(lines[i]!);
+    if (!match) break;
+    steps.push(match[1]!);
+  }
+  return steps;
+}
+
+export function taskCardEntries(markdown: string) {
+  const entries: {title: string; checked?: boolean}[] = [];
+  let inSteps = false;
+  let fenced = false;
+  for (const line of markdown.split(/\r?\n/)) {
+    if (/^\s*(?:```|~~~)/.test(line)) {
+      fenced = !fenced;
+      continue;
+    }
+    if (fenced) continue;
+    if (/^#{1,6}\s/.test(line)) {
+      inSteps =
+        /^#{1,6}\s+(?:\d+[.、)]\s*)?(?:具体任务内容|任务步骤|实施步骤|执行步骤|工作步骤|implementation steps|steps)(?:$|[\s:：（(])/i.test(
+          line,
+        );
+      continue;
+    }
+    if (!inSteps) continue;
+    const step = /^(?:[-*]\s+\[([ xX])\]|\d+[.)、])\s+(.+?)\s*$/.exec(line);
+    if (!step) continue;
+    entries.push({
+      title: step[2]!,
+      checked:
+        step[1] === undefined ? undefined : step[1].toLowerCase() === 'x',
+    });
+  }
+  return entries;
 }
 
 export function taskCardFile(id: string, explicit?: string | null) {

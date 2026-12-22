@@ -19,11 +19,17 @@ import {
 } from 'node:fs';
 import {dirname, join, relative, isAbsolute} from 'node:path';
 import {boundTaskExecution} from '../spec-workflow/frozen-execution.ts';
+import {frozenTestFiles} from '../spec-workflow/initial-verification.ts';
+import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
+import type {QualityExecution} from '../../shared/quality-acceptance.ts';
+import {acceptanceSpecDigest} from '../verification/testing/acceptance-plan.ts';
+import {isCompleteTestPass} from '../verification/testing/report.ts';
 import {parseBotRoomSessionId} from '../../shared/bot-group.ts';
 import type {SessionJournalEntry} from '../../shared/session-journal-types.ts';
 import type {ForgeStore} from '../persistence/database.ts';
 import {
   parseTasksMarkdown,
+  taskCardEntries,
   taskCardFile,
 } from '../orchestration/spec-task-graph.ts';
 import {
@@ -44,6 +50,7 @@ import {
   nodeRepairFindings,
   historicalSignoffs,
   nodeAcceptancePlan,
+  originalTestInputs,
 } from '../verification/testing/node-acceptance.ts';
 import {SessionJournalStore} from './session-journal-store.ts';
 import {draftDocumentWorkflow} from '../spec-workflow/draft-document-gate.ts';
@@ -64,6 +71,7 @@ interface RawPhaseSeed {
 }
 
 export interface ProjectSessionPlanOptions {
+  readonly repairThreadId?: string;
   readonly channelId?: string;
   readonly journalStore?: SessionJournalStore;
   readonly workspacePath?: string;
@@ -207,20 +215,29 @@ function buildTaskSeed(
 function parseSnapshotPhases(
   payload: Record<string, unknown>,
   fallbackTs: string,
+  appendTo: readonly PlanUpdatePhaseInput[] = [],
 ): RawPhaseSeed[] {
-  if (Array.isArray(payload.phases) && payload.phases.length > 0) {
-    const phases: RawPhaseSeed[] = [];
-    for (const rawPhase of payload.phases) {
+  const offset = appendTo.reduce(
+    (max, phase) => Math.max(max, phase.order ?? 0),
+    appendTo.length,
+  );
+  const existingIds = new Set(appendTo.map(p => p.id));
+  const phases: RawPhaseSeed[] = [];
+  const rawPhases = Array.isArray(payload.phases) ? payload.phases : [];
+  if (rawPhases.length) {
+    for (const rawPhase of rawPhases) {
       if (!rawPhase || typeof rawPhase !== 'object') continue;
       const pRec = rawPhase as Record<string, unknown>;
+      if (existingIds.has(trimStr(pRec.id))) continue;
       const rawTasks = Array.isArray(pRec.tasks) ? pRec.tasks : [];
       if (rawTasks.length === 0) continue;
       const order =
+        !offset &&
         typeof pRec.order === 'number' &&
         Number.isFinite(pRec.order) &&
         pRec.order > 0
           ? Math.floor(pRec.order)
-          : phases.length + 1;
+          : offset + phases.length + 1;
       const phase: RawPhaseSeed = {
         id: trimStr(pRec.id) || `phase-${order}`,
         title: formatPhaseTitle(order, trimStr(pRec.title) || `Phase ${order}`),
@@ -238,14 +255,20 @@ function parseSnapshotPhases(
       }
       if (phase.tasks.length > 0) phases.push(phase);
     }
-    if (phases.length > 0) return phases.sort((a, b) => a.order - b.order);
+    phases.sort((a, b) => a.order - b.order);
   }
 
-  if (Array.isArray(payload.items) && payload.items.length > 0) {
+  if (
+    !phases.length &&
+    !(offset && rawPhases.length) &&
+    Array.isArray(payload.items) &&
+    payload.items.length > 0
+  ) {
     const phaseMap = new Map<string, RawPhaseSeed>();
     for (const rawItem of payload.items) {
       if (!rawItem || typeof rawItem !== 'object') continue;
       const item = rawItem as Record<string, unknown>;
+      if (existingIds.has(trimStr(item.phaseId))) continue;
       const rawText = trimStr(item.title ?? item.content);
       if (!rawText) continue;
       const bracket = rawText.match(/^\[([^\]]+)\]\s*(.+)$/);
@@ -256,7 +279,7 @@ function parseSnapshotPhases(
       const phaseKey = trimStr(item.phaseId) || phaseLabel.toLowerCase();
       let phase = phaseMap.get(phaseKey);
       if (!phase) {
-        const order = phaseMap.size + 1;
+        const order = offset + phaseMap.size + 1;
         phase = {
           id: trimStr(item.phaseId) || `phase-${order}`,
           title: formatPhaseTitle(order, phaseLabel),
@@ -274,14 +297,42 @@ function parseSnapshotPhases(
       );
       if (task) phase.tasks.push(task);
     }
-    return Array.from(phaseMap.values()).filter(p => p.tasks.length > 0);
+    phases.push(
+      ...Array.from(phaseMap.values()).filter(p => p.tasks.length > 0),
+    );
   }
 
-  return [];
+  // Older appends changed only order, leaving the heading and local task numbers behind.
+  const used = new Set(appendTo.flatMap(p => p.tasks.map(t => t.code)));
+  const prefix = /^(Phase\s*|阶段\s*P?|P)([1-9]\d*)(?=\s|[:：·-]|$)/i;
+  return phases.map(phase => {
+    const oldOrder = prefix.exec(phase.title)?.[2];
+    const title =
+      Number(oldOrder) < phase.order
+        ? phase.title.replace(prefix, (_, label: string) => label + phase.order)
+        : phase.title;
+    const tasks = phase.tasks.map((task, index) => {
+      const local = /^Task (\d+)\.\d+$/.exec(task.code);
+      let code = task.code;
+      if (
+        local &&
+        (used.has(code) || (title !== phase.title && local[1] === oldOrder))
+      ) {
+        let n = index + 1;
+        do {
+          code = normalizeTaskCode(null, phase.order, n++);
+        } while (used.has(code));
+      }
+      used.add(code);
+      return {...task, phaseTitle: title, code};
+    });
+    return {...phase, title, tasks};
+  });
 }
 
 export function normalizePlanUpdatePayload(
   rawArgs: unknown,
+  priorPhases: readonly PlanUpdatePhaseInput[] = [],
 ): NormalizedPlanUpdatePayload | null {
   if (!rawArgs || typeof rawArgs !== 'object') return null;
   const record = rawArgs as Record<string, unknown>;
@@ -324,8 +375,13 @@ export function normalizePlanUpdatePayload(
     }
   }
 
-  const parsed = parseSnapshotPhases(record, new Date().toISOString());
-  if (parsed.length === 0) return null;
+  const appendTo = record.mode === 'append_phase' ? priorPhases : [];
+  const parsed = parseSnapshotPhases(
+    record,
+    new Date().toISOString(),
+    appendTo,
+  );
+  if (!parsed.length && !appendTo.length) return null;
 
   const phases: PlanUpdatePhaseInput[] = parsed.map(phase => ({
     id: phase.id,
@@ -350,8 +406,9 @@ export function normalizePlanUpdatePayload(
     })),
   }));
 
-  const items = conversationPlanItems(phases);
-  return items.length > 0 ? {phases, items} : null;
+  const merged = [...appendTo, ...phases];
+  const items = conversationPlanItems(merged);
+  return items.length > 0 ? {phases: merged, items} : null;
 }
 
 function taskRange(code?: string) {
@@ -680,29 +737,12 @@ function readTaskSpecMarkdown(
 function taskCardSteps(task: SessionPlanTaskItem): SessionPlanTaskItem[] {
   if (!task.markdown || task.parentId) return [];
   const steps: SessionPlanTaskItem[] = [];
-  let inSteps = false;
-  let fenced = false;
-  for (const line of task.markdown.split(/\r?\n/)) {
-    if (/^\s*(?:```|~~~)/.test(line)) {
-      fenced = !fenced;
-      continue;
-    }
-    if (fenced) continue;
-    if (/^#{1,6}\s/.test(line)) {
-      inSteps =
-        /^#{1,6}\s+(?:\d+[.、)]\s*)?(?:具体任务内容|任务步骤|实施步骤|执行步骤|工作步骤|implementation steps|steps)(?:$|[\s:：（(])/i.test(
-          line,
-        );
-      continue;
-    }
-    if (!inSteps) continue;
-    const step = /^(?:[-*]\s+\[([ xX])\]|\d+[.)、])\s+(.+?)\s*$/.exec(line);
-    if (!step) continue;
+  for (const step of taskCardEntries(task.markdown)) {
     const number = steps.length + 1;
     steps.push({
       id: task.id + '/step-' + number,
       code: task.code + ' · ' + number,
-      title: step[2]!,
+      title: step.title,
       parentId: task.id,
       phaseId: task.phaseId,
       phaseTitle: task.phaseTitle,
@@ -711,12 +751,12 @@ function taskCardSteps(task: SessionPlanTaskItem): SessionPlanTaskItem[] {
       reqIds: task.reqIds,
       updatedAt: task.updatedAt,
       status:
-        step[1] === undefined
+        step.checked === undefined
           ? task.status
-          : step[1].toLowerCase() === 'x'
+          : step.checked
             ? 'completed'
             : 'pending',
-      ...(number > 1 && step[1] === undefined
+      ...(number > 1 && step.checked === undefined
         ? {deps: [steps[number - 2]!.id]}
         : {}),
     });
@@ -777,6 +817,9 @@ function parseSpecTasksMarkdown(
       ...(item.checkpointId ? {checkpointId: item.checkpointId} : {}),
       ...(item.reqIds.length > 0 ? {reqIds: item.reqIds} : {}),
       ...(item.scope && item.scope.length > 0 ? {fileScope: item.scope} : {}),
+      ...(item.inputs?.length
+        ? {testInputs: originalTestInputs(item, parsed.tasks)}
+        : {}),
       ...(item.depsDeclared || item.deps.length ? {deps: item.deps} : {}),
       ...(item.verifyCommand ? {verifyCommand: item.verifyCommand} : {}),
       ...(specDoc.specFile ? {specFile: specDoc.specFile} : {}),
@@ -971,7 +1014,7 @@ function threadPhase(
       .length,
     tasks: threads.map((th, idx) => ({
       id: th.id,
-      code: `Task 1.${idx + 1}`,
+      code: authoring ? `DOC-${idx + 1}` : `Task 1.${idx + 1}`,
       title: th.title || th.id,
       ...(th.goal.trim() ? {description: th.goal.trim()} : {}),
       phaseId: id,
@@ -1297,6 +1340,60 @@ function coversDraftTasks(
   });
 }
 
+function passedSystemTests(
+  store: ForgeStore,
+  sessionId: string,
+  workflow: RequirementSpecWorkflow,
+) {
+  if (
+    !workflow.repoId ||
+    !workflow.freezeManifest ||
+    !workflow.integrity?.ok ||
+    !tableExists(store, 'orch_quality_attempts') ||
+    !tableExists(store, 'chief_thread_events')
+  )
+    return;
+  const latest = store.db
+    .prepare(
+      `SELECT a.report_json, t.status, d.status AS dispatch_status
+     FROM orch_quality_attempts a
+     JOIN orch_task_quality q ON q.task_id=a.task_id
+     JOIN orch_tasks t ON t.id=a.task_id JOIN orch_runs r ON r.id=t.run_id
+     JOIN orch_dispatches d ON d.id=a.dispatch_id AND d.task_id=t.id
+     WHERE r.session_id=? AND json_extract(q.binding_json,'$.workflowId')=?
+       AND json_extract(q.binding_json,'$.stage')='system'
+       AND json_extract(q.binding_json,'$.candidateThreadId') IS NULL
+     ORDER BY a.rowid DESC LIMIT 1`,
+    )
+    .get(sessionId, workflow.id);
+  if (latest?.status !== 'completed' || latest.dispatch_status !== 'completed')
+    return;
+  const result = JSON.parse(String(latest.report_json)) as QualityExecution;
+  if (
+    result.decision !== 'PASS' ||
+    result.specDigest !== acceptanceSpecDigest(workflow) ||
+    !result.reports?.length ||
+    result.reports.some(({report}) => !isCompleteTestPass(report))
+  )
+    return;
+  const head = store.db
+    .prepare(
+      `SELECT json_extract(e.data_json,'$.commit') AS revision, json_extract(e.data_json,'$.tree') AS tree
+     FROM chief_thread_events e JOIN chief_threads t ON t.id=e.thread_id
+     WHERE e.kind='frozen-integration' AND t.session_id=? AND t.repo_id=?
+       AND json_extract(e.data_json,'$.workflowId')=? AND json_extract(e.data_json,'$.frozenAt')=?
+     ORDER BY e.id DESC LIMIT 1`,
+    )
+    .get(
+      sessionId,
+      workflow.repoId,
+      workflow.id,
+      workflow.freezeManifest.frozenAt,
+    );
+  if (head?.revision === result.revision && head.tree === result.tree)
+    return result.id;
+}
+
 export function projectSessionPlan(
   store: ForgeStore,
   sessionId: string,
@@ -1470,6 +1567,9 @@ export function projectSessionPlan(
   }
 
   const missingIdentity = new Map<string, string>();
+  const passedTests = new Map<string, string>();
+  const systemTests =
+    handedOff && draft ? passedSystemTests(store, sessionId, draft) : undefined;
   if (phases.length === 0 && diskSpecPhases.length > 0) {
     source = 'spec_tasks';
     updatedAt = frozen?.frozenAt ?? diskSpecUpdatedAt;
@@ -1489,17 +1589,56 @@ export function projectSessionPlan(
                 workflowId: draft.id,
               });
               const integratedTree = row?.receipt?.tree;
+              if (
+                row?.unchanged &&
+                row.status === 'ready' &&
+                row.receipt &&
+                (systemTests ||
+                  (row.receipt.taskTest &&
+                    (row.receipt.taskTest === task.verifyCommand ||
+                      row.receipt.taskTest === row.receipt.command) &&
+                    frozenTestFiles(row.receipt.taskTest).length)) &&
+                draft.integrity?.ok &&
+                !task.stale &&
+                !task.writerBusy
+              )
+                passedTests.set(
+                  task.id,
+                  systemTests ?? String(row.receipt.eventId),
+                );
+              // Admission claims the thread before dispatch. Check repair eligibility against the unchanged candidate.
+              const retain =
+                row?.retainedFailure ||
+                (row?.unchanged &&
+                  row.id === options?.repairThreadId &&
+                  row.status === 'running');
+              const reviewable =
+                !task.writerBusy &&
+                !task.stale &&
+                ((row?.receipt?.local &&
+                  row.unchanged &&
+                  task.status !== 'blocked' &&
+                  task.status !== 'in_progress') ||
+                  (retain &&
+                    (task.status === 'failed' ||
+                      (row?.status === 'paused' && task.status === 'blocked') ||
+                      task.status === 'in_progress')));
               if (row?.legacyTree) missingIdentity.set(task.id, row.legacyTree);
               return row
                 ? {
                     ...task,
                     integratedTree,
+                    reportedComplete:
+                      row.unchanged &&
+                      (row.status === 'ready' || row.retainedFailure),
                     linkedThreadId: String(row.id),
-                    status: frozen
-                      ? task.status
-                      : integratedTree || task.status === 'completed'
-                        ? ('completed' as const)
-                        : mapThreadStatusToPlanStatus(String(row.status)),
+                    status: reviewable
+                      ? ('in_review' as const)
+                      : frozen
+                        ? task.status
+                        : integratedTree || task.status === 'completed'
+                          ? ('completed' as const)
+                          : mapThreadStatusToPlanStatus(String(row.status)),
                   }
                 : task;
             }),
@@ -1535,16 +1674,19 @@ export function projectSessionPlan(
           current.excluded.length
             ? 'pending'
             : current.check;
+        const localReceipt =
+          current.reviewStamp && localTaskAuthor(store, current)
+            ? current.reviewStamp
+            : undefined;
+        if (!current.active && check === 'passed' && localReceipt)
+          passedTests.set(task.id, localReceipt);
         return {
           ...task,
           workflowId: draft.id,
           linkedThreadId: current.threadId,
           writerBusy: current.active,
           localCheck: current.active ? undefined : check,
-          localReceipt:
-            current.reviewStamp && localTaskAuthor(store, current)
-              ? current.reviewStamp
-              : undefined,
+          localReceipt,
           status: current.active
             ? 'in_progress'
             : check === 'passed'
@@ -1623,6 +1765,7 @@ export function projectSessionPlan(
         : reviewRound !== undefined
           ? 'changes_requested'
           : undefined,
+      passedTests,
     );
   }
   const previousPlans: SessionPlanHistoryEntry[] = [];
@@ -1763,6 +1906,22 @@ export interface IntegratedRepairSource {
     commit: string;
     tree: string;
     previousCommit: string;
+    extraNodeRepairs?: number;
+    contextRetry?: boolean;
+    observationRetry?: boolean;
+    reproduction?: import('../verification/testing/candidate-return.ts').RegressionProof;
+    comparison?: import('../verification/testing/candidate-return.ts').ReturnComparison;
+    browserRegression?: string;
+    protectedCases?: readonly string[];
+    restriction?: import('../../shared/quality-acceptance.ts').ReturnFile;
+    testExtension?: import('../../shared/quality-acceptance.ts').TestExtension;
+    replay?: import('../../shared/quality-acceptance.ts').ReplayProposal & {
+      blocked: string;
+      model: string;
+      cli: string;
+      sessionHash: string;
+    };
+    reason: string;
     evidenceId: string;
     issueId: string;
     lane: 'business' | 'acceptance';
@@ -1787,6 +1946,7 @@ export function failedIntegratedNode(
   const plan = projectSessionPlan(store, sessionId, {
     workspacePath: workspace,
     channelId: String(thread.channel_id),
+    repairThreadId: threadId,
   });
   if (
     !plan.changeId ||
@@ -1802,9 +1962,24 @@ export function failedIntegratedNode(
       )
   )
     return;
+  const system = acceptance
+    ?.directedRepairs(sessionId, cp.workflowId)
+    .find(
+      r =>
+        r.threadId === threadId &&
+        r.taskId === cp.taskId &&
+        r.previousCommit === cp.commit,
+    );
   if (
+    !system?.restriction &&
+    !system?.testExtension?.paired?.source &&
     plan.phases.some(p =>
-      p.tasks.some(t => t.id === cp.code && t.acceptance?.state === 'failed'),
+      p.tasks.some(
+        t =>
+          t.id === cp.code &&
+          t.acceptance?.state === 'failed' &&
+          !t.acceptance.reportFollowup,
+      ),
     ) &&
     failedCandidateCheck(
       store,
@@ -1822,6 +1997,7 @@ export function failedIntegratedNode(
     return {
       commit: String(cp.commit),
       previousCommit: String(cp.commit),
+      integratedTree: String(cp.tree),
       taskId: String(cp.taskId),
       failures: nodeRepairFindings(
         plan.phases.flatMap(p => p.tasks),
@@ -1829,14 +2005,6 @@ export function failedIntegratedNode(
       ),
       system: undefined,
     };
-  const system = acceptance
-    ?.directedRepairs(sessionId, cp.workflowId)
-    .find(
-      r =>
-        r.threadId === threadId &&
-        r.taskId === cp.taskId &&
-        r.previousCommit === cp.commit,
-    );
   if (system)
     return {
       commit: system.commit,

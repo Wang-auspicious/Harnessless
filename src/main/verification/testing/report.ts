@@ -2,6 +2,7 @@ import type {
   TestCaseResult,
   TestDefect,
   TestPlan,
+  TestRunReport,
   BrowserDiagnostics,
 } from '../../../shared/testing-types.ts';
 
@@ -212,6 +213,18 @@ export function parseTestResult(
   };
 }
 
+export function isCompleteTestPass(report: TestRunReport) {
+  return (
+    report.passed &&
+    report.decision === 'PASS' &&
+    report.exitCode === 0 &&
+    !report.timedOut &&
+    report.cases.length > 0 &&
+    report.cases.every(test => test.status === 'passed') &&
+    Object.values(report.acceptance).every(status => status === 'passed')
+  );
+}
+
 export function decideTestGate(input: {
   readonly plan: TestPlan;
   readonly cases: readonly TestCaseResult[];
@@ -281,6 +294,7 @@ export function decideTestGate(input: {
     defect = {
       category: 'UNKNOWN',
       route: 'review',
+      observedCaseFailure: failed,
       summary: skipped
         ? 'Required tests failed and other cases were skipped. Diagnose the failure first, then rerun the complete suite.'
         : 'Required tests failed. Review assertion expectations against the frozen specification.',

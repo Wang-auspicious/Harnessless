@@ -9,7 +9,13 @@ import {
   verifyStaticEntry,
   verifyLoopbackConflict,
 } from './static-entry-verification.ts';
+import {
+  backgroundTestEnv,
+  checkBackgroundTests,
+} from '../verification/sandbox/chromium.ts';
 import {runCandidateTestSuite} from '../verification/testpilot-candidate.ts';
+import {isCompleteTestPass} from '../verification/testing/report.ts';
+import {withVerificationDirectory} from '../verification/sandbox/verification-directory.ts';
 import {frozenTestFiles, nodeTestFiles} from './initial-verification.ts';
 
 export function browserCases(
@@ -115,6 +121,24 @@ export async function diagnoseSavedTimeout(
     return browserTimeoutStep(report.log, file);
 }
 
+export function assertCompleteNodeTests(cmd: string, stdout: string) {
+  const summary = (label: string) =>
+    Number(
+      stdout.match(
+        new RegExp('^(?:#|ℹ) ' + label + ' ([0-9]+)\\s*$', 'm'),
+      )?.[1],
+    );
+  const passed = summary('pass');
+  if (
+    !(passed > 0) ||
+    passed !== summary('tests') ||
+    ['fail', 'cancelled', 'skipped', 'todo'].some(key => summary(key) !== 0)
+  )
+    throw Error('Incomplete Node test run: ' + cmd);
+}
+
+export type FrozenCheckResult = ProcessRunResult;
+
 export async function runFrozenChecks(
   runner: ISandboxProcessRunner,
   cwd: string,
@@ -122,7 +146,13 @@ export async function runFrozenChecks(
   command: string,
   timeoutMs: number,
   plan?: Pick<FrozenExecution, 'entry' | 'entryCard' | 'taskTest'> &
-    Partial<Pick<FrozenExecution, 'testCases'>>,
+    Partial<Pick<FrozenExecution, 'testCases'>> & {
+      captureNode?: (
+        cmd: string,
+        result: ProcessRunResult,
+        dir: string,
+      ) => void;
+    },
   priorTests: readonly string[] = [],
   signal?: AbortSignal,
   conflictPort?: number,
@@ -130,7 +160,7 @@ export async function runFrozenChecks(
     cmd: string,
     report: import('../../shared/testing-types.ts').TestRunReport,
   ) => void,
-) {
+): Promise<FrozenCheckResult> {
   const run = (cmd: string) =>
     runner.runCommandString(cmd, cwd, timeoutMs, [], signal, {
       repositoryRoot,
@@ -144,6 +174,21 @@ export async function runFrozenChecks(
     throw Error('Invalid frozen test command');
   const checks = new Set(commands.flatMap(cmd => cmd.split(' && ')));
   const check = async (cmd: string): Promise<ProcessRunResult> => {
+    const tests = nodeTestFiles(cmd);
+    if (tests.length) checkBackgroundTests(cwd, tests);
+    if (plan?.captureNode && checks.has(cmd) && tests.length)
+      return withVerificationDirectory('node-proof', async dir => {
+        const result = await runner.run({
+          executable: 'node',
+          args: ['--test', ...tests],
+          extraEnv: {...backgroundTestEnv, TMP: dir, TMPDIR: dir, TEMP: dir},
+          cwd,
+          signal,
+          timeoutMs,
+        });
+        plan.captureNode?.(cmd, result, dir);
+        return result;
+      });
     if (!checks.has(cmd) || !cmd.startsWith('npx playwright test '))
       return run(cmd);
     const files = frozenTestFiles(cmd);
@@ -161,10 +206,7 @@ export async function runFrozenChecks(
         timeoutMs,
       },
     });
-    const ok =
-      report.passed &&
-      report.cases.length > 0 &&
-      report.cases.every(c => c.status === 'passed');
+    const ok = isCompleteTestPass(report);
     capture?.(cmd, report);
     return {
       exitCode: ok ? 0 : 1,
@@ -208,22 +250,10 @@ export async function runFrozenChecks(
     if (step !== first) result = combine(cmd, step);
     if (step.exitCode !== 0 || step.timedOut) return result;
     if (!nodeTestFiles(cmd).length) continue;
-    const summary = (label: string) =>
-      Number(
-        step.stdout.match(
-          new RegExp('^(?:#|ℹ) ' + label + ' ([0-9]+)\\s*$', 'm'),
-        )?.[1],
-      );
-    const passed = summary('pass');
-    if (
-      !(passed > 0) ||
-      passed !== summary('tests') ||
-      ['fail', 'cancelled', 'skipped', 'todo'].some(key => summary(key) !== 0)
-    )
-      throw Error('Incomplete Node test run: ' + cmd);
+    assertCompleteNodeTests(cmd, step.stdout);
   }
   if (conflictPort)
-    return combine(
+    result = combine(
       'Loopback startup and conflict',
       await verifyLoopbackConflict(runner, cwd, conflictPort, signal),
     );

@@ -410,6 +410,7 @@ const PLACEHOLDER_RE = /^(?:（待|\(Pending|待补充|TODO\b|TBD\b|暂缺)/i;
 interface ChannelPostRequest {
   readonly composerRun?: ConversationRunOptions;
   readonly onAccepted?: () => void;
+  readonly onCreated?: (post: CollabPostRecord) => void;
   readonly thinkingLevel?: ChatReasoningEffort;
   readonly channelId?: string;
   readonly content: string;
@@ -418,6 +419,7 @@ interface ChannelPostRequest {
   readonly authorName?: string;
   readonly language?: 'en' | 'zh-CN';
   readonly allowCli?: boolean;
+  readonly skipSteerIfBusy?: boolean;
   readonly requestId?: string;
   readonly quickChatScope?: QuickChatScope;
   readonly quickChatStore?: ForgeStore;
@@ -1951,6 +1953,7 @@ export class RequirementsCollabEngine {
               'INSERT INTO v4_post_run_options(post_id,options_json) VALUES (?,?)',
             )
             .run(created.id, JSON.stringify(input.composerRun));
+        input.onCreated?.(created);
         const userEntry = this.chief.journalStore.upsertStreamItem({
           sessionId,
           channelId,
@@ -2014,6 +2017,7 @@ export class RequirementsCollabEngine {
       ...(input.thinkingLevel ? {thinkingLevel: input.thinkingLevel} : {}),
       ...(input.composerRun ? {composerRun: input.composerRun} : {}),
       allowCli: input.allowCli ?? null,
+      ...(input.skipSteerIfBusy ? {skipSteerIfBusy: true} : {}),
       quickChatSource: quickChatScope ?? null,
     });
     const accepted = this.store.atomic(() => {
@@ -2273,6 +2277,7 @@ export class RequirementsCollabEngine {
       if (
         activeTurn?.state === 'running' &&
         !activeTurn.waitingForChannel &&
+        !input.skipSteerIfBusy &&
         input.allowCli !== false &&
         !input.composerRun?.providerId &&
         !input.composerRun?.claudeTerminal &&

@@ -12,7 +12,11 @@ export type SessionPlanTaskStatus = (typeof SESSION_PLAN_TASK_STATUSES)[number];
 export type SessionPlanSource = 'journal_plan' | 'spec_tasks' | 'threads';
 
 export interface NodeAcceptance {
+  readonly previouslyPassed?: true;
+  readonly canSupplement?: boolean;
+  readonly waitingOn?: string;
   readonly requiresSystemCapture?: boolean;
+  readonly reportFollowup?: 'authorize' | 'evidence' | 'verify' | 'test';
   readonly state:
     'ready' | 'waiting' | 'group' | 'review' | 'passed' | 'failed' | 'held';
   readonly reason: string;
@@ -29,6 +33,7 @@ export interface SessionPlanTaskItem {
   readonly localCheck?: 'pending' | 'failed' | 'passed';
   readonly localReceipt?: string;
   readonly integratedTree?: string;
+  readonly testInputs?: readonly string[];
   readonly id: string;
   readonly code: string;
   readonly parentId?: string;
@@ -216,6 +221,14 @@ export function isSessionPlanStep(task: SessionPlanTaskItem) {
 }
 
 export function isDevelopmentComplete(task: SessionPlanTaskItem): boolean {
+  if (
+    task.integratedTree &&
+    task.reportedComplete &&
+    !task.stale &&
+    task.status === 'failed' &&
+    task.acceptance?.state === 'failed'
+  )
+    return true;
   return (
     !task.stale &&
     task.acceptance?.state !== 'failed' &&
@@ -223,6 +236,18 @@ export function isDevelopmentComplete(task: SessionPlanTaskItem): boolean {
       (task.reportedComplete === true &&
         (task.status === 'pending' || task.status === 'in_review')))
   );
+}
+
+export function planTaskDotStatus(
+  task: SessionPlanTaskItem,
+): SessionPlanTaskStatus {
+  if (isDevelopmentComplete(task)) return 'completed';
+  return !task.stale &&
+    (task.status === 'pending' || task.status === 'in_review') &&
+    task.acceptance?.state === 'review' &&
+    task.acceptance.previouslyPassed
+    ? 'completed'
+    : task.status;
 }
 
 export function displayedPlanProgress(plan: SessionPlanView) {

@@ -1,0 +1,86 @@
+diff --git a/index.html b/index.html
+index df96f9f..2ee4426 100644
+--- a/index.html
++++ b/index.html
+@@ -37,0 +38 @@
++    let currentQuestionState = 'pending';
+@@ -41,2 +42,9 @@
+-    function updateQuestion() { const question = exercise.questions[cursor]; $('#question-text').textContent = `${question.a} ${question.operation} ${question.b} = ?`; $('#progress-label').textContent = `第 ${cursor + 1} 题`; $('#progress-count').textContent = `${cursor + 1} / ${exercise.questions.length}`; $('#progress-bar').style.width = `${(cursor / exercise.questions.length) * 100}%`; $('#answer').value = ''; $('#answer-feedback').textContent = ''; $('#answer').focus(); }
+-    $('#settings-form').addEventListener('submit', (event) => { event.preventDefault(); const form = new FormData(event.currentTarget); const settings = { questionCount: Number(form.get('questionCount')), operations: form.getAll('operation'), min: Number(form.get('min')), max: Number(form.get('max')) }; const error = $('#form-error'); try { exercise = { questions: generateQuestions(settings, undefined, ['+', '-', '*', '/']), submissions: [] }; retry = false; cursor = 0; $('#exercise-type').textContent = '今日练习'; error.hidden = true; location.hash = '答题'; updateQuestion(); } catch (cause) { error.textContent = cause.message.includes('valid question') ? '这个范围暂时无法生成题目，请调整范围或运算。' : '请填写有效题数、至少一种运算及有效范围。'; error.hidden = false; } });
++    function resetAnswerControls() {
++      currentQuestionState = 'pending';
++      $('#answer-button').type = 'submit';
++      $('#answer-button').textContent = '提交答案 →';
++      $('#answer-feedback').textContent = '';
++      $('#answer-feedback').className = 'feedback';
++    }
++    function updateQuestion() { const question = exercise.questions[cursor]; resetAnswerControls(); $('#question-text').textContent = `${question.a} ${question.operation} ${question.b} = ?`; $('#progress-label').textContent = `第 ${cursor + 1} 题`; $('#progress-count').textContent = `${cursor + 1} / ${exercise.questions.length}`; $('#progress-bar').style.width = `${(cursor / exercise.questions.length) * 100}%`; $('#answer').value = ''; $('#answer').focus(); }
++    $('#settings-form').addEventListener('submit', (event) => { event.preventDefault(); const form = new FormData(event.currentTarget); const settings = { questionCount: Number(form.get('questionCount')), operations: form.getAll('operation'), min: Number(form.get('min')), max: Number(form.get('max')) }; const error = $('#form-error'); try { exercise = { questions: generateQuestions(settings), submissions: [] }; retry = false; cursor = 0; currentQuestionState = 'pending'; $('#exercise-type').textContent = '今日练习'; error.hidden = true; location.hash = '答题'; updateQuestion(); } catch (cause) { error.textContent = cause.message.includes('valid question') ? '这个范围暂时无法生成题目，请调整范围或运算。' : '请填写有效题数、至少一种运算及有效范围。'; error.hidden = false; } });
+@@ -45,2 +53,25 @@
+-    $('#answer-form').addEventListener('submit', async (event) => { event.preventDefault(); if (!exercise || exercise.submissions[cursor] !== undefined) return; const value = Number($('#answer').value); if (!Number.isFinite(value)) return; const result = submitAnswer(exercise, cursor, value); if (!result.accepted) return; const feedback = $('#answer-feedback'); feedback.className = `feedback ${result.correct ? 'success' : 'error'}`; feedback.textContent = result.correct ? '答对了，真棒！' : `再接再厉，正确答案是 ${exercise.questions[cursor].answer}。`; $('#answer-button').textContent = cursor === exercise.questions.length - 1 ? '查看成绩' : '下一题 →'; $('#answer-button').onclick = (e) => { e.preventDefault(); cursor += 1; if (cursor >= exercise.questions.length) finish(); else { $('#answer-button').textContent = '提交答案 →'; updateQuestion(); } }; });
+-    $('#retry-button').addEventListener('click', () => { const next = createRetryExercise(exercise); if (!next.questions.length) return; exercise = next; cursor = 0; retry = true; $('#exercise-type').textContent = '错题重练'; location.hash = '答题'; updateQuestion(); });
++    $('#answer-form').addEventListener('submit', async (event) => {
++      event.preventDefault();
++      if (!exercise) return;
++      if (currentQuestionState === 'pending') {
++        if (exercise.submissions[cursor] !== undefined) return;
++        const value = Number($('#answer').value);
++        if (!Number.isFinite(value)) return;
++        const result = submitAnswer(exercise, cursor, value);
++        if (!result.accepted) return;
++        currentQuestionState = 'judged';
++        const feedback = $('#answer-feedback');
++        feedback.className = `feedback ${result.correct ? 'success' : 'error'}`;
++        feedback.textContent = result.correct ? '答对了，真棒！' : `再接再厉，正确答案是 ${exercise.questions[cursor].answer}。`;
++        $('#answer-button').textContent = cursor === exercise.questions.length - 1 ? '查看成绩' : '下一题 →';
++        return;
++      }
++      if (currentQuestionState !== 'judged') return;
++      if (cursor === exercise.questions.length - 1) {
++        await finish();
++        return;
++      }
++      cursor += 1;
++      updateQuestion();
++    });
++    $('#retry-button').addEventListener('click', () => { const next = createRetryExercise(exercise); if (!next.questions.length) return; exercise = next; cursor = 0; retry = true; currentQuestionState = 'pending'; $('#exercise-type').textContent = '错题重练'; location.hash = '答题'; updateQuestion(); });
+diff --git a/src/app.mjs b/src/app.mjs
+index ad1c023..1e3771b 100644
+--- a/src/app.mjs
++++ b/src/app.mjs
+@@ -4 +4 @@ import { fileURLToPath } from 'node:url';
+-import { dirname, resolve } from 'node:path';
++import { dirname, resolve, sep } from 'node:path';
+@@ -32 +32 @@ export function createAppServer() {
+-    const boundary = `${root}/`;
++    const boundary = `${root}${sep}`;
+diff --git a/src/storage.mjs b/src/storage.mjs
+index 3e1f16b..5db57dd 100644
+--- a/src/storage.mjs
++++ b/src/storage.mjs
+@@ -5 +5,10 @@ function validRecord(record) {
+-  return record && typeof record === 'object' && typeof record.id === 'string' && record.id.length > 0;
++  return Boolean(record && typeof record === 'object'
++    && typeof record.id === 'string' && record.id.length > 0
++    && typeof record.completedAt === 'string'
++    && (record.type === 'normal' || record.type === 'retry')
++    && Array.isArray(record.questions)
++    && record.summary && typeof record.summary === 'object'
++    && Number.isFinite(record.summary.correctCount)
++    && Number.isFinite(record.summary.totalCount)
++    && Number.isFinite(record.summary.percentage)
++    && Array.isArray(record.summary.wrongAnswers));
+@@ -30 +39,4 @@ function readList(storage) {
+-        if (Array.isArray(parsed)) records.push(...parsed.filter(validRecord));
++        if (Array.isArray(parsed)) {
++          records.push(...parsed.filter(validRecord));
++          if (parsed.some((record) => !validRecord(record))) errors.push(new TypeError('历史记录格式无效'));
++        }
+diff --git a/tests/visual-acceptance.spec.mjs b/tests/visual-acceptance.spec.mjs
+index 0b035e0..6440b2f 100644
+--- a/tests/visual-acceptance.spec.mjs
++++ b/tests/visual-acceptance.spec.mjs
+@@ -7,0 +8 @@ test.use({ channel: 'msedge' });
++test.use({ launchOptions: { args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1', '--no-proxy-server'] } });
+@@ -343,0 +345 @@ test('captures dated screenshots and independently inspects all required viewpor
++      server.closeAllConnections();

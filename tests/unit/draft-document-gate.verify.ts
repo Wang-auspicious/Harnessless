@@ -174,7 +174,127 @@ import {
   taskPlanErrors,
   normalizeTaskScope,
 } from '../../src/main/spec-workflow/task-plan.ts';
-import {parseTasksMarkdown} from '../../src/main/orchestration/spec-task-graph.ts';
+import {
+  parseTasksMarkdown,
+  taskCardEntries,
+} from '../../src/main/orchestration/spec-task-graph.ts';
+import {
+  backgroundPlanIssues,
+  compactInspectionTask,
+  compactCardIssues,
+  compactTestIssues,
+} from '../../src/main/spec-workflow/compact-acceptance.ts';
+
+test('T1 consolidates hands-on checks after the full dependency graph and preserves module assertions', () => {
+  const manual = '双击 index.html 检查窄屏并保存截图。';
+  const module = (key: string, deps: string[], steps: string[]) => ({
+    key,
+    title: key,
+    deps,
+    steps,
+    scope: [key + '.js', 'tests/' + key + '.test.js'],
+    req: ['REQ-01'],
+    inputs: [],
+    generated: [],
+    verify: 'node --test tests/' + key + '.test.js',
+    limits: '禁止新增浏览器自动化框架。',
+    expected: '模块断言全部通过。',
+  });
+  const engine = module('engine', [], ['复算每道题的答案。']);
+  const page = module(
+    'page',
+    ['engine'],
+    ['用 Node 断言验证页面交互状态。', manual],
+  );
+  page.scope.push('index.html');
+  const app = module('app', ['page'], ['连接页面和生成器并验证换题。', manual]);
+  const render = (compact: boolean) =>
+    renderTaskPlan(
+      {
+        stages: [engine, page, app].map(t => ({
+          name: t.key,
+          gate: t.key,
+          tasks: [t],
+        })),
+      },
+      {
+        changeId: 'math',
+        project: 'math',
+        dependencies: ['spec@1.0.0'],
+        compact,
+      },
+    );
+  const md = render(true);
+  const rows = parseTasksMarkdown(md, 'math').tasks;
+  const cards = taskCardUpdates(md, 'math');
+  assert.deepEqual(
+    rows.map(t => [t.id, t.verifyCommand]),
+    [
+      ['1.1.1', 'node --test tests/engine.test.js'],
+      ['1.2.1', 'node --test tests/page.test.js'],
+      ['1.3.1', 'node --test tests/app.test.js'],
+    ],
+  );
+  assert.equal(
+    compactInspectionTask(
+      rows,
+      t => cards.find(c => c.file === 'tasks/Task-' + t.id + '.md')?.content,
+    ),
+    '1.3.1',
+  );
+  const steps = cards.map(c => taskCardEntries(c.content).map(s => s.title));
+  assert.deepEqual(steps[1], [
+    '用 Node 断言验证页面交互状态。',
+    '模块自动化测试：模块断言全部通过。',
+  ]);
+  const background = '在后台加载 index.html 检查窄屏并保存截图。';
+  assert.ok(steps[2]!.at(-1)!.includes(background));
+  assert.equal(md.split(background).length, 2);
+  assert.ok(!md.includes(manual));
+  assert.equal(
+    compactInspectionTask(rows, t =>
+      cards
+        .find(c => c.file === 'tasks/Task-' + t.id + '.md')
+        ?.content.replace('最终后台验收：', '最终实机验收：'),
+    ),
+    '1.3.1',
+  );
+  const procedures = [
+    '用户双击 index.html 即可离线启动。',
+    '禁止每次重新打开资源管理器。',
+    '每个场景和每个错误分支须从资源管理器重新双击 index.html。',
+    'npx playwright test --headed',
+    '从文件管理器双击 index.html 并检查窄屏。',
+    '用户每次双击 index.html 即可离线启动。',
+  ];
+  assert.deepEqual(
+    backgroundPlanIssues('test.md', procedures.join('\n')).map(
+      i => i.split(' ')[0],
+    ),
+    ['test.md:3', 'test.md:4', 'test.md:5'],
+  );
+  assert.equal(render(false).split(manual).length, 3);
+  const duplicate = cards[1]!.content.replace(
+    '1. 用 Node',
+    '1. ' + manual + '\n2. 用 Node',
+  );
+  assert.ok(compactCardIssues(md, rows[1]!, duplicate).length);
+  const narrative = [
+    '### CP-2：1.2.1 中文练习页',
+    '断言换题后的页面状态。另' + manual,
+    '实机操作由 1.3.1 统一验收。',
+    '~~~text',
+    manual,
+    '~~~',
+    '### CP-3：1.3.1 集成',
+    manual,
+  ].join('\n');
+  assert.deepEqual(compactTestIssues(narrative, rows, '1.3.1'), [
+    '1.2.1 · test.md:2',
+  ]);
+  app.deps = ['engine'];
+  assert.throws(() => render(true), /依赖全部模块/);
+});
 
 test('short task IDs retain hand-written notes and bind verification to the active plan', () => {
   const check = 'python count.py --out .isolated/check.json';

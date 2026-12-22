@@ -184,14 +184,232 @@ export function detectProtectedConfigEdits(
   };
 }
 
-function assertsValidationMessage(source: string) {
-  if (!/\.to(?:Have|Contain)Text\s*\(/.test(source)) return false;
+function assertsRejectedResult(
+  block: Extract<AnyNode, {type: 'BlockStatement'}>,
+) {
+  const results = new Set<string>();
+  for (const statement of block.body) {
+    if (statement.type === 'VariableDeclaration' && statement.kind === 'const')
+      for (const {id, init} of statement.declarations)
+        if (
+          id.type === 'Identifier' &&
+          (init?.type === 'CallExpression' ||
+            (init?.type === 'AwaitExpression' &&
+              init.argument.type === 'CallExpression'))
+        )
+          results.add(id.name);
+    if (
+      statement.type !== 'ExpressionStatement' ||
+      statement.expression.type !== 'CallExpression'
+    )
+      continue;
+    const {
+      callee,
+      arguments: [actual, expected],
+    } = statement.expression;
+    if (
+      callee.type === 'MemberExpression' &&
+      !callee.computed &&
+      callee.object.type === 'Identifier' &&
+      callee.object.name === 'assert' &&
+      callee.property.type === 'Identifier' &&
+      ['equal', 'strictEqual'].includes(callee.property.name) &&
+      expected?.type === 'Literal' &&
+      expected.value === false &&
+      actual?.type === 'MemberExpression' &&
+      !actual.computed &&
+      actual.property.type === 'Identifier' &&
+      actual.property.name === 'ok' &&
+      (actual.object.type === 'CallExpression' ||
+        (actual.object.type === 'Identifier' &&
+          results.has(actual.object.name)))
+    )
+      return true;
+  }
+  return false;
+}
+
+function callReceiver(node: AnyNode | undefined, method: string) {
+  if (
+    node?.type !== 'CallExpression' ||
+    node.callee.type !== 'MemberExpression' ||
+    node.callee.computed ||
+    node.callee.property.type !== 'Identifier' ||
+    node.callee.property.name !== method
+  )
+    return;
+  return node.callee.object;
+}
+
+function checksRepeatedInput(
+  block: Extract<AnyNode, {type: 'BlockStatement'}>,
+  source: string,
+) {
+  const text = (node: AnyNode) => source.slice(node.start, node.end);
+  let lastTap = '';
+  let page = '';
+  let state: {role: string; name: string} | undefined;
+  let confirmed = false;
+  for (const statement of block.body) {
+    const call =
+      statement.type === 'ExpressionStatement' &&
+      statement.expression.type === 'AwaitExpression'
+        ? statement.expression.argument
+        : undefined;
+    const device = callReceiver(call, 'dblclick') ?? callReceiver(call, 'tap');
+    const tap =
+      call && device && text(device).endsWith('.touchscreen') ? text(call) : '';
+    const repeated = tap ? tap === lastTap : !!callReceiver(call, 'dblclick');
+    lastTap = tap;
+    if (
+      repeated &&
+      device?.type === 'MemberExpression' &&
+      !device.computed &&
+      device.property.type === 'Identifier' &&
+      ['mouse', 'touchscreen'].includes(device.property.name)
+    ) {
+      page = text(device.object);
+      state = undefined;
+      confirmed = false;
+      continue;
+    }
+    if (!page) continue;
+    const visible = callReceiver(call, 'toBeVisible');
+    const expect =
+      visible ??
+      callReceiver(call, 'toContainText') ??
+      callReceiver(call, 'toHaveText');
+    const locator =
+      expect?.type === 'CallExpression' &&
+      expect.callee.type === 'Identifier' &&
+      expect.callee.name === 'expect'
+        ? expect.arguments[0]
+        : undefined;
+    const action = callReceiver(call, 'click') ?? callReceiver(call, 'tap');
+    const role = locator ?? action;
+    const target = callReceiver(role, 'getByRole');
+    if (role?.type === 'CallExpression' && target && text(target) === page) {
+      if (action && state && !confirmed) {
+        confirmed = true;
+        continue;
+      }
+      if (locator) {
+        const [kind, options] = role.arguments;
+        if (!visible) continue;
+        if (
+          kind?.type === 'Literal' &&
+          typeof kind.value === 'string' &&
+          options?.type === 'ObjectExpression'
+        ) {
+          for (const prop of options.properties) {
+            if (
+              prop.type !== 'Property' ||
+              prop.computed ||
+              prop.key.type !== 'Identifier' ||
+              prop.key.name !== 'name' ||
+              prop.value.type !== 'Literal' ||
+              typeof prop.value.value !== 'string'
+            )
+              continue;
+            const name = prop.value.value;
+            if (confirmed && state?.role === kind.value && state.name !== name)
+              return true;
+            if (!confirmed) state = {role: kind.value, name};
+          }
+        }
+        continue;
+      }
+    }
+    page = '';
+  }
+  return false;
+}
+
+function checksDialogDecision(
+  block: Extract<AnyNode, {type: 'BlockStatement'}>,
+  source: string,
+) {
+  const text = (node: AnyNode) => source.slice(node.start, node.end);
+  let kept: {page: string; action: string; list: string} | undefined;
+  for (const [index, statement] of block.body.entries()) {
+    if (statement.type !== 'ExpressionStatement') continue;
+    const listener = statement.expression;
+    const page = callReceiver(listener, 'once');
+    if (!page || listener.type !== 'CallExpression') continue;
+    const [event, fn] = listener.arguments;
+    if (
+      event?.type !== 'Literal' ||
+      event.value !== 'dialog' ||
+      fn?.type !== 'ArrowFunctionExpression' ||
+      fn.params[0]?.type !== 'Identifier'
+    )
+      continue;
+    const first =
+      fn.body.type === 'BlockStatement' ? fn.body.body[0] : undefined;
+    const body =
+      first?.type === 'ExpressionStatement' ? first.expression : fn.body;
+    const handler = body.type === 'AwaitExpression' ? body.argument : body;
+    const cancel = callReceiver(handler, 'dismiss');
+    const dialog = cancel ?? callReceiver(handler, 'accept');
+    if (dialog?.type !== 'Identifier' || dialog.name !== fn.params[0].name)
+      continue;
+    const awaited = (offset: number) => {
+      const s = block.body[index + offset];
+      return s?.type === 'ExpressionStatement' &&
+        s.expression.type === 'AwaitExpression'
+        ? s.expression.argument
+        : undefined;
+    };
+    const button = callReceiver(awaited(1), 'click');
+    const count = awaited(2);
+    const expectation = callReceiver(count, 'toHaveCount');
+    if (
+      !button ||
+      !text(button).startsWith(text(page) + '.') ||
+      count?.type !== 'CallExpression' ||
+      count.arguments[0]?.type !== 'Literal' ||
+      expectation?.type !== 'CallExpression' ||
+      expectation.callee.type !== 'Identifier' ||
+      expectation.callee.name !== 'expect'
+    )
+      continue;
+    const list = expectation.arguments[0];
+    if (!list || !text(list).startsWith(text(page) + '.')) continue;
+    const value = count.arguments[0].value;
+    if (cancel && typeof value === 'number' && value > 0)
+      kept = {page: text(page), action: text(button), list: text(list)};
+    else if (
+      !cancel &&
+      value === 0 &&
+      kept?.page === text(page) &&
+      kept.action === text(button) &&
+      kept.list === text(list)
+    )
+      return true;
+  }
+  return false;
+}
+
+function assertsValidationFailure(source: string) {
+  if (
+    !/\.(?:toHaveText|toContainText|toBeVisible|toHaveCount|equal|strictEqual)\s*\(/.test(
+      source,
+    )
+  )
+    return false;
   try {
     const nodes: AnyNode[] = [
       parse(source, {ecmaVersion: 'latest', sourceType: 'module'}),
     ];
     while (nodes.length) {
       const node = nodes.pop()!;
+      if (
+        node.type === 'BlockStatement' &&
+        (assertsRejectedResult(node) ||
+          checksRepeatedInput(node, source) ||
+          checksDialogDecision(node, source))
+      )
+        return true;
       if (node.type === 'AwaitExpression') {
         const assertion = node.argument;
         if (
@@ -215,7 +433,7 @@ function assertsValidationMessage(source: string) {
           ) &&
           message?.type === 'Literal' &&
           typeof message.value === 'string' &&
-          /不能为空|不得为空|格式不正确|输入有误|无效|非法|不合法|超出范围|禁止访问|权限不足|操作失败|错误/.test(
+          /不能为空|不得为空|格式不正确|输入有误|无效|非法|不合法|超出范围|禁止访问|权限不足|操作失败|(?:保存|读取|写入|提交|加载|存储)失败(?:$|[，。！？：、\s])|错误/.test(
             message.value,
           )
         )
@@ -303,7 +521,7 @@ export function analyzeTestQualityInDiff(
   const hasNegativePathCheck =
     /\b(?:rejects|throws|toThrow|toBeRejected|assert\.throws|assert\.rejects|pytest\.raises|assertRaises)\b|\berr\s*!=\s*nil\b|\bstatus\s*(?:===?|==|!=)\s*[45]\d\d\b|\b(?:invalid|malformed|unauthorized|forbidden|conflict|not_found|timeout|panic|rejected|failed)\b/i.test(
       joined,
-    ) || sources.some(assertsValidationMessage);
+    ) || sources.some(assertsValidationFailure);
 
   const findings: string[] = [];
   if (testCaseCount > 0 && assertionCount === 0) {

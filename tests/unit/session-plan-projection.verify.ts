@@ -5,6 +5,7 @@ import {
 import {runnableAcceptance} from '../../src/main/spec-workflow/change-package-documents.ts';
 import {OrchestrationStore} from '../../src/main/orchestration/store.ts';
 import {createHash} from 'node:crypto';
+import {sha256Canonical} from '../../src/main/core/canonical-json.ts';
 import {SpecWorkflowStore} from '../../src/main/spec-workflow/spec-workflow-store.ts';
 import {
   batchFollowUp,
@@ -307,6 +308,57 @@ test('maps done child threads to completed in both session-plan-projection and S
   }
 });
 
+test('appending a phase and reading a legacy snapshot agree on task numbers and identities', () => {
+  const spec = {
+    id: 'spec',
+    title: 'Requirements',
+    tasks: [{id: 'spec-0', title: 'Review', status: 'completed'}],
+  };
+  const build = {
+    id: 'build',
+    title: 'Implementation',
+    tasks: [
+      {id: 'build-0', title: 'Prepare', status: 'completed'},
+      {
+        id: '1.2.1',
+        title: 'Task 1.2.1 Print',
+        status: 'pending',
+        deps: ['build-0'],
+      },
+    ],
+  };
+  const initial = normalizePlanUpdatePayload({phases: [spec]})!;
+  const append = {mode: 'append_phase', phases: [build]};
+  const current = normalizePlanUpdatePayload(append, initial.phases)!;
+  assert.deepEqual(
+    current.phases.map(p => [p.title, p.tasks.map(t => [t.id, t.code])]),
+    [
+      ['Phase 1: Requirements', [['spec-0', 'Task 1.1']]],
+      [
+        'Phase 2: Implementation',
+        [
+          ['build-0', 'Task 2.1'],
+          ['1.2.1', 'Task 1.2.1'],
+        ],
+      ],
+    ],
+  );
+  assert.deepEqual(current.phases[1]!.tasks[1]!.deps, ['build-0']);
+  assert.deepEqual(normalizePlanUpdatePayload(append, current.phases), current);
+  const legacy = normalizePlanUpdatePayload({
+    phases: [
+      spec,
+      {
+        ...build,
+        title: 'Phase 1: Implementation',
+        order: 2,
+        tasks: [{...build.tasks[0], code: 'Task 1.1'}, build.tasks[1]],
+      },
+    ],
+  });
+  assert.deepEqual(legacy, current);
+});
+
 test('only the current published draft counts for an idle writer and never completes the planned implementation', () => {
   const env = createTempStore();
   try {
@@ -372,6 +424,7 @@ test('only the current published draft counts for an idle writer and never compl
     );
     const plan = view();
     assert.equal(plan.changeId, 'demo');
+    assert.equal(plan.authoringPhase?.tasks[0]?.code, 'DOC-1');
     assert.equal(plan.phases[0]!.tasks[0]!.title, 'Implement timer');
     assert.equal(plan.source, 'spec_tasks');
     assert.equal(plan.completedCount, 0);
@@ -1442,6 +1495,47 @@ test('a finished T1 task retains independent step receipts across a partial revi
       'unrelated',
     );
     store.db.exec('ROLLBACK TO execution_receipt; RELEASE execution_receipt');
+    store.db.exec('SAVEPOINT local_receipt');
+    const id = 'local-check-clock';
+    insertChiefThread(store, {
+      id,
+      repoId: env.repo.id,
+      sessionId: session.id,
+      title: 'Local verification',
+      status: 'ready',
+    });
+    store.db
+      .prepare(
+        "UPDATE chief_threads SET mode='local_verification', bot_id='local-operator' WHERE id=?",
+      )
+      .run(id);
+    const append = store.db.prepare(
+      'INSERT INTO chief_thread_events(thread_id,kind,data_json,created_at) VALUES (?,?,?,?)',
+    );
+    append.run(id, 'frozen-task-binding', JSON.stringify(task), frozenAt);
+    const local = {
+      ...checkpoint,
+      commit: checkpoint.candidate,
+      taskTest: 'node --test clock.test.js',
+      localCheck: {id, command: 'node --test clock.test.js'},
+    };
+    const raw = JSON.stringify(local);
+    append.run(id, 'frozen-integration', raw, frozenAt);
+    assert.equal(nextNode(readPlan())?.action, 'execute');
+    store.setMeta(
+      'local-checkpoint:' + id,
+      sha256Canonical([session.id, env.repo.id, id, raw]),
+    );
+    assert.equal(nextNode(readPlan())?.action, 'verify');
+    assert.equal(view().completedCount, 0);
+    append.run(
+      id,
+      'frozen-integration',
+      JSON.stringify({...local, tree: 'b'.repeat(40)}),
+      frozenAt,
+    );
+    assert.equal(nextNode(readPlan())?.action, 'execute');
+    store.db.exec('ROLLBACK TO local_receipt; RELEASE local_receipt');
     const scope = {
       workspace,
       sessionId: session.id,

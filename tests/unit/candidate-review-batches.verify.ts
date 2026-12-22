@@ -1,15 +1,59 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {
+  batchInput,
+  assignmentSupplement,
+  evidenceCorrection,
   checkBatchReview,
+  returnedReviewBatches,
   browserRecheck,
   nodeAssertionExcerpts,
   referencedSuiteFile,
   coverageSupplement,
+  linkedCoverageDispute,
+  linkedReviewSources,
   reviewParts,
   sourceDispute,
   pairSourceWithChecks,
 } from '../../src/main/verification/testing/review-batches.ts';
+
+test('an unexplained repair rejection needs correction and a reason cannot resolve a finding', () => {
+  const issue = {id: '171dca572d60e0d3c674', openedRevision: 'before'};
+  const input = {
+    revision: 'after',
+    openFindings: [issue],
+    criteria: [],
+    parts: ['+  render();'],
+    repairs: {before: '+  render();'},
+  } as unknown as Parameters<typeof checkBatchReview>[1];
+  const rejection = {
+    approved: false,
+    revision: 'after',
+    findings: [],
+    rechecks: [],
+  };
+  const empty = JSON.stringify(rejection);
+  assert.equal(checkBatchReview('review', input, empty).valid, false);
+  const batch = batchInput(input, 0);
+  assert.equal(evidenceCorrection(batch, empty), 'rejection');
+  const reason =
+    '171dca572d60e0d3c674 The display still repeats the initial value.';
+  const explained = JSON.stringify({...rejection, unresolvedReason: reason});
+  const result = checkBatchReview('review', input, explained);
+  assert.equal(result.valid, true);
+  assert.equal(result.approved, false);
+  assert.equal(result.unresolvedReason, reason);
+  assert.deepEqual(result.findings, [issue]);
+  assert.equal(evidenceCorrection(batch, explained), undefined);
+  assert.equal(
+    checkBatchReview(
+      'review',
+      input,
+      JSON.stringify({...rejection, approved: true, unresolvedReason: reason}),
+    ).approved,
+    false,
+  );
+});
 
 test('a conflicting review needs an unchanged batch, a signed prior fix and fresh source evidence', () => {
   const file = 'src/limit.mjs';
@@ -329,6 +373,178 @@ test('an executed suite in another batch needs both quotations and stays within 
   assert.equal(closes(web, line), true);
 });
 
+test('each returned issue needs a citation from its own repair and a separate review of every batch', () => {
+  const header = (file: string) => 'diff --git a/' + file + ' b/' + file + '\n';
+  const parts = [
+    header('start.ts') + '+start();',
+    header('other.ts') + 'new file mode 100644\n+other();',
+    header('finish.ts') + '+finish();',
+  ];
+  const repairs = {first: parts[0]!, second: parts[2]!};
+  const openFindings = ['first', 'second'].map(id => ({
+    id,
+    kind: 'implementation' as const,
+    owner: 'core-builder' as const,
+    openedBy: 'returned',
+    summary: id,
+    openedRevision: id,
+  }));
+  const input = {
+    revision: 'current',
+    parts,
+    criteria: [],
+    repairs,
+    openFindings,
+    returnBatches: returnedReviewBatches(parts, repairs, openFindings),
+  } as unknown as Parameters<typeof checkBatchReview>[1];
+  const reply = (key: string, id?: string, evidence?: string) => ({
+    sessionHash: key.repeat(64),
+    text: JSON.stringify({
+      approved: true,
+      revision: 'current',
+      findings: [],
+      rechecks: id ? [{id, evidence}] : [],
+    }),
+  });
+  const first = reply('a', 'first', '+start();');
+  const middle = reply('b');
+  const last = reply('c', 'second', '+finish();');
+  const check = (...r: (typeof first)[]) =>
+    checkBatchReview('review', input, r);
+  const result = check(first, middle, last);
+  assert.equal(result.approved, true);
+  assert.deepEqual(
+    result.findings.map(f => f.verification?.note),
+    ['+start();', '+finish();'],
+  );
+  assert.equal(check(first, last).approved, false);
+  assert.equal(
+    check(first, middle, reply('c', 'second', '+start();')).approved,
+    false,
+  );
+  assert.equal(check(last, middle, first).approved, false);
+
+  const strict = {...input, requireBatchBasis: true} as const;
+  const cited = (r: typeof first, evidence: string) => ({
+    ...r,
+    text: JSON.stringify({
+      ...JSON.parse(r.text),
+      basis: {evidence, rationale: 'This line calls the expected operation.'},
+    }),
+  });
+  const review = (r: typeof first) =>
+    checkBatchReview('review', strict, [
+      cited(first, '+start();'),
+      r,
+      cited(last, '+finish();'),
+    ]);
+  assert.equal(review(middle).approved, false);
+  assert.equal(review(cited(middle, '+start();')).approved, false);
+  assert.equal(review(cited(middle, '+other();')).approved, true);
+  const empty = JSON.stringify({
+    revision: 'current',
+    approved: false,
+    findings: [],
+    rechecks: [],
+  });
+  const scope = batchInput(strict, 0);
+  assert.equal(evidenceCorrection(scope, empty), 'rejection');
+  assert.equal(
+    evidenceCorrection(scope, empty.replace('current', 'old')),
+    undefined,
+  );
+  const reason = JSON.stringify({
+    ...JSON.parse(empty),
+    unresolvedReason: 'The first branch cannot reach the expected operation.',
+  });
+  assert.equal(evidenceCorrection(scope, reason), undefined);
+  const blocked = checkBatchReview('review', strict, [
+    {...first, text: reason},
+  ]);
+  assert.equal(blocked.valid, true);
+  assert.equal(blocked.approved, false);
+  assert.equal(blocked.findings.filter(f => !f.verification).length, 2);
+
+  const action = "+await input.press('Enter');";
+  const proof = '+await expect(page).toHaveTitle("submitted");';
+  const diff = parts.map((p, i) =>
+    i === 2
+      ? p.replace(
+          '+finish();',
+          [
+            'new file mode 100644',
+            '+finish();',
+            '+await submit.click();',
+            action,
+            proof,
+          ].join('\n'),
+        )
+      : p,
+  );
+  const dispute = {
+    issueId: 'gap',
+    criterionId: 'ac',
+    assigned: 'other.ts',
+    browser: 'finish.ts',
+  };
+  const supplement = assignmentSupplement(diff, dispute, 'test both controls');
+  assert.equal(supplement?.index, 1);
+  assert.equal(
+    assignmentSupplement(
+      diff.map(p => p.replace('new file mode 100644\n+other', '+other')),
+      dispute,
+      'test both controls',
+    ),
+    undefined,
+  );
+  assert.equal(
+    assignmentSupplement(diff, dispute, 'X'.repeat(30000)),
+    undefined,
+  );
+  const revised = {
+    ...strict,
+    parts: diff,
+    supplement,
+    openFindings: [
+      ...openFindings,
+      {
+        ...openFindings[0]!,
+        kind: 'verification' as const,
+        id: 'gap',
+        openedRevision: 'current',
+      },
+    ],
+  };
+  const verifyGap = (evidence: string) =>
+    checkBatchReview('review', revised, [
+      cited(first, '+start();'),
+      cited(
+        {
+          ...middle,
+          text: JSON.stringify({
+            ...JSON.parse(middle.text),
+            rechecks: [
+              {
+                id: 'gap',
+                evidence,
+                rationale:
+                  'The title changes to submitted for the two input methods.',
+              },
+            ],
+          }),
+        },
+        '+other();',
+      ),
+      cited(last, '+finish();'),
+    ]);
+  assert.equal(verifyGap(action).approved, false);
+  assert.equal(verifyGap(proof).approved, true);
+  assert.throws(
+    () => returnedReviewBatches(parts.slice(0, 2), repairs, openFindings),
+    /Missing returned/,
+  );
+});
+
 test('every diff batch needs its own approval for this revision', () => {
   const input = {
     revision: 'candidate',
@@ -421,6 +637,36 @@ test('cross-suite recheck requires an independent citation from the omitted froz
     'test',
   );
   assert.ok(supplement);
+  const diff = [
+    'diff --git a/domain.test.js b/domain.test.js',
+    'new file mode 100644',
+    '@@ -0,0 +1,7 @@',
+    '+// ' + 'x'.repeat(31000),
+    "+describe('module', () => {",
+    "+  test('assert AC-01（边界）', () => {",
+    '+    assert.equal(state.reset, true);',
+    '+  });',
+    "+  test('assert AC-010', () => { assert.fail(); });",
+    '+});',
+  ].join('\n');
+  const focused = coverageSupplement(
+    [diff, parts[1]!],
+    suites,
+    {
+      ...previous,
+      findings: previous.findings?.map(f => ({
+        ...f,
+        summary: 'page.spec.js 的检查未覆盖重置',
+      })),
+    },
+    'rev',
+    'tree',
+    'test',
+  );
+  assert.deepEqual(focused?.evidence.issue, [
+    '+    assert.equal(state.reset, true);',
+  ]);
+  assert.ok(!focused?.excerpts['domain.test.js']?.includes('assert.fail'));
   assert.equal(
     coverageSupplement(parts, suites, previous, 'rev', 'different', 'test'),
     undefined,
@@ -472,4 +718,76 @@ test('cross-suite recheck requires an independent citation from the omitted froz
     ]).approved,
   );
   assert.ok(!checkBatchReview('next', input, [good, first]).approved);
+
+  const linkedParts = [
+    [
+      'diff --git a/domain.test.js b/domain.test.js',
+      'new file mode 100644',
+      '@@ -0,0 +1,4 @@',
+      "+const state = require('./state.js');",
+      "+test('assert AC-01', () => {",
+      '+assert.equal(state.reset, true);',
+      '+});',
+    ].join('\n'),
+    parts[1]!,
+    'diff --git a/state.js b/state.js\nnew file mode 100644\n@@ -0,0 +1 @@\n+exports.reset = true;',
+  ];
+  const current = {
+    ...previous,
+    id: 'recheck',
+    charge: 'recheck' as const,
+    findings: [
+      ...previous.findings!,
+      {
+        ...previous.findings![0]!,
+        id: 'second',
+        openedBy: 'recheck',
+        summary: 'domain.test.js: initial state is not set',
+      },
+    ],
+  };
+  const imports = linkedReviewSources(linkedParts, suites);
+  const dispute = (tree: string) =>
+    linkedCoverageDispute(
+      linkedParts,
+      suites,
+      {...current, tree},
+      previous,
+      imports,
+    );
+  assert.equal(dispute('changed'), undefined);
+  const linked = dispute('tree');
+  assert.ok(linked);
+  const linkedInput = {
+    ...input,
+    parts: linkedParts,
+    openFindings: current.findings,
+    supplement: {...linked.earlier, linked, resolvedSupplement: undefined},
+    imports,
+  };
+  const resolve = (context: string) =>
+    checkBatchReview('new', linkedInput, [
+      {
+        sessionHash: 'a'.repeat(64),
+        text: JSON.stringify({
+          revision: 'rev',
+          approved: true,
+          findings: [],
+          rechecks: [
+            {
+              id: 'second',
+              evidence: '+assert.equal(state.reset, true);',
+              context,
+              rationale:
+                'The imported state exports the reset flag checked by this assertion.',
+            },
+          ],
+        }),
+      },
+      good,
+      reply('c'),
+    ]).approved;
+  assert.ok(resolve('+exports.reset = true;'));
+  assert.ok(!resolve('+assert.equal(state.reset, true);'));
+  assert.ok(!resolve('+exports.reset = false;'));
 });
