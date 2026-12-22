@@ -1,5 +1,6 @@
 import {useEffect, useState, type ReactElement} from 'react';
 import {v4Fetch} from '../../api/v4-client.ts';
+import {getProbeRuns} from '../../store/acceptance-probe-runs.ts';
 import type {MasterSession} from '../../api/v4-types.ts';
 import {CdsIcon} from './CdsIcon.tsx';
 import {AcceptanceHistory} from './AcceptanceHistory.tsx';
@@ -48,7 +49,13 @@ export function AcceptanceWorkspace(
   const [scope, setScope] = useState(0);
   const [changes, setChanges] = useState<readonly (string | null)[]>();
   const [failed, setFailed] = useState(false);
-  const [showHistory, setShowHistory] = useState<boolean>();
+  const [showHistory, setShowHistory] = useState<boolean | undefined>(() =>
+    getProbeRuns().some(
+      run => run.sessionId === sessionId && run.runningProbeId,
+    )
+      ? false
+      : undefined,
+  );
   const [revision, setRevision] = useState(0);
   const historyUrl = sessionId
     ? '/api/v4/sessions/' +
@@ -217,6 +224,7 @@ function CurrentChecks({
       {activeSessionId ? (
         <AcceptanceDigestSection
           sessionPlan={sessionPlan}
+          candidateCommit={verifiedCandidate?.commit}
           key={JSON.stringify([
             activeSessionId,
             verifiedCandidate?.commit,
