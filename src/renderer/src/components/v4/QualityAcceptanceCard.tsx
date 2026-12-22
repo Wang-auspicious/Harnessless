@@ -122,12 +122,16 @@ function RecoveryCard({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState(false);
+  const [note, setNote] = useState('');
   const label = (key: string) => t(language, budgetLabels[key] ?? key, key);
   async function grant() {
     if (busy || done || !window.harnessless?.grantRecovery) return;
     setBusy(true);
     try {
-      const {notified} = await window.harnessless.grantRecovery(r);
+      const {notified} = await window.harnessless.grantRecovery({
+        ...r,
+        note: note.trim(),
+      });
       setDone(true);
       if (notified) await refresh();
       else
@@ -182,6 +186,27 @@ function RecoveryCard({
             .join('\n')}
         </pre>
       </details>
+      {r.threadId && !done && (
+        <label>
+          {t(
+            language,
+            '给开发 Bot 的续修说明（可选）',
+            'Repair notes for the developer (optional)',
+          )}
+          <textarea
+            rows={3}
+            value={note}
+            maxLength={400}
+            disabled={busy}
+            placeholder={t(
+              language,
+              '补充本次失败的复现步骤或诊断结果，原授权范围不变。',
+              'Share reproduction steps or findings for this attempt. The authorized scope stays the same.',
+            )}
+            onChange={event => setNote(event.target.value)}
+          />
+        </label>
+      )}
       {error && <p role="alert">{error}</p>}
       <div className="quality-acceptance-actions">
         <button

@@ -100,6 +100,7 @@ export async function integrateConcurrentTask(input: {
     verification: {
       command,
       exitCode: 0,
+      nodeScreenshotCommand: checked.result.nodeScreenshotCommand,
       output: checked.result.stdout.slice(-2000),
     },
   };

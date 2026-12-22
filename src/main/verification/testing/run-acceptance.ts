@@ -14,7 +14,10 @@ import {
   hasDiagnosis,
   type DiagnoseAssertion,
 } from './assertion-diagnosis.ts';
-import {projectSessionPlan} from '../../session/session-plan-projection.ts';
+import {
+  failedIntegratedNode,
+  projectSessionPlan,
+} from '../../session/session-plan-projection.ts';
 import {nodeExecutable} from '../sandbox/node-host.ts';
 import {findChromiumBinary} from '../sandbox/chromium.ts';
 import {authorizeVerificationRetry} from '../../orchestration/verification-budget.ts';
@@ -279,7 +282,7 @@ interface BrowserPreview {
 }
 
 export function readNodeScreenshots(dir: string, output: string) {
-  const images = new BrowserArtifacts();
+  const images = new BrowserArtifacts('test');
   for (const file of new Set(nodeScreenshotPaths(output))) {
     const path = relative(dir, file);
     if (
@@ -464,7 +467,8 @@ export class RunAcceptance {
         !execution.unchanged ||
         execution.id !== linkedThreadId ||
         cp.tree !== integratedTree ||
-        !nodeTestFiles(cp.taskTest ?? '').length
+        !cp.taskTest ||
+        !nodeTestFiles(cp.taskTest).length
       )
         return;
       const plan = frozenExecution(
@@ -481,9 +485,9 @@ export class RunAcceptance {
         return;
       if (
         hasNodeScreenshot(cp) &&
-        nodeTestFiles(cp.command).every(file => fileScope.includes(file))
+        nodeTestFiles(cp.taskTest).every(file => fileScope.includes(file))
       )
-        return {root: repo.localPath, cp, replay: true as const};
+        return {root: repo.localPath, cp, replay: cp.taskTest};
       if (
         process.env.HARNESSLESS_ALLOW_TRUSTED_TESTPILOT !== '1' ||
         !plan.entry ||
@@ -511,7 +515,8 @@ export class RunAcceptance {
     const load = () => this.store.getMeta<EntryPreview>(key);
     const saved = load();
     if (saved) return saved;
-    if (current.replay) {
+    if (current.replay !== undefined) {
+      const command = current.replay;
       const checked = await this.git.verifyTree(
         root,
         this.worktreesRoot,
@@ -521,7 +526,7 @@ export class RunAcceptance {
           withVerificationDirectory('node-proof', async dir => {
             const result = await this.runner.run({
               executable: 'node',
-              args: ['--test', ...nodeTestFiles(cp.command)],
+              args: ['--test', ...nodeTestFiles(command)],
               cwd,
               extraEnv: {TMP: dir, TEMP: dir, TMPDIR: dir},
               timeoutMs: 120000,
@@ -531,7 +536,7 @@ export class RunAcceptance {
               return conflict(
                 '同一集成候选的 Node 测试复跑未通过，无法补充截图。',
               );
-            assertCompleteNodeTests(cp.command, result.stdout);
+            assertCompleteNodeTests(command, result.stdout);
             return readNodeScreenshots(dir, result.stdout);
           }),
       );
@@ -545,7 +550,7 @@ export class RunAcceptance {
         const prior = load();
         if (prior) return prior;
         const receipt = {
-          command: cp.command,
+          command,
           nodeTest: true as const,
           images: checked.result,
         };
@@ -863,7 +868,13 @@ export class RunAcceptance {
     });
     if (
       binding.stage !== 'coding' ||
-      !production.length ||
+      (!production.length &&
+        !(
+          frozen?.migration &&
+          scope.length === 1 &&
+          scope[0] === frozen.migration &&
+          frozen.testCases.some(s => s.files.includes(frozen.migration!))
+        )) ||
       scopesOverlap(production, tests) ||
       production.some(protectedTestPath)
     )
@@ -2495,7 +2506,19 @@ export class RunAcceptance {
       const extension =
         budget?.reason === 'RESOURCE_LIMIT' &&
         row.project &&
-        taskLimitRequest(db, taskId, dispatchId);
+        process.env.HARNESSLESS_TASK_LIMIT_DISPATCH === dispatchId &&
+        taskLimitRequest(
+          db,
+          taskId,
+          dispatchId,
+          row.failure === 'context' && row.thread_id
+            ? failedIntegratedNode(
+                this.store,
+                String(row.session_id),
+                String(row.thread_id),
+              )
+            : undefined,
+        );
       if (
         !budget?.reason ||
         (!extension &&
@@ -2619,7 +2642,7 @@ export class RunAcceptance {
       | 'threadId'
       | 'dispatchId'
       | 'runId'
-    > & {limit?: string},
+    > & {limit?: string; note?: string},
   ) {
     return this.store.atomic(() => {
       const request = this.recoveryRequests(input.sessionId).find(
@@ -2636,6 +2659,12 @@ export class RunAcceptance {
         (request.limit === 'TASK_LIMIT') !== (input.limit === 'TASK_LIMIT')
       )
         return conflict('当前任务、授权范围或失败派工已变化，请刷新。');
+      const note = input.note?.trim();
+      if (
+        note &&
+        (!request.threadId || note.length > 400 || note.includes('\0'))
+      )
+        return conflict('续修说明只供原开发线程使用，最多 400 个字符。');
       const args = [
         this.store.db,
         input.sessionId,
@@ -2646,10 +2675,21 @@ export class RunAcceptance {
           ' / ' +
           request.lane +
           ' / ' +
-          new Date().toISOString(),
+          new Date().toISOString() +
+          (note ? '\n' + note : ''),
       ] as const;
       const applied = request.threadId
-        ? authorizeCodingRetry(...args, request.limit === 'TASK_LIMIT')
+        ? authorizeCodingRetry(
+            ...args,
+            request.limit === 'TASK_LIMIT',
+            request.limit === 'TASK_LIMIT' && request.counts.context
+              ? failedIntegratedNode(
+                  this.store,
+                  request.sessionId,
+                  request.threadId,
+                )
+              : undefined,
+          )
         : authorizeVerificationRetry(...args);
       if (!applied) return conflict('本次授权已失效。');
       return request;

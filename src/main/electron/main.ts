@@ -434,6 +434,7 @@ async function bootstrapDesktop(): Promise<void> {
     const key = (name: string) => reqString(input, name, 160);
     const request = runtime.master.runAcceptance.grantRecovery({
       limit: input.limit === 'TASK_LIMIT' ? 'TASK_LIMIT' : undefined,
+      note: input.note ? reqString(input, 'note', 400) : undefined,
       sessionId: key('sessionId'),
       repoId: key('repoId'),
       workflowId: key('workflowId'),

@@ -3,7 +3,7 @@ import {describe, it} from 'node:test';
 import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
-import {discoverLocalClis} from '../../src/main/providers/local-cli-discovery.ts';
+import {discoverLocalClis, resolveWindowsCodexInstallation} from '../../src/main/providers/local-cli-discovery.ts';
 import {
   classifyCliExit,
   gracefulInterruptOrReap,
@@ -25,7 +25,7 @@ import {
 
 describe('Persistent CLI runtime invariants & fallbacks', () => {
   it(
-    'keeps a pinned Windows Codex runtime and resolves a complete standalone installation when unpinned',
+    'uses a pinned Windows Codex runtime, then the registered desktop, then complete npm shims',
     {skip: process.platform !== 'win32'},
     () => {
       const root = mkdtempSync(join(tmpdir(), 'hl-cli-path-'));
@@ -59,9 +59,10 @@ describe('Persistent CLI runtime invariants & fallbacks', () => {
         assert.equal(pinned.resolvedPath, desktop);
         assert.equal(pinned.directNodeEntry, null);
         process.env.CODEX_APP_RUNTIME_CLI_PATH = join(root, 'missing.exe');
-        assert.equal(discover().resolvedPath, shim);
+        assert.equal(resolveWindowsCodexInstallation([desktop])?.resolvedPath, desktop);
         delete process.env.CODEX_APP_RUNTIME_CLI_PATH;
-        const selected = discover();
+        assert.equal(resolveWindowsCodexInstallation([desktop])?.resolvedPath, desktop);
+        const selected = resolveWindowsCodexInstallation([])!;
         assert.equal(selected.resolvedPath, shim);
         assert.equal(selected.directNodeEntry, entry);
       } finally {

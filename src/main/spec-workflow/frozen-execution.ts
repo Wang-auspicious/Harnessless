@@ -20,6 +20,7 @@ import {fixedLoopbackPort} from './static-entry-verification.ts';
 import {
   initialTask,
   inheritedTests,
+  regressionMigration,
   taskDependencies,
   frozenPythonModule,
   initialVerification,
@@ -132,6 +133,13 @@ export function frozenExecution(
   const command = task.verifyCommand ?? initial?.command ?? '';
   const tests = frozenTestFiles(command);
   const dependencies = taskDependencies(task, rows);
+  const migration =
+    entry &&
+    card.includes(command) &&
+    qa.includes(command) &&
+    command.startsWith(entry.command + ' && ')
+      ? regressionMigration(task, rows, dependencies)
+      : undefined;
   const inheritedSuite =
     !!entry &&
     inheritedTests(command, scope, rows, dependencies) &&
@@ -140,6 +148,7 @@ export function frozenExecution(
       .every(step => card.includes(step) && qa.includes(step));
   const taskTest =
     inheritedSuite ||
+    migration ||
     (tests.length && tests.every(file => scope.includes(file)))
       ? command
       : /^npm(?:\.cmd)? test$/.test(command) &&
@@ -179,6 +188,7 @@ export function frozenExecution(
     entry,
     entryCard,
     taskTest,
+    migration,
     testCases:
       taskTest && !inheritedSuite && wf.userInput && wf.acceptancePlan
         ? scopedTestCases(
@@ -462,6 +472,8 @@ export function boundTaskExecution(
       commitSha: cp.commit as string,
       base: cp.base as string,
       taskTest: cp.taskTest as string | undefined,
+      nodeScreenshotCommand: cp.verification.nodeScreenshotCommand as
+        string | undefined,
       output: cp.verification.output as string | undefined,
       command: repo.verifyCommand.trim(),
       exitCode: 0,

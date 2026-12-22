@@ -315,6 +315,7 @@ export interface VerifiedEngineeringEdit {
   readonly verification: {
     readonly command: string;
     readonly exitCode: number;
+    readonly nodeScreenshotCommand?: string;
     readonly output: string;
   };
 }

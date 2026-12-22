@@ -93,7 +93,7 @@ export interface ForgePreloadBridge {
       | 'threadId'
       | 'dispatchId'
       | 'runId'
-    > & {limit?: string},
+    > & {limit?: string; note?: string},
   ): Promise<{notified: boolean}>;
   resolveQualityAcceptance?(input: {
     readonly sessionId: string;

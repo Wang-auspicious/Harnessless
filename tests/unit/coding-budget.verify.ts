@@ -459,6 +459,24 @@ test('one operator-bound task extension spends remaining revisions and cannot op
     process.env.HARNESSLESS_TASK_LIMIT_DISPATCH = 'dsp_000000000000';
     assert.equal(grant('s'), false);
     process.env.HARNESSLESS_TASK_LIMIT_DISPATCH = id;
+    db.exec('SAVEPOINT retained_repair');
+    db.exec(`
+      UPDATE orch_dispatches SET status='completed' WHERE attempt_number=6;
+      UPDATE orch_coding_budget SET failure=NULL,tree='accepted-base'
+        WHERE dispatch=(SELECT id FROM orch_dispatches WHERE attempt_number=6);
+      UPDATE orch_coding_budget SET failure='context',tree=NULL,candidate=NULL
+        WHERE dispatch=(SELECT id FROM orch_dispatches WHERE attempt_number=10)`);
+    const resume = (integratedTree: string) =>
+      authorizeCodingRetry(db, 's', task.id, id, 'human: TASK_LIMIT', true, {
+        taskId: 'a',
+        integratedTree,
+      });
+    assert.equal(grant('s'), false);
+    assert.equal(resume('stale-base'), false);
+    assert.equal(resume('accepted-base'), true);
+    assert.equal(codingBudget(db, task.id)?.remaining.task, 1);
+    assert.equal(resume('accepted-base'), false);
+    db.exec('ROLLBACK TO retained_repair; RELEASE retained_repair');
     assert.equal(
       orch.authorizeCodingRetry('s', task.id, id, 'normal grant'),
       false,

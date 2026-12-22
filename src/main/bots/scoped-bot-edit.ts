@@ -25,6 +25,7 @@ import {
   browserTimeoutStep,
   diagnoseSavedTimeout,
   runFrozenChecks,
+  type FrozenCheckResult,
 } from '../spec-workflow/frozen-checks.ts';
 import type {FrozenExecution} from '../spec-workflow/frozen-execution.ts';
 import {
@@ -239,6 +240,40 @@ export function relocateNodeTest(source: string, files: readonly string[]) {
   for (const i of offsets.sort((a, b) => b - a))
     source = source.slice(0, i) + '.' + source.slice(i);
   return source;
+}
+
+export function prepareNodeTestMigration(
+  original: string,
+  files: readonly string[],
+  suites: FrozenExecution['testCases'],
+  existing: string | null,
+) {
+  const source = relocateNodeTest(original, files);
+  if (!source) return;
+  const titles = literalTests(source);
+  if (
+    !titles?.size ||
+    !suites.every(s =>
+      Object.values(s.acceptanceCases).every(title => titles.has(title)),
+    )
+  )
+    return;
+  if (existing === null) return source;
+  const suite = suites.length === 1 && suites[0];
+  if (
+    !suite ||
+    !suite.key ||
+    existing.replace(/\r\n/g, '\n').includes(source.replace(/\r\n/g, '\n'))
+  )
+    return;
+  const nl = existing.includes('\r\n') ? '\r\n' : '\n';
+  const appended = [
+    ";require('node:test').describe(" + JSON.stringify(suite.key) + ', () => {',
+    source,
+    '});',
+    '',
+  ].join(nl);
+  return existing + nl + appended;
 }
 
 export function browserDraftIssue(
@@ -771,10 +806,12 @@ export function parseFileEdits(
     let next: string;
     if (Object.hasOwn(entry, 'migrateFrom')) {
       const migrated = migrations?.get(path);
+      const original = sources.get(path);
       if (
         !frozenTests ||
-        sources.get(path) !== null ||
+        original === undefined ||
         !migrated ||
+        (original !== null && !migrated.startsWith(original)) ||
         typeof entry.migrateFrom !== 'string' ||
         !/^[\w.-]+\.test\.c?js$/.test(entry.migrateFrom) ||
         path !== 'tests/' + entry.migrateFrom ||
@@ -1374,26 +1411,26 @@ async function runScopedEdit(
       const roots = [...paths, ...(input.frozen.task.inputs ?? [])];
       for (const original of input.originalTests ?? []) {
         const target = 'tests/' + original.file;
+        const existing = proposedSources.get(target);
         if (
           !/^[\w.-]+\.test\.c?js$/.test(original.file) ||
           !input.frozen.task.inputs?.includes(original.file) ||
-          proposedSources.get(target) !== null ||
+          existing === undefined ||
+          (existing !== null &&
+            (!input.repair || existing !== sources.get(target))) ||
           hashContent(original.content) !== original.sha256
         )
           continue;
-        const migrated = relocateNodeTest(original.content, roots);
-        if (!migrated) continue;
-        const titles = literalTests(migrated);
         const suites = input.frozen.testCases.filter(s =>
           s.files.includes(target),
         );
-        if (
-          titles?.size &&
-          suites.every(s =>
-            Object.values(s.acceptanceCases).every(title => titles.has(title)),
-          )
-        )
-          migrations.set(target, migrated);
+        const migrated = prepareNodeTestMigration(
+          original.content,
+          roots,
+          suites,
+          existing,
+        );
+        if (migrated) migrations.set(target, migrated);
       }
     }
     const frozenPrefixes = new Map<string, string>();
@@ -1454,7 +1491,7 @@ async function runScopedEdit(
       : [];
     const protocol = migrations.size
       ? frozenEditProtocol +
-        ' For a target marked migrateFrom, use its exact two-key edit below instead of content. The host will create the file by preserving the read-only original, changing only local require and require.resolve paths for the tests directory. Do not reproduce or simplify its code. This keeps the existing Node suite, adds no framework or separate browser suite and does not replace independent QA. Implement the production files against those original assertions. Exact migration edits: ' +
+        ' For a target marked migrateFrom, use its exact two-key edit below instead of content or append. The host preserves the read-only original, adjusting only local require and require.resolve paths. For an existing test, the host appends the entire original inside its mapped node:test describe suite without modifying any committed lines. Keep all original tests even when earlier titles overlap. Do not reproduce or simplify the source. Include necessary production fixes in the same proposal. Exact migration edits: ' +
         JSON.stringify(
           [...migrations.keys()].map(path => ({
             path,
@@ -2056,6 +2093,15 @@ async function runScopedEdit(
       return 'reason' in parsed ? {...parsed, retryable: true} : parsed;
     };
     const normalizeAndCheckDraft = (files: Map<string, string>) => {
+      const migration = input.frozen?.migration;
+      if (
+        migration &&
+        (!migrations.has(migration) ||
+          files.get(migration) !== migrations.get(migration))
+      )
+        return [
+          'INVALID_EDIT_FORMAT: A frozen regression-only migration must preserve the complete declared original. Use the exact migrateFrom entry.',
+        ];
       const expected =
         draftCase && draftTitles.length && files.has(draftCase.path)
           ? input.frozen?.testCases.filter(s =>
@@ -2901,7 +2947,7 @@ async function runScopedEdit(
     );
   };
   if (!verificationStillCurrent()) return staleVerification();
-  let verification: ProcessRunResult;
+  let verification: FrozenCheckResult;
   try {
     verification = await verify(false);
   } catch (error) {
@@ -2998,6 +3044,7 @@ async function runScopedEdit(
       verification: {
         command: verifyCommand,
         exitCode: verification.exitCode,
+        nodeScreenshotCommand: verification.nodeScreenshotCommand,
         output: [verification.stdout, verification.stderr]
           .filter(Boolean)
           .join('\n')

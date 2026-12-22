@@ -664,6 +664,7 @@ export function deliveryHold(
     const ids = items
       .filter(
         t =>
+          t.status !== 'completed' &&
           !repairs.includes(t) &&
           (isDevelopmentComplete(t) ? 'in_review' : t.status) === status,
       )

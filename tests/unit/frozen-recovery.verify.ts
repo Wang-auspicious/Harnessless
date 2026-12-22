@@ -7,6 +7,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {
   parseFileEdits,
+  prepareNodeTestMigration,
   relocateNodeTest,
   reportedMissingDraft,
 } from '../../src/main/bots/scoped-bot-edit.ts';
@@ -47,6 +48,28 @@ test('migration rebases only declared Node imports into a new matching test', ()
   });
   assert.ok('reason' in migrate('../app.test.js', null));
   assert.ok('reason' in migrate('app.test.js', original));
+  const suites = [
+    {key: 'App/State', files: [path], acceptanceCases: {'AC-01': 'keep'}},
+  ];
+  const baseline =
+    "const app = require('../app.js');\ntest('prior', () => assert.ok(app));\n";
+  const append = (text: string) =>
+    prepareNodeTestMigration(original, ['app.js', 'index.html'], suites, text);
+  const combined = append(baseline)!;
+  assert.ok(combined.startsWith(baseline));
+  assert.ok(combined.includes(expected));
+  assert.equal(append(combined), undefined);
+  assert.deepEqual(
+    parseFileEdits(
+      JSON.stringify([{path, migrateFrom: 'app.test.js'}]),
+      new Map([[path, baseline]]),
+      false,
+      true,
+      undefined,
+      new Map([[path, combined]]),
+    ),
+    {edits: new Map([[path, combined]])},
+  );
 });
 
 test('frozen proposal distinguishes no output, blockers and a real subset edit', () => {

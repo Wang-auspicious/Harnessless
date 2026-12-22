@@ -37,13 +37,16 @@ export function nodeScreenshotPaths(output: string) {
 
 export function hasNodeScreenshot(receipt: {
   taskTest?: string;
+  nodeScreenshotCommand?: string;
   command: string;
   output?: string;
 }) {
   return (
-    receipt.taskTest === receipt.command &&
-    !!nodeTestFiles(receipt.command).length &&
-    !!nodeScreenshotPaths(receipt.output ?? '').length
+    !!nodeTestFiles(receipt.taskTest ?? '').length &&
+    (receipt.nodeScreenshotCommand !== undefined
+      ? receipt.nodeScreenshotCommand === receipt.taskTest
+      : receipt.taskTest === receipt.command &&
+        !!nodeScreenshotPaths(receipt.output ?? '').length)
   );
 }
 
@@ -219,6 +222,41 @@ export function inheritedTests(
       );
     })
   );
+}
+
+export function regressionMigration(
+  task: ParsedTaskMdItem,
+  rows: readonly ParsedTaskMdItem[],
+  dependencies: ReadonlySet<string>,
+) {
+  const target = task.scope?.[0];
+  if (
+    task.scope?.length !== 1 ||
+    !target ||
+    !/^tests\/[\w-]+\.test\.c?js$/.test(target) ||
+    !task.inputs?.includes(target.slice(6)) ||
+    rows.some(row => row !== task && row.scope?.includes(target))
+  )
+    return;
+  const steps = task.verifyCommand?.split(' && ') ?? [];
+  if (
+    steps.length < 2 ||
+    new Set(steps).size !== steps.length ||
+    steps.pop() !== 'node --test ' + target
+  )
+    return;
+  for (const cmd of steps) {
+    const files = nodeTestFiles(cmd);
+    if (files.length !== 1 || !task.inputs.includes(files[0]!)) return;
+    const owners = rows.filter(row => row.scope?.includes(files[0]!));
+    if (
+      owners.length !== 1 ||
+      !dependencies.has(owners[0]!.id) ||
+      owners[0]!.verifyCommand !== cmd
+    )
+      return;
+  }
+  return target;
 }
 
 export function usesNodeBootstrap(rows: readonly ParsedTaskMdItem[]) {

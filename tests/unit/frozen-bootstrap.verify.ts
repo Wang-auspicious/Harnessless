@@ -11,10 +11,40 @@ import {
   bootstrapTaskIssues,
   initialPackageMatches,
   initialVerification,
+  regressionMigration,
+  taskDependencies,
   nodeTestFiles,
   frozenTestFiles,
 } from '../../src/main/spec-workflow/initial-verification.ts';
 import {summarizeSessionPlan} from '../../src/shared/session-plan-types.ts';
+
+test('a frozen regression migration can only replay explicitly named dependency checks before its own check', () => {
+  const md = [
+    '- [ ] **Task 1.1.1** Engine <!-- id:1.1.1 deps:- scope:a.js,tests/a.test.js verify:node --test tests/a.test.js -->',
+    '- [ ] **Task 1.2.1** Migrate <!-- id:1.2.1 deps:1.1.1 scope:tests/b.test.js inputs:b.test.js,tests/a.test.js verify:node --test tests/a.test.js && node --test tests/b.test.js -->',
+  ].join('\n');
+  const target = (text: string) => {
+    const rows = parseTasksMarkdown(text).tasks;
+    return regressionMigration(
+      rows[1]!,
+      rows,
+      taskDependencies(rows[1]!, rows),
+    );
+  };
+  assert.equal(target(md), 'tests/b.test.js');
+  assert.equal(target(md.replace('inputs:b.test.js,', 'inputs:')), undefined);
+  assert.equal(target(md.replace('deps:1.1.1', 'deps:-')), undefined);
+  assert.equal(
+    target(
+      md.replace(
+        'verify:node --test tests/a.test.js -->',
+        'verify:node --test tests/c.test.js -->',
+      ),
+    ),
+    undefined,
+  );
+  assert.equal(target(md.replace(' && ', ' && echo OK && ')), undefined);
+});
 
 test('Node test output cannot attach screenshots outside the current isolated run or via a hard link', async () => {
   await withVerificationDirectory('node-proof', async root => {

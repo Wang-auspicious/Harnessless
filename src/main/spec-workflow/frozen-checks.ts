@@ -10,7 +10,11 @@ import {
   verifyLoopbackConflict,
 } from './static-entry-verification.ts';
 import {runCandidateTestSuite} from '../verification/testpilot-candidate.ts';
-import {frozenTestFiles, nodeTestFiles} from './initial-verification.ts';
+import {
+  frozenTestFiles,
+  nodeScreenshotPaths,
+  nodeTestFiles,
+} from './initial-verification.ts';
 
 export function browserCases(
   tests: FrozenExecution['testCases'] | undefined,
@@ -131,6 +135,10 @@ export function assertCompleteNodeTests(cmd: string, stdout: string) {
     throw Error('Incomplete Node test run: ' + cmd);
 }
 
+export type FrozenCheckResult = ProcessRunResult & {
+  readonly nodeScreenshotCommand?: string;
+};
+
 export async function runFrozenChecks(
   runner: ISandboxProcessRunner,
   cwd: string,
@@ -146,7 +154,7 @@ export async function runFrozenChecks(
     cmd: string,
     report: import('../../shared/testing-types.ts').TestRunReport,
   ) => void,
-) {
+): Promise<FrozenCheckResult> {
   const run = (cmd: string) =>
     runner.runCommandString(cmd, cwd, timeoutMs, [], signal, {
       repositoryRoot,
@@ -219,17 +227,20 @@ export async function runFrozenChecks(
     );
     if (result.exitCode !== 0 || result.timedOut) return result;
   }
+  let nodeScreenshotCommand: string | undefined;
   for (const cmd of checks) {
     const step = cmd === primary ? first : await check(cmd);
     if (step !== first) result = combine(cmd, step);
     if (step.exitCode !== 0 || step.timedOut) return result;
     if (!nodeTestFiles(cmd).length) continue;
     assertCompleteNodeTests(cmd, step.stdout);
+    if (cmd === plan.taskTest && nodeScreenshotPaths(step.stdout).length)
+      nodeScreenshotCommand = cmd;
   }
   if (conflictPort)
     return combine(
       'Loopback startup and conflict',
       await verifyLoopbackConflict(runner, cwd, conflictPort, signal),
     );
-  return result;
+  return nodeScreenshotCommand ? {...result, nodeScreenshotCommand} : result;
 }

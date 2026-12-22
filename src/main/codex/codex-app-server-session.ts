@@ -11,6 +11,7 @@ import {
 import {codexStructuredPermissionPolicy} from '../../shared/codex-permission-policy.ts';
 import {readProviderPlan} from '../orchestration/conversation-plan.ts';
 import {resolveNormalizedModelLaunch} from '../providers/agent-model-probe.ts';
+import {parseCodexModelList} from '../../shared/agent-model-probe-spec.ts';
 import {CodexNativeQuestions} from '../providers/codex-native-questions.ts';
 import {
   buildCliHostBridgeArgs,
@@ -110,7 +111,6 @@ function asObj(value: unknown): Record<string, unknown> {
 
 function codexEffortFromThinking(thinkingLevel: string | undefined): string {
   if (thinkingLevel === 'off') return 'minimal';
-  if (thinkingLevel === 'max') return 'xhigh';
   return thinkingLevel ?? 'low';
 }
 
@@ -546,6 +546,48 @@ export class CodexAppServerSession implements PersistentCliHandle {
     });
   }
 
+  private initializeConnection(timeout: number) {
+    return initializeCodexAppServerConnection(
+      {
+        request: (method, params, timeoutMs) =>
+          this.request(method, params, timeoutMs),
+        notify: (method, params) => {
+          this.writeFrame({method, ...(params !== undefined ? {params} : {})});
+        },
+      },
+      timeout,
+    );
+  }
+
+  static async listModels(commandOverride: NonNullable<PersistentCliLaunchSpec['commandOverride']>) {
+    const session = new CodexAppServerSession({
+      cliId: 'codex', key: 'codex-model-list', cwd: tmpdir(),
+      strictToolFree: true, readOnly: true, persistSession: false, commandOverride,
+    });
+    try {
+      const end = Date.now() + 8000;
+      await session.initializeConnection(4000);
+      const rows: unknown[] = [];
+      const seen = new Set<string>();
+      let cursor: string | undefined;
+      do {
+        const remaining = end - Date.now();
+        if (remaining <= 0 || seen.size >= 32) throw Error('Codex model/list did not finish');
+        const result = await session.request('model/list', {limit: 100, includeHidden: false, cursor}, remaining);
+        if (!Array.isArray(result.data)) throw Error('Invalid Codex model/list response');
+        rows.push(...result.data);
+        const next = result.nextCursor;
+        if (next == null || next === '') break;
+        if (typeof next !== 'string' || seen.has(next)) throw Error('Invalid Codex model/list cursor');
+        seen.add(next);
+        cursor = next;
+      } while (cursor);
+      return parseCodexModelList(rows);
+    } finally {
+      await session.close();
+    }
+  }
+
   private async ensureInitialized(
     modelOverride?: string,
     signal?: AbortSignal,
@@ -554,19 +596,7 @@ export class CodexAppServerSession implements PersistentCliHandle {
     if (!this.initializedPromise) {
       this.initializedPromise = (async () => {
         try {
-          await initializeCodexAppServerConnection(
-            {
-              request: (method, params, timeoutMs) =>
-                this.request(method, params, timeoutMs),
-              notify: (method, params) => {
-                this.writeFrame({
-                  method,
-                  ...(params !== undefined ? {params} : {}),
-                });
-              },
-            },
-            CODEX_RPC_TIMEOUT_MS,
-          );
+          await this.initializeConnection(CODEX_RPC_TIMEOUT_MS);
 
           const requestedModel =
             modelOverride?.trim() || this.spec.model?.trim();
@@ -749,7 +779,9 @@ export class CodexAppServerSession implements PersistentCliHandle {
       req.model?.trim() || this.currentModel,
       req.thinkingLevel,
     );
-    const effort = codexEffortFromThinking(normalized.thinkingLevel);
+    const effort = normalized.capability?.thinkingLevels?.length === 0
+      ? undefined
+      : codexEffortFromThinking(normalized.thinkingLevel);
     if (this.threadId && !this.spec.strictToolFree)
       req.onThreadStarted?.(this.threadId);
 

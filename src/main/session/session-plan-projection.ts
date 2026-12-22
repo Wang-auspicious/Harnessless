@@ -1896,6 +1896,7 @@ export function failedIntegratedNode(
     return {
       commit: String(cp.commit),
       previousCommit: String(cp.commit),
+      integratedTree: String(cp.tree),
       taskId: String(cp.taskId),
       failures: nodeRepairFindings(
         plan.phases.flatMap(p => p.tasks),

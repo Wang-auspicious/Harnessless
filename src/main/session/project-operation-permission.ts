@@ -881,7 +881,9 @@ function routineOperation(
             .prepare(
               `SELECT 1 FROM orch_coding_budget WHERE dispatch=? AND task=? AND project=?
                AND workflow=? AND card=? AND fingerprint=? AND owner=?
-               AND grant_reason='progress' AND length(trim(grant_detail))>0`,
+               AND (grant_reason='progress' OR (?=1 AND grant_reason='task_limit'
+                 AND failure='context' AND candidate IS NULL AND tree IS NULL))
+               AND length(trim(grant_detail))>0`,
             )
             .get(
               row.dispatch_id,
@@ -891,6 +893,7 @@ function routineOperation(
               plan.taskId,
               plan.fingerprint,
               row.bot_id,
+              repair?.failures?.length ? 1 : 0,
             )
         )
       )
