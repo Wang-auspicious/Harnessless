@@ -1,7 +1,7 @@
 import {parse as parseScript} from 'acorn';
 import {parse as parseHtml, type DefaultTreeAdapterMap} from 'parse5';
 
-function* pageElements(html: string, sourceCodeLocationInfo = false) {
+export function* pageElements(html: string, sourceCodeLocationInfo = false) {
   const nodes: DefaultTreeAdapterMap['node'][] = [
     parseHtml(html, {sourceCodeLocationInfo}),
   ];

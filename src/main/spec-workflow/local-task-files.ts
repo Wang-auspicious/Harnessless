@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import {existsSync, lstatSync, readFileSync, realpathSync} from 'node:fs';
 import {dirname, join, posix, relative} from 'node:path';
 import {sha256Text} from '../core/canonical-json.ts';
+import {pageElements} from './inline-script-check.ts';
 import {isSafeRelativeFilePath} from './scoped-file-path.ts';
 
 const MAX_REFERENCES = 2048;
@@ -56,6 +57,8 @@ export function readBuildInput(root: string, file: string, site?: string) {
   return readLocalBytes(root, file, MAX_BUILD_FILE_BYTES);
 }
 
+export class InvalidFileContentError extends Error {}
+
 function readLocalBytes(workspace: string, file: string, maxBytes: number) {
   if (!isSafeRelativeFilePath(file)) throw Error('Unsafe file path: ' + file);
   const root = realpathSync.native(workspace);
@@ -69,15 +72,18 @@ function readLocalBytes(workspace: string, file: string, maxBytes: number) {
   if (
     !info.isFile() ||
     info.nlink !== 1 ||
-    info.size > maxBytes ||
     relative(path, realpathSync.native(path))
   )
     throw Error('Requires a separate file review: ' + file);
+  if (info.size > maxBytes)
+    throw new InvalidFileContentError(
+      `Requires a separate file review: ${file} is ${info.size} bytes and exceeds the ${maxBytes} byte limit.`,
+    );
   return readFileSync(path);
 }
 
 export function readIndexedImage(root: string, file: string) {
-  if (!/\.(?:jpe?g|png|gif|webp|avif)$/i.test(file) || PROTECTED.test(file))
+  if (!IMAGE.test(file) || !permittedBuildPath(file))
     throw Error('Not a permitted image input: ' + file);
   const bytes = readLocalBytes(root, file, 16 * 1024 * 1024);
   if (!bytes) return null;
@@ -105,7 +111,7 @@ export function readLocalSource(
   if (bytes === null) return null;
   const content = bytes.toString('utf8');
   if (content.includes('\0') || !Buffer.from(content).equals(bytes))
-    throw Error('Not a UTF-8 source file: ' + file);
+    throw new InvalidFileContentError('Not a UTF-8 source file: ' + file);
   return content;
 }
 
@@ -230,44 +236,102 @@ export function referencedCheckFiles(
   return [...files].sort();
 }
 
+function* imageFields(value: unknown, embedded = false): Generator<string> {
+  const work = [value];
+  while (work.length) {
+    const entry = work.pop();
+    if (!entry || typeof entry !== 'object') continue;
+    for (const [key, item] of Object.entries(entry)) {
+      if (typeof item === 'object') work.push(item);
+      if (
+        typeof item === 'string' &&
+        (/^(?:path|src|(?:[a-z]+_)*image_path)$/i.test(key) ||
+          (embedded && key === 'image'))
+      )
+        yield item;
+    }
+  }
+}
+
+function* pageImagePaths(html: string): Generator<string> {
+  for (const node of pageElements(html)) {
+    const src = node.attrs.find(a => a.name === 'src')?.value;
+    if (node.tagName === 'img' && src) yield src;
+    if (node.tagName !== 'script' || src) continue;
+    const type = node.attrs.find(a => a.name === 'type')?.value.toLowerCase();
+    for (const child of node.childNodes) {
+      if (child.nodeName !== '#text' || !('value' in child)) continue;
+      const records =
+        type === 'application/json' || type?.endsWith('+json')
+          ? [child.value]
+          : child.value
+              .split('\n')
+              .filter(line =>
+                /^\s*(?:const|let|var)\s+[\w$]+\s*=\s*[[{]/.test(line),
+              )
+              .map(line =>
+                line
+                  .slice(line.indexOf('=') + 1)
+                  .trim()
+                  .replace(/;$/, ''),
+              );
+      for (const record of records) {
+        let value: unknown;
+        try {
+          value = JSON.parse(record);
+        } catch {
+          // Only literal JSON is eligible. Never evaluate the page to discover inputs.
+          continue;
+        }
+        yield* imageFields(value, true);
+      }
+    }
+  }
+}
+
 export function indexedImages(
   root: string,
   files: ReadonlyMap<string, string>,
   inputs: readonly string[],
+  generated: Readonly<Record<string, string>> = {},
 ) {
   const refs = new Set<string>();
   for (const name of inputs) {
-    if (!/\.json$/i.test(name)) continue;
-    const value: unknown = JSON.parse(files.get(name) ?? 'null');
-    const work = [value];
-    while (work.length) {
-      const entry = work.pop();
-      if (!entry || typeof entry !== 'object') continue;
-      for (const [key, item] of Object.entries(entry)) {
-        if (typeof item === 'object') work.push(item);
-        if (
-          typeof item !== 'string' ||
-          !/^(?:path|src|(?:[a-z]+_)*image_path)$/i.test(key) ||
-          !/\.(?:jpe?g|png|webp|gif|avif)$/i.test(item) ||
-          !isSafeRelativeFilePath(item)
-        )
+    const content = files.get(name);
+    if (content === undefined) continue;
+    const page = !!generated[name] && /\.html?$/i.test(name);
+    if (!page && !/\.json$/i.test(name)) continue;
+    const paths = page
+      ? pageImagePaths(content)
+      : imageFields(JSON.parse(content));
+    for (const path of paths) {
+      let item = path;
+      if (page) {
+        if (path.startsWith('data:')) continue;
+        const local = path.split(/[?#]/, 1)[0]!;
+        if (/%(?:2f|5c)/i.test(local)) continue;
+        try {
+          item = decodeURIComponent(local).replace(/^\.\//, '');
+        } catch {
           continue;
-        let dir = posix.dirname(name);
-        for (;;) {
-          const candidate = posix.join(dir, item);
-          if (
-            isSafeRelativeFilePath(candidate) &&
-            existsSync(join(root, candidate))
-          ) {
-            refs.add(candidate);
-            break;
-          }
-          if (dir === '.') break;
-          dir = posix.dirname(dir);
         }
-        if (refs.size > MAX_REFERENCES)
-          throw Error('Too many indexed image inputs.');
       }
+      if (!IMAGE.test(item) || !isSafeRelativeFilePath(item)) continue;
+      let dir = posix.dirname(name);
+      for (;;) {
+        const candidate = posix.join(dir, item);
+        if (
+          isSafeRelativeFilePath(candidate) &&
+          existsSync(join(root, candidate))
+        ) {
+          refs.add(candidate);
+          break;
+        }
+        if (page || dir === '.') break;
+        dir = posix.dirname(dir);
+      }
+      if (refs.size > MAX_REFERENCES)
+        throw Error('Too many indexed image inputs.');
     }
   }
   return refs;

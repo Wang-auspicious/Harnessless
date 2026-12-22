@@ -9,6 +9,7 @@ import {
 import {basename, join, dirname, posix, relative} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {
+  InvalidFileContentError,
   MAX_BUILD_FILE_BYTES,
   eligibleData,
   mentionsFile,
@@ -275,7 +276,8 @@ export function stageBuildInputs(
       const changes = new Map<string, string>();
       for (const file of plan.outputs) {
         const content = readLocalSource(cwd, file, MAX_BUILD_FILE_BYTES);
-        if (!content?.trim()) throw Error('Build did not generate ' + file);
+        if (!content?.trim())
+          throw new InvalidFileContentError('Build did not generate ' + file);
         changes.set(file, content);
       }
       return changes;

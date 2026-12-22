@@ -29,6 +29,7 @@ import {atomicWriteFileSync} from '../persistence/atomic-file-write.ts';
 import {sha256Canonical, sha256Text} from '../core/canonical-json.ts';
 import type {ISandboxProcessRunner} from '../verification/sandbox/contracts.ts';
 import {
+  InvalidFileContentError,
   readLocalSource,
   localInputStamp,
   readLocalInput,
@@ -115,10 +116,11 @@ function stageImages(
   files: ReadonlyMap<string, string>,
   inputs: readonly string[],
   direct: readonly string[],
+  generated?: Readonly<Record<string, string>>,
 ) {
   const images = new Map<string, string>();
   let size = 0;
-  const refs = indexedImages(root, files, inputs);
+  const refs = indexedImages(root, files, inputs, generated);
   for (const path of direct) {
     if (!files.has(path)) refs.add(path);
   }
@@ -322,6 +324,9 @@ export function checkInputStamp(
   return sha256Text(
     JSON.stringify([
       localInputStamp(workspace, files),
+      ...(files.some(file => /\.html?$/i.test(file))
+        ? ['page-image-inputs']
+        : []),
       ...(runtime ? [runtime.identity] : []),
       [...manifests].sort(([a], [b]) => a.localeCompare(b)),
     ]),
@@ -360,7 +365,14 @@ export async function verifyPublishedTask(
       : undefined;
     const images = build
       ? new Map<string, string>()
-      : stageImages(workspace, cwd, files, task.inputs, task.readFiles ?? []);
+      : stageImages(
+          workspace,
+          cwd,
+          files,
+          task.inputs,
+          task.readFiles ?? [],
+          task.generatedInputs,
+        );
     for (const {report} of commands) {
       if (report) mkdirSync(dirname(join(cwd, report)), {recursive: true});
     }
@@ -406,18 +418,22 @@ export async function verifyPublishedTask(
       });
     let result = await run(commands[0]!);
     let changes: Map<string, string> | undefined;
-    let siteError =
-      !result.timedOut && result.exitCode === 0 ? checkSite() : undefined;
+    const firstPassed = !result.timedOut && result.exitCode === 0;
+    let validationError = firstPassed ? checkSite() : undefined;
     const preparationFailed = Boolean(
-      siteInput && (siteError || result.timedOut || result.exitCode !== 0),
+      siteInput && (!firstPassed || validationError),
     );
-    if (
-      commands[1] &&
-      !result.timedOut &&
-      result.exitCode === 0 &&
-      !siteError
-    ) {
-      if (!siteInput) changes = build?.outputs();
+    let outputRejected = false;
+    if (firstPassed && build && task.build?.outputs.length) {
+      try {
+        changes = build.outputs();
+      } catch (error) {
+        if (!(error instanceof InvalidFileContentError)) throw error;
+        validationError = error.message + ' The follow-up check did not run.';
+        outputRejected = true;
+      }
+    }
+    if (commands[1] && firstPassed && !validationError) {
       const checked = await run(commands[1]!);
       result = {
         ...checked,
@@ -429,7 +445,7 @@ export async function verifyPublishedTask(
           .join('\n'),
         durationMs: result.durationMs + checked.durationMs,
       };
-      siteError = checkSite();
+      validationError = checkSite();
       if (build && changes) {
         const after = build.outputs();
         for (const [file, content] of changes) {
@@ -439,8 +455,8 @@ export async function verifyPublishedTask(
       }
     }
     const {report: reportFile, site} = commands.at(-1)!;
-    let report: LocalCheckReport | undefined = siteError
-      ? {error: siteError}
+    let report: LocalCheckReport | undefined = validationError
+      ? {error: validationError}
       : reportFile
         ? readCheckReport(cwd, reportFile)
         : undefined;
@@ -542,6 +558,7 @@ export async function verifyPublishedTask(
       ...result,
       report,
       preparationFailed,
+      outputRejected,
       browserStepFailed,
       inputs,
       inputStamp: build
