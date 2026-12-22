@@ -253,6 +253,7 @@ export interface QualityAcceptanceCard {
 }
 
 export interface ReplayProposal {
+  readonly browserTest?: string;
   readonly test?: {
     readonly eventId: number;
     readonly evidenceId: string;

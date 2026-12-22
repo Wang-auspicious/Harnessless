@@ -3,6 +3,7 @@ import {
   observeReturn,
 } from '../verification/testing/return-observation.ts';
 import {formalBootstrap} from '../spec-workflow/initial-verification.ts';
+import {browserDependencyReplay} from '../verification/testing/candidate-return.ts';
 import type {OrchTaskRecord} from '../orchestration/types.ts';
 import {nativeScope} from '../providers/native-usage.ts';
 import {extractAtoms} from '../spec-workflow/requirement-trace.ts';
@@ -2997,12 +2998,6 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                   !currentPlan())
               )
                 conflict('增量修订许可或候选已变化。');
-              const replay = repair?.system?.replay;
-              const savedTest =
-                replay?.test &&
-                store.getMeta<{proposal: typeof replay}>(
-                  'return-test-replay:' + replay.test.evidenceId,
-                );
               const replayGrant =
                 typeof active === 'string' &&
                 sql
@@ -3012,6 +3007,28 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                    WHERE d.id=? AND d.status='dispatched' AND b.grant_reason='replay'`,
                   )
                   .get(active);
+              const browserReplay = () =>
+                replayGrant &&
+                !repair &&
+                frozen &&
+                typeof active === 'string' &&
+                JSON.parse(String(replayGrant.grant_detail)).browserTest
+                  ? browserDependencyReplay(
+                      store,
+                      thread.id,
+                      String(replayGrant.dispatch),
+                      frozen,
+                      active,
+                    )?.attestation
+                  : undefined;
+              const replay: NonNullable<
+                NonNullable<typeof repair>['system']
+              >['replay'] = repair?.system?.replay ?? browserReplay();
+              const savedTest =
+                replay?.test &&
+                store.getMeta<{proposal: typeof replay}>(
+                  'return-test-replay:' + replay.test.evidenceId,
+                );
               if (replayGrant || replay) {
                 if (
                   !replay ||
@@ -3409,8 +3426,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
               if (
                 replay &&
                 (result.artifact.treeSha !== replay.tree ||
-                  failedCheckpoint(thread)?.system?.replay?.digest !==
-                    replay.digest)
+                  (replay.browserTest
+                    ? browserReplay()
+                    : failedCheckpoint(thread)?.system?.replay
+                  )?.digest !== replay.digest)
               )
                 conflict('原样复测的候选或依据已变化。');
               const done = {

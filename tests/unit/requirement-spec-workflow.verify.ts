@@ -923,16 +923,19 @@ test('T1 merges one repair, requires fresh votes and retires an older optional Q
     let reviewingTasks = false;
     let annotationId = '';
     let quote = '';
+    let nextPmQuote: string | undefined;
     const botGroups = new BotGroupRuntime({
       db,
       botWorkspaces,
       gateway: {} as never,
-      invokeMember: async ({bot}) => {
+      invokeMember: async ({bot, operationId}) => {
         if (!reviewingTasks)
           return {
             text: 'APPROVE',
             modelLabel: 'pi · opencode-go/glm-5.3-flash',
           };
+        const cited = bot.id === 'pm-analyst' ? (nextPmQuote ?? quote) : quote;
+        if (bot.id === 'pm-analyst') nextPmQuote = undefined;
         const text = !annotationId
           ? '[BLOCKING] [test.md#L13] 已有用户会话时直接打开默认浏览器可能复用个人配置并修改历史，' +
             (bot.id === 'pm-analyst' ? '影响用户' : '无法隔离') +
@@ -942,10 +945,15 @@ test('T1 merges one repair, requires fresh votes and retires an older optional Q
               id: annotationId,
               stance: bot.id === 'qa-visual-verifier' ? 'revise' : 'agree',
               note: 'Check the isolated session in test.md.',
-              quote,
+              quote: cited,
             }) +
             '\nAPPROVE';
-        return {text, modelLabel: 'pi · opencode-go/glm-5.3-flash'};
+        return {
+          text,
+          modelLabel: 'pi · opencode-go/glm-5.3-flash',
+          actualModelLabel: 'pi · opencode-go/glm-5.3-flash',
+          providerSessionId: operationId,
+        };
       },
     });
     const service = new SpecWorkflowService({db, botWorkspaces, botGroups});
@@ -1031,6 +1039,7 @@ test('T1 merges one repair, requires fresh votes and retires an older optional Q
     service.reviseWorkflow(wf.id);
     const missing = await service.runBotGroupReview(wf.id);
     assert.equal(missing.reviewRounds.at(-1)?.outcome, 'partial');
+    assert.equal(missing.reviewRounds.at(-1)?.citationRecheck, undefined);
     assert.equal(missing.critiqueFindings[0]?.status, 'open');
     assert.deepEqual(draftReviewFindings(missing)[0]?.reviewNotes, []);
     assert.deepEqual(
@@ -1038,7 +1047,26 @@ test('T1 merges one repair, requires fresh votes and retires an older optional Q
       [],
     );
     quote = 'Use a temporary profile and remove it on exit.';
+    nextPmQuote = 'Use an isolated profile, then remove it.';
     const verified = await service.runBotGroupReview(wf.id);
+    const round = verified.reviewRounds.at(-1)!;
+    assert.equal(round.round, missing.reviewRounds.length + 1);
+    assert.equal(round.citationRecheck?.botId, 'pm-analyst');
+    assert.deepEqual(round.citationRecheck.annotationIds, [annotationId]);
+    const original = botGroups.store.getMessage(round.annotationMessageId!)!;
+    const correction = botGroups.store.getMessage(
+      round.citationRecheck.messageId,
+    )!;
+    assert.match(
+      original.turns.find(t => t.botId === 'pm-analyst')!.reply!,
+      /isolated profile/,
+    );
+    assert.deepEqual(
+      correction.turns.map(t => t.botId),
+      ['pm-analyst'],
+    );
+    assert.equal(correction.turns[0]?.coldReview, true);
+    assert.ok(correction.turns[0]?.reply?.includes(quote));
     assert.deepEqual(
       verified.reviewRounds
         .at(-1)

@@ -606,6 +606,58 @@ export function parseAnnotationVotes(
   };
 }
 
+export function citationRecheckTarget(
+  items: readonly DocReviewAnnotation[],
+  receipts: readonly (ReturnType<typeof parseAnnotationVotes> & {
+    botId: string;
+  })[],
+) {
+  if (!items.some(item => item.severity === 'blocking')) return;
+  let target: {botId: string; annotationIds: string[]} | undefined;
+  for (const {botId, votes, verdict, invalid} of receipts) {
+    if (
+      verdict !== 'APPROVE' ||
+      [...votes.values()].some(v => v.stance !== 'agree') ||
+      invalid.some(issue => !issue.startsWith('quote:'))
+    )
+      return;
+    if (!invalid.length) continue;
+    if (target) return;
+    const annotationIds = invalid.map(issue => issue.slice('quote:'.length));
+    const role = Object.entries(reviewBotByRole).find(
+      ([, id]) => id === botId,
+    )?.[0];
+    if (
+      !role ||
+      !annotationIds.every(id =>
+        items.some(
+          item =>
+            item.id === id &&
+            item.severity === 'blocking' &&
+            item.requiredRoles.some(r => r === role),
+        ),
+      )
+    )
+      return;
+    target = {botId, annotationIds};
+  }
+  if (!target) return;
+  for (const item of items) {
+    if (item.severity === 'veto' || requiresRepositoryRead(item)) return;
+    for (const role of item.requiredRoles) {
+      if (role === 'human' || role === 'chief') return;
+      const botId = reviewBotByRole[role];
+      const receipt = receipts.find(r => r.botId === botId);
+      if (
+        !receipt?.votes.has(item.id) &&
+        !receipt?.invalid.includes('quote:' + item.id)
+      )
+        return;
+    }
+  }
+  return target;
+}
+
 export function needsAnnotationDecision(item: DocReviewAnnotation): boolean {
   return (
     item.severity === 'veto' ||

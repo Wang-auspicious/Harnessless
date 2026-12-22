@@ -415,14 +415,17 @@ export function unexecutedTestReport(
   };
 }
 
-export async function executeTestSuite(input: {
-  readonly runner: ISandboxProcessRunner;
-  readonly cwd: string;
-  readonly plan: TestPlan;
-  readonly blockedCommandPatterns: readonly string[];
-  readonly signal?: AbortSignal;
-  readonly target?: import('../../../shared/testing-types.ts').TestEnvironmentTarget;
-}): Promise<TestRunReport> {
+export async function executeTestSuite(
+  input: {
+    readonly runner: ISandboxProcessRunner;
+    readonly cwd: string;
+    readonly plan: TestPlan;
+    readonly blockedCommandPatterns: readonly string[];
+    readonly signal?: AbortSignal;
+    readonly target?: import('../../../shared/testing-types.ts').TestEnvironmentTarget;
+  },
+  browser?: string,
+): Promise<TestRunReport> {
   const {runner, cwd, plan, signal, blockedCommandPatterns, target} = input;
   if (process.env['HARNESSLESS_ALLOW_TRUSTED_TESTPILOT'] !== '1') {
     return unexecutedTestReport(
@@ -471,6 +474,7 @@ export async function executeTestSuite(input: {
             ? {TMP: dir, TMPDIR: dir, TEMP: dir}
             : {}),
           ...backgroundTestEnv,
+          ...(browser ? {CHROMIUM_PATH: browser, CHROME_BIN: browser} : {}),
           HARNESSLESS_TEST_ARTIFACTS_DIR: join(dir, 'browser'),
           ...(target
             ? {

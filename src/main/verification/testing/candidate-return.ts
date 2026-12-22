@@ -22,7 +22,14 @@ import type {RequirementSpecWorkflow} from '../../../shared/spec-workflow.ts';
 import type {ForgeStore} from '../../persistence/database.ts';
 import {verificationBudget} from '../../orchestration/verification-budget.ts';
 import {dependencySource} from '../../bots/frozen-recovery.ts';
-import {frozenTestFiles} from '../../spec-workflow/initial-verification.ts';
+import {
+  frozenTestFiles,
+  nodeTestFiles,
+} from '../../spec-workflow/initial-verification.ts';
+import {
+  browserCheckRuntime,
+  projectManagesDependencies,
+} from '../sandbox/chromium.ts';
 import {sha256Canonical, sha256Text} from '../../core/canonical-json.ts';
 import {scopesOverlap} from '../../core/glob-scope.ts';
 import {
@@ -705,8 +712,109 @@ function savedReturnReplay(
       target.dispatchId,
       current,
     );
+  if (!row) return;
+  return savedProposalReplay(
+    store,
+    row,
+    base,
+    [target, evidence.id],
+    !active && process.env.HARNESSLESS_TASK_LIMIT_DISPATCH === row.blocked,
+  );
+}
+
+export function browserDependencyReplay(
+  store: ForgeStore,
+  thread: string,
+  blocked: string,
+  plan: ReturnType<typeof frozenExecution>,
+  active?: string,
+) {
+  const files = nodeTestFiles(plan.taskTest ?? '');
+  if (files.length !== 1) return;
+  const file = files[0]!;
+  const row = store.db
+    .prepare(
+      `SELECT d.id blocked,b.grant_reason,b.grant_detail,d.worktree_path,
+       p.id source,s.tree,s.candidate,s.fingerprint,t.repo_id,t.session_id,t.scope_json,t.base_commit,
+       w.id event_id,w.data_json response,json_extract(f.data_json,'$.error') fault
+     FROM chief_threads t
+     JOIN orch_dispatches d ON d.id=? AND d.task_id=t.orca_task_id AND d.status='failed'
+       AND d.attempt_number<? AND d.worktree_path=t.worktree_path
+       AND d.completed_at IS NOT NULL AND d.capability_revoked_at IS NOT NULL
+     JOIN orch_coding_budget b ON b.dispatch=d.id AND b.task=d.task_id AND b.owner=t.bot_id
+       AND b.failure='blocked' AND b.candidate IS NULL AND b.tree IS NULL AND b.lane='business'
+       AND b.project=t.repo_id AND b.workflow=? AND b.card=? AND b.fingerprint=?
+     JOIN orch_dispatches p ON p.id=d.retry_of_dispatch_id AND p.task_id=d.task_id AND p.run_id=d.run_id
+       AND p.attempt_number=d.attempt_number-1 AND p.worktree_path=d.worktree_path AND p.assignee_handle=d.assignee_handle
+       AND p.provider_key=d.provider_key AND p.status='failed' AND p.capability_revoked_at IS NOT NULL
+     JOIN orch_coding_budget s ON s.dispatch=p.id AND s.task=b.task AND s.project=b.project
+       AND s.workflow=b.workflow AND s.card=b.card AND s.fingerprint=b.fingerprint AND s.owner=b.owner
+       AND s.failure='verification' AND s.grant_reason IS NULL
+     JOIN chief_thread_events w ON w.thread_id=t.id AND w.kind='worker-response'
+       AND json_extract(w.data_json,'$.dispatchId')=p.id AND json_extract(w.data_json,'$.agent')=b.owner
+     JOIN chief_thread_events f ON f.thread_id=t.id AND f.kind='worker-failed' AND f.id>w.id
+       AND json_extract(f.data_json,'$.dispatchId')=p.id
+       AND json_extract(f.data_json,'$.workerId')=json_extract(w.data_json,'$.workerId')
+     JOIN native_attempts n ON n.session=t.session_id AND n.thread=t.id AND n.role=b.owner AND n.ok=1
+       AND n.model=n.attested AND n.attested=json_extract(w.data_json,'$.receipt.actualModel')
+       AND n.session_hash=json_extract(w.data_json,'$.receipt.sessionHash')
+       AND n.cli=json_extract(w.data_json,'$.receipt.provider')
+     WHERE t.id=? AND t.session_id=t.source_session_id AND t.dispatch_id=?
+       AND NOT EXISTS(SELECT 1 FROM chief_thread_events e WHERE e.thread_id=t.id
+         AND e.kind IN ('worker-end','frozen-integration','node-repair'))
+       AND (d.id=t.dispatch_id OR EXISTS(SELECT 1 FROM orch_dispatches x
+         WHERE x.id=t.dispatch_id AND x.task_id=d.task_id AND x.retry_of_dispatch_id=d.id
+         AND x.run_id=d.run_id AND x.attempt_number=d.attempt_number+1 AND x.status='dispatched'
+         AND x.provider_key=d.provider_key AND x.worktree_path=d.worktree_path))`,
+    )
+    .get(
+      blocked,
+      taskLimit,
+      plan.workflowId,
+      plan.taskId,
+      plan.fingerprint,
+      thread,
+      active ?? blocked,
+    );
   if (
     !row ||
+    typeof row.base_commit !== 'string' ||
+    typeof row.fault !== 'string' ||
+    !row.fault.includes(plan.taskTest!) ||
+    projectManagesDependencies(String(row.worktree_path))
+  )
+    return;
+  const missing =
+    /^Error \[ERR_MODULE_NOT_FOUND\]: Cannot find package '(@playwright\/test|playwright|playwright-core)' imported from (.+)$/m.exec(
+      row.fault,
+    );
+  if (
+    !missing ||
+    !missing[2]!
+      .replaceAll('\\', '/')
+      .trim()
+      .endsWith('/' + file)
+  )
+    return;
+  return savedProposalReplay(
+    store,
+    row,
+    row.base_commit,
+    ['browser-dependency', thread, row.fault],
+    !active,
+    file,
+  );
+}
+
+function savedProposalReplay(
+  store: ForgeStore,
+  row: Record<string, unknown>,
+  base: string,
+  basis: readonly unknown[],
+  offer: boolean,
+  browserTest?: string,
+) {
+  if (
     typeof row.tree !== 'string' ||
     typeof row.candidate !== 'string' ||
     !/^[0-9a-f]{64}$/.test(row.candidate) ||
@@ -742,14 +850,17 @@ function savedReturnReplay(
     !saved.edits.every(
       e =>
         saved.authorizedPaths.includes(e.path) &&
-        dependencySource(e.path) &&
+        (e.path === browserTest || dependencySource(e.path)) &&
         e.sha256 === sha256Text(e.content),
     )
   )
     return;
+  if (browserTest) {
+    const script = saved.edits.find(e => e.path === browserTest);
+    if (!script || !browserCheckRuntime(script.content)) return;
+  }
   const digest = sha256Canonical([
-    target,
-    evidence.id,
+    ...basis,
     base,
     row.blocked,
     row.source,
@@ -761,6 +872,7 @@ function savedReturnReplay(
     saved,
   ]);
   const proposal = {
+    ...(browserTest ? {browserTest} : {}),
     dispatchId: String(row.source),
     workerId,
     tree: row.tree,
@@ -768,12 +880,7 @@ function savedReturnReplay(
     files: saved.edits.map(e => e.path),
   };
   const blocked = String(row.blocked);
-  if (
-    row.grant_reason === null &&
-    !active &&
-    process.env.HARNESSLESS_TASK_LIMIT_DISPATCH === blocked
-  )
-    return {blocked, proposal};
+  if (row.grant_reason === null && offer) return {blocked, proposal};
   if (row.grant_reason !== 'replay') return;
   const grant = JSON.parse(String(row.grant_detail));
   if (

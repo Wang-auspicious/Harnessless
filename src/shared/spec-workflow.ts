@@ -135,6 +135,11 @@ export interface SpecReviewRound {
     Record<string, {digest: string; count: number}>
   >;
   readonly annotationMessageId?: string;
+  readonly citationRecheck?: {
+    readonly botId: string;
+    readonly messageId: string;
+    readonly annotationIds: readonly string[];
+  };
   readonly round: number;
   readonly reviewStage?: 'spec' | 'tasks_and_test' | 'full';
   readonly documentDigest?: string;

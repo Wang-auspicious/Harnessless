@@ -120,34 +120,51 @@ async function preparePackage<T>(
     `Preparing dependencies from the local npm cache: ${command}. ${manifests}.`,
     `从本机 npm 缓存准备依赖：${command}。 ${manifests}。`,
   );
-  const stage = mkdtempSync(join(dirname(worktree), '.npm-offline-'));
+  return withStagedNodeModules(
+    directory,
+    async stage => {
+      const stagedManifest =
+        lock && lock === input.provisionedLock && input.provisionedManifest
+          ? input.provisionedManifest(manifest)
+          : manifest;
+      writeFileSync(join(stage, 'package.json'), stagedManifest);
+      if (lock) writeFileSync(join(stage, lockName), lock);
+      const installation = await runner.run({
+        executable: 'npm',
+        args,
+        cwd: stage,
+        timeoutMs,
+        signal: input.signal,
+      });
+      const outcome = `exit=${installation.exitCode}, timeout=${installation.timedOut}, durationMs=${installation.durationMs}`;
+      record(
+        `Offline dependency preparation finished (${outcome}).`,
+        `离线依赖准备结束（${outcome}）。`,
+      );
+      if (installation.exitCode !== 0 || installation.timedOut) {
+        throw new Error(
+          (installation.stderr || installation.stdout).trim().slice(-1_200) ||
+            outcome,
+        );
+      }
+    },
+    verify,
+    dirname(worktree),
+  );
+}
+
+export async function withStagedNodeModules<T>(
+  directory: string,
+  prepare: (stage: string) => void | Promise<void>,
+  verify: () => Promise<T>,
+  parent = dirname(directory),
+) {
+  const modules = join(directory, 'node_modules');
+  const stage = mkdtempSync(join(parent, '.npm-offline-'));
   const stagedModules = join(stage, 'node_modules');
   let attached = false;
   try {
-    const stagedManifest =
-      lock && lock === input.provisionedLock && input.provisionedManifest
-        ? input.provisionedManifest(manifest)
-        : manifest;
-    writeFileSync(join(stage, 'package.json'), stagedManifest);
-    if (lock) writeFileSync(join(stage, lockName), lock);
-    const installation = await runner.run({
-      executable: 'npm',
-      args,
-      cwd: stage,
-      timeoutMs,
-      signal: input.signal,
-    });
-    const outcome = `exit=${installation.exitCode}, timeout=${installation.timedOut}, durationMs=${installation.durationMs}`;
-    record(
-      `Offline dependency preparation finished (${outcome}).`,
-      `离线依赖准备结束（${outcome}）。`,
-    );
-    if (installation.exitCode !== 0 || installation.timedOut) {
-      throw new Error(
-        (installation.stderr || installation.stdout).trim().slice(-1_200) ||
-          outcome,
-      );
-    }
+    await prepare(stage);
     mkdirSync(stagedModules, {recursive: true});
     symlinkSync(
       stagedModules,

@@ -12,6 +12,7 @@ import {
 import {
   backgroundTestEnv,
   checkBackgroundTests,
+  withBrowserTestRuntime,
 } from '../verification/sandbox/chromium.ts';
 import {runCandidateTestSuite} from '../verification/testpilot-candidate.ts';
 import {isCompleteTestPass} from '../verification/testing/report.ts';
@@ -175,20 +176,31 @@ export async function runFrozenChecks(
   const checks = new Set(commands.flatMap(cmd => cmd.split(' && ')));
   const check = async (cmd: string): Promise<ProcessRunResult> => {
     const tests = nodeTestFiles(cmd);
-    if (tests.length) checkBackgroundTests(cwd, tests);
-    if (plan?.captureNode && checks.has(cmd) && tests.length)
-      return withVerificationDirectory('node-proof', async dir => {
-        const result = await runner.run({
-          executable: 'node',
-          args: ['--test', ...tests],
-          extraEnv: {...backgroundTestEnv, TMP: dir, TMPDIR: dir, TEMP: dir},
-          cwd,
-          signal,
-          timeoutMs,
+    if (tests.length && checks.has(cmd)) {
+      const source = checkBackgroundTests(cwd, tests);
+      return withBrowserTestRuntime(cwd, source, false, browser => {
+        if (!plan?.captureNode && !browser) return run(cmd);
+        return withVerificationDirectory('node-proof', async dir => {
+          const result = await runner.run({
+            executable: 'node',
+            args: ['--test', ...tests],
+            extraEnv: {
+              ...backgroundTestEnv,
+              TMP: dir,
+              TMPDIR: dir,
+              TEMP: dir,
+              ...(browser ? {CHROMIUM_PATH: browser, CHROME_BIN: browser} : {}),
+            },
+            cwd,
+            signal,
+            timeoutMs,
+          });
+          plan?.captureNode?.(cmd, result, dir);
+          return result;
         });
-        plan.captureNode?.(cmd, result, dir);
-        return result;
       });
+    }
+    if (tests.length) checkBackgroundTests(cwd, tests);
     if (!checks.has(cmd) || !cmd.startsWith('npx playwright test '))
       return run(cmd);
     const files = frozenTestFiles(cmd);

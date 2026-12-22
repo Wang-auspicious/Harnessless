@@ -122,6 +122,7 @@ import {
   type RegressionProof,
   proposedRegression,
   protectedTestCases,
+  browserDependencyReplay,
   candidateReturn,
   returnedReviewRecovery,
   returnedTestExtension,
@@ -3219,6 +3220,7 @@ export class RunAcceptance {
           continue;
         const evidence = this.latest(taskId);
         const counts: Record<string, number> = {};
+        let proposal = replay?.proposal;
         let failure =
           row.detail || row.last_failure || row.failure || row.charge;
         if (row.project) {
@@ -3240,16 +3242,28 @@ export class RunAcceptance {
             !dispatch ||
             dispatch.id !== row.thread_id ||
             dispatch.dispatch !== dispatchId ||
-            dispatch.task !== taskId ||
-            dispatch.fingerprint !==
-              frozenExecution(
-                workflow,
-                bound.taskId,
-                JSON.parse(String(dispatch.scope_json)),
-                repo.verifyCommand,
-              ).fingerprint
+            dispatch.task !== taskId
           )
             continue;
+          const frozen = frozenExecution(
+            workflow,
+            bound.taskId,
+            JSON.parse(String(dispatch.scope_json)),
+            repo.verifyCommand,
+          );
+          if (dispatch.fingerprint !== frozen.fingerprint) continue;
+          if (
+            budget.reason === 'MANUAL_DIAGNOSIS' &&
+            row.failure === 'blocked' &&
+            task.quality.stage === 'coding'
+          ) {
+            proposal = browserDependencyReplay(
+              this.store,
+              String(dispatch.id),
+              dispatchId,
+              frozen,
+            )?.proposal;
+          }
           const event = db
             .prepare(
               "SELECT json_extract(data_json,'$.error') fault FROM chief_thread_events WHERE thread_id=? AND kind='worker-failed' AND json_extract(data_json,'$.dispatchId')=? ORDER BY id DESC LIMIT 1",
@@ -3293,7 +3307,7 @@ export class RunAcceptance {
                 : extension
                   ? 'TASK_LIMIT'
                   : budget.reason,
-          replay: replay?.proposal,
+          replay: proposal,
           lane:
             append && (append.regression || append.scope.continuation)
               ? 'business'
@@ -3783,6 +3797,7 @@ export class RunAcceptance {
                   note: input.note?.trim().slice(0, 500),
                   at: new Date().toISOString(),
                   digest: request.replay.digest,
+                  browserTest: request.replay.browserTest,
                   source: request.replay.dispatchId,
                   tree: request.replay.tree,
                 }),

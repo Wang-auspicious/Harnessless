@@ -7,6 +7,11 @@ import {readTestPolicy, TEST_POLICY_PATH} from './testing/qa-lead.ts';
 import {executeTestSuite, unexecutedTestReport} from './testing/executor.ts';
 import {withOfflineNpmPreparation} from '../git/scoped-npm-preparation.ts';
 import {observeScopedFiles} from '../git/scoped-file-observer.ts';
+import {
+  checkBackgroundTests,
+  projectManagesDependencies,
+  withBrowserTestRuntime,
+} from './sandbox/chromium.ts';
 import type {TaskGitCandidate} from '../git/task-git-candidate.ts';
 
 const testConfig =
@@ -76,9 +81,9 @@ export async function runCandidateTestSuite(
   input: Parameters<typeof executeTestSuite>[0],
 ) {
   const {cwd, plan, runner, signal} = input;
-  const execute = async () => {
+  const execute = async (browser?: string) => {
     const checked = await observeScopedFiles(cwd, plan.files, () =>
-      executeTestSuite(input),
+      executeTestSuite(input, browser),
     );
     return checked.touched
       ? {
@@ -93,6 +98,19 @@ export async function runCandidateTestSuite(
         }
       : checked.result;
   };
+  if (
+    (plan.framework === 'node' || plan.framework === 'playwright') &&
+    process.env.HARNESSLESS_ALLOW_TRUSTED_TESTPILOT === '1' &&
+    !projectManagesDependencies(cwd)
+  ) {
+    try {
+      const playwright = plan.framework === 'playwright';
+      const source = checkBackgroundTests(cwd, plan.files, playwright);
+      return await withBrowserTestRuntime(cwd, source, playwright, execute);
+    } catch (error) {
+      return unexecutedTestReport(plan, String(error).slice(0, 800));
+    }
+  }
   const jsPackage =
     plan.framework === 'vitest' ||
     plan.framework === 'jest' ||

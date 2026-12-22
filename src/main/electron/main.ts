@@ -627,7 +627,11 @@ async function bootstrapDesktop(): Promise<void> {
                         (request.extension
                           ? '保留原断言、冻结和其他全部额度。'
                           : request.replay
-                            ? '此次限定为第 11 次原样复测，保留原测试、签批和全部门禁。'
+                            ? request.replay.browserTest
+                              ? '由宿主提供隔离的 Playwright，复测 ' +
+                                request.replay.browserTest +
+                                '。保留全部断言和冻结范围，成功后按依赖顺序推进未完成任务。'
+                              : '此次限定为第 11 次原样复测，保留原测试、签批和全部门禁。'
                             : request.limit === 'TASK_LIMIT'
                               ? '本次仅允许原线程使用现有修订余额进行第 11 次派工，仍须通过全部检查及独立验收。不得追加其他额度。'
                               : '不改变硬上限、冻结范围或其他签批。') +

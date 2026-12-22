@@ -282,8 +282,12 @@ function RecoveryCard({
                                     : r.replay
                                       ? t(
                                           language,
-                                          '仅原样复测已保存的第 9 次提案。第 10 次未启动开发，保留失败记录。此次不调用开发模型，仍须通过全部验证和独立验收。',
-                                          'Replay the saved ninth proposal unchanged. Dispatch ten did not start a worker. Keep both failures and every check. No new developer model call.',
+                                          r.replay.browserTest
+                                            ? '宿主会在临时目录提供 Playwright，原样复测已保存的代码和界面测试。仅执行一次，保留原断言、失败记录和独立验收。'
+                                            : '仅原样复测已保存的第 9 次提案。第 10 次未启动开发，保留失败记录。此次不调用开发模型，仍须通过全部验证和独立验收。',
+                                          r.replay.browserTest
+                                            ? 'Provide Playwright in an isolated directory and rerun the saved code and UI tests unchanged once. Keep all assertions, failure records and independent checks.'
+                                            : 'Replay the saved ninth proposal unchanged. Dispatch ten did not start a worker. Keep both failures and every check. No new developer model call.',
                                         )
                                       : r.limit === 'TASK_LIMIT'
                                         ? t(
