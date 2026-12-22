@@ -2,7 +2,7 @@ import {
   matchesFrozenProject,
   verifiedArchive,
 } from './frozen-project-records.ts';
-import {BrowserArtifacts, MAX_TEST_ARTIFACTS} from './executor.ts';
+import {BrowserArtifacts, MAX_TEST_ARTIFACTS, readNodeScreenshots} from './executor.ts';
 import {assertCompleteNodeTests} from '../../spec-workflow/frozen-checks.ts';
 import {withVerificationDirectory} from '../sandbox/verification-directory.ts';
 import type {EntryPreview} from './node-acceptance.ts';
@@ -20,7 +20,7 @@ import {
   projectSessionPlan,
 } from '../../session/session-plan-projection.ts';
 import {nodeExecutable} from '../sandbox/node-host.ts';
-import {findChromiumBinary} from '../sandbox/chromium.ts';
+import {backgroundTestEnv, checkBackgroundTests, findChromiumBinary} from '../sandbox/chromium.ts';
 import {authorizeVerificationRetry} from '../../orchestration/verification-budget.ts';
 import {
   authorizeCodingRetry,
@@ -66,7 +66,7 @@ import {
 import {createHash, randomUUID} from 'node:crypto';
 import {projectFilesCurrent} from '../../spec-workflow/local-task-files.ts';
 import {lstatSync, readFileSync, realpathSync, statSync} from 'node:fs';
-import {basename, dirname, isAbsolute, join, relative, sep} from 'node:path';
+import {dirname, join} from 'node:path';
 import type {FrozenExecution} from '../../spec-workflow/frozen-execution.ts';
 import {
   bootstrapTestFile,
@@ -75,7 +75,6 @@ import {
   hasNodeScreenshot,
   inTestDirectory,
   initialPackageMatches,
-  nodeScreenshotPaths,
   nodeTestFiles,
   protectedTestPath,
   taskDependencies,
@@ -285,28 +284,7 @@ interface BrowserPreview {
   screenshots: string[];
 }
 
-export function readNodeScreenshots(dir: string, output: string) {
-  const images = new BrowserArtifacts('test');
-  for (const file of new Set(nodeScreenshotPaths(output))) {
-    const path = relative(dir, file);
-    if (
-      !isAbsolute(file) ||
-      isAbsolute(path) ||
-      path.startsWith('..' + sep) ||
-      !path ||
-      path.includes(':') ||
-      relative(file, realpathSync(file))
-    )
-      throw Error('测试截图必须位于本次隔离目录内。');
-    const stat = lstatSync(file);
-    if (!stat.isFile() || stat.nlink !== 1 || !images.canFit(stat.size))
-      throw Error('测试截图为空、超限或不是独立文件。');
-    images.screenshot(basename(file), readFileSync(file).toString('base64'));
-    if (images.error) throw Error(images.error);
-  }
-  if (!images.files.length) throw Error('本次测试没有提供实际截图。');
-  return images.files;
-}
+export {readNodeScreenshots} from './executor.ts';
 
 export class RunAcceptance {
   private readonly git: TaskGitCandidate;
@@ -526,11 +504,12 @@ export class RunAcceptance {
         cp.tree,
         cwd =>
           withVerificationDirectory('node-proof', async dir => {
+            checkBackgroundTests(cwd, nodeTestFiles(command));
             const result = await this.runner.run({
               executable: 'node',
               args: ['--test', ...nodeTestFiles(command)],
               cwd,
-              extraEnv: {TMP: dir, TEMP: dir, TMPDIR: dir},
+              extraEnv: {...backgroundTestEnv, TMP: dir, TEMP: dir, TMPDIR: dir},
               timeoutMs: 120000,
               signal,
             });
@@ -1073,15 +1052,10 @@ export class RunAcceptance {
         binding.stage === 'system'
           ? [...plan.suites.keys()]
           : [binding.suite!, ...(group?.tasks ?? [])];
-      const checked = await this.git.verifyTree(
-        workflow.workspacePath,
-        workflow.workspacePath,
-        revision,
-        tree,
-        async checkout => {
-          const cwd = identity.projectFiles ? workflow.workspacePath : checkout;
+      const {projectFiles} = identity;
+      const runSuites = async (checkout: string) => {
           measurements = measureTables(
-            cwd,
+            checkout,
             plan.criteria.flatMap(c =>
               c.tableCheck &&
               keys.some(key =>
@@ -1095,7 +1069,7 @@ export class RunAcceptance {
             signal?.throwIfAborted();
             const suite = plan.suites.get(key);
             if (!suite) return conflict(`Missing regression suite ${key}.`);
-            const digest = await suiteDigest(this.git, checkout, suite.files);
+            const digest = await suiteDigest(this.git, checkout, suite.files, projectFiles ? tree : undefined);
             if (!digest)
               return conflict(
                 `Test suite ${key} must contain tracked regular files.`,
@@ -1124,15 +1098,15 @@ export class RunAcceptance {
                 `Independent test files changed for ${key}. Review and freeze the revised plan before retrying.`,
               );
             testDigests.set(key, digest);
-            if (identity.projectFiles &&
-                (!suite.files.every(f => Object.hasOwn(identity.projectFiles!, f)) ||
-                  !projectFilesCurrent(cwd, identity.projectFiles)))
+            if (projectFiles &&
+                (!suite.files.every(f => Object.hasOwn(projectFiles, f)) ||
+                  !projectFilesCurrent(checkout, projectFiles)))
               return conflict('The project files do not match the verified candidate.');
             const reuse = this.reusableSuite(task, binding, session.id,
               {revision, tree, specDigest, environment}, key, digest);
             const {artifacts, ...report} = reuse?.result ?? await runCandidateTestSuite({
               runner: this.runner,
-              cwd,
+              cwd: checkout,
               plan: suite,
               signal,
               blockedCommandPatterns: [],
@@ -1179,8 +1153,11 @@ export class RunAcceptance {
               bytes[index] = Buffer.from(artifact.base64, 'base64');
             }
           }
-        },
-      );
+      };
+      const root = workflow.workspacePath;
+      const checked = projectFiles
+        ? {result: await runSuites(root), inputsChanged: !projectFilesCurrent(root, projectFiles)}
+        : await this.git.verifyTree(root, root, revision, tree, runSuites);
       const current = await this.identity(
         workflow.workspacePath,
         session.id,

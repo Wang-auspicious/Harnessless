@@ -21,7 +21,7 @@ import {
 } from 'node:fs';
 import {withVerificationDirectory} from '../verification/sandbox/verification-directory.ts';
 import {dirname, join, posix, relative, resolve} from 'node:path';
-import {browserCheckRuntime} from '../verification/sandbox/chromium.ts';
+import {backgroundTestEnv, browserCheckRuntime, checkBackgroundTests} from '../verification/sandbox/chromium.ts';
 import {reviewGeneratedPages} from '../verification/testing/generated-page-review.ts';
 import {browserArtifacts} from '../verification/testing/executor.ts';
 import {localCheckCommands} from './local-task-command.ts';
@@ -364,6 +364,7 @@ export async function verifyPublishedTask(
     for (const {report} of commands) {
       if (report) mkdirSync(dirname(join(cwd, report)), {recursive: true});
     }
+    checkBackgroundTests(cwd, commands.map(c => c.script));
     const browser =
       commands.at(-1)?.executable === 'node'
         ? browserCheckRuntime(files.get(script)!)
@@ -385,6 +386,7 @@ export async function verifyPublishedTask(
       }
     };
     const extraEnv = {
+      ...backgroundTestEnv,
       ...(location ? {HARNESSLESS_TEST_SITE_DIR: join(cwd, location)} : {}),
       TMPDIR: scratch,
       TEMP: scratch,
@@ -564,7 +566,7 @@ export async function verifyPublishedTask(
               )
           : undefined,
     };
-  });
+  }, workspace);
 }
 
 export async function checkLocalSources(

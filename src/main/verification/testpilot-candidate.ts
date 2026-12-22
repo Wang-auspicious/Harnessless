@@ -159,8 +159,12 @@ export async function suiteDigest(
   git: TaskGitCandidate,
   checkout: string,
   files: readonly string[],
+  tree?: string,
 ) {
-  const output = await git.git(checkout, [
+  const output = tree
+    ? (await git.git(checkout, ['--no-replace-objects', 'ls-tree', '-rz', tree, '--', ...files]))
+        .replace(/(^|\0)(100(?:644|755)) blob ([0-9a-f]+)\t/g, '$1$2 $3 0\t')
+    : await git.git(checkout, [
     'ls-files',
     '--stage',
     '-z',

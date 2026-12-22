@@ -26,9 +26,10 @@ async function containsWorkspace(path: string): Promise<boolean> {
 export async function withVerificationDirectory<T>(
   purpose: Purpose,
   run: (dir: string) => Promise<T>,
+  projectRoot?: string,
 ): Promise<T> {
-  const parent = await realpath(tmpdir());
-  const dir = await mkdtemp(join(parent, purpose + '-'));
+  const parent = await realpath(projectRoot ?? tmpdir());
+  const dir = await mkdtemp(join(parent, (projectRoot ? '.hv-' : '') + purpose + '-'));
   const initial = await lstat(dir, {bigint: true});
 
   async function release() {

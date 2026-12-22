@@ -1,7 +1,7 @@
-import {cpSync, readdirSync, statSync, readFileSync} from 'node:fs';
+import {cpSync, lstatSync, readdirSync, statSync, readFileSync, realpathSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {homedir} from 'node:os';
-import {dirname, isAbsolute, join} from 'node:path';
+import {dirname, isAbsolute, join, relative, resolve, sep} from 'node:path';
 
 function installed(paths: readonly (string | undefined)[]) {
   return paths.find(
@@ -93,7 +93,42 @@ export function findChromiumBinary() {
   );
 }
 
+export const backgroundTestEnv = {
+  CI: '1',
+  PWDEBUG: '',
+  PLAYWRIGHT_HTML_OPEN: 'never',
+  BROWSER: 'none',
+};
+
+function checkBrowserLaunch(source: string, file: string) {
+  const code = source.split(/\r?\n/).filter(line => !/^\s*(?:\/\/|#)/.test(line)).join('\n');
+  if (
+    /--(?:headed|no-headless)\b|\bheadless["']?\s*[:=]\s*(?:false|0)\b|\b(?:bringToFront|app\.focus|page\.pause)\s*\(|\b(?:spawn|execFile)(?:Sync)?\s*\(\s*['"](?:explorer(?:\.exe)?|open|xdg-open)['"]/i.test(code) ||
+    (/--remote-debugging-(?:port|pipe)\b/.test(code) && !/--headless\b/.test(code))
+  )
+    throw Error('验收只能在后台运行，请移除前台启动或抢焦操作并使用无头浏览器。' + file);
+}
+
+export function checkBackgroundTests(cwd: string, files: readonly string[], playwright = false) {
+  const paths = [...files];
+  if (playwright)
+    for (const ext of ['ts', 'js', 'mjs', 'cjs', 'mts', 'cts']) {
+      const file = 'playwright.config.' + ext;
+      if (lstatSync(join(cwd, file), {throwIfNoEntry: false})) paths.push(file);
+    }
+  const root = realpathSync(cwd);
+  for (const file of paths) {
+    const path = resolve(root, file);
+    const part = relative(root, path);
+    if (!part || isAbsolute(part) || part === '..' || part.startsWith('..' + sep) ||
+        !lstatSync(path).isFile() || relative(path, realpathSync(path)))
+      throw Error('验收脚本必须是项目内的普通文件。' + file);
+    checkBrowserLaunch(readFileSync(path, 'utf8'), file);
+  }
+}
+
 export function browserCheckRuntime(source: string) {
+  checkBrowserLaunch(source, '');
   const usesPlaywright =
     /\b(?:from\s*|import\s*(?:\(\s*)?|require\s*\(\s*)['"]playwright(?:-core)?['"]/.test(
       source,

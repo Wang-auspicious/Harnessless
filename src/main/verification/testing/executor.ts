@@ -1,3 +1,4 @@
+import {backgroundTestEnv, checkBackgroundTests} from '../sandbox/chromium.ts';
 import {browserTraceVersion} from './browser-trace-version.ts';
 import {createHash} from 'node:crypto';
 import {
@@ -7,10 +8,12 @@ import {
   readSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   writeFileSync,
 } from 'node:fs';
 import {withVerificationDirectory} from '../sandbox/verification-directory.ts';
-import {join, resolve} from 'node:path';
+import {basename, isAbsolute, join, relative, resolve, sep} from 'node:path';
+import {nodeScreenshotPaths} from '../../spec-workflow/initial-verification.ts';
 import {pathToFileURL} from 'node:url';
 import {stripVTControlCharacters} from 'node:util';
 import {nodeExecutable} from '../sandbox/node-host.ts';
@@ -28,9 +31,14 @@ import {decideTestGate, parseTestResult} from './report.ts';
 const nodeReporter = `export default async function* (events) {
   const cases = [];
   const errors = [];
+  const captures = [];
   let coverage;
   for await (const {type, data} of events) {
     if (type === 'test:coverage') coverage = data.summary.totals;
+    if (type === 'test:diagnostic' && /(?:截图|screenshot).*?\\.png/i.test(data.message)) {
+      if (captures.length >= 64) throw Error('Too many screenshot diagnostics');
+      captures.push(String(data.message).slice(0, 4096));
+    }
     if (type === 'test:stderr' && errors.length < 5) errors.push(String(data.message).slice(0, 1500));
     if (!['test:pass', 'test:fail'].includes(type) || (data.details?.type === 'suite' && !data.skip && !data.todo)) continue;
     if (type === 'test:fail' && errors.length < 5) errors.push(String(data.details?.error?.stack ?? '').slice(0, 1500));
@@ -38,7 +46,7 @@ const nodeReporter = `export default async function* (events) {
     if (cases.length >= 2000) throw new Error('Test report exceeded 2000 cases');
     cases.push({name: data.name, file: data.file, status: data.skip || data.todo ? 'skipped' : type === 'test:pass' ? 'passed' : 'failed'});
   }
-  yield JSON.stringify({cases, coverage, errors});
+  yield JSON.stringify({cases, coverage, errors, captures});
 };`;
 
 // Playwright JSON omits pending API calls. Titles and arguments may contain user input.
@@ -184,6 +192,28 @@ function pngWidth(path: string) {
   }
 }
 
+export function readNodeScreenshots(dir: string, output: string, images = new BrowserArtifacts('test')) {
+  for (const file of new Set(nodeScreenshotPaths(output))) {
+    const path = relative(dir, file);
+    if (
+      !isAbsolute(file) ||
+      isAbsolute(path) ||
+      path.startsWith('..' + sep) ||
+      !path ||
+      path.includes(':') ||
+      relative(file, realpathSync(file))
+    )
+      throw Error('测试截图必须位于本次隔离目录内。');
+    const stat = lstatSync(file);
+    if (!stat.isFile() || stat.nlink !== 1 || !images.canFit(stat.size))
+      throw Error('测试截图为空、超限或不是独立文件。');
+    images.screenshot(basename(file), readFileSync(file).toString('base64'));
+    if (images.error) throw Error(images.error);
+  }
+  if (!images.files.length) throw Error('本次测试没有提供实际截图。');
+  return images.files;
+}
+
 export function browserArtifacts(
   root: string,
   selected?: ReadonlySet<string>,
@@ -264,6 +294,7 @@ function frameworkCommand(plan: TestPlan, cwd: string, dir: string) {
         executable: node,
         args: [
           '--test',
+          '--test-concurrency=1',
           `--test-reporter=${pathToFileURL(reporter).href}`,
           `--test-reporter-destination=${report}`,
           ...(coverageEnabled ? ['--experimental-test-coverage'] : []),
@@ -417,6 +448,11 @@ export async function executeTestSuite(input: {
     if (!lstatSync(resolve(cwd, file), {throwIfNoEntry: false})?.isFile())
       return unexecutedTestReport(plan, `Required test file missing: ${file}`);
   }
+  try {
+    checkBackgroundTests(cwd, plan.files, plan.framework === 'playwright');
+  } catch (error) {
+    return unexecutedTestReport(plan, String(error));
+  }
   return withVerificationDirectory('forge-testpilot', async dir => {
     const command = frameworkCommand(plan, cwd, dir);
     let run: ProcessRunResult;
@@ -426,6 +462,8 @@ export async function executeTestSuite(input: {
         args: command.args,
         extraEnv: {
           ...command.extraEnv,
+          ...(plan.framework === 'node' ? {TMP: dir, TMPDIR: dir, TEMP: dir} : {}),
+          ...backgroundTestEnv,
           HARNESSLESS_TEST_ARTIFACTS_DIR: join(dir, 'browser'),
           ...(target
             ? {
@@ -452,7 +490,7 @@ export async function executeTestSuite(input: {
       [run.stdout, run.stderr].filter(Boolean).join('\n'),
     ).slice(-8_000);
     const evidence = new BrowserArtifacts(
-      plan.framework === 'playwright' ? 'test' : 'preview',
+      plan.framework === 'playwright' || plan.framework === 'node' ? 'test' : 'preview',
     );
     let reportError: string | undefined;
     let result: ReturnType<typeof parseTestResult> = {
@@ -469,6 +507,13 @@ export async function executeTestSuite(input: {
         log = [log, ...nodeErrors.filter(error => typeof error === 'string')]
           .join('\n')
           .slice(-8_000);
+      if (plan.framework === 'node') {
+        const captures = (json as {captures?: string[]})?.captures;
+        if (captures?.length) {
+          const output = captures.join('\n');
+          if (nodeScreenshotPaths(output).length) readNodeScreenshots(dir, output, evidence);
+        }
+      }
       const coverage =
         command.coverage && lstatSync(command.coverage, {throwIfNoEntry: false})
           ? readJson(command.coverage)

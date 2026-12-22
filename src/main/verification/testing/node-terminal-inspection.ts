@@ -11,6 +11,7 @@ import {
   type FrozenExecution,
 } from '../../spec-workflow/frozen-execution.ts';
 import {assertCompleteNodeTests} from '../../spec-workflow/frozen-checks.ts';
+import {backgroundTestEnv, checkBackgroundTests} from '../sandbox/chromium.ts';
 import {nodeTestFiles} from '../../spec-workflow/initial-verification.ts';
 import {isSafeRelativeFilePath} from '../../spec-workflow/scoped-file-path.ts';
 import type {ExecutionIdentity, ReviewReceipt} from '../independent-review.ts';
@@ -157,11 +158,12 @@ async function exercise(
   steps: Step[],
   signal?: AbortSignal,
 ) {
+  checkBackgroundTests(cwd, [...plan.tests, plan.file]);
   const opts = {
     executable: 'node',
     cwd,
     signal,
-    extraEnv: {TMP: dir, TEMP: dir, TMPDIR: dir},
+    extraEnv: {...backgroundTestEnv, TMP: dir, TEMP: dir, TMPDIR: dir},
   };
   const version = await runner.run({
     ...opts,
@@ -423,7 +425,7 @@ export async function inspectTerminal(input: {
   const runner = new SandboxProcessRunner();
   const git = new TaskGitCandidate(runner);
   const verified = await withVerificationDirectory('node-proof', dir =>
-    git.verifyTree(workspace, dir, cp.commitSha, cp.tree, cwd =>
+    git.verifyTree(workspace, workspace, cp.commitSha, cp.tree, cwd =>
       exercise(runner, cwd, dir, contract, steps, signal),
     ),
   );

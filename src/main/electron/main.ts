@@ -448,6 +448,7 @@ async function bootstrapDesktop(): Promise<void> {
     try {
       await runtime.master.collab.postToChannel(request.sessionId, {
         requestId: 'budget-grant-' + request.dispatchId,
+        skipSteerIfBusy: true,
         content:
           '已确认仅针对工作流 ' +
           request.workflowId +
@@ -502,6 +503,7 @@ async function bootstrapDesktop(): Promise<void> {
         void runtime.master.collab
           .postToChannel(sessionId, {
             requestId: `quality-return-${result.evidenceId}`,
+            skipSteerIfBusy: true,
             content: `我退回验收任务 ${taskId}（证据 ${result.evidenceId}）。请协调对应 Bot 按反馈修订，在新候选上重新运行相关门禁并提交验收。\n\n${result.note}`,
           })
           .catch(error =>

@@ -9,6 +9,7 @@ import {
   verifyStaticEntry,
   verifyLoopbackConflict,
 } from './static-entry-verification.ts';
+import {backgroundTestEnv, checkBackgroundTests} from '../verification/sandbox/chromium.ts';
 import {runCandidateTestSuite} from '../verification/testpilot-candidate.ts';
 import {withVerificationDirectory} from '../verification/sandbox/verification-directory.ts';
 import {
@@ -176,12 +177,13 @@ export async function runFrozenChecks(
   const checks = new Set(commands.flatMap(cmd => cmd.split(' && ')));
   const check = async (cmd: string): Promise<ProcessRunResult> => {
     const tests = nodeTestFiles(cmd);
+    if (tests.length) checkBackgroundTests(cwd, tests);
     if (plan?.captureNode && checks.has(cmd) && tests.length)
       return withVerificationDirectory('node-proof', async dir => {
         const result = await runner.run({
           executable: 'node',
           args: ['--test', ...tests],
-          extraEnv: {TMP: dir, TMPDIR: dir, TEMP: dir},
+          extraEnv: {...backgroundTestEnv, TMP: dir, TMPDIR: dir, TEMP: dir},
           cwd,
           signal,
           timeoutMs,
