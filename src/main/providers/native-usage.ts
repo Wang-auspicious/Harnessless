@@ -30,7 +30,7 @@ function installation(db: DatabaseSync) {
  CREATE INDEX IF NOT EXISTS native_attempt_project ON native_attempts(project,started);`);
 }
 
-function projectId(workspace: string) {
+export function projectId(workspace: string) {
   const id = directoryIdentity(workspace);
   if (id) return sha256Canonical([id.root, id.birth, id.directoryId]);
 }

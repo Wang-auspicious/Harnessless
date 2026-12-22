@@ -205,6 +205,15 @@ function CurrentChecks({
 
   return (
     <div className="acceptance-current" data-testid="v4-verify-tab">
+      {activeSessionId && (
+        <ProjectAcceptanceCards
+          key={activeSessionId}
+          showUsage={showFullReport}
+          sessionId={activeSessionId}
+          language={language}
+          onOpenThread={id => onOpenThread?.(id)}
+        />
+      )}
       {activeSessionId ? (
         <AcceptanceDigestSection
           sessionPlan={sessionPlan}
@@ -242,19 +251,10 @@ function CurrentChecks({
       {showFullReport ? (
         <div className="qa-advanced-drawer" data-testid="qa-full-report-drawer">
           {activeSessionId ? (
-            <>
-              <Phase3AdvancedVerificationCard
-                sessionId={activeSessionId}
-                language={language}
-              />
-              <ProjectAcceptanceCards
-                key={activeSessionId}
-                showUsage
-                sessionId={activeSessionId}
-                language={language}
-                onOpenThread={id => onOpenThread?.(id)}
-              />
-            </>
+            <Phase3AdvancedVerificationCard
+              sessionId={activeSessionId}
+              language={language}
+            />
           ) : null}
         </div>
       ) : null}

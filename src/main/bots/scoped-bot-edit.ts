@@ -939,6 +939,9 @@ interface ScopedEditInput {
   readonly failedProposalLog?: string;
   readonly timeoutDiagnosis?: {tree: string; signal?: AbortSignal};
   readonly systemRepair?: 'business' | 'acceptance';
+  readonly appendTest?: string;
+  readonly returnFile?: string;
+  readonly browserRegression?: string;
   readonly beforeVerification?: (tree: string, content: string) => void;
   readonly incompleteCheck?: (
     category: 'infrastructure' | 'context' | 'diagnosis',
@@ -1210,7 +1213,7 @@ async function runScopedEdit(
   }
   record(
     `Created isolated worktree on branch ${worktree.branchName}. Base: ${worktree.baseCommitSha}. Scope: ${paths.join(', ')}.`,
-    `已创建隔离工作树，分支为 ${worktree.branchName}。基线为 ${worktree.baseCommitSha}，授权范围为 ${paths.join(', ')}。`,
+    `已创建隔离工作树，分支为 ${worktree.branchName}。基线为 ${worktree.baseCommitSha}，授权范围为 ${input.returnFile ?? paths.join(', ')}。`,
   );
   const visualScopeInfo = input.frozen
     ? visualScope(input.frozen, paths)
@@ -1619,13 +1622,25 @@ async function runScopedEdit(
       'Requested a live edit proposal for the authorized files.',
       '已请求实时模型为授权文件生成修改。',
     );
-    const testGuidance = input.repair
-      ? 'Repair the specific rejected checkpoint against the integrated files. Leave passing tests and their assertions intact. Reuse all existing tests. Add a focused regression only inside the frozen scope.'
-      : input.frozen?.inheritedSuite
-        ? 'The host reruns the frozen regression suite from dependency commits. Do not modify tests or report unobserved results.\n'
-        : input.frozen?.taskTest || (initialization && !initialization.http)
-          ? 'For new tests write the complete test file with content, including imports and assertions. Only append to tests that already exist. For .spec files use @playwright/test, manage a loopback server and teardown, and await expect on the actual rejection or boundary state after invalid input. Attach each required screenshot via testInfo.attach with image/png. For .test files use node:test with direct assert methods. Include an actual negative case: mutate an output to violate a frozen invariant and use assert.throws to prove your independent validator catches the defect. Match AssertionError by code or predicate. Node may append a diff to the message. Do not invent error semantics.\n'
-          : '';
+    const testGuidance = input.appendTest
+      ? (input.returnFile
+          ? 'Append focused executable regressions for each observed failure in this return. Keep existing fixtures and teardown, use separate isolated contexts for independent scenarios, and keep the frozen suite within its existing time limit. '
+          : 'Only append one focused regression to the existing test file for the confirmed review issue. ') +
+        'Preserve all earlier test names, code and assertions. Do not duplicate registered cases. Other files are read-only. Submit only an edit with path and append for ' +
+        input.appendTest +
+        '.'
+      : input.systemRepair === 'business'
+        ? 'Repair only the evidenced implementation defect against the integrated sources. All tests and their configuration are read-only. Do not append or change tests. Omit unchanged files. The host runs the frozen tests.'
+        : input.systemRepair === 'acceptance'
+          ? 'Only append a focused regression to the authorized test file for the confirmed finding. Do not edit source files, setup, configuration or earlier tests. Keep existing named cases and assertions intact. Return only the changed test.'
+          : input.repair
+            ? 'Repair the specific rejected checkpoint against the integrated files. Leave passing tests and their assertions intact. Reuse all existing tests. Add a focused regression only inside the frozen scope.'
+            : input.frozen?.inheritedSuite
+              ? 'The host reruns the frozen regression suite from dependency commits. Do not modify tests or report unobserved results.\n'
+              : input.frozen?.taskTest ||
+                  (initialization && !initialization.http)
+                ? 'For new tests write the complete test file with content, including imports and assertions. Only append to tests that already exist. For .spec files use @playwright/test, manage a loopback server and teardown, and await expect on the actual rejection or boundary state after invalid input. Attach each required screenshot via testInfo.attach with image/png. For .test files use node:test with direct assert methods. Include an actual negative case: mutate an output to violate a frozen invariant and use assert.throws to prove your independent validator catches the defect. Match AssertionError by code or predicate. Node may append a diff to the message. Do not invent error semantics.\n'
+                : '';
     const planning = input.draftSources && paths[0]?.endsWith('/tasks.md');
     const mappedCases =
       !draftCase && (!input.repair || input.systemRepair === 'acceptance')
@@ -1727,9 +1742,17 @@ async function runScopedEdit(
           JSON.stringify(visualScopeInfo.images) +
           '. Never return image edits. Attach each real screenshot under its exact basename using the registered Playwright test. The host appends independent observations to the report. Do not claim unobserved outcomes.'
         : '',
-      input.frozen && !input.repair
+      input.frozen && (!input.repair || input.systemRepair)
         ? 'Write allowlist (unchanged existing files may be omitted): ' +
-          JSON.stringify([...sources.keys()])
+          JSON.stringify(
+            [...sources.keys()].filter(file =>
+              input.returnFile
+                ? file === input.returnFile
+                : !input.systemRepair ||
+                  (input.systemRepair === 'acceptance') ===
+                    file.startsWith('tests/'),
+            ),
+          )
         : '',
       initialization?.scripts
         ? 'Initialize package.json with exactly these scripts: ' +
@@ -1775,16 +1798,21 @@ async function runScopedEdit(
                 : input.frozen
                   ? {
                       edit:
-                        content === null
-                          ? 'create with content'
-                          : draftCase?.path === path
-                            ? 'failing case setup only, starting at line ' +
-                              (draftCase.first + 1)
-                            : browserFixture && browserDraft?.path === path
-                              ? 'replacements in unintegrated setup only, preserve assertions'
-                              : path.startsWith('tests/')
-                                ? 'append only'
-                                : 'edit existing',
+                        (input.returnFile && input.returnFile !== path) ||
+                        (input.systemRepair &&
+                          (input.systemRepair === 'acceptance') !==
+                            path.startsWith('tests/'))
+                          ? 'read only'
+                          : content === null
+                            ? 'create with content'
+                            : draftCase?.path === path
+                              ? 'failing case setup only, starting at line ' +
+                                (draftCase.first + 1)
+                              : browserFixture && browserDraft?.path === path
+                                ? 'replacements in unintegrated setup only, preserve assertions'
+                                : path.startsWith('tests/')
+                                  ? 'append only'
+                                  : 'edit existing',
                     }
                   : {}),
               ...(savedSuite && browserDraft?.path === path
@@ -1875,6 +1903,17 @@ async function runScopedEdit(
         !!input.frozen,
         frozenPrefixes,
       );
+      if (
+        input.returnFile &&
+        'edits' in parsed &&
+        (parsed.edits.size !== 1 || !parsed.edits.has(input.returnFile))
+      )
+        return {
+          reason:
+            'Only the explicitly authorized file may change: ' +
+            input.returnFile,
+          retryable: true,
+        };
       if (browserDraft && 'edits' in parsed) {
         const next = parsed.edits.get(browserDraft.path);
         if (next !== undefined) {
@@ -2175,6 +2214,35 @@ async function runScopedEdit(
           '冻结测试只能在原文末尾追加断言，禁止覆盖既有测试。',
         );
     }
+  if (
+    input.returnFile &&
+    (!input.systemRepair ||
+      !input.frozen ||
+      edits.size !== 1 ||
+      !edits.has(input.returnFile))
+  )
+    return failure(
+      'Return scope changed.',
+      '本次退回只允许修改指定的一个文件。',
+    );
+  if (input.appendTest) {
+    const original = sources.get(input.appendTest)?.replace(/\r\n/g, '\n');
+    const updated = edits.get(input.appendTest)?.replace(/\r\n/g, '\n');
+    if (
+      input.systemRepair !== 'acceptance' ||
+      !input.frozen ||
+      edits.size !== 1 ||
+      !original ||
+      !updated?.startsWith(original) ||
+      !updated.slice(original.length).trim() ||
+      (!original.endsWith('\n') &&
+        !updated.slice(original.length).startsWith('\n'))
+    )
+      return failure(
+        'Append only to the authorized test.',
+        '本次仅允许追加指定测试，原文和其他文件必须保持不变。',
+      );
+  }
   if (
     input.systemRepair &&
     [...edits.keys()].some(
@@ -2610,7 +2678,12 @@ async function runScopedEdit(
           verifyCommand,
           timeoutMs,
           input.frozen,
-          input.frozen?.documentationTests ?? [],
+          input.browserRegression
+            ? [
+                ...(input.frozen?.documentationTests ?? []),
+                input.browserRegression,
+              ]
+            : (input.frozen?.documentationTests ?? []),
           undefined,
           undefined,
           (cmd, report) => {
