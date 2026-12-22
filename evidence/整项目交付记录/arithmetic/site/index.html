@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f8ff">
+  <title>小小算术家 · 数学练习</title>
+  <link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+  <header class="topbar"><a class="brand" href="#设置" aria-label="小小算术家首页"><span class="brand-mark" aria-hidden="true">＋</span>小小算术家</a><nav aria-label="主导航"><a href="#设置">开始练习</a><a href="#历史">练习历史</a></nav></header>
+  <main class="shell">
+    <section id="设置" class="panel settings-view" aria-labelledby="welcome-title">
+      <div class="eyebrow">每天一点点，进步看得见</div><h1 id="welcome-title">准备好挑战了吗？</h1><p class="intro">选好练习内容，开始你的数学冒险。</p>
+      <form id="settings-form">
+        <label for="question-count">练习题数</label><div class="field-wrap"><input id="question-count" name="questionCount" type="number" min="1" max="30" value="10" required><span>题</span></div>
+        <fieldset><legend>选择运算</legend><div class="operation-grid">
+          <label class="operation"><input type="checkbox" name="operation" value="+" checked><span>＋ 加法</span></label><label class="operation"><input type="checkbox" name="operation" value="-" checked><span>− 减法</span></label><label class="operation"><input type="checkbox" name="operation" value="*"><span>× 乘法</span></label><label class="operation"><input type="checkbox" name="operation" value="/" ><span>÷ 除法</span></label>
+        </div></fieldset>
+        <div class="range-row"><div><label for="min">最小数</label><input id="min" name="min" type="number" value="0" required></div><span class="range-dash" aria-hidden="true">—</span><div><label for="max">最大数</label><input id="max" name="max" type="number" value="20" required></div></div>
+        <p id="form-error" class="feedback error" role="alert" hidden></p><button class="button primary" type="submit">开始练习 <span aria-hidden="true">→</span></button>
+      </form>
+    </section>
+    <section id="答题" class="panel exercise-view" aria-labelledby="exercise-heading" hidden>
+      <div class="section-head"><div><div class="eyebrow" id="exercise-type">今日练习</div><h1 id="exercise-heading">认真思考，慢慢来</h1></div><a class="text-link" href="#设置" id="exit-exercise">返回设置</a></div>
+      <div class="progress-line"><span id="progress-label">第 1 题</span><span id="progress-count">1 / 10</span></div><div class="progress-track"><span id="progress-bar"></span></div>
+      <form id="answer-form"><div class="question-card"><div id="question-text" class="question" aria-live="polite">1 + 1 = ?</div><label for="answer">你的答案</label><input id="answer" type="number" inputmode="numeric" autocomplete="off" required></div><p id="answer-feedback" class="feedback" aria-live="polite"></p><button class="button primary" id="answer-button" type="submit">提交答案 <span aria-hidden="true">→</span></button></form>
+    </section>
+    <section id="成绩" class="panel results-view" aria-labelledby="results-heading" hidden><div class="eyebrow" id="result-type">本轮成绩</div><h1 id="results-heading">做得真棒！</h1><div id="score" class="score-card"></div><div id="wrong-list" class="wrong-list"></div><p id="save-message" class="feedback" role="status"></p><div class="button-row"><button class="button primary" id="retry-button" type="button">重练错题</button><a class="button secondary" href="#历史">查看历史</a><a class="button quiet" href="#设置">再练一轮</a></div></section>
+    <section id="历史" class="panel history-view" aria-labelledby="history-heading" hidden><div class="eyebrow">点滴积累</div><h1 id="history-heading">练习历史</h1><p class="intro">你的练习记录保存在此浏览器中。</p><p id="history-message" class="feedback" role="status"></p><div id="history-list" class="history-list"></div><a class="button secondary" href="#设置">开始新练习</a></section>
+  </main>
+  <footer>用心练习，每天进步一点点 <span aria-hidden="true">✦</span></footer>
+  <script type="module">
+    import { generateQuestions, submitAnswer, summarizeResults, createRetryExercise } from '/src/math.mjs';
+    import { readHistory, saveRecord, createHistoryChannel } from '/src/storage.mjs';
+    const $ = (selector) => document.querySelector(selector);
+    let exercise = null, cursor = 0, retry = false, currentRecord = null, lastResult = null;
+    let currentQuestionState = 'pending';
+    const sections = ['设置', '答题', '成绩', '历史'];
+    function route() { const id = decodeURIComponent(location.hash.slice(1)) || '设置'; sections.forEach((name) => { const section = document.getElementById(name); if (section) section.hidden = name !== id; }); if (id === '历史') renderHistory(); }
+    window.addEventListener('hashchange', route); route();
+    function resetAnswerControls() {
+      currentQuestionState = 'pending';
+      $('#answer-button').type = 'submit';
+      $('#answer-button').textContent = '提交答案 →';
+      $('#answer-feedback').textContent = '';
+      $('#answer-feedback').className = 'feedback';
+    }
+    function updateQuestion() { const question = exercise.questions[cursor]; resetAnswerControls(); $('#question-text').textContent = `${question.a} ${question.operation} ${question.b} = ?`; $('#progress-label').textContent = `第 ${cursor + 1} 题`; $('#progress-count').textContent = `${cursor + 1} / ${exercise.questions.length}`; $('#progress-bar').style.width = `${(cursor / exercise.questions.length) * 100}%`; $('#answer').value = ''; $('#answer').focus(); }
+    $('#settings-form').addEventListener('submit', (event) => { event.preventDefault(); const form = new FormData(event.currentTarget); const settings = { questionCount: Number(form.get('questionCount')), operations: form.getAll('operation'), min: Number(form.get('min')), max: Number(form.get('max')) }; const error = $('#form-error'); try { exercise = { questions: generateQuestions(settings), submissions: [] }; retry = false; cursor = 0; currentQuestionState = 'pending'; $('#exercise-type').textContent = '今日练习'; error.hidden = true; location.hash = '答题'; updateQuestion(); } catch (cause) { error.textContent = cause.message.includes('valid question') ? '这个范围暂时无法生成题目，请调整范围或运算。' : '请填写有效题数、至少一种运算及有效范围。'; error.hidden = false; } });
+    async function finish() { const summary = summarizeResults(exercise); lastResult = summary; currentRecord = { id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`, completedAt: new Date().toISOString(), type: retry ? 'retry' : 'normal', questions: exercise.questions.map((question, index) => ({ ...question, userAnswer: exercise.submissions[index]?.answer, correct: exercise.submissions[index]?.correct })), summary }; renderResults(summary); location.hash = '成绩'; const saved = await saveRecord(currentRecord); $('#save-message').textContent = saved.ok ? '成绩已保存在此浏览器。' : '本次结果未能保存到此浏览器；你仍可查看当前成绩。'; }
+    function renderResults(summary) { $('#result-type').textContent = retry ? '错题重练成绩' : '本轮成绩'; $('#results-heading').textContent = summary.percentage === 100 ? '太棒了，全都答对！' : '完成得很好！'; $('#score').innerHTML = `<strong>${summary.correctCount}<small> / ${summary.totalCount}</small></strong><span>答对题数</span><span class="percentage">正确率 ${Math.round(summary.percentage)}%</span>`; const wrong = summary.wrongAnswers; $('#wrong-list').innerHTML = wrong.length ? `<h2>再看看这些题</h2><ul>${wrong.map((item) => `<li>${item.a} ${item.operation} ${item.b} = <strong>${item.correctAnswer}</strong><span>你的答案：${item.userAnswer ?? '—'}</span></li>`).join('')}</ul>` : '<p class="empty-note">本轮没有错题，继续保持！</p>'; $('#retry-button').hidden = retry || !wrong.length; }
+    $('#answer-form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!exercise) return;
+      if (currentQuestionState === 'pending') {
+        if (exercise.submissions[cursor] !== undefined) return;
+        const value = Number($('#answer').value);
+        if (!Number.isFinite(value)) return;
+        const result = submitAnswer(exercise, cursor, value);
+        if (!result.accepted) return;
+        currentQuestionState = 'judged';
+        const feedback = $('#answer-feedback');
+        feedback.className = `feedback ${result.correct ? 'success' : 'error'}`;
+        feedback.textContent = result.correct ? '答对了，真棒！' : `再接再厉，正确答案是 ${exercise.questions[cursor].answer}。`;
+        $('#answer-button').textContent = cursor === exercise.questions.length - 1 ? '查看成绩' : '下一题 →';
+        return;
+      }
+      if (currentQuestionState !== 'judged') return;
+      if (cursor === exercise.questions.length - 1) {
+        await finish();
+        return;
+      }
+      cursor += 1;
+      updateQuestion();
+    });
+    $('#retry-button').addEventListener('click', () => { const next = createRetryExercise(exercise); if (!next.questions.length) return; exercise = next; cursor = 0; retry = true; currentQuestionState = 'pending'; $('#exercise-type').textContent = '错题重练'; location.hash = '答题'; updateQuestion(); });
+    function renderHistory() { const result = readHistory(); $('#history-message').textContent = result.ok ? '' : '部分历史数据无法读取，已安全跳过无效记录。'; const list = [...result.records].sort((a, b) => b.completedAt.localeCompare(a.completedAt)); $('#history-list').innerHTML = list.length ? list.map((item) => `<article class="history-card"><div><strong>${item.type === 'retry' ? '错题重练' : '普通练习'}</strong><time>${new Date(item.completedAt).toLocaleString('zh-CN')}</time></div><span>${item.summary.correctCount} / ${item.summary.totalCount} 题 · ${Math.round(item.summary.percentage)}%</span></article>`).join('') : '<p class="empty-note">还没有练习记录，完成一轮后就会显示在这里。</p>'; }
+    createHistoryChannel(renderHistory);
+  </script>
+</body>
+</html>

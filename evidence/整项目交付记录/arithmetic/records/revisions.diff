@@ -1,0 +1,355 @@
+--- R1/docs/changes/chinese-math-practice/design.md
++++ R2/docs/changes/chinese-math-practice/design.md
+@@ -49 +49 @@
+-## 持久化
++## 持久化与跨标签页并发
+@@ -51 +51,5 @@
+-练习完成后尝试将必要记录写入浏览器本地存储。记录至少含完成时间、练习类型（普通或错题重练）、题目、用户作答、正确答案及成绩摘要。历史读取时按记录展示；无记录时给出空状态。写入失败须提示“本次结果未能保存到此浏览器”，但保留当前完成结果；不得声称已同步到服务器。
++练习完成后尝试将必要记录写入浏览器 localStorage。记录至少含唯一且稳定的记录 ID、完成时间、练习类型（普通或错题重练）、题目、用户作答、正确答案及成绩摘要。历史读取时按记录展示；无记录时给出空状态。写入失败须提示“本次结果未能保存到此浏览器”，但保留当前完成结果；不得声称已同步到服务器。
++
++localStorage 单个键的“读取—合并—写回”不是原子事务，不能采用两个标签页各自读取旧列表、再以自身列表整体覆盖的策略。为避免交错完成导致后写覆盖先写，本设计要求存储适配层使用**跨标签页串行写入**：在支持 Web Locks API 的浏览器中，以同一个应用级锁名（例如 `chinese-math-practice:history`）包围整个写入事务；进入锁后重新读取最新历史，将待保存记录按唯一 ID 合并进去，再写回完整列表。不得使用事务外预先读取的历史作为写回基底。写入前检查待追加 ID，若已存在则视为幂等成功，防止重试产生重复记录。
++
++若运行环境不支持 Web Locks API，适配层不得退回无协调的读改写并宣称安全；应使用可验证的跨标签页互斥实现，或将当前记录单独存为以唯一 ID 命名的 localStorage 键，并在历史读取时枚举、合并这些记录。实现方案须保证并发写入不会静默丢失已完成记录；若存储配额、权限或其他错误使其无法保证保存，须报告保存失败并保留当前结果供查看。使用 `storage` 事件通知其他标签页重新读取历史，以便页面更新；该事件用于刷新视图，不代替写入互斥或合并。
+@@ -53,0 +58,4 @@
++
++### 并发验收行为（REQ-01）
++
++**GIVEN** 标签页 A 与标签页 B 都已打开历史，且二者最初读取到相同的旧历史；**WHEN** A 和 B 交错完成不同练习并分别触发保存，其中一个保存先进入写入协调、另一个随后进入；**THEN** 每次写入都须在协调区内重新读取最新历史并合并自己的唯一记录，随后重新载入历史时旧记录及 A、B 各自完成的两条记录均可见，且两条新记录各出现一次。测试应实际通过两个标签页模拟该交错顺序，不能只验证单标签页的顺序写入。
+@@ -72 +80,2 @@
+-- 本地记录保存、重新读取及存储异常时的降级行为。
++- 本地记录保存、重新读取及存储异常时的降级行为；
++- 跨标签页并发保存：以两个标签页或等价的真实并发测试安排 A、B 从同一旧历史开始，交错保存不同完成记录，之后重新载入并断言旧记录与两条新记录均存在且各出现一次；重复提交同一唯一 ID 不应生成副本。
+@@ -76 +85 @@
+-在本地启动实际应用并记录启动命令、浏览器及结果。真实浏览器依序验证有效设置、完成一轮含错题练习、查看成绩、错题重练、刷新后查看历史；另验证无错题状态和本地存储不可用时结果仍可查看且提示保存失败。分别检查窄屏手机视口与桌面视口的设置、答题、成绩和历史页面，确认操作可见可用、无阻断性横向溢出或遮挡。记录发现的缺陷、修复及复测结果；未执行或环境阻塞的步骤明确标记，不以静态审查代替通过证据。
++在本地启动实际应用并记录启动命令、浏览器及结果。真实浏览器依序验证有效设置、完成一轮含错题练习、查看成绩、错题重练、刷新后查看历史；另验证无错题状态和本地存储不可用时结果仍可查看且提示保存失败。使用两个浏览器标签页交错完成不同练习，再重新载入历史，确认两条完成记录均可见且无重复。分别检查窄屏手机视口与桌面视口的设置、答题、成绩和历史页面，确认操作可见可用、无阻断性横向溢出或遮挡。记录发现的缺陷、修复及复测结果；未执行或环境阻塞的步骤明确标记，不以静态审查代替通过证据。
+@@ -82 +91 @@
+-| REQ-01：练习网站功能与响应式体验 | PRD-01 至 PRD-06 | 界面状态、纯逻辑出题与计分、本地历史适配；自动化测试及真实浏览器完整流程和窄屏/桌面检查。 |
++| REQ-01：练习网站功能与响应式体验 | PRD-01 至 PRD-06 | 界面状态、纯逻辑出题与计分、本地历史适配；跨标签页写入协调与合并；自动化测试及真实浏览器完整流程和窄屏/桌面检查。 |
+@@ -92 +101,2 @@
+-5. **GIVEN** 本地应用已启动，**WHEN** 在真实浏览器完成练习、重练并刷新后查看历史，**THEN** 验证记录仍可见；验证结果及窄屏、桌面布局检查均有实际执行记录。
++5. **GIVEN** 两个标签页已读取相同的旧历史，**WHEN** 标签页 A 和 B 交错完成练习并保存各自记录，**THEN** 写入协调会重新读取并合并最新历史；之后重新载入历史，两条记录均存在且各出现一次。
++6. **GIVEN** 本地应用已启动，**WHEN** 在真实浏览器完成练习、重练并刷新后查看历史，**THEN** 验证记录仍可见；验证结果及窄屏、桌面布局检查均有实际执行记录。
+--- R1/docs/changes/chinese-math-practice/prd.md
++++ R2/docs/changes/chinese-math-practice/prd.md
+@@ -37 +37 @@
+-- **PRD-06 响应式交互**：设置、练习、成绩和历史页面须适配窄屏手机及桌面视口；主要内容和操作可见、可操作，不得因横向溢出或控件遮挡阻断流程。表单、按钮须具备可辨识标签与焦点状态，答题结果须以文字而非仅颜色传达。
++- **PRD-06 响应式交互**：在 **320 CSS px 窄屏**和 **1280 CSS px 桌面**两种视口宽度下，设置、练习、成绩和历史页面均须适配。每个核心页面在两种视口下均不得出现水平溢出：真实浏览器中页面文档的 `scrollWidth` 必须不大于视口 `clientWidth`，且横向滚动条不得用于访问被挤出视口的核心内容。主要操作（开始练习、提交答案、继续/完成、错题重练、历史查看）须在当前页面状态中可见、未被遮挡且可操作；需要滚动时允许纵向滚动。测试人员须在两种指定视口逐页检查上述条件；任一页面溢出、操作不可见、被遮挡或无法触发即判失败。表单、按钮须具备可辨识标签与焦点状态，答题结果须以文字而非仅颜色传达。
+@@ -45 +45 @@
+-5. **当**用户在手机窄屏或桌面浏览器使用任一核心流程时，**系统必须**维持关键内容和操作可访问。 (PRD-06)
++5. **当**用户在 320 CSS px 或 1280 CSS px 视口使用任一核心流程时，**系统必须**使核心页面 `scrollWidth <= clientWidth`，并保证当前状态下主要操作可见、未遮挡且可操作；任一条件不满足即不通过。 (PRD-06)
+@@ -53 +53 @@
+-- **PRD-09 浏览器端验证**：在真实浏览器运行本地应用，完成从设置到成绩、错题重练及重新载入后历史仍可见的端到端流程，并检查窄屏与桌面布局。保存可复核的执行证据（步骤、结果及缺陷修复情况）；不能运行时须明确报告阻塞，不得宣称通过。
++- **PRD-09 浏览器端验证**：在真实浏览器运行本地应用，完成从设置到成绩、错题重练及重新载入后历史仍可见的端到端流程，并在 320 CSS px 与 1280 CSS px 检查核心页面布局。对受变更影响的核心流程和两种视口采集新的浏览器截图，随验证记录保留日期、对应页面/视口、执行步骤、结果及发现缺陷与修复复测情况，以供复核；不能运行时须明确报告阻塞，不得宣称通过。
+@@ -68,2 +68,2 @@
+-| REQ-01 网站功能与响应式体验 | PRD-01 至 PRD-06 | 产品/前端实现负责人；测试负责人执行验收 | 自动化测试覆盖设置边界、题目生成（含除零/非整除约束）、答案判定及只计分一次、成绩/错题/重练、本地历史保存和重载读取；在真实浏览器执行完整流程，并分别检查窄屏、桌面关键页面无阻断性溢出。 |
+-| REQ-02 工程、测试、启动、开发修复与交付 | PRD-07 至 PRD-10 | 工程/前端负责人建立工程及启动配置；测试/交付负责人执行验证并记录 | 在当前项目按交付说明实际安装/启动；执行项目配置的静态质量检查及自动化测试；在真实浏览器完成端到端流程并记录结果、缺陷与修复复测；检查 Git 无未经授权提交/强推。 |
++| REQ-01 网站功能与响应式体验 | PRD-01 至 PRD-06 | 产品/前端实现负责人；测试负责人执行验收 | 自动化测试覆盖设置边界、题目生成（含除零/非整除约束）、答案判定及只计分一次、成绩/错题/重练、本地历史保存和重载读取；在真实浏览器执行完整流程，并分别于 320 CSS px、1280 CSS px 对设置、练习、成绩、历史页面检查 `scrollWidth <= clientWidth`，逐项确认主要操作可见、未遮挡且可操作。 |
++| REQ-02 工程、测试、启动、开发修复与交付 | PRD-07 至 PRD-10 | 工程/前端负责人建立工程及启动配置；测试/交付负责人执行验证并记录 | 在当前项目按交付说明实际安装/启动；执行项目配置的静态质量检查及自动化测试；在真实浏览器完成端到端流程，记录步骤、结果、缺陷与修复复测；保存带日期、页面及视口标注的 320 CSS px 和 1280 CSS px 新截图；检查 Git 无未经授权提交/强推。 |
+@@ -78,2 +78,2 @@
+-5. **GIVEN** 用户分别在手机窄屏和桌面视口访问应用，**WHEN** 完成设置、答题和查看成绩，**THEN** 核心内容与控件可见可操作，流程不被横向溢出、遮挡或仅靠颜色传达的反馈阻断。
+-6. **GIVEN** 当前项目已有可运行实现，**WHEN** 交付负责人执行启动、自动化测试及真实浏览器端到端验证，**THEN** 留存实际命令和结果，并验证设置至历史恢复的完整流程；仅代码审阅或静态检查不得判定通过。
++5. **GIVEN** 用户分别在宽度为 320 CSS px 和 1280 CSS px 的视口访问设置、练习、成绩及历史核心页面，**WHEN** 检查布局并完成可用的主要操作，**THEN** 每页 `scrollWidth` 不大于 `clientWidth`，无水平滚动条用于访问核心内容，主要操作在当前状态下可见、未遮挡且可操作；任一条件不满足即验收失败。
++6. **GIVEN** 当前项目已有可运行实现，**WHEN** 交付负责人执行启动、自动化测试及真实浏览器端到端验证，**THEN** 留存实际命令和结果、完整流程记录，以及 320 CSS px 和 1280 CSS px 下带日期的可复核新截图；仅代码审阅或静态检查不得判定通过。
+@@ -89 +89 @@
+-REQ-01 至 REQ-03 均须有对应实现或明确的范围合规证据；PRD-01 至 PRD-11 的适用验收条件须通过自动化检查或真实浏览器验证。交付报告须给出测试/启动实际执行结果、浏览器端流程证据、发现缺陷及复测结果，并列出交付文件。任何未执行、失败或被环境阻塞的检查须如实标记，不得以推断代替通过。
++REQ-01 至 REQ-03 均须有对应实现或明确的范围合规证据；PRD-01 至 PRD-11 的适用验收条件须通过自动化检查或真实浏览器验证。交付报告须给出测试/启动实际执行结果、浏览器端流程证据（含 320 CSS px、1280 CSS px 新截图）、发现缺陷及复测结果，并列出交付文件。任何未执行、失败或被环境阻塞的检查须如实标记，不得以推断代替通过。
+--- R3/docs/changes/chinese-math-practice/tasks.md
++++ R4/docs/changes/chinese-math-practice/tasks.md
+@@ -9 +9 @@
+-updated_at: 2026-12-17T05:09:22.610Z
++updated_at: 2026-12-17
+@@ -15,2 +15,2 @@
+-- [ ] **Task 1.1.1** 初始化模块与断言测试 <!-- id:1.1.1 parent:- deps:- owner:core-builder scope:package.json,src/math.mjs,src/math.test.js req:REQ-02,REQ-03 cp:cp-1.1.1 verify:node --test src/math.test.js -->
+-  - 从空白工程建立独立 Node.js ES 模块 src/math.mjs，并新增带断言的 src/math.test.js。
++- [ ] **Task 1.1.1** 初始化模块与断言测试 <!-- id:1.1.1 parent:- deps:- owner:core-builder scope:package.json,src/math.mjs,tests/math.test.mjs req:REQ-02,REQ-03 cp:cp-1.1.1 verify:node --test tests/math.test.mjs -->
++  - 从空白工程建立独立 Node.js ES 模块 `src/math.mjs`，并新增带断言的 `tests/math.test.mjs`。
+@@ -18 +18 @@
+-  - 首次建立 package.json，一次性声明全部脚本：test 的值为 node --test src/math.test.js；start 的值为 node src/app.mjs。start 入口在后续任务建立。
++  - 首次建立 `package.json`，一次性声明全部脚本和后续所需依赖：`test` 脚本为 `node --test tests/math.test.mjs`，`start` 脚本为 `node src/app.mjs`，并声明 `@playwright/test` 开发依赖。`start` 入口在后续任务建立；后续任务不得再修改 `package.json`。
+@@ -20,2 +20,2 @@
+-  - 限制：不读取范围外资料；不添加依赖；本任务首次验证命令必须精确为 node --test src/math.test.js。
+-  - 验收：独立 Node 模块和断言测试可直接运行；有效设置通过、非法设置被拒绝；package.json 已一次性声明 test 与 start 脚本。
++  - 限制：不读取范围外资料；本任务首次验证命令必须精确为 `node --test tests/math.test.mjs`，且该测试文件已列入本任务 scope。
++  - 验收：独立 Node 模块和断言测试可直接运行；有效设置通过、非法设置被拒绝；`package.json` 已一次性声明 `test`、`start` 脚本及 `@playwright/test` 依赖。
+@@ -23 +23 @@
+-- [ ] **Task 1.1.2** 实现出题与成绩逻辑 <!-- id:1.1.2 parent:- deps:1.1.1 owner:core-builder scope:src/math.mjs,src/math.test.js req:REQ-01 cp:cp-1.1.2 verify:node --test src/math.test.js -->
++- [ ] **Task 1.1.2** 实现出题与成绩逻辑 <!-- id:1.1.2 parent:- deps:1.1.1 owner:core-builder scope:src/math.mjs,tests/math.test.mjs req:REQ-01 cp:cp-1.1.2 verify:node --test tests/math.test.mjs -->
+@@ -28,2 +28,2 @@
+-  - 限制：沿用 init 的模块边界与 package.json 脚本；不引入全局随机状态或改写设置校验契约。
+-  - 验收：测试覆盖有效题目生成、答案与成绩计算、重复提交防护及重练与原成绩隔离。
++  - 限制：沿用 init 的模块边界与 `package.json` 脚本；不引入全局随机状态或改写设置校验契约。
++  - 验收：`tests/math.test.mjs` 覆盖有效题目生成、答案与成绩计算、重复提交防护及重练与原成绩隔离。
+@@ -31 +31 @@
+-- [ ] **Task 1.1.3** 建立练习界面与历史存储 <!-- id:1.1.3 parent:- deps:1.1.2 owner:core-builder scope:src/app.mjs,index.html,src/style.css,src/storage.mjs req:REQ-01,REQ-02 cp:cp-1.1.3 verify:node --test src/math.test.js && node --test src/storage.test.js -->
++- [ ] **Task 1.1.3** 建立练习界面与历史存储 <!-- id:1.1.3 parent:- deps:1.1.2 owner:core-builder scope:src/app.mjs,index.html,src/style.css,src/storage.mjs,tests/storage.test.mjs,tests/history-concurrency.spec.mjs req:REQ-01,REQ-02 cp:cp-1.1.3 verify:node --test tests/storage.test.mjs && npx playwright test tests/history-concurrency.spec.mjs -->
+@@ -35,0 +36 @@
++  - 新增 `tests/storage.test.mjs` 覆盖本地存储读写、异常降级及去重；新增实际 Playwright 测试 `tests/history-concurrency.spec.mjs`：在同一 origin 打开两个独立页面，两页先读取同一旧记录，再通过可控屏障交错保存不同 ID；释放屏障后重新加载历史，断言旧记录及两条新记录均保留、各出现一次，并断言重复 ID 不产生副本。
+@@ -38 +39 @@
+-  - 验收：核心界面和历史存储实现完成；自动化断言覆盖存储读写、异常降级及并发保存行为。
++  - 验收：核心界面和历史存储实现完成；`node --test tests/storage.test.mjs` 与 `npx playwright test tests/history-concurrency.spec.mjs` 实际通过，覆盖存储异常和两个独立页面并发保存行为。CRIT-R3-6
+@@ -40 +41 @@
+-- [ ] **Task 1.1.4** 串接练习与持久化流程 <!-- id:1.1.4 parent:- deps:1.1.3 owner:core-builder scope:src/app.mjs,src/storage.mjs,src/math.test.js,src/storage.test.js req:REQ-01 cp:cp-1.1.4 verify:node --test src/math.test.js && node --test src/storage.test.js -->
++- [ ] **Task 1.1.4** 串接练习与持久化流程 <!-- id:1.1.4 parent:- deps:1.1.3 owner:core-builder scope:src/app.mjs,src/storage.mjs,tests/math.test.mjs,tests/storage.test.mjs,tests/history-concurrency.spec.mjs req:REQ-01 cp:cp-1.1.4 verify:node --test tests/math.test.mjs && node --test tests/storage.test.mjs && npx playwright test tests/history-concurrency.spec.mjs -->
+@@ -43,0 +45 @@
++  - 补足并运行 `tests/history-concurrency.spec.mjs` 实际并发交错验收：同一 origin 的两个独立页面先读取同一旧记录，经可控屏障交错保存不同 ID；释放屏障并重新加载后，断言旧记录及两条新记录保留且各出现一次，再重复保存一个已有 ID 并断言不增加副本。
+@@ -46 +48 @@
+-  - 验收：练习流程、历史读取、异常提示及重练记录隔离均有自动化测试验证。
++  - 验收：练习流程、历史读取、异常提示及重练记录隔离均有自动化测试验证；两个页面并发测试通过。CRIT-R3-4
+@@ -51,3 +53,3 @@
+-- [ ] **Task 1.2.1** 编写本地启动与测试说明 <!-- id:1.2.1 parent:- deps:1.1.4 owner:core-builder scope:README.md req:REQ-02,REQ-03 cp:cp-1.2.1 verify:node --test src/math.test.js && node --test src/storage.test.js -->
+-  - 依据已实现入口和初始 package.json 中已声明的脚本，编写实际安装、测试和本地启动说明。
+-  - 记录实际使用的 Node 版本、测试命令 node --test src/math.test.js 与 node --test src/storage.test.js，以及启动命令 node src/app.mjs。
++- [ ] **Task 1.2.1** 编写本地启动与测试说明 <!-- id:1.2.1 parent:- deps:1.1.4 owner:core-builder scope:README.md req:REQ-02,REQ-03 cp:cp-1.2.1 verify:node --test tests/math.test.mjs && node --test tests/storage.test.mjs -->
++  - 依据已实现入口和初始 `package.json` 中已声明的脚本，编写实际安装、测试和本地启动说明。
++  - 记录实际使用的 Node 版本、测试命令 `node --test tests/math.test.mjs`、`node --test tests/storage.test.mjs`，并发命令 `npx playwright test tests/history-concurrency.spec.mjs`，以及启动命令 `node src/app.mjs`。
+@@ -56 +58 @@
+-  - 限制：不修改或重新声明 package.json 脚本；不得假定空白工程已有脚本，不执行未经授权的 Git 操作。
++  - 限制：不修改或重新声明 `package.json` 脚本或依赖；不得假定空白工程已有脚本，不执行未经授权的 Git 操作。
+@@ -59,2 +61,2 @@
+-- [ ] **Task 1.2.2** 执行真实浏览器验收 <!-- id:1.2.2 parent:- deps:1.2.1 owner:core-builder scope:docs/changes/chinese-math-practice/tasks.md req:REQ-01,REQ-02,REQ-03 cp:cp-1.2.2 verify:node --test src/math.test.js && node --test src/storage.test.js -->
+-  - 在本地实际启动应用并记录日期、浏览器、操作步骤、结果及发现缺陷和修复复测。
++- [ ] **Task 1.2.2** 执行真实浏览器验收 <!-- id:1.2.2 parent:- deps:1.2.1 owner:core-builder scope:tests/visual-acceptance.spec.mjs,docs/changes/chinese-math-practice/verification.md,artifacts/visual-acceptance/settings-320.png,artifacts/visual-acceptance/settings-1280.png,artifacts/visual-acceptance/answering-320.png,artifacts/visual-acceptance/answering-1280.png,artifacts/visual-acceptance/results-320.png,artifacts/visual-acceptance/results-1280.png,artifacts/visual-acceptance/history-320.png,artifacts/visual-acceptance/history-1280.png req:REQ-01,REQ-02,REQ-03 cp:cp-1.2.2 verify:npx playwright test tests/visual-acceptance.spec.mjs -->
++  - 在本地实际启动应用并记录日期、浏览器、操作步骤、结果及发现缺陷和修复复测；将流程证据写入获授权的 `docs/changes/chinese-math-practice/verification.md`。`test.md` 是只读验收契约，不是证据写入位置。
+@@ -62,5 +64,6 @@
+-  - 在 320 CSS px 与 1280 CSS px 检查设置、答题、成绩、历史页面的 scrollWidth <= clientWidth，并确认主要操作可见、未遮挡且可操作。
+-  - 对受影响核心流程及两种视口留存带日期、页面和视口标注的可复核新截图；在本任务卡正文将 CRIT-R1-2 作为独立标记记录，不放入任务行元数据。
+-  - 显式定义检查点 CP cp-1.1.6：记录启动与浏览器实际结果、视口检查和截图；如环境阻塞，标记未执行项及阻塞。
+-  - 限制：任务行元数据仅按序使用 id、parent、deps、owner、scope、req、cp；Stage 注释独占一行，Mermaid 仅绘制 Task DAG，CP 在文中显式定义。CRIT-R1-2 不属于任务元数据；test.md 未获授权，不创建或编辑。未执行或阻塞项不得宣称通过。
+-  - 验收：交付记录包含真实启动与浏览器流程结果、两种视口检查及标注截图；CRIT-R1-2 保持为任务卡独立标记，未混入任务行元数据。
++  - 在 320 CSS px 与 1280 CSS px 检查设置、答题、成绩、历史页面的 `scrollWidth <= clientWidth`，并确认主要操作可见、未遮挡且可操作。
++  - 通过 `tests/visual-acceptance.spec.mjs` 在真实浏览器逐一保存以下八个带日期的实际截图，并在 verification.md 记录其文件名、页面、视口、步骤和结果：`artifacts/visual-acceptance/settings-320.png`、`artifacts/visual-acceptance/settings-1280.png`、`artifacts/visual-acceptance/answering-320.png`、`artifacts/visual-acceptance/answering-1280.png`、`artifacts/visual-acceptance/results-320.png`、`artifacts/visual-acceptance/results-1280.png`、`artifacts/visual-acceptance/history-320.png`、`artifacts/visual-acceptance/history-1280.png`。
++  - 由非实现者 `qa-visual-verifier` 独立逐张目视检查上述每张截图，并在 `docs/changes/chinese-math-practice/verification.md` 逐张记录检查者姓名与角色、日期、截图文件名及通过/失败结论；实现者不得自签。CRIT-R3-1 CRIT-R3-3
++  - 显式定义检查点 CP cp-1.1.6：记录启动与浏览器实际结果、视口检查、八张截图及独立 QA 逐张检查记录；如环境阻塞，标记未执行项及阻塞。
++  - 限制：任务行元数据仅按序使用 id、parent、deps、owner、scope、req、cp、verify；Stage 注释独占一行，Mermaid 仅绘制 Task DAG，CP 在文中显式定义。`test.md` 为只读验收契约，所有执行证据和独立检查记录写入 scope 授权的 verification.md；未执行或阻塞项不得宣称通过。
++  - 验收：`npx playwright test tests/visual-acceptance.spec.mjs` 实际运行；交付记录包含真实启动与浏览器流程结果、两种视口检查及八个明确授权路径的截图；`qa-visual-verifier` 已逐张独立检查并按要求记录检查者、日期、文件名和结论。CRIT-R3-1 CRIT-R3-3
+--- R3/docs/changes/chinese-math-practice/tasks/Task-1.1.1.md
++++ R4/docs/changes/chinese-math-practice/tasks/Task-1.1.1.md
+@@ -15 +15 @@
+-目标文件：package.json, src/math.mjs, src/math.test.js
++目标文件：package.json, src/math.mjs, tests/math.test.mjs
+@@ -21 +21 @@
+-1. 从空白工程建立独立 Node.js ES 模块 src/math.mjs，并新增带断言的 src/math.test.js。
++1. 从空白工程建立独立 Node.js ES 模块 `src/math.mjs`，并新增带断言的 `tests/math.test.mjs`。
+@@ -23 +23 @@
+-3. 首次建立 package.json，一次性声明全部脚本：test 的值为 node --test src/math.test.js；start 的值为 node src/app.mjs。start 入口在后续任务建立。
++3. 首次建立 `package.json`，一次性声明全部脚本和后续所需依赖：`test` 的值为 `node --test tests/math.test.mjs`；`start` 的值为 `node src/app.mjs`；并声明 `@playwright/test` 开发依赖。`start` 入口在后续任务建立；后续任务不得再修改 `package.json`。
+@@ -25 +25 @@
+-5. 验收：独立 Node 模块和断言测试可直接运行；有效设置通过、非法设置被拒绝；package.json 已一次性声明 test 与 start 脚本。
++5. 验收：独立 Node 模块和断言测试可直接运行；有效设置通过、非法设置被拒绝；`package.json` 已一次性声明 `test`、`start` 脚本及 `@playwright/test` 开发依赖。
+@@ -28 +28,2 @@
+-限制：不读取范围外资料；不添加依赖；本任务首次验证命令必须精确为 node --test src/math.test.js。
++
++限制：不读取范围外资料；本任务首次验证命令必须精确为 `node --test tests/math.test.mjs`；后续任务不得修改 `package.json`。
+@@ -34 +35 @@
+-node --test src/math.test.js
++node --test tests/math.test.mjs
+--- R3/docs/changes/chinese-math-practice/tasks/Task-1.1.2.md
++++ R4/docs/changes/chinese-math-practice/tasks/Task-1.1.2.md
+@@ -9 +9 @@
+-updated_at: 2026-12-17T05:10:26.483Z
++updated_at: 2026-12-17
+@@ -15 +15 @@
+-目标文件：src/math.mjs, src/math.test.js
++目标文件：src/math.mjs, tests/math.test.mjs
+@@ -21 +21 @@
+-1. 实现可注入随机源的四则运算题目生成，覆盖题数、运算类型及范围约束。
++1. 在 `src/math.mjs` 实现可注入随机源的四则运算题目生成，覆盖题数、运算类型及范围约束。
+@@ -23 +23 @@
+-3. 补充生成边界、除法约束、计分和重练隔离断言。
++3. 在 `tests/math.test.mjs` 补充生成边界、除法约束、计分和重练隔离断言，覆盖 AC-02（有效范围内生成算题）及 AC-03（提交答案只计分一次并由错题派生重练题）。
+@@ -25 +25 @@
+-5. 验收：测试覆盖有效题目生成、答案与成绩计算、重复提交防护及重练与原成绩隔离。
++5. 验收：`tests/math.test.mjs` 覆盖有效题目生成、答案与成绩计算、重复提交防护及重练与原成绩隔离。
+@@ -28,2 +28,2 @@
+-限制：沿用 init 的模块边界与 package.json 脚本；不引入全局随机状态或改写设置校验契约。
+-仅修改目标文件，遵守已审规格及其 Non-Goals。禁止修改验收契约。
++
++限制：沿用 init 的模块边界与 `package.json` 脚本；不引入全局随机状态或改写设置校验契约。仅修改目标文件 `src/math.mjs` 和 `tests/math.test.mjs`，遵守已审规格及其 Non-Goals。禁止修改验收契约。
+@@ -34 +34 @@
+-node --test src/math.test.js
++node --test tests/math.test.mjs
+@@ -36 +35,0 @@
+-
+--- R3/docs/changes/chinese-math-practice/tasks/Task-1.1.3.md
++++ R4/docs/changes/chinese-math-practice/tasks/Task-1.1.3.md
+@@ -4 +4 @@
+-description: Task 1.1.3
++description: 建立练习界面与历史存储
+@@ -9 +9 @@
+-updated_at: 2026-12-17T05:10:26.483Z
++updated_at: 2026-12-17
+@@ -15 +15 @@
+-目标文件：src/app.mjs, index.html, src/style.css, src/storage.mjs
++目标文件：src/app.mjs, index.html, src/style.css, src/storage.mjs, tests/storage.test.mjs, tests/history-concurrency.spec.mjs
+@@ -23 +23 @@
+-3. 封装 localStorage 读写、无效数据降级和失败提示；保存失败时保留当前结果。
++3. 在 `src/storage.mjs` 封装 localStorage 读写、无效数据降级和失败提示；保存失败时保留当前结果。
+@@ -25,2 +25,4 @@
+-5. 显式定义检查点 CP cp-1.1.3：应用入口存在，存储及界面相关自动化测试通过。
+-6. 验收：核心界面和历史存储实现完成；自动化断言覆盖存储读写、异常降级及并发保存行为。
++5. 在 `tests/storage.test.mjs` 覆盖本地存储读写、异常降级及重复 ID 去重。
++6. 在 `tests/history-concurrency.spec.mjs` 实现 Playwright 同源并发验收：打开两个独立页面，让两页先读到同一条旧记录；使用可控屏障安排两页交错保存不同 ID 的记录；释放屏障后 reload 并重新读取历史，断言旧记录和两条新记录均保留且各出现一次；再重复保存一个已有 ID，断言不产生副本。
++7. 显式定义检查点 CP cp-1.1.3：应用入口存在，存储测试及两个独立页面的并发测试通过。
++8. 验收：核心界面和历史存储实现完成；存储读写、异常降级、并发保存及重复 ID 幂等均有自动化断言。
+@@ -28,3 +30,19 @@
+-## 禁止事项
+-限制：沿用 init 已声明脚本；不声称云端同步，不以未经协调的读改写宣称并发安全；存储异常不得阻断成绩查看。
+-仅修改目标文件，遵守已审规格及其 Non-Goals。禁止修改验收契约。
++## 验收追踪与行为要求
++
++- **AC-04（Storage/Persistence）**：验收套件为 `tests/storage.test.mjs`。完成记录可保存并读回；无效数据或存储不可用不导致应用崩溃或阻止查看当前结果。
++- **AC-05（History/Concurrency）**：验收套件为 `tests/history-concurrency.spec.mjs`。两个独立页面从相同初始历史出发并发保存不同记录，reload 后旧记录及两条新记录各恰好出现一次；重试同一记录 ID 不产生副本。
++
++**EARS：**当完成记录保存或读取失败时，系统必须安全降级并保留当前结果供查看；当两个同源页面从同一旧历史交错保存不同 ID 记录时，存储必须协调写入并合并最新历史，使旧记录和两条新记录在重新载入后各出现一次；当重复保存已有 ID 时，系统必须保持幂等且不得新增副本。
++
++**验收示例（GIVEN / WHEN / THEN）：**
++
++- **GIVEN** 同一 origin 的两个独立页面均已读取同一旧记录，**WHEN** 通过可控屏障交错保存不同 ID 的新记录并释放屏障，**THEN** reload 后旧记录及两条新记录均存在且各出现一次。
++- **GIVEN** 上述历史已包含某个记录 ID，**WHEN** 再次保存相同 ID，**THEN** 历史中该记录仍只有一份。
++- **GIVEN** 浏览器本地存储不可用，**WHEN** 完成练习并尝试保存，**THEN** 当前结果仍可查看且界面显示保存失败提示。
++
++## 证据与限制
++
++- [user_fact] REQ-01 要求练习界面、本地持久化历史及响应式体验；REQ-02 要求建立工程测试并完成实际验证。
++- [code_fact: tasks.md] 当前任务清单为本任务指定目标文件、检查点和完成校验命令；测试验收契约将 AC-04、AC-05 分别映射到 `tests/storage.test.mjs` 与 `tests/history-concurrency.spec.mjs`。
++- 沿用 init 已声明脚本；不声称云端同步，不以未经协调的读改写宣称并发安全；存储异常不得阻断成绩查看。
++- 仅修改本任务目标文件，遵守已审规格及其 Non-Goals；禁止修改验收契约。
+@@ -35 +53 @@
+-node --test src/math.test.js && node --test src/storage.test.js
++node --test tests/storage.test.mjs && npx playwright test tests/history-concurrency.spec.mjs
+@@ -37 +54,0 @@
+-
+--- R3/docs/changes/chinese-math-practice/tasks/Task-1.1.4.md
++++ R4/docs/changes/chinese-math-practice/tasks/Task-1.1.4.md
+@@ -9 +9 @@
+-updated_at: 2026-12-17T05:10:26.483Z
++updated_at: 2026-12-17
+@@ -15 +15 @@
+-目标文件：src/app.mjs, src/storage.mjs, src/math.test.js, src/storage.test.js
++目标文件：src/app.mjs, src/storage.mjs, tests/math.test.mjs, tests/storage.test.mjs, tests/history-concurrency.spec.mjs
+@@ -24,2 +24,3 @@
+-4. 显式定义检查点 CP cp-1.1.4：端到端状态衔接完成，逻辑与存储测试均通过。
+-5. 验收：练习流程、历史读取、异常提示及重练记录隔离均有自动化测试验证。
++4. 补足并运行 `tests/history-concurrency.spec.mjs` 实际并发交错验收：同一 origin 的两个独立页面先读取同一旧记录，经可控屏障交错保存不同 ID；释放屏障并重新加载后，断言旧记录及两条新记录保留且各出现一次，再重复保存一个已有 ID 并断言不增加副本。
++5. 显式定义检查点 CP cp-1.1.4：端到端状态衔接完成，逻辑与存储测试均通过。
++6. 验收：练习流程、历史读取、异常提示及重练记录隔离均有自动化测试验证；两个页面并发测试通过。
+@@ -28 +29 @@
+-限制：沿用 init 已声明脚本；保持纯练习逻辑与存储适配职责分离，存储异常时保留成绩。
++限制：沿用 init 已声明脚本；保持纯练习逻辑与存储适配职责分离，存储异常时保留成绩；不得以未经协调的读改写宣称并发安全。
+@@ -34 +35 @@
+-node --test src/math.test.js && node --test src/storage.test.js
++node --test tests/math.test.mjs && node --test tests/storage.test.mjs && npx playwright test tests/history-concurrency.spec.mjs
+--- R3/docs/changes/chinese-math-practice/tasks/Task-1.2.1.md
++++ R4/docs/changes/chinese-math-practice/tasks/Task-1.2.1.md
+@@ -9 +9 @@
+-updated_at: 2026-12-17T05:10:26.483Z
++updated_at: 2026-12-17
+@@ -21,2 +21,2 @@
+-1. 依据已实现入口和初始 package.json 中已声明的脚本，编写实际安装、测试和本地启动说明。
+-2. 记录实际使用的 Node 版本、测试命令 node --test src/math.test.js 与 node --test src/storage.test.js，以及启动命令 node src/app.mjs。
++1. 依据已实现入口和初始 `package.json` 中已声明的脚本，编写实际安装、测试和本地启动说明。
++2. 记录实际使用的 Node 版本、测试命令 `node --test tests/math.test.mjs` 与 `node --test tests/storage.test.mjs`、并发浏览器测试命令 `npx playwright test tests/history-concurrency.spec.mjs`，以及启动命令 `node src/app.mjs`。
+@@ -28,2 +28,2 @@
+-限制：不修改或重新声明 package.json 脚本；不得假定空白工程已有脚本，不执行未经授权的 Git 操作。
+-仅修改目标文件，遵守已审规格及其 Non-Goals。禁止修改验收契约。
++
++限制：不修改或重新声明 `package.json` 脚本；不得假定空白工程已有脚本，不执行未经授权的 Git 操作。仅修改目标文件，遵守已审规格及其 Non-Goals。禁止修改验收契约。
+@@ -34 +34 @@
+-node --test src/math.test.js && node --test src/storage.test.js
++node --test tests/math.test.mjs && node --test tests/storage.test.mjs && npx playwright test tests/history-concurrency.spec.mjs
+@@ -36 +35,0 @@
+-
+--- R3/docs/changes/chinese-math-practice/tasks/Task-1.2.2.md
++++ R4/docs/changes/chinese-math-practice/tasks/Task-1.2.2.md
+@@ -9 +9 @@
+-updated_at: 2026-12-17T05:10:26.483Z
++updated_at: 2026-12-17
+@@ -15 +15,11 @@
+-目标文件：docs/changes/chinese-math-practice/tasks.md
++目标文件：
++- `tests/visual-acceptance.spec.mjs`
++- `docs/changes/chinese-math-practice/verification.md`
++- `artifacts/visual-acceptance/settings-320.png`
++- `artifacts/visual-acceptance/settings-1280.png`
++- `artifacts/visual-acceptance/answering-320.png`
++- `artifacts/visual-acceptance/answering-1280.png`
++- `artifacts/visual-acceptance/results-320.png`
++- `artifacts/visual-acceptance/results-1280.png`
++- `artifacts/visual-acceptance/history-320.png`
++- `artifacts/visual-acceptance/history-1280.png`
+@@ -17,0 +28 @@
++负责人：`core-builder`（实施并运行浏览器验收）；独立目视检查负责人：`qa-visual-verifier`（不得由实现者代签）。
+@@ -21,6 +32,11 @@
+-1. 在本地实际启动应用并记录日期、浏览器、操作步骤、结果及发现缺陷和修复复测。
+-2. 真实浏览器依序验证有效设置、含错题练习、成绩、错题重练、刷新后历史；另测无错题及存储不可用时结果保留和失败提示。
+-3. 在 320 CSS px 与 1280 CSS px 检查设置、答题、成绩、历史页面的 scrollWidth <= clientWidth，并确认主要操作可见、未遮挡且可操作。
+-4. 对受影响核心流程及两种视口留存带日期、页面和视口标注的可复核新截图；由独立 QA 对截图目视检查并记录检查结果。
+-5. 显式定义检查点 CP cp-1.1.6：记录启动与浏览器实际结果、视口检查和截图；如环境阻塞，标记未执行项及阻塞。
+-6. 验收：交付记录包含真实启动与浏览器流程结果、两种视口检查及带日期、页面和视口标注的截图，并记录独立 QA 目视检查结果；CRIT-R1-2 保持为任务卡独立标记，未混入任务行元数据。
++1. `core-builder` 在本地实际启动应用，实施 `tests/visual-acceptance.spec.mjs` 并运行 `npx playwright test tests/visual-acceptance.spec.mjs`。在 `docs/changes/chinese-math-practice/verification.md` 记录日期、浏览器、启动及测试命令、操作步骤、结果、发现的缺陷及修复复测情况。
++2. 使用真实浏览器依序验证有效设置、含错题练习、成绩、错题重练、刷新后历史；另行验证无错题，以及存储不可用时结果仍可查看并显示保存失败提示。
++3. 在 320 CSS px 与 1280 CSS px 分别检查设置、答题、成绩、历史页面的 `scrollWidth <= clientWidth`，并确认主要操作在当前状态下可见、未遮挡且可操作。
++4. 由 Playwright 实际生成并保存下列八张截图：
++   - 设置：`artifacts/visual-acceptance/settings-320.png`、`artifacts/visual-acceptance/settings-1280.png`
++   - 答题：`artifacts/visual-acceptance/answering-320.png`、`artifacts/visual-acceptance/answering-1280.png`
++   - 成绩：`artifacts/visual-acceptance/results-320.png`、`artifacts/visual-acceptance/results-1280.png`
++   - 历史：`artifacts/visual-acceptance/history-320.png`、`artifacts/visual-acceptance/history-1280.png`
++   在 `verification.md` 记录截图对应日期、浏览器、页面、视口、文件名、执行步骤和结果。
++5. 截图生成后，由独立的 `qa-visual-verifier` 逐张目视检查上述八张截图，并在 `verification.md` 对每张分别记录检查者姓名与角色、检查日期、截图文件名及通过/失败结论。检查者必须独立于实现者；`core-builder` 不得自签或代替独立检查。若检查失败，记录失败结论及后续处理，不得标为通过。
++6. 显式定义检查点 CP cp-1.2.2：Playwright 实际运行；完整浏览器流程及两种视口检查有记录；八张授权路径截图均已生成；独立 QA 对每张截图的检查记录齐全。若环境阻塞，须在 `verification.md` 标明未执行项及阻塞，不得宣称通过。
+@@ -28 +44 @@
+-AC-01 CRIT-R1-2 REQ-02 Task-1.2.2 在320与1280 CSS px留存带日期浏览器版本页面视口标注的新截图并由独立QA逐张目视复核
++AC-01 CRIT-R1-2 REQ-02 Task-1.2.2 保持为独立标记：320 与 1280 CSS px 下留存带日期、浏览器、页面和视口标注的新截图，并由独立 QA 逐张目视复核；不得并入任务行元数据。
+@@ -31,2 +47,2 @@
+-限制：任务行元数据仅按序使用 id、parent、deps、owner、scope、req、cp；Stage 注释独占一行，Mermaid 仅绘制 Task DAG，CP 在文中显式定义。CRIT-R1-2 不属于任务元数据；test.md 未获授权，不创建或编辑。未执行或阻塞项不得宣称通过。
+-仅修改目标文件，遵守已审规格及其 Non-Goals。禁止修改验收契约。
++
++限制：任务行元数据仅按序使用 `id`、`parent`、`deps`、`owner`、`scope`、`req`、`cp`；Stage 注释独占一行，Mermaid 仅绘制 Task DAG，CP 在文中显式定义。CRIT-R1-2 不属于任务元数据。`test.md` 保持只读验收契约，不得创建或编辑；这不限制将本任务执行证据及独立目视检查记录写入已授权的 `docs/changes/chinese-math-practice/verification.md`。仅可创建或修改本卡“目标文件”列出的文件；不得修改其他任务卡、上游文件或其他范围外文件。不得由实现者自签独立目视检查。未执行或阻塞项不得宣称通过。遵守已审规格及其 Non-Goals，禁止修改验收契约。
+@@ -37 +53 @@
+-node --test src/math.test.js && node --test src/storage.test.js
++npx playwright test tests/visual-acceptance.spec.mjs
+--- R3/docs/changes/chinese-math-practice/test.md
++++ R4/docs/changes/chinese-math-practice/test.md
+@@ -16,2 +16,2 @@
+-- 下列命令依据 Task 卡实际指定的 Node.js 内置测试运行器和入口执行；须在项目根目录运行，并记录日期、Node 版本、命令、退出码及结果。不得把计划命令或静态审查记为通过。
+-- 完成浏览器验收前，按 README 的实际步骤启动本地应用（任务指定入口为 `node src/app.mjs`），使用真实浏览器。UI 验收工具为 **Playwright**；在真实浏览器中执行测试 `captures dated screenshots and independently inspects all required viewport pages`，定义于 `tests/visual-acceptance.test.mjs`。记录浏览器名称及版本、应用 URL、操作步骤、观察结果、缺陷及修复复测；环境阻塞须明确记为未执行/未通过。
++- 下列 Node.js 内置测试命令依据 Task 卡实际指定的入口执行；须在项目根目录运行，并记录日期、Node 版本、命令、退出码及结果。不得把计划命令或静态审查记为通过。
++- 完成浏览器验收前，按 README 的实际步骤启动本地应用（任务指定入口为 `node src/app.mjs`），使用真实浏览器。UI 验收工具为 **Playwright**；使用 `@playwright/test` 在真实浏览器中执行测试 `captures dated screenshots and independently inspects all required viewport pages`，定义于 `tests/visual-acceptance.spec.mjs`。记录浏览器名称及版本、应用 URL、操作步骤、观察结果、缺陷及修复复测；环境阻塞须明确记为未执行/未通过。
+@@ -31 +31,3 @@
+-node --test src/math.test.js && node --test src/storage.test.js
++node --test tests/math.test.mjs
++node --test tests/storage.test.mjs
++npx playwright test tests/history-concurrency.spec.mjs
+@@ -36,7 +38,7 @@
+-| 设置边界与类型组合 | 在 `src/math.test.js` 运行设置校验断言：提供有效正整数题数、有效范围和 `['+', '/']`；再分别输入题数为 0、非整数、空运算集合、缺失/反向范围。 | 有效设置被接受；非法设置逐项被拒绝。针对 `['+', '/']` 生成题目时，所有题型均属于所选集合且题数等于配置。 | 若非法设置被接受、有效设置被拒绝、题数不符或出现未选择的运算类型，测试失败。浏览器中对空类型或 `0` 题数点击开始也须被阻止并显示修正提示，不进入答题页。 |
+-| 算法分布、范围与可复现性 | 在 `src/math.test.js` 使用注入的固定随机源生成覆盖 `+ - * /` 的题目；检查不同运算类型均能按有效设置生成，并遍历题目断言操作数和结果符合范围约束。固定随机源再次运行同一输入。 | 生成题数与设置一致；所选运算类型均可生成且不越出所选集合；相同固定随机源和设置生成相同结果。减法结果满足范围。 | 除法出现除数为 0 或不可整除、结果非整数；减法越界；题目数量错误；或固定随机源结果不稳定，均失败。若范围不能形成有效题目，生成不得产出无效题或半轮答题流程，须返回可识别错误/可显示提示。 |
+-| 答题提交、进度与计时/提交防重 | 在 `src/math.test.js` 对一轮至少两题提交一个正确答案、一个错误答案，再对已提交题重复提交；在真实浏览器分别提交答案并观察当前进度/反馈。 | 每题有文字正误反馈；提交后进度推进；全部提交后进入成绩页。重复提交不增加答题数、答对数或改变既有判定。 | 对已提交题重复触发提交若改变成绩或进度即失败；未完成所有题目不得展示为完成成绩。若界面显示用时/计时，记录开始与完成的可见时间值并确认其不倒退；不得将未定义的计时展示作为必需功能或用它代替提交防重验证。 |
+-| 成绩、错题与重练隔离 | 在 `src/math.test.js` 提交一轮中正确与错误答案，核对答对数、总数、正确率、错题与正确答案；从错题派生重练并完成。另用全答对输入检查无错题分支。 | 成绩摘要与提交数据一致；重练题集合恰为原轮错题集合，产生独立重练结果/记录，原轮成绩不变。全答对时明确显示无错题且不启动空重练。 | 错题集合包含答对题、遗漏答错题、原成绩被重练覆盖、零题成绩或空重练被启动，均失败。 |
+-| localStorage 持久化与错误降级 | 执行 `node --test src/storage.test.js`：保存含唯一 ID、完成时间、普通/重练类型、题目、作答、正确答案和成绩摘要的记录；重新读取；再注入无效 JSON、读写异常/存储不可用。 | 正常保存后读取到相同记录；无效数据安全降级为空历史或错误提示且不崩溃；写入失败明确提示“本次结果未能保存到此浏览器”或等效文字，当前成绩仍可查看。无数据时显示空状态。 | 记录字段缺失、重复保存产生副本、坏数据导致崩溃、存储失败阻断成绩查看或声称服务器同步，均失败。 |
+-| 跨标签页并发记录保留 | `node --test src/storage.test.js` 必须含真实并发/协调测试：预置旧记录；让两个独立上下文 A、B 先读到相同旧历史；使用屏障/可控锁安排 A、B 保存不同唯一 ID 的记录交错发生；释放写入后重新读取历史。另重复保存同一 ID。 | 最新历史包含旧记录及 A、B 两条新记录，各恰好出现一次；重复 ID 幂等，不增副本。写入协调区内重新读取最新历史后合并写回。 | 若用两个过期列表分别整体覆盖，任一新记录丢失，或同 ID 重复，测试失败。不得仅以单标签页顺序保存替代此测试。 |
+-| 窄屏、桌面真实界面 | 运行 Playwright 测试 `captures dated screenshots and independently inspects all required viewport pages`（`tests/visual-acceptance.test.mjs`），启动应用，在真实浏览器分别设置 320 CSS px、1280 CSS px；依次访问设置、答题、成绩、历史。逐页检查 `document.documentElement.scrollWidth <= document.documentElement.clientWidth`，操作开始、提交、继续/完成、重练及历史查看；检查标签、焦点状态和文字正误反馈；采集并独立检查标注截图。 | 八种页面/视口组合均无页面水平溢出；主要操作可见、未遮挡且可用；反馈不只靠颜色。每张新截图及其记录包含日期、浏览器及版本、页面名称、视口宽度，且有独立检查者逐张检查记录。 | 任一表达式为 `false`、操作被遮挡/不可触发、核心内容须横向滚动访问、缺少可辨识标签或仅颜色表达正误，均失败。缺少任一视口截图或标注、独立检查记录，或检查结论失败，均不通过。 |
++| 设置边界与类型组合 | 在 `tests/math.test.mjs` 运行设置校验断言：提供有效正整数题数、有效范围和 `['+', '/']`；再分别输入题数为 0、非整数、空运算集合、缺失/反向范围。 | 有效设置被接受；非法设置逐项被拒绝。针对 `['+', '/']` 生成题目时，所有题型均属于所选集合且题数等于配置。 | 若非法设置被接受、有效设置被拒绝、题数不符或出现未选择的运算类型，测试失败。浏览器中对空类型或 `0` 题数点击开始也须被阻止并显示修正提示，不进入答题页。 |
++| 算法分布、范围与可复现性 | 在 `tests/math.test.mjs` 使用注入的固定随机源生成覆盖 `+ - * /` 的题目；检查不同运算类型均能按有效设置生成，并遍历题目断言操作数和结果符合范围约束。固定随机源再次运行同一输入。 | 生成题数与设置一致；所选运算类型均可生成且不越出所选集合；相同固定随机源和设置生成相同结果。减法结果满足范围。 | 除法出现除数为 0 或不可整除、结果非整数；减法越界；题目数量错误；或固定随机源结果不稳定，均失败。若范围不能形成有效题目，生成不得产出无效题或半轮答题流程，须返回可识别错误/可显示提示。 |
++| 答题提交、进度与提交防重 | 在 `tests/math.test.mjs` 对一轮至少两题提交一个正确答案、一个错误答案，再对已提交题重复提交；在真实浏览器分别提交答案并观察当前进度/反馈。 | 每题有文字正误反馈；提交后进度推进；全部提交后进入成绩页。重复提交不增加答题数、答对数或改变既有判定。 | 对已提交题重复触发提交若改变成绩或进度即失败；未完成所有题目不得展示为完成成绩。若界面显示用时/计时，记录开始与完成的可见时间值并确认其不倒退；不得将未定义的计时展示作为必需功能或用它代替提交防重验证。 |
++| 成绩、错题与重练隔离 | 在 `tests/math.test.mjs` 提交一轮中正确与错误答案，核对答对数、总数、正确率、错题与正确答案；从错题派生重练并完成。另用全答对输入检查无错题分支。 | 成绩摘要与提交数据一致；重练题集合恰为原轮错题集合，产生独立重练结果/记录，原轮成绩不变。全答对时明确显示无错题且不启动空重练。 | 错题集合包含答对题、遗漏答错题、原成绩被重练覆盖、零题成绩或空重练被启动，均失败。 |
++| localStorage 持久化与错误降级 | 执行 `node --test tests/storage.test.mjs`：保存含唯一 ID、完成时间、普通/重练类型、题目、作答、正确答案和成绩摘要的记录；重新读取；再注入无效 JSON、读写异常/存储不可用。 | 正常保存后读取到相同记录；无效数据安全降级为空历史或错误提示且不崩溃；写入失败明确提示“本次结果未能保存到此浏览器”或等效文字，当前成绩仍可查看。无数据时显示空状态。 | 记录字段缺失、重复保存产生副本、坏数据导致崩溃、存储失败阻断成绩查看或声称服务器同步，均失败。 |
++| 跨标签页并发记录保留 | 运行 `npx playwright test tests/history-concurrency.spec.mjs`。测试须预置旧记录；让两个独立页面 A、B 先读到相同旧历史；使用屏障/可控锁安排 A、B 保存不同唯一 ID 的记录交错发生；释放写入后重新读取历史。另重复保存同一 ID。 | 最新历史包含旧记录及 A、B 两条新记录，各恰好出现一次；重复 ID 幂等，不增副本。写入协调区内重新读取最新历史后合并写回。 | 若用两个过期列表分别整体覆盖，任一新记录丢失，或同 ID 重复，测试失败。不得仅以单标签页顺序保存替代此测试。 |
++| 窄屏、桌面真实界面 | 运行 Playwright 测试 `captures dated screenshots and independently inspects all required viewport pages`（`tests/visual-acceptance.spec.mjs`），启动应用，在真实浏览器分别设置 320 CSS px、1280 CSS px；依次访问设置、答题、成绩、历史。逐页检查 `document.documentElement.scrollWidth <= document.documentElement.clientWidth`，操作开始、提交、继续/完成、重练及历史查看；检查标签、焦点状态和文字正误反馈；采集并独立检查标注截图。 | 八种页面/视口组合均无页面水平溢出；主要操作可见、未遮挡且可用；反馈不只靠颜色。每张新截图及其记录包含日期、浏览器及版本、页面名称、视口宽度，且有独立检查者逐张检查记录。 | 任一表达式为 `false`、操作被遮挡/不可触发、核心内容须横向滚动访问、缺少可辨识标签或仅颜色表达正误，均失败。缺少任一视口截图或标注、独立检查记录，或检查结论失败，均不通过。 |
+@@ -58,2 +60,2 @@
+-node --test src/math.test.js
+-node --test src/storage.test.js
++node --test tests/math.test.mjs
++node --test tests/storage.test.mjs
+@@ -61 +63,2 @@
+-npx playwright test tests/visual-acceptance.test.mjs --grep "captures dated screenshots and independently inspects all required viewport pages"
++npx playwright test tests/visual-acceptance.spec.mjs
++npx playwright test tests/history-concurrency.spec.mjs
+@@ -72 +75 @@
+-AC-01 CRIT-R1-2 REQ-02 Task-1.2.2 使用 Playwright 测试 `captures dated screenshots and independently inspects all required viewport pages`（`tests/visual-acceptance.test.mjs`）在真实浏览器实际启动的应用中，为本次变更受影响的核心流程及 320/1280 CSS px 指定视口采集新截图；每张截图画面内或随截图不可分离的标注须包含 **日期（YYYY-MM-DD）、浏览器及版本、页面名称、视口宽度（320 CSS px 或 1280 CSS px）**。截图须与对应浏览器操作步骤、`scrollWidth <= clientWidth` 检查结果、主要操作可见/未遮挡/可操作结果及缺陷复测记录一一对应；须由执行者以外的独立检查者逐张目视检查并记录姓名/角色、日期、截图文件名及通过/失败结论。缺截图、缺任一标记、未独立目视检查，或截图显示裁切/遮挡，均不通过。截图必须是本次真实浏览器新采集证据，不得用模拟图、旧截图或静态审查代替。
++AC-01 CRIT-R1-2 REQ-02 Task-1.2.2 使用 Playwright 测试 `captures dated screenshots and independently inspects all required viewport pages`（`tests/visual-acceptance.spec.mjs`）在真实浏览器实际启动的应用中，为本次变更受影响的核心流程及 320/1280 CSS px 指定视口采集新截图；每张截图画面内或随截图不可分离的标注须包含 **日期（YYYY-MM-DD）、浏览器及版本、页面名称、视口宽度（320 CSS px 或 1280 CSS px）**。截图须与对应浏览器操作步骤、`scrollWidth <= clientWidth` 检查结果、主要操作可见/未遮挡/可操作结果及缺陷复测记录一一对应；须由执行者以外的独立检查者逐张目视检查并记录姓名/角色、日期、截图文件名及通过/失败结论。缺截图、缺任一标记、未独立目视检查，或截图显示裁切/遮挡，均不通过。截图必须是本次真实浏览器新采集证据，不得用模拟图、旧截图或静态审查代替。
+@@ -101 +104 @@
+- tests/visual-acceptance.test.mjs
++ tests/visual-acceptance.spec.mjs
+@@ -115 +118 @@
+-{"criteria":[{"id":"AC-02","requirementId":"REQ-01","taskId":"1.1.2","required":true,"kind":"functional","condition":"For valid settings, generated exercises have the configured question count, use only selected operations, keep results within range, and contain no zero-divisor or non-exact division."},{"id":"AC-03","requirementId":"REQ-01","taskId":"1.1.2","required":true,"kind":"functional","condition":"Submitting a correct and an incorrect answer produces matching score and wrong-answer details; repeated submission does not change the score, and retry questions equal only the original wrong questions."},{"id":"AC-04","requirementId":"REQ-01","taskId":"1.1.3","required":true,"kind":"integration","condition":"A completed exercise record can be saved and read back; invalid stored data or unavailable storage does not crash the app or prevent viewing the current result."},{"id":"AC-05","requirementId":"REQ-01","taskId":"1.1.4","required":true,"kind":"integration","condition":"Two contexts saving different records from the same initially read history retain the old record and both new records exactly once after reload; retrying the same record ID adds no duplicate."},{"id":"AC-01","requirementId":"REQ-02","taskId":"1.2.2","required":true,"kind":"ui","condition":"Using @playwright/test in tests/visual-acceptance.test.mjs, run the real-browser test 'captures dated screenshots and independently inspects all required viewport pages'; collect dated, labeled screenshots at 320 and 1280 CSS px, verify required pages and controls, and record independent per-screenshot visual inspection."},{"id":"AC-06","requirementId":"REQ-03","taskId":"1.2.1","required":true,"kind":"nonfunctional","condition":"Review the delivery file list against the authorized current-project scope and confirm no unauthorized Git operation or out-of-scope material access is recorded; pause and request clarification for any unauthorized scope conflict."}],"policy":{"schemaVersion":2,"tasks":{"Math/Unit":{"framework":"node","level":"acceptance","files":["tests/math.test.mjs"],"acceptanceCases":{"AC-02":"generates valid arithmetic questions within configured bounds","AC-03":"scores submitted answers once and derives wrong-answer retry questions"}},"Storage/Integration":{"framework":"node","level":"acceptance","files":["tests/storage.test.mjs"],"acceptanceCases":{"AC-04":"persists and reads exercise history with safe storage failure handling","AC-05":"preserves concurrent history writes from two contexts"}},"Browser/Visual":{"framework":"playwright","level":"acceptance","files":["tests/visual-acceptance.test.mjs"],"acceptanceCases":{"AC-01":"captures dated screenshots and independently inspects all required viewport pages"}},"Scope/Review":{"framework":"node","level":"acceptance","files":["tests/scope-acceptance.test.mjs"],"acceptanceCases":{"AC-06":"verifies delivery files remain within authorized current-project scope"}}},"integrationGroups":[],"strategy":"bottom_up"}}
++{"criteria":[{"id":"AC-02","requirementId":"REQ-01","taskId":"1.1.2","required":true,"kind":"functional","condition":"For valid settings, generated exercises have the configured question count, use only selected operations, keep results within range, and contain no zero-divisor or non-exact division."},{"id":"AC-03","requirementId":"REQ-01","taskId":"1.1.2","required":true,"kind":"functional","condition":"Submitting a correct and an incorrect answer produces matching score and wrong-answer details; repeated submission does not change the score, and retry questions equal only the original wrong questions."},{"id":"AC-04","requirementId":"REQ-01","taskId":"1.1.3","required":true,"kind":"integration","condition":"A completed exercise record can be saved and read back; invalid stored data or unavailable storage does not crash the app or prevent viewing the current result."},{"id":"AC-05","requirementId":"REQ-01","taskId":"1.1.3","required":true,"kind":"integration","condition":"Two contexts saving different records from the same initially read history retain the old record and both new records exactly once after reload; retrying the same record ID adds no duplicate."},{"id":"AC-01","requirementId":"REQ-02","taskId":"1.2.2","required":true,"kind":"ui","condition":"Using @playwright/test in tests/visual-acceptance.spec.mjs, run the real-browser test 'captures dated screenshots and independently inspects all required viewport pages'; collect dated, labeled screenshots at 320 and 1280 CSS px, verify required pages and controls, and record independent per-screenshot visual inspection."},{"id":"AC-06","requirementId":"REQ-03","taskId":"1.2.2","required":true,"kind":"nonfunctional","condition":"Review the delivery file list against the authorized current-project scope and confirm no unauthorized Git operation or out-of-scope material access is recorded; pause and request clarification for any unauthorized scope conflict."}],"policy":{"schemaVersion":2,"tasks":{"Math/Unit":{"framework":"node","level":"acceptance","files":["tests/math.test.mjs"],"acceptanceCases":{"AC-02":"generates valid arithmetic questions within configured bounds","AC-03":"scores submitted answers once and derives wrong-answer retry questions"}},"Storage/Persistence":{"framework":"node","level":"acceptance","files":["tests/storage.test.mjs"],"acceptanceCases":{"AC-04":"persists and reads exercise history with safe storage failure handling"}},"History/Concurrency":{"framework":"playwright","level":"acceptance","files":["tests/history-concurrency.spec.mjs"],"acceptanceCases":{"AC-05":"preserves concurrent history writes from two contexts"}},"Browser/Visual":{"framework":"playwright","level":"acceptance","files":["tests/visual-acceptance.spec.mjs"],"acceptanceCases":{"AC-01":"captures dated screenshots and independently inspects all required viewport pages","AC-06":"reviews delivery scope and confirms no unauthorized Git operation or out-of-scope material access is recorded"}}},"integrationGroups":[],"strategy":"bottom_up"}}

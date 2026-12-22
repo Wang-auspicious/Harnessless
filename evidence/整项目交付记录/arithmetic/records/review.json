@@ -1,0 +1,659 @@
+{
+  "rounds": [
+    {
+      "round": 1,
+      "reviewStage": "spec",
+      "startedAt": "2026-12-17T04:57:18.927Z",
+      "completedAt": "2026-12-17T04:58:10.104Z",
+      "participants": [
+        {
+          "botId": "independent-critic",
+          "botName": "独立审校 Bot",
+          "role": "critic",
+          "modelLabel": "gpt-6-luna",
+          "vendorFamily": "openai"
+        },
+        {
+          "botId": "architect-lead",
+          "botName": "架构与规格 Bot",
+          "role": "architect",
+          "modelLabel": "gpt-6-luna",
+          "vendorFamily": "openai"
+        },
+        {
+          "botId": "qa-visual-verifier",
+          "botName": "QA 验收 Bot",
+          "role": "qa",
+          "modelLabel": "gpt-6-luna",
+          "vendorFamily": "openai"
+        },
+        {
+          "botId": "pm-analyst",
+          "botName": "PM 需求 Bot",
+          "role": "pm",
+          "modelLabel": "gpt-6-luna",
+          "vendorFamily": "openai"
+        }
+      ],
+      "outcome": "changes_requested",
+      "blockingCount": 2,
+      "advisoryCount": 0,
+      "replies": [
+        {
+          "botId": "independent-critic",
+          "botName": "独立审校 Bot",
+          "modelLabel": "codex · gpt-6-luna",
+          "status": "completed",
+          "excerpt": "[BLOCKING] [docs/changes/chinese-math-practice/design.md#L49-L53] risk | REQ-01 | 历史记录通过浏览器本地存储保存，但未定义多标签页并发写入行为 | 两个标签页同时读取旧历史，各自完成练习并写回；后写入的列表覆盖先写入的记录 | 已完成练习的历史会静默丢失 | 规格阶段应明确并发写入的预期行为，避免把数据丢失留作隐含实现选择 | 定义并发完成时保留所有记录的写入策略，并同步到存储规格 | 在两个标签页交错完成并写入练习后，重新载入历史，两条记录均可见 | 独立审校 Bot\nR"
+        },
+        {
+          "botId": "architect-lead",
+          "botName": "架构与规格 Bot",
+          "modelLabel": "codex · gpt-6-luna",
+          "status": "completed",
+          "excerpt": "APPROVE"
+        },
+        {
+          "botId": "qa-visual-verifier",
+          "botName": "QA 验收 Bot",
+          "modelLabel": "codex · gpt-6-luna",
+          "status": "completed",
+          "excerpt": "REVIEW_VOTE: QA 验收 Bot | REQ-02 | REQUIRED\n[REQUIRED] [docs/changes/chinese-math-practice/specs/chinese-math-practice/spec.md#L83-L89] verification | REQ-02 | The browser plan requires steps, results, browser, defects, and narrow/desktop checks, but does not require fresh visual "
+        },
+        {
+          "botId": "pm-analyst",
+          "botName": "PM 需求 Bot",
+          "modelLabel": "codex · gpt-6-luna",
+          "status": "completed",
+          "excerpt": "[BLOCKING] [docs/changes/chinese-math-practice/prd.md#L37-L37] 可验收性 | REQ-01 | PRD-06 要求适配“窄屏手机及桌面视口”，并以“可见、可操作”“阻断流程”作为验收条件，但未指定视口尺寸或可观察的判定标准 | 在 320px 手机宽度下按钮虽未遮挡、页面仍因横向溢出而失败时，验收者无法判断这是否属于“阻断流程” | 响应式体验无法一致验收，可能导致核心操作在常见窄屏上不可用却被判通过 | 后续实现前需明确最低验收视口及客观检查标准 | 指定一个窄屏和一个桌面视口宽度，并规定核"
+        }
+      ],
+      "documentDigest": "e17ed854e3c999edc769f622c2240b8f1d461747511b485730ff7ff3df19d5d1",
+      "specDigest": "e17ed854e3c999edc769f622c2240b8f1d461747511b485730ff7ff3df19d5d1",
+      "requirementDigest": "d767ef031bfaa57dc32fc11531dad229dfdeed34f9ee151d04ffb8b527818411"
+    },
+    {
+      "round": 2,
+      "reviewStage": "spec",
+      "startedAt": "2026-12-17T05:01:30.714Z",
+      "completedAt": "2026-12-17T05:02:07.625Z",
+      "participants": [
+        {
+          "botId": "independent-critic",
+          "botName": "独立审校 Bot",
+          "role": "critic",
+          "modelLabel": "gpt-6-luna",
+          "vendorFamily": "openai"
+        },
+        {
+          "botId": "architect-lead",
+          "botName": "架构与规格 Bot",
+          "role": "architect",
+          "modelLabel": "gpt-6-luna",
+          "vendorFamily": "openai"
+        },
+        {
+          "botId": "qa-visual-verifier",
+          "botName": "QA 验收 Bot",
+          "role": "qa",
+          "modelLabel": "gpt-6-luna",
+          "vendorFamily": "openai"
+        },
+        {
+          "botId": "pm-analyst",
+          "botName": "PM 需求 Bot",
+          "role": "pm",
+          "modelLabel": "gpt-6-luna",
+          "vendorFamily": "openai"
+        }
+      ],
+      "outcome": "approved",
+      "blockingCount": 0,
+      "advisoryCount": 0,
+      "replies": [
+        {
+          "botId": "independent-critic",
+          "botName": "独立审校 Bot",
+          "modelLabel": "codex · gpt-6-luna",
+          "status": "completed",
+          "excerpt": "APPROVE"
+        },
+        {
+          "botId": "architect-lead",
+          "botName": "架构与规格 Bot",
+          "modelLabel": "codex · gpt-6-luna",
+          "status": "completed",
+          "excerpt": "APPROVE"
+        },
+        {
+          "botId": "qa-visual-verifier",
+          "botName": "QA 验收 Bot",
+          "modelLabel": "codex · gpt-6-luna",
+          "status": "completed",
+          "excerpt": "APPROVE"
+        },
+        {
+          "botId": "pm-analyst",
+          "botName": "PM 需求 Bot",
+          "modelLabel": "codex · gpt-6-luna",
+          "status": "completed",
+          "excerpt": "APPROVE"
+        }
+      ],
+      "documentDigest": "f221b8ca3fb0bb3607b3bc2bda9b80f1f364cd6b2adc493a9da099ff0e1d7c34",
+      "specDigest": "f221b8ca3fb0bb3607b3bc2bda9b80f1f364cd6b2adc493a9da099ff0e1d7c34",
+      "requirementDigest": "d767ef031bfaa57dc32fc11531dad229dfdeed34f9ee151d04ffb8b527818411"
+    },
+    {
+      "round": 3,
+      "reviewStage": "tasks_and_test",
+      "startedAt": "2026-12-17T06:05:51.408Z",
+      "completedAt": "2026-12-17T06:06:38.235Z",
+      "participants": [
+        {
+          "botId": "independent-critic",
+          "botName": "独立审校 Bot",
+          "role": "critic",
+          "modelLabel": "gpt-6-luna",
+          "vendorFamily": "openai"
+        },
+        {
+          "botId": "architect-lead",
+          "botName": "架构与规格 Bot",
+          "role": "architect",
+          "modelLabel": "gpt-6-luna",
+          "vendorFamily": "openai"
+        },
+        {
+          "botId": "qa-visual-verifier",
+          "botName": "QA 验收 Bot",
+          "role": "qa",
+          "modelLabel": "gpt-6-luna",
+          "vendorFamily": "openai"
+        },
+        {
+          "botId": "pm-analyst",
+          "botName": "PM 需求 Bot",
+          "role": "pm",
+          "modelLabel": "gpt-6-luna",
+          "vendorFamily": "openai"
+        }
+      ],
+      "outcome": "changes_requested",
+      "blockingCount": 6,
+      "advisoryCount": 0,
+      "replies": [
+        {
+          "botId": "independent-critic",
+          "botName": "独立审校 Bot",
+          "modelLabel": "codex · gpt-6-luna",
+          "status": "completed",
+          "excerpt": "[BLOCKING] [docs/changes/chinese-math-practice/tasks.md#L59-L66] test | REQ-02 | 现有条款：“在 320 CSS px 与 1280 CSS px 检查设置、答题、成绩、历史页面的 scrollWidth <= clientWidth，并确认主要操作可见、未遮挡且可操作。” | Task 1.2.2 归属 `core-builder`，目标文件仅为 `tasks.md`，且验收只要求截图标注；无法落实 test.md 和 AC-01 所要求的由执行者以外独立检查者逐张目视复核"
+        },
+        {
+          "botId": "architect-lead",
+          "botName": "架构与规格 Bot",
+          "modelLabel": "codex · gpt-6-luna",
+          "status": "completed",
+          "excerpt": "[BLOCKING] [docs/changes/chinese-math-practice/tasks.md#L59-L66] test | REQ-02 | 任务行 `scope:docs/changes/chinese-math-practice/tasks.md` 且第 65 行限制 `test.md 未获授权，不创建或编辑` | 但本轮清单明确包含并授权审阅 `test.md`，且 AC-01 的视觉验收契约只在 test.md 定义；Task-1.2.2 因此无权把执行结果和截图记录落到 test.md 或其他交付记录文件 | 真实浏览器验收"
+        },
+        {
+          "botId": "qa-visual-verifier",
+          "botName": "QA 验收 Bot",
+          "modelLabel": "codex · gpt-6-luna",
+          "status": "completed",
+          "excerpt": "REVIEW_VOTE: REVISE\n[BLOCKING] [docs/changes/chinese-math-practice/tasks.md#L59-L66] test | REQ-02 | 第 63 行要求在 Task 1.2.2 留存截图，第 65 行明确“test.md 未获授权，不创建或编辑”，但任务目标文件仅为 `docs/changes/chinese-math-practice/tasks.md`。 | 执行者不能在本任务授权范围内保存验收记录、截图或独立目视检查结果；test.md 也要求留下这些证据。 | 必需的浏览器验证成果"
+        },
+        {
+          "botId": "pm-analyst",
+          "botName": "PM 需求 Bot",
+          "modelLabel": "codex · gpt-6-luna",
+          "status": "completed",
+          "excerpt": "APPROVE"
+        }
+      ],
+      "documentDigest": "406cc57669ffdd6410449312057db03cd954e42ceacf814f69d10657c1ef6153",
+      "specDigest": "f221b8ca3fb0bb3607b3bc2bda9b80f1f364cd6b2adc493a9da099ff0e1d7c34",
+      "requirementDigest": "d767ef031bfaa57dc32fc11531dad229dfdeed34f9ee151d04ffb8b527818411",
+      "acceptanceDigest": "07cce9cf0f47443f5e8812bf926e30cdcdcc5bdb3f3f8c9f6ea06c99d8e92abb"
+    },
+    {
+      "round": 4,
+      "reviewStage": "tasks_and_test",
+      "startedAt": "2026-12-17T06:32:06.648Z",
+      "completedAt": "2026-12-17T06:32:40.691Z",
+      "participants": [
+        {
+          "botId": "independent-critic",
+          "botName": "独立审校 Bot",
+          "role": "critic",
+          "modelLabel": "gpt-6-luna",
+          "vendorFamily": "openai"
+        },
+        {
+          "botId": "qa-visual-verifier",
+          "botName": "QA 验收 Bot",
+          "role": "qa",
+          "modelLabel": "gpt-6-luna",
+          "vendorFamily": "openai"
+        }
+      ],
+      "outcome": "approved",
+      "blockingCount": 0,
+      "advisoryCount": 0,
+      "replies": [
+        {
+          "botId": "independent-critic",
+          "botName": "独立审校 Bot",
+          "modelLabel": "codex · gpt-6-luna",
+          "status": "completed",
+          "excerpt": "APPROVE"
+        },
+        {
+          "botId": "qa-visual-verifier",
+          "botName": "QA 验收 Bot",
+          "modelLabel": "codex · gpt-6-luna",
+          "status": "completed",
+          "excerpt": "APPROVE"
+        }
+      ],
+      "documentDigest": "c35ca682e07d81c5ccc5b7077994b9f953104f9f288374b8296b06c22c8e9a80",
+      "specDigest": "f221b8ca3fb0bb3607b3bc2bda9b80f1f364cd6b2adc493a9da099ff0e1d7c34",
+      "requirementDigest": "d767ef031bfaa57dc32fc11531dad229dfdeed34f9ee151d04ffb8b527818411",
+      "acceptanceDigest": "a5da87ba9079ca83e901fb4653018c63e6ca2c6b79499aa90e30310d0b46ee4c"
+    }
+  ],
+  "findings": [
+    {
+      "contract": {
+        "category": "verification",
+        "requirement": "REQ-02",
+        "evidence": "The browser plan requires steps, results, browser, defects, and narrow/desktop checks, but does not require fresh visual evidence",
+        "counterexample": "After a UI change, a written pass record alone could miss clipping or obscured controls at the affected viewport sizes",
+        "impact": "Delivery may claim responsive UI acceptance without reviewable visual evidence",
+        "reason": "Later obligation; not a current blocker",
+        "fix": "Capture fresh browser screenshots at affected sizes for the changed core flows and retain them with the verification record",
+        "closure": "Delivery record includes dated, reviewable screenshots for each affected size alongside the corresponding browser steps and results",
+        "owner": "QA 验收 Bot"
+      },
+      "id": "CRIT-R1-2",
+      "round": 1,
+      "severity": "required",
+      "authorBotId": "qa-visual-verifier",
+      "authorBotName": "QA 验收 Bot",
+      "modelLabel": "codex · gpt-6-luna",
+      "targetDoc": "docs/changes/chinese-math-practice/specs/chinese-math-practice/spec.md#L83-L89",
+      "summary": "verification | REQ-02 | The browser plan requires steps, results, browser, defects, and narrow/desktop checks, but does not require fresh visual evidence | After a UI change, a written pass record alone could miss clipping or obscured controls at the affected viewport sizes | Delivery may claim responsive UI acceptance without reviewable visual evidence | Later obligation; not a current blocker | Capture fresh browser screenshots at affected sizes for the changed core flows and retain them with the verification record | Delivery record includes dated, reviewable screenshots for each affected size alongside the corresponding browser steps and results | QA 验收 Bot",
+      "citation": null,
+      "status": "open",
+      "resolution": null,
+      "createdAt": "2026-12-17T04:58:10.104Z"
+    },
+    {
+      "contract": {
+        "category": "risk",
+        "requirement": "REQ-01",
+        "evidence": "历史记录通过浏览器本地存储保存，但未定义多标签页并发写入行为",
+        "counterexample": "两个标签页同时读取旧历史，各自完成练习并写回；后写入的列表覆盖先写入的记录",
+        "impact": "已完成练习的历史会静默丢失",
+        "reason": "规格阶段应明确并发写入的预期行为，避免把数据丢失留作隐含实现选择",
+        "fix": "定义并发完成时保留所有记录的写入策略，并同步到存储规格",
+        "closure": "在两个标签页交错完成并写入练习后，重新载入历史，两条记录均可见",
+        "owner": "独立审校 Bot"
+      },
+      "id": "CRIT-R1-1",
+      "round": 1,
+      "severity": "blocking",
+      "authorBotId": "independent-critic",
+      "authorBotName": "独立审校 Bot",
+      "modelLabel": "codex · gpt-6-luna",
+      "targetDoc": "docs/changes/chinese-math-practice/design.md#L49-L53",
+      "summary": "risk | REQ-01 | 历史记录通过浏览器本地存储保存，但未定义多标签页并发写入行为 | 两个标签页同时读取旧历史，各自完成练习并写回；后写入的列表覆盖先写入的记录 | 已完成练习的历史会静默丢失 | 规格阶段应明确并发写入的预期行为，避免把数据丢失留作隐含实现选择 | 定义并发完成时保留所有记录的写入策略，并同步到存储规格 | 在两个标签页交错完成并写入练习后，重新载入历史，两条记录均可见 | 独立审校 Bot",
+      "citation": null,
+      "status": "resolved",
+      "resolution": "已在 design.md 明确并发保留策略：每次写入从最新 storage 重新读取并按唯一记录 ID 合并，写入后再次核对并在 storage 事件中同步；两标签页交错完成后两条记录均需保留。 ANN-3ea08bbe · 本轮必需评审已逐项核对当前文档并一致确认解决。",
+      "createdAt": "2026-12-17T04:58:10.104Z",
+      "annotationId": "ANN-3ea08bbe"
+    },
+    {
+      "contract": {
+        "category": "可验收性",
+        "requirement": "REQ-01",
+        "evidence": "PRD-06 要求适配“窄屏手机及桌面视口”，并以“可见、可操作”“阻断流程”作为验收条件，但未指定视口尺寸或可观察的判定标准",
+        "counterexample": "在 320px 手机宽度下按钮虽未遮挡、页面仍因横向溢出而失败时，验收者无法判断这是否属于“阻断流程”",
+        "impact": "响应式体验无法一致验收，可能导致核心操作在常见窄屏上不可用却被判通过",
+        "reason": "后续实现前需明确最低验收视口及客观检查标准",
+        "fix": "指定一个窄屏和一个桌面视口宽度，并规定核心页面在这些宽度下无横向溢出、主要操作可见且可操作",
+        "closure": "PM 需求 Bot",
+        "owner": "REQ-01"
+      },
+      "id": "CRIT-R1-3",
+      "round": 1,
+      "severity": "blocking",
+      "authorBotId": "pm-analyst",
+      "authorBotName": "PM 需求 Bot",
+      "modelLabel": "codex · gpt-6-luna",
+      "targetDoc": "docs/changes/chinese-math-practice/prd.md#L37-L37",
+      "summary": "可验收性 | REQ-01 | PRD-06 要求适配“窄屏手机及桌面视口”，并以“可见、可操作”“阻断流程”作为验收条件，但未指定视口尺寸或可观察的判定标准 | 在 320px 手机宽度下按钮虽未遮挡、页面仍因横向溢出而失败时，验收者无法判断这是否属于“阻断流程” | 响应式体验无法一致验收，可能导致核心操作在常见窄屏上不可用却被判通过 | 后续实现前需明确最低验收视口及客观检查标准 | 指定一个窄屏和一个桌面视口宽度，并规定核心页面在这些宽度下无横向溢出、主要操作可见且可操作 | PM 需求 Bot | REQ-01",
+      "citation": null,
+      "status": "resolved",
+      "resolution": "已在 prd.md 明确 320 CSS px 窄屏与 1280 CSS px 桌面验收宽度，并要求核心页面 documentElement.scrollWidth 不大于 clientWidth、主要操作可见可操作。 ANN-aecff2e1 · 本轮必需评审已逐项核对当前文档并一致确认解决。",
+      "createdAt": "2026-12-17T04:58:10.104Z",
+      "annotationId": "ANN-aecff2e1"
+    },
+    {
+      "contract": {
+        "category": "test",
+        "requirement": "REQ-02",
+        "evidence": "现有条款：“在 320 CSS px 与 1280 CSS px 检查设置、答题、成绩、历史页面的 scrollWidth <= clientWidth，并确认主要操作可见、未遮挡且可操作。”",
+        "counterexample": "Task 1.2.2 归属 `core-builder`，目标文件仅为 `tasks.md`，且验收只要求截图标注；无法落实 test.md 和 AC-01 所要求的由执行者以外独立检查者逐张目视复核及记录，因此执行者自行检查后即可错误宣称通过。",
+        "impact": "视觉验收缺少独立证据，可能漏掉截图中的裁切或遮挡。",
+        "reason": "后续交付义务；这是任务契约当前未分配的强制验收步骤。",
+        "fix": "将独立逐张目视检查及记录明确列为后续验收步骤，指定 `qa-visual-verifier` 负责，并授权其记录文件范围。",
+        "closure": "Task 1.2.2 的任务与验证记录明确指定独立 QA 负责人、可写入的记录文件，并要求逐张记录检查者、日期、截图文件名及结论。",
+        "owner": "QA 验收 Bot"
+      },
+      "id": "CRIT-R3-1",
+      "round": 3,
+      "severity": "blocking",
+      "authorBotId": "independent-critic",
+      "authorBotName": "独立审校 Bot",
+      "modelLabel": "codex · gpt-6-luna",
+      "targetDoc": "docs/changes/chinese-math-practice/tasks.md#L59-L66",
+      "summary": "test | REQ-02 | 现有条款：“在 320 CSS px 与 1280 CSS px 检查设置、答题、成绩、历史页面的 scrollWidth <= clientWidth，并确认主要操作可见、未遮挡且可操作。” | Task 1.2.2 归属 `core-builder`，目标文件仅为 `tasks.md`，且验收只要求截图标注；无法落实 test.md 和 AC-01 所要求的由执行者以外独立检查者逐张目视复核及记录，因此执行者自行检查后即可错误宣称通过。 | 视觉验收缺少独立证据，可能漏掉截图中的裁切或遮挡。 | 后续交付义务；这是任务契约当前未分配的强制验收步骤。 | 将独立逐张目视检查及记录明确列为后续验收步骤，指定 `qa-visual-verifier` 负责，并授权其记录文件范围。 | Task 1.2.2 的任务与验证记录明确指定独立 QA 负责人、可写入的记录文件，并要求逐张记录检查者、日期、截图文件名及结论。 | QA 验收 Bot",
+      "citation": "tasks.md",
+      "status": "resolved",
+      "resolution": "tasks.md Task1.2.2 and Task-1.2.2.md now designate qa-visual-verifier as independent inspector and require per-image recording of checker, role, date, path, and result in verification.md. ANN-89b5f3d8 · 本轮必需评审已逐项核对当前文档并一致确认解决。",
+      "createdAt": "2026-12-17T06:06:38.235Z",
+      "annotationId": "ANN-89b5f3d8"
+    },
+    {
+      "contract": {
+        "category": "test",
+        "requirement": "REQ-02",
+        "evidence": "现有条款：“目标文件：docs/changes/chinese-math-practice/tasks.md”及“独立QA逐张目视复核并记录”",
+        "counterexample": "Task 卡指令限制仅修改目标文件，而截图独立检查结果没有指定可记录位置；此外任务负责人仍为 `core-builder`，不能保证独立检查者执行并留下记录。",
+        "impact": "必需视觉验收证据无明确责任人和可写入交付落点，无法验收是否完成独立复核。",
+        "reason": "后续交付义务；这是 AC-01 强制证据的分配与落点缺口。",
+        "fix": "将独立逐张复核分配给 `qa-visual-verifier`，并在授权目标范围中加入可记录检查结果的交付文件。",
+        "closure": "Task 卡明确独立 QA 负责人及获授权的记录文件；记录包含逐张截图文件名、检查者、日期和通过/失败结论。",
+        "owner": "QA 验收 Bot"
+      },
+      "id": "CRIT-R3-2",
+      "round": 3,
+      "severity": "blocking",
+      "authorBotId": "independent-critic",
+      "authorBotName": "独立审校 Bot",
+      "modelLabel": "codex · gpt-6-luna",
+      "targetDoc": "docs/changes/chinese-math-practice/tasks/Task-1.2.2.md#L1-L18",
+      "summary": "test | REQ-02 | 现有条款：“目标文件：docs/changes/chinese-math-practice/tasks.md”及“独立QA逐张目视复核并记录” | Task 卡指令限制仅修改目标文件，而截图独立检查结果没有指定可记录位置；此外任务负责人仍为 `core-builder`，不能保证独立检查者执行并留下记录。 | 必需视觉验收证据无明确责任人和可写入交付落点，无法验收是否完成独立复核。 | 后续交付义务；这是 AC-01 强制证据的分配与落点缺口。 | 将独立逐张复核分配给 `qa-visual-verifier`，并在授权目标范围中加入可记录检查结果的交付文件。 | Task 卡明确独立 QA 负责人及获授权的记录文件；记录包含逐张截图文件名、检查者、日期和通过/失败结论。 | QA 验收 Bot",
+      "citation": "docs/changes/chinese-math-practice/tasks.md”及“独立QA逐张目视复核并记录”",
+      "status": "resolved",
+      "resolution": "Task-1.2.2.md now authorizes tests/visual-acceptance.spec.mjs, verification.md, and all eight screenshot paths; independent QA owns per-image review and recorded receipt. ANN-2b39e456 · 本轮必需评审已逐项核对当前文档并一致确认解决。",
+      "createdAt": "2026-12-17T06:06:38.235Z",
+      "annotationId": "ANN-2b39e456"
+    },
+    {
+      "contract": {
+        "category": "test",
+        "requirement": "REQ-02",
+        "evidence": "任务行 `scope:docs/changes/chinese-math-practice/tasks.md` 且第 65 行限制 `test.md 未获授权，不创建或编辑`",
+        "counterexample": "但本轮清单明确包含并授权审阅 `test.md`，且 AC-01 的视觉验收契约只在 test.md 定义；Task-1.2.2 因此无权把执行结果和截图记录落到 test.md 或其他交付记录文件",
+        "impact": "真实浏览器验收产物无获准落点，交付无法满足 REQ-02 的验证与证据保存",
+        "reason": "当前任务契约冲突会阻止后续验收记录交付",
+        "fix": "将验收记录和截图证据明确纳入获准 fileScope，并删除禁止编辑 test.md 的限制，或指定另一获准证据文件",
+        "closure": "Task-1.2.2 的 fileScope 明确包含可写验收记录及截图落点，且不再禁止写入其所需落点；截图、流程结果和独立复核记录可按 test.md AC-01 要求归档",
+        "owner": "架构与规格 Bot"
+      },
+      "id": "CRIT-R3-3",
+      "round": 3,
+      "severity": "blocking",
+      "authorBotId": "architect-lead",
+      "authorBotName": "架构与规格 Bot",
+      "modelLabel": "codex · gpt-6-luna",
+      "targetDoc": "docs/changes/chinese-math-practice/tasks.md#L59-L66",
+      "summary": "test | REQ-02 | 任务行 `scope:docs/changes/chinese-math-practice/tasks.md` 且第 65 行限制 `test.md 未获授权，不创建或编辑` | 但本轮清单明确包含并授权审阅 `test.md`，且 AC-01 的视觉验收契约只在 test.md 定义；Task-1.2.2 因此无权把执行结果和截图记录落到 test.md 或其他交付记录文件 | 真实浏览器验收产物无获准落点，交付无法满足 REQ-02 的验证与证据保存 | 当前任务契约冲突会阻止后续验收记录交付 | 将验收记录和截图证据明确纳入获准 fileScope，并删除禁止编辑 test.md 的限制，或指定另一获准证据文件 | Task-1.2.2 的 fileScope 明确包含可写验收记录及截图落点，且不再禁止写入其所需落点；截图、流程结果和独立复核记录可按 test.md AC-01 要求归档 | 架构与规格 Bot",
+      "citation": "scope:docs/changes/chinese-math-practice/tasks.md",
+      "status": "resolved",
+      "resolution": "tasks.md Task1.2.2 scope now explicitly includes verification.md and eight screenshot artifacts; evidence has an authorized output location. ANN-ca5f8bc5 · 本轮必需评审已逐项核对当前文档并一致确认解决。",
+      "createdAt": "2026-12-17T06:06:38.235Z",
+      "annotationId": "ANN-ca5f8bc5"
+    },
+    {
+      "contract": {
+        "category": "test",
+        "requirement": "REQ-02",
+        "evidence": "第 63 行要求在 Task 1.2.2 留存截图，第 65 行明确“test.md 未获授权，不创建或编辑”，但任务目标文件仅为 `docs/changes/chinese-math-practice/tasks.md`。",
+        "counterexample": "执行者不能在本任务授权范围内保存验收记录、截图或独立目视检查结果；test.md 也要求留下这些证据。",
+        "impact": "必需的浏览器验证成果无获准落点，交付证据链无法按任务契约完成。",
+        "reason": "后续义务；当前计划在交付阶段不可执行。",
+        "fix": "将 Task 1.2.2 的目标范围扩展至明确授权的验证记录及截图路径，并允许在授权范围内记录独立检查结果；同步移除禁止编辑 test.md 的冲突限制。",
+        "closure": "Task 1.2.2 明确列出获准的验证记录与截图目标路径，且其限制不再禁止写入完成 AC-01 所需证据。",
+        "owner": "qa-visual-verifier"
+      },
+      "id": "CRIT-R3-4",
+      "round": 3,
+      "severity": "blocking",
+      "authorBotId": "qa-visual-verifier",
+      "authorBotName": "QA 验收 Bot",
+      "modelLabel": "codex · gpt-6-luna",
+      "targetDoc": "docs/changes/chinese-math-practice/tasks.md#L59-L66",
+      "summary": "test | REQ-02 | 第 63 行要求在 Task 1.2.2 留存截图，第 65 行明确“test.md 未获授权，不创建或编辑”，但任务目标文件仅为 `docs/changes/chinese-math-practice/tasks.md`。 | 执行者不能在本任务授权范围内保存验收记录、截图或独立目视检查结果；test.md 也要求留下这些证据。 | 必需的浏览器验证成果无获准落点，交付证据链无法按任务契约完成。 | 后续义务；当前计划在交付阶段不可执行。 | 将 Task 1.2.2 的目标范围扩展至明确授权的验证记录及截图路径，并允许在授权范围内记录独立检查结果；同步移除禁止编辑 test.md 的冲突限制。 | Task 1.2.2 明确列出获准的验证记录与截图目标路径，且其限制不再禁止写入完成 AC-01 所需证据。 | qa-visual-verifier",
+      "citation": "docs/changes/chinese-math-practice/tasks.md",
+      "status": "resolved",
+      "resolution": "tasks.md Task1.2.2 no longer prohibits the evidence write; test.md is identified as read-only contract and verification.md plus screenshot paths are authorized evidence outputs. ANN-183626fa · 本轮必需评审已逐项核对当前文档并一致确认解决。",
+      "createdAt": "2026-12-17T06:06:38.235Z",
+      "annotationId": "ANN-183626fa"
+    },
+    {
+      "contract": {
+        "category": "test",
+        "requirement": "REQ-01",
+        "evidence": "`acceptance-plan` 将 AC-02/03 分配给 `tests/math.test.mjs`、AC-04/05 分配给 `tests/storage.test.mjs`、AC-01 分配给 `tests/visual-acceptance.test.mjs`，但 Task 1.1.2/1.1.3/1.2.2 明确的验证路径分别是 `src/math.test.js`、`src/storage.test.js`，且未授权创建 `tests/`。",
+        "counterexample": "TestPilot 按注册计划寻找 `tests/math.test.mjs` 等文件时，任务实际创建的测试不在指定路径；视觉测试文件同样没有任务目标路径。",
+        "impact": "REQUIRED 验收标准与获准任务范围不一致，自动化及浏览器验收无法按注册测试计划执行。",
+        "reason": "后续义务；测试文件路径在实施前必须统一。",
+        "fix": "将计划文件映射到任务已授权的测试文件，或新增明确授权创建相应 `tests/` 文件的任务范围及验证步骤。",
+        "closure": "每个 REQUIRED 标准的计划文件均有明确任务授权创建/维护，且任务验证命令实际运行该文件。",
+        "owner": "qa-visual-verifier"
+      },
+      "id": "CRIT-R3-5",
+      "round": 3,
+      "severity": "blocking",
+      "authorBotId": "qa-visual-verifier",
+      "authorBotName": "QA 验收 Bot",
+      "modelLabel": "codex · gpt-6-luna",
+      "targetDoc": "docs/changes/chinese-math-practice/test.md#L114-L115",
+      "summary": "test | REQ-01 | `acceptance-plan` 将 AC-02/03 分配给 `tests/math.test.mjs`、AC-04/05 分配给 `tests/storage.test.mjs`、AC-01 分配给 `tests/visual-acceptance.test.mjs`，但 Task 1.1.2/1.1.3/1.2.2 明确的验证路径分别是 `src/math.test.js`、`src/storage.test.js`，且未授权创建 `tests/`。 | TestPilot 按注册计划寻找 `tests/math.test.mjs` 等文件时，任务实际创建的测试不在指定路径；视觉测试文件同样没有任务目标路径。 | REQUIRED 验收标准与获准任务范围不一致，自动化及浏览器验收无法按注册测试计划执行。 | 后续义务；测试文件路径在实施前必须统一。 | 将计划文件映射到任务已授权的测试文件，或新增明确授权创建相应 `tests/` 文件的任务范围及验证步骤。 | 每个 REQUIRED 标准的计划文件均有明确任务授权创建/维护，且任务验证命令实际运行该文件。 | qa-visual-verifier",
+      "citation": "tests/math.test.mjs",
+      "status": "resolved",
+      "resolution": "test.md plan now uses dedicated tests/ paths authorized in tasks.md and cards, with suite/file/command mappings aligned; all original acceptance criteria, kind and conditions are restored exactly from acceptanceDiagnostic.preserve. ANN-2ebcfaa6 · 本轮必需评审已逐项核对当前文档并一致确认解决。",
+      "createdAt": "2026-12-17T06:06:38.235Z",
+      "annotationId": "ANN-2ebcfaa6"
+    },
+    {
+      "contract": {
+        "category": "test",
+        "requirement": "REQ-01",
+        "evidence": "第 31、38 行将 UI、存储和并发测试落在 `src/app.mjs`、`src/storage.mjs`、`src/math.test.js`、`src/storage.test.js`，但验收计划要求 `tests/storage.test.mjs` 并以 AC-04/05 检查两个独立上下文的交错写入。",
+        "counterexample": "`node --test src/storage.test.js` 本身仅为命令，任务没有授权创建 `src/storage.test.js`，也未定义 Node 测试如何实际启动/协调两个独立标签页上下文。",
+        "impact": "存储/并发 REQUIRED 验收没有可执行的授权测试落点，存在并发丢记录未被检测的风险。",
+        "reason": "后续义务；跨标签页竞争必须在实施验收前有可执行测试任务。",
+        "fix": "在相关任务目标范围中明确授权存储测试文件，并定义可重复安排两个上下文先读同一旧历史、交错保存、重载断言保留且去重的测试实现路径。",
+        "closure": "任务列出并授权并发测试文件，验证命令执行该测试并能断言旧记录及两条新记录各出现一次、重复 ID 不新增副本。",
+        "owner": "qa-visual-verifier"
+      },
+      "id": "CRIT-R3-6",
+      "round": 3,
+      "severity": "blocking",
+      "authorBotId": "qa-visual-verifier",
+      "authorBotName": "QA 验收 Bot",
+      "modelLabel": "codex · gpt-6-luna",
+      "targetDoc": "docs/changes/chinese-math-practice/tasks.md#L31-L38",
+      "summary": "test | REQ-01 | 第 31、38 行将 UI、存储和并发测试落在 `src/app.mjs`、`src/storage.mjs`、`src/math.test.js`、`src/storage.test.js`，但验收计划要求 `tests/storage.test.mjs` 并以 AC-04/05 检查两个独立上下文的交错写入。 | `node --test src/storage.test.js` 本身仅为命令，任务没有授权创建 `src/storage.test.js`，也未定义 Node 测试如何实际启动/协调两个独立标签页上下文。 | 存储/并发 REQUIRED 验收没有可执行的授权测试落点，存在并发丢记录未被检测的风险。 | 后续义务；跨标签页竞争必须在实施验收前有可执行测试任务。 | 在相关任务目标范围中明确授权存储测试文件，并定义可重复安排两个上下文先读同一旧历史、交错保存、重载断言保留且去重的测试实现路径。 | 任务列出并授权并发测试文件，验证命令执行该测试并能断言旧记录及两条新记录各出现一次、重复 ID 不新增副本。 | qa-visual-verifier",
+      "citation": "src/app.mjs",
+      "status": "resolved",
+      "resolution": "Task1.1.3 and 1.1.4 plus cards now authorize tests/history-concurrency.spec.mjs and specify two same-origin pages, shared initial history, controlled interleaved distinct-ID writes, reload assertions for all three records, and duplicate-ID idempotence. ANN-4263c591 · 本轮必需评审已逐项核对当前文档并一致确认解决。",
+      "createdAt": "2026-12-17T06:06:38.235Z",
+      "annotationId": "ANN-4263c591"
+    }
+  ],
+  "requirements": [
+    {
+      "reqId": "REQ-01",
+      "title": "从零开发中文小学生随机四则运算练习网站，包含设置/出题/答题/成绩/错题重练/本地持久化历史记录，响应式界面；",
+      "deltaKind": "ADDED",
+      "detail": "WHEN requested, THE SYSTEM SHALL 从零开发中文小学生随机四则运算练习网站，包含设置/出题/答题/成绩/错题重练/本地持久化历史记录，响应式界面；",
+      "owner": "codex",
+      "verificationCheck": "Run target project runtime/test verification command for REQ-01 and assert exit 0 with observable output."
+    },
+    {
+      "reqId": "REQ-02",
+      "title": "选择轻量易运行技术，建立工程、测试和本地启动配置，完成实际开发、缺陷修复、浏览器端全流程验证及交付。",
+      "deltaKind": "ADDED",
+      "detail": "WHEN requested, THE SYSTEM SHALL 选择轻量易运行技术，建立工程、测试和本地启动配置，完成实际开发、缺陷修复、浏览器端全流程验证及交付。",
+      "owner": "codex",
+      "verificationCheck": "Run target project runtime/test verification command for REQ-02 and assert exit 0 with observable output."
+    },
+    {
+      "reqId": "REQ-03",
+      "title": "所有成果限制在当前项目，不读取其他历史变更、任务、项目代码、规格、测试及配置。",
+      "deltaKind": "ADDED",
+      "detail": "WHEN requested, THE SYSTEM SHALL 所有成果限制在当前项目，不读取其他历史变更、任务、项目代码、规格、测试及配置。",
+      "owner": "codex",
+      "verificationCheck": "Run target project runtime/test verification command for REQ-03 and assert exit 0 with observable output."
+    }
+  ],
+  "acceptance": {
+    "criteria": [
+      {
+        "id": "AC-02",
+        "requirementId": "REQ-01",
+        "taskId": "1.1.2",
+        "required": true,
+        "kind": "functional",
+        "condition": "For valid settings, generated exercises have the configured question count, use only selected operations, keep results within range, and contain no zero-divisor or non-exact division."
+      },
+      {
+        "id": "AC-03",
+        "requirementId": "REQ-01",
+        "taskId": "1.1.2",
+        "required": true,
+        "kind": "functional",
+        "condition": "Submitting a correct and an incorrect answer produces matching score and wrong-answer details; repeated submission does not change the score, and retry questions equal only the original wrong questions."
+      },
+      {
+        "id": "AC-04",
+        "requirementId": "REQ-01",
+        "taskId": "1.1.3",
+        "required": true,
+        "kind": "integration",
+        "condition": "A completed exercise record can be saved and read back; invalid stored data or unavailable storage does not crash the app or prevent viewing the current result."
+      },
+      {
+        "id": "AC-05",
+        "requirementId": "REQ-01",
+        "taskId": "1.1.3",
+        "required": true,
+        "kind": "integration",
+        "condition": "Two contexts saving different records from the same initially read history retain the old record and both new records exactly once after reload; retrying the same record ID adds no duplicate."
+      },
+      {
+        "id": "AC-01",
+        "requirementId": "REQ-02",
+        "taskId": "1.2.2",
+        "required": true,
+        "kind": "ui",
+        "condition": "Using @playwright/test in tests/visual-acceptance.spec.mjs, run the real-browser test 'captures dated screenshots and independently inspects all required viewport pages'; collect dated, labeled screenshots at 320 and 1280 CSS px, verify required pages and controls, and record independent per-screenshot visual inspection."
+      },
+      {
+        "id": "AC-06",
+        "requirementId": "REQ-03",
+        "taskId": "1.2.2",
+        "required": true,
+        "kind": "nonfunctional",
+        "condition": "Review the delivery file list against the authorized current-project scope and confirm no unauthorized Git operation or out-of-scope material access is recorded; pause and request clarification for any unauthorized scope conflict."
+      }
+    ],
+    "policy": {
+      "schemaVersion": 2,
+      "tasks": {
+        "Math/Unit": {
+          "framework": "node",
+          "level": "acceptance",
+          "files": [
+            "tests/math.test.mjs"
+          ],
+          "acceptanceCases": {
+            "AC-02": "generates valid arithmetic questions within configured bounds",
+            "AC-03": "scores submitted answers once and derives wrong-answer retry questions"
+          }
+        },
+        "Storage/Persistence": {
+          "framework": "node",
+          "level": "acceptance",
+          "files": [
+            "tests/storage.test.mjs"
+          ],
+          "acceptanceCases": {
+            "AC-04": "persists and reads exercise history with safe storage failure handling"
+          }
+        },
+        "History/Concurrency": {
+          "framework": "playwright",
+          "level": "acceptance",
+          "files": [
+            "tests/history-concurrency.spec.mjs"
+          ],
+          "acceptanceCases": {
+            "AC-05": "preserves concurrent history writes from two contexts"
+          }
+        },
+        "Browser/Visual": {
+          "framework": "playwright",
+          "level": "acceptance",
+          "files": [
+            "tests/visual-acceptance.spec.mjs"
+          ],
+          "acceptanceCases": {
+            "AC-01": "captures dated screenshots and independently inspects all required viewport pages",
+            "AC-06": "reviews delivery scope and confirms no unauthorized Git operation or out-of-scope material access is recorded"
+          }
+        }
+      },
+      "integrationGroups": [],
+      "strategy": "bottom_up"
+    }
+  },
+  "integrity": {
+    "ok": true,
+    "status": "intact",
+    "checkedAt": "2026-12-19T14:52:22.190Z",
+    "missingFiles": [],
+    "modifiedFiles": [],
+    "consistencyOk": true,
+    "summary": "Frozen intact (13 files verified)"
+  },
+  "consistency": {
+    "ok": true,
+    "checkedAt": "2026-12-19T14:52:22.204Z",
+    "summary": "Consistency Gate PASS (13 docs checked, 3 requirements traced)",
+    "traceability": {
+      "reqIds": [
+        "REQ-01",
+        "REQ-02",
+        "REQ-03"
+      ],
+      "coveredInTasks": [
+        "REQ-01",
+        "REQ-02",
+        "REQ-03"
+      ],
+      "coveredInTests": [
+        "REQ-01",
+        "REQ-02",
+        "REQ-03"
+      ]
+    }
+  }
+}

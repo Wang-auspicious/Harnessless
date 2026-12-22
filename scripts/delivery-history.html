@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:"><title>三仓交付现场 · Harnessless</title>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: 'self'"><title>工程交付现场 · Harnessless</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#faf9f6;color:#232825;font:15px/1.65 "Segoe UI","Microsoft YaHei",sans-serif}main{max-width:1050px;margin:0 auto;padding:30px clamp(14px,4vw,48px) 70px}header{border-bottom:1px solid #b9c7bd;padding:0 0 16px}h1,h2,h3,p{margin:0}h1{font-family:Georgia,"Microsoft YaHei",serif;font-size:clamp(25px,4vw,40px);font-weight:590;letter-spacing:-.035em}h2{font-size:20px;margin:17px 0 9px}h3{font-size:16px;margin:12px 0 4px}.muted,small,time{color:#56645e;font-size:12px}nav,.tabs{display:flex;flex-wrap:wrap;gap:6px}nav{margin:17px 0}.tabs{border-bottom:1px solid #d5dcd5;padding-bottom:7px;position:sticky;top:0;background:#faf9f6;z-index:1}button{font:inherit;cursor:pointer;border:1px solid #c9d1ca;border-radius:5px;background:#fff;color:inherit;padding:5px 10px;font-size:13px}button[aria-pressed=true]{background:#194b3b;border-color:#194b3b;color:#fff}button:focus-visible,summary:focus-visible{outline:3px solid #25725b;outline-offset:2px}.panel{padding-top:7px}.entry{border-left:2px solid #9fb9ab;padding:0 0 14px 14px;margin:12px 0}.entry.agent{border-color:#3c776b}.entry.system{border-color:#c9b992}.entry strong{margin-right:10px}.words{white-space:pre-wrap;overflow-wrap:anywhere;margin:5px 0 0}details{border:1px solid #d4dad5;border-radius:7px;background:white;margin:9px 0;padding:10px 13px}summary{cursor:pointer;font-weight:600;overflow-wrap:anywhere}pre{font:12px/1.6 Consolas,monospace;padding:12px;background:#202923;color:#f0f4ed;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:5px;max-height:65vh;overflow:auto}code{font:13px/1.5 Consolas,monospace;overflow-wrap:anywhere}.board{margin:10px 0;border:1px solid #c4cfc6;border-radius:8px;background:#fff;overflow:auto}.board svg{display:block;width:100%;min-width:420px;height:auto;max-height:490px}.doc{border-left:3px solid #547d64;padding:2px 16px;background:white}.empty{padding:15px 0;color:#58665d}.proof{border-left:4px solid #3d755c;padding:9px 14px;background:#eef3ec;margin:12px 0}.brief{max-width:78ch}
 @media(max-width:560px){main{padding:15px 11px 45px}.tabs{gap:4px}.tabs button{padding:4px 7px}.entry{padding-left:10px}.board svg{min-width:360px}}
@@ -12,7 +12,7 @@ main{max-width:1480px}.columns{display:grid;grid-template-columns:minmax(280px,0
 <script type="application/json" id="record">DELIVERY_PAYLOAD</script>
 <script>
 const r=JSON.parse(document.getElementById('record').textContent),panel=document.getElementById('panel');
-let selection=null,section=r.projects.some(p=>p.meetings.length)?'会议':'项目文档';
+let selection=null,section=r.exhibit?'概览':r.projects.some(p=>p.meetings.length)?'会议':'项目文档';
 const el=(tag,text,style)=>{const e=document.createElement(tag);if(text!=null)e.textContent=String(text);if(style)e.className=style;return e;};
 const add=(host,...children)=>host.append(...children);
 const fmt=v=>v?new Date(v).toLocaleString('zh-CN',{hour12:false}):'';
@@ -27,9 +27,31 @@ function render(){
  const talk=document.getElementById('conversation');talk.replaceChildren();talk.append(el('h2',selection?ps[0].name+' · 派工与回复':'工程总管 · 交付对话'));
  for(const row of selection?[...r.messages.filter(m=>m.kind==='human').slice(0,1),...ps[0].messages]:r.messages)entry(talk,row);
  if(selection){for(const e of ps[0].events.filter(e=>['instruction','worker-request','worker-response','worker-end','worker-failed'].includes(e.kind)))fold(talk,fmt(e.at)+' · '+(labels[e.kind]||e.kind),el('pre',e.data.text||e.data.instruction||e.data.summary||JSON.stringify(e.data,null,2)));}
- const nav=document.getElementById('projects'),ts=document.getElementById('tabs');nav.replaceChildren();ts.replaceChildren();panel.replaceChildren();
+ const nav=document.getElementById('projects'),ts=document.getElementById('tabs');nav.replaceChildren();ts.replaceChildren();panel.replaceChildren();panel.scrollTop=0;
  button(nav,'总管与全部工程',!selection,()=>{selection=null;render();});for(const p of r.projects)button(nav,p.name,selection===p.id,()=>{selection=p.id;render();});
- const tabs=['记录','会议','项目文档','白板','代码与验收'];for(const t of tabs)button(ts,t,section===t,()=>{section=t;render();});
+ const tabs=r.exhibit?['概览','时间线','任务卡','项目文档','代码与验收','记录']:['记录','会议','项目文档','白板','代码与验收'];for(const t of tabs)button(ts,t,section===t,()=>{section=t;render();});
+ if(r.exhibit){
+   const view=r.exhibit;
+   if(section==='概览'||section==='代码与验收'){
+     panel.append(el('h2',view.title),el('p',view.outcome,'proof words'));
+     if(section==='概览'){
+       for(const item of view.overview)panel.append(el('h3',item.title),el('p',item.text,'words'));
+       const link=el('a','打开案例说明与原始材料索引');link.href='./README.md';panel.append(link);
+       return;
+     }
+     for(const shot of view.images){
+       if(!/^[a-zA-Z0-9_-]+\.png$/.test(shot.file))continue;
+       const img=el('img');img.alt=shot.file;img.src='./site/artifacts/visual-acceptance/'+shot.file;img.style.maxWidth='100%';
+       panel.append(el('h3',shot.file),el('p',shot.reason,'words'),img);
+     }
+   }
+   if(section==='任务卡'||section==='时间线'){
+     const cards=section==='任务卡';
+     panel.append(el('h2',cards?view.dag:'从用户输入到系统拒收 · 本地时间'));
+     for(const item of cards?view.cards:view.timeline)entry(panel,item);
+     return;
+   }
+ }
  if(section==='记录'){
    if(!selection){if(r.assessment?.complete)panel.append(el('p',r.assessment.passed?'本次工单与总管汇报已完成。':'本轮整体交付未通过。各仓门禁与总管收尾可分别核对。','brief'));panel.append(el('h2','总管对话'));for(const t of r.messages)entry(panel,t);}
    for(const p of ps){panel.append(el('h2',p.name+' · 派工与执行'));if(p.thread)panel.append(el('p',p.goal,'words brief'));for(const t of p.messages)entry(panel,t);
