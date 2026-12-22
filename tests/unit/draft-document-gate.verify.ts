@@ -181,6 +181,7 @@ import {
 import {
   compactInspectionTask,
   compactCardIssues,
+  compactTestIssues,
 } from '../../src/main/spec-workflow/compact-acceptance.ts';
 
 test('T1 consolidates hands-on checks after the full dependency graph and preserves module assertions', () => {
@@ -253,6 +254,19 @@ test('T1 consolidates hands-on checks after the full dependency graph and preser
     '1. ' + manual + '\n2. 用 Node',
   );
   assert.ok(compactCardIssues(md, rows[1]!, duplicate).length);
+  const narrative = [
+    '### CP-2：1.2.1 中文练习页',
+    '断言换题后的页面状态。另' + manual,
+    '实机操作由 1.3.1 统一验收。',
+    '~~~text',
+    manual,
+    '~~~',
+    '### CP-3：1.3.1 集成',
+    manual,
+  ].join('\n');
+  assert.deepEqual(compactTestIssues(narrative, rows, '1.3.1'), [
+    '1.2.1 · test.md:2',
+  ]);
   app.deps = ['engine'];
   assert.throws(() => render(true), /依赖全部模块/);
 });

@@ -177,6 +177,9 @@ export function formalBootstrap(w?: RequirementSpecWorkflow) {
 export const nodeBootstrapContract =
   'For a new Node project declare package.json and its scripts only on the initial module if needed. Declare scripts.test as the exact first verify command. No wildcards or additional aliases. For a start script the initial task must quote the exact Node entry command between backticks: `scripts.start` = `node relative/entry.mjs` with the actual entry in scope here or in a dependent task. Each coding task owns a real deliverable and its scoped, assertion-bearing check. Use node --test tests/<name>.test.mjs or npx playwright test tests/<name>.spec.mjs with @playwright/test. Use flat tests/ paths or the approved test/ directory for Node checks, distinct suites and exact commands in the QA narrative. A Playwright suite cannot run as node --test. A local-only builder + check pair is not a frozen test. Plan the source files, omit generated metadata, and exercise any build inside the test. Never assign a test-only coding task. The builder implements the tests, independent QA executes and signs.';
 
+export const codingScopeConflict =
+  'Coding tasks require a production file scope outside independent tests and their configuration.';
+
 export function inTestDirectory(file: string) {
   return /^tests?\//.test(file);
 }

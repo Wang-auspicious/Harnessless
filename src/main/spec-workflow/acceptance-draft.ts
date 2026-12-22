@@ -20,6 +20,7 @@ import {
   compactInspectionTask,
   compactPlanIssues,
   compactCardIssues,
+  compactTestIssues,
 } from './compact-acceptance.ts';
 import {requireTrace, extractAtoms} from './requirement-trace.ts';
 import {suiteIssues} from '../verification/testing/qa-lead.ts';
@@ -662,6 +663,18 @@ export function compileDraft(
         'tasks.md',
         {issues},
         'Ask the architect to keep module automation and consolidate all hands-on checks in the final task. Synchronize its card before QA.',
+      );
+    const duplicates = compactTestIssues(
+      test,
+      tasks.tasks,
+      finalInspectionTaskId,
+    );
+    if (duplicates.length)
+      reject(
+        'INVALID_MAPPING',
+        'test.md',
+        {issues: duplicates, finalInspectionTaskId},
+        'Keep module commands and automated assertions. Move repeated hands-on procedures to the final integrated inspection in test.md. Preserve every scenario and AC binding.',
       );
   }
   keys(plan, 'criteria policy visualNotApplicable', 'acceptancePlan');

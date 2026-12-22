@@ -8,6 +8,7 @@ import {
 } from '../bots/thread-projection.ts';
 import type {ForgeStore} from '../persistence/database.ts';
 import {isNativeProviderPromptLive} from '../providers/native-provider-prompts.ts';
+import {codingScopeConflict} from '../spec-workflow/initial-verification.ts';
 
 interface Observation {
   threadId: string;
@@ -103,6 +104,36 @@ export class HeartbeatWatchdog {
           "UPDATE chief_heartbeat_threads SET consecutive=? WHERE id=? AND fingerprint=? AND consecutive=? AND last_signal='failed'",
         ).run(boundary, String(row.id), String(row.fingerprint), count);
     }
+  }
+
+  recheckCodingScope(threadId: string, check: (taskId: string) => boolean) {
+    const db = this.store.db;
+    const fingerprint = failureFingerprint(codingScopeConflict);
+    return this.store.atomic(() => {
+      const row = db
+        .prepare(
+          `SELECT t.orca_task_id FROM chief_threads t
+           JOIN chief_heartbeat_threads h ON h.id=t.id
+           WHERE t.id=? AND t.dispatch_id IS NULL AND t.orca_task_id IS NOT NULL
+             AND t.status IN ('failed','paused') AND t.operation IS NULL
+             AND h.last_signal='failed' AND h.fingerprint=? AND h.consecutive>=2
+             AND NOT EXISTS (SELECT 1 FROM orch_dispatches WHERE task_id=t.orca_task_id)
+             AND NOT EXISTS (SELECT 1 FROM chief_thread_events WHERE thread_id=t.id AND kind LIKE 'worker-%')`,
+        )
+        .get(threadId, fingerprint);
+      if (!row || !check(String(row.orca_task_id))) return;
+      db.prepare(
+        `UPDATE chief_heartbeat_threads SET consecutive=0,fingerprint=NULL,
+           last_signal='progress',last_progress=?,acted_on=NULL WHERE id=? AND fingerprint=?`,
+      ).run(now(), threadId, fingerprint);
+      const alert = this.store.suite.getInboxItem('health-' + threadId);
+      if (alert?.body === codingScopeConflict && !alert.resolved)
+        this.store.suite.updateInboxItem(alert.id, {
+          resolved: true,
+          resolutionNote: '原任务已通过派发前文件范围复核。',
+        });
+      return String(row.orca_task_id);
+    });
   }
 
   capsule(threadId: string): string | null {

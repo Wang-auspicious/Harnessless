@@ -68,9 +68,10 @@ import {basename, dirname, isAbsolute, join, relative, sep} from 'node:path';
 import type {FrozenExecution} from '../../spec-workflow/frozen-execution.ts';
 import {
   bootstrapTestFile,
-  inTestDirectory,
+  codingScopeConflict,
   frozenTestFiles,
   hasNodeScreenshot,
+  inTestDirectory,
   initialPackageMatches,
   nodeScreenshotPaths,
   nodeTestFiles,
@@ -883,9 +884,9 @@ export class RunAcceptance {
       scopesOverlap(production, tests) ||
       production.some(protectedTestPath)
     )
-      return conflict(
-        'Coding tasks require a production file scope outside independent tests and their configuration.',
-      );
+      throw new ForgeError('CONFLICT', codingScopeConflict, 409, {
+        reason: 'CODING_SCOPE_DENIED',
+      });
   }
 
   admitDispatch(task: OrchTaskRecord, binding: QualityTaskBinding) {

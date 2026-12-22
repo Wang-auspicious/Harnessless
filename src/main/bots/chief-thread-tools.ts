@@ -1,4 +1,5 @@
 import {formalBootstrap} from '../spec-workflow/initial-verification.ts';
+import type {OrchTaskRecord} from '../orchestration/types.ts';
 import {nativeScope} from '../providers/native-usage.ts';
 import {extractAtoms} from '../spec-workflow/requirement-trace.ts';
 import {sourcePacket, inputPolicy} from '../spec-workflow/user-input.ts';
@@ -584,7 +585,8 @@ export function projectChiefTwinGraph(
 }
 function failureSignal(error: unknown): 'blocked' | 'failed' {
   return error instanceof ForgeError &&
-    ['POLICY_DENIED', 'FORBIDDEN_PATH', 'UNAUTHORIZED'].includes(error.code)
+    (error.details?.reason === 'CODING_SCOPE_DENIED' ||
+      ['POLICY_DENIED', 'FORBIDDEN_PATH', 'UNAUTHORIZED'].includes(error.code))
     ? 'blocked'
     : 'failed';
 }
@@ -4584,6 +4586,27 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     return match;
   }
 
+  function checkCodingScope(thread: Thread, task: OrchTaskRecord) {
+    const binding = master.orchestration.getTaskQuality(task.id);
+    if (!binding)
+      return conflict('The coding thread has no acceptance binding.');
+    const frozen =
+      thread.botId === 'core-builder' ? boundPlan(thread) : undefined;
+    master.runAcceptance.admitCodingScope(
+      task,
+      binding,
+      thread.targetFiles,
+      frozen?.taskTest
+        ? {
+            frozen,
+            worktree: thread.worktreePath,
+            prior: integration(thread, frozen).done,
+          }
+        : undefined,
+    );
+    return {binding, frozen};
+  }
+
   async function runBoundCoding<T>(thread: Thread, run: () => Promise<T>) {
     const row = sql
       .prepare('SELECT orca_task_id,dispatch_id FROM chief_threads WHERE id=?')
@@ -4621,27 +4644,11 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       }
     }
     if (!task) return run();
-    const binding = master.orchestration.getTaskQuality(task.id);
-    if (!binding)
-      return conflict('The coding thread has no acceptance binding.');
-    const frozen =
-      thread.botId === 'core-builder' ? boundPlan(thread) : undefined;
+    const {binding, frozen} = checkCodingScope(thread, task);
     const repair = frozen && failedCheckpoint(thread);
     const reopen = task.status === 'completed' && repair;
     if (reopen && history(thread.id, 'node-repair').length >= 2)
       return conflict('独立验收修订次数已达上限，保留失败证据。');
-    master.runAcceptance.admitCodingScope(
-      task,
-      binding,
-      thread.targetFiles,
-      frozen?.taskTest
-        ? {
-            frozen,
-            worktree: thread.worktreePath,
-            prior: integration(thread, frozen).done,
-          }
-        : undefined,
-    );
     const bot = resolveBotIdentity(thread.botId);
     const route =
       frozen && !benchmarkModelLocked()
@@ -7666,6 +7673,26 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           dispatch: grant[1],
           reason: grant[2],
         });
+      }
+      if (
+        thread.botId === 'core-builder' &&
+        input.instruction?.trim() &&
+        !input.readOnly &&
+        !source.readOnly
+      ) {
+        const taskId = master.chiefHeartbeat.recheckCodingScope(
+          thread.id,
+          id => {
+            const task = master.orchestration.getTask(id);
+            if (!task || task.status !== 'ready') return false;
+            const {binding, frozen} = checkCodingScope(thread, task);
+            if (!frozen?.taskTest || frozen.workflowId !== binding.workflowId)
+              return false;
+            master.runAcceptance.admitDispatch(task, binding);
+            return true;
+          },
+        );
+        if (taskId) event(thread.id, 'coding-scope-rechecked', {taskId});
       }
       unarchiveThread(thread.id);
       if (thread.status !== 'running' && thread.status !== 'starting') {

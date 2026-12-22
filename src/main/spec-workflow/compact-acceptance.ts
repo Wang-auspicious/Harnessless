@@ -43,13 +43,20 @@ const inspectionAction =
   /实机(?:操作|实测|检查|验证|验收|测试|取证)|(?:手[动工]|人工|真机|肉眼)(?:操作|检查|验证|验收|测试|确认)|(?:留存|保存|采集|提供|核对|检查|截取).{0,16}(?:截图|屏幕快照)|双击.{0,65}(?:检查|验收|验证|确认|留证)|(?:操作|查看|检查)打印预览|视觉验收/i;
 const englishInspection =
   /\b(?:manually (?:test|check|verify|open|inspect)|manual (?:test|check|inspection|verification|acceptance)|(?:capture|take|inspect|verify) (?:\w+ )?screenshots?|visual inspection)\b/i;
-function requestsInspection(text: string) {
+function requestsInspection(text: string, finalId?: string) {
   return text
     .split(/[。；;\n]/)
     .some(
       part =>
         !/禁止|无需|不得|不要求|不做|留到终验|仅在终验|do not|no manual/i.test(
           part,
+        ) &&
+        !(
+          finalId &&
+          part.split(/[^\w.-]+/).includes(finalId) &&
+          /(?:统一|集中)(?:验收|实测|执行|检查)|移至|移到|由终验|defer(?:red)? to/i.test(
+            part,
+          )
         ) &&
         (inspectionAction.test(part) || englishInspection.test(part)),
     );
@@ -176,6 +183,46 @@ export function compactCardIssues(
     issues.push(
       row.id + ' 开发步骤只做模块自动化测试，将实机操作和取证合并到终验。',
     );
+  return issues;
+}
+
+export function compactTestIssues(
+  test: string,
+  rows: readonly ParsedTaskMdItem[],
+  finalId?: string,
+) {
+  const modules = new Set(
+    rows.filter(t => !t.checked && t.id !== finalId).map(t => t.id),
+  );
+  const issues: string[] = [];
+  let section: {id: string; depth: number} | undefined;
+  let fence: string | undefined;
+  for (const [i, line] of test.split(/\r?\n/).entries()) {
+    const delimiter = /^\s*(```|~~~)/.exec(line)?.[1];
+    if (delimiter) {
+      if (!fence || delimiter === fence) fence = fence ? undefined : delimiter;
+      continue;
+    }
+    if (fence) continue;
+    const heading = /^#{1,6}(?=\s)/.exec(line)?.[0];
+    if (heading && section && heading.length <= section.depth)
+      section = undefined;
+    if (heading || /^\s*[-*]\s+(?:Task|任务)/i.test(line)) {
+      const id = line
+        .replace(/[*`]/g, '')
+        .match(
+          /^\s*(?:#{1,6}|-)?\s*(?:CP-?\d+\s*[:：]\s*)?(?:(?:Task|任务)[- ]*)?([\w-]+(?:\.[\w-]+)*)/i,
+        )?.[1];
+      if (id && modules.has(id)) {
+        if (heading) section = {id, depth: heading.length};
+        else if (requestsInspection(line, finalId))
+          issues.push(id + ' · test.md:' + (i + 1));
+        continue;
+      }
+    }
+    if (section && requestsInspection(line, finalId))
+      issues.push(section.id + ' · test.md:' + (i + 1));
+  }
   return issues;
 }
 
