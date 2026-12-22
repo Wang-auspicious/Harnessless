@@ -2411,10 +2411,9 @@ export class SpecWorkflowService {
         v => v.stance === 'revise',
       );
       const last = wf.reviewRounds.at(-1);
-      const directed =
-        last?.chiefDecision?.verdict === 'repair' && last.authorEdits?.[file];
+      const published = last?.authorEdits?.[file];
       const needsReview =
-        recheck && (!objections.length || (directed && wf.revisionDigest));
+        recheck && (!objections.length || (published && wf.revisionDigest));
       const action =
         wf.pendingAnnotationFreeze && item?.needsDecision
           ? 'signoff'

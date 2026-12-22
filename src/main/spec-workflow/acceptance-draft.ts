@@ -25,6 +25,7 @@ import {
   compactTestIssues,
 } from './compact-acceptance.ts';
 import {requireTrace, extractAtoms} from './requirement-trace.ts';
+import {reviewToken} from './source-review.ts';
 import {suiteIssues} from '../verification/testing/qa-lead.ts';
 import type {ForgeStore} from '../persistence/database.ts';
 import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
@@ -40,6 +41,11 @@ import {
   reviewDocuments,
 } from './change-package-documents.ts';
 import {requiredAcceptance, requiredBindings} from './review-scope.ts';
+import {
+  currentReviewVotes,
+  pendingAnnotations,
+  reviewBotByRole,
+} from './doc-review-annotations.ts';
 
 export const planInstructions =
   'QA: preserve existing test.md. Include one fenced acceptance-plan JSON block (opening line three backticks immediately followed by acceptance-plan, closing line three backticks alone). Each file belongs to a single suite. Keep exact executable task commands in the narrative, outside the JSON. Shape: {"criteria":[{"id":"AC-01","requirementId":"REQ-01","taskId":"1.1.1","required":true,"kind":"ui","condition":"observable assertion"}],"policy":{"schemaVersion":2,"tasks":{"Browser/Visual":{"framework":"playwright","level":"acceptance","files":["tests/visual.spec.mjs"],"acceptanceCases":{"AC-01":"exact test title"}}},"integrationGroups":[]}}. Replace example values with current IDs and real assertions. Cover EVERY registered requirement, link each AC to a card for that requirement. Preserve existing AC IDs and REQUIRED rows. Use functional, integration, nonfunctional or ui. Use framework exactly playwright for UI (@playwright/test), node for node:test, or pytest/vitest/jest. Suite keys Module/Name without spaces, files only under tests/, test/, __tests__/ or e2e/. Use automated assertions only. Passing the registered tests is sufficient. No manual checks, evidence files, screenshots or replay steps are required. No commands or setup fields. Register with revise acceptancePlan={"fromTest":true}. ' +
@@ -137,9 +143,14 @@ export function planReferences(w: RequirementSpecWorkflow, docs: DraftFiles) {
     })),
   };
 }
-export function disputedChecks(w: RequirementSpecWorkflow) {
+function citedChecks(text: string): string[] {
+  return text.match(/\bAC-[\w-]+(?:\.[\w-]+)*/g) ?? [];
+}
+
+function conditionReview(w: RequirementSpecWorkflow) {
   const last = w.reviewRounds.at(-1);
   const ids = new Map<string, string>();
+  const corrections = new Set<string>();
   if (
     !draftScope(w) ||
     w.status !== 'changes_requested' ||
@@ -156,7 +167,8 @@ export function disputedChecks(w: RequirementSpecWorkflow) {
       r => r.reviewStage === 'tasks_and_test' && r.outcome === 'approved',
     )
   )
-    return ids;
+    return {ids, corrections};
+  let pending: ReturnType<typeof pendingAnnotations> | undefined;
   for (const f of w.critiqueFindings) {
     if (
       !w.reviewRounds.some(
@@ -180,23 +192,129 @@ export function disputedChecks(w: RequirementSpecWorkflow) {
       ) ||
       f.status !== 'open' ||
       f.severity !== 'blocking' ||
-      !['independent-critic', 'pm-analyst'].includes(f.authorBotId) ||
       !w.generatedFiles.some(
         path =>
           path === f.targetDoc.split('#')[0] &&
           path.startsWith('docs/changes/' + w.changeId + '/') &&
           /\/(?:test|tasks\/T[\w.-]+)\.md$/.test(path),
       ) ||
-      f.contract?.category !== 'test' ||
+      !f.contract ||
+      !['test', 'risk'].includes(f.contract.category) ||
       !['qa-visual-verifier', 'core-builder'].includes(f.contract.owner) ||
       !f.contract.closure.trim()
     )
       continue;
-    const references = [f.contract.evidence, f.contract.closure].join(' ');
-    for (const ac of references.match(/\bAC-[\w-]+(?:\.[\w-]+)*/g) ?? [])
+    const references = citedChecks(
+      [f.contract.evidence, f.contract.closure].join(' '),
+    );
+    const originalReview =
+      f.contract.category === 'test' &&
+      ['independent-critic', 'pm-analyst'].includes(f.authorBotId);
+    if (originalReview)
+      for (const ac of references) ids.set(ac, f.contract.requirement);
+    if (
+      !last.panelComplete ||
+      last.sourceCheck.verdict !== 'GAP' ||
+      !last.effectiveDigest ||
+      !last.documentDigest ||
+      last.sourceCheck.token !==
+        reviewToken(
+          'tasks_and_test',
+          last.effectiveDigest,
+          last.documentDigest,
+        ) ||
+      !f.annotationId
+    )
+      continue;
+    pending ??= pendingAnnotations(w.workspacePath, w.changeId);
+    const item = pending.find(a => a.id === f.annotationId);
+    if (
+      item?.severity !== 'blocking' ||
+      item.raisedById !== f.authorBotId ||
+      item.filePath !== f.targetDoc.split('#')[0] ||
+      item.claim !== f.summary.trim() ||
+      item.requiredRoles.includes('human')
+    )
+      continue;
+    // A recheck can substantiate an earlier finding without changing its author or risk classification.
+    const vote = currentReviewVotes(w, item).find(
+      v =>
+        v.role === 'critic' &&
+        v.actorId === reviewBotByRole.critic &&
+        v.stance === 'revise',
+    );
+    if (!vote) continue;
+    const machine =
+      /acceptance-plan|机器(?:验收)?(?:条件|计划|断言)|machine[- ](?:readable|condition|assertion)/i;
+    for (const ac of citedChecks(vote.note).filter(id =>
+      references.includes(id),
+    )) {
       ids.set(ac, f.contract.requirement);
+      if (
+        item.filePath.endsWith('/test.md') &&
+        machine.test(f.contract.fix) &&
+        machine.test(vote.note) &&
+        citedChecks(f.contract.fix).includes(ac)
+      )
+        corrections.add(ac);
+    }
   }
-  return ids;
+  return {ids, corrections};
+}
+
+export function disputedChecks(w: RequirementSpecWorkflow) {
+  return conditionReview(w).ids;
+}
+
+export function acceptanceResolutions(
+  before: RequirementSpecWorkflow,
+  registered: RequirementSpecWorkflow,
+) {
+  if (
+    !before.acceptancePlan ||
+    !registered.acceptancePlan ||
+    before.id !== registered.id ||
+    before.reviewRounds.at(-1)?.round !==
+      registered.reviewRounds.at(-1)?.round ||
+    !registered.revisionDigest
+  )
+    return;
+  const requirements = before.requirements.map(r => r.reqId);
+  const original = readAcceptancePlan(
+    before.acceptancePlan,
+    requirements,
+  ).criteria;
+  const current = readAcceptancePlan(
+    registered.acceptancePlan,
+    requirements,
+  ).criteria;
+  const disputed = disputedChecks(before);
+  const changed = current.filter(
+    c =>
+      c.required &&
+      disputed.get(c.id) === c.requirementId &&
+      original.some(old => old.id === c.id && old.condition !== c.condition),
+  );
+  const resolutions: Record<string, string> = {};
+  for (const finding of before.critiqueFindings) {
+    if (finding.status !== 'open' || finding.severity !== 'blocking') continue;
+    const contract = finding.contract;
+    if (
+      !contract ||
+      finding.targetDoc.split('#')[0] !==
+        'docs/changes/' + before.changeId + '/test.md'
+    )
+      return;
+    const cited = citedChecks(contract.evidence + ' ' + contract.closure);
+    const edits = changed.filter(
+      c => c.requirementId === contract.requirement && cited.includes(c.id),
+    );
+    if (!edits.length) return;
+    resolutions[finding.id] = edits
+      .map(c => 'test.md · ' + c.id + ' ' + c.condition)
+      .join('\n');
+  }
+  if (Object.keys(resolutions).length) return resolutions;
 }
 
 function checkBootstrapBindings(
@@ -419,7 +537,7 @@ export function acceptanceRevision(w: RequirementSpecWorkflow, text: string) {
     )
   )
     return;
-  const disputed = disputedChecks(w);
+  const {ids: disputed, corrections: requested} = conditionReview(w);
   return {
     schema: planRevision.json,
     instructions:
@@ -429,7 +547,7 @@ export function acceptanceRevision(w: RequirementSpecWorkflow, text: string) {
         : '') +
       'Revise the existing QA draft as structured JSON. Author the complete Markdown narrative without YAML or an acceptance-plan block. Include exact verification commands, independent responsibilities, executable assertions and evidence. The host preserves the header, IDs, original source links, all registered criteria and policy settings. Supply conditions only for disputed AC IDs ' +
       JSON.stringify([...disputed.keys()]) +
-      '. Keep each existing test title verbatim. An AC can have additional checks in downstream integration suites for the same requirement. Use [] when unchanged. For a new obligation add an explicit criterion with sourceIds under additions, otherwise []. Return all original suites under their exact names, framework and level with the current task file paths. The host retains their original AC mappings and titles in each suite. Use cases:[] for no additions; list only additional checks with exact IDs and test titles. Additional Module/Name suites may have empty cases for supplementary checks. Map ui only to Playwright. Retain legacy human_visual entries as context only. Use executable assertions for new acceptance checks. Never add a manual replay, screenshot or recording requirement. Do not move or rename existing assertions. Never invent evidence. No tools. Schema: ' +
+      '. For each disputed machine assertion put the full strengthened condition in conditions. A narrative change alone leaves the executable contract unchanged. Keep each existing test title verbatim. An AC can have additional checks in downstream integration suites for the same requirement. Use [] when unchanged. For a new obligation add an explicit criterion with sourceIds under additions, otherwise []. Return all original suites under their exact names, framework and level with the current task file paths. The host retains their original AC mappings and titles in each suite. Use cases:[] for no additions; list only additional checks with exact IDs and test titles. Additional Module/Name suites may have empty cases for supplementary checks. Map ui only to Playwright. Retain legacy human_visual entries as context only. Use executable assertions for new acceptance checks. Never add a manual replay, screenshot or recording requirement. Do not move or rename existing assertions. Never invent evidence. No tools. Schema: ' +
       JSON.stringify(planRevision.json),
     render(raw: unknown) {
       const {narrative, conditions, additions, suites} =
@@ -455,6 +573,25 @@ export function acceptanceRevision(w: RequirementSpecWorkflow, text: string) {
         throw Error(
           'Only explicitly disputed draft conditions can be corrected: ' +
             JSON.stringify([...disputed.keys()]),
+        );
+      const missingCorrections = criteria.filter(
+        c =>
+          requested.has(c.id) &&
+          c.requirementId === disputed.get(c.id) &&
+          (!corrections.has(c.id) ||
+            corrections.get(c.id)?.trim() === c.condition) &&
+          !additions.some(
+            a =>
+              a.required &&
+              a.taskId === c.taskId &&
+              a.requirementId === c.requirementId,
+          ),
+      );
+      if (missingCorrections.length)
+        throw Error(
+          'The independent recheck still requires machine assertions. Supply the complete updated condition under conditions for ' +
+            missingCorrections.map(c => c.id).join(', ') +
+            '. Editing only the narrative leaves the same gap.',
         );
       const entries = suites.map(({name, framework, level, files, cases}) => {
         const prior = record(tasks[name]);

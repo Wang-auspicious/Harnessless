@@ -427,21 +427,28 @@ export function closeAdjudicatedAnnotations(
   };
 }
 
-export function currentReviewNotes(
+export function currentReviewVotes(
   workflow: RequirementSpecWorkflow,
   annotation?: DocReviewAnnotation,
 ) {
   const round = workflow.reviewRounds?.at(-1);
   if (!annotation || !round?.annotationMessageId || !round.documentDigest)
     return [];
-  return annotation.votes
-    .filter(
-      vote =>
-        vote.reviewMessageId === round.annotationMessageId &&
-        vote.documentDigest === round.documentDigest &&
-        typeof vote.note === 'string',
-    )
-    .map(({role, stance, note}) => ({role, stance, note: note.slice(0, 800)}));
+  return annotation.votes.filter(
+    vote =>
+      vote.reviewMessageId === round.annotationMessageId &&
+      vote.documentDigest === round.documentDigest &&
+      typeof vote.note === 'string',
+  );
+}
+
+export function currentReviewNotes(
+  workflow: RequirementSpecWorkflow,
+  annotation?: DocReviewAnnotation,
+) {
+  return currentReviewVotes(workflow, annotation).map(
+    ({role, stance, note}) => ({role, stance, note: note.slice(0, 800)}),
+  );
 }
 
 export function draftReviewFindings(workflow: RequirementSpecWorkflow) {
