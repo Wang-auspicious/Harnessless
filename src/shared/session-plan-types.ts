@@ -12,6 +12,7 @@ export type SessionPlanTaskStatus = (typeof SESSION_PLAN_TASK_STATUSES)[number];
 export type SessionPlanSource = 'journal_plan' | 'spec_tasks' | 'threads';
 
 export interface NodeAcceptance {
+  readonly previouslyPassed?: true;
   readonly canSupplement?: boolean;
   readonly requiresSystemCapture?: boolean;
   readonly state:
@@ -234,6 +235,18 @@ export function isDevelopmentComplete(task: SessionPlanTaskItem): boolean {
       (task.reportedComplete === true &&
         (task.status === 'pending' || task.status === 'in_review')))
   );
+}
+
+export function planTaskDotStatus(
+  task: SessionPlanTaskItem,
+): SessionPlanTaskStatus {
+  if (isDevelopmentComplete(task)) return 'completed';
+  return !task.stale &&
+    (task.status === 'pending' || task.status === 'in_review') &&
+    task.acceptance?.state === 'review' &&
+    task.acceptance.previouslyPassed
+    ? 'completed'
+    : task.status;
 }
 
 export function displayedPlanProgress(plan: SessionPlanView) {

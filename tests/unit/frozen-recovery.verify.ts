@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import {
   parseFileEdits,
   prepareNodeTestMigration,
+  supplementsNodeMigration,
   relocateNodeTest,
   reportedMissingDraft,
 } from '../../src/main/bots/scoped-bot-edit.ts';
@@ -59,6 +60,27 @@ test('migration rebases only declared Node imports into a new matching test', ()
   assert.ok(combined.startsWith(baseline));
   assert.ok(combined.includes(expected));
   assert.equal(append(combined), undefined);
+  const addition = "test('extra', async t => { assert.ok(t); });\n";
+  const update = combined.slice(0, -4) + addition + '});\n';
+  const valid = (after: string) =>
+    supplementsNodeMigration(expected, 'App/State', combined, after);
+  assert.equal(valid(update), true);
+  assert.equal(valid(update.replace('prior', 'renamed')), false);
+  assert.equal(valid(update.replace('app(html)', 'app(null)')), false);
+  assert.equal(valid(update.replace(addition, 'setup();\n' + addition)), false);
+  assert.equal(
+    valid(update.replace(addition, "test.skip('extra', () => {});\n")),
+    false,
+  );
+  assert.equal(
+    supplementsNodeMigration(
+      expected,
+      'App/State',
+      null,
+      expected + '\n' + addition,
+    ),
+    true,
+  );
   assert.deepEqual(
     parseFileEdits(
       JSON.stringify([{path, migrateFrom: 'app.test.js'}]),

@@ -721,8 +721,9 @@ export class RunAcceptance {
         });
         const path = last.worktree_path;
         if (
-          !bound?.receipt?.local &&
-          (last.status !== 'completed' || last.task_id !== last.orca_task_id)
+          bound?.receipt?.local
+            ? !bound.unchanged || bound.status !== 'ready'
+            : last.status !== 'completed' || last.task_id !== last.orca_task_id
         )
           return conflict('Missing completed frozen dispatch');
         const archived = Object.keys(

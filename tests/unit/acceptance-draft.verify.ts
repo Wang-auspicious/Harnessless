@@ -291,6 +291,35 @@ test('draft rejection survives restart and only corrected QA coverage can advanc
     assert.equal(corrected.humanConfirmed, false);
     assert.ok(currentSpecificationApproved(corrected));
     service().store.save({
+      ...corrected,
+      reviewRounds: [
+        ...corrected.reviewRounds,
+        {...updated.reviewRounds[0]!, round: 3},
+      ],
+    });
+    const extended = {
+      ...badSuite({
+        files: ['tests/show.test.ts'],
+        acceptanceCases: {...cases, 'AC-03': 'shows the saved result'},
+      }),
+      criteria: [
+        ...plan.criteria,
+        {
+          id: 'AC-03',
+          taskId: 'T1',
+          requirementId: 'REQ-02',
+          sourceIds: ['S2.1'],
+          kind: 'ui',
+          condition: 'The saved result is visible after reload.',
+          required: true,
+        },
+      ],
+    };
+    publish(extended);
+    assert.deepEqual(register().acceptancePlan, extended);
+    publish(mapped);
+    assert.throws(register, /CONTRACT_CHANGE.*AC-03/);
+    service().store.save({
       ...updated,
       status: 'frozen',
       freezeManifest: {

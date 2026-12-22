@@ -586,14 +586,25 @@ export function integrationState(
 ) {
   const rows = store.db
     .prepare(
-      `SELECT e.data_json FROM chief_thread_events e JOIN chief_threads t ON t.id=e.thread_id
+      `SELECT e.data_json,t.id,t.mode,t.bot_id,t.dispatch_id FROM chief_thread_events e JOIN chief_threads t ON t.id=e.thread_id
  WHERE t.repo_id=? AND t.session_id=? AND e.kind='frozen-integration'
  AND json_extract(e.data_json,'$.workflowId')=? AND json_extract(e.data_json,'$.frozenAt')=? ORDER BY e.id`,
     )
     .all(repoId, sessionId, plan.workflowId, plan.frozenAt);
-  const checkpoints = rows.map(
-    r => JSON.parse(String(r.data_json)) as IntegrationCheckpoint,
-  );
+  const checkpoints = rows.map(r => {
+    const raw = String(r.data_json);
+    const cp = JSON.parse(raw);
+    if (
+      (r.mode === 'local_verification' || cp.localCheck) &&
+      (r.mode !== 'local_verification' ||
+        r.bot_id !== 'local-operator' ||
+        r.dispatch_id !== null ||
+        cp.localCheck?.id !== r.id ||
+        !localExecutionIdentity(store, sessionId, repoId, String(r.id), raw))
+    )
+      throw Error('本地集成记录与原始验证回执不一致。');
+    return cp as IntegrationCheckpoint;
+  });
   let latest: IntegrationCheckpoint | undefined;
   for (const cp of checkpoints) {
     if (

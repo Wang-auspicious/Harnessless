@@ -1550,6 +1550,16 @@ export function projectSessionPlan(
                 (row?.unchanged &&
                   row.id === options?.repairThreadId &&
                   row.status === 'running');
+              const reviewable =
+                !task.writerBusy &&
+                !task.stale &&
+                ((row?.receipt?.local &&
+                  row.unchanged &&
+                  task.status !== 'blocked' &&
+                  task.status !== 'in_progress') ||
+                  (retain &&
+                    (task.status === 'failed' ||
+                      task.status === 'in_progress')));
               if (row?.legacyTree) missingIdentity.set(task.id, row.legacyTree);
               return row
                 ? {
@@ -1561,24 +1571,13 @@ export function projectSessionPlan(
                     hasTestCapture:
                       row.receipt && hasNodeScreenshot(row.receipt),
                     linkedThreadId: String(row.id),
-                    status:
-                      row.receipt?.local &&
-                      row.unchanged &&
-                      !task.writerBusy &&
-                      !task.stale &&
-                      task.status !== 'blocked'
-                        ? ('in_review' as const)
-                        : retain &&
-                            !task.writerBusy &&
-                            !task.stale &&
-                            (task.status === 'failed' ||
-                              task.status === 'in_progress')
-                          ? ('in_review' as const)
-                          : frozen
-                            ? task.status
-                            : integratedTree || task.status === 'completed'
-                              ? ('completed' as const)
-                              : mapThreadStatusToPlanStatus(String(row.status)),
+                    status: reviewable
+                      ? ('in_review' as const)
+                      : frozen
+                        ? task.status
+                        : integratedTree || task.status === 'completed'
+                          ? ('completed' as const)
+                          : mapThreadStatusToPlanStatus(String(row.status)),
                   }
                 : task;
             }),

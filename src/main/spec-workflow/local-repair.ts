@@ -10,6 +10,7 @@ import {guardCandidatePatch} from '../daemon/runtime-watchdog.ts';
 import {analyzeTestQualityInDiff} from '../core/static-gates.ts';
 import {
   prepareNodeTestMigration,
+  supplementsNodeMigration,
   missingTestTitles,
   protectTest,
 } from '../bots/scoped-bot-edit.ts';
@@ -36,6 +37,8 @@ export interface LocalRepairRequest {
   commit: string;
   checkout: string;
   excludeManualPrint?: boolean;
+  hostOperated?: boolean;
+  supplementTests?: boolean;
 }
 
 function localContext(store: ForgeStore, input: LocalRepairRequest) {
@@ -173,7 +176,7 @@ export async function readLocalObservation(
   receipt: {commitSha: string; tree: string; executor: {workerId: string}},
 ) {
   const path = resolve(manifest);
-  const {commit, tree, files, notes, screenshots} = JSON.parse(
+  const {commit, tree, files, notes, screenshots, operation} = JSON.parse(
     regularFile(path, 256 * 1024).toString('utf8'),
   );
   if (
@@ -216,6 +219,7 @@ export async function readLocalObservation(
     tree,
     files,
     notes,
+    operation,
     images: captures.files.map(f => ({
       ...f,
       name: 'operator/' + f.name.split('/').at(-1),
@@ -468,6 +472,32 @@ export async function verifyLocalRepair(
   ).split('\0');
   const allowedInputs = [...scope, ...(plan.task.inputs ?? [])];
   const targets = new Set<string>();
+  const supplement = input.supplementTests ? plan.testCases[0] : undefined;
+  if (input.supplementTests) {
+    if (
+      !supplement ||
+      originals.length !== 1 ||
+      changed.length !== 1 ||
+      plan.testCases.length !== 1
+    )
+      throw Error('补充回归只允许修改单个已登记的原测试目标。');
+    if (base.code === code) {
+      const prior = boundTaskExecution(store, sessionId, {
+        workflowId,
+        code,
+        taskId: plan.taskId,
+      });
+      if (
+        owner.acceptance?.state !== 'failed' ||
+        !prior?.unchanged ||
+        !prior.receipt?.local ||
+        prior.id !== owner.linkedThreadId ||
+        prior.receipt.commitSha !== parent ||
+        prior.receipt.tree !== owner.integratedTree
+      )
+        throw Error('仅可在最新本地验证提交被独立复核退回后补充回归。');
+    }
+  }
   for (const original of originals) {
     const file = 'tests/' + original.file;
     const content = outputs.get(file);
@@ -480,13 +510,17 @@ export async function verifyLocalRepair(
       original.content,
       allowedInputs,
       plan.testCases,
-      previous,
+      supplement ? null : previous,
     );
     if (
       !changed.includes(file) ||
       !content ||
       !migrated ||
-      lines(content) !== lines(migrated) ||
+      (supplement
+        ? (previous !== null) !== (base.code === code) ||
+          !supplement.files.includes(file) ||
+          !supplementsNodeMigration(migrated, supplement.key, previous, content)
+        : lines(content) !== lines(migrated)) ||
       !protectTest(previous ?? '', content)
     )
       throw Error('必须完整保留已提交测试并按冻结卡迁移原测试。' + file);
@@ -544,6 +578,8 @@ export async function verifyLocalRepair(
       command: taskTest,
       changed,
       runs,
+      hostOperated: input.hostOperated || undefined,
+      supplementTests: input.supplementTests || undefined,
       excludedManualCheck: input.excludeManualPrint
         ? '用户取消本轮额外的实机打印与打印预览，未执行。保留自动化断言。'
         : undefined,

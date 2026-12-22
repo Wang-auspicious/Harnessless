@@ -11,6 +11,7 @@ import {
   preflightDraft,
   draftDiagnostic,
   draftScope,
+  inspectDraft,
   planInstructions,
 } from '../spec-workflow/acceptance-draft.ts';
 import {currentRepository} from '../persistence/project-identity.ts';
@@ -2810,9 +2811,11 @@ export class NativeSessionRunner {
       };
       const requestedSignoffs = new Set<string>();
       let approvedSignoff: {revision: string; callId: string} | undefined;
-      const draftDispatch = (workflow: RequirementSpecWorkflow) => {
+      const draftDispatch = (
+        workflow: RequirementSpecWorkflow,
+        next = nextDraftDocument(workflow),
+      ) => {
         const dir = 'docs/changes/' + workflow.changeId + '/';
-        const next = nextDraftDocument(workflow);
         const obligations = workflow.critiqueFindings
           .filter(f => f.severity === 'required')
           .map(f => ({id: f.id, ...f.contract}));
@@ -2843,26 +2846,29 @@ export class NativeSessionRunner {
           !next.file &&
           next.reviewStage === 'tasks_and_test' &&
           (obligations.length || workflow.userInput) &&
-          !workflow.acceptancePlan
+          draftScope(workflow)
         ) {
-          const diagnostic = draftDiagnostic(workflow);
+          const {diagnostic, needsRegistration} = inspectDraft(workflow);
           if (diagnostic)
             return {
               tool: 'thread_spawn',
               botId: 'qa-visual-verifier',
               repoId: session.repoId,
+              threadKind: 'engineering',
+              autoStart: true,
               targetFiles: [dir + 'test.md'],
               workflowId: workflow.id,
               diagnostic,
               ...handoff,
             };
-          return {
-            tool: 'spec_workflow_run',
-            action: 'revise',
-            workflowId: workflow.id,
-            acceptancePlan: {fromTest: true},
-            ...handoff,
-          };
+          if (needsRegistration)
+            return {
+              tool: 'spec_workflow_run',
+              action: 'revise',
+              workflowId: workflow.id,
+              acceptancePlan: {fromTest: true},
+              ...handoff,
+            };
         }
         if (!next.file)
           return {
@@ -3033,7 +3039,17 @@ export class NativeSessionRunner {
           (next.file === 'tasks.md' && next.issues?.length) ||
           (next.reviewStage === 'tasks_and_test' && cardCompilation(workflow))
         )
-          return {...decision, draftDispatch: draftDispatch(workflow)};
+          return {...decision, draftDispatch: draftDispatch(workflow, next)};
+        if (
+          next.reviewStage === 'tasks_and_test' &&
+          workflow.userInput &&
+          workflow.acceptancePlan &&
+          workflow.reviewRounds.at(-1)?.reviewStage === 'spec'
+        ) {
+          const step = draftDispatch(workflow, next);
+          if (step.action !== 'review')
+            return {...decision, draftDispatch: step};
+        }
         const retry = service.reviewRetry(workflow, next.reviewStage);
         return {
           ...decision,
@@ -5065,7 +5081,7 @@ export class NativeSessionRunner {
               result = {
                 ...result,
                 nextAction:
-                  'Recheck open findings against the published files. Inspect synchronizedCards before assigning another edit. Preserve unresolved findings for review.',
+                  'Register a changed acceptance plan separately using revise with acceptancePlan={"fromTest":true}. Recheck open findings against the published files. Inspect synchronizedCards before assigning another edit. Preserve unresolved findings for review.',
               };
           }
           if (toolName === 'bot_message' && initialPlan.changeId)

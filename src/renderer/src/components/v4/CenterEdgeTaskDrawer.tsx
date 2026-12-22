@@ -1,8 +1,10 @@
 import {useEffect, useRef, useState, type ReactElement} from 'react';
 import {clampVisualName} from '../../../../shared/naming-budget.ts';
+import {nodeAcceptanceLabel} from '../../../../main/orchestration/spec-task-graph.ts';
 import {
   displayedPlanProgress,
   isDevelopmentComplete,
+  planTaskDotStatus,
 } from '../../../../shared/session-plan-types.ts';
 import type {
   SessionPlanPhase,
@@ -403,7 +405,7 @@ export function CenterEdgeTaskDrawer({
                           }}
                         >
                           <span
-                            className={`ced-task-dot is-${isDevelopmentComplete(task) ? 'completed' : task.status}`}
+                            className={`ced-task-dot is-${planTaskDotStatus(task)}`}
                             aria-hidden="true"
                           />
                           <span className="ced-task-name">
@@ -412,6 +414,10 @@ export function CenterEdgeTaskDrawer({
                           {task.status === 'in_progress' ? (
                             <span className="ced-task-code">
                               {t(language, '执行中', 'Active')}
+                            </span>
+                          ) : task.acceptance?.previouslyPassed ? (
+                            <span className="ced-task-code">
+                              {nodeAcceptanceLabel(task, language)}
                             </span>
                           ) : isDevelopmentComplete(task) &&
                             task.status !== 'completed' ? (

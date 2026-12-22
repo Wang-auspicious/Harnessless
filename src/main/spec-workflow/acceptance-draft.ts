@@ -367,15 +367,16 @@ const planRevision = dslObject({
 });
 
 export function acceptanceRevision(w: RequirementSpecWorkflow, text: string) {
-  if (
-    !draftScope(w) ||
-    !w.acceptancePlan ||
-    w.status !== 'changes_requested' ||
-    !formalBootstrap(w) ||
-    w.reviewRounds.at(-1)?.reviewStage !== 'tasks_and_test' ||
-    w.reviewRounds.at(-1)?.outcome !== 'changes_requested'
-  )
-    return;
+  if (!draftScope(w) || !w.acceptancePlan) return;
+  const last = w.reviewRounds.at(-1);
+  const afterSpec =
+    w.userInput && last?.reviewStage === 'spec' && last.outcome === 'approved';
+  const repair =
+    w.status === 'changes_requested' &&
+    formalBootstrap(w) &&
+    last?.reviewStage === 'tasks_and_test' &&
+    last.outcome === 'changes_requested';
+  if (!afterSpec && !repair) return;
   const header = /^---\r?\n[\s\S]*?\r?\n---\r?\n/.exec(text)?.[0];
   if (!header) return;
   let prior: unknown;
@@ -408,6 +409,9 @@ export function acceptanceRevision(w: RequirementSpecWorkflow, text: string) {
   return {
     schema: planRevision.json,
     instructions:
+      (afterSpec
+        ? 'Keep all registered suite files and settings unchanged. For newly required source lines append a required criterion under additions and a matching executable case in the owning suite. Group compatible sourceIds on the new criterion. '
+        : '') +
       'Revise the existing QA draft as structured JSON. Author the complete Markdown narrative without YAML or an acceptance-plan block. Include exact verification commands, independent responsibilities, executable assertions and evidence. The host preserves the header, IDs, original source links, all registered criteria and policy settings. Supply conditions only for disputed AC IDs ' +
       JSON.stringify([...disputed.keys()]) +
       '. Keep each existing test title verbatim. An AC can have additional checks in downstream integration suites for the same requirement. Use [] when unchanged. For a new obligation add an explicit criterion with sourceIds under additions, otherwise []. Return all original suites under their exact names, framework and level with the current task file paths. The host retains their original AC mappings and titles in each suite. Use cases:[] for no additions; list only additional checks with exact IDs and test titles. Additional Module/Name suites may have empty cases for supplementary checks. Map ui only to Playwright. Keep independent human_visual checks out of automatic case mappings; describe their actual inspection procedure in the narrative. Do not move or rename existing assertions. Never invent evidence. No tools. Schema: ' +
@@ -834,13 +838,19 @@ export function compileDraft(
     };
     const originalChecks: Fields[] = [];
     for (const [id, old] of entries) {
+      const prior = record(old);
+      const current = record(record(policy.tasks)[id]);
+      const {acceptanceCases: before, ...settings} = prior;
+      const {acceptanceCases: after, ...nextSettings} = current;
+      const cases = Object.keys(record(before));
       if (
-        sha256Canonical(old) ===
-        sha256Canonical(record(policy.tasks)[id] ?? null)
+        sha256Canonical(settings) === sha256Canonical(nextSettings) &&
+        cases.every(ac => record(before)[ac] === record(after)[ac]) &&
+        Object.keys(record(after)).every(
+          ac => hasCase(prior, ac) || (draftScope(w) && scoped(ac, current)),
+        )
       )
         continue;
-      const prior = record(old);
-      const cases = Object.keys(record(prior.acceptanceCases));
       const missing = !remap
         ? cases
         : cases.filter(
@@ -944,7 +954,7 @@ export function compileDraft(
         },
         remap
           ? 'Restore the listed criteria. A current independent rejection permits QA to correct only its disputed condition and executable check in this unapproved draft. Keep all obligations and bindings. Only rebind cases to authorized task files with equivalent or stronger execution. For genuine requirement conflicts use impact analysis.'
-          : 'Use impact analysis and explicit change review before replacing existing checks.',
+          : 'Append new obligations as separate required criteria with sourceIds and executable cases in their scoped suites. Preserve registered criteria, titles, files and settings. Replacing checks requires impact analysis and explicit change review.',
         remap,
       );
   }
@@ -962,16 +972,25 @@ export function validDraft(w: RequirementSpecWorkflow, input: unknown) {
   }
 }
 
-export function draftDiagnostic(
+export function inspectDraft(
   w: RequirementSpecWorkflow,
   docs: DraftFiles = reviewDocuments(w),
 ) {
   try {
-    compileDraft(w, {fromTest: true}, docs);
+    const plan = compileDraft(w, {fromTest: true}, docs);
+    return {
+      diagnostic: undefined,
+      needsRegistration:
+        sha256Canonical(plan) !== sha256Canonical(w.acceptancePlan ?? null),
+    };
   } catch (e) {
-    if (e instanceof ForgeError && e.details?.errorCode) return e.details;
+    if (e instanceof ForgeError && e.details?.errorCode)
+      return {diagnostic: e.details, needsRegistration: false};
     throw e;
   }
+}
+export function draftDiagnostic(w: RequirementSpecWorkflow, docs?: DraftFiles) {
+  return inspectDraft(w, docs).diagnostic;
 }
 export function preflightDraft(
   store: Pick<ForgeStore, 'getMeta' | 'setMeta'>,

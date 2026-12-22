@@ -286,7 +286,47 @@ export function browserDraftIssue(
   return protectedTestIssue(before, after);
 }
 
-function literalTests(text: string, appendedOnly = false) {
+export function supplementsNodeMigration(
+  source: string,
+  suite: string,
+  previous: string | null,
+  content: string,
+) {
+  const lines = (value: string) => value.replace(/\r\n/g, '\n');
+  const original = lines(source);
+  const before = previous === null ? original : lines(previous);
+  const after = lines(content);
+  const end = '});\n';
+  let prefix = before;
+  let suffix = '';
+  if (previous !== null && !before.startsWith(original)) {
+    const opening =
+      ";require('node:test').describe(" + JSON.stringify(suite) + ', () => {\n';
+    if (
+      !before.includes('\n' + opening + original + '\n') ||
+      !before.endsWith(end)
+    )
+      return false;
+    prefix = before.slice(0, -end.length);
+    suffix = end;
+  }
+  if (
+    !after.startsWith(prefix) ||
+    !after.endsWith(suffix) ||
+    !protectTest(before, after)
+  )
+    return false;
+  const extra = after.slice(prefix.length, after.length - suffix.length);
+  return (
+    (prefix.endsWith('\n') || extra.startsWith('\n')) &&
+    !!literalTests(extra, 'supplement')
+  );
+}
+
+function literalTests(
+  text: string,
+  mode: 'source' | 'draft' | 'supplement' = 'source',
+) {
   const titles = new Set<string>();
   try {
     const program = parseScript(text, {
@@ -295,7 +335,7 @@ function literalTests(text: string, appendedOnly = false) {
     });
     for (const node of program.body) {
       if (
-        !appendedOnly &&
+        mode === 'source' &&
         ((node.type === 'ExpressionStatement' &&
           'directive' in node &&
           node.directive === 'use strict') ||
@@ -314,13 +354,16 @@ function literalTests(text: string, appendedOnly = false) {
       const [arg, callback] = node.expression.arguments;
       if (arg?.type !== 'Literal' || typeof arg.value !== 'string') return;
       if (
-        appendedOnly &&
+        mode !== 'source' &&
         (titles.has(arg.value) ||
+          !arg.value.trim() ||
           node.expression.arguments.length !== 2 ||
           callback?.type !== 'ArrowFunctionExpression' ||
-          callback.params.length > 0 ||
+          callback.params.length > (mode === 'draft' ? 0 : 1) ||
+          callback.params.some(p => p.type !== 'Identifier') ||
           callback.body.type !== 'BlockStatement' ||
-          !directDraftSteps(text, callback.body))
+          !callback.body.body.length ||
+          (mode === 'draft' && !directDraftSteps(text, callback.body)))
       )
         return;
       titles.add(arg.value);
@@ -480,7 +523,7 @@ export function draftCaseIssue(
     );
   if (next.end !== old.end) {
     const suffix = next.end.slice(old.end.length);
-    const added = literalTests(suffix, true);
+    const added = literalTests(suffix, 'draft');
     if (
       !missing.length ||
       (!old.end.endsWith('\n') && !/^\r?\n/.test(suffix)) ||

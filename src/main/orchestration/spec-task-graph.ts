@@ -16,6 +16,8 @@ export function nodeAcceptanceLabel(
   language: string,
 ) {
   if (!item.acceptance) return '';
+  if (item.acceptance.state === 'review' && item.acceptance.previouslyPassed)
+    return language === 'en' ? 'Passed before · Recheck' : '曾通过 · 待复验';
   const labels = {
     ready: ['待执行', 'Ready'],
     waiting: ['等前置', 'Waiting'],
