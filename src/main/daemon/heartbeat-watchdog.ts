@@ -106,22 +106,28 @@ export class HeartbeatWatchdog {
     }
   }
 
-  recheckCodingScope(threadId: string, check: (taskId: string) => boolean) {
+  recheckCodingScope(
+    threadId: string,
+    check: (taskId: string, repair: boolean) => boolean,
+  ) {
     const db = this.store.db;
     const fingerprint = failureFingerprint(codingScopeConflict);
     return this.store.atomic(() => {
       const row = db
         .prepare(
-          `SELECT t.orca_task_id FROM chief_threads t
+          `SELECT t.orca_task_id,t.dispatch_id FROM chief_threads t
            JOIN chief_heartbeat_threads h ON h.id=t.id
-           WHERE t.id=? AND t.dispatch_id IS NULL AND t.orca_task_id IS NOT NULL
+           WHERE t.id=? AND t.orca_task_id IS NOT NULL
              AND t.status IN ('failed','paused') AND t.operation IS NULL
              AND h.last_signal='failed' AND h.fingerprint=? AND h.consecutive>=2
-             AND NOT EXISTS (SELECT 1 FROM orch_dispatches WHERE task_id=t.orca_task_id)
-             AND NOT EXISTS (SELECT 1 FROM chief_thread_events WHERE thread_id=t.id AND kind LIKE 'worker-%')`,
+             AND (EXISTS (SELECT 1 FROM orch_dispatches d
+                    WHERE d.id=t.dispatch_id AND d.task_id=t.orca_task_id AND d.status='completed')
+               OR (t.dispatch_id IS NULL
+                 AND NOT EXISTS (SELECT 1 FROM orch_dispatches WHERE task_id=t.orca_task_id)
+                 AND NOT EXISTS (SELECT 1 FROM chief_thread_events WHERE thread_id=t.id AND kind LIKE 'worker-%')))`,
         )
         .get(threadId, fingerprint);
-      if (!row || !check(String(row.orca_task_id))) return;
+      if (!row || !check(String(row.orca_task_id), !!row.dispatch_id)) return;
       db.prepare(
         `UPDATE chief_heartbeat_threads SET consecutive=0,fingerprint=NULL,
            last_signal='progress',last_progress=?,acted_on=NULL WHERE id=? AND fingerprint=?`,

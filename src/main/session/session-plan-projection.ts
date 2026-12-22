@@ -1543,6 +1543,7 @@ export function projectSessionPlan(
                   task.status !== 'in_progress') ||
                   (retain &&
                     (task.status === 'failed' ||
+                      (row?.status === 'paused' && task.status === 'blocked') ||
                       task.status === 'in_progress')));
               if (row?.legacyTree) missingIdentity.set(task.id, row.legacyTree);
               return row

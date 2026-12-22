@@ -10,6 +10,7 @@ import {guardCandidatePatch} from '../daemon/runtime-watchdog.ts';
 import {analyzeTestQualityInDiff} from '../core/static-gates.ts';
 import {
   prepareNodeTestMigration,
+  retainsNodeMigration,
   supplementsNodeMigration,
   missingTestTitles,
   protectTest,
@@ -19,6 +20,8 @@ import {
   readOriginalTest,
 } from '../verification/testing/node-acceptance.ts';
 import {readNodeScreenshots} from '../verification/testing/run-acceptance.ts';
+import {matchesFrozenProject} from '../verification/testing/frozen-project-records.ts';
+import {permittedSource, projectFilesCurrent, readLocalSource} from './local-task-files.ts';
 import {BrowserArtifacts} from '../verification/testing/executor.ts';
 import {projectSessionPlan} from '../session/session-plan-projection.ts';
 import {SpecWorkflowStore} from './spec-workflow-store.ts';
@@ -39,6 +42,7 @@ export interface LocalRepairRequest {
   excludeManualPrint?: boolean;
   hostOperated?: boolean;
   supplementTests?: boolean;
+  projectRoot?: boolean;
 }
 
 function localContext(store: ForgeStore, input: LocalRepairRequest) {
@@ -141,6 +145,7 @@ function localContext(store: ForgeStore, input: LocalRepairRequest) {
   ]);
   return {
     repo,
+    workflow,
     plan,
     base,
     owner,
@@ -155,6 +160,46 @@ function localContext(store: ForgeStore, input: LocalRepairRequest) {
 
 const oid = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const lines = (s: string) => s.replace(/\r\n/g, '\n');
+
+async function bindProjectFiles(
+  git: TaskGitCandidate,
+  context: ReturnType<typeof localContext>,
+  tree: string,
+) {
+  const {repo, plan} = context;
+  if (plan.rows.some(row => row.id !== plan.task.id && !plan.dependencies.has(row.id)))
+    throw Error('仅覆盖全部模块的终验任务可登记项目目录复测。');
+  const files: Record<string, string> = {};
+  for (const row of plan.rows) {
+    for (const file of row.scope ?? []) {
+      if (!permittedSource(file)) throw Error('不支持项目目录复测的文件：' + file);
+      const source = readLocalSource(repo.localPath, file, 512 * 1024);
+      const blob = await git.readTreeFile(repo.localPath, tree, file, 512 * 1024);
+      if (source === null || lines(source) !== lines(blob.toString('utf8')))
+        throw Error('项目交付文件与终验提交不一致：' + file);
+      files[file] = sha256Text(source);
+    }
+    for (const file of originalTestInputs(row, plan.rows))
+      files[file] = readOriginalTest(repo.localPath, file).sha;
+  }
+  return files;
+}
+
+async function checkProjectRoot(
+  git: TaskGitCandidate,
+  context: ReturnType<typeof localContext>,
+  files: Record<string, string>,
+) {
+  const {repo, workflow, base} = context;
+  const root = repo.localPath;
+  const dirty = await git.git(root, ['status', '--porcelain=v1', '--untracked-files=all']);
+  if (
+    (await git.git(root, ['--no-replace-objects', 'rev-parse', 'HEAD'])).trim() !== base.origin ||
+    !(await matchesFrozenProject(git, workflow, base.origin, dirty, [], Object.keys(files))) ||
+    !projectFilesCurrent(root, files)
+  )
+    throw Error('项目基线、已登记文件或工作区状态已变化。');
+}
 
 function regularFile(path: string, limit: number) {
   const stat = lstatSync(path);
@@ -234,6 +279,7 @@ async function checkLocalTree(
   tree: string,
   parent: string,
   signal?: AbortSignal,
+  projectFiles?: Record<string, string>,
 ) {
   const {repo, plan, taskTest} = context;
   const git = new TaskGitCandidate(runner);
@@ -247,7 +293,7 @@ async function checkLocalTree(
     screenshots: string[];
   }[] = [];
   const images: TestArtifact[] = [];
-  const checked = await git.verifyTree(root, worktreesRoot, parent, tree, cwd =>
+  const execute = (cwd: string) =>
     runFrozenChecks(
       runner,
       cwd,
@@ -277,9 +323,16 @@ async function checkLocalTree(
       },
       [],
       signal,
-    ),
-  );
-  const result = checked.result;
+    );
+  const checked = await git.verifyTree(root, worktreesRoot, parent, tree, execute);
+  let result = checked.result;
+  if (projectFiles && !checked.inputsChanged && !result.timedOut && result.exitCode === 0) {
+    await checkProjectRoot(git, context, projectFiles);
+    runs.length = 0;
+    images.length = 0;
+    result = await execute(root);
+    await checkProjectRoot(git, context, projectFiles);
+  }
   if (
     checked.inputsChanged ||
     result.timedOut ||
@@ -335,6 +388,7 @@ export async function recheckLocalRepair(
     receipt.tree,
     receipt.base,
     signal,
+    receipt.projectFiles,
   );
   if (
     localContext(store, input).stamp !== context.stamp ||
@@ -346,6 +400,7 @@ export async function recheckLocalRepair(
     startedAt,
     finishedAt: new Date().toISOString(),
     node: process.version,
+    projectRoot: receipt.projectFiles ? repo.localPath : undefined,
     runs,
     images,
   };
@@ -473,6 +528,20 @@ export async function verifyLocalRepair(
   const allowedInputs = [...scope, ...(plan.task.inputs ?? [])];
   const targets = new Set<string>();
   const supplement = input.supplementTests ? plan.testCases[0] : undefined;
+  const prior =
+    base.code === code
+      ? boundTaskExecution(store, sessionId, {
+          workflowId,
+          code,
+          taskId: plan.taskId,
+        })
+      : undefined;
+  const sameLocalBase =
+    prior?.unchanged &&
+    prior.receipt?.local &&
+    prior.id === owner.linkedThreadId &&
+    prior.receipt.commitSha === parent &&
+    prior.receipt.tree === owner.integratedTree;
   if (input.supplementTests) {
     if (
       !supplement ||
@@ -481,22 +550,11 @@ export async function verifyLocalRepair(
       plan.testCases.length !== 1
     )
       throw Error('补充回归只允许修改单个已登记的原测试目标。');
-    if (base.code === code) {
-      const prior = boundTaskExecution(store, sessionId, {
-        workflowId,
-        code,
-        taskId: plan.taskId,
-      });
-      if (
-        owner.acceptance?.state !== 'failed' ||
-        !prior?.unchanged ||
-        !prior.receipt?.local ||
-        prior.id !== owner.linkedThreadId ||
-        prior.receipt.commitSha !== parent ||
-        prior.receipt.tree !== owner.integratedTree
-      )
-        throw Error('仅可在最新本地验证提交被独立复核退回后补充回归。');
-    }
+    if (
+      base.code === code &&
+      (owner.acceptance?.state !== 'failed' || !sameLocalBase)
+    )
+      throw Error('仅可在最新本地验证提交被独立复核退回后补充回归。');
   }
   for (const original of originals) {
     const file = 'tests/' + original.file;
@@ -506,14 +564,28 @@ export async function verifyLocalRepair(
           'utf8',
         )
       : null;
+    const retained = !changed.includes(file);
     const migrated = prepareNodeTestMigration(
       original.content,
       allowedInputs,
       plan.testCases,
-      supplement ? null : previous,
+      supplement || retained ? null : previous,
     );
+    if (retained) {
+      const suite = plan.testCases.find(s => s.files.includes(file));
+      if (
+        supplement ||
+        !sameLocalBase ||
+        !suite ||
+        !content ||
+        content !== previous ||
+        !migrated ||
+        !retainsNodeMigration(migrated, suite.key, content)
+      )
+        throw Error('未修改的测试必须匹配本任务最新的完整迁移回执。' + file);
+      continue;
+    }
     if (
-      !changed.includes(file) ||
       !content ||
       !migrated ||
       (supplement
@@ -535,6 +607,9 @@ export async function verifyLocalRepair(
     missingTestTitles(plan.testCases, outputs).length
   )
     throw Error('不得修改未授权测试、证据或遗漏主责用例。');
+  const projectFiles = input.projectRoot
+    ? await bindProjectFiles(git, context, tree)
+    : undefined;
   const {result, runs, images} = await checkLocalTree(
     runner,
     worktreesRoot,
@@ -544,6 +619,7 @@ export async function verifyLocalRepair(
     signal,
   );
   await checkSource();
+  if (projectFiles) await checkProjectRoot(git, context, projectFiles);
   const id = 'local-check-' + randomUUID();
   const now = new Date().toISOString();
   const binding = {
@@ -578,6 +654,7 @@ export async function verifyLocalRepair(
       command: taskTest,
       changed,
       runs,
+      projectFiles,
       hostOperated: input.hostOperated || undefined,
       supplementTests: input.supplementTests || undefined,
       excludedManualCheck: input.excludeManualPrint

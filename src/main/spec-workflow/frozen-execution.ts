@@ -19,6 +19,7 @@ import {
 } from '../orchestration/spec-task-graph.ts';
 import {fixedLoopbackPort} from './static-entry-verification.ts';
 import {
+  codingScopeConflict,
   initialTask,
   inheritedTests,
   regressionMigration,
@@ -30,6 +31,7 @@ import {
 } from './initial-verification.ts';
 import {compactInspectionTask} from './compact-acceptance.ts';
 import {isSafeRelativeFilePath} from './scoped-file-path.ts';
+import {projectFilesCurrent} from './local-task-files.ts';
 
 export function frozenVisualCards(wf: RequirementSpecWorkflow) {
   const manifest = wf.freezeManifest;
@@ -483,6 +485,10 @@ export function boundTaskExecution(
             row.checkpoint,
           )
         : undefined;
+    const projectFiles: Record<string, string> | undefined = local
+      ? cp.localCheck.projectFiles
+      : undefined;
+    if (projectFiles && !projectFilesCurrent(repo.localPath, projectFiles)) return;
     const executor =
       local ??
       (typeof row.worker === 'string' && row.mode !== 'local_verification'
@@ -508,6 +514,7 @@ export function boundTaskExecution(
     return {
       executor,
       local: !!local,
+      projectFiles,
       raw: row.checkpoint,
       eventId: Number(row.checkpoint_id),
       revision: repo.verifyCommandRevision ?? 0,
@@ -535,10 +542,34 @@ export function boundTaskExecution(
       verified,
     );
   const unchanged = !!verified && (!row.newer_writer || emptyRepair);
+  const pausedAtScopeGate =
+    thread.status === 'paused' &&
+    !!verified &&
+    !row.newer_writer &&
+    !!store.db
+      .prepare(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='chief_heartbeat_threads'",
+      )
+      .get() &&
+    !!store.db
+      .prepare(
+        `SELECT 1 FROM chief_heartbeat_threads h
+         JOIN chief_thread_events e ON e.id=(SELECT max(id) FROM chief_thread_events
+           WHERE thread_id=h.id AND id>? AND kind='route-blocked')
+         WHERE h.id=? AND h.last_signal='failed' AND h.fingerprint=? AND h.consecutive>=2
+           AND h.checkpoint_id=? AND json_extract(e.data_json,'$.effect')='freeze_and_consult_critic'
+           AND json_extract(e.data_json,'$.reasonCodes')='["repeated_error_fingerprint"]'`,
+      )
+      .get(
+        verified.eventId,
+        thread.id,
+        sha256Text(codingScopeConflict),
+        'slice-' + verified.commitSha.slice(0, 12),
+      );
   const rejectedDispatch =
     !!verified &&
     !row.newer_writer &&
-    thread.status === 'failed' &&
+    (thread.status === 'failed' || pausedAtScopeGate) &&
     !!store.db
       .prepare(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='orch_dispatches'",

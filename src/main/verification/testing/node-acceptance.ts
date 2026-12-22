@@ -1751,7 +1751,7 @@ export async function verifyPlanNode(input: {
         outputs.length +
         ' 个不同产物，单步最多 16 个。请按验收目标拆开复核。',
     );
-  const files: Record<string, string> = {};
+  const files: Record<string, string> = {...checkpoint?.projectFiles};
   let remaining = 64 * 1024 * 1024;
   const read = (file: string, limit = 5600) => {
     const result = readArtifact(scope.workspace, file);

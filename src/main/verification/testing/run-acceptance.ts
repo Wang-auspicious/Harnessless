@@ -1,5 +1,5 @@
 import {
-  frozenProjectRecord,
+  matchesFrozenProject,
   verifiedArchive,
 } from './frozen-project-records.ts';
 import {BrowserArtifacts, MAX_TEST_ARTIFACTS} from './executor.ts';
@@ -731,11 +731,6 @@ export class RunAcceptance {
         const archived = Object.keys(
           verifiedArchive(this.store, sessionId, wf.id, root),
         );
-        const allowed = new Set(
-          [...manifest.files.map(f => f.relPath), ...archived].map(
-            f => '?? ' + f,
-          ),
-        );
         if (
           !bound?.receipt ||
           bound.id !== last.id ||
@@ -743,14 +738,10 @@ export class RunAcceptance {
           state.latest?.commit !== cp.commit ||
           !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(cp.commit) ||
           state.checkpoints.some(item => item.origin !== revision) ||
-          dirty
-            .split(/\r?\n/)
-            .some(
-              line =>
-                line &&
-                !allowed.has(line) &&
-                !frozenProjectRecord(wf, line, !!archived.length),
-            ) ||
+          !(await matchesFrozenProject(
+            this.git, wf, revision, dirty, archived,
+            Object.keys(bound.receipt.projectFiles ?? {}),
+          )) ||
           rootKey(await this.git.commonDirectory(path)) !==
             rootKey(await this.git.commonDirectory(root)) ||
           (await this.git.git(path, ['rev-parse', 'HEAD'])).trim() !==
@@ -1748,6 +1739,7 @@ export class RunAcceptance {
       args => this.git.git(workflow.workspacePath, args),
       baseline,
       revision,
+      plan.suites,
     );
     const visual = integrated
       ? this.store.getMeta<{
@@ -1825,6 +1817,7 @@ export class RunAcceptance {
           args => this.git.git(workflow.workspacePath, args),
           baseline,
           earlier.revision,
+          plan.suites,
         );
         const conflict = sourceDispute(parts, earlierParts, formal, earlier);
         if (conflict && openFindings[0]!.criterionId) {
@@ -1875,8 +1868,8 @@ export class RunAcceptance {
           (await git(['merge-base', formal.revision, revision])).trim() ===
             formal.revision;
         if (ancestors) {
-          const original = await reviewParts(git, baseline, formal.revision);
-          const prior = await reviewParts(git, baseline, earlier.revision);
+          const original = await reviewParts(git, baseline, formal.revision, plan.suites);
+          const prior = await reviewParts(git, baseline, earlier.revision, plan.suites);
           const conflict = sourceDispute(original, prior, formal, earlier);
           if (conflict && original[conflict.index] === parts[conflict.index]) {
             const paired = pairSourceWithChecks(

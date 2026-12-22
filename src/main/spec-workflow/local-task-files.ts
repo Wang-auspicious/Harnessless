@@ -113,6 +113,21 @@ export function permittedSource(file: string) {
   return SOURCE.test(file) && permittedBuildPath(file);
 }
 
+export function projectFilesCurrent(
+  root: string,
+  files: Readonly<Record<string, string>>,
+) {
+  try {
+    return Object.entries(files).every(([file, sha]) => {
+      if (!permittedSource(file)) return false;
+      const source = readLocalSource(root, file, 512 * 1024);
+      return source !== null && sha256Text(source) === sha;
+    });
+  } catch {
+    return false;
+  }
+}
+
 export function mentionsFile(text: string, file: string) {
   const escaped = file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return new RegExp(

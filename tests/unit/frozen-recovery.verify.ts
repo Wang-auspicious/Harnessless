@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import {
   parseFileEdits,
   prepareNodeTestMigration,
+  retainsNodeMigration,
   supplementsNodeMigration,
   relocateNodeTest,
   reportedMissingDraft,
@@ -62,6 +63,12 @@ test('migration rebases only declared Node imports into a new matching test', ()
   assert.equal(append(combined), undefined);
   const addition = "test('extra', async t => { assert.ok(t); });\n";
   const update = combined.slice(0, -4) + addition + '});\n';
+  assert.equal(retainsNodeMigration(expected, 'App/State', update), true);
+  assert.equal(retainsNodeMigration(expected, 'Other', update), false);
+  assert.equal(
+    retainsNodeMigration(expected, 'App/State', update.replace('app(html)', 'app(null)')),
+    false,
+  );
   const valid = (after: string) =>
     supplementsNodeMigration(expected, 'App/State', combined, after);
   assert.equal(valid(update), true);

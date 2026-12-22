@@ -49,6 +49,7 @@ import {
   turnHostPermission,
 } from '../session/project-operation-permission.ts';
 import {
+  boundTaskExecution,
   frozenExecution,
   integrationState,
   independentRetryBase,
@@ -7682,12 +7683,29 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       ) {
         const taskId = master.chiefHeartbeat.recheckCodingScope(
           thread.id,
-          id => {
+          (id, repair) => {
             const task = master.orchestration.getTask(id);
-            if (!task || task.status !== 'ready') return false;
+            if (!task || task.status !== (repair ? 'completed' : 'ready'))
+              return false;
             const {binding, frozen} = checkCodingScope(thread, task);
             if (!frozen?.taskTest || frozen.workflowId !== binding.workflowId)
               return false;
+            if (repair) {
+              const execution = boundTaskExecution(store, thread.sessionId, {
+                ...frozen,
+                code: frozen.task.id,
+              });
+              if (
+                execution?.id !== thread.id ||
+                !execution.unchanged ||
+                !execution.retainedFailure ||
+                !execution.receipt ||
+                execution.receipt.commitSha !==
+                  failedCheckpoint(thread)?.previousCommit ||
+                history(thread.id, 'node-repair').length >= 2
+              )
+                return false;
+            }
             master.runAcceptance.admitDispatch(task, binding);
             return true;
           },

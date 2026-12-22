@@ -16,6 +16,7 @@ export async function reviewParts(
   git: (args: string[]) => Promise<string>,
   base: string,
   head: string,
+  suites?: ReadonlyMap<string, TestPlan>,
 ) {
   const flags = ['diff', '--no-ext-diff', '--no-textconv', '--no-renames'];
   const raw = await git([...flags, base, head, '--']);
@@ -33,6 +34,13 @@ export async function reviewParts(
   if (paths.length > 64 || new Set(paths).size !== paths.length)
     throw Error('Split this candidate before review');
   const parts: string[] = [];
+  const nodeTests = new Set(
+    [...(suites?.values() ?? [])].flatMap(s =>
+      s.framework === 'node' && !s.double && Object.keys(s.acceptanceCases).length
+        ? s.files
+        : [],
+    ),
+  );
   for (const path of paths) {
     if (!path || /[\r\n]/.test(path)) throw Error('Invalid change inventory');
     const section = await git([
@@ -43,19 +51,23 @@ export async function reviewParts(
       '--',
       path,
     ]);
+    const fileLimit = nodeTests.has(path) &&
+      section.startsWith('diff --git a/' + path + ' b/' + path + '\nnew file mode 100644\n')
+        ? 2 * limit : limit;
     if (
       !section.startsWith('diff --git ') ||
-      section.length > limit ||
+      section.length > fileLimit ||
       /output truncated/i.test(section)
     )
       throw Error('Missing or oversized file diff');
     const safe = redactEvidence(section);
-    if (safe.length > limit) throw Error('Oversized redacted diff');
+    if (safe.length > fileLimit) throw Error('Oversized redacted diff');
     const prev = parts.at(-1);
     if (!prev || prev.length + safe.length + 1 > limit) parts.push(safe);
     else parts[parts.length - 1] = prev + '\n' + safe;
   }
-  if (parts.length > 12) throw Error('Candidate exceeds the batch budget');
+  if (parts.reduce((n, part) => n + Math.ceil(part.length / limit), 0) > 12)
+    throw Error('Candidate exceeds the batch budget');
   return parts;
 }
 export function suiteAssignments(suites: ReadonlyMap<string, TestPlan>) {

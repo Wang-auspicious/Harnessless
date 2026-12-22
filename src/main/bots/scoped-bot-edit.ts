@@ -288,6 +288,21 @@ export function browserDraftIssue(
   return protectedTestIssue(before, after);
 }
 
+export function retainsNodeMigration(
+  source: string,
+  suite: string,
+  content: string,
+) {
+  const original = source.replace(/\r\n/g, '\n');
+  const text = content.replace(/\r\n/g, '\n');
+  const opening =
+    ";require('node:test').describe(" + JSON.stringify(suite) + ', () => {\n';
+  return (
+    text.startsWith(original) ||
+    (text.includes('\n' + opening + original + '\n') && text.endsWith('});\n'))
+  );
+}
+
 export function supplementsNodeMigration(
   source: string,
   suite: string,
@@ -302,13 +317,7 @@ export function supplementsNodeMigration(
   let prefix = before;
   let suffix = '';
   if (previous !== null && !before.startsWith(original)) {
-    const opening =
-      ";require('node:test').describe(" + JSON.stringify(suite) + ', () => {\n';
-    if (
-      !before.includes('\n' + opening + original + '\n') ||
-      !before.endsWith(end)
-    )
-      return false;
+    if (!retainsNodeMigration(original, suite, before)) return false;
     prefix = before.slice(0, -end.length);
     suffix = end;
   }
