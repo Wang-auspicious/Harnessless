@@ -8,6 +8,7 @@ import type {
   QualityExecution,
 } from '../../../shared/quality-acceptance.ts';
 import type {RequirementSpecWorkflow} from '../../../shared/spec-workflow.ts';
+import {VerificationCheckoutPending} from '../../git/task-git-candidate.ts';
 import {readAcceptancePlan} from './acceptance-plan.ts';
 import type {RunAcceptance} from './run-acceptance.ts';
 
@@ -29,6 +30,7 @@ export async function executeAcceptancePipeline(input: {
     executions: readonly QualityExecution[],
   ) => Promise<string | import('./review-batches.ts').BatchReply[]>;
   diagnose?: import('./assertion-diagnosis.ts').DiagnoseAssertion;
+  reviewNode?: (taskId: string) => Promise<{ok: boolean; reason?: string} | undefined>;
   signal?: AbortSignal;
 }) {
   const {workflow, sessionId, orch, acceptance, signal} = input;
@@ -37,7 +39,18 @@ export async function executeAcceptancePipeline(input: {
     workflow.requirements.map(r => r.reqId),
   );
   const workflowId = workflow.id;
-  const revision = await acceptance.baseline(sessionId, workflowId);
+  let revision: string;
+  try {
+    revision = await acceptance.baseline(sessionId, workflowId);
+  } catch (error) {
+    if (!(error instanceof VerificationCheckoutPending)) throw error;
+    return {
+      ok: false,
+      status: 'VERIFICATION_PENDING',
+      workflowId,
+      next: error.message,
+    };
+  }
   const steps: VerificationStep[] = [];
   function stage(
     stage: QualityTaskBinding['stage'],
@@ -180,7 +193,21 @@ export async function executeAcceptancePipeline(input: {
       }
     }
   }
-  const card = await acceptance.card(sessionId, system);
+  let card = await acceptance.card(sessionId, system);
+  let nodeReason: string | undefined;
+  if (input.reviewNode && card.status === 'BLOCKED' && card.evidence?.decision === 'PASS') {
+    for (const id of card.pendingNodes ?? []) {
+      signal?.throwIfAborted();
+      if (!workflow.taskBindings?.some(t => t.code === id) || !card.pendingNodes?.includes(id)) continue;
+      const receipt = await input.reviewNode(id);
+      if (!receipt) break;
+      card = await acceptance.card(sessionId, system);
+      if (!receipt.ok || card.status !== 'BLOCKED' || card.evidence?.decision !== 'PASS') {
+        if (!receipt.ok) nodeReason = receipt.reason;
+        break;
+      }
+    }
+  }
   const stages = card.stages ?? [];
   const blocked = stages.filter(s => s.evidenceId && s.decision !== 'PASS');
   const repairs = blocked.length
@@ -205,7 +232,7 @@ export async function executeAcceptancePipeline(input: {
     taskId: system,
     status: card.status,
     decision: blocked[0]?.decision ?? card.evidence?.decision ?? 'NOT_RUN',
-    reason: blocked.map(s => s.reason).join(' · ') || card.evidence?.reason,
+    reason: nodeReason || blocked.map(s => s.reason).join(' · ') || card.evidence?.reason,
     evidenceId: card.evidence?.id ?? null,
     rework,
     ...(blocked.some(s => s.budget?.reason) && !repairs.length
@@ -216,7 +243,9 @@ export async function executeAcceptancePipeline(input: {
     ...(card.pendingNodes?.length
       ? {
           pendingNodes: card.pendingNodes,
-          next: 'System checks passed. Call qa_acceptance_run mode=node for the pending task IDs in dependency order, then check the human acceptance card. Do not repeat the same system checks.',
+          next: nodeReason
+            ? 'Review the remaining node findings and supplement only missing evidence or fix the affected scope. Keep the system results.'
+            : 'System checks passed. Call qa_acceptance_run mode=node for the pending task IDs in dependency order, then check the human acceptance card. Do not repeat the same system checks.',
         }
       : {}),
     ...(repairs.length

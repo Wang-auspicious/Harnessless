@@ -1,3 +1,4 @@
+import {posix} from 'node:path';
 import {parse, type Program} from 'acorn';
 import type {
   QualityExecution,
@@ -99,7 +100,7 @@ export function referencedSuiteFile(
     .find(
       file =>
         summary.startsWith(file) &&
-        /^`?\s*(?:[:：]|的)/u.test(summary.slice(file.length)),
+        /^`?(?:\s*[:：的]|\s+[\w.$]+\s*[:：])/u.test(summary.slice(file.length)),
     );
 }
 
@@ -234,8 +235,6 @@ export function browserRecheck(
   return target;
 }
 
-// A reviewer may see a different suite than the one carrying the frozen assertion.
-// Provide the actual added lines to a fresh reviewer without inventing a repair diff.
 // Keep the full new file in its own batch, but send complete assigned tests with a cross-suite dispute.
 function assignedNodeCases(diff: string, title: string) {
   const hunk = /^@@ -0,0 \+1,(\d+) @@[^\n]*\n/m.exec(diff);
@@ -246,8 +245,13 @@ function assignedNodeCases(diff: string, title: string) {
   if (Number(hunk[1]) !== lines.length || lines.some(l => !l.startsWith('+')))
     return;
   const sections: string[] = [];
+  const functions = new Map<string, string[]>();
   function visit(body: Readonly<Program['body']>) {
     for (const item of body) {
+      if (item.type === 'FunctionDeclaration' && item.id && item.loc) {
+        const {start,end} = item.loc;
+        functions.set(item.id.name,lines.slice(start.line-1,end.line));
+      }
       if (
         item.type !== 'ExpressionStatement' ||
         !item.loc ||
@@ -297,7 +301,97 @@ function assignedNodeCases(diff: string, title: string) {
   } catch {
     return;
   }
-  return sections.length ? sections.join('\n') : undefined;
+  if (!sections.length) return;
+  const selected = sections.join('\n');
+  const called = new Set([...selected.matchAll(/\b([\w$]+)\s*\(/g)].map(m => m[1]));
+  for (const [name, body] of functions) {
+    if (!called.has(name)) continue;
+    const anchors = body.filter(line => /^\+\s*(?:await\s+)?assert\b|require\.resolve\(|\.goto\(|Page\.navigate/.test(line));
+    if (anchors.length)
+      sections.push(['@@ ' + name + ' (selected lines) @@', ...anchors].join('\n'));
+  }
+  return sections.join('\n');
+}
+
+function linkedNodeSources(
+  parts: readonly string[],
+  index: number,
+  file: string,
+  testDiff: string,
+  suites: ReadonlyMap<string, TestPlan>,
+) {
+  const tests = new Set([...suites.values()].flatMap(s => s.files));
+  const imports = new Set(
+    [...testDiff.matchAll(/^\+.*?(?:\brequire\s*\(\s*|\bfrom\s*)['"](\.{1,2}\/[\w./-]+\.[cm]?js)['"]/gm)]
+      .map(m => posix.join(posix.dirname(file), m[1]!)),
+  );
+  const excerpts: Record<string, string> = {};
+  let size = parts[index]!.length;
+  const capacity = Math.ceil(size / limit) * limit;
+  for (const [i, part] of parts.entries()) {
+    if (i === index) continue;
+    for (const diff of part.split(/\n(?=diff --git )/)) {
+      const path = /^diff --git a\/([\w./-]+) b\/\1\r?\nnew file mode 100(?:644|755)\r?\n/.exec(diff)?.[1];
+      if (!path || !imports.has(path) || tests.has(path) || size + diff.length + 1 > capacity) continue;
+      excerpts[path] = diff;
+      size += diff.length + 1;
+    }
+  }
+  return excerpts;
+}
+
+export function linkedReviewSources(parts: readonly string[], suites: ReadonlyMap<string, TestPlan>) {
+  return parts.map((part, index) => {
+    const files = [...suites.values()].flatMap(s => s.framework === 'node' && !s.double
+      ? s.files.filter(file => part.includes('diff --git a/' + file + ' b/' + file + '\n')) : []);
+    if (files.length !== 1) return;
+    const source = linkedNodeSources(parts, index, files[0]!, part, suites);
+    return Object.keys(source).length ? source : undefined;
+  });
+}
+
+// A fresh review can find a gap in the assigned suite before it reaches the disputed batch.
+export function linkedCoverageDispute(
+  parts: readonly string[],
+  suites: ReadonlyMap<string, TestPlan>,
+  current: QualityExecution,
+  preceding: QualityExecution,
+  sources: ReturnType<typeof linkedReviewSources>,
+) {
+  if (current.charge !== 'recheck' || current.decision !== 'REVIEW_REQUIRED' ||
+      current.taskId !== preceding.taskId || current.specDigest !== preceding.specDigest ||
+      current.environment !== preceding.environment || current.revision !== preceding.revision ||
+      current.tree !== preceding.tree) return;
+  const earlier = coverageSupplement(parts, suites, preceding, current.revision, current.tree, current.environment);
+  if (!earlier) return;
+  const pending = current.findings?.filter(f => !f.verification) ?? [];
+  const added = pending.filter(f => f.openedBy === current.id);
+  const carried = pending.filter(f => f.openedBy === preceding.id);
+  if (added.length !== 1 || carried.length + 1 !== pending.length ||
+      carried.length !== Object.keys(earlier.evidence).length ||
+      !carried.every(f => Object.hasOwn(earlier.evidence, f.id) && preceding.findings?.some(
+        old => old.id === f.id && old.summary === f.summary && old.criterionId === f.criterionId &&
+          f.criterionId === added[0]!.criterionId && old.openedRevision === f.openedRevision,
+      ))) return;
+  const issue = added[0]!;
+  const file = referencedSuiteFile(issue, suites);
+  const assigned = suiteAssignments(suites).find(a => a.id === issue.criterionId && file && a.files.includes(file));
+  const suite = assigned && suites.get(assigned.suite);
+  if (!file || !assigned || suite?.framework !== 'node' || suite.double ||
+      issue.openedRevision !== current.revision || !Object.hasOwn(earlier.excerpts, file)) return;
+  const index = parts.findIndex(p => p.includes('diff --git a/' + file + ' b/' + file + '\n'));
+  const linked = sources[index];
+  if (!linked || index === earlier.index) return;
+  const lines = Object.values(linked).flatMap(d => d.split(/\r?\n/).map(l => l.trimEnd())
+    .filter(l => /^\+\s*[^+/\s]/.test(l) && /\p{L}/u.test(l)));
+  const testBlock = parts[index]!.split(/\n(?=diff --git )/).find(diff =>
+    diff.startsWith('diff --git a/' + file + ' b/' + file + '\n'));
+  if (!testBlock) return;
+  const excerpt = assignedNodeCases(testBlock, assigned.id) ?? assignedNodeCases(testBlock, assigned.title);
+  if (!excerpt) return;
+  const assertions = excerpt.split(/\r?\n/).map(l => l.trimEnd()).filter(l => /^\+\s*(?:await\s+)?assert\b/.test(l));
+  if (!lines.length || !assertions.length) return;
+  return {earlier, index, id: issue.id, lines, assertions};
 }
 
 export function coverageSupplement(
@@ -311,7 +405,8 @@ export function coverageSupplement(
   if (
     parts.length < 2 ||
     previous?.decision !== 'REVIEW_REQUIRED' ||
-    previous.charge !== 'formal' ||
+    (previous.charge !== 'formal' && !(previous.charge === 'recheck' &&
+      previous.findings?.some(f => f.openedBy !== previous.id && f.verification?.evidenceId === previous.id))) ||
     previous.revision !== revision ||
     previous.tree !== tree ||
     previous.environment !== environment ||
@@ -330,6 +425,8 @@ export function coverageSupplement(
   const evidence: Record<string, string[]> = {};
   let rejected: number | undefined;
   for (const issue of previous.findings) {
+    if (issue.verification && issue.openedRevision === revision && issue.openedBy !== previous.id &&
+        issue.verification.evidenceId === previous.id) continue;
     if (
       issue.openedRevision !== revision ||
       issue.openedBy !== previous.id ||
@@ -524,8 +621,14 @@ export function batchInput(input: Review, index: number) {
       ? {...input, sourceEvidence: input.dispute}
       : {...input, openFindings: []};
   if (!input.supplement) return input;
+  const linked = input.supplement.linked;
+  if (linked?.index === index)
+    return {...input, coverageLines: {[linked.id]: linked.assertions},
+      linkedLines: linked.lines,
+      openFindings: input.openFindings.filter(f => f.id === linked.id)};
   if (index === input.supplement.index)
-    return {...input, coverageLines: input.supplement.evidence};
+    return {...input, coverageLines: input.supplement.evidence,
+      openFindings: input.openFindings.filter(f => f.id !== linked?.id)};
   return {...input, openFindings: []};
 }
 

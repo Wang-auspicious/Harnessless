@@ -60,6 +60,8 @@ import {
   nodeAssertionExcerpts,
   type BrowserRecheck,
   coverageSupplement,
+  linkedReviewSources,
+  linkedCoverageDispute,
   sourceDispute,
   pairSourceWithChecks,
   referencedSuiteFile,
@@ -730,14 +732,6 @@ export class RunAcceptance {
           state.latest?.commit !== cp.commit ||
           !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(cp.commit) ||
           state.checkpoints.some(item => item.origin !== revision) ||
-          !(await matchesFrozenProject(
-            this.git,
-            wf,
-            revision,
-            dirty,
-            archived,
-            Object.keys(bound.receipt.projectFiles ?? {}),
-          )) ||
           rootKey(await this.git.commonDirectory(path)) !==
             rootKey(await this.git.commonDirectory(root)) ||
           (await this.git.git(path, ['rev-parse', 'HEAD'])).trim() !==
@@ -751,7 +745,16 @@ export class RunAcceptance {
           ).trim() ||
           (
             await this.git.git(root, ['rev-parse', cp.commit + '^{tree}'])
-          ).trim() !== cp.tree
+          ).trim() !== cp.tree ||
+          !(await matchesFrozenProject(
+            this.git,
+            wf,
+            revision,
+            dirty,
+            archived,
+            Object.keys(bound.receipt.projectFiles ?? {}),
+            cp.commit,
+          ))
         )
           return conflict('Frozen integration receipt, base or tree changed');
         await this.git.git(root, [
@@ -2037,6 +2040,20 @@ export class RunAcceptance {
       for (const result of proof.measurements ?? [])
         measurements.set(result.criterionId, result);
     }
+    const imports = linkedReviewSources(parts, plan.suites);
+    const history = previous?.charge === 'recheck' && previous.taskId === taskId
+      ? this.attempts(taskId) : [];
+    const prior = history[1];
+    const linked = previous && prior && history[0]?.id === previous.id &&
+      previous.environment === environment && previous.tree === tree && previous.revision === revision
+      ? linkedCoverageDispute(parts, plan.suites, previous, prior, imports) : undefined;
+    const supplement = linked?.earlier ?? coverageSupplement(
+      parts, plan.suites, previous, revision, tree, environment,
+    );
+    const last = history[linked ? 2 : 1];
+    const resolvedSupplement = supplement && last && last.specDigest === specDigest &&
+      (linked ? prior : previous)?.findings?.some(f => f.openedBy === last.id && f.verification?.evidenceId === (linked ? prior : previous)?.id)
+      ? coverageSupplement(parts, plan.suites, last, revision, tree, environment) : undefined;
     return {
       environment,
       measurements: [...measurements.values()],
@@ -2049,14 +2066,8 @@ export class RunAcceptance {
       assignments: suiteAssignments(plan.suites),
       browserEvidence,
       dispute,
-      supplement: coverageSupplement(
-        parts,
-        plan.suites,
-        previous,
-        revision,
-        tree,
-        environment,
-      ),
+      imports,
+      supplement: supplement && {...supplement, linked, resolvedSupplement},
       diff: parts[0]!,
       parts,
       integrated,

@@ -143,6 +143,7 @@ export async function matchesFrozenProject(
   dirty: string,
   archived: readonly string[],
   projectFiles: readonly string[] = [],
+  candidate?: string,
 ) {
   const allowed = new Set(
     [
@@ -159,6 +160,8 @@ export async function matchesFrozenProject(
         !allowed.has(line) &&
         !frozenProjectRecord(wf, line, !!archived.length, projectFiles),
     );
+  if (candidate && extra.length)
+    await git.assertVerificationIdle(wf.workspacePath, candidate, extra);
   return (
     !extra.length ||
     (!!projectFiles.length &&

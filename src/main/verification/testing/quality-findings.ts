@@ -251,6 +251,7 @@ export function reviewFindings(
       Record<string, {name: string; lines: readonly string[]}>
     >;
     coverageLines?: Readonly<Record<string, readonly string[]>>;
+    linkedLines?: readonly string[];
     openFindings: readonly QualityFinding[];
   },
   response: string,
@@ -341,6 +342,8 @@ export function reviewFindings(
       issue?.kind === 'verification' &&
       issue.openedRevision === input.revision &&
       input.coverageLines?.[issue.id]?.includes(quoted) &&
+      (!input.linkedLines || (input.linkedLines.includes(check.context) &&
+        check.context !== quoted && typeof check.rationale === 'string' && check.rationale.trim().length >= 24)) &&
       typeof check.rationale === 'string' &&
       check.rationale.trim().length >= 12;
     if (
@@ -385,6 +388,7 @@ export function reviewFindings(
                 ].join(' · ')
               : coverage
                 ? 'Same candidate, additional test evidence: ' +
+                  (input.linkedLines ? check.context + ' · ' : '') +
                   check.evidence +
                   ' · ' +
                   check.rationale
