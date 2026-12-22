@@ -54,6 +54,32 @@ test('source decisions, atomic coverage and evidence are bound to the original p
       rawRequest: 'Reserve',
       sourcePost: await post(text),
     });
+    const journal = host.master.sessionRunner.journalStore;
+    const decision = journal.upsertStreamItem({
+      sessionId: session.id,
+      channelId,
+      turnId: 'technical-review',
+      attemptId: 1,
+      kind: 'decision_prompt',
+      itemKey: 'repair',
+      status: 'pending',
+      payload: {
+        workflowId: original.id,
+        repairRound: 3,
+        question: '已修订 2 次，是否再修订一次？',
+        options: [{id: 'repair-once', label: '追加一次定向修订与复评'}],
+      },
+    });
+    journal.resolveDecisionEntry(session.id, decision.entryId, {
+      optionId: 'repair-once',
+    });
+    const confirmation = await post(
+      '决策确认：追加一次定向修订与复评\n问题：已修订 2 次，是否再修订一次？',
+    );
+    assert.equal(
+      service.recordUserInput(original.id, confirmation).userInput?.digest,
+      original.userInput?.digest,
+    );
     const next = service.recordUserInput(
       original.id,
       await post('Remove email from scope.'),

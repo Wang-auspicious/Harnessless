@@ -37,7 +37,7 @@ export const taskOwnership =
 
 const taskInputs =
   'Use inputs only for existing read-only project data, source files or check scripts. Never list change documents, package manifests or writable files there. Specifications are provided separately. In JSON use [] for absent inputs or generated outputs. In Markdown omit empty inputs and generated tags.';
-export const taskCheckFormat = `${taskInputs} Use one direct verify command of at most ${MAX_VERIFY_LENGTH} characters. The host parses && into direct steps and never sends the chain to a shell. Put longer checks in a scoped project script and grouped scenarios in test.md. ${backgroundAcceptanceInstructions}`;
+export const taskCheckFormat = `${taskInputs} Use one direct verify command of at most ${MAX_VERIFY_LENGTH} characters. The host parses && into direct steps and never sends the chain to a shell. Assert this task's actual outputs. For HTML/CSS, use a scoped script that checks the markup and styles. A syntax check alone proves no behavior. Put longer checks in a scoped project script and grouped scenarios in test.md. ${backgroundAcceptanceInstructions}`;
 const line = dslString(1200, 1, /^[^\r\n]+$/);
 const taskFile = dslString(200, 1, /^[^\s,;|:<>]+$/);
 const fileList = dslOptional(dslArray(taskFile));

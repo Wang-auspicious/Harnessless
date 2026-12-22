@@ -75,7 +75,15 @@ test('two distinct rejected repairs exhaust the same stage across partial receip
   assert.equal(
     reviewBudgetExhausted([
       ...history,
-      {...first, round: 11, documentDigest: 'b'},
+      {...first, round: 11, documentDigest: 'c', requirementDigest: 'updated'},
+    ]),
+    false,
+  );
+  assert.equal(
+    reviewBudgetExhausted([
+      ...history,
+      {...first, round: 11, documentDigest: 'c', panelComplete: false},
+      {...first, round: 12, documentDigest: 'b'},
     ]),
     false,
   );
@@ -292,6 +300,11 @@ test('T1 consolidates hands-on checks after the full dependency graph and preser
   assert.deepEqual(compactTestIssues(narrative, rows, '1.3.1'), [
     '1.2.1 · test.md:2',
   ]);
+  page.verify = 'node --check engine.js';
+  assert.throws(() => render(true), /1\.2\.1 仅检查语法/);
+  page.verify = 'node node_modules/@playwright/test/cli.js install chromium';
+  assert.throws(() => render(true), /1\.2\.1 开发阶段/);
+  page.verify = 'node --test tests/page.test.js';
   app.deps = ['engine'];
   assert.throws(() => render(true), /依赖全部模块/);
 });

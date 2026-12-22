@@ -141,6 +141,23 @@ export function bindInput(
       w.workspacePath,
     );
     if (last.position >= next.position) invalid('SOURCE_ORDER');
+    // A host-posted repair choice must not restart requirements review.
+    if (
+      next.text.startsWith('决策确认：') &&
+      db
+        .prepare(
+          `SELECT 1 FROM session_journal_entries
+         WHERE session_id=? AND channel_id=? AND kind='decision_prompt'
+         AND status='resolved' AND superseded_by_attempt_id IS NULL
+         AND json_extract(payload_json,'$.workflowId')=?
+         AND json_extract(payload_json,'$.repairRound')>0
+         AND json_extract(payload_json,'$.chosenOptionId') IN ('repair-once','pause')
+         AND '决策确认：'||json_extract(payload_json,'$.chosenLabel')||char(10)||
+             '问题：'||json_extract(payload_json,'$.question')=? LIMIT 1`,
+        )
+        .get(sessionId, channelId, w.id, next.text)
+    )
+      return prior;
     checkInputSize(messages.map(x => x.text).join('\n') + '\n' + next.text);
   }
   const v: UserInputVersion = {

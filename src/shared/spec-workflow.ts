@@ -115,7 +115,25 @@ export interface SpecReviewParticipant {
   readonly vendorFamily: string;
 }
 
+export interface ChiefReviewDecision {
+  readonly actor: 'chief-supervisor';
+  readonly verdict: 'accept' | 'repair';
+  readonly decidedAt: string;
+  readonly reviewDigest: string;
+  readonly originalBlockers: number;
+  readonly findings: readonly {
+    readonly id: string;
+    readonly quote: string;
+    readonly reason: string;
+  }[];
+}
+
 export interface SpecReviewRound {
+  readonly chiefDecision?: ChiefReviewDecision;
+  readonly panelComplete?: boolean;
+  readonly authorEdits?: Readonly<
+    Record<string, {digest: string; count: number}>
+  >;
   readonly annotationMessageId?: string;
   readonly round: number;
   readonly reviewStage?: 'spec' | 'tasks_and_test' | 'full';

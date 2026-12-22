@@ -61,7 +61,13 @@ export function draftDocumentWorkflow<
 
 type ReviewHistory = readonly Pick<
   RequirementSpecWorkflow['reviewRounds'][number],
-  'reviewStage' | 'outcome' | 'documentDigest' | 'specDigest' | 'round'
+  | 'reviewStage'
+  | 'outcome'
+  | 'documentDigest'
+  | 'specDigest'
+  | 'round'
+  | 'requirementDigest'
+  | 'panelComplete'
 >[];
 
 export function reviewRepairCount(rounds: ReviewHistory) {
@@ -70,7 +76,13 @@ export function reviewRepairCount(rounds: ReviewHistory) {
   const rejected = new Set<string | number>();
   for (let i = rounds.length - 1; i >= 0; i--) {
     const r = rounds[i]!;
-    if (r.reviewStage !== last.reviewStage || r.outcome === 'partial') continue;
+    if (r.requirementDigest !== last.requirementDigest) break;
+    if (
+      r.reviewStage !== last.reviewStage ||
+      r.outcome === 'partial' ||
+      r.panelComplete === false
+    )
+      continue;
     if (r.outcome === 'approved') break;
     const digest =
       r.reviewStage === 'spec'
@@ -168,7 +180,9 @@ export function currentCardCompilation(
     !/^[a-f0-9]{64}$/.test(digest) ||
     decision === 'pending' ||
     decision === 'pause' ||
-    (reviewBudgetExhausted(workflow.reviewRounds) && decision !== 'repair-once')
+    (reviewBudgetExhausted(workflow.reviewRounds) &&
+      workflow.reviewRounds.at(-1)?.chiefDecision?.verdict !== 'repair' &&
+      decision !== 'repair-once')
   )
     return false;
   return cardCompilation(workflow)?.digest === digest;
@@ -282,6 +296,13 @@ export function draftAuthorScope(
   files: readonly string[],
 ) {
   if (files.length !== 1 || !draftDocumentWorkflow([workflow], files))
+    return false;
+  const last = workflow.reviewRounds?.at(-1);
+  if (
+    workflow.status === 'changes_requested' &&
+    last?.chiefDecision?.verdict === 'repair' &&
+    last.authorEdits?.[files[0]!]
+  )
     return false;
   const prefix = 'docs/changes/' + workflow.changeId + '/';
   const path = files[0]!.slice(prefix.length);

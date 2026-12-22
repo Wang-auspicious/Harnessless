@@ -384,6 +384,49 @@ export function pendingAnnotations(workspacePath: string, changeId: string) {
   );
 }
 
+export function closeAdjudicatedAnnotations(
+  workspacePath: string,
+  expected: readonly DocReviewAnnotation[],
+  reasons: ReadonlyMap<string, string>,
+) {
+  const all = readAll(workspacePath);
+  const closed: DocReviewAnnotation[] = [];
+  const updated = all.map(item => {
+    const note = reasons.get(item.id);
+    if (!note) return item;
+    if (
+      item.severity !== 'blocking' ||
+      item.status !== 'open' ||
+      JSON.stringify(expected.find(a => a.id === item.id)) !==
+        JSON.stringify(item)
+    )
+      throw new ForgeError(
+        'CONFLICT',
+        'Review annotation changed before adjudication.',
+        409,
+      );
+    const resolved = {
+      ...item,
+      status: 'resolved' as const,
+      resolvedBy: 'chief-supervisor',
+      resolutionNote: note,
+      updatedAt: new Date().toISOString(),
+    };
+    closed.push(resolved);
+    return resolved;
+  });
+  if (closed.length !== expected.length || closed.length !== reasons.size)
+    throw new ForgeError('CONFLICT', 'Incomplete adjudication.', 409);
+  writeAll(workspacePath, updated);
+  return {
+    closed,
+    restore: () => {
+      if (JSON.stringify(readAll(workspacePath)) === JSON.stringify(updated))
+        writeAll(workspacePath, all);
+    },
+  };
+}
+
 export function currentReviewNotes(
   workflow: RequirementSpecWorkflow,
   annotation?: DocReviewAnnotation,
@@ -467,7 +510,7 @@ export function annotationProtocol(items: readonly DocReviewAnnotation[]) {
   ].join('\n');
 }
 
-function matchesReviewQuote(
+export function matchesReviewQuote(
   item: DocReviewAnnotation,
   content: string,
   quote: string,

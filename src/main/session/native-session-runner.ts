@@ -1,4 +1,8 @@
 import {availableWorkflow} from '../spec-workflow/spec-workflow-store.ts';
+import {
+  chiefReviewRequest,
+  lastRepairDecision,
+} from '../spec-workflow/chief-review-decision.ts';
 import {backgroundAcceptanceInstructions} from '../spec-workflow/compact-acceptance.ts';
 import {authorInstructions} from '../spec-workflow/requirement-trace.ts';
 import {nativeScope} from '../providers/native-usage.ts';
@@ -202,6 +206,7 @@ function reviewReceipt(workflow: RequirementSpecWorkflow) {
   return {
     round: round.round,
     diagnostics: round.diagnostics,
+    chiefDecision: round.chiefDecision,
     stage: round.reviewStage ?? null,
     outcome: round.outcome,
     crossVendor: round.crossVendor,
@@ -464,6 +469,8 @@ function workflowPhase(
         return pick('需求分析', 'Requirements');
       case 'review':
         return pick('独立审校', 'Independent review');
+      case 'adjudicate':
+        return pick('主管裁决', 'Chief decision');
       case 'revise':
         return pick('修订规格', 'Revision');
       case 'compile_cards':
@@ -524,6 +531,7 @@ export class NativeSessionRunner {
     if (
       tool === 'spec_workflow_run' &&
       (args.action === 'review' ||
+        args.action === 'adjudicate' ||
         (signoffRevision && args.action === 'freeze')) &&
       typeof args.workflowId === 'string'
     ) {
@@ -1300,7 +1308,7 @@ export class NativeSessionRunner {
       '  1. Ground: call spec_workflow_run(action="ground", changeId) to bind the complete human message (never replace it with a summary) and run 0-token repo grounding and prepare docs/changes/<change-id>/specs/ & tasks/.',
       '  2. For managed change packages always use draftDispatch, never direct Write, Edit or shell writes. Author one file per thread. For a draft correction, steer its existing author with the specific finding and verified project paths. A separate Bot conversation cannot update an active writer. Leave bumpVersion unset for a task or test correction. The host includes upstream documents in the author input and checks them before publication. Follow the next draftDispatch returned by each publication, without another start or shell read. PM writes proposal.md first, then prd.md. Architect writes design.md when required, then one specs/<capability>/spec.md per capability. Requirements-only work stops after specification review.',
       '  For subsequent human requirement additions, withdrawals, corrections or approved trade-offs, register the current human post via spec_workflow_run(action="revise",workflowId,recordUserInput=true) on the draft before authoring. Never register operational followups, status requests, tool decisions or approvals as new scope. Use status with workflowId and sourcePage=1..pages for versioned data. Refer material ambiguity to the human. Frozen changes require formal reopening first.',
-      '  3. Evidence-Based Spec Convergence: call spec_workflow_run(action="review", workflowId, reviewStage="spec") so PM/Architect/Critic/QA inspect actual files on disk in the fixed review council. Reviewers MUST respect locked Non-Goals and only raise evidence-backed hard defects. Run both review and re-review with this tool in fresh read-only reviewer sessions, including when a Bot Home thread reports an active writer. The independent critic can use the same model as the author. For mixed findings use rework by file and owner. Leave human decisions to the person. Recheck reported fixes through formal review. Send only unresolved author work to the named specialist, call spec_workflow_run(action="revise", workflowId, resolveFindings={...}), and re-run review within the two-round repair budget. Escalate an exhausted budget with the unresolved evidence. Historical annotations are rechecked automatically during formal review and freeze. Never ask the user to register Bot votes. Repair technical disagreements independently. Preserve restrictions on release and only request sign-off when the actual decision is due. Use decision_ask for other product tradeoffs.',
+      '  3. Evidence-Based Spec Convergence: call spec_workflow_run(action="review", workflowId, reviewStage="spec") so PM/Architect/Critic/QA inspect actual files on disk in the fixed review council. Reviewers MUST respect locked Non-Goals and only raise evidence-backed hard defects. Run both review and re-review with this tool in fresh read-only reviewer sessions, including when a Bot Home thread reports an active writer. The independent critic can use the same model as the author. For mixed findings use rework by file and owner. Leave human decisions to the person. Recheck reported fixes through formal review. Send only unresolved author work to the named specialist, call spec_workflow_run(action="revise", workflowId, resolveFindings={...}), and re-run review within the two-round repair budget. When draftDispatch offers adjudicate, you have the final technical decision. Cite each open finding on the current snapshot and submit one verdict with findings=[{id,quote,reason}]. Give repeated objections a single remedy per file. Direct one final targeted correction when proof is insufficient. After validation follow the next dispatch without asking for another technical vote. Respect existing human decisions and any remaining gate failures. Historical annotations are rechecked automatically during formal review and freeze. Never ask the user to register Bot votes. Repair technical disagreements independently. Preserve restrictions on release and only request sign-off when the actual decision is due. Use decision_ask for other product tradeoffs.',
       '  4. Coding stage only, after current spec approval and only if implementation was requested. Publish in order, one file per dispatch: delegate to pm-analyst/architect-lead + qa-visual-verifier via thread_spawn to author:',
       taskOwnership,
       '     (a) docs/changes/<change-id>/tasks.md with Stage directives (<!-- stage: P1 | name: ... | gate: inner-loop -->), explicit checkpoints (cp:cp-1.1.1), and immutable concise task lines: `- [ ] **Task 1.1.1** 极简动宾标题 <!-- id:1.1.1 parent:- deps:- owner:core-builder verifier:qa-visual-verifier scope:src/... req:REQ-01 cp:cp-1.1.1 verify:<project test command> -->` plus a Mermaid DAG mapping Task x.x.x nodes to CP-1/CP-2/CP-3 stage checkpoints. For a new tasks.md the host renders structured keys, dependencies, steps, limits and checks from the approved specs. For an empty Node project with no verification command, scope the first task to the smallest real module and its assertion-bearing test. Set verify to node --test <scoped-file>.test.js (.mjs and .cjs also supported). Standalone modules need no package.json. If needed, include it in that first task with scripts.test matching verify. Declare scripts.start with its exact backtick-quoted node entry command in that same task if needed. Never plan subsequent package.json edits. Quote the exact scoped command in the task card and test.md. Use the registered requirement IDs in tasks and map them to PRD clauses and tests. Keep shared-entry wiring in a single serial merge task at CP-2 so parallel workers never collide on the same entry file.',
@@ -2468,11 +2476,31 @@ export class NativeSessionRunner {
             )
               continue;
             const target = args.workflowId ?? activeWorkflowId;
+            if (
+              toolName === 'spec_workflow_run' &&
+              args.action === 'revise' &&
+              args.recordUserInput === true &&
+              args.workflowId === wf.id &&
+              wf.userInput?.sessionId === session.id &&
+              Object.keys(args).every(key =>
+                [
+                  'action',
+                  'workflowId',
+                  'recordUserInput',
+                  'description',
+                ].includes(key),
+              )
+            )
+              continue;
             const blocked =
               toolName === 'spec_workflow_run'
-                ? ['review', 'revise', 'compile_cards', 'freeze'].includes(
-                    String(args.action),
-                  ) &&
+                ? [
+                    'review',
+                    'adjudicate',
+                    'revise',
+                    'compile_cards',
+                    'freeze',
+                  ].includes(String(args.action)) &&
                   (!args.workflowId || args.workflowId === wf.id)
                 : toolName === 'thread_spawn'
                   ? (Array.isArray(args.assignments) &&
@@ -2559,7 +2587,7 @@ export class NativeSessionRunner {
         ) {
           const prior = this.store.db
             .prepare(
-              "SELECT scope_json FROM v4_visible_chief_threads WHERE id=? AND repo_id=? AND session_id=? AND source_session_id=? AND bot_id='qa-visual-verifier' AND thread_kind='engineering' AND orca_task_id IS NULL AND dispatch_id IS NULL",
+              "SELECT scope_json FROM v4_visible_chief_threads WHERE id=? AND repo_id=? AND session_id=? AND source_session_id=? AND thread_kind='engineering' AND orca_task_id IS NULL AND dispatch_id IS NULL",
             )
             .get(args.threadId, session.repoId, session.id, session.id);
           if (prior) {
@@ -2568,6 +2596,10 @@ export class NativeSessionRunner {
               this.getSpecWorkflows?.()?.store.list(cwd).filter(scoped()) ?? [],
               paths,
             );
+            if (draft && chiefDispatch(draft))
+              throw Error(
+                'Technical review limit reached. Follow the chief adjudicate dispatch from workflow status.',
+              );
             if (draft && paths[0]?.endsWith('/test.md')) {
               const next = nextDraftDocument(draft);
               if (next.file === 'tasks.md' && next.issues?.length)
@@ -2606,6 +2638,10 @@ export class NativeSessionRunner {
               args.targetFiles,
             );
             if (draft) {
+              if (chiefDispatch(draft))
+                throw Error(
+                  'Technical review limit reached. Follow the chief adjudicate dispatch from workflow status.',
+                );
               if (!draftAuthorScope(draft, args.botId, args.targetFiles))
                 throw Error(
                   'Dispatch one document at a time. PM writes proposal then PRD, architect writes required design then specs. After current spec approval publish tasks.md, then the individual cards. QA writes test.md last. Next: ' +
@@ -2734,6 +2770,26 @@ export class NativeSessionRunner {
           options,
         };
       };
+      const chiefDispatch = (wf: RequirementSpecWorkflow) => {
+        if (
+          wf.status !== 'changes_requested' ||
+          turn.readOnly ||
+          locked ||
+          !registered ||
+          session.sessionKind !== 'workspace' ||
+          isBotInboxConversation(session.id) ||
+          repoIds.length !== 1 ||
+          repoIds[0] !== session.repoId ||
+          wf.repoId !== session.repoId ||
+          (wf.userInput && wf.userInput.sessionId !== session.id) ||
+          repairDecision(wf) ||
+          pendingDecisions().some(
+            e => !e.payload.workflowId || e.payload.workflowId === wf.id,
+          )
+        )
+          return;
+        return chiefReviewRequest(wf)?.dispatch;
+      };
       const pauseForBudget = (reviewed: RequirementSpecWorkflow) => {
         const receipt = reviewed.reviewRounds.at(-1);
         const openBlocking = reviewed.critiqueFindings.filter(
@@ -2743,10 +2799,17 @@ export class NativeSessionRunner {
           !reviewed.freezeManifest &&
           !openBlocking.some(f => f.summary.startsWith('[VETO]')) &&
           openBlocking.length > 0 &&
-          reviewBudgetExhausted(reviewed.reviewRounds);
+          (reviewBudgetExhausted(reviewed.reviewRounds) ||
+            !!lastRepairDecision(reviewed));
         if (budgetPause && receipt) {
           const decision = repairDecision(reviewed);
-          if (decision === 'repair-once' || decision === 'pause') return false;
+          if (
+            decision === 'repair-once' ||
+            decision === 'pause' ||
+            receipt.chiefDecision?.verdict === 'repair' ||
+            chiefDispatch(reviewed)
+          )
+            return false;
           activeWorkflowId = reviewed.id;
           const zh = language === 'zh-CN';
           const repairs = reviewRepairCount(reviewed.reviewRounds);
@@ -2761,8 +2824,8 @@ export class NativeSessionRunner {
                   ? 'Requirement + Spec'
                   : 'Task + Test',
                 zh
-                  ? `第 ${receipt.round} 轮评审仍有 ${openBlocking.length} 项阻断。常规修订 2 次已用完，另有 ${repairs - 2} 个修订版本被退回。`
-                  : `Review ${receipt.round} has ${openBlocking.length} open blockers. Both regular repairs and ${repairs - 2} further revisions were rejected.`,
+                  ? `第 ${receipt.round} 轮评审仍有 ${openBlocking.length} 项阻断，自动修订已停止。`
+                  : `Review ${receipt.round} has ${openBlocking.length} open blockers. Automatic repairs have stopped.`,
                 ...openBlocking.map(f => {
                   const objections = findings
                     .find(item => item.id === f.id)
@@ -3042,6 +3105,7 @@ export class NativeSessionRunner {
         )
           return {};
         const choice = repairDecision(workflow);
+        const ruling = workflow.reviewRounds.at(-1)?.chiefDecision;
         const decision = choice
           ? {
               repairDecision: {
@@ -3051,12 +3115,20 @@ export class NativeSessionRunner {
                   'Document revision and re-review only. The host has checked localTasks with ready=true separately. Dispatch requested ready tasks now.',
               },
             }
-          : {};
+          : ruling
+            ? {chiefDecision: ruling}
+            : {};
         if (choice === 'pending' || choice === 'pause')
           return {
             ...decision,
             repairInstructions:
               'Hold this document revision. For requested work submit localTasks[].dispatch for ready tasks. Never edit or re-review this draft while waiting.',
+          };
+        const adjudication = chiefDispatch(workflow);
+        if (adjudication)
+          return {
+            draftDispatch: adjudication,
+            repairInstructions: adjudication.instructions,
           };
         const jobs = service.reviewAssignments(workflow);
         const repoId = repoIds.find(
@@ -3073,6 +3145,7 @@ export class NativeSessionRunner {
         const awaiting = jobs.filter(job => job.action === 'recheck');
         const next = nextDraftDocument(workflow);
         if (
+          next.file?.startsWith('tasks/') ||
           (next.file === 'tasks.md' && next.issues?.length) ||
           (next.reviewStage === 'tasks_and_test' && cardCompilation(workflow))
         )
@@ -3080,19 +3153,39 @@ export class NativeSessionRunner {
         if (
           next.reviewStage === 'tasks_and_test' &&
           workflow.userInput &&
-          workflow.acceptancePlan &&
-          workflow.reviewRounds.at(-1)?.reviewStage === 'spec'
+          ((workflow.acceptancePlan &&
+            workflow.reviewRounds.at(-1)?.reviewStage === 'spec') ||
+            (ruling?.verdict === 'repair' && !writable.length))
         ) {
           const step = draftDispatch(workflow, next);
           if (step.action !== 'review')
             return {...decision, draftDispatch: step};
         }
+        if (
+          ruling?.verdict === 'repair' &&
+          !writable.length &&
+          jobs.some(job => job.action === 'revise') &&
+          workflow.reviewRounds.at(-1)?.authorEdits
+        )
+          return {
+            ...decision,
+            draftDispatch: {
+              tool: 'spec_workflow_run',
+              action: 'revise',
+              workflowId: workflow.id,
+              instruction:
+                'Inspect the published corrections and supply resolveFindings keyed by the listed IDs with the exact changes. Register once and request independent recheck. Do not rewrite these files again.',
+              findingIds: ruling.findings.map(f => f.id),
+            },
+          };
         const retry = service.reviewRetry(workflow, next.reviewStage);
         return {
           ...decision,
           ...(retry ? {receiptRetry: retry} : {}),
           repairInstructions:
-            'The chief dispatches exactly one document per thread_spawn. A Bot message cannot publish a managed draft or run a formal review. Never ask a worker to locate a workflow in a user profile. An author fixes a document, the critic rechecks independently. Respect pending decisions and repair limits.',
+            ruling?.verdict === 'repair'
+              ? 'Apply the chief decision once. Combine all findings per file in one targeted author assignment. Preserve the scope. Register the fixes and run one independent recheck.'
+              : 'The chief dispatches exactly one document per thread_spawn. A Bot message cannot publish a managed draft or run a formal review. Never ask a worker to locate a workflow in a user profile. An author fixes a document, the critic rechecks independently. Respect pending decisions and repair limits.',
           ...(repoId && writable.length
             ? {
                 draftDispatch: {
@@ -3127,6 +3220,7 @@ export class NativeSessionRunner {
           (next.reviewStage === 'spec' ||
             workflow.consistencyReport?.ok !== false) &&
           (choice === 'repair-once' ||
+            ruling?.verdict === 'repair' ||
             !reviewBudgetExhausted(workflow.reviewRounds))
             ? {
                 recheckDispatch: {
@@ -3384,7 +3478,12 @@ export class NativeSessionRunner {
             'thread_list_status',
             'thread_inspect_diff',
             'thread_inspect_trace',
-          ].includes(toolName)
+          ].includes(toolName) &&
+          !(
+            toolName === 'spec_workflow_run' &&
+            args.action === 'status' &&
+            args.workflowId === activeWorkflowId
+          )
         )
           pendingPublication = undefined;
         const target = nativeToolTarget(toolName, args);
@@ -3419,6 +3518,7 @@ export class NativeSessionRunner {
                   'compile_cards',
                   'status',
                   'review',
+                  'adjudicate',
                   'revise',
                   'freeze',
                 ].includes(String(args.action))
@@ -3543,6 +3643,37 @@ export class NativeSessionRunner {
                 }),
               );
 
+            if (
+              toolName === 'spec_workflow_run' &&
+              args.action === 'adjudicate'
+            ) {
+              const wf = this.getSpecWorkflows?.()
+                ?.store.list(cwd)
+                .filter(scoped())
+                .find(w => w.id === args.workflowId);
+              if (
+                !wf ||
+                !projectDirectoryIdentity(this.store, session) ||
+                !availableWorkflow(wf) ||
+                this.bots.get(COORDINATOR_BOT_ID).status !== 'enabled' ||
+                Object.keys(args).some(
+                  k =>
+                    ![
+                      'description',
+                      'action',
+                      'workflowId',
+                      'reviewDigest',
+                      'verdict',
+                      'findings',
+                    ].includes(k),
+                ) ||
+                !args.reviewDigest ||
+                chiefDispatch(wf)?.reviewDigest !== args.reviewDigest
+              )
+                throw Error(
+                  'No authorized chief decision on this snapshot. Read current workflow status.',
+                );
+            }
             if (
               toolName === 'spec_workflow_run' &&
               args.action === 'compile_cards'
@@ -4152,7 +4283,7 @@ export class NativeSessionRunner {
                     : {}),
                   nextStep:
                     existingSame.status === 'changes_requested'
-                      ? 'Address open BLOCKING findings on disk, call spec_workflow_run(action="revise", workflowId, resolveFindings={...}), then re-run review.'
+                      ? 'Follow draftDispatch and any active decision first. Register corrected findings with revise and recheck the current version independently.'
                       : 'Reuse this existing changeId instead of creating duplicates. Proceed with specialist authoring, review, revise, or freeze.',
                 };
               } else {
@@ -4263,7 +4394,7 @@ export class NativeSessionRunner {
                 files,
                 draftDispatch: draftDispatch(specWorkflows.getWorkflow(wf.id)),
               };
-            } else if (action === 'review') {
+            } else if (action === 'review' || action === 'adjudicate') {
               const wfId =
                 typeof args.workflowId === 'string'
                   ? args.workflowId
@@ -4281,19 +4412,27 @@ export class NativeSessionRunner {
                 args.reviewStage === 'full'
                   ? args.reviewStage
                   : undefined;
-              const reviewed = await specWorkflows.runBotGroupReview(wfId, {
-                reviewStage: requestedReviewStage,
-                skipUnchangedRejection: true,
-                onCouncilWait: waiting =>
-                  hostPermission.setWaiting(
-                    'council-' + effectiveCallId,
-                    waiting,
-                  ),
-                extraGuidance:
-                  typeof args.extraGuidance === 'string'
-                    ? args.extraGuidance
-                    : undefined,
-              });
+              const current = specWorkflows.getWorkflow(wfId);
+              if (action === 'review' && chiefDispatch(current))
+                throw Error(
+                  'Technical review limit reached. Use the adjudicate dispatch from status before further review.',
+                );
+              const reviewed =
+                action === 'adjudicate'
+                  ? specWorkflows.adjudicateTechnicalReview(wfId, args)
+                  : await specWorkflows.runBotGroupReview(wfId, {
+                      reviewStage: requestedReviewStage,
+                      skipUnchangedRejection: true,
+                      onCouncilWait: waiting =>
+                        hostPermission.setWaiting(
+                          'council-' + effectiveCallId,
+                          waiting,
+                        ),
+                      extraGuidance:
+                        typeof args.extraGuidance === 'string'
+                          ? args.extraGuidance
+                          : undefined,
+                    });
               const reviewStage = reviewed.reviewRounds.at(-1)?.reviewStage;
               const openBlocking = reviewed.critiqueFindings.filter(
                 f => f.severity === 'blocking' && f.status === 'open',
@@ -4316,6 +4455,10 @@ export class NativeSessionRunner {
               pendingReviewDecision ||= budgetPause;
               const localTasks = localTaskStatus(reviewed);
               const canImplement = localTasks.some(t => t.ready);
+              const repair = !budgetPause ? repairDispatch(reviewed) : {};
+              const ruling = reviewed.reviewRounds.at(-1)?.chiefDecision;
+              const awaitingChief =
+                repair.draftDispatch && 'reviewDigest' in repair.draftDispatch;
               result = {
                 localTasks,
                 ok:
@@ -4325,7 +4468,10 @@ export class NativeSessionRunner {
                   !consistencyErrors.length,
                 consistencyErrors,
                 gateOutcome: receipt?.outcome,
-                stage: 'independent_review',
+                stage:
+                  action === 'adjudicate'
+                    ? 'chief_decision'
+                    : 'independent_review',
                 ...(reviewed.status === 'drafting' &&
                 receipt?.outcome === 'approved' &&
                 !consistencyErrors.length &&
@@ -4335,7 +4481,7 @@ export class NativeSessionRunner {
                   : {}),
                 pendingAnnotations: annotations,
                 rework: specWorkflows.reviewAssignments(reviewed, annotations),
-                ...(!budgetPause ? repairDispatch(reviewed) : {}),
+                ...repair,
                 workflowId: reviewed.id,
                 changeId: reviewed.changeId,
                 reviewStage,
@@ -4362,36 +4508,52 @@ export class NativeSessionRunner {
                         : undefined,
                     summary: f.summary,
                   })),
-                nextStep: budgetPause
-                  ? 'Repair budget exhausted. The host recorded a project decision card. Stop here. Do not ask again, dispatch, edit, or run another review.'
-                  : reviewed.freezeManifest
-                    ? 'The pending freeze completed. Report the frozen specification.'
-                    : pendingReviewDecision
-                      ? 'Keep the decision in the existing freeze card. Continue unrelated internal work.'
-                      : canImplement
-                        ? 'For an implementation request, dispatch eligible local tasks now. A partial review is not final approval. Attribute invalid receipts to the listed reviewer and keep remaining findings separate.'
-                        : consistencyErrors.length
-                          ? 'Have the affected authors correct all listed consistency errors and open findings. Register the corrected snapshot before repeating the review. Do not retry unchanged files.'
-                          : annotations.length && !openBlocking.length
-                            ? 'Inspect revise votes and missing evidence. Fix real issues and repeat formal review, never request manual reviewer votes.'
-                            : receipt?.outcome === 'partial' ||
-                                (!openBlocking.length &&
-                                  receipt?.missingReviewers.length)
-                              ? 'Inspect the missing and invalid entries of latestReview.diagnostics. Recheck only after the cited problem is resolved. A valid receipt from another participant remains valid for its own role.'
-                              : openBlocking.length > 0
-                                ? `There are ${openBlocking.length} open BLOCKING finding(s). Steer the specialist author to fix the affected files on disk, record concrete resolutions with spec_workflow_run(action="revise", workflowId="${reviewed.id}", resolveFindings={...}), and re-run review.`
-                                : reviewStage === 'spec'
-                                  ? `Stop here for requirements-only work. For implementation, follow draftDispatch. Compile missing cards before delegating uncovered docs/changes/${reviewed.changeId}/tasks/T*.md to pm-analyst or architect-lead, and only after those files, test.md to qa-visual-verifier, then run reviewStage="tasks_and_test". Freeze only when authorized.`
-                                  : reviewed.status === 'awaiting_human' &&
-                                      !reviewed.humanConfirmed &&
-                                      !reviewed.openQuestions.some(
-                                        q =>
-                                          q.status === 'open' &&
-                                          q.requiresHuman,
-                                      )
-                                    ? 'If the original request includes formal handoff or requires it for delivery, call spec_workflow_run(action="freeze", workflowId) once to present the human sign-off card. The host checks the revision and waits for the user. Do not repeat a denied or pending request. If the requested endpoint was review, stop here.'
-                                    : 'Review is complete. Continue only the requested local work or authorized handoff.',
+                nextStep: awaitingChief
+                  ? 'Use draftDispatch now. You are the final technical decision maker. Review the current files and rule once, grouping duplicate objections.'
+                  : ruling?.verdict === 'repair'
+                    ? 'Follow the chief decision. Repair only the listed defects, register and recheck once.'
+                    : budgetPause
+                      ? 'Repair budget exhausted. The host recorded a project decision card. Stop here. Do not ask again, dispatch, edit, or run another review.'
+                      : reviewed.freezeManifest
+                        ? 'The pending freeze completed. Report the frozen specification.'
+                        : pendingReviewDecision
+                          ? 'Keep the decision in the existing freeze card. Continue unrelated internal work.'
+                          : canImplement
+                            ? 'For an implementation request, dispatch eligible local tasks now. A partial review is not final approval. Attribute invalid receipts to the listed reviewer and keep remaining findings separate.'
+                            : consistencyErrors.length
+                              ? 'Have the affected authors correct all listed consistency errors and open findings. Register the corrected snapshot before repeating the review. Do not retry unchanged files.'
+                              : annotations.length && !openBlocking.length
+                                ? 'Inspect revise votes and missing evidence. Fix real issues and repeat formal review, never request manual reviewer votes.'
+                                : receipt?.outcome === 'partial' ||
+                                    (!openBlocking.length &&
+                                      receipt?.missingReviewers.length)
+                                  ? 'Inspect the missing and invalid entries of latestReview.diagnostics. Recheck only after the cited problem is resolved. A valid receipt from another participant remains valid for its own role.'
+                                  : openBlocking.length > 0
+                                    ? `There are ${openBlocking.length} open BLOCKING finding(s). Steer the specialist author to fix the affected files on disk, record concrete resolutions with spec_workflow_run(action="revise", workflowId="${reviewed.id}", resolveFindings={...}), and re-run review.`
+                                    : reviewStage === 'spec'
+                                      ? `Stop here for requirements-only work. For implementation, follow draftDispatch. Compile missing cards before delegating uncovered docs/changes/${reviewed.changeId}/tasks/T*.md to pm-analyst or architect-lead, and only after those files, test.md to qa-visual-verifier, then run reviewStage="tasks_and_test". Freeze only when authorized.`
+                                      : reviewed.status === 'awaiting_human' &&
+                                          !reviewed.humanConfirmed &&
+                                          !reviewed.openQuestions.some(
+                                            q =>
+                                              q.status === 'open' &&
+                                              q.requiresHuman,
+                                          )
+                                        ? 'If the original request includes formal handoff or requires it for delivery, call spec_workflow_run(action="freeze", workflowId) once to present the human sign-off card. The host checks the revision and waits for the user. Do not repeat a denied or pending request. If the requested endpoint was review, stop here.'
+                                        : 'Review is complete. Continue only the requested local work or authorized handoff.',
               };
+              if (
+                !pendingReviewDecision &&
+                progressLocalWork &&
+                (awaitingChief ||
+                  action === 'adjudicate' ||
+                  receipt?.outcome === 'approved')
+              )
+                pendingPublication = {
+                  workflowId: wfId,
+                  stage: reviewStage,
+                  outcome: receipt?.outcome,
+                };
             } else if (action === 'revise') {
               const wfId =
                 typeof args.workflowId === 'string'
@@ -4421,6 +4583,7 @@ export class NativeSessionRunner {
                   args.bumpVersion !== undefined)
               )
                 throw Error('Register a user supplement separately.');
+              const prior = records.find(w => w.id === wfId);
               const revised =
                 args.recordUserInput === true
                   ? specWorkflows.recordUserInput(wfId, {
@@ -4433,6 +4596,32 @@ export class NativeSessionRunner {
                       bumpVersion: args.bumpVersion === true,
                       acceptancePlan: args.acceptancePlan,
                     });
+              if (
+                args.recordUserInput === true &&
+                prior?.userInput &&
+                revised.userInput?.digest !== prior.userInput.digest
+              ) {
+                for (const entry of pendingDecisions()) {
+                  if (
+                    entry.payload.workflowId !== wfId ||
+                    !entry.payload.repairRound
+                  )
+                    continue;
+                  const superseded = this.journalStore.resolveDecisionEntry(
+                    session.id,
+                    entry.entryId,
+                    {
+                      label:
+                        language === 'zh-CN'
+                          ? '用户已补充需求，原修订请求失效'
+                          : 'Superseded by updated user requirements',
+                      decidedBy: 'bot',
+                    },
+                  );
+                  if (superseded && !superseded.alreadyResolved)
+                    emitEntry(superseded);
+                }
+              }
               if (this.publish) {
                 publishSessionPlanUpdate(this.store, this.publish, session.id, {
                   channelId: post.channelId,
@@ -4452,6 +4641,9 @@ export class NativeSessionRunner {
                 status: revised.status,
                 generatedFiles: revised.generatedFiles,
                 revisionDigest: revised.revisionDigest,
+                ...(revised.status === 'drafting'
+                  ? {draftDispatch: draftDispatch(revised)}
+                  : {}),
                 nextStep:
                   revised.consistencyReport?.ok === false
                     ? 'Resolve the listed consistency issues on disk before re-review. Register the corrected snapshot.'
@@ -4467,6 +4659,19 @@ export class NativeSessionRunner {
                   f => f.severity === 'blocking' && f.status === 'open',
                 ).length,
               };
+              if (
+                progressLocalWork &&
+                args.recordUserInput !== true &&
+                revised.status === 'changes_requested' &&
+                revised.reviewRounds.at(-1)?.chiefDecision?.verdict ===
+                  'repair' &&
+                !repairDecision(revised)
+              )
+                pendingPublication = {
+                  workflowId: revised.id,
+                  stage: 'chief_recheck',
+                  revisionDigest: revised.revisionDigest,
+                };
             } else if (action === 'freeze') {
               const wfId =
                 typeof args.workflowId === 'string'
@@ -4831,8 +5036,9 @@ export class NativeSessionRunner {
             else if (wf?.status === 'changes_requested')
               result = {
                 ...result,
+                ...repairDispatch(wf),
                 nextAction:
-                  'Register a changed acceptance plan separately using revise with acceptancePlan={"fromTest":true}. Recheck open findings against the published files. Inspect synchronizedCards before assigning another edit. Preserve unresolved findings for review.',
+                  'Follow draftDispatch first. Synchronize task cards before test.md. Register a changed acceptance plan separately using revise with acceptancePlan={"fromTest":true}. Recheck open findings against the published files. Preserve unresolved findings for review.',
               };
           }
           if (toolName === 'bot_message' && initialPlan.changeId)
@@ -5449,7 +5655,7 @@ export class NativeSessionRunner {
             if (
               !last ||
               w.status !== 'changes_requested' ||
-              !reviewBudgetExhausted(w.reviewRounds)
+              (!reviewBudgetExhausted(w.reviewRounds) && !lastRepairDecision(w))
             )
               return false;
             const sameReview = prior.some(e => {
@@ -6097,12 +6303,14 @@ export class NativeSessionRunner {
           if (projected) planItems = conversationPlanItems(projected);
           const open = projected ? conversationPlanItems(projected, true) : [];
           const managed =
-            view?.changeId && view.source !== 'threads'
-              ? this.getSpecWorkflows?.()?.store.findByChangeId(
-                  cwd,
-                  view.changeId,
-                )
-              : undefined;
+            pendingPublication && activeWorkflowId && progressLocalWork
+              ? this.getSpecWorkflows?.()?.store.get(activeWorkflowId)
+              : view?.changeId && view.source !== 'threads'
+                ? this.getSpecWorkflows?.()?.store.findByChangeId(
+                    cwd,
+                    view.changeId,
+                  )
+                : undefined;
           const planning =
             managed?.userInput &&
             !managed.freezeManifest &&
@@ -6111,7 +6319,9 @@ export class NativeSessionRunner {
               ? managed
               : undefined;
           let node = !planning && projected ? nextNode(projected) : undefined;
-          const pending = supervising && (open.length > 0 || !!node);
+          const pending =
+            supervising &&
+            (open.length > 0 || !!node || (!!planning && !!pendingPublication));
           const promised =
             /^(?:我(?:会|将|先|来|马上|接下来)|接下来我|现在开始|I(?:'ll| will| am going to)\b)/i.test(
               reply.text.trim(),
@@ -6197,6 +6407,16 @@ export class NativeSessionRunner {
                 workflowId: planning.id,
                 status: planning.status,
                 latestReview: planning.reviewRounds.at(-1)?.round,
+                ...(planning.reviewRounds.at(-1)?.outcome === 'approved' &&
+                progressLocalWork
+                  ? {
+                      localTasks: localTaskStatus(planning).filter(
+                        t => t.ready,
+                      ),
+                      nextStep:
+                        'Continue the authorized implementation now. Use ready local assignments, or follow draftDispatch in order. If delivery requires formal sign-off, request it once with freeze. Respect the requested endpoint and any pending decision.',
+                    }
+                  : {}),
                 draftDispatch:
                   planning.status === 'drafting'
                     ? draftDispatch(planning)

@@ -1584,7 +1584,7 @@ async function runScopedEdit(
       input.newTaskPlan?.formal ?? formalBootstrap(input.sourceWorkflow);
     const buildInstruction = formalPlan
       ? 'For formal Node work omit generated outputs from scope and use an empty generated array. Plan source files with direct Node or Playwright test commands. Use automated UI assertions. Keep test reports, videos and screenshots out of task scope.'
-      : 'Put the builder and generated output in scope and declare generated only in that final integration task. Use the exact build && check commands.';
+      : 'For a local generated page, declare generated only in the final integration task. Scope its outputs, builder and check. Use exactly two direct scripts, e.g. node scripts/build.mjs && node tests/check.mjs. Omit install steps. The local Node check can import playwright and launch headless with executablePath set to process.env.CHROMIUM_PATH. The host supplies the library and installed browser path for this check. Use @playwright/test for registered Playwright suites.';
     const originalTasks =
       paths.length === 1 && paths[0]?.endsWith('/tasks.md')
         ? input.draftSources?.get(paths[0])

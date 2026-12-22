@@ -297,6 +297,15 @@ export function isSpecificationFile(file: string, prefix: string) {
   return rel !== 'tasks.md' && rel !== 'test.md' && !rel.startsWith('tasks/');
 }
 
+export function acceptanceReviewDigest(workflow: RequirementSpecWorkflow) {
+  return sha256Canonical({
+    requirements: workflow.requirements,
+    acceptancePlan: workflow.acceptancePlan,
+    runtime: workflow.runtimeEnvSetup,
+    nonGoals: workflow.nonGoals,
+  });
+}
+
 export function requirementDigest(w: RequirementSpecWorkflow) {
   return sha256Canonical({
     request: w.rawRequest,

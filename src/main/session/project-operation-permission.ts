@@ -43,6 +43,7 @@ import {
 } from '../persistence/project-identity.ts';
 import {isAbsolute, relative} from 'node:path';
 import {isBotInboxConversation} from '../../shared/bot-chat.ts';
+import {readChiefDecision} from '../spec-workflow/chief-review-decision.ts';
 import {
   isDraftDocumentPath,
   currentCardCompilation,
@@ -1237,6 +1238,23 @@ function routineOperation(
   )
     return false;
   switch (args.action) {
+    case 'adjudicate':
+      if (
+        !only('action', 'workflowId', 'reviewDigest', 'verdict', 'findings') ||
+        !scope.enabled('chief-supervisor') ||
+        scope.repairDecision?.(wf) ||
+        relative(session.workspacePath, wf.workspacePath) ||
+        wf.repoId !== session.repoId ||
+        (wf.userInput && wf.userInput.sessionId !== session.id) ||
+        !inWorkflowScope(store, session.id, session.repoId)(wf) ||
+        !availableWorkflow(wf)
+      )
+        return false;
+      try {
+        return !!readChiefDecision(wf, args);
+      } catch {
+        return false;
+      }
     case 'compile_cards':
       if (
         !only('action', 'workflowId', 'changeId', 'documentDigest') ||

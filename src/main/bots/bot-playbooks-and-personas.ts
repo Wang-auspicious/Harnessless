@@ -61,7 +61,7 @@ export const SHARED_PLAYBOOKS: Readonly<Record<string, string>> = {
 - 每条 \`BLOCKING\` 或 \`VETO\` 批注直接落盘挂载到对应 \`.md\` 文件行范围，形成独立议题卡片。
 - 所有参会角色须对该批注给出显式立场（\`agree\` / \`revise\` / \`disagree\` + 一句话依据），形成最终决议（\`resolved\` 修订合入 或 \`rejected\` 留痕否决）。
 - **存在任意 \`open\` 状态的 \`BLOCKING\` 或 \`VETO\` 批注时，系统硬拦截规格冻结与验收通过。**
-- 纯技术漏项最多 2 轮自动收敛；涉及业务取舍或 \`VETO\` 立即升级人类 30 秒拍板并写入 \`docs/DECISIONS.md\`。
+- 纯技术分歧限两轮修订。宿主给出 \`adjudicate\` 时由主管逐条引用当前证据拍板，合并同因意见，校验通过后继续用户要求的下一步。业务取舍和 \`VETO\` 交给人类决定。
 `,
 
   'handoff-envelope-protocol.md': `# 四段式 Worker 交接封套与细粒度检查点协议
