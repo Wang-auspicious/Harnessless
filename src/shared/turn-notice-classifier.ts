@@ -74,6 +74,29 @@ export function isProviderUsageLimit(message: string): boolean {
   );
 }
 
+export function modelAccessDenied(text: string): boolean {
+  return /model_not_in_accessible_catalog|model unavailable for this account|not supported when using Codex with a ChatGPT account/i.test(
+    text,
+  );
+}
+
+export function modelUnavailableLabel(
+  text: string,
+  model: string | undefined,
+  english: boolean,
+) {
+  if (!modelAccessDenied(text))
+    return english ? 'Selected model is unavailable' : '所选模型不可用';
+  const name = model?.trim() || (english ? 'this model' : '当前模型');
+  if (/remote compact task|context compaction/i.test(text))
+    return english
+      ? `This account cannot use ${name} to compact this conversation.`
+      : `当前账号无法使用 ${name} 压缩这段对话。`;
+  return english
+    ? `This account cannot use ${name}.`
+    : `当前账号无法使用 ${name}。`;
+}
+
 export function classifyTurnFailureText(input: {
   readonly rawText: string;
   readonly isEn?: boolean;
@@ -96,7 +119,7 @@ export function classifyTurnFailureText(input: {
     };
   }
   const statusMatch =
-    /\b(401|403|404|408|409|425|429|500|502|503|504|529)\b/.exec(raw);
+    /\b(400|401|403|404|408|409|425|429|500|502|503|504|529)\b/.exec(raw);
   const statusCode = statusMatch ? Number(statusMatch[1]) : undefined;
 
   if (
@@ -134,13 +157,14 @@ export function classifyTurnFailureText(input: {
 
   if (
     statusCode === 404 ||
-    /model_not_found|unknown model|model_not_in_accessible_catalog|deprecated|retired|does not exist|模型不可用/i.test(
+    modelAccessDenied(raw) ||
+    /model_not_found|unknown model|deprecated|retired|does not exist|模型不可用/i.test(
       raw,
     )
   ) {
     return {
       kind: 'model_unavailable',
-      label: isEn ? 'Selected model is unavailable' : '所选模型不可用',
+      label: modelUnavailableLabel(raw, input.modelLabel, isEn),
       details: raw,
       statusCode: statusCode ?? 404,
       errorType: 'model_unavailable',

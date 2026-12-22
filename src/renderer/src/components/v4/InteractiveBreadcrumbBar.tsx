@@ -47,7 +47,6 @@ export interface InteractiveBreadcrumbBarProps {
   readonly onOpenFullTwinGraph?: () => void;
   readonly onToggleFlow?: () => void;
   readonly onToggleDocs?: () => void;
-  readonly onToggleVerify?: () => void;
   readonly onSteerAction?: (action: 'pause' | 'continue' | 'retry') => void;
 }
 
