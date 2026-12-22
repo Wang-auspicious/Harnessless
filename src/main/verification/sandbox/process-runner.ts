@@ -24,6 +24,7 @@ import {
   resolve,
 } from 'node:path';
 import {ForgeError} from '../../../shared/errors.ts';
+import {reapProcessTree} from '../../providers/process-tree-reap.ts';
 import type {
   ISandboxProcessRunner,
   ProcessRunOptions,
@@ -204,58 +205,6 @@ export function buildScrubbedEnvironment(
   }
 
   return env;
-}
-
-async function killProcessTree(pid: number | undefined): Promise<void> {
-  if (!pid || pid <= 0) {
-    return;
-  }
-  if (process.platform === 'win32') {
-    await new Promise<void>(resolveKill => {
-      let done = false;
-      const finishKill = (): void => {
-        if (!done) {
-          done = true;
-          resolveKill();
-        }
-      };
-      const guard = setTimeout(finishKill, 1500);
-      try {
-        const killer = spawn('taskkill', ['/T', '/F', '/PID', String(pid)], {
-          shell: false,
-          stdio: 'ignore',
-          windowsHide: true,
-        });
-        killer.once('close', () => {
-          clearTimeout(guard);
-          finishKill();
-        });
-        killer.once('error', () => {
-          clearTimeout(guard);
-          finishKill();
-        });
-      } catch {
-        clearTimeout(guard);
-        finishKill();
-      }
-    });
-    try {
-      process.kill(pid, 'SIGKILL');
-    } catch {
-      // Process already exited.
-    }
-    return;
-  }
-
-  try {
-    process.kill(-pid, 'SIGKILL');
-  } catch {
-    try {
-      process.kill(pid, 'SIGKILL');
-    } catch {
-      // Process already exited.
-    }
-  }
 }
 
 function quoteCmdToken(token: string): string {
@@ -493,7 +442,7 @@ export class SandboxProcessRunner implements ISandboxProcessRunner {
       let stderrRemainder = '';
       let timedOut = false;
       let settled = false;
-      let killRequested = false;
+      let teardown: Promise<boolean> | undefined;
       const keepOutput = (previous: string, next: string) => {
         const combined = previous + next;
         return options.maxOutputChars
@@ -519,11 +468,14 @@ export class SandboxProcessRunner implements ISandboxProcessRunner {
       );
 
       const triggerTreeKill = (): void => {
-        if (killRequested) {
+        if (settled || teardown) return;
+        if (child.exitCode !== null || child.signalCode !== null) {
+          // A detached descendant may still have copies of the output pipes.
+          child.stdout?.destroy();
+          child.stderr?.destroy();
           return;
         }
-        killRequested = true;
-        void killProcessTree(child.pid);
+        teardown = reapProcessTree(child).catch(() => false);
       };
 
       const controls: InteractiveProcessControls = {
@@ -586,13 +538,16 @@ export class SandboxProcessRunner implements ISandboxProcessRunner {
         if (extraStderr) {
           stderr = stderr ? `${stderr}\n${extraStderr}` : extraStderr;
         }
-        resolvePromise({
-          exitCode,
-          stdout,
-          stderr,
-          timedOut,
-          durationMs: Math.max(1, Date.now() - startedAt),
-        });
+        const complete = () =>
+          resolvePromise({
+            exitCode,
+            stdout,
+            stderr,
+            timedOut,
+            durationMs: Math.max(1, Date.now() - startedAt),
+          });
+        if (teardown) void teardown.then(complete);
+        else complete();
       };
 
       child.stdout?.setEncoding('utf8').on('data', (text: string) => {
