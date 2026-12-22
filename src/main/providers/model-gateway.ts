@@ -1,4 +1,7 @@
-import {isProviderUsageLimit} from '../../shared/turn-notice-classifier.ts';
+import {
+  isProviderUsageLimit,
+  modelAccessDenied,
+} from '../../shared/turn-notice-classifier.ts';
 import {
   DEFAULT_CLI_PERMISSION_MODE,
   type CliPermissionMode,
@@ -573,15 +576,17 @@ export function restorePrivacyMask(
 function cliFailure(result: LocalCliInvokeResult): string {
   const target = [result.cliId, result.model].filter(Boolean).join(' · ');
   if (result.aborted) return `${target}: aborted`;
+  if (modelAccessDenied(result.stderr)) {
+    const phase = /remote compact task|context compaction/i.test(result.stderr)
+      ? ' during context compaction'
+      : '';
+    return `${target}: model unavailable for this account${phase}`;
+  }
   if (isModelDeprecatedError(result.stderr))
     return `${target} 已下线，请在输入框下方切换模型。`;
   if (result.timedOut) return `${target}: request timed out`;
-  if (
-    /model_not_found|model_not_in_accessible_catalog|unknown model/i.test(
-      result.stderr,
-    )
-  ) {
-    return `${target}: model unavailable for this account`;
+  if (/model_not_found|unknown model/i.test(result.stderr)) {
+    return `${target}: model_not_found`;
   }
   if (
     /unauthorized|not authenticated|not logged in|invalid.api.key|\b401\b/i.test(

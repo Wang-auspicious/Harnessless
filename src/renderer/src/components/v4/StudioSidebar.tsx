@@ -145,6 +145,7 @@ export type SidebarNavView =
   | 'matrix'
   | 'meetings'
   | 'tasks'
+  | 'acceptance'
   | 'notes'
   | 'whiteboards'
   | 'documents'
@@ -578,6 +579,11 @@ export function StudioSidebar({
       id: 'tasks',
       label: t(language, '任务', 'Tasks'),
       icon: 'Check',
+    },
+    {
+      id: 'acceptance',
+      label: t(language, '验收', 'Verification'),
+      icon: 'CheckCircle',
     },
     {
       id: 'workflows',

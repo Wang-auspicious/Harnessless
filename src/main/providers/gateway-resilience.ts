@@ -1,4 +1,8 @@
-import {isProviderUsageLimit} from '../../shared/turn-notice-classifier.ts';
+import {
+  isProviderUsageLimit,
+  modelAccessDenied,
+  modelUnavailableLabel,
+} from '../../shared/turn-notice-classifier.ts';
 import type {TurnNoticeRecord, TurnRetryState} from '../../shared/v4-types.ts';
 
 export const DEFAULT_MAX_RETRY_ATTEMPTS = 10;
@@ -274,13 +278,14 @@ export function classifyModelFailure(input: {
   if (
     status === 404 ||
     status === 410 ||
-    /model_not_found|unknown model|model_not_in_accessible_catalog|ModelDeprecated|deprecated|retired|does not exist/i.test(
+    modelAccessDenied(combined) ||
+    /model_not_found|unknown model|ModelDeprecated|deprecated|retired|does not exist/i.test(
       combined,
     )
   ) {
     return {
       kind: 'model_unavailable',
-      label: isEn ? 'Selected model is unavailable' : '所选模型不可用',
+      label: modelUnavailableLabel(combined, input.modelId, isEn),
       details: formattedDetails,
       statusCode: status ?? 404,
       errorType: parsed.errorType ?? 'model_unavailable',

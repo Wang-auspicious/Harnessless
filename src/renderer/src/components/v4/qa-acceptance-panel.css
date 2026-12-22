@@ -543,32 +543,6 @@
   padding: 4px 0;
 }
 
-.mpw-stream:has(> .mp-chat-flow > .qa-chat-history[open]) {
-  container-type: size;
-}
-.qa-chat-runs {
-  height: min(48vh, max(8rem, 100cqh - 4rem));
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-gutter: stable;
-}
-.qa-chat-runs > select {
-  max-width: 100%;
-  margin-bottom: 8px;
-  background: var(--ac-app-bg);
-  color: var(--ac-text-primary);
-  font: inherit;
-}
-.qa-archived-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
-.qa-record[open] > summary .qa-archived-title {
-  white-space: normal;
-}
-
 .qa-records {
   color: var(--mp-text);
   font-size: var(--cds-font-size-body);
@@ -634,8 +608,7 @@
 .qa-record[open] > summary .qa-headline {
   display: none;
 }
-.qa-record-body,
-.qa-archived-text {
+.qa-record-body {
   padding: 0 6px 14px;
 }
 .qa-record-body .qa-origin {
@@ -647,17 +620,13 @@
 .qa-record-body strong {
   font-weight: 600;
 }
-.qa-records pre,
-.qa-archived-text {
+.qa-records pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .qa-records pre {
   max-width: 100%;
   overflow: auto;
-}
-.qa-archived-text {
-  line-height: 1.75;
 }
 
 .qa-confirm-section {
@@ -950,4 +919,23 @@
   .qa-visual-grid {
     grid-template-columns: 1fr;
   }
+}
+
+body.studio .mpw-header-actions .qa-open-workspace {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--cds-ink-secondary);
+  background: transparent;
+  padding: 5px 9px;
+  border: 1px solid var(--mp-rule);
+  border-radius: var(--cds-radius);
+  font: inherit;
+  font-size: var(--cds-font-size-body);
+  white-space: nowrap;
+  cursor: pointer;
+}
+body.studio .mpw-header-actions .qa-open-workspace:hover {
+  color: var(--cds-ink);
+  background: var(--cds-hover);
 }
