@@ -285,6 +285,7 @@ export interface BrowserRegression {
 
 export interface IntegrationCheckpoint {
   workflowId: string;
+  workspace?: import('./frozen-publication.ts').FrozenPublication;
   taskTest?: string;
   frozenAt: string;
   fingerprint: string;

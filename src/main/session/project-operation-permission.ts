@@ -5,6 +5,7 @@ import {
   permittedSource,
 } from '../spec-workflow/local-task-files.ts';
 import {browserArchiveTarget} from '../verification/testing/frozen-project-records.ts';
+import {browserDependencyReplay} from '../verification/testing/candidate-return.ts';
 import {readAcceptancePlan} from '../verification/testing/acceptance-plan.ts';
 import {codingBudget, frozenDispatch} from '../orchestration/coding-budget.ts';
 import {validReviewFilter} from '../codex/codex-review-files.ts';
@@ -920,6 +921,12 @@ function routineOperation(
               row.bot_id,
               repair?.failures?.length ? 1 : 0,
             )
+        ) &&
+        !(
+          tool === 'thread_resume' &&
+          typeof row.dispatch_id === 'string' &&
+          browserDependencyReplay(store, threadId, row.dispatch_id, plan)
+            ?.attestation
         )
       )
         return false;

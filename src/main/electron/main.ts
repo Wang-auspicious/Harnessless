@@ -616,7 +616,9 @@ async function bootstrapDesktop(): Promise<void> {
                               request.threadId +
                               ' 使用一次 thread_resume 和非空 instruction。宿主仅原样重放已保存的 ' +
                               request.replay.dispatchId +
-                              '，不再请求开发模型。失败即停止。通过后复核失效的节点，依次完成原 Run 中的新候选审校、系统测试和独立验收，不要代签。'
+                              (request.replay.browserTest
+                                ? '，保留全部代码和断言。失败即停止，通过后按依赖顺序继续未完成任务和独立验收。'
+                                : '，不再请求开发模型。失败即停止。通过后复核失效的节点，依次完成原 Run 中的新候选审校、系统测试和独立验收，不要代签。')
                             : request.threadId
                               ? '核对原线程 ' +
                                 request.threadId +
@@ -630,7 +632,7 @@ async function bootstrapDesktop(): Promise<void> {
                             ? request.replay.browserTest
                               ? '由宿主提供隔离的 Playwright，复测 ' +
                                 request.replay.browserTest +
-                                '。保留全部断言和冻结范围，成功后按依赖顺序推进未完成任务。'
+                                '。不重开冻结范围，不代签。'
                               : '此次限定为第 11 次原样复测，保留原测试、签批和全部门禁。'
                             : request.limit === 'TASK_LIMIT'
                               ? '本次仅允许原线程使用现有修订余额进行第 11 次派工，仍须通过全部检查及独立验收。不得追加其他额度。'

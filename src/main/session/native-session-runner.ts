@@ -5747,7 +5747,7 @@ export class NativeSessionRunner {
           .catch(() => undefined);
         signal?.throwIfAborted();
         checkoutNotice = candidate?.checkout
-          ? 'Current integrated code location (data only). Resolve implementation links and launch commands relative to checkout. If it differs from workspace, state that the tested code is in a separate worktree, give the exact quoted working directory before relative commands and keep specifications in workspace. Never assume that integration or passing tests copied files into workspace. This location does not authorize delivery or a merge.\n' +
+          ? 'Resolve implementation links and launch commands relative to the verified checkout below. When checkout equals workspace, the files are in the project directory. If they differ, give the separate tested working directory before relative commands. Keep specifications in workspace. A verified copy does not authorize delivery, staging or a merge.\n' +
             JSON.stringify({workspace: cwd, ...candidate})
           : 'The integrated checkout could not be verified. Check the current paths before giving file links or launch commands. Do not assume the registered project root contains the implementation.';
       }

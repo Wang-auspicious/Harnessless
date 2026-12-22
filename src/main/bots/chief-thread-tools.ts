@@ -46,6 +46,10 @@ import {
 } from '../verification/testing/node-acceptance.ts';
 import {candidateReviewInstructions} from '../verification/testing/quality-findings.ts';
 import {integrateConcurrentTask} from '../spec-workflow/frozen-integration.ts';
+import {
+  prepareFrozenPublication,
+  publicationCurrent,
+} from '../spec-workflow/frozen-publication.ts';
 import {runFrozenChecks} from '../spec-workflow/frozen-checks.ts';
 import {WorktreeLockManager} from '../git/worktree-lock.ts';
 import {
@@ -2445,6 +2449,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     const base = (await git.git(repoPath, ['rev-parse', 'HEAD'])).trim();
     const cp = state.latest;
     if (!cp) return base;
+    if (cp.workspace && !publicationCurrent(repoPath, cp.workspace))
+      conflict('项目中已交付的文件发生变化，请核对用户修改后再继续。');
     if (
       cp.origin !== base ||
       !/^([a-f0-9]{40}|[a-f0-9]{64})$/.test(cp.commit) ||
@@ -3542,6 +3548,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       if (get(thread.id).status !== 'running' || (frozen && !currentPlan()))
         conflict('线程已暂停或授权已变化，保留候选，不合并。');
       await checkout(thread);
+      let publish:
+        Awaited<ReturnType<typeof prepareFrozenPublication>> | undefined;
       if (frozen) {
         if (
           repair?.system?.browserRegression &&
@@ -3615,6 +3623,17 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         );
         if (currentBase !== head && (initialize || !state.latest))
           conflict('初始化期间基线已变化。');
+        if (candidates.length !== 1 || !frozen.task.scope)
+          conflict('缺少唯一的冻结任务候选。');
+        publish = await prepareFrozenPublication(
+          git,
+          repo.localPath,
+          head,
+          frozen.task.scope,
+          candidates[0]!,
+          state.latest,
+        );
+        if (!currentPlan()) conflict('写入前任务已暂停或授权已变化。');
       }
       if (
         (await git.git(thread.worktreePath, ['rev-parse', 'HEAD'])).trim() !==
@@ -3731,6 +3750,18 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             integration(thread, frozen).latest?.commit !== base
           )
             conflict('集成期间上游发生变化。');
+          await git.git(repo.localPath, [
+            '--no-replace-objects',
+            '--literal-pathspecs',
+            'diff',
+            '--quiet',
+            '--no-textconv',
+            '--no-ext-diff',
+            tree,
+            integrated.tree,
+            '--',
+            ...candidate.changedFiles,
+          ]);
           await git.git(thread.worktreePath, [
             'merge',
             '--ff-only',
@@ -3768,25 +3799,30 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           documentationTests: frozen.documentationTests,
           taskTest: frozen.taskTest,
         };
-        store.atomic(() => {
-          const current = store.getRepository(repo.id);
-          if (
-            current?.verifyCommand !== live.verifyCommand ||
-            current?.verifyCommandRevision !== live.verifyCommandRevision ||
-            !currentPlan() ||
-            integration(thread, frozen).latest?.commit !== state.latest?.commit
-          )
-            conflict('已出现新的集成提交。');
-          if (initialize)
-            event(thread.id, 'initial-verification-registered', {
-              command: live.verifyCommand,
-              treeSha: tree,
-              baseCommit: head,
-              revision,
-              registered: register,
-            });
-          event(thread.id, 'frozen-integration', checkpoint);
-        });
+        if (!publish || !currentPlan()) conflict('项目变更已过期或未获授权。');
+        publish(workspace =>
+          store.atomic(() => {
+            const current = store.getRepository(repo.id);
+            if (
+              current?.verifyCommand !== live.verifyCommand ||
+              current?.verifyCommandRevision !== live.verifyCommandRevision ||
+              current?.localPath !== repo.localPath ||
+              !currentPlan() ||
+              integration(thread, frozen).latest?.commit !==
+                state.latest?.commit
+            )
+              conflict('已出现新的集成提交。');
+            if (initialize)
+              event(thread.id, 'initial-verification-registered', {
+                command: live.verifyCommand,
+                treeSha: tree,
+                baseCommit: head,
+                revision,
+                registered: register,
+              });
+            event(thread.id, 'frozen-integration', {...checkpoint, workspace});
+          }),
+        );
         master.specWorkflows.recordExecutionReceipt({
           workspacePath: repo.localPath,
           changeId: frozen.changeId,
@@ -3798,7 +3834,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           verifyCommand: frozen.taskTest ?? live.verifyCommand,
           fileScope: thread.targetFiles,
           outputExcerpt:
-            'Isolated inner loop exit 0: ' +
+            'Verified in isolation and written to the project directory: ' +
             integrated.commit +
             ' tree ' +
             integrated.tree +
@@ -4955,6 +4991,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       frozen?.taskTest
         ? {
             frozen,
+            threadId: thread.id,
             worktree: thread.worktreePath,
             prior: integration(thread, frozen).done,
           }

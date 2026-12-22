@@ -1024,6 +1024,7 @@ export class SpecWorkflowService {
       last.requirementDigest !== requirementDigest(workflow)
     )
       return;
+    if (last.citationRecheck) return 'exhausted';
     const items =
       snapshot?.items ??
       pendingAnnotations(workflow.workspacePath, workflow.changeId);
@@ -1047,10 +1048,7 @@ export class SpecWorkflowService {
       )
     )
       return false;
-    const correction = round.citationRecheck;
-    const message = this.botGroups.store.getMessage(
-      correction?.messageId ?? annotationMessageId,
-    );
+    const message = this.botGroups.store.getMessage(annotationMessageId);
     if (
       message?.groupId !== round.groupId ||
       message.threadId !== round.threadId
@@ -1059,13 +1057,7 @@ export class SpecWorkflowService {
     const recovered = new Set<string>();
     for (const issue of diagnostics.invalid) {
       const [botId, error, id, extra] = issue.split(':');
-      if (
-        !botId ||
-        error !== 'quote' ||
-        !id ||
-        extra !== undefined ||
-        (correction && correction.botId !== botId)
-      )
+      if (!botId || error !== 'quote' || !id || extra !== undefined)
         return false;
       const role = Object.entries(reviewBotByRole).find(
         ([, bot]) => bot === botId,
@@ -1709,6 +1701,7 @@ export class SpecWorkflowService {
         const receipt = receipts.find(r => r.botId === participant.botId);
         const turn = receipt?.turn;
         if (
+          !receipt ||
           !turn?.coldReview ||
           !turn.operationId ||
           receipts.some(

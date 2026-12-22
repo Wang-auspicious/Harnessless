@@ -23,6 +23,10 @@ import type {ForgeStore} from '../../persistence/database.ts';
 import {verificationBudget} from '../../orchestration/verification-budget.ts';
 import {dependencySource} from '../../bots/frozen-recovery.ts';
 import {
+  projectFilesCurrent,
+  readLocalSource,
+} from '../../spec-workflow/local-task-files.ts';
+import {
   frozenTestFiles,
   nodeTestFiles,
 } from '../../spec-workflow/initial-verification.ts';
@@ -744,8 +748,8 @@ export function browserDependencyReplay(
      JOIN orch_coding_budget b ON b.dispatch=d.id AND b.task=d.task_id AND b.owner=t.bot_id
        AND b.failure='blocked' AND b.candidate IS NULL AND b.tree IS NULL AND b.lane='business'
        AND b.project=t.repo_id AND b.workflow=? AND b.card=? AND b.fingerprint=?
-     JOIN orch_dispatches p ON p.id=d.retry_of_dispatch_id AND p.task_id=d.task_id AND p.run_id=d.run_id
-       AND p.attempt_number=d.attempt_number-1 AND p.worktree_path=d.worktree_path AND p.assignee_handle=d.assignee_handle
+     JOIN orch_dispatches p ON p.task_id=d.task_id AND p.run_id=d.run_id
+       AND p.attempt_number<d.attempt_number AND p.worktree_path=d.worktree_path AND p.assignee_handle=d.assignee_handle
        AND p.provider_key=d.provider_key AND p.status='failed' AND p.capability_revoked_at IS NOT NULL
      JOIN orch_coding_budget s ON s.dispatch=p.id AND s.task=b.task AND s.project=b.project
        AND s.workflow=b.workflow AND s.card=b.card AND s.fingerprint=b.fingerprint AND s.owner=b.owner
@@ -760,6 +764,15 @@ export function browserDependencyReplay(
        AND n.session_hash=json_extract(w.data_json,'$.receipt.sessionHash')
        AND n.cli=json_extract(w.data_json,'$.receipt.provider')
      WHERE t.id=? AND t.session_id=t.source_session_id AND t.dispatch_id=?
+       AND d.attempt_number-p.attempt_number=(
+         SELECT COUNT(*) FROM orch_dispatches x JOIN orch_dispatches prev ON prev.id=x.retry_of_dispatch_id
+           AND prev.task_id=x.task_id AND prev.attempt_number=x.attempt_number-1
+         JOIN orch_coding_budget gap ON gap.dispatch=x.id AND gap.task=x.task_id
+         WHERE x.task_id=d.task_id AND x.run_id=d.run_id AND x.attempt_number BETWEEN p.attempt_number+1 AND d.attempt_number
+           AND x.status='failed' AND x.provider_key=d.provider_key AND x.worktree_path=d.worktree_path
+           AND x.assignee_handle=d.assignee_handle AND x.capability_revoked_at IS NOT NULL
+           AND gap.failure='blocked' AND gap.tree IS NULL AND gap.candidate IS NULL AND gap.fingerprint=b.fingerprint
+           AND (x.id=d.id OR gap.grant_reason='progress'))
        AND NOT EXISTS(SELECT 1 FROM chief_thread_events e WHERE e.thread_id=t.id
          AND e.kind IN ('worker-end','frozen-integration','node-repair'))
        AND (d.id=t.dispatch_id OR EXISTS(SELECT 1 FROM orch_dispatches x
@@ -857,7 +870,22 @@ function savedProposalReplay(
     return;
   if (browserTest) {
     const script = saved.edits.find(e => e.path === browserTest);
-    if (!script || !browserCheckRuntime(script.content)) return;
+    if (!script || saved.edits.some(e => e.path === 'package.json')) return;
+    try {
+      if (
+        readLocalSource(repo.localPath, browserTest) !== null &&
+        !projectFilesCurrent(
+          repo.localPath,
+          Object.fromEntries(saved.edits.map(edit => [edit.path, edit.sha256])),
+        )
+      )
+        return;
+      const runtime = browserCheckRuntime(script.content);
+      if (!runtime) return;
+      basis = [...basis, browserTest, runtime.identity];
+    } catch {
+      return;
+    }
   }
   const digest = sha256Canonical([
     ...basis,
@@ -886,6 +914,7 @@ function savedProposalReplay(
   if (
     grant.digest !== digest ||
     grant.source !== row.source ||
+    grant.browserTest !== browserTest ||
     grant.tree !== row.tree
   )
     return invalid();

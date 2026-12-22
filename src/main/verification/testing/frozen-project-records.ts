@@ -16,6 +16,10 @@ import {buildBaselineTemplate} from '../../spec-workflow/project-docs-workspace.
 import {listDocAnnotations} from '../../spec-workflow/doc-review-annotations.ts';
 import type {TaskGitCandidate} from '../../git/task-git-candidate.ts';
 import {
+  publicationCurrent,
+  type FrozenPublication,
+} from '../../spec-workflow/frozen-publication.ts';
+import {
   bootstrapIgnore,
   bootstrapReadme,
 } from '../../git/bootstrap-templates.ts';
@@ -149,27 +153,33 @@ export async function matchesFrozenProject(
   archived: readonly string[],
   projectFiles: readonly string[] = [],
   candidate?: string,
+  workspace?: FrozenPublication,
 ) {
+  if (workspace && !publicationCurrent(wf.workspacePath, workspace))
+    return false;
+  const published = Object.keys(workspace?.files ?? {});
+  const delivered = [...projectFiles, ...published];
   const allowed = new Set(
     [
       ...(wf.freezeManifest?.files.map(f => f.relPath) ?? []),
       ...archived,
-      ...projectFiles,
+      ...delivered,
     ].map(file => '?? ' + file),
   );
+  for (const file of published) allowed.add(' M ' + file);
   const extra = dirty
     .split(/\r?\n/)
     .filter(
       line =>
         line &&
         !allowed.has(line) &&
-        !frozenProjectRecord(wf, line, !!archived.length, projectFiles),
+        !frozenProjectRecord(wf, line, !!archived.length, delivered),
     );
   if (candidate && extra.length)
     await git.assertVerificationIdle(wf.workspacePath, candidate, extra);
   return (
     !extra.length ||
-    (!!projectFiles.length &&
+    (!!delivered.length &&
       extra.length === 2 &&
       extra.includes(' D .gitignore') &&
       extra.includes(' D README.md') &&

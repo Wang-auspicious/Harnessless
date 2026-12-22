@@ -477,6 +477,8 @@ export class RunAcceptance {
       await this.git.git(root, ['rev-parse', `${revision}^{tree}`])
     ).trim();
     const dirty = await this.git.git(root, [
+      '-c',
+      'core.quotepath=false',
       'status',
       '--porcelain=v1',
       '--untracked-files=all',
@@ -535,7 +537,8 @@ export class RunAcceptance {
           !bound?.receipt ||
           bound.id !== last.id ||
           bound.receipt.raw !== last.data_json ||
-          state.latest?.commit !== cp.commit ||
+          !state.latest ||
+          state.latest.commit !== cp.commit ||
           !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(cp.commit) ||
           state.checkpoints.some(item => item.origin !== revision) ||
           rootKey(await this.git.root(path)) !== rootKey(path) ||
@@ -561,6 +564,7 @@ export class RunAcceptance {
             archived,
             Object.keys(bound.receipt.projectFiles ?? {}),
             cp.commit,
+            state.latest.workspace,
           ))
         )
           return conflict('Frozen integration receipt, base or tree changed');
@@ -573,7 +577,10 @@ export class RunAcceptance {
         return {
           revision: bound.receipt.commitSha,
           tree: bound.receipt.tree,
-          checkout: bound.receipt.projectFiles ? root : path,
+          checkout:
+            bound.receipt.projectFiles || state.latest.workspace?.complete
+              ? root
+              : path,
           projectFiles: bound.receipt.projectFiles,
           extensions: wf.userInput
             ? state.checkpoints.map((item, index, checkpoints) => {
@@ -635,6 +642,7 @@ export class RunAcceptance {
     scope: readonly string[],
     bootstrap?: {
       frozen: FrozenExecution;
+      threadId: string;
       worktree: string;
       prior: ReadonlySet<string>;
     },
@@ -642,6 +650,17 @@ export class RunAcceptance {
     const {plan, workflow} = this.admit(task, binding);
     const tests = [...plan.suites.values()].flatMap(suite => suite.files);
     const frozen = bootstrap?.frozen;
+    const isGrantedCopy = (file: string) => {
+      const failed = this.orch.getLatestDispatchForTask(task.id);
+      if (!bootstrap || !frozen || failed?.status !== 'failed') return false;
+      const replay = browserDependencyReplay(
+        this.store,
+        bootstrap.threadId,
+        failed.id,
+        frozen,
+      )?.attestation;
+      return replay?.browserTest === file;
+    };
     const taskTests =
       frozen?.taskTest &&
       frozen.workflowId === workflow.id &&
@@ -684,7 +703,8 @@ export class RunAcceptance {
           (extension
             ? root === bootstrap.worktree &&
               !lstatSync(join(root, file), {throwIfNoEntry: false})?.isFile()
-            : !!lstatSync(join(root, file), {throwIfNoEntry: false})),
+            : !!lstatSync(join(root, file), {throwIfNoEntry: false}) &&
+              (root !== workflow.workspacePath || !isGrantedCopy(file))),
       );
     });
     if (
