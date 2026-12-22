@@ -7,6 +7,8 @@ import {
   nodeAssertionExcerpts,
   referencedSuiteFile,
   coverageSupplement,
+  linkedCoverageDispute,
+  linkedReviewSources,
   reviewParts,
   sourceDispute,
   pairSourceWithChecks,
@@ -540,4 +542,76 @@ test('cross-suite recheck requires an independent citation from the omitted froz
     ]).approved,
   );
   assert.ok(!checkBatchReview('next', input, [good, first]).approved);
+
+  const linkedParts = [
+    [
+      'diff --git a/domain.test.js b/domain.test.js',
+      'new file mode 100644',
+      '@@ -0,0 +1,4 @@',
+      "+const state = require('./state.js');",
+      "+test('assert AC-01', () => {",
+      '+assert.equal(state.reset, true);',
+      '+});',
+    ].join('\n'),
+    parts[1]!,
+    'diff --git a/state.js b/state.js\nnew file mode 100644\n@@ -0,0 +1 @@\n+exports.reset = true;',
+  ];
+  const current = {
+    ...previous,
+    id: 'recheck',
+    charge: 'recheck' as const,
+    findings: [
+      ...previous.findings!,
+      {
+        ...previous.findings![0]!,
+        id: 'second',
+        openedBy: 'recheck',
+        summary: 'domain.test.js: initial state is not set',
+      },
+    ],
+  };
+  const imports = linkedReviewSources(linkedParts, suites);
+  const dispute = (tree: string) =>
+    linkedCoverageDispute(
+      linkedParts,
+      suites,
+      {...current, tree},
+      previous,
+      imports,
+    );
+  assert.equal(dispute('changed'), undefined);
+  const linked = dispute('tree');
+  assert.ok(linked);
+  const linkedInput = {
+    ...input,
+    parts: linkedParts,
+    openFindings: current.findings,
+    supplement: {...linked.earlier, linked, resolvedSupplement: undefined},
+    imports,
+  };
+  const resolve = (context: string) =>
+    checkBatchReview('new', linkedInput, [
+      {
+        sessionHash: 'a'.repeat(64),
+        text: JSON.stringify({
+          revision: 'rev',
+          approved: true,
+          findings: [],
+          rechecks: [
+            {
+              id: 'second',
+              evidence: '+assert.equal(state.reset, true);',
+              context,
+              rationale:
+                'The imported state exports the reset flag checked by this assertion.',
+            },
+          ],
+        }),
+      },
+      good,
+      reply('c'),
+    ]).approved;
+  assert.ok(resolve('+exports.reset = true;'));
+  assert.ok(!resolve('+assert.equal(state.reset, true);'));
+  assert.ok(!resolve('+exports.reset = false;'));
 });

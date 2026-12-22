@@ -264,12 +264,14 @@ test('T1 consolidates hands-on checks after the full dependency graph and preser
     '禁止每次重新打开资源管理器。',
     '每个场景和每个错误分支须从资源管理器重新双击 index.html。',
     'npx playwright test --headed',
+    '从文件管理器双击 index.html 并检查窄屏。',
+    '用户每次双击 index.html 即可离线启动。',
   ];
   assert.deepEqual(
     backgroundPlanIssues('test.md', procedures.join('\n')).map(
       i => i.split(' ')[0],
     ),
-    ['test.md:3', 'test.md:4'],
+    ['test.md:3', 'test.md:4', 'test.md:5'],
   );
   assert.equal(render(false).split(manual).length, 3);
   const duplicate = cards[1]!.content.replace(

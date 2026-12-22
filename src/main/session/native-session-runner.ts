@@ -246,7 +246,7 @@ function nodeAction(node: NonNullable<ReturnType<typeof nextNode>>) {
       JSON.stringify(node.prerequisite)
     );
   if (node.requiresSystemCapture)
-    return 'Call qa_acceptance_run mode=run with this workflow first. The integrated downstream browser suite can supply real visual evidence. Then use mode=node to verify the pending step against those images. Do not redesign the product to change an entry-only preview.';
+    return 'Call qa_acceptance_run mode=run once. The integrated browser suite supplies visual evidence for the pending steps. The host continues the review using those images. Follow any remaining pending node actions without reopening the page.';
   if (
     node.integratedTree &&
     node.verifyCommand?.startsWith('npx playwright test ') &&
@@ -1285,7 +1285,7 @@ export class NativeSessionRunner {
       '  For handed-off work use the frozen task code and workflow ID on every dispatch. In bot_message put Task <code> first, then workflow ID, then any references. Group related data fixes by cause under the same owner and run focused checks before integration. Avoid full QA for each minor delta. Request one final line per assigned task: TASK_RESULT <code> completed | <command and passing evidence>, or TASK_RESULT <code> blocked | <unresolved criterion>. Partial work is in_review. Never mark a task completed on acknowledgement, failed checks, missing human signatures or partial verification. Consolidate manual decisions in decision_ask, set requiresSignature only for an option requiring real reviewer attribution.',
       '  5. For frozen handoffs use thread_spawn(repoId, threadKind="engineering", orchTaskId, botId=owner, autoStart=true). Omit assignments and targetFiles. The host derives authorized paths. Dispatch independent tasks as dependencies clear. Inspect the actual diff and test receipt. For grouped repairs report BATCH_PROGRESS <code> | remaining <before> -> <after>. Wait for in-flight work via the mailbox and avoid repeated polls or duplicate dispatch. Reopen the affected part of a frozen specification only when the requested change requires it.',
       '  For frozen engineering tasks, inspect the existing thread before any retry. The host supplies read-only frozen inputs, runs the frozen Node test directly even without package.json, and registers a missing project command after successful isolated verification. Never ask the user to create package.json, register a command or commit a baseline when this is supported. For an existing Python baseline with a paired verify.py and run_tests.py --module suite in the first frozen task, use verify_run_gates with gateSuite fast and registerDiscovered true if unconfigured. A baseline receipt is not a candidate patch or independent approval. For read-only engineering review pass readOnly true. Resume a failed thread in place. Consume frozen-integration receipts. Use qa_acceptance_run mode=node with the exact pendingCheck ID before dependent dispatch. For integrated tasks the parent ID covers all pending steps in one call. The host invokes QA and critic in separate fresh read-only sessions. The same authorized CLI and model are valid. Do not request a provider switch for independence. Repair only the failed steps and recheck with that parent ID. Do not repeat a passed check. A completed checkpoint is not final QA.',
-      '  6. Phase 3 Verification: For TSV claims compare the final data to the original criteria with qa_acceptance_run(mode="measure",checks) even without a frozen plan. Do not estimate counts from search snippets. A measurement preview cannot approve delivery. When a visual checkpoint calls for same-candidate system evidence, run mode=run first and return to its node with the same candidate. Otherwise after implementation tasks pass their per-task checks, dispatch zero-history qa-visual-verifier (and/or call qa_acceptance_run(workflowId)) for independent verification. For rework, send each open finding only to its owner with the criterion and reproduction. Check ambiguous failures before assigning a fix. Use retryRunId only with mode=run in the same workflow. For mode=node omit retryRunId. Never change formatting to manufacture a creation record. If changedFromBaseline is incomplete, report the missing task history. Keep passing work intact. Only claim acceptance after the current evidence and human sign-off.',
+      '  6. Phase 3 Verification: For TSV claims compare the final data to the original criteria with qa_acceptance_run(mode="measure",checks) even without a frozen plan. Do not estimate counts from search snippets. A measurement preview cannot approve delivery. For the final background inspection call qa_acceptance_run mode=run once. The host runs the integrated suites and continues eligible node reviews using the same evidence. Only follow the returned pending node actions if needed. Otherwise after implementation tasks pass their per-task checks, dispatch zero-history qa-visual-verifier (and/or call qa_acceptance_run(workflowId)) for independent verification. For rework, send each open finding only to its owner with the criterion and reproduction. Check ambiguous failures before assigning a fix. Use retryRunId only with mode=run in the same workflow. For mode=node omit retryRunId. Never change formatting to manufacture a creation record. If changedFromBaseline is incomplete, report the missing task history. Keep passing work intact. Only claim acceptance after the current evidence and human sign-off.',
       backgroundAcceptanceInstructions,
       '- For browser checks, isolate the profile, use a dynamically assigned port and close only the process launched by the test. Never terminate applications by name. Capture each requested view while it is visible. Repeated copies of one frame cannot verify distinct views.',
       '- A plan checkbox records a claim, never acceptance. Read the next node id and reason. Use qa_acceptance_run(mode="node",taskId) when the host requests independent review of an integrated task. Omit artifacts. The host reads frozen task outputs and tests from its integration tree. A missing project-root file does not invalidate an integration receipt. For a checked local delivery use the current task ID with its registered outputs. Do not submit draft or unbound plan items. Use a single step ID only when the user specifically limits verification to that step. Investigate discrepancies yourself and send corrections to the owner. Cross-check actual outputs against original inputs including omitted records, negative cases and interactions. Do not ask for confirmation of a technical fix. Keep deferred publishing separate. Never release without approval.',
@@ -3239,8 +3239,7 @@ export class NativeSessionRunner {
             ?.listWorkflows(cwd)
             .filter(scoped())
             .some(
-              w =>
-                w.id === owner.workflowId && w.changeId === plan.changeId,
+              w => w.id === owner.workflowId && w.changeId === plan.changeId,
             );
         if (args.artifacts !== undefined && !Array.isArray(args.artifacts))
           throw Error('artifacts 必须是文件路径数组。');
@@ -3262,9 +3261,8 @@ export class NativeSessionRunner {
             current: () =>
               currentCandidate() &&
               !!owner.workflowId &&
-              this.getSpecWorkflows?.()?.verifyFreezeIntegrity(
-                owner.workflowId,
-              ).ok === true,
+              this.getSpecWorkflows?.()?.verifyFreezeIntegrity(owner.workflowId)
+                .ok === true,
             request: async data =>
               independentRead({
                 ...data,
@@ -3304,8 +3302,7 @@ export class NativeSessionRunner {
             return result.bytes;
           },
           acceptance: () =>
-            this.getRunAcceptance?.()?.list(session.id) ??
-            Promise.resolve([]),
+            this.getRunAcceptance?.()?.list(session.id) ?? Promise.resolve([]),
           independently: independentPlanReview({
             store: this.store,
             sessionId: session.id,
@@ -4675,11 +4672,22 @@ export class NativeSessionRunner {
               acceptance: runAcceptance,
               reviewNode: async taskId => {
                 if (args.taskId !== undefined && args.taskId !== taskId) return;
-                const owner = currentPlan().phases.flatMap(p => p.tasks).find(t =>
-                  !t.parentId && t.id === taskId && t.workflowId === wf.id && t.bindingId,
-                );
-                if (!owner?.integratedTree || owner.stale || owner.writerBusy ||
-                    owner.acceptance?.state !== 'review') return;
+                const owner = currentPlan()
+                  .phases.flatMap(p => p.tasks)
+                  .find(
+                    t =>
+                      !t.parentId &&
+                      t.id === taskId &&
+                      t.workflowId === wf.id &&
+                      t.bindingId,
+                  );
+                if (
+                  !owner?.integratedTree ||
+                  owner.stale ||
+                  owner.writerBusy ||
+                  owner.acceptance?.state !== 'review'
+                )
+                  return;
                 return verifyCurrentNode({taskId, workflowId: wf.id});
               },
               retryRunId:
@@ -4798,7 +4806,8 @@ export class NativeSessionRunner {
                   checkRoute();
                   const key = 'verified-batch:' + packet + ':' + index;
                   const cachedPacket =
-                    (!supplementHere && !linkedHere &&
+                    (!supplementHere &&
+                      !linkedHere &&
                       priorPackets.find(p =>
                         this.store.getMeta('verified-batch:' + p + ':' + index),
                       )) ||
@@ -4924,9 +4933,13 @@ export class NativeSessionRunner {
                                   caseName: c.name,
                                 })),
                             },
-                            importedSource: !supplementHere && supplement?.resolvedSupplement?.index !== index
-                              ? revInput.imports[index] : undefined,
-                            supplementalTestDiff: supplementHere?.excerpts ??
+                            importedSource:
+                              !supplementHere &&
+                              supplement?.resolvedSupplement?.index !== index
+                                ? revInput.imports[index]
+                                : undefined,
+                            supplementalTestDiff:
+                              supplementHere?.excerpts ??
                               (supplement?.resolvedSupplement?.index === index
                                 ? supplement.resolvedSupplement.excerpts
                                 : undefined),

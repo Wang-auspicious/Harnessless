@@ -6,6 +6,7 @@ import {
   BrowserArtifacts,
   MAX_TEST_ARTIFACTS,
   readNodeScreenshots,
+  requireTrustedTestPilot,
 } from './executor.ts';
 import {assertCompleteNodeTests} from '../../spec-workflow/frozen-checks.ts';
 import {withVerificationDirectory} from '../sandbox/verification-directory.ts';
@@ -890,6 +891,12 @@ export class RunAcceptance {
 
   admitDispatch(task: OrchTaskRecord, binding: QualityTaskBinding) {
     const {plan} = this.admit(task, binding);
+    if (
+      plan.suites.size &&
+      binding.stage !== 'coding' &&
+      binding.stage !== 'review'
+    )
+      requireTrustedTestPilot();
     const group = plan.policy.groups.find(
       item => `@integration/${item.id}` === binding.suite,
     );
@@ -2041,19 +2048,49 @@ export class RunAcceptance {
         measurements.set(result.criterionId, result);
     }
     const imports = linkedReviewSources(parts, plan.suites);
-    const history = previous?.charge === 'recheck' && previous.taskId === taskId
-      ? this.attempts(taskId) : [];
+    const history =
+      previous?.charge === 'recheck' && previous.taskId === taskId
+        ? this.attempts(taskId)
+        : [];
     const prior = history[1];
-    const linked = previous && prior && history[0]?.id === previous.id &&
-      previous.environment === environment && previous.tree === tree && previous.revision === revision
-      ? linkedCoverageDispute(parts, plan.suites, previous, prior, imports) : undefined;
-    const supplement = linked?.earlier ?? coverageSupplement(
-      parts, plan.suites, previous, revision, tree, environment,
-    );
+    const linked =
+      previous &&
+      prior &&
+      history[0]?.id === previous.id &&
+      previous.environment === environment &&
+      previous.tree === tree &&
+      previous.revision === revision
+        ? linkedCoverageDispute(parts, plan.suites, previous, prior, imports)
+        : undefined;
+    const supplement =
+      linked?.earlier ??
+      coverageSupplement(
+        parts,
+        plan.suites,
+        previous,
+        revision,
+        tree,
+        environment,
+      );
     const last = history[linked ? 2 : 1];
-    const resolvedSupplement = supplement && last && last.specDigest === specDigest &&
-      (linked ? prior : previous)?.findings?.some(f => f.openedBy === last.id && f.verification?.evidenceId === (linked ? prior : previous)?.id)
-      ? coverageSupplement(parts, plan.suites, last, revision, tree, environment) : undefined;
+    const resolvedSupplement =
+      supplement &&
+      last &&
+      last.specDigest === specDigest &&
+      (linked ? prior : previous)?.findings?.some(
+        f =>
+          f.openedBy === last.id &&
+          f.verification?.evidenceId === (linked ? prior : previous)?.id,
+      )
+        ? coverageSupplement(
+            parts,
+            plan.suites,
+            last,
+            revision,
+            tree,
+            environment,
+          )
+        : undefined;
     return {
       environment,
       measurements: [...measurements.values()],
@@ -2356,7 +2393,7 @@ export class RunAcceptance {
           candidate.revision !== evidence.revision ||
           candidate.tree !== evidence.tree ||
           spec.specDigest !== evidence.specDigest ||
-          evidence.environment !== this.environment(plan)
+          !this.currentEnvironment(plan, evidence, !!candidate.projectFiles)
             ? 'STALE'
             : 'REVIEW_REQUIRED';
       } catch {
@@ -2364,7 +2401,9 @@ export class RunAcceptance {
       }
       if (status === 'REVIEW_REQUIRED') {
         const decision = history.find(item => item.evidenceId === evidence.id);
-        if (decision)
+        if (stages.some(stage => stage.decision !== 'PASS'))
+          status = decision ? 'STALE' : 'BLOCKED';
+        else if (decision)
           status = decision.action === 'approve' ? 'APPROVED' : 'RETURNED';
         else if (task.status !== 'completed') status = 'BLOCKED';
       }
@@ -2899,7 +2938,7 @@ export class RunAcceptance {
     }
   }
 
-  private environment(plan: ReturnType<typeof readAcceptancePlan>) {
+  private executionTools(plan: ReturnType<typeof readAcceptancePlan>) {
     const frameworks = new Set([...plan.suites.values()].map(s => s.framework));
     const binary = (path: string | null) => {
       if (!path) return null;
@@ -2940,14 +2979,37 @@ export class RunAcceptance {
         tools.chromium = null;
       }
     }
+    return tools;
+  }
+
+  private environment(plan: ReturnType<typeof readAcceptancePlan>) {
+    return `${process.platform}/${process.arch} Node ${process.versions.node} / ${sha256Canonical(this.executionTools(plan))}`;
+  }
+
+  private currentEnvironment(
+    plan: ReturnType<typeof readAcceptancePlan>,
+    evidence: QualityExecution,
+    verifiedProject: boolean,
+  ) {
+    if (evidence.environment === this.environment(plan)) return true;
+    if (
+      !verifiedProject ||
+      !process.versions.electron ||
+      evidence.decision !== 'PASS' ||
+      !plan.suites.size ||
+      [...plan.suites.values()].some(s => s.framework !== 'node')
+    )
+      return false;
+    // For a verified CLI delivery Electron only displays the receipt. Match the actual Node binary, not Electron's embedded Node.
+    const tools = this.executionTools(plan);
+    const prefix = `${process.platform}/${process.arch} Node `;
+    const [runtime, digest] = evidence.environment.split(' / ');
     return (
-      process.platform +
-      '/' +
-      process.arch +
-      ' Node ' +
-      process.versions.node +
-      ' / ' +
-      sha256Canonical(tools)
+      !!tools.node &&
+      !!runtime?.startsWith(prefix) &&
+      /^\d+\.\d+\.\d+$/.test(runtime.slice(prefix.length)) &&
+      evidence.environment === runtime + ' / ' + digest &&
+      digest === sha256Canonical({...tools, host: 'cli', trusted: true})
     );
   }
 
@@ -2959,6 +3021,7 @@ export class RunAcceptance {
     const evidence = this.attempts(taskId)[0];
     if (!evidence) return;
     const {workflow, specDigest, plan} = this.admit(task, binding);
+    if (plan.suites.size) requireTrustedTestPilot();
     const candidate = await this.identity(
       workflow.workspacePath,
       sessionId,
@@ -2970,12 +3033,17 @@ export class RunAcceptance {
         specDigest !== evidence.specDigest ||
         evidence.environment !== this.environment(plan)) &&
       evidence.dispatchId === this.orch.getLatestDispatchForTask(taskId)?.id
-    )
-      this.store.db
+    ) {
+      const changed = this.store.db
         .prepare(
-          "UPDATE orch_tasks SET status='failed' WHERE id=? AND status='completed'",
+          `UPDATE orch_tasks SET status='failed' WHERE id=? AND status='completed'
+           AND NOT EXISTS (SELECT 1 FROM orch_tasks WHERE run_id=? AND status='dispatched')
+           AND (SELECT id FROM orch_dispatches WHERE task_id=? ORDER BY attempt_number DESC LIMIT 1)=?`,
         )
-        .run(taskId);
+        .run(taskId, task.runId, taskId, evidence.dispatchId);
+      if (!changed.changes)
+        return conflict('验收正在执行或已更新，请复用本轮报告。');
+    }
   }
 
   async decide(

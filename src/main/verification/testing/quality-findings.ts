@@ -342,8 +342,11 @@ export function reviewFindings(
       issue?.kind === 'verification' &&
       issue.openedRevision === input.revision &&
       input.coverageLines?.[issue.id]?.includes(quoted) &&
-      (!input.linkedLines || (input.linkedLines.includes(check.context) &&
-        check.context !== quoted && typeof check.rationale === 'string' && check.rationale.trim().length >= 24)) &&
+      (!input.linkedLines ||
+        (input.linkedLines.includes(check.context) &&
+          check.context !== quoted &&
+          typeof check.rationale === 'string' &&
+          check.rationale.trim().length >= 24)) &&
       typeof check.rationale === 'string' &&
       check.rationale.trim().length >= 12;
     if (

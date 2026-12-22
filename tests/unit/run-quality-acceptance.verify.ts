@@ -743,7 +743,30 @@ test('combines real operations', () => assert.equal(add(add(2, 3), add(1, 4)), 1
       assert.equal(entry.report.exitCode, 0);
       assert.equal(entry.report.decision, 'PASS');
     }
+    const activeLocale = process.env.LC_ALL;
+    try {
+      process.env.LC_ALL = activeLocale === 'C' ? 'en_US' : 'C';
+      await assert.rejects(
+        quality.prepareRetry(session.id, module.id),
+        /正在执行/,
+      );
+      assert.equal(orch.getTask(module.id)?.status, 'completed');
+    } finally {
+      if (activeLocale === undefined) delete process.env.LC_ALL;
+      else process.env.LC_ALL = activeLocale;
+    }
     done(system);
+    delete process.env.HARNESSLESS_ALLOW_TRUSTED_TESTPILOT;
+    try {
+      await assert.rejects(
+        quality.prepareRetry(session.id, acceptance.id),
+        /TestPilot/,
+      );
+      assert.equal(orch.getTask(acceptance.id)?.status, 'completed');
+      assert.equal(quality.latest(acceptance.id)?.id, candidate.id);
+    } finally {
+      process.env.HARNESSLESS_ALLOW_TRUSTED_TESTPILOT = '1';
+    }
     const dir = 'artifacts/verification/task-1/' + candidate.id;
     const archiveFile = dir + '/testpilot.json';
     const root = join(temp, 'archive');

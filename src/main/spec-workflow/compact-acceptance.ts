@@ -6,7 +6,7 @@ import {
 import {frozenTestFiles, taskDependencies} from './initial-verification.ts';
 
 export const backgroundAcceptanceInstructions =
-  'Run one background batch per integrated candidate from the project directory with project-relative paths. Include every AC, exact input, assertion and evidence path in one report. Reuse one isolated headless browser for desktop and narrow views. Reset state for independent scenarios and keep it for linked steps. Load the actual local entry directly. Never open foreground windows, focus the desktop, reopen files in Explorer, use a personal browser profile or invoke OS print dialogs. Automate print-state assertions. Explicitly report exclusions and leave any genuinely physical requirements pending. Retry only failed, missing or stale evidence.';
+  'Run one background batch per integrated candidate from the project directory with project-relative paths. Include every AC, exact input, assertion and evidence path in one report. Group all browser scenarios into one registered suite with one command. Reuse one isolated headless browser for desktop and narrow views. Attach actual screenshots to the report for each viewport. For node:test browser checks use the isolated OS temporary directory and emit t.diagnostic("screenshot: " + absolutePngPath) for each capture. Reset state for independent scenarios and keep it for linked steps. Load the actual local entry directly. Never open foreground windows, focus the desktop, reopen files in Explorer, use a personal browser profile or invoke OS print dialogs. Automate print-state assertions. Explicitly report exclusions and leave any genuinely physical requirements pending. Retry only failed, missing or stale evidence.';
 
 export const inspectionPrefix = '最终后台验收：';
 const legacyPrefix = '最终实机验收：';
@@ -28,10 +28,10 @@ export function backgroundPlanIssues(path: string, text: string) {
       .split(/[。；;\n]/)
       .some(
         part =>
-          !/禁止|不得|无需|不应|不要|不允许|严禁|不要求|不会|不可|不调用|不打开|不操作|不使用|\b(?:never|avoid|do not|must not|no)\b/i.test(
+          !/(?:用户|使用者)(?:可以|可|每次|直接)?(?:从.{0,15})?双击.{0,50}(?:即可|可直接|正常启动|离线启动)|禁止|不得|无需|不应|不要|不允许|严禁|不要求|不会|不可|不调用|不打开|不操作|不使用|\b(?:never|avoid|do not|must not|no)\b/i.test(
             part,
           ) &&
-          /(?:每个|每次|逐个|逐一|逐条|分别|重新|反复).{0,50}(?:双击|手动打开|资源管理器|前台打开)|(?:资源管理器|访达).{0,30}双击|(?:切换到|唤起|打开|启动|使用|置于).{0,6}前台(?:窗口|浏览器|页面)|(?:调用|打开|唤起).{0,6}(?:系统|原生)打印(?:对话框|窗口)|--headed\b|headless["']?\s*[:=]\s*false|\bbringToFront\s*\(|\b(?:reopen|double.click)\b.{0,60}\b(?:each|every|explorer)\b/i.test(
+          /(?:每个|每次|逐个|逐一|逐条|分别|重新|反复).{0,50}(?:双击|手动打开|(?:资源|文件)管理器|前台打开)|(?:(?:资源|文件)管理器|访达).{0,30}双击|(?:切换到|唤起|打开|启动|使用|置于).{0,6}前台(?:窗口|浏览器|页面)|(?:调用|打开|唤起).{0,6}(?:系统|原生)打印(?:对话框|窗口)|--headed\b|headless["']?\s*[:=]\s*false|\bbringToFront\s*\(|\b(?:reopen|double.click)\b.{0,60}\b(?:each|every|explorer)\b/i.test(
             part,
           ),
       );
@@ -159,7 +159,7 @@ export function compactPlanIssues(
     )
       issues.push(
         row.id +
-          ' 的最终实机验收须合并为一项，放在依赖全部模块的最后一个任务末尾。',
+          ' 的最终后台验收须合并为一项，放在依赖全部模块的最后一个任务末尾。',
       );
     if (
       !row.parentId &&

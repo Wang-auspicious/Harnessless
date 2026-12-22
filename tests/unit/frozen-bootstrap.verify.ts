@@ -265,7 +265,7 @@ test(
       await import('node:fs');
     const {join} = await import('node:path');
     const {tmpdir} = await import('node:os');
-    const {TaskGitCandidate} =
+    const {TaskGitCandidate, VerificationCheckoutPending} =
       await import('../../src/main/git/task-git-candidate.ts');
     const {SandboxProcessRunner} =
       await import('../../src/main/verification/sandbox/process-runner.ts');
@@ -347,6 +347,24 @@ test(
     );
     assert.match(merged.verification.output, /first/);
     assert.match(merged.verification.output, /second/);
+    const tree = await run('rev-parse', merged.commit + '^{tree}');
+    await git.verifyTree(path, path, merged.commit, tree, async () => {
+      const dirty = await run(
+        'status',
+        '--porcelain=v1',
+        '--untracked-files=all',
+      );
+      await assert.rejects(
+        git.assertVerificationIdle(path, merged.commit, [dirty]),
+        VerificationCheckoutPending,
+      );
+      await git.assertVerificationIdle(path, candidateBase, [dirty]);
+      await git.assertVerificationIdle(path, merged.commit, [
+        dirty,
+        '?? extra',
+      ]);
+    });
+    await git.assertVerificationIdle(path, merged.commit);
     assert.equal(await run('rev-parse', 'HEAD'), candidateBase);
     assert.equal(await run('status', '--porcelain'), '');
     await assert.rejects(

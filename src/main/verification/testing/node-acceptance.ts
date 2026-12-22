@@ -13,7 +13,10 @@ import {
   localTaskAuthor,
 } from '../../spec-workflow/local-task-plan.ts';
 import {checkedScreens} from '../../bots/visual-run.ts';
-import {TaskGitCandidate} from '../../git/task-git-candidate.ts';
+import {
+  TaskGitCandidate,
+  VerificationCheckoutPending,
+} from '../../git/task-git-candidate.ts';
 import {SandboxProcessRunner} from '../sandbox/process-runner.ts';
 import {isSafeRelativeFilePath} from '../../spec-workflow/scoped-file-path.ts';
 import {
@@ -2101,7 +2104,14 @@ export async function verifyPlanNode(input: {
     );
   };
   const directedFinal = finalInspection && observation?.operation && rechecked;
+  const projectBatch =
+    finalInspection &&
+    !!explicitFinalStep &&
+    explicitFinalStep.title.startsWith(inspectionPrefix) &&
+    !!checkpoint &&
+    !checkpoint.local;
   const explicitVisual = (task: SessionPlanTaskItem) =>
+    (projectBatch && task.id === explicitFinalStep.id) ||
     requiresBrowserReport(owner) ||
     owner.fileScope?.some(file => /\.png$/i.test(file)) ||
     (!directedFinal &&
@@ -2131,7 +2141,24 @@ export async function verifyPlanNode(input: {
             f.criteria.some(id =>
               c.criteria.some(
                 k =>
-                  k.id === id && k.kind === 'ui' && reqs.has(k.requirementId),
+                  k.id === id &&
+                  reqs.has(k.requirementId) &&
+                  (k.kind === 'ui' ||
+                    (projectBatch &&
+                      k.required &&
+                      (k.kind === 'functional' || k.kind === 'integration') &&
+                      !c.criteria.some(
+                        other =>
+                          other.kind === 'ui' &&
+                          other.requirementId === k.requirementId,
+                      ) &&
+                      c.evidence?.reports.some(
+                        r =>
+                          r.key === f.suite &&
+                          r.report.framework === 'node' &&
+                          r.report.decision === 'PASS' &&
+                          r.report.acceptance[id] === 'passed',
+                      ))),
               ),
             ),
         ),
@@ -2209,7 +2236,7 @@ export async function verifyPlanNode(input: {
         ok: false,
         taskId,
         reason:
-          '此步骤先要取得同一集成候选的系统浏览器证据。先运行系统验收，再用原任务号完成节点双审。',
+          '此步骤需要同一集成候选的系统浏览器证据。请发起一次后台系统验收，由宿主接续节点双审。',
         required: {
           tool: 'qa_acceptance_run',
           mode: 'run',
@@ -2296,8 +2323,22 @@ export async function verifyPlanNode(input: {
           isCurrent: () =>
             input.terminal?.current() === true &&
             currentReceipt()?.raw === checkpoint.raw,
+        }).catch(error => {
+          if (error instanceof VerificationCheckoutPending) return error;
+          throw error;
         })
       : undefined;
+  if (terminalProof instanceof VerificationCheckoutPending)
+    return {
+      ok: false,
+      taskId,
+      status: 'VERIFICATION_PENDING',
+      reason: terminalProof.message,
+      required: terminalProof.message,
+      threadId: owner.linkedThreadId,
+      measurements: [],
+      problems: [],
+    };
   if (terminal && pending.some(terminalStep) && !terminalProof)
     throw Error(
       '当前任务需独立 QA 运行冻结的 Node 测试和终端入口。请在已授权可信本地 TestPilot 的宿主上复核同一候选。',
@@ -2636,8 +2677,18 @@ export async function verifyPlanNode(input: {
                   tree: currentSystem.tree,
                   revision: currentSystem.revision,
                   suites: currentSystem.reports
-                    .filter(r => r.report.framework === 'playwright')
+                    .filter(
+                      r =>
+                        r.report.framework === 'playwright' ||
+                        (projectBatch &&
+                          r.report.framework === 'node' &&
+                          currentSystem!.files.some(
+                            f =>
+                              f.suite === r.key && f.mediaType === 'image/png',
+                          )),
+                    )
                     .map(({key, report}) => ({
+                      framework: report.framework,
                       key,
                       command: report.command,
                       cases: report.cases,

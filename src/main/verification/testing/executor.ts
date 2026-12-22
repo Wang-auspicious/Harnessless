@@ -392,6 +392,13 @@ function frameworkCommand(plan: TestPlan, cwd: string, dir: string) {
   }
 }
 
+export function requireTrustedTestPilot() {
+  if (process.env.HARNESSLESS_ALLOW_TRUSTED_TESTPILOT !== '1')
+    throw Error(
+      '当前进程未启用受信任的本地 TestPilot。已保留原验收记录，请在启用本地测试的宿主中继续。',
+    );
+}
+
 export function unexecutedTestReport(
   plan: TestPlan,
   message: string,

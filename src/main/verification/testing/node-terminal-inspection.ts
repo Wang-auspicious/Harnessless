@@ -362,14 +362,9 @@ export async function inspectTerminal(input: {
     request,
     signal,
   } = input;
-  const {key, binding, validate, saved} = terminalRecord(
-    store,
-    sessionId,
-    owner,
-    cp,
-    contract,
-    reviewer,
-  );
+  const readRecord = () =>
+    terminalRecord(store, sessionId, owner, cp, contract, reviewer);
+  const {key, binding, validate, saved} = readRecord();
   if (saved) return saved;
   if (!request || process.env.HARNESSLESS_ALLOW_TRUSTED_TESTPILOT !== '1')
     return;
@@ -400,6 +395,9 @@ export async function inspectTerminal(input: {
       throw Error('终端检查期间项目、授权或候选已变化。');
   };
   check();
+  const runner = new SandboxProcessRunner();
+  const git = new TaskGitCandidate(runner);
+  await git.assertVerificationIdle(workspace, cp.commitSha);
   const packet = JSON.stringify({
     task: contract.card,
     source: input.source,
@@ -422,8 +420,9 @@ export async function inspectTerminal(input: {
     throw Error('终端操作请求不匹配。');
   const steps = readTerminalSteps(result.text);
   check();
-  const runner = new SandboxProcessRunner();
-  const git = new TaskGitCandidate(runner);
+  await git.assertVerificationIdle(workspace, cp.commitSha);
+  const completed = readRecord().saved;
+  if (completed) return completed;
   const verified = await withVerificationDirectory('node-proof', dir =>
     git.verifyTree(workspace, workspace, cp.commitSha, cp.tree, cwd =>
       exercise(runner, cwd, dir, contract, steps, signal),
@@ -439,14 +438,7 @@ export async function inspectTerminal(input: {
   };
   const evidence = {hash: sha256Canonical(report), report};
   return store.atomic(() => {
-    const prior = terminalRecord(
-      store,
-      sessionId,
-      owner,
-      cp,
-      contract,
-      reviewer,
-    ).saved;
+    const prior = readRecord().saved;
     if (prior) return prior;
     store.setMeta(key, evidence);
     return evidence;

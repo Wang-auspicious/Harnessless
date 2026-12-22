@@ -172,7 +172,12 @@ export class TaskGitCandidate {
     if (extra && (!extra.length || !extra.every(line => temporary.test(line))))
       return;
     const root = realpathSync(repo);
-    const list = await this.git(root, ['worktree', 'list', '--porcelain', '-z']);
+    const list = await this.git(root, [
+      'worktree',
+      'list',
+      '--porcelain',
+      '-z',
+    ]);
     const pending = new Set<string>();
     for (const record of list.split('\0\0')) {
       const [path, head, mode] = record.split('\0');
