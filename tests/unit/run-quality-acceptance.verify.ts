@@ -573,6 +573,16 @@ test('combines real operations', () => assert.equal(add(add(2, 3), add(1, 4)), 1
     });
     assert.equal(mixedFailures.decision, 'REVIEW_REQUIRED');
     assert.equal(mixedFailures.passed, false);
+    assert.equal(mixedFailures.defect?.observedCaseFailure, true);
+    const corrupt = decideTestGate({
+      ...entry.report,
+      plan,
+      exitCode: 1,
+      cases: [{...cases[0]!, status: 'failed'}],
+      reportError: 'incomplete test report',
+    });
+    assert.equal(corrupt.decision, 'REVIEW_REQUIRED');
+    assert.equal(corrupt.defect?.observedCaseFailure, undefined);
     const gate = decideTestGate({...entry.report, plan, cases});
     assert.equal(gate.acceptance[criterion.id], 'not_run');
     assert.equal(gate.decision, 'FAIL');

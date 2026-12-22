@@ -1906,6 +1906,22 @@ export interface IntegratedRepairSource {
     commit: string;
     tree: string;
     previousCommit: string;
+    extraNodeRepairs?: number;
+    contextRetry?: boolean;
+    observationRetry?: boolean;
+    reproduction?: import('../verification/testing/candidate-return.ts').RegressionProof;
+    comparison?: import('../verification/testing/candidate-return.ts').ReturnComparison;
+    browserRegression?: string;
+    protectedCases?: readonly string[];
+    restriction?: import('../../shared/quality-acceptance.ts').ReturnFile;
+    testExtension?: import('../../shared/quality-acceptance.ts').TestExtension;
+    replay?: import('../../shared/quality-acceptance.ts').ReplayProposal & {
+      blocked: string;
+      model: string;
+      cli: string;
+      sessionHash: string;
+    };
+    reason: string;
     evidenceId: string;
     issueId: string;
     lane: 'business' | 'acceptance';
@@ -1946,9 +1962,24 @@ export function failedIntegratedNode(
       )
   )
     return;
+  const system = acceptance
+    ?.directedRepairs(sessionId, cp.workflowId)
+    .find(
+      r =>
+        r.threadId === threadId &&
+        r.taskId === cp.taskId &&
+        r.previousCommit === cp.commit,
+    );
   if (
+    !system?.restriction &&
+    !system?.testExtension?.paired?.source &&
     plan.phases.some(p =>
-      p.tasks.some(t => t.id === cp.code && t.acceptance?.state === 'failed'),
+      p.tasks.some(
+        t =>
+          t.id === cp.code &&
+          t.acceptance?.state === 'failed' &&
+          !t.acceptance.reportFollowup,
+      ),
     ) &&
     failedCandidateCheck(
       store,
@@ -1974,14 +2005,6 @@ export function failedIntegratedNode(
       ),
       system: undefined,
     };
-  const system = acceptance
-    ?.directedRepairs(sessionId, cp.workflowId)
-    .find(
-      r =>
-        r.threadId === threadId &&
-        r.taskId === cp.taskId &&
-        r.previousCommit === cp.commit,
-    );
   if (system)
     return {
       commit: system.commit,

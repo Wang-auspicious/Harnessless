@@ -124,6 +124,7 @@ export interface AcceptanceStageResult {
 
 export interface QualityExecution {
   readonly verificationMethod?: 'tests';
+  readonly testOnlyParent?: string;
   readonly reviewedWithAssignedTests?: readonly string[];
   readonly charge?: VerificationCharge;
   readonly measurements?: readonly TableMeasurement[];
@@ -157,16 +158,80 @@ export interface QualityExecution {
   }[];
 }
 
+export interface ReturnObservation {
+  readonly criterionId: string;
+  readonly observation: string;
+}
+
+export interface ReturnTarget extends ReturnObservation {
+  readonly code: string;
+  readonly taskId: string;
+  readonly threadId: string;
+  readonly dispatchId: string;
+  readonly previousCommit: string;
+  readonly issueId: string;
+}
+
+export interface ReturnFile {
+  readonly criterionId: string;
+  readonly file: string;
+  readonly lane: 'business' | 'acceptance';
+  readonly dispatchId: string;
+  readonly taskId: string;
+  readonly attempt: number;
+}
+
+export interface NodeTestGap {
+  readonly repairs: number;
+  readonly scope: string;
+  readonly receipt: string;
+  readonly digest: string;
+  readonly systemDispatch: string;
+  readonly previousCommit: string;
+  readonly executionTree: string;
+  readonly attempt: number;
+  readonly suite: string;
+  readonly passed: number;
+  readonly criteria: readonly string[];
+}
+
+export interface ReturnAllowance {
+  readonly testGap?: NodeTestGap;
+  readonly reviewDispatchId: string;
+  readonly systemDispatchId: string;
+  readonly nodes: readonly {
+    readonly code: string;
+    readonly dispatchId: string;
+    readonly extraNodeRepair: boolean;
+    readonly restriction?: ReturnFile;
+  }[];
+}
+
 export interface QualityHumanDecision {
   readonly action: 'approve' | 'return';
   readonly note: string;
   readonly at: string;
   readonly evidenceId: string;
+  readonly targets?: readonly ReturnTarget[];
+  readonly allowance?: ReturnAllowance & {readonly note: string};
 }
 
 export interface QualityAcceptanceCard {
   readonly checkout?: string;
+  readonly returnProgress?: {
+    readonly integrated: number;
+    readonly total: number;
+    readonly code?: string;
+    readonly state:
+      'waiting' | 'running' | 'blocked' | 'integrated' | 'needs_regression';
+  };
+  readonly returnableCriteria?: readonly string[];
+  readonly returnAllowance?: ReturnAllowance;
   readonly pendingNodes?: readonly string[];
+  readonly failedNodes?: readonly {
+    readonly code: string;
+    readonly reason: string;
+  }[];
   readonly requirementTrace?: string;
   readonly stages?: readonly AcceptanceStageResult[];
   readonly workflowId: string;
@@ -187,7 +252,119 @@ export interface QualityAcceptanceCard {
   >[];
 }
 
+export interface ReplayProposal {
+  readonly test?: {
+    readonly eventId: number;
+    readonly evidenceId: string;
+    readonly attempt: number;
+    readonly base: string;
+    readonly sha256: string;
+  };
+  readonly dispatchId: string;
+  readonly workerId: string;
+  readonly tree: string;
+  readonly digest: string;
+  readonly files: readonly string[];
+}
+
+export interface TestExtension {
+  readonly nodeGap?: NodeTestGap;
+  readonly continuation?: {
+    readonly original: string;
+    readonly worker: string;
+    readonly revision: string;
+    readonly tree: string;
+    readonly sha256: string;
+    readonly logDigest: string;
+    readonly digest: string;
+    readonly observation: string;
+  };
+  readonly reviewDispatch: string;
+  readonly evidenceId: string;
+  readonly issueId: string;
+  readonly criterionId: string;
+  readonly revision: string;
+  readonly tree: string;
+  readonly code: string;
+  readonly threadId: string;
+  readonly taskId: string;
+  readonly dispatchId: string;
+  readonly file: string;
+  readonly nodeRepairs: number;
+  readonly paired?: {
+    readonly returnId: string;
+    readonly reviewBase: string;
+    readonly implementation: string;
+    readonly source?: {
+      readonly testDispatch: string;
+      readonly testFile: string;
+      readonly testTree: string;
+      readonly casesDigest: string;
+      readonly passed: number;
+      readonly requestHash: string;
+    };
+    readonly attempt: number;
+    readonly reason: string;
+    readonly receiptHash: string;
+  };
+}
+
+export interface ReportRevision {
+  readonly interruption?: string;
+  readonly citationReview?: {
+    readonly images: number;
+    readonly digest: string;
+    readonly comparison?: {readonly images: number; readonly digest: string};
+  };
+  readonly browserCheck?: {
+    readonly suite: string;
+    readonly digest: string;
+    readonly total: number;
+  };
+  readonly code: string;
+  readonly rejected: string;
+  readonly evidenceId: string;
+  readonly revision: string;
+  readonly tree: string;
+  readonly report: string;
+  readonly scope: string;
+}
+
+export interface ReturnRegression {
+  readonly comparison?: {readonly suite: string; readonly total: number};
+  readonly retryOf?: string;
+  readonly sessionId: string;
+  readonly repoId: string;
+  readonly workflowId: string;
+  readonly evidenceId: string;
+  readonly dispatchId: string;
+  readonly revision: string;
+  readonly tree: string;
+  readonly file: string;
+  readonly observation: string;
+  readonly digest: string;
+}
+
+export interface ReviewRecovery {
+  readonly coverage?: {
+    readonly issueId: string;
+    readonly criterionId: string;
+    readonly assigned: string;
+    readonly browser: string;
+  };
+  readonly evidenceId: string;
+  readonly returnId: string;
+  readonly revision: string;
+  readonly tree: string;
+  readonly digest: string;
+}
+
 export interface RecoveryRequest {
+  readonly reviewRecovery?: ReviewRecovery;
+  readonly regression?: ReturnRegression;
+  readonly reportRevision?: ReportRevision;
+  readonly extension?: TestExtension;
+  readonly replay?: ReplayProposal;
   createdAt: string;
   sessionId: string;
   repoId: string;

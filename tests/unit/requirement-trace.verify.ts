@@ -5,6 +5,7 @@ import {
 import {
   readSourceCheck,
   reviewToken,
+  sourceReviewMap,
 } from '../../src/main/spec-workflow/source-review.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
@@ -287,6 +288,26 @@ test('source decisions, atomic coverage and evidence are bound to the original p
       result.rows.map(r => r.id),
       ['U1.1.1', 'U1.2.1', 'U1.2.2'],
     );
+    const linked = sourceReviewMap(result);
+    assert.deepEqual(
+      linked.approved.map(a => [a.atom, a.source, a.modality, a.criteria]),
+      [
+        ['U1.1.1', 'S1.1', 'must', ['AC-01']],
+        ['U1.2.1', 'S1.2', 'prohibit', ['AC-01']],
+        ['U1.2.2', 'S1.2', 'prohibit', ['AC-01']],
+      ],
+    );
+    assert.deepEqual(linked.testRoutes, [
+      {
+        key: 'Queue/Privacy',
+        id: 'AC-01',
+        task: 'T1',
+        test: 'retains slots without external output',
+        framework: 'node',
+        level: 'unit',
+        files: ['tests/queue.test.mjs'],
+      },
+    ]);
     const token = reviewToken('spec', result.digest, 'd1');
     const reply = 'SOURCE_CHECK ' + token + '\nAPPROVE';
     assert.equal(readSourceCheck(reply, token)?.text, 'APPROVE');

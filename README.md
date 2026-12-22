@@ -257,6 +257,7 @@ npm run verify:gates
 
 ## Documentation
 
+- [工程交付现场与离线回放](./evidence/交付现场.md)
 - **Engineering Rules**: [`AGENTS.md`](./AGENTS.md)
 - **Local Development**: [`docs/development.md`](./docs/development.md)
 - **Design System & UX**: [`docs/STYLEGUIDE.md`](./docs/STYLEGUIDE.md)

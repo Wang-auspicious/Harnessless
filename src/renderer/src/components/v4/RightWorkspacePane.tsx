@@ -46,7 +46,6 @@ import {
   ThreadDrawerTab,
   type ThreadDrawerTabProps,
 } from './ThreadDrawerTab.tsx';
-import {VerifyHtmlTab} from './VerifyHtmlTab.tsx';
 import {WorkspaceOverviewSurface} from './WorkspaceOverviewSurface.tsx';
 import type {
   BotSidebarBotSummary,
@@ -150,7 +149,6 @@ export interface RightWorkspacePaneProps {
     readonly specNodeId?: string;
     readonly promptText: string;
   }) => Promise<boolean>;
-  readonly onMergeDelivery: (changeId: string | null) => Promise<void>;
   readonly twinGraph?: TwinWorkflowGraph | null;
   readonly sessionPlan?:
     import('../../../../shared/session-plan-types.ts').SessionPlanView | null;
@@ -212,7 +210,6 @@ export function RightWorkspacePane({
   onDecompose,
   onMutateTasks,
   onCreatePin,
-  onMergeDelivery,
   twinGraph = null,
   sessionPlan = null,
   focusedFlowTask = null,
@@ -311,9 +308,7 @@ export function RightWorkspacePane({
                       ? t(language, '任务拆解', 'Tasks')
                       : activeTab === 'dag'
                         ? t(language, '执行流程', 'Execution Flow')
-                        : activeTab === 'verify'
-                          ? t(language, '实机验收', 'Verification')
-                          : t(language, '运行详情', 'Inspector');
+                        : t(language, '运行详情', 'Inspector');
 
   const activeMember =
     activeTab === 'profile'
@@ -680,30 +675,6 @@ export function RightWorkspacePane({
                 busy={busy}
                 onDecompose={onDecompose}
                 onMutate={onMutateTasks}
-              />
-            ) : null}
-
-            {activeTab === 'verify' ? (
-              <VerifyHtmlTab
-                sessionPlan={sessionPlan}
-                sessionId={detail?.session.id}
-                verificationSessionId={
-                  detail?.session.repoId ? detail.session.id : undefined
-                }
-                verifiedCandidate={detail?.activePlan?.verifiedCandidate}
-                onOpenFileAtLine={openWorkspaceFileAtLine}
-                onOpenDiff={() => onSelectTab('code')}
-                onOpenThread={id => {
-                  const matched = liveThreads.find(th => th.threadId === id);
-                  if (matched && onSelectLiveThread) {
-                    onSelectLiveThread(matched);
-                    onSelectTab('thread');
-                  }
-                }}
-                language={language}
-                busy={busy}
-                deliveryReady={detail?.session.stage === 'delivered'}
-                onMergeDelivery={onMergeDelivery}
               />
             ) : null}
 

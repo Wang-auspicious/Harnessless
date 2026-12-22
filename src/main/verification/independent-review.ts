@@ -244,12 +244,13 @@ export function independentPlanReview({
     binding,
     images,
     citationIssue,
+    purpose,
   ) => {
     validateReviewer(qa, 'qa', executor);
     validateReviewer(critic, 'critic', executor);
     if (qa.id === critic.id) throw Error('独立审校和 QA 不能使用相同 Bot。');
-    const roles = [qa, critic] as const;
-    const reads = await Promise.all(
+    const roles = purpose === 'observation' ? [qa] : [qa, critic];
+    const settled = await Promise.allSettled(
       roles.map(async (bot, i) => {
         const review = (instruction: string) =>
           independentRead({
@@ -286,6 +287,10 @@ export function independentPlanReview({
         return reserved ? review(instructions + '\n' + correction) : result;
       }),
     );
+    const reads = settled.map(result => {
+      if (result.status === 'rejected') throw result.reason;
+      return result.value;
+    });
     for (const bot of roles) {
       const current = getBot(bot.id);
       if (

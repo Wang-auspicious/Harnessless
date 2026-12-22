@@ -14,6 +14,9 @@ export type SessionPlanSource = 'journal_plan' | 'spec_tasks' | 'threads';
 export interface NodeAcceptance {
   readonly previouslyPassed?: true;
   readonly canSupplement?: boolean;
+  readonly waitingOn?: string;
+  readonly requiresSystemCapture?: boolean;
+  readonly reportFollowup?: 'authorize' | 'evidence' | 'verify' | 'test';
   readonly state:
     'ready' | 'waiting' | 'group' | 'review' | 'passed' | 'failed' | 'held';
   readonly reason: string;

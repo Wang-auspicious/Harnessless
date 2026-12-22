@@ -1,5 +1,6 @@
 import {workspaceLineLocation} from '../../../shared/workspace-comments.ts';
 import {
+  openWorkspaceFile,
   workspaceFileEvent,
   type WorkspaceFileRequest,
 } from '../components/v4/workspace-file-navigation.ts';
@@ -181,6 +182,13 @@ const EngineeringNotesDocsView = lazyWithRetry(
       default: m.EngineeringNotesDocsView,
     })),
   {reloadKey: 'EngineeringNotesDocsView'},
+);
+const AcceptanceWorkspace = lazyWithRetry(
+  () =>
+    import('../components/v4/AcceptanceWorkspace.tsx').then(m => ({
+      default: m.AcceptanceWorkspace,
+    })),
+  {reloadKey: 'AcceptanceWorkspace'},
 );
 const EngineeringTasksView = lazyWithRetry(
   () =>
@@ -1507,6 +1515,10 @@ export function ForgeStudioApp(): ReactElement {
       readonly memberId?: string;
     },
   ): void => {
+    if (tab === 'verify') {
+      handleSelectNav('acceptance');
+      return;
+    }
     setActiveNav(prev => (prev === 'bot-group' ? prev : 'chat'));
     if (extra?.blockId) {
       setFocusedDocBlockId(extra.blockId);
@@ -1542,12 +1554,10 @@ export function ForgeStudioApp(): ReactElement {
   };
 
   const toggleInspectorTab = (tab: WorkspaceTabId): void => {
-    setActiveNav(prev => (prev === 'bot-group' ? prev : 'chat'));
-    if (inspectorOpen && activeTab === tab) {
+    if (tab !== 'verify' && inspectorOpen && activeTab === tab) {
       setInspectorOpen(false);
     } else {
-      setActiveTab(tab);
-      setInspectorOpen(true);
+      openInspectorTab(tab);
     }
   };
 
@@ -3530,6 +3540,52 @@ export function ForgeStudioApp(): ReactElement {
                 onOpenPage={openSuiteRecord}
                 onBackToChat={() => setActiveNav('chat')}
               />
+            ) : activeNav === 'acceptance' ? (
+              <AcceptanceWorkspace
+                key={activeSessionId}
+                sessions={sessions.filter(
+                  item =>
+                    item.sessionKind === 'workspace' &&
+                    item.workspacePath &&
+                    item.id !== BOT_INBOX_SESSION_ID,
+                )}
+                sessionId={
+                  detail?.session.workspacePath &&
+                  detail.session.id !== BOT_INBOX_SESSION_ID
+                    ? detail.session.id
+                    : undefined
+                }
+                onSelectProject={id => {
+                  setActiveSessionId(id);
+                  setActiveCenterTabId('sess-' + id);
+                  pushHistory({nav: 'acceptance', sessionId: id});
+                }}
+                onBackToChat={() =>
+                  activeSessionId
+                    ? handleSelectSession(activeSessionId)
+                    : handleSelectNav('chat')
+                }
+                sessionPlan={sessionPlan}
+                verificationSessionId={
+                  detail?.session.repoId ? detail.session.id : undefined
+                }
+                verifiedCandidate={detail?.activePlan?.verifiedCandidate}
+                onOpenFileAtLine={(path, line, endLine) => {
+                  if (detail)
+                    openWorkspaceFile({
+                      sessionId: detail.session.id,
+                      path,
+                      line,
+                      endLine,
+                    });
+                }}
+                onOpenDiff={() => openInspectorTab('code')}
+                onOpenThread={id => openInspectorTab('thread', {threadId: id})}
+                language={language}
+                busy={busy}
+                deliveryReady={detail?.session.stage === 'delivered'}
+                onMergeDelivery={handleMergeDelivery}
+              />
             ) : activeNav === 'tasks' ? (
               <EngineeringTasksView
                 activeSessionId={activeSessionId}
@@ -3798,7 +3854,6 @@ export function ForgeStudioApp(): ReactElement {
               onDecompose={handleDecompose}
               onMutateTasks={handleMutateTasks}
               onCreatePin={handleCreatePin}
-              onMergeDelivery={handleMergeDelivery}
               twinGraph={twinGraph}
               sessionPlan={sessionPlan}
               focusedFlowTask={focusedFlowTask}

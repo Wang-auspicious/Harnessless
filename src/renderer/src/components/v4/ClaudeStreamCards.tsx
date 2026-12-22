@@ -2311,6 +2311,7 @@ export function TurnInlineNoticeRow({
   busy = false,
   activeModelLabel,
   hasIncompletePlan = false,
+  onChooseModel,
   onRetryTurn,
 }: {
   readonly notice: TurnNoticeRecord;
@@ -2320,6 +2321,7 @@ export function TurnInlineNoticeRow({
   readonly busy?: boolean;
   readonly activeModelLabel?: string;
   readonly hasIncompletePlan?: boolean;
+  readonly onChooseModel?: () => void;
   readonly onRetryTurn?: () => Promise<boolean> | boolean | void;
 }): ReactElement {
   const isSettled = Boolean(notice.settled);
@@ -2328,9 +2330,7 @@ export function TurnInlineNoticeRow({
     isSettled
       ? false
       : (defaultExpanded ??
-          (notice.kind === 'usage_limit' ||
-            notice.kind === 'model_unavailable' ||
-            notice.kind === 'auth')),
+          (notice.kind === 'usage_limit' || notice.kind === 'auth')),
   );
   const [copied, setCopied] = useState(false);
   const [retrying, setRetrying] = useState(false);
@@ -2527,6 +2527,18 @@ export function TurnInlineNoticeRow({
       role="status"
     >
       {noticeHeader}
+      {onChooseModel && !isSettled && (
+        <button
+          type="button"
+          className="cds-inline-notice-toggle"
+          data-testid="notice-choose-model"
+          disabled={busy}
+          onClick={onChooseModel}
+        >
+          {t(language, '切换模型', 'Switch model')}{' '}
+          <CdsIcon name="CaretDown" size="xs" />
+        </button>
+      )}
       {detailsSection}
     </div>
   );

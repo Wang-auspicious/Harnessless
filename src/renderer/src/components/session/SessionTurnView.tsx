@@ -40,6 +40,12 @@ export interface SessionTurnViewProps {
   readonly language: StudioLang;
   readonly busy: boolean;
   readonly activeModelLabel?: string;
+  readonly modelRecovery?: {
+    readonly turnId: string;
+    readonly attemptId: number;
+    readonly changed: boolean;
+    readonly chooseModel: () => void;
+  };
   readonly liveThreads?: readonly UnifiedThreadProjection[];
   readonly renderUserPost?: (
     post: CollabPostRecord,
@@ -433,6 +439,7 @@ export function SessionTurnView({
   language,
   busy,
   activeModelLabel,
+  modelRecovery,
   liveThreads = [],
   renderUserPost,
   renderLegacyPost,
@@ -887,12 +894,25 @@ export function SessionTurnView({
     }
 
     case 'turn_notice': {
+      const unavailable = block.notice.kind === 'model_unavailable';
+      const recovery =
+        unavailable &&
+        modelRecovery?.turnId === block.turnId &&
+        modelRecovery.attemptId === block.attemptId
+          ? modelRecovery
+          : undefined;
       return (
         <div data-testid="session-timeline-notice" data-seq={block.seq}>
           <TurnInlineNoticeRow
             notice={block.notice}
             language={language}
-            canRetry={block.canRetry && Boolean(onRetryTurn)}
+            canRetry={
+              Boolean(onRetryTurn) &&
+              (unavailable ? !!recovery?.changed : block.canRetry)
+            }
+            onChooseModel={
+              !recovery?.changed ? recovery?.chooseModel : undefined
+            }
             busy={busy}
             activeModelLabel={activeModelLabel}
             onRetryTurn={

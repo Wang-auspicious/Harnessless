@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useState} from 'react';
+import {useCallback, useEffect, useRef, useState} from 'react';
 import type {
   QualityAcceptanceCard as Acceptance,
   QualityExecution,
@@ -97,6 +97,12 @@ const budgetLabels: Record<string, string> = {
   FORMAL_LIMIT: '正式额度用完',
   NO_PROGRESS: '连续无进展',
   TASK_LIMIT: '单卡派工特批 10 → 11',
+  RETURN_REGRESSION: '仅修复退回后的浏览器回归',
+  TEST_EXTENSION: '只追加测试并增量复核',
+  REVIEW_RECOVERY: '同一候选只读复核',
+  REPORT_REVISION: '补充独立 QA 报告',
+  report: '报告复核',
+  REPLAY_LIMIT: '原提案复测特批 10 → 11',
   MANUAL_DIAGNOSIS: '需要人工诊断',
   REVISION_LIMIT: '修订额度用完',
 };
@@ -126,6 +132,13 @@ function RecoveryCard({
   const [error, setError] = useState('');
   const [done, setDone] = useState(false);
   const [note, setNote] = useState('');
+  const requireNote = !!(
+    r.reviewRecovery ||
+    r.regression ||
+    r.extension ||
+    r.reportRevision ||
+    r.replay?.test
+  );
   const label = (key: string) => t(language, budgetLabels[key] ?? key, key);
   async function grant() {
     if (busy || done || !window.harnessless?.grantRecovery) return;
@@ -133,7 +146,7 @@ function RecoveryCard({
     try {
       const {notified} = await window.harnessless.grantRecovery({
         ...r,
-        note: note.trim(),
+        note: requireNote || r.replay || r.threadId ? note.trim() : undefined,
       });
       setDone(true);
       if (notified) await refresh();
@@ -155,7 +168,23 @@ function RecoveryCard({
     <section className="quality-acceptance-card" data-testid="recovery-grant">
       <header>
         <strong>{r.title}</strong>
-        <span>{label(r.limit)}</span>
+        <span>
+          {r.reportRevision?.interruption
+            ? t(language, '只读双审中断', 'Read-only review interrupted')
+            : r.reportRevision?.citationReview
+              ? t(
+                  language,
+                  '原报告只读双审',
+                  'Read-only review of the original report',
+                )
+              : r.replay?.test
+                ? t(language, '原测试提案复测', 'Replay saved tests') +
+                  ' ' +
+                  (r.replay.test.attempt - 1) +
+                  ' → ' +
+                  r.replay.test.attempt
+                : label(r.limit)}
+        </span>
       </header>
       <p>
         <code>{r.project}</code>
@@ -166,17 +195,107 @@ function RecoveryCard({
         {t(language, '有效候选', 'Distinct candidates')} {r.candidates}
       </p>
       <p>
-        {r.limit === 'TASK_LIMIT'
+        {r.reviewRecovery?.coverage
           ? t(
               language,
-              '此卡已派工 10 次。仅允许原任务再派工 1 次，使用已有修订余额。工作流上限和全部检查不变。',
-              'This task has used 10 dispatches. Allow one more using the remaining revision budget. All workflow limits and checks still apply.',
+              '仅复核同一候选的跨套件覆盖问题，并检查剩余批次。保留已通过批次和原失败。每批须有依据，最多纠正一次格式。其他额度不变。',
+              'Recheck the disputed test coverage and remaining batches on this revision only. Preserve prior approvals and failures. Require evidence and allow one correction per batch. No other budget changes.',
             )
-          : t(
-              language,
-              '仅追加本任务一次机会，继续原有检查和审批。',
-              'One attempt on this task only. All checks and approvals still apply.',
-            )}{' '}
+          : r.reviewRecovery
+            ? t(
+                language,
+                '原审校没有提供可核验的依据。仅允许对同一候选再审一次。每批都要提供证据，同批最多纠正一次格式。保留原失败及其他额度。',
+                'One read-only review of the same revision after a protocol failure. Require evidence for every batch and at most one format correction per batch. Preserve the failure and all other limits.',
+              )
+            : r.extension?.nodeGap
+              ? t(
+                  language,
+                  `仅给原卡第 ${r.extension.nodeGap.attempt} 次派工和一次节点返工。只向指定文件补测，保留原 ${r.extension.nodeGap.passed} 项及全部断言。仅为新版本各做一次增量审校、系统测试、独立报告和双审。拒收即停。`,
+                  `One original-card dispatch (#${r.extension.nodeGap.attempt}) and node repair. Append only, retaining all ${r.extension.nodeGap.passed} cases and every assertion. One incremental review, system run, independent report and review pair on the new revision only. Stop on refusal.`,
+                )
+              : r.extension?.continuation
+                ? t(
+                    language,
+                    '只续修独立对照失败的原提案一次。集成前必须通过原浏览器套件和全部交互对照。原审校、系统测试和其他任务均不追加。',
+                    'Continue the saved edit once. Require every original browser and interaction check before integration. Preserve all other limits.',
+                  )
+                : r.extension?.paired?.source && r.regression?.comparison
+                  ? t(
+                      language,
+                      `先复现失败，限原实现文件修订一次。集成前须通过原 ${r.extension.paired.source.passed} 项浏览器测试和 ${r.regression.comparison.total} 项交互对照。仅对新候选增量审校一次，保留测试卡和其他额度。`,
+                      `Reproduce first. One source edit and one recheck of the new candidate. All ${r.extension.paired.source.passed} browser and ${r.regression.comparison.total} interaction checks must pass before integration. Preserve the test card and all other limits.`,
+                    )
+                  : r.regression?.comparison
+                    ? t(
+                        language,
+                        `先由宿主在当前版本复现交互失败。只允许原卡修复一次指定文件。集成前原浏览器套件和独立交互对照 ${r.regression.comparison.total} 项均须通过。保留全部断言和下游额度。`,
+                        `Reproduce the interaction failure on this revision. Allow one fix to this file. All original browser cases and ${r.regression.comparison.total} independent checks must pass before integration. Preserve assertions and downstream budgets.`,
+                      )
+                    : r.regression
+                      ? t(
+                          language,
+                          '先由宿主在隔离副本复现原套件失败。只允许原卡修复一次指定文件，原套件通过后才能继续下游卡。保留全部断言和验收额度。',
+                          'One correction on the returned implementation file. The original browser suite must pass before the next task. No change to assertions or downstream budgets.',
+                        )
+                      : r.reportRevision?.interruption
+                        ? t(
+                            language,
+                            `宿主退出中断了两个只读会话，均未收到结论。仅用原报告和相同的 ${(r.reportRevision.citationReview?.images ?? 0) + (r.reportRevision.citationReview?.comparison?.images ?? 0)} 张图补一次只读双审。保留中断记录，不重写报告、不派工、不重跑系统测试。`,
+                            'Both read-only sessions ended during shutdown without a verdict. Recover once with the same report and images. Preserve the interruption. No changes, dispatch or system run.',
+                          )
+                        : r.reportRevision?.citationReview?.comparison
+                          ? t(
+                              language,
+                              `在原 ${r.reportRevision.citationReview.images} 张系统截图外，附上同一候选的 ${r.reportRevision.citationReview.comparison.images} 张独立对照图。只读 QA 与审校各一次。原报告及拒收保持不变，不派工、不重跑测试。`,
+                              `Add ${r.reportRevision.citationReview.comparison.images} comparison images of the same candidate alongside ${r.reportRevision.citationReview.images} system images. One fresh QA and critic pair. Preserve the report and refusal. No dispatch or rerun.`,
+                            )
+                          : r.reportRevision?.citationReview
+                            ? t(
+                                language,
+                                `仅对原候选、原报告和原 ${r.reportRevision.citationReview.images} 张截图各开一个全新的 QA 和审校会话。保留拒收，不改写报告、不派工、不重跑系统验收。`,
+                                `One fresh QA session and one critic session for the unchanged candidate, report and ${r.reportRevision.citationReview.images} original images. Keep the refusal. No new report, dispatch or system run.`,
+                              )
+                            : r.reportRevision?.browserCheck
+                              ? t(
+                                  language,
+                                  `本次补证含 ${r.reportRevision.browserCheck.total} 项同版本只读浏览器检查。独立 QA 补充报告后，两个新会话各自复核原拒收。保留系统记录，不派开发。`,
+                                  `Include ${r.reportRevision.browserCheck.total} read-only observations of this revision in one QA addendum and one fresh review pair. Keep the original system results. No new development dispatch.`,
+                                )
+                              : r.reportRevision
+                                ? t(
+                                    language,
+                                    '仅用现有系统实测和截图补充一次 QA 报告，再由新会话独立双审一次。保留原报告和拒收记录，不改候选、不增派工或系统验收。',
+                                    'One QA addendum using the archived run and images, followed by one fresh independent pair. Preserve all refusals. No code change, dispatch or system run.',
+                                  )
+                                : r.extension
+                                  ? t(
+                                      language,
+                                      '只允许原卡在指定测试文件末尾追加一次，修改后增量审校一次。保留原断言、业务代码和系统测试额度。',
+                                      'Allow one append to this test and one independent recheck of the new revision. Preserve earlier assertions, production code and the system test budget.',
+                                    )
+                                  : r.replay?.test
+                                    ? t(
+                                        language,
+                                        '仅重放本次静态检查拒收的测试提案，不再调用开发模型。必须重新执行原检查和测试。失败即停止，原失败记录、断言和其他额度保持不变。',
+                                        'Replay only the saved test proposal rejected by the static check. No developer call. Rerun all checks and stop on failure. Preserve failures, assertions and all other budgets.',
+                                      )
+                                    : r.replay
+                                      ? t(
+                                          language,
+                                          '仅原样复测已保存的第 9 次提案。第 10 次未启动开发，保留失败记录。此次不调用开发模型，仍须通过全部验证和独立验收。',
+                                          'Replay the saved ninth proposal unchanged. Dispatch ten did not start a worker. Keep both failures and every check. No new developer model call.',
+                                        )
+                                      : r.limit === 'TASK_LIMIT'
+                                        ? t(
+                                            language,
+                                            '此卡已派工 10 次。仅允许原任务再派工 1 次，使用已有修订余额。工作流上限和全部检查不变。',
+                                            'This task has used 10 dispatches. Allow one more using the remaining revision budget. All workflow limits and checks still apply.',
+                                          )
+                                        : t(
+                                            language,
+                                            '仅追加本任务一次机会，继续原有检查和审批。',
+                                            'One attempt on this task only. All checks and approvals still apply.',
+                                          )}{' '}
         {label(r.lane)} ·{' '}
         {t(language, '距硬上限剩余', 'Capacity before hard limit')}{' '}
         {r.remaining}
@@ -184,29 +303,132 @@ function RecoveryCard({
       <details>
         <summary>{t(language, '授权范围', 'Scope')}</summary>
         <pre>
-          {[r.workflowId, r.runId, r.taskId, r.threadId, r.dispatchId]
+          {[
+            r.workflowId,
+            r.runId,
+            r.taskId,
+            r.threadId,
+            r.dispatchId,
+            ...(r.extension
+              ? [
+                  r.extension.evidenceId,
+                  r.extension.issueId,
+                  r.extension.criterionId,
+                  r.extension.threadId,
+                  r.extension.taskId,
+                  r.extension.dispatchId,
+                  r.extension.revision,
+                  r.extension.tree,
+                  r.extension.file,
+                  ...(r.extension.nodeGap
+                    ? [
+                        r.extension.nodeGap.receipt,
+                        r.extension.nodeGap.digest,
+                        r.extension.nodeGap.systemDispatch,
+                        r.extension.reviewDispatch,
+                        r.extension.nodeGap.suite,
+                        ...r.extension.nodeGap.criteria,
+                      ]
+                    : []),
+                  ...(r.extension.continuation
+                    ? [
+                        r.extension.continuation.worker,
+                        r.extension.continuation.revision,
+                        r.extension.continuation.tree,
+                        r.extension.continuation.logDigest,
+                        r.extension.continuation.digest,
+                      ]
+                    : []),
+                  ...(r.extension.paired
+                    ? [
+                        t(
+                          language,
+                          '仅一次派工及节点返工',
+                          'One dispatch and node repair',
+                        ) +
+                          ' #' +
+                          r.extension.paired.attempt,
+                        r.extension.paired.returnId,
+                        r.extension.paired.receiptHash,
+                      ]
+                    : []),
+                ]
+              : []),
+            r.reviewRecovery?.coverage?.criterionId,
+            r.reviewRecovery?.coverage?.assigned,
+            r.reviewRecovery?.coverage?.browser,
+            r.reviewRecovery?.coverage?.issueId,
+            r.reviewRecovery?.evidenceId,
+            r.reviewRecovery?.returnId,
+            r.reviewRecovery?.revision,
+            r.reviewRecovery?.tree,
+            r.reviewRecovery?.digest,
+            r.regression?.dispatchId,
+            r.regression?.evidenceId,
+            r.regression?.revision,
+            r.regression?.tree,
+            r.regression?.file,
+            r.regression?.digest,
+            r.regression?.comparison?.suite,
+            r.reportRevision?.code,
+            r.reportRevision?.rejected,
+            r.reportRevision?.evidenceId,
+            r.reportRevision?.revision,
+            r.reportRevision?.tree,
+            r.reportRevision?.report,
+            r.reportRevision?.interruption,
+            r.reportRevision?.citationReview?.digest,
+            r.reportRevision?.citationReview?.comparison?.digest,
+            r.reportRevision?.browserCheck?.suite,
+            r.reportRevision?.browserCheck?.digest,
+            r.replay?.test?.eventId,
+            r.replay?.test?.evidenceId,
+            r.replay?.test?.base,
+            r.replay?.test?.sha256,
+            r.replay?.dispatchId,
+            r.replay?.workerId,
+            r.replay?.tree,
+            r.replay?.digest,
+            ...(r.replay?.files ?? []),
+          ]
             .filter(Boolean)
             .join('\n')}
         </pre>
       </details>
-      {r.threadId && !done && (
+      {!done && (requireNote || r.replay || r.threadId) && (
         <label>
-          {t(
-            language,
-            '给开发 Bot 的续修说明（可选）',
-            'Repair notes for the developer (optional)',
-          )}
+          {requireNote
+            ? t(
+                language,
+                '授权依据（必填）',
+                'Authorization reference (required)',
+              )
+            : r.replay
+              ? t(
+                  language,
+                  '授权依据（可选）',
+                  'Authorization reference (optional)',
+                )
+              : t(
+                  language,
+                  '给开发 Bot 的续修说明（可选）',
+                  'Repair notes for the developer (optional)',
+                )}
           <textarea
-            rows={3}
+            rows={2}
+            maxLength={requireNote || r.replay ? 500 : 400}
+            placeholder={
+              requireNote || r.replay
+                ? undefined
+                : t(
+                    language,
+                    '补充本次失败的复现步骤或诊断结果，原授权范围不变。',
+                    'Share reproduction steps or findings for this attempt. The authorized scope stays the same.',
+                  )
+            }
             value={note}
-            maxLength={400}
-            disabled={busy}
-            placeholder={t(
-              language,
-              '补充本次失败的复现步骤或诊断结果，原授权范围不变。',
-              'Share reproduction steps or findings for this attempt. The authorized scope stays the same.',
-            )}
-            onChange={event => setNote(event.target.value)}
+            onChange={e => setNote(e.target.value)}
+            disabled={busy || done}
           />
         </label>
       )}
@@ -215,14 +437,77 @@ function RecoveryCard({
         <button
           type="button"
           className="sd-btn"
-          disabled={!window.harnessless?.grantRecovery || busy || done}
+          disabled={
+            !window.harnessless?.grantRecovery ||
+            busy ||
+            done ||
+            (requireNote && !note.trim())
+          }
           onClick={() => void grant()}
         >
           {done
             ? t(language, '已追加', 'Granted')
-            : r.limit === 'TASK_LIMIT'
-              ? t(language, '仅授权第 11 次派工', 'Allow dispatch 11 only')
-              : t(language, '授权一次并继续', 'Allow one attempt and resume')}
+            : r.reviewRecovery
+              ? t(language, '仅授权一次只读复核', 'Allow one read-only review')
+              : r.extension?.continuation
+                ? t(
+                    language,
+                    '仅续修原提案一次',
+                    'Continue the saved proposal once',
+                  )
+                : r.regression
+                  ? t(
+                      language,
+                      '仅授权一次回归修复',
+                      'Allow one regression fix',
+                    )
+                  : r.reportRevision?.interruption
+                    ? t(
+                        language,
+                        '仅恢复中断的只读双审一次',
+                        'Recover the interrupted pair once',
+                      )
+                    : r.reportRevision?.citationReview?.comparison
+                      ? t(
+                          language,
+                          '仅授权带对照图只读双审一次',
+                          'Allow one review pair with comparison images',
+                        )
+                      : r.reportRevision?.citationReview
+                        ? t(
+                            language,
+                            '仅授权原报告只读双审一次',
+                            'Allow one read-only review pair',
+                          )
+                        : r.reportRevision
+                          ? t(
+                              language,
+                              '仅授权补充报告和双审各一次',
+                              'Allow one addendum and one review pair',
+                            )
+                          : r.extension
+                            ? t(
+                                language,
+                                '仅授权补测和复核各一次',
+                                'Allow one test append and one recheck',
+                              )
+                            : r.replay
+                              ? t(
+                                  language,
+                                  '仅授权原样复测一次',
+                                  'Allow one unchanged replay',
+                                )
+                              : r.limit === 'TASK_LIMIT'
+                                ? t(
+                                    language,
+                                    '仅授权第 11 次派工',
+                                    'Allow dispatch 11 only',
+                                  )
+                                : t(
+                                    language,
+                                    '授权一次并继续',
+                                    'Allow one attempt and resume',
+                                  )}
         </button>
       </div>
     </section>
@@ -327,13 +612,16 @@ export function ProjectAcceptanceCards({
   const [requests, setRequests] = useState<RecoveryRequest[]>([]);
   const [cards, setCards] = useState<readonly Acceptance[]>([]);
   const [error, setError] = useState('');
+  const requestVersion = useRef(0);
   const refresh = useCallback(async () => {
+    const version = ++requestVersion.current;
     try {
       const data = await v4Fetch<{
         cards: Acceptance[];
         requests?: RecoveryRequest[];
         usage?: ProjectNativeUsage;
       }>(root + (showUsage ? '?usage=1' : ''));
+      if (version !== requestVersion.current) return;
       setUsage(data.usage);
       setCards(data.cards);
       setRequests(
@@ -341,18 +629,23 @@ export function ProjectAcceptanceCards({
       );
       setError('');
     } catch (error) {
-      setError(error instanceof Error ? error.message : String(error));
+      if (version === requestVersion.current)
+        setError(error instanceof Error ? error.message : String(error));
     }
   }, [root, sessionId, showUsage]);
   useEffect(() => {
     void refresh();
-    const clock = window.setInterval(() => {
+    const whenVisible = () => {
       if (!document.hidden) void refresh();
-    }, 15_000);
-    window.addEventListener('focus', refresh);
+    };
+    const clock = window.setInterval(whenVisible, 15_000);
+    window.addEventListener('focus', whenVisible);
+    document.addEventListener('visibilitychange', whenVisible);
     return () => {
+      requestVersion.current++;
       window.clearInterval(clock);
-      window.removeEventListener('focus', refresh);
+      window.removeEventListener('focus', whenVisible);
+      document.removeEventListener('visibilitychange', whenVisible);
     };
   }, [refresh]);
   const [showOlder, setShowOlder] = useState(false);
@@ -372,7 +665,11 @@ export function ProjectAcceptanceCards({
         .filter(r => r.sessionId === sessionId)
         .map(request => (
           <RecoveryCard
-            key={request.dispatchId}
+            key={
+              request.reportRevision?.interruption ??
+              request.reportRevision?.rejected ??
+              request.dispatchId
+            }
             request={request}
             language={language}
             refresh={refresh}
@@ -380,7 +677,7 @@ export function ProjectAcceptanceCards({
         ))}
       {primaryCards.map(card => (
         <AcceptanceCard
-          key={card.taskId}
+          key={JSON.stringify([sessionId, card.taskId, card.evidence?.id])}
           card={card}
           root={root}
           sessionId={sessionId}
@@ -414,7 +711,11 @@ export function ProjectAcceptanceCards({
           {showOlder
             ? olderCards.map(card => (
                 <AcceptanceCard
-                  key={card.taskId}
+                  key={JSON.stringify([
+                    sessionId,
+                    card.taskId,
+                    card.evidence?.id,
+                  ])}
                   card={card}
                   root={root}
                   sessionId={sessionId}
@@ -454,7 +755,10 @@ function AcceptanceCard({
     }
   }, [defaultCollapsed, userToggledCollapse]);
   const [feedback, setFeedback] = useState('');
+  const [selected, setSelected] = useState(new Map<string, string>());
   const [returning, setReturning] = useState(false);
+  const [extend, setExtend] = useState(false);
+  const [authorization, setAuthorization] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [doc, setDoc] = useState<{name: string; content: string} | null>(null);
@@ -467,10 +771,46 @@ function AcceptanceCard({
     index: number;
   } | null>(null);
   const evidence = historyReport ?? card.evidence;
+  const progress = !historyReport && card.returnProgress;
+  const waitingNodes = card.pendingNodes?.filter(
+    code => !card.failedNodes?.some(node => node.code === code),
+  );
+  const historical =
+    !!historyReport || card.status === 'RETURNED' || card.status === 'STALE';
   const ready =
     !historyReport &&
     card.status === 'REVIEW_REQUIRED' &&
     Boolean(window.harnessless?.resolveQualityAcceptance);
+  const options = card.criteria.filter(c =>
+    card.returnableCriteria?.includes(c.id),
+  );
+  const canReturn =
+    ready ||
+    (!historyReport &&
+      options.length > 0 &&
+      card.status === 'BLOCKED' &&
+      Boolean(window.harnessless?.resolveQualityAcceptance));
+  const observations = [...selected].map(([criterionId, observation]) => ({
+    criterionId,
+    observation,
+  }));
+  const offer = card.returnAllowance;
+  const nodes =
+    offer?.nodes.filter(n =>
+      options.some(c => c.taskId === n.code && selected.has(c.id)),
+    ) ?? [];
+  const extra = nodes.filter(n => n.extraNodeRepair);
+  const scoped = offer?.nodes.some(n => n.restriction);
+  const canExtend =
+    !!offer &&
+    selected.size > 0 &&
+    nodes.length === selected.size &&
+    (!scoped || nodes.length === offer.nodes.length) &&
+    extra.length <= 1;
+  const returnLength = observations.reduce(
+    (n, o) => n + o.observation.length,
+    0,
+  );
   const cases = evidence?.reports.flatMap(item => item.report.cases) ?? [];
   const objective = card.criteria.filter(
     item => item.required && item.kind !== 'human_visual',
@@ -496,7 +836,12 @@ function AcceptanceCard({
   const passed = (id: string) => criterionStatus(id) === 'passed';
 
   async function act(action: 'approve' | 'return') {
-    if (!ready || !evidence || !window.harnessless?.resolveQualityAcceptance)
+    if (
+      busy ||
+      !(action === 'return' ? canReturn : ready) ||
+      !evidence ||
+      !window.harnessless?.resolveQualityAcceptance
+    )
       return;
     setBusy(true);
     setError('');
@@ -507,8 +852,16 @@ function AcceptanceCard({
         evidenceId: evidence.id,
         action,
         note: feedback,
+        ...(action === 'return' &&
+          canExtend &&
+          extend &&
+          offer && {allowance: {...offer, nodes, note: authorization}}),
+        ...(action === 'return' && observations.length ? {observations} : {}),
       });
       setReturning(false);
+      setSelected(new Map());
+      setExtend(false);
+      setAuthorization('');
       setFeedback('');
     } catch (error) {
       setError(error instanceof Error ? error.message : String(error));
@@ -585,7 +938,30 @@ function AcceptanceCard({
               {t(language, `${open.length} 项待复验`, `${open.length} open`)}
             </span>
           )}
-          {verified.length > 0 && (
+          {progress && (
+            <span className="acceptance-pending-count">
+              {t(language, '返工已集成', 'Repairs integrated')}{' '}
+              {progress.integrated}/{progress.total}
+              {progress.code && (
+                <>
+                  {' '}
+                  · {progress.code}{' '}
+                  {progress.state === 'needs_regression'
+                    ? t(
+                        language,
+                        '缺少上游浏览器回归通过记录',
+                        'Upstream browser check unverified',
+                      )
+                    : progress.state === 'running'
+                      ? t(language, '修订中', 'In progress')
+                      : progress.state === 'blocked'
+                        ? t(language, '已暂停', 'Blocked')
+                        : t(language, '待修订', 'Pending')}
+                </>
+              )}
+            </span>
+          )}
+          {!historical && verified.length > 0 && (
             <span>
               {t(
                 language,
@@ -594,7 +970,10 @@ function AcceptanceCard({
               )}
             </span>
           )}
-          {collapsed && cases.length > 0 && !open.length && (
+          {collapsed && evidence?.revision && (
+            <code>{evidence.revision.slice(0, 12)}</code>
+          )}
+          {collapsed && !historical && cases.length > 0 && !open.length && (
             <span>
               {cases.filter(c => c.status === 'passed').length}/{cases.length}{' '}
               {t(language, '项通过', 'passed')}
@@ -604,7 +983,9 @@ function AcceptanceCard({
         <div className="quality-acceptance-header-right">
           {(!open.length || card.status !== 'BLOCKED') && (
             <span role="status">
-              {t(language, ...statusLabels[card.status])}
+              {waitingNodes?.length && !card.failedNodes?.length
+                ? t(language, '等待节点双审', 'Awaiting independent reviews')
+                : t(language, ...statusLabels[card.status])}
             </span>
           )}
           <button
@@ -649,14 +1030,33 @@ function AcceptanceCard({
               <ReworkRows rows={verified} language={language} />
             </details>
           )}
-          {!historyReport && card.pendingNodes?.length ? (
+          {!historyReport && historical && evidence && (
+            <p>
+              {t(
+                language,
+                '以下为历史实测，不能用于当前候选交付。',
+                'Past checks cannot authorize delivery of the current candidate.',
+              )}
+            </p>
+          )}
+          {!historyReport &&
+            card.failedNodes?.map(node => (
+              <details key={node.code} open>
+                <summary>
+                  {t(language, '节点验收未通过', 'Node acceptance failed')} ·{' '}
+                  {node.code}
+                </summary>
+                <p>{node.reason}</p>
+              </details>
+            ))}
+          {!historyReport && waitingNodes?.length ? (
             <p>
               {t(
                 language,
                 '等待当前候选的任务测试通过',
                 'Waiting for task tests to pass',
               )}{' '}
-              · {card.pendingNodes.join(', ')}
+              · {waitingNodes.join(', ')}
             </p>
           ) : null}
           {!historyReport && card.requirementTrace && (
@@ -685,7 +1085,24 @@ function AcceptanceCard({
                         : t(language, ...statusLabels[stage.decision])}
                     </span>
                     {stage.budget && (
-                      <span>{budgetText(stage.budget.used, language)}</span>
+                      <span>
+                        {budgetText(stage.budget.used, language)}
+                        {stage.decision !== 'PASS' &&
+                          stage.evidenceId &&
+                          stage.budget.reason === 'RESOURCE_LIMIT' &&
+                          ' · ' +
+                            (stage.budget.remaining.workflow === 0
+                              ? t(
+                                  language,
+                                  '工作流派工已到上限',
+                                  'Workflow limit reached',
+                                )
+                              : t(
+                                  language,
+                                  '此阶段派工已到上限',
+                                  'Stage limit reached',
+                                ))}
+                      </span>
                     )}
                     {stage.evidenceId && (
                       <button
@@ -844,53 +1261,234 @@ function AcceptanceCard({
                       ? t(language, '已批准', 'Approved')
                       : t(language, '已退回', 'Returned')}{' '}
                     · {item.at} {item.note}
+                    {item.allowance && (
+                      <p>
+                        {t(language, '授权依据', 'Authorization reference')} ·{' '}
+                        {item.allowance.note}
+                      </p>
+                    )}
                   </li>
                 ))}
               </ul>
             </details>
           )}
-          {ready && (
+          {canReturn && (
             <div className="quality-acceptance-actions">
-              <button
-                className="sd-btn is-primary"
-                type="button"
-                disabled={!ready || busy}
-                onClick={() => void act('approve')}
-              >
-                {t(language, '批准交付', 'Approve delivery')}
-              </button>
+              {ready && !returning && (
+                <button
+                  className="sd-btn is-primary"
+                  type="button"
+                  disabled={!ready || busy}
+                  onClick={() => void act('approve')}
+                >
+                  {busy
+                    ? t(language, '正在保存验收决定…', 'Saving decision…')
+                    : t(language, '批准交付', 'Approve delivery')}
+                </button>
+              )}
               <button
                 className="sd-btn"
                 type="button"
-                disabled={!ready || busy}
-                onClick={() => setReturning(value => !value)}
+                disabled={busy}
+                onClick={() => {
+                  setReturning(value => !value);
+                  setSelected(new Map());
+                  setFeedback('');
+                  setExtend(false);
+                  setAuthorization('');
+                }}
               >
-                {t(language, '退回修改', 'Return for changes')}
+                {returning
+                  ? t(language, '取消退回', 'Cancel')
+                  : t(language, '退回修改', 'Return for changes')}
               </button>
             </div>
           )}
-          {returning && ready && (
+          {returning && canReturn && (
             <form
+              className="acceptance-return"
               onSubmit={event => {
                 event.preventDefault();
                 void act('return');
               }}
             >
-              <label>
-                {t(language, '修改意见', 'Requested changes')}
-                <textarea
-                  value={feedback}
-                  onChange={event => setFeedback(event.target.value)}
-                  maxLength={1000}
-                  required
-                />
-              </label>
+              {options.length > 0 && (
+                <>
+                  <p>
+                    {t(
+                      language,
+                      '每张受影响的任务卡选一项，记录复现步骤和实际结果。退回会保留原回执，修订仍受原预算限制。',
+                      'Select one criterion per affected task. Describe the steps and actual result. Existing evidence and budget limits are preserved.',
+                    )}
+                  </p>
+                  {options.map(c => {
+                    const checked = selected.has(c.id);
+                    const disabled =
+                      !checked &&
+                      options.some(
+                        other =>
+                          other.taskId === c.taskId && selected.has(other.id),
+                      );
+                    return (
+                      <div className="acceptance-return-item" key={c.id}>
+                        <label>
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            disabled={disabled || busy}
+                            onChange={event => {
+                              const next = new Map(selected);
+                              if (event.target.checked) next.set(c.id, '');
+                              else next.delete(c.id);
+                              setSelected(next);
+                              setExtend(false);
+                            }}
+                          />
+                          <strong>
+                            {c.id} · {c.taskId}
+                          </strong>
+                          <span title={c.condition}>{c.condition}</span>
+                        </label>
+                        {checked && (
+                          <textarea
+                            required
+                            maxLength={1000}
+                            aria-label={
+                              c.id +
+                              ' ' +
+                              t(
+                                language,
+                                '复现步骤与实际结果',
+                                'Steps and actual result',
+                              )
+                            }
+                            placeholder={t(
+                              language,
+                              '复现步骤与实际结果',
+                              'Steps and actual result',
+                            )}
+                            value={selected.get(c.id)}
+                            onChange={event =>
+                              setSelected(
+                                new Map(selected).set(c.id, event.target.value),
+                              )
+                            }
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
+                </>
+              )}
+              {ready && !selected.size && (
+                <label>
+                  {t(language, '修改意见', 'Requested changes')}
+                  <textarea
+                    value={feedback}
+                    onChange={event => setFeedback(event.target.value)}
+                    maxLength={1000}
+                    required
+                  />
+                </label>
+              )}
+              {canExtend && offer && (
+                <div className="acceptance-bounded-return">
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={extend}
+                      disabled={busy}
+                      onChange={event => setExtend(event.target.checked)}
+                    />
+                    <strong>
+                      {t(
+                        language,
+                        '单次返工与复验授权',
+                        'One-time repair and verification allowance',
+                      )}
+                    </strong>
+                  </label>
+                  <p>
+                    {scoped
+                      ? t(
+                          language,
+                          '仅对下列已达上限的原卡各增加一次单文件派工，失败即停。两卡集成后只在原 Run 对新候选追加一次系统审校和一次系统测试。',
+                          'One additional single-file dispatch for each listed capped task. Stop on failure. Only the revised candidate receives one review and one system test on the same run.',
+                        )
+                      : t(
+                          language,
+                          '仅使用所选原卡各一次已有派工。全部修订集成后，原 Run 仅对新候选追加系统审校和系统测试各一次。',
+                          'Use one remaining dispatch per selected task. Once all repairs are integrated, add one review and one system test for the new candidate on this run.',
+                        )}
+                  </p>
+                  {nodes.map(n => (
+                    <div key={n.dispatchId}>
+                      {n.code} · {n.dispatchId}
+                      {n.restriction && (
+                        <>
+                          {' '}
+                          · {n.restriction.attempt - 1} →{' '}
+                          {n.restriction.attempt} · {n.restriction.file} ·{' '}
+                          {n.restriction.lane === 'acceptance'
+                            ? t(language, '只追加测试', 'Append tests only')
+                            : t(language, '只修实现', 'Implementation only')}
+                        </>
+                      )}
+                      {n.extraNodeRepair &&
+                        t(
+                          language,
+                          ' · 节点返工追加一次',
+                          ' · one extra node repair',
+                        )}
+                    </div>
+                  ))}
+                  <div>
+                    {card.runId} · {offer.reviewDispatchId} ·{' '}
+                    {offer.systemDispatchId}
+                  </div>
+                  {extend && (
+                    <label>
+                      {t(language, '授权依据', 'Authorization reference')}
+                      <textarea
+                        required
+                        maxLength={500}
+                        disabled={busy}
+                        value={authorization}
+                        onChange={e => setAuthorization(e.target.value)}
+                      />
+                    </label>
+                  )}
+                </div>
+              )}
+              {returnLength > 4000 && (
+                <p role="alert">
+                  {t(
+                    language,
+                    '合计最多 4000 字。',
+                    'Limit the total to 4,000 characters.',
+                  )}
+                </p>
+              )}
               <button
                 className="sd-btn"
                 type="submit"
-                disabled={busy || !feedback.trim()}
+                disabled={
+                  busy ||
+                  returnLength > 4000 ||
+                  (!!scoped && selected.size > 0 && (!canExtend || !extend)) ||
+                  (extend && (!canExtend || !authorization.trim())) ||
+                  (selected.size
+                    ? observations.some(o => !o.observation.trim())
+                    : !ready || !feedback.trim())
+                }
               >
-                {t(language, '提交修改意见', 'Submit feedback')}
+                {extend
+                  ? t(
+                      language,
+                      '按上述范围授权一次并退回',
+                      'Authorize once and return',
+                    )
+                  : t(language, '提交修改意见', 'Submit feedback')}
               </button>
             </form>
           )}

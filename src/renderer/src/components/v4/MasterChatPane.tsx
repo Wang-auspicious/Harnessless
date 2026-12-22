@@ -128,7 +128,7 @@ import {
   type OutputStylePreset,
 } from './ClaudeUiPrimitives.tsx';
 import {ProjectAcceptanceCards} from './QualityAcceptanceCard.tsx';
-import {ChatRunHistory} from './AcceptanceIssues.tsx';
+import './qa-acceptance-panel.css';
 import {InteractiveBreadcrumbBar} from './InteractiveBreadcrumbBar.tsx';
 import type {BreadcrumbSegment} from './conversation-breadcrumb-model.ts';
 import type {MailTraceTarget} from './ClaudeStreamCards.tsx';
@@ -973,12 +973,37 @@ function MasterChatContent({
     : hasCliEffort(activeCli ?? undefined);
   const activeModelRetryLabel =
     activeEntry?.label || displayRun.model || undefined;
+  const chooseModel = () => document.getElementById('composer-model')?.click();
+  const modelRecovery =
+    scopedLatestTurn?.state === 'failed' &&
+    scopedLatestTurn.errorKind === 'model_unavailable' &&
+    !turnIsActive
+      ? {
+          turnId: scopedLatestTurn.turnId,
+          attemptId: scopedLatestTurn.attemptId,
+          changed: Boolean(
+            displayRun.model &&
+            !unavailableModel &&
+            ((scopedLatestTurn.modelLabel &&
+              displayRun.model !== scopedLatestTurn.modelLabel) ||
+              (scopedLatestTurn.provider &&
+                (displayRun.cliId ?? displayRun.providerId) &&
+                (displayRun.cliId ?? displayRun.providerId) !==
+                  scopedLatestTurn.provider)),
+          ),
+          chooseModel,
+        }
+      : undefined;
   const handleRetryTimelineTurn = async (input: {
     readonly turnId: string;
     readonly attemptId?: number;
     readonly noticePostId: string;
     readonly sourcePostId?: string;
   }): Promise<boolean> => {
+    if (modelRecovery?.turnId === input.turnId && !modelRecovery.changed) {
+      chooseModel();
+      return false;
+    }
     const nextRun: ConversationRunOptions = {
       ...displayRun,
       mode: displayRun.mode ?? session?.executionMode ?? 'auto',
@@ -1185,7 +1210,7 @@ function MasterChatContent({
   const handleSubmit = async (): Promise<void> => {
     if (switchingConversation) return;
     if (unavailableModel) {
-      document.getElementById('composer-model')?.click();
+      chooseModel();
       return;
     }
     const tokenPrefix = composerTokens
@@ -2490,11 +2515,26 @@ function MasterChatContent({
           segments={breadcrumbSegments}
           rightExtra={
             session?.workspacePath ? (
-              <ReviewDecisionDock
-                key={session.id}
-                sessionId={session.id}
-                language={language}
-              />
+              <>
+                <ReviewDecisionDock
+                  key={session.id}
+                  sessionId={session.id}
+                  language={language}
+                />
+                {session.sessionKind === 'workspace' &&
+                  session.id !== BOT_INBOX_SESSION_ID && (
+                    <button
+                      type="button"
+                      className="qa-open-workspace"
+                      data-testid="chat-open-acceptance"
+                      onClick={() => onOpenTab('verify')}
+                    >
+                      <CdsIcon name="CheckCircle" size="small" />
+                      {t(language, '查看验收', 'Verification')}
+                      <CdsIcon name="ArrowUpRight" size="xs" />
+                    </button>
+                  )}
+              </>
             ) : null
           }
           projectName={session?.projectName || activeFolderLabel}
@@ -2569,9 +2609,6 @@ function MasterChatContent({
             }
             onToggleTab('doc');
           }}
-          onToggleVerify={
-            session?.workspacePath ? () => onToggleTab('verify') : undefined
-          }
         />
 
         {threadMenuOpen ? (
@@ -3186,6 +3223,7 @@ function MasterChatContent({
                     language={language}
                     busy={busy}
                     activeModelLabel={activeModelRetryLabel}
+                    modelRecovery={modelRecovery}
                     liveThreads={liveThreads}
                     onOpenLiveThread={onOpenLiveThread}
                     onOpenTab={onOpenTab}
@@ -3365,7 +3403,18 @@ function MasterChatContent({
                               <TurnInlineNoticeRow
                                 notice={turnNotice}
                                 language={language}
-                                canRetry={!turnNotice.settled && !turnIsActive}
+                                canRetry={
+                                  !turnNotice.settled &&
+                                  !turnIsActive &&
+                                  (turnNotice.kind !== 'model_unavailable' ||
+                                    !!modelRecovery?.changed)
+                                }
+                                onChooseModel={
+                                  turnNotice.kind === 'model_unavailable' &&
+                                  !modelRecovery?.changed
+                                    ? modelRecovery?.chooseModel
+                                    : undefined
+                                }
                                 busy={busy}
                                 activeModelLabel={activeModelRetryLabel}
                                 onRetryTurn={() =>
@@ -3436,17 +3485,6 @@ function MasterChatContent({
                   </button>
                 </div>
               )}
-
-              {session?.sessionKind === 'workspace' &&
-                session.workspacePath &&
-                session.id !== BOT_INBOX_SESSION_ID &&
-                currentChannel?.id === displayChannels[0]?.id && (
-                  <ChatRunHistory
-                    key={session.id}
-                    sessionId={session.id}
-                    language={language}
-                  />
-                )}
 
               <div ref={streamEndRef} />
             </ConversationTranscript>

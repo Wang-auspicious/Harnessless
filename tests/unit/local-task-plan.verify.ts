@@ -342,6 +342,13 @@ test('a scoped build checks fresh output and preserves a newer project file', as
       verifyPublishedTask(runner, root, task, {...task, files}, task.verify);
     const output = join(root, page);
     writeFileSync(output, 'last build');
+    writeFileSync(join(root, 'data.csv'), ' ');
+    const rejected = await verify();
+    assert.equal(rejected.exitCode, 0);
+    assert.equal(rejected.outputRejected, true);
+    assert.match(rejected.report?.error ?? '', /did not generate report\.html/);
+    assert.equal(rejected.publish, undefined);
+    assert.equal(readFileSync(output, 'utf8'), 'last build');
     writeFileSync(join(root, 'data.csv'), 'wrong');
     const failed = await verify();
     assert.equal(failed.exitCode, 6);
@@ -502,7 +509,26 @@ test('only a checked page can exceed the source limit in an isolated read-only c
   try {
     const script = 'inspect.mjs';
     const page = 'catalog.html';
-    const content = 'x'.repeat(16 * 1024 * 1024) + 'end';
+    const content = [
+      '<img src="./images/cover%20photo.png?display=1">',
+      '<img src="images/%2e%2e/private.png">',
+      '<img src="images%2Fextra.png">',
+      '<script type="application/json">{"image":"images/item.png"}</script>',
+      '<script>const catalog={"rows":[{"path":"images/card.png"}]};</script>',
+      '<script>throw Error("must never execute during staging")</script>',
+      'x'.repeat(16 * 1024 * 1024) + 'end',
+    ].join('\n');
+    const icon = Buffer.from('89504e470d0a1a0a', 'hex');
+    mkdirSync(join(root, 'images'));
+    for (const file of [
+      'images/cover photo.png',
+      'images/card.png',
+      'images/item.png',
+      'private.png',
+      'images/extra.png',
+      'credentials.png',
+    ])
+      writeFileSync(join(root, file), icon);
     const digest = sha256Text(content);
     const source = [
       "import {readFileSync} from 'node:fs';",
@@ -536,6 +562,18 @@ test('only a checked page can exceed the source limit in an isolated read-only c
     const result = await check({[page]: digest});
     assert.equal(result.exitCode, 0, result.stderr);
     assert.equal(result.inputs[page], digest);
+    assert.deepEqual(Object.keys(result.inputs).sort(), [
+      page,
+      'images/card.png',
+      'images/cover photo.png',
+      'images/item.png',
+    ]);
+    const forbidden = '<img src="credentials.png">';
+    writeFileSync(join(root, page), forbidden);
+    await assert.rejects(check({[page]: sha256Text(forbidden)}), /permitted/);
+    writeFileSync(join(root, page), content);
+    linkSync(join(root, 'images/card.png'), join(root, 'second.png'));
+    await assert.rejects(check({[page]: digest}), /separate file review/);
     assert.equal(existsSync(result.stdout.trim()), false);
     writeFileSync(join(root, page), 'replacement');
     await assert.rejects(check({[page]: digest}), /Generated input changed/);

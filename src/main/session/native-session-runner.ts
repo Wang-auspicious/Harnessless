@@ -127,10 +127,12 @@ import {
   runnableAcceptance,
 } from '../spec-workflow/change-package-documents.ts';
 import {
+  assertCurrentReportReview,
   independentReviewTarget,
   nextNode,
   verifyPlanNode,
 } from '../verification/testing/node-acceptance.ts';
+import {linkedReportReview} from '../verification/testing/qa-report-revision.ts';
 import {previewMeasurements} from '../verification/testing/table-check.ts';
 import {executeAcceptancePipeline} from '../verification/testing/acceptance-pipeline.ts';
 import type {RunAcceptance} from '../verification/testing/run-acceptance.ts';
@@ -495,6 +497,12 @@ interface ChannelWriter {
 }
 
 export class NativeSessionRunner {
+  private nodeReviews = 0;
+
+  get reviewingNode() {
+    return this.nodeReviews > 0;
+  }
+
   private readonly resumedApprovals = new Map<string, ApprovalResume>();
   private readonly restoredPrompts = new Map<string, () => void>();
 
@@ -941,6 +949,38 @@ export class NativeSessionRunner {
     return null;
   }
 
+  private plannedAction(
+    sessionId: string,
+    node: NonNullable<ReturnType<typeof nextNode>>,
+  ) {
+    if (node.acceptance?.reportFollowup === 'test') {
+      const action =
+        node.workflowId &&
+        this.getRunAcceptance?.()?.pairedReturnAction(
+          sessionId,
+          node.workflowId,
+          node.id,
+        );
+      return (
+        action ||
+        'Preserve both independent findings. A required regression is missing from the project suite. Await the scoped append authorization. Do not repeat the same review or request an addendum.'
+      );
+    }
+    if (node.acceptance?.reportFollowup === 'verify')
+      return 'Use qa_acceptance_run mode=node once on this task ID. Include the existing independent evidence. Do not repeat system QA or dispatch development.';
+    if (node.acceptance?.reportFollowup)
+      return 'Preserve the independent refusal. This is a browser evidence or report check. Wait for the host to bind new evidence and the scoped report authorization. Do not trigger code repair, repeat system QA or resume the worker.';
+    if (node.workflowId && node.integratedTree && node.bindingId) {
+      const next = this.getRunAcceptance?.()?.pairedReturnAction(
+        sessionId,
+        node.workflowId,
+        node.parentId ?? node.id,
+      );
+      if (next) return next;
+    }
+    return nodeAction(node);
+  }
+
   private authorizedRepos(session: MasterSession): string[] {
     const sessions = [
       ...this.store.v4.listWorkspaceSessions(),
@@ -1269,7 +1309,7 @@ export class NativeSessionRunner {
       '     For a requested formal handoff, review tasks_and_test. When the reviewed version awaits signature, request it once via spec_workflow_run(action="freeze", workflowId). The workbench obtains the human decision. Never sign, retry a denial or present it as a technical decision. Respect earlier stopping points. Only use an approved local assignment when a formal handoff is not requested.',
       '  For handed-off work use the frozen task code and workflow ID on every dispatch. In bot_message put Task <code> first, then workflow ID, then any references. Group related data fixes by cause under the same owner and run focused checks before integration. Avoid full QA for each minor delta. Request one final line per assigned task: TASK_RESULT <code> completed | <command and passing evidence>, or TASK_RESULT <code> blocked | <unresolved criterion>. Partial work is in_review. Never mark a task completed on acknowledgement, failed checks or partial verification. Track any release signature separately. Consolidate manual decisions in decision_ask, set requiresSignature only for an option requiring real reviewer attribution.',
       '  5. For frozen handoffs use thread_spawn(repoId, threadKind="engineering", orchTaskId, botId=owner, autoStart=true). Omit assignments and targetFiles. The host derives authorized paths. Dispatch independent tasks as dependencies clear. Inspect the actual diff and test receipt. For grouped repairs report BATCH_PROGRESS <code> | remaining <before> -> <after>. Wait for in-flight work via the mailbox and avoid repeated polls or duplicate dispatch. Reopen the affected part of a frozen specification only when the requested change requires it.',
-      '  For frozen engineering tasks, inspect the existing thread before any retry. The host supplies read-only frozen inputs, runs the frozen Node test directly even without package.json, and registers a missing project command after successful isolated verification. Never ask the user to create package.json, register a command or commit a baseline when this is supported. For an existing Python baseline with a paired verify.py and run_tests.py --module suite in the first frozen task, use verify_run_gates with gateSuite fast and registerDiscovered true if unconfigured. A baseline receipt is not a candidate patch or independent approval. For read-only engineering review pass readOnly true. Resume a failed thread in place. Use the current frozen-integration test results. Passing tests complete the corresponding task and its steps. Only check pending tasks with qa_acceptance_run mode=node. Repair failed tests on the original thread. Do not repeat a passed check.',
+      '  For frozen engineering tasks, inspect the existing thread before any retry. The host supplies read-only frozen inputs, runs the frozen Node test directly even without package.json, and registers a missing project command after successful isolated verification. Never ask the user to create package.json, register a command or commit a baseline when this is supported. For an existing Python baseline with a paired verify.py and run_tests.py --module suite in the first frozen task, use verify_run_gates with gateSuite fast and registerDiscovered true if unconfigured. A baseline receipt is not a candidate patch or independent approval. For read-only engineering review pass readOnly true. Resume a failed thread in place. Use the current frozen-integration test results. Passing tests complete the corresponding task and its steps. Follow any scoped return nextAction first. Otherwise only check pending tasks with qa_acceptance_run mode=node. Repair failed tests on the original thread. Do not repeat a passed check.',
       '  6. Phase 3 Verification: For TSV claims compare the final data to the original criteria with qa_acceptance_run(mode="measure",checks) even without a frozen plan. Do not estimate counts from search snippets. A measurement preview cannot approve delivery. Call qa_acceptance_run mode=run for the integrated candidate. Report verification complete when all registered tests pass. Do not request a separate reviewer verdict, operation log, recording, screenshot or manual replay. Missing, failed, skipped or stale tests cannot pass. Assign failures to the appropriate owner and use retryRunId for the original run. Keep human release decisions in this project conversation and never grant them on behalf of the user.',
       backgroundAcceptanceInstructions,
       '- For browser checks, isolate the profile, use a dynamically assigned port and close only the process launched by the test. Never terminate applications by name. Check UI behavior with automated assertions.',
@@ -1395,7 +1435,7 @@ export class NativeSessionRunner {
               taskId: next.id,
               title: next.title,
               reason: next.acceptance?.reason,
-              required: nodeAction(next),
+              required: this.plannedAction(turn.session.id, next),
             },
             held: held.map(t => t.title),
             matrix: [...new Set(conflicts)].slice(0, 12),
@@ -1572,6 +1612,7 @@ export class NativeSessionRunner {
       throw Error(
         'Project identity changed. Reopen the project before continuing.',
       );
+    const linkedReview = linkedReportReview(this.store, post);
     const requestedResume = post.content
       .trim()
       .match(
@@ -1710,6 +1751,7 @@ export class NativeSessionRunner {
       frozenTasks.map(t => t.id),
     );
     const canAdvance =
+      !linkedReview &&
       !locked &&
       !turn.readOnly &&
       !explicitlyLimited &&
@@ -2350,7 +2392,10 @@ export class NativeSessionRunner {
               JSON.stringify({
                 code: 'FROZEN_INTEGRATION_EXISTS',
                 retryable: false,
-                next: next && {taskId: next.id, required: nodeAction(next)},
+                next: next && {
+                  taskId: next.id,
+                  required: this.plannedAction(session.id, next),
+                },
                 reason:
                   'No worker started. Do not use local assignments for integrated tasks. Preserve accepted work and follow pending independent verification.',
               }),
@@ -2627,6 +2672,7 @@ export class NativeSessionRunner {
         return projected;
       };
       const stoppedRecoveries = new Set<string>();
+      let stoppedVerification: string | undefined;
       const pendingDecisions = () =>
         this.journalStore
           .pendingDecisions(session.id, post.channelId)
@@ -3217,6 +3263,36 @@ export class NativeSessionRunner {
               ))
         )
           throw Error('验收工作流与当前项目交付不匹配。');
+        const pending =
+          owner.workflowId &&
+          owner.integratedTree &&
+          this.getRunAcceptance?.()?.pendingReturn(
+            session.id,
+            owner.workflowId,
+            undefined,
+            owner.id,
+          );
+        if (pending) throw Error(JSON.stringify(pending));
+        if (linkedReview) {
+          if (
+            owner.workflowId !== linkedReview.workflowId ||
+            args.workflowId !== owner.workflowId ||
+            taskId !== linkedReview.revision.code ||
+            args.artifacts !== undefined
+          )
+            throw Error('只读复核与已批准的任务不符。');
+          assertCurrentReportReview(
+            this.store,
+            {
+              sessionId: session.id,
+              channelId: plan.channelId,
+              changeId: plan.changeId,
+              workspace: cwd,
+            },
+            owner,
+            linkedReview.revision,
+          );
+        }
         const qa = this.bots.get('qa-visual-verifier');
         const critic = this.bots.get('independent-critic');
         if (
@@ -3227,6 +3303,7 @@ export class NativeSessionRunner {
           throw new SessionTurnSuperseded();
         if (args.artifacts !== undefined && !Array.isArray(args.artifacts))
           throw Error('artifacts 必须是文件路径数组。');
+        this.nodeReviews++;
         const receipt = await verifyPlanNode({
           store: this.store,
           scope: {
@@ -3240,6 +3317,18 @@ export class NativeSessionRunner {
           readPlan: () => currentPlan().phases,
           workflow: id => this.getSpecWorkflows?.()?.getWorkflow(id),
           reviewer: qa.id,
+          readSystemFile: (evidence, index) => {
+            const result = this.getRunAcceptance?.()?.readFile(
+              session.id,
+              evidence,
+              index,
+            );
+            if (!result || result.file.mediaType !== 'image/png')
+              throw Error('Missing system screenshot');
+            return result.bytes;
+          },
+          acceptance: () =>
+            this.getRunAcceptance?.()?.list(session.id) ?? Promise.resolve([]),
           independently: independentPlanReview({
             store: this.store,
             sessionId: session.id,
@@ -3250,6 +3339,8 @@ export class NativeSessionRunner {
             invoke: req => this.runCli(req),
             signal,
           }),
+        }).finally(() => {
+          this.nodeReviews--;
         });
         const next = nextNode(currentPlan(true).phases);
         if (receipt.ok && !('reused' in receipt)) this.onNodePassed?.();
@@ -3262,7 +3353,7 @@ export class NativeSessionRunner {
             required:
               'required' in receipt && receipt.required
                 ? receipt.required
-                : nodeAction(next),
+                : this.plannedAction(session.id, next),
           },
         };
       };
@@ -3420,7 +3511,7 @@ export class NativeSessionRunner {
                   missing,
                   retryable: false,
                   next: next
-                    ? nodeAction(next)
+                    ? this.plannedAction(session.id, next)
                     : 'Complete the missing frozen task integrations before requesting system QA.',
                 }),
               );
@@ -3802,7 +3893,7 @@ export class NativeSessionRunner {
               count: planItems?.length ?? effectiveItems.length,
               completedCount: projectedPlan?.completedCount ?? 0,
               next: next?.id,
-              required: next && nodeAction(next),
+              required: next && this.plannedAction(session.id, next),
               totalCount: planItems?.length ?? effectiveItems.length,
               ...(projectedPlan?.missingTaskCards?.length
                 ? {
@@ -4590,7 +4681,7 @@ export class NativeSessionRunner {
                 : cliId === 'claude'
                   ? 'claude-code'
                   : 'pi';
-            result = await executeAcceptancePipeline({
+            const verification = await executeAcceptancePipeline({
               workflow: wf,
               sessionId: session.id,
               title: runTitle,
@@ -4639,6 +4730,9 @@ export class NativeSessionRunner {
                 return result;
               },
             });
+            stoppedVerification =
+              'stop' in verification && verification.stop ? wf.id : undefined;
+            result = verification;
           } else {
             const ownerMessage =
               toolName === 'bot_message' &&
@@ -5382,7 +5476,56 @@ export class NativeSessionRunner {
             );
           });
       };
-      if (restoreBudgetDecision()) {
+      if (linkedReview) {
+        setSteering(false);
+        if (
+          locked ||
+          turn.readOnly ||
+          !registered ||
+          session.sessionKind !== 'workspace' ||
+          repoIds.length !== 1 ||
+          repoIds[0] !== session.repoId ||
+          turn.workerReports?.length ||
+          turn.workerEscalations?.length ||
+          turn.inFlightWorkers ||
+          !isCurrent()
+        )
+          throw Error('只读复核的会话或项目已变化。未调用验收模型。');
+        const taskId = linkedReview.revision.code;
+        const result = await executeHostTool('qa_acceptance_run', {
+          mode: 'node',
+          taskId,
+          workflowId: linkedReview.workflowId,
+        });
+        const check = frozenBindings(currentPlan(true)).find(
+          t => t.id === taskId && t.workflowId === linkedReview.workflowId,
+        )?.acceptance;
+        const approved =
+          check?.state === 'passed' &&
+          !!check.receipt &&
+          !!result &&
+          typeof result === 'object' &&
+          'ok' in result &&
+          result.ok === true;
+        modelLabel = 'Harnessless';
+        finalText =
+          language === 'zh-CN'
+            ? approved
+              ? taskId +
+                ' 独立双审通过。回执 ' +
+                check.receipt +
+                '。交付仍须本人确认。'
+              : taskId + ' 未通过独立双审，请查看验收记录。'
+            : approved
+              ? 'Independent review passed for ' +
+                taskId +
+                '. Receipt ' +
+                check.receipt +
+                '. Delivery still needs your approval.'
+              : 'Independent review did not pass for ' +
+                taskId +
+                '. See the acceptance record.';
+      } else if (restoreBudgetDecision()) {
         modelLabel = 'Harnessless';
         finalText =
           language === 'zh-CN'
@@ -6022,6 +6165,10 @@ export class NativeSessionRunner {
             }
             break;
           }
+          if (stoppedVerification && managed?.id === stoppedVerification) {
+            followUpPaused = true;
+            break;
+          }
           if (
             explicitlyLimited ||
             turn.workerEscalations?.length ||
@@ -6205,7 +6352,9 @@ export class NativeSessionRunner {
                             ? '先补齐以下执行前提。有原线程先核查，正在执行就推进其他任务。没有新回执不要重复验收。' +
                               JSON.stringify(node.prerequisite)
                             : node
-                              ? nodeAction(node) + ' · ' + node.id
+                              ? this.plannedAction(session.id, node) +
+                                ' · ' +
+                                node.id
                               : undefined,
                       remaining.length
                         ? '当前未完成任务（任务号、状态、负责人、依赖）' +
@@ -6228,7 +6377,7 @@ export class NativeSessionRunner {
                         node: node && {
                           id: node.id,
                           reason: node.acceptance?.reason,
-                          required: nodeAction(node),
+                          required: this.plannedAction(session.id, node),
                         },
                         open: open.slice(0, 6),
                         remaining,

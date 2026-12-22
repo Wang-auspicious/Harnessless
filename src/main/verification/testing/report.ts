@@ -294,6 +294,7 @@ export function decideTestGate(input: {
     defect = {
       category: 'UNKNOWN',
       route: 'review',
+      observedCaseFailure: failed,
       summary: skipped
         ? 'Required tests failed and other cases were skipped. Diagnose the failure first, then rerun the complete suite.'
         : 'Required tests failed. Review assertion expectations against the frozen specification.',

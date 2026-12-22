@@ -13,13 +13,9 @@ import {
 } from './ImageCarouselLightbox.tsx';
 import {UiMockPrototypeCard} from './UiMockPrototypeCard.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
-import {
-  AcceptanceIssues,
-  AcceptanceHistory,
-  acceptanceHistoryPath,
-} from './AcceptanceIssues.tsx';
+import {AcceptanceIssues} from './AcceptanceIssues.tsx';
 
-type QaTabId = 'overview' | 'text' | 'visual' | 'issues' | 'history';
+type QaTabId = 'overview' | 'text' | 'visual' | 'issues';
 
 export interface AcceptanceDigestSectionProps {
   readonly sessionPlan?:
@@ -194,8 +190,6 @@ export function AcceptanceDigestSection({
           (selection ? '?changeId=' + encodeURIComponent(selection) : ''),
       );
       setDigest(data);
-      if (!data.hasRunArchive)
-        setActiveTab(tab => (tab === 'history' ? 'overview' : tab));
       setError('');
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -341,7 +335,6 @@ export function AcceptanceDigestSection({
   const hasRework = phases?.phases.some(p =>
     p.tasks.some(t => t.acceptance?.state === 'failed'),
   );
-  const historyPath = acceptanceHistoryPath(apiBase, digest.changeId);
 
   // Dynamic test count from live `npm test` if run, else server summary
   const counts = parseTestCountsFromOutput(
@@ -447,7 +440,10 @@ export function AcceptanceDigestSection({
   return (
     <section className="qa-shell" data-testid="acceptance-digest-section">
       <header className="qa-header">
-        <h3 className="qa-header-title">{digest.projectName}</h3>
+        <h3 className="qa-header-title">
+          {t(language, '项目目录检查', 'Workspace checks')} ·{' '}
+          {digest.projectName}
+        </h3>
         <span
           className={'qa-status-badge ' + statusTone}
           data-testid="acceptance-doc-gate-pill"
@@ -490,23 +486,20 @@ export function AcceptanceDigestSection({
             ['text', '实测', 'Checks'],
             ['visual', '画面', 'Visuals'],
             ['issues', '内部复核', 'Reviews'],
-            ['history', '运行记录', 'History'],
           ] as const
-        )
-          .filter(([id]) => id !== 'history' || digest.hasRunArchive)
-          .map(([id, zh, en]) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              data-testid={`qa-tab-${id}`}
-              aria-selected={activeTab === id}
-              className={`qa-tab-btn ${activeTab === id ? 'is-active' : ''}`}
-              onClick={() => setActiveTab(id)}
-            >
-              <span>{t(language, zh, en)}</span>
-            </button>
-          ))}
+        ).map(([id, zh, en]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            data-testid={`qa-tab-${id}`}
+            aria-selected={activeTab === id}
+            className={`qa-tab-btn ${activeTab === id ? 'is-active' : ''}`}
+            onClick={() => setActiveTab(id)}
+          >
+            <span>{t(language, zh, en)}</span>
+          </button>
+        ))}
       </nav>
 
       {/* TAB 1: 验收总览 */}
@@ -933,13 +926,6 @@ export function AcceptanceDigestSection({
         </div>
       ) : null}
 
-      {activeTab === 'history' && digest.hasRunArchive && (
-        <AcceptanceHistory
-          key={historyPath}
-          path={historyPath}
-          language={language}
-        />
-      )}
       {activeTab === 'issues' ? (
         <div
           style={{display: 'flex', flexDirection: 'column', gap: 14}}
@@ -996,7 +982,7 @@ export function AcceptanceDigestSection({
       ) : null}
 
       {/* Inline Return Note Input */}
-      {activeTab !== 'history' && showReturnBox ? (
+      {showReturnBox ? (
         <div className="qa-return-box">
           <textarea
             className="qa-return-input"

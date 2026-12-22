@@ -93,6 +93,11 @@ export interface ForgePreloadBridge {
       | 'threadId'
       | 'dispatchId'
       | 'runId'
+      | 'replay'
+      | 'extension'
+      | 'reviewRecovery'
+      | 'reportRevision'
+      | 'regression'
     > & {limit?: string; note?: string},
   ): Promise<{notified: boolean}>;
   resolveQualityAcceptance?(input: {
@@ -101,6 +106,10 @@ export interface ForgePreloadBridge {
     readonly evidenceId: string;
     readonly action: 'approve' | 'return';
     readonly note: string;
+    readonly observations?: readonly import('./quality-acceptance.ts').ReturnObservation[];
+    readonly allowance?: import('./quality-acceptance.ts').ReturnAllowance & {
+      readonly note: string;
+    };
   }): Promise<import('./quality-acceptance.ts').QualityHumanDecision>;
   copyQualityEvidenceImage?(input: {
     readonly sessionId: string;

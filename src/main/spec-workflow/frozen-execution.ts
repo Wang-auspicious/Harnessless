@@ -275,6 +275,14 @@ export function frozenExecution(
 }
 
 export type FrozenExecution = ReturnType<typeof frozenExecution>;
+export interface BrowserRegression {
+  command: string;
+  tree: string;
+  passed: number;
+  casesDigest: string;
+  comparison?: import('../verification/testing/return-observation.ts').ObservationProof;
+}
+
 export interface IntegrationCheckpoint {
   workflowId: string;
   taskTest?: string;
@@ -289,6 +297,9 @@ export interface IntegrationCheckpoint {
   revision: number;
   commandHash: string;
   systemRepair?: {
+    browserRegression?: BrowserRegression;
+    testReplay?: import('../../shared/quality-acceptance.ts').ReplayProposal;
+    testExtension?: import('../../shared/quality-acceptance.ts').TestExtension;
     lane: 'acceptance' | 'business';
     evidenceId: string;
     issueId: string;

@@ -308,8 +308,9 @@ export function buildBaselineTemplate(
   kind: 'CONSTRAINTS.md' | 'CONTEXT.md' | 'DECISIONS.md' | 'HANDOFF.md',
   projectName: string,
   workspacePath?: string,
-  now = new Date().toISOString(),
+  generatedAt = new Date(),
 ): string {
+  const now = generatedAt.toISOString();
   switch (kind) {
     case 'CONSTRAINTS.md':
       return `---
