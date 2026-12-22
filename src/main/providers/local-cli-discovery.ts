@@ -39,6 +39,7 @@ import {
 } from '../../shared/cli-permission-support.ts';
 import {
   CodexAppServerSession,
+  PersistentCliUnsupportedError,
   invokeCodexAppServer,
   type CodexDecisionSession,
 } from '../codex/codex-app-server-session.ts';
@@ -74,7 +75,10 @@ import {
 import {createConnection} from 'node:net';
 import {homedir, tmpdir} from 'node:os';
 import {dirname, isAbsolute, join} from 'node:path';
-import {rememberCodexCatalog, resolveNormalizedModelLaunch} from './agent-model-probe.ts';
+import {
+  rememberCodexCatalog,
+  resolveNormalizedModelLaunch,
+} from './agent-model-probe.ts';
 import type {ProbedModelCapability} from '../../shared/agent-model-probe-spec.ts';
 import {supportsChiefToolCalling} from '../../shared/bot-workspace.ts';
 import {nodeExecutable} from '../verification/sandbox/node-host.ts';
@@ -126,6 +130,7 @@ export interface DiscoveredLocalCli {
   readonly fastModel: string;
   readonly models: readonly DiscoveredCliModel[];
   readonly nativeCatalog?: boolean;
+  readonly catalogIssue?: 'incompatible' | 'unavailable';
   readonly supportsInteractivePty: boolean;
   readonly supportsHeadlessPrint: boolean;
   readonly authNote: string;
@@ -691,30 +696,32 @@ function isInstalledFile(path: string): boolean {
   }
 }
 
-export function resolveWindowsCodexInstallation(registered?: readonly string[]) {
-    const runtime = process.env.CODEX_APP_RUNTIME_CLI_PATH?.trim();
-    if (
-      runtime &&
-      isAbsolute(runtime) &&
-      /\.exe$/i.test(runtime) &&
-      isInstalledFile(runtime)
-    ) {
-      return {resolvedPath: runtime, directNodeEntry: null};
+export function resolveWindowsCodexInstallation(
+  registered?: readonly string[],
+) {
+  const runtime = process.env.CODEX_APP_RUNTIME_CLI_PATH?.trim();
+  if (
+    runtime &&
+    isAbsolute(runtime) &&
+    /\.exe$/i.test(runtime) &&
+    isInstalledFile(runtime)
+  ) {
+    return {resolvedPath: runtime, directNodeEntry: null};
+  }
+  const desktop = (registered ?? windowsCodexDesktopPaths()).find(
+    path => isAbsolute(path) && /\.exe$/i.test(path) && isInstalledFile(path),
+  );
+  if (desktop) return {resolvedPath: desktop, directNodeEntry: null};
+  const def = CLI_DEFINITIONS.find(entry => entry.id === 'codex')!;
+  const appData = process.env.APPDATA;
+  if (def.npmEntryRelative && appData && isAbsolute(appData)) {
+    const npm = join(appData, 'npm');
+    const resolvedPath = join(npm, 'codex.cmd');
+    const directNodeEntry = join(npm, ...def.npmEntryRelative);
+    if (isInstalledFile(resolvedPath) && isInstalledFile(directNodeEntry)) {
+      return {resolvedPath, directNodeEntry};
     }
-    const desktop = (registered ?? windowsCodexDesktopPaths()).find(path =>
-      isAbsolute(path) && /\.exe$/i.test(path) && isInstalledFile(path)
-    );
-    if (desktop) return {resolvedPath: desktop, directNodeEntry: null};
-    const def = CLI_DEFINITIONS.find(entry => entry.id === 'codex')!;
-    const appData = process.env.APPDATA;
-    if (def.npmEntryRelative && appData && isAbsolute(appData)) {
-      const npm = join(appData, 'npm');
-      const resolvedPath = join(npm, 'codex.cmd');
-      const directNodeEntry = join(npm, ...def.npmEntryRelative);
-      if (isInstalledFile(resolvedPath) && isInstalledFile(directNodeEntry)) {
-        return {resolvedPath, directNodeEntry};
-      }
-    }
+  }
 }
 
 function resolveCliInstallation(def: CliDefinition) {
@@ -1051,7 +1058,9 @@ function discoverCodexModels(live?: readonly ProbedModelCapability[]): {
   if (existsSync(configPath)) {
     try {
       const toml = readFileSync(configPath, 'utf8');
-      const provider = /^\s*model_provider\s*=\s*["']([^"']+)["']/m.exec(toml)?.[1];
+      const provider = /^\s*model_provider\s*=\s*["']([^"']+)["']/m.exec(
+        toml.split(/^\s*\[/m, 1)[0] ?? '',
+      )?.[1];
       customProvider = !!provider && provider !== 'openai';
       const mMain = /^\s*model\s*=\s*"([^"]+)"/m.exec(toml);
       if (mMain?.[1]) configuredModel = mMain[1].trim();
@@ -1081,8 +1090,13 @@ function discoverCodexModels(live?: readonly ProbedModelCapability[]): {
   for (const item of arr) {
     const id =
       typeof item === 'string' ? item : (item?.slug ?? item?.id ?? '').trim();
-    if (!id || seen.has(id) || id === 'codex-auto-review' ||
-      (item?.visibility && item.visibility !== 'list')) continue;
+    if (
+      !id ||
+      seen.has(id) ||
+      id === 'codex-auto-review' ||
+      (item?.visibility && item.visibility !== 'list')
+    )
+      continue;
     seen.add(id);
     const contextK =
       typeof item === 'object' && typeof item?.context_window === 'number'
@@ -1102,20 +1116,30 @@ function discoverCodexModels(live?: readonly ProbedModelCapability[]): {
     });
   }
 
-  if (live && !customProvider) {
+  if (live?.length && !customProvider) {
     const cachedById = new Map(out.map(m => [m.id, m]));
-    const defaultModel = live.find(m => m.id === configuredModel)?.id ??
-      live.find(m => m.isDefault)?.id ?? live[0]?.id ?? '';
+    const defaultModel =
+      live.find(m => m.id === configuredModel)?.id ??
+      live.find(m => m.isDefault)?.id ??
+      live[0]?.id ??
+      '';
     const fastModel = live.find(m => m.id === reviewModel)?.id ?? defaultModel;
     rememberCodexCatalog(live);
     const models = live.map(m => ({
       ...cachedById.get(m.id),
-      id: m.id, label: m.label, source: 'codex-native', provider: 'codex',
-      authReady, reachable: true, isUserDefault: m.id === defaultModel,
-      images: m.supportsImages, reasoning: m.thinkingLevels?.length !== 0,
-      efforts: m.thinkingLevels?.map(e => e.id), defaultEffort: m.defaultThinkingLevel,
+      id: m.id,
+      label: m.label,
+      source: 'codex-native',
+      provider: 'codex',
+      authReady,
+      reachable: true,
+      isUserDefault: m.id === defaultModel,
+      images: m.supportsImages,
+      reasoning: m.thinkingLevels?.length !== 0,
+      efforts: m.thinkingLevels?.map(e => e.id),
+      defaultEffort: m.defaultThinkingLevel,
     }));
-    return {models, authReady, defaultModel, fastModel, nativeCatalog:true};
+    return {models, authReady, defaultModel, fastModel, nativeCatalog: true};
   }
   for (const cfgId of [configuredModel, reviewModel]) {
     if (cfgId && !seen.has(cfgId)) {
@@ -1454,7 +1478,12 @@ function buildSnapshotFromProbes(
   agyModels: readonly DiscoveredCliModel[],
   piLoopbackStatus: ReadonlyMap<string, boolean>,
   versionsByCli?: ReadonlyMap<LocalCliId, string | null>,
-  codex?: {resolvedPath: string | null; directNodeEntry: string | null; models: readonly ProbedModelCapability[]},
+  codex?: {
+    resolvedPath: string | null;
+    directNodeEntry: string | null;
+    models?: readonly ProbedModelCapability[];
+    issue?: DiscoveredLocalCli['catalogIssue'];
+  },
 ): LocalCliRegistrySnapshot {
   const now = Date.now();
   const piMeta = readPiLocalMetadata(piLoopbackStatus);
@@ -1487,6 +1516,7 @@ function buildSnapshotFromProbes(
     let fastModel = '';
 
     let nativeCatalog: boolean | undefined;
+    let catalogIssue: DiscoveredLocalCli['catalogIssue'];
     if (def.id === 'pi') {
       const cliModels = piListStdout
         ? parsePiListModelsOutput(
@@ -1511,9 +1541,13 @@ function buildSnapshotFromProbes(
         liveModels.find(m => /flash|mini|fast|haiku/i.test(m.id))?.id ??
         defaultModel;
     } else if (def.id === 'codex') {
-      const res = discoverCodexModels(
-        codex?.resolvedPath === resolvedPath && codex.directNodeEntry === directNodeEntry ? codex.models : undefined,
-      );
+      const probe =
+        codex?.resolvedPath === resolvedPath &&
+        codex.directNodeEntry === directNodeEntry
+          ? codex
+          : undefined;
+      const res = discoverCodexModels(probe?.models);
+      catalogIssue = probe?.issue;
       nativeCatalog = res.nativeCatalog;
       models = res.models;
       authReady = res.authReady;
@@ -1560,9 +1594,15 @@ function buildSnapshotFromProbes(
       fastModel,
       models,
       nativeCatalog,
+      catalogIssue,
       supportsInteractivePty: def.supportsInteractivePty,
       supportsHeadlessPrint: def.supportsHeadlessPrint,
-      authNote: def.authNote,
+      authNote:
+        catalogIssue === 'incompatible'
+          ? '本机 Codex 不支持所需的受限执行协议，请更新 CLI。'
+          : catalogIssue
+            ? '原生模型目录暂时不可读，仅显示本地配置与缓存。'
+            : def.authNote,
     };
   });
 
@@ -1595,7 +1635,7 @@ export async function discoverLocalClisAsync(
     return cachedSnapshot;
   }
 
-  if (inFlightAsyncDiscovery && !forceRefresh) {
+  if (inFlightAsyncDiscovery) {
     return inFlightAsyncDiscovery;
   }
 
@@ -1649,12 +1689,28 @@ export async function discoverLocalClisAsync(
       !skipSubprobes && agyEntry?.resolvedPath
         ? discoverAgyModelsAsync(agyEntry.resolvedPath)
         : Promise.resolve([] as DiscoveredCliModel[]),
-      !skipSubprobes && codexEntry?.resolvedPath &&
-        (codexEntry.directNodeEntry || !/\.(?:bat|cmd)$/i.test(codexEntry.resolvedPath))
+      !skipSubprobes &&
+      codexEntry?.resolvedPath &&
+      (codexEntry.directNodeEntry ||
+        !/\.(?:bat|cmd)$/i.test(codexEntry.resolvedPath))
         ? CodexAppServerSession.listModels({
-            executable: codexEntry.directNodeEntry ? nodeExecutable() : codexEntry.resolvedPath,
-            prefix: codexEntry.directNodeEntry ? [codexEntry.directNodeEntry] : [],
-          }).then(models => ({...codexEntry, models})).catch(() => undefined)
+            executable: codexEntry.directNodeEntry
+              ? nodeExecutable()
+              : codexEntry.resolvedPath,
+            prefix: codexEntry.directNodeEntry
+              ? [codexEntry.directNodeEntry]
+              : [],
+          })
+            .then(models => ({...codexEntry, models}))
+            .catch((error: unknown) => ({
+              ...codexEntry,
+              issue:
+                error instanceof PersistentCliUnsupportedError ||
+                (error instanceof Error &&
+                  /unknown feature flag/i.test(error.message))
+                  ? ('incompatible' as const)
+                  : ('unavailable' as const),
+            }))
         : undefined,
       ...lbProbes,
       ...versionProbes,

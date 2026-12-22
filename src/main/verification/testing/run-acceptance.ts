@@ -695,11 +695,9 @@ export class RunAcceptance {
           !repo ||
           rootKey(root) !== rootKey(repo.localPath) ||
           !wf.integrity?.ok ||
-          last.status !== 'completed' ||
-          last.task_id !== last.orca_task_id ||
           typeof last.worktree_path !== 'string'
         )
-          return conflict('Missing completed frozen dispatch');
+          return conflict('Missing frozen integration worktree');
         const cp = JSON.parse(String(last.data_json));
         const frozen = frozenExecution(
           wf,
@@ -722,6 +720,11 @@ export class RunAcceptance {
           frozenAt: frozen.frozenAt,
         });
         const path = last.worktree_path;
+        if (
+          !bound?.receipt?.local &&
+          (last.status !== 'completed' || last.task_id !== last.orca_task_id)
+        )
+          return conflict('Missing completed frozen dispatch');
         const archived = Object.keys(
           verifiedArchive(this.store, sessionId, wf.id, root),
         );

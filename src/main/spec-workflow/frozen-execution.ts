@@ -2,6 +2,7 @@ import {readAcceptancePlan} from '../verification/testing/acceptance-plan.ts';
 import {workerObligations} from './requirement-trace.ts';
 import {
   hasExecutionReceipt,
+  localExecutionIdentity,
   workerExecutionIdentity,
 } from '../verification/independent-review.ts';
 import {readFileSync, realpathSync} from 'node:fs';
@@ -404,7 +405,7 @@ export function boundTaskExecution(
   // must not hide a new candidate that is still missing its receipt.
   const row = store.db
     .prepare(
-      `SELECT t.id, t.status, t.repo_id, t.bot_id, t.provider_session_id,
+      `SELECT t.id, t.status, t.repo_id, t.bot_id, t.provider_session_id, t.mode, t.dispatch_id,
       json_extract(b.data_json,'$.frozenAt') frozen_at, c.id checkpoint_id,
       c.data_json checkpoint, e.data_json worker,
       EXISTS (SELECT 1 FROM chief_thread_events n WHERE n.thread_id=t.id AND n.id>c.id
@@ -428,10 +429,8 @@ export function boundTaskExecution(
   const thread = {id: String(row.id), status: String(row.status)};
   let legacyTree: string | undefined;
   const receipt = () => {
-    if (typeof row.checkpoint !== 'string' || typeof row.worker !== 'string')
-      return;
+    if (typeof row.checkpoint !== 'string') return;
     const cp = JSON.parse(row.checkpoint);
-    const worker = JSON.parse(row.worker);
     const repo = store.getRepository(String(row.repo_id));
     if (
       !repo ||
@@ -447,13 +446,36 @@ export function boundTaskExecution(
       !GIT_ID.test(cp.candidate)
     )
       return;
-    const executor = workerExecutionIdentity(
-      worker,
-      String(row.bot_id),
-      cp.candidate,
-      row.provider_session_id ? String(row.provider_session_id) : undefined,
-    );
-    if (!hasExecutionReceipt(executor)) {
+    const local =
+      row.mode === 'local_verification' &&
+      row.bot_id === 'local-operator' &&
+      row.dispatch_id === null &&
+      !row.newer_writer &&
+      row.status === 'ready' &&
+      cp.localCheck?.id === row.id &&
+      cp.candidate === cp.commit &&
+      cp.localCheck?.command === cp.taskTest
+        ? localExecutionIdentity(
+            store,
+            sessionId,
+            String(row.repo_id),
+            thread.id,
+            row.checkpoint,
+          )
+        : undefined;
+    const executor =
+      local ??
+      (typeof row.worker === 'string' && row.mode !== 'local_verification'
+        ? workerExecutionIdentity(
+            JSON.parse(row.worker),
+            String(row.bot_id),
+            cp.candidate,
+            row.provider_session_id
+              ? String(row.provider_session_id)
+              : undefined,
+          )
+        : undefined);
+    if (!executor || (!local && !hasExecutionReceipt(executor))) {
       if (
         executor &&
         !executor.sessionHash &&
@@ -465,6 +487,7 @@ export function boundTaskExecution(
     }
     return {
       executor,
+      local: !!local,
       raw: row.checkpoint,
       eventId: Number(row.checkpoint_id),
       revision: repo.verifyCommandRevision ?? 0,

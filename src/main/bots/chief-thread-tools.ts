@@ -165,6 +165,7 @@ import {
   benchmarkModelLocked,
 } from '../providers/benchmark-model-lock.ts';
 import {
+  discoverLocalClisAsync,
   invokeLocalCli,
   type PiTokenUsage,
 } from '../providers/local-cli-discovery.ts';
@@ -1179,6 +1180,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
   }
   function get(id: string, mutate = true) {
     const thread = threadSnapshot(id);
+    if (mutate && id.startsWith('local-check-'))
+      deny('本地验证记录只读，不能用于派工或返修。');
     if (thread.repoId) {
       access(thread.repoId, mutate);
     } else {
@@ -2761,29 +2764,12 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           let usage: PiTokenUsage | null = null;
           const capsule = master.chiefHeartbeat.capsule(thread.id);
           const bot = resolveBotIdentity(spec.botId);
-          const approvedRuntime =
-            bot.botId === thread.botId
-              ? threadRuntime(thread.id, bot)
-              : undefined;
-          const workerRun = approvedRuntime?.cliId
-            ? {
-                mode: 'live' as const,
-                cliId: approvedRuntime.cliId,
-                model: approvedRuntime.model,
-              }
-            : bot.botId === (source.botId ?? 'chief-supervisor') &&
-                source.composerRun
-              ? source.composerRun
-              : spec.botId && Object.hasOwn(bot, 'providerRoute')
-                ? {
-                    mode: 'live' as const,
-                    cliId: bot.primaryCli,
-                    model: bot.model.trim() || undefined,
-                    ...(frozen || draft
-                      ? {thinkingLevel: bot.thinkingLevel}
-                      : {}),
-                  }
-                : source.composerRun;
+          const workerRun = workerRuntime(
+            thread,
+            bot,
+            !!spec.botId,
+            !!(frozen || draft),
+          );
           const workerGateway = benchmarkModelLocked()
             ? workerPi(measured => {
                 usage = measured;
@@ -4270,6 +4256,32 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     }
   }
 
+  function workerRuntime(
+    thread: Thread,
+    bot: ReturnType<typeof resolveBotIdentity>,
+    assigned: boolean,
+    scoped: boolean,
+  ) {
+    const approvedRuntime =
+      bot.botId === thread.botId ? threadRuntime(thread.id, bot) : undefined;
+    return approvedRuntime?.cliId
+      ? {
+          mode: 'live' as const,
+          cliId: approvedRuntime.cliId,
+          model: approvedRuntime.model,
+        }
+      : bot.botId === (source.botId ?? 'chief-supervisor') && source.composerRun
+        ? source.composerRun
+        : assigned && Object.hasOwn(bot, 'providerRoute')
+          ? {
+              mode: 'live' as const,
+              cliId: bot.primaryCli,
+              model: bot.model.trim() || undefined,
+              ...(scoped ? {thinkingLevel: bot.thinkingLevel} : {}),
+            }
+          : source.composerRun;
+  }
+
   function threadRuntime(
     threadId: string,
     bot: ReturnType<typeof resolveBotIdentity>,
@@ -4629,11 +4641,50 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           }
         : undefined,
     );
+    const bot = resolveBotIdentity(thread.botId);
+    const route =
+      frozen && !benchmarkModelLocked()
+        ? workerRuntime(thread, bot, true, true)
+        : undefined;
+    const requested = route?.model?.trim();
+    const checkRoute = () => {
+      source.signal.throwIfAborted();
+      const current = resolveBotIdentity(thread.botId);
+      if (
+        get(thread.id).botId !== bot.botId ||
+        botRouteFingerprint(current) !== botRouteFingerprint(bot) ||
+        JSON.stringify(threadRuntime(thread.id, current)) !==
+          JSON.stringify(approved)
+      )
+        conflict('检查期间模型配置已变化，请按当前配置重新派工。');
+    };
+    const approved = threadRuntime(thread.id, bot);
+    if (route?.cliId === 'codex') {
+      const cli = (await discoverLocalClisAsync()).clis.find(
+        c => c.id === 'codex',
+      );
+      checkRoute();
+      if (cli?.catalogIssue === 'incompatible')
+        return conflict(
+          '当前 Codex CLI 不支持受限任务所需的协议，请更新或选择兼容的本机 CLI。未派工，未消耗次数。',
+        );
+      if (
+        requested &&
+        requested.toLowerCase() !== 'default' &&
+        cli?.nativeCatalog &&
+        !cli.models.some(m => m.id === requested)
+      )
+        return conflict(
+          '所选模型不可用。当前 Codex 目录没有 ' +
+            requested +
+            '，请刷新模型列表并核对负责 Bot 或线程的模型设置。未派工，未消耗次数。',
+        );
+    }
     if (frozen && repair?.system) {
       master.runAcceptance.admitDispatch(task, binding);
       await prepareRepair(thread, frozen, repair);
+      checkRoute();
     }
-    const bot = resolveBotIdentity(thread.botId);
     const workerHandle = `bot:${bot.botId}:${thread.id.slice(-6)}`;
     const {dispatch, dispatchCapability} = master.orchestration.dispatchTask({
       frozenCard: frozen
@@ -4652,7 +4703,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         : undefined,
       runId: task.runId,
       taskId: task.id,
-      providerKey: cliToProviderKey(bot.primaryCli),
+      providerKey: cliToProviderKey(route?.cliId ?? bot.primaryCli),
       assigneeHandle: workerHandle,
       appThreadId: thread.id,
       worktreePath: thread.worktreePath,

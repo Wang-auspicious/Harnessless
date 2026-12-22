@@ -8,6 +8,10 @@ A Bot may propose a different CLI or model for `bot_message`, `bot_wake`, `threa
 
 Dispatch cards show a model from a confirmed execution receipt. A proposed, queued, or failed-to-start call has no executed model. A native CLI that reports a different model for an explicit selection fails the turn with a diagnostic.
 
+Codex discovery and execution use the same executable. On Windows, prefer the supplied desktop runtime path, then a registered desktop installation, then a complete npm installation or a CLI on PATH. Read all pages of the native `model/list` catalog. A failed probe is diagnostic and cannot establish which models are available. A successful response supplies the selectable IDs and their reasoning options. Reject a stale selection that is absent from the current catalog and preserve the user's choice for correction.
+
+Changing the explicit Codex model starts a separate persistent session. Check the selected route before launching work and keep the actual model receipt for each invocation. Neither a stale conversation nor a recent-model entry authorizes substitution of another model.
+
 Chat keeps a live approval and its answer when a journal request started before that event returns afterward.
 
 Acceptance covers approval and rejection before execution, a person editing settings while approval is pending, a stale or mismatched model from Codex, and the Chat and Inbox states in isolated Electron.

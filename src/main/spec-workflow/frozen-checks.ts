@@ -10,6 +10,7 @@ import {
   verifyLoopbackConflict,
 } from './static-entry-verification.ts';
 import {runCandidateTestSuite} from '../verification/testpilot-candidate.ts';
+import {withVerificationDirectory} from '../verification/sandbox/verification-directory.ts';
 import {
   frozenTestFiles,
   nodeScreenshotPaths,
@@ -146,7 +147,13 @@ export async function runFrozenChecks(
   command: string,
   timeoutMs: number,
   plan?: Pick<FrozenExecution, 'entry' | 'entryCard' | 'taskTest'> &
-    Partial<Pick<FrozenExecution, 'testCases'>>,
+    Partial<Pick<FrozenExecution, 'testCases'>> & {
+      captureNode?: (
+        cmd: string,
+        result: ProcessRunResult,
+        dir: string,
+      ) => void;
+    },
   priorTests: readonly string[] = [],
   signal?: AbortSignal,
   conflictPort?: number,
@@ -168,6 +175,20 @@ export async function runFrozenChecks(
     throw Error('Invalid frozen test command');
   const checks = new Set(commands.flatMap(cmd => cmd.split(' && ')));
   const check = async (cmd: string): Promise<ProcessRunResult> => {
+    const tests = nodeTestFiles(cmd);
+    if (plan?.captureNode && checks.has(cmd) && tests.length)
+      return withVerificationDirectory('node-proof', async dir => {
+        const result = await runner.run({
+          executable: 'node',
+          args: ['--test', ...tests],
+          extraEnv: {TMP: dir, TMPDIR: dir, TEMP: dir},
+          cwd,
+          signal,
+          timeoutMs,
+        });
+        plan.captureNode?.(cmd, result, dir);
+        return result;
+      });
     if (!checks.has(cmd) || !cmd.startsWith('npx playwright test '))
       return run(cmd);
     const files = frozenTestFiles(cmd);
@@ -238,7 +259,7 @@ export async function runFrozenChecks(
       nodeScreenshotCommand = cmd;
   }
   if (conflictPort)
-    return combine(
+    result = combine(
       'Loopback startup and conflict',
       await verifyLoopbackConflict(runner, cwd, conflictPort, signal),
     );

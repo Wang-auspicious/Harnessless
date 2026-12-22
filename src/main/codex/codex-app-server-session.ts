@@ -559,10 +559,17 @@ export class CodexAppServerSession implements PersistentCliHandle {
     );
   }
 
-  static async listModels(commandOverride: NonNullable<PersistentCliLaunchSpec['commandOverride']>) {
+  static async listModels(
+    commandOverride: NonNullable<PersistentCliLaunchSpec['commandOverride']>,
+  ) {
     const session = new CodexAppServerSession({
-      cliId: 'codex', key: 'codex-model-list', cwd: tmpdir(),
-      strictToolFree: true, readOnly: true, persistSession: false, commandOverride,
+      cliId: 'codex',
+      key: 'codex-model-list',
+      cwd: tmpdir(),
+      strictToolFree: true,
+      readOnly: true,
+      persistSession: false,
+      commandOverride,
     });
     try {
       const end = Date.now() + 8000;
@@ -572,17 +579,27 @@ export class CodexAppServerSession implements PersistentCliHandle {
       let cursor: string | undefined;
       do {
         const remaining = end - Date.now();
-        if (remaining <= 0 || seen.size >= 32) throw Error('Codex model/list did not finish');
-        const result = await session.request('model/list', {limit: 100, includeHidden: false, cursor}, remaining);
-        if (!Array.isArray(result.data)) throw Error('Invalid Codex model/list response');
+        if (remaining <= 0 || seen.size >= 32)
+          throw Error('Codex model/list did not finish');
+        const result = await session.request(
+          'model/list',
+          {limit: 100, includeHidden: false, cursor},
+          remaining,
+        );
+        if (!Array.isArray(result.data))
+          throw Error('Invalid Codex model/list response');
         rows.push(...result.data);
         const next = result.nextCursor;
-        if (next == null || next === '') break;
-        if (typeof next !== 'string' || seen.has(next)) throw Error('Invalid Codex model/list cursor');
+        if (next === null || next === undefined || next === '') break;
+        if (typeof next !== 'string' || seen.has(next))
+          throw Error('Invalid Codex model/list cursor');
         seen.add(next);
         cursor = next;
       } while (cursor);
-      return parseCodexModelList(rows);
+      const models = parseCodexModelList(rows);
+      if (!models.length)
+        throw Error('Codex model/list returned no visible models.');
+      return models;
     } finally {
       await session.close();
     }
@@ -779,9 +796,10 @@ export class CodexAppServerSession implements PersistentCliHandle {
       req.model?.trim() || this.currentModel,
       req.thinkingLevel,
     );
-    const effort = normalized.capability?.thinkingLevels?.length === 0
-      ? undefined
-      : codexEffortFromThinking(normalized.thinkingLevel);
+    const effort =
+      normalized.capability?.thinkingLevels?.length === 0
+        ? undefined
+        : codexEffortFromThinking(normalized.thinkingLevel);
     if (this.threadId && !this.spec.strictToolFree)
       req.onThreadStarted?.(this.threadId);
 

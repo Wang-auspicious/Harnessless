@@ -5,7 +5,7 @@ import {sourceStatus} from '../spec-workflow/user-input.ts';
 import {checkDiagnostic} from '../verification/testing/check-diagnostic.ts';
 import {
   independentRead,
-  validateReviewer,
+  independentPlanReview,
 } from '../verification/independent-review.ts';
 import {
   preflightDraft,
@@ -4536,72 +4536,16 @@ export class NativeSessionRunner {
               acceptance: () =>
                 this.getRunAcceptance?.()?.list(session.id) ??
                 Promise.resolve([]),
-              independently: async (
-                packet,
-                instructions,
-                executor,
-                binding,
-                images,
-                citationIssue,
-              ) => {
-                validateReviewer(qa, 'qa', executor);
-                validateReviewer(critic, 'critic', executor);
-                if (qa.id === critic.id)
-                  throw Error('独立审校和 QA 不能使用相同 Bot。');
-                const roles = [qa, critic] as const;
-                const reads = await Promise.all(
-                  roles.map(async (bot, i) => {
-                    const review = (instruction: string) =>
-                      independentRead({
-                        store: this.store,
-                        bot,
-                        role: i === 0 ? 'qa' : 'critic',
-                        executor,
-                        binding,
-                        images,
-                        packet,
-                        instructions: instruction,
-                        signal,
-                        invoke: req =>
-                          nativeScope(
-                            this.store.db,
-                            {
-                              role: bot.id,
-                              workspace: cwd,
-                              session: session.id,
-                              operation: binding,
-                            },
-                            () => this.runCli(req),
-                          ),
-                      });
-                    const result = await review(instructions);
-                    const correction = citationIssue?.(result.text);
-                    if (!correction) return result;
-                    const key =
-                      'node-citation-correction:' + binding + ':' + bot.id;
-                    const reserved = this.store.atomic(() => {
-                      if (this.store.getMeta(key)) return false;
-                      this.store.setMeta(key, result.receipt);
-                      return true;
-                    });
-                    return reserved
-                      ? review(instructions + '\n' + correction)
-                      : result;
-                  }),
-                );
-                for (const bot of roles) {
-                  const current = this.bots.get(bot.id);
-                  if (
-                    current.status !== 'enabled' ||
-                    current.model !== bot.model ||
-                    current.primaryCli !== bot.primaryCli ||
-                    current.kind !== bot.kind ||
-                    current.providerRoute
-                  )
-                    throw Error('复核期间验收配置变化，请重新验收。');
-                }
-                return reads;
-              },
+              independently: independentPlanReview({
+                store: this.store,
+                sessionId: session.id,
+                cwd,
+                qa,
+                critic,
+                getBot: id => this.bots.get(id),
+                invoke: req => this.runCli(req),
+                signal,
+              }),
             });
             const next = nextNode(currentPlan(true).phases);
             if (receipt.ok && !('reused' in receipt)) this.onNodePassed?.();

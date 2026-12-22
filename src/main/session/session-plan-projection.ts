@@ -1562,17 +1562,23 @@ export function projectSessionPlan(
                       row.receipt && hasNodeScreenshot(row.receipt),
                     linkedThreadId: String(row.id),
                     status:
-                      retain &&
+                      row.receipt?.local &&
+                      row.unchanged &&
                       !task.writerBusy &&
                       !task.stale &&
-                      (task.status === 'failed' ||
-                        task.status === 'in_progress')
+                      task.status !== 'blocked'
                         ? ('in_review' as const)
-                        : frozen
-                          ? task.status
-                          : integratedTree || task.status === 'completed'
-                            ? ('completed' as const)
-                            : mapThreadStatusToPlanStatus(String(row.status)),
+                        : retain &&
+                            !task.writerBusy &&
+                            !task.stale &&
+                            (task.status === 'failed' ||
+                              task.status === 'in_progress')
+                          ? ('in_review' as const)
+                          : frozen
+                            ? task.status
+                            : integratedTree || task.status === 'completed'
+                              ? ('completed' as const)
+                              : mapThreadStatusToPlanStatus(String(row.status)),
                   }
                 : task;
             }),

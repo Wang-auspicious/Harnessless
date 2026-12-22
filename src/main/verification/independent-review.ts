@@ -1,4 +1,6 @@
 import {randomUUID} from 'node:crypto';
+import {nativeScope} from '../providers/native-usage.ts';
+import type {verifyPlanNode} from './testing/node-acceptance.ts';
 import type {BotManifest} from '../../shared/bot-workspace.ts';
 import type {ForgeStore} from '../persistence/database.ts';
 import {sha256Text, sha256Canonical} from '../core/canonical-json.ts';
@@ -7,12 +9,42 @@ import type {
   LocalCliInvokeRequest,
 } from '../providers/local-cli-discovery.ts';
 
+const verifiedLocalRun = Symbol('verified local run');
+
 export type ExecutionIdentity = {
   botId: string;
   sessionHash?: string;
   workerId: string;
   model: string;
+  [verifiedLocalRun]?: true;
 };
+
+export function localExecutionIdentity(
+  store: ForgeStore,
+  sessionId: string,
+  repoId: string,
+  workerId: string,
+  checkpoint: string,
+) {
+  const sessionHash = sha256Canonical([
+    sessionId,
+    repoId,
+    workerId,
+    checkpoint,
+  ]);
+  if (
+    !workerId.startsWith('local-check-') ||
+    store.getMeta('local-checkpoint:' + workerId) !== sessionHash
+  )
+    return;
+  return {
+    botId: 'local-operator',
+    workerId,
+    sessionHash,
+    model: '',
+    [verifiedLocalRun]: true as const,
+  };
+}
 export type ReviewRole = 'qa' | 'critic';
 export type ReviewReceipt = {
   role: ReviewRole;
@@ -91,7 +123,7 @@ export function reviewerIssue(
   role: ReviewRole,
   executor: ExecutionIdentity,
 ) {
-  if (!hasExecutionReceipt(executor))
+  if (!executor[verifiedLocalRun] && !hasExecutionReceipt(executor))
     return '缺少执行者身份、模型或执行会话回执，节点保持待验。';
   if (!bot?.id?.trim() || bot.kind !== role || bot.id === executor.botId)
     return '验收角色不合法或与执行者相同，禁止自行签收。';
@@ -184,6 +216,89 @@ export async function independentRead(input: {
     store.setMeta(key, receipt);
   });
   return {text: reply.text, receipt};
+}
+
+export function independentPlanReview({
+  store,
+  sessionId,
+  cwd,
+  qa,
+  critic,
+  getBot,
+  invoke,
+  signal,
+}: {
+  store: ForgeStore;
+  sessionId: string;
+  cwd: string;
+  qa: BotManifest;
+  critic: BotManifest;
+  getBot: (id: string) => BotManifest;
+  invoke: (req: LocalCliInvokeRequest) => Promise<LocalCliInvokeResult>;
+  signal?: AbortSignal;
+}): NonNullable<Parameters<typeof verifyPlanNode>[0]['independently']> {
+  return async (
+    packet,
+    instructions,
+    executor,
+    binding,
+    images,
+    citationIssue,
+  ) => {
+    validateReviewer(qa, 'qa', executor);
+    validateReviewer(critic, 'critic', executor);
+    if (qa.id === critic.id) throw Error('独立审校和 QA 不能使用相同 Bot。');
+    const roles = [qa, critic] as const;
+    const reads = await Promise.all(
+      roles.map(async (bot, i) => {
+        const review = (instruction: string) =>
+          independentRead({
+            store: store,
+            bot,
+            role: i === 0 ? 'qa' : 'critic',
+            executor,
+            binding,
+            images,
+            packet,
+            instructions: instruction,
+            signal,
+            invoke: req =>
+              nativeScope(
+                store.db,
+                {
+                  role: bot.id,
+                  workspace: cwd,
+                  session: sessionId,
+                  operation: binding,
+                },
+                () => invoke(req),
+              ),
+          });
+        const result = await review(instructions);
+        const correction = citationIssue?.(result.text);
+        if (!correction) return result;
+        const key = 'node-citation-correction:' + binding + ':' + bot.id;
+        const reserved = store.atomic(() => {
+          if (store.getMeta(key)) return false;
+          store.setMeta(key, result.receipt);
+          return true;
+        });
+        return reserved ? review(instructions + '\n' + correction) : result;
+      }),
+    );
+    for (const bot of roles) {
+      const current = getBot(bot.id);
+      if (
+        current.status !== 'enabled' ||
+        current.model !== bot.model ||
+        current.primaryCli !== bot.primaryCli ||
+        current.kind !== bot.kind ||
+        current.providerRoute
+      )
+        throw Error('复核期间验收配置变化，请重新验收。');
+    }
+    return reads;
+  };
 }
 
 export function validReviewPair(

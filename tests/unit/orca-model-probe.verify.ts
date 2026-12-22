@@ -73,11 +73,26 @@ test('parseCodexModels & parseContextTokenCount normalize Codex reasoning levels
 
 test('Codex model/list uses the launch id and declared effort levels, excluding hidden aliases', () => {
   const models = parseCodexModelList([
-    {id:'internal', model:'engine', displayName:'Engine', inputModalities:['text','image'], isDefault:true,
-      supportedReasoningEfforts:[{reasoningEffort:'medium'},{reasoningEffort:'max'}],defaultReasoningEffort:'medium'},
-    {model:'hidden',hidden:true}, {model:'engine'}, {model:'text',supportedReasoningEfforts:[]},
+    {
+      id: 'internal',
+      model: 'engine',
+      displayName: 'Engine',
+      inputModalities: ['text', 'image'],
+      isDefault: true,
+      supportedReasoningEfforts: [
+        {reasoningEffort: 'medium'},
+        {reasoningEffort: 'max'},
+      ],
+      defaultReasoningEffort: 'medium',
+    },
+    {model: 'hidden', hidden: true},
+    {model: 'engine'},
+    {model: 'text', supportedReasoningEfforts: []},
   ]);
-  assert.deepEqual(models.map(m => m.id), ['engine','text']);
+  assert.deepEqual(
+    models.map(m => m.id),
+    ['engine', 'text'],
+  );
   assert.equal(models[0]?.supportsImages, true);
   assert.equal(normalizeThinkingLevelForModel(models[0], 'max'), 'max');
   assert.equal(normalizeThinkingLevelForModel(models[0], 'high'), 'medium');

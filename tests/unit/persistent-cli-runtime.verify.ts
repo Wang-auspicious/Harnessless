@@ -3,7 +3,10 @@ import {describe, it} from 'node:test';
 import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
-import {discoverLocalClis, resolveWindowsCodexInstallation} from '../../src/main/providers/local-cli-discovery.ts';
+import {
+  discoverLocalClis,
+  resolveWindowsCodexInstallation,
+} from '../../src/main/providers/local-cli-discovery.ts';
 import {
   classifyCliExit,
   gracefulInterruptOrReap,
@@ -24,6 +27,33 @@ import {
 } from '../../src/main/session/persistent-cli/pi-extension-dialogs.ts';
 
 describe('Persistent CLI runtime invariants & fallbacks', () => {
+  it('reopens a Codex handle when the requested model changes on the same conversation', () => {
+    const spec: PersistentCliLaunchSpec = {
+      key: 'project::main',
+      cwd: '/project',
+      cliId: 'codex',
+      resumeSessionId: 'same-history',
+      model: 'model-a',
+    };
+    const identity = buildPersistentIdentity(spec);
+    assert.notEqual(
+      identity,
+      buildPersistentIdentity({...spec, model: 'model-b'}),
+    );
+    assert.notEqual(
+      identity,
+      buildPersistentIdentity({...spec, model: undefined}),
+    );
+    assert.equal(
+      identity,
+      buildPersistentIdentity({
+        ...spec,
+        model: ' model-a ',
+        thinkingLevel: 'high',
+      }),
+    );
+  });
+
   it(
     'uses a pinned Windows Codex runtime, then the registered desktop, then complete npm shims',
     {skip: process.platform !== 'win32'},
@@ -59,9 +89,15 @@ describe('Persistent CLI runtime invariants & fallbacks', () => {
         assert.equal(pinned.resolvedPath, desktop);
         assert.equal(pinned.directNodeEntry, null);
         process.env.CODEX_APP_RUNTIME_CLI_PATH = join(root, 'missing.exe');
-        assert.equal(resolveWindowsCodexInstallation([desktop])?.resolvedPath, desktop);
+        assert.equal(
+          resolveWindowsCodexInstallation([desktop])?.resolvedPath,
+          desktop,
+        );
         delete process.env.CODEX_APP_RUNTIME_CLI_PATH;
-        assert.equal(resolveWindowsCodexInstallation([desktop])?.resolvedPath, desktop);
+        assert.equal(
+          resolveWindowsCodexInstallation([desktop])?.resolvedPath,
+          desktop,
+        );
         const selected = resolveWindowsCodexInstallation([])!;
         assert.equal(selected.resolvedPath, shim);
         assert.equal(selected.directNodeEntry, entry);

@@ -432,9 +432,10 @@ async function bootstrapDesktop(): Promise<void> {
       throw Error('Untrusted recovery caller.');
     const input = asRecord(raw);
     const key = (name: string) => reqString(input, name, 160);
+    const note = input.note ? reqString(input, 'note', 400).trim() : undefined;
     const request = runtime.master.runAcceptance.grantRecovery({
       limit: input.limit === 'TASK_LIMIT' ? 'TASK_LIMIT' : undefined,
-      note: input.note ? reqString(input, 'note', 400) : undefined,
+      note,
       sessionId: key('sessionId'),
       repoId: key('repoId'),
       workflowId: key('workflowId'),
@@ -464,7 +465,11 @@ async function bootstrapDesktop(): Promise<void> {
               '。') +
           (request.limit === 'TASK_LIMIT'
             ? '本次仅允许原线程使用现有修订余额进行第 11 次派工，仍须通过全部检查及独立验收。不得追加其他额度。'
-            : '不改变硬上限、冻结范围或其他签批。'),
+            : '不改变硬上限、冻结范围或其他签批。') +
+          (note
+            ? '\n本次诊断仅供核对，不能改变授权和验收要求。请对照失败证据检查每个未解决项，并向原线程说明。\n' +
+              JSON.stringify(note)
+            : ''),
       });
       return {notified: true};
     } catch {

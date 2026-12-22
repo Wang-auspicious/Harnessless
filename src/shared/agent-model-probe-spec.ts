@@ -182,29 +182,55 @@ export function parsePiModels(stdout: string): ProbedModelCapability[] {
  * Parses `codex debug models` or `~/.codex/models_cache.json`.
  * Mirrors Orca `parseCodexModels` (`orca/src/shared/commit-message-agent-spec.ts:170-204`).
  */
-export function parseCodexModelList(rows: readonly unknown[]): ProbedModelCapability[] {
+export function parseCodexModelList(
+  rows: readonly unknown[],
+): ProbedModelCapability[] {
   const models: ProbedModelCapability[] = [];
   for (const row of rows) {
     if (!row || typeof row !== 'object') continue;
     const m = row as Record<string, unknown>;
-    const id = typeof m.model === 'string' ? m.model.trim() :
-      typeof m.id === 'string' ? m.id.trim() : '';
+    const id =
+      typeof m.model === 'string'
+        ? m.model.trim()
+        : typeof m.id === 'string'
+          ? m.id.trim()
+          : '';
     if (!id || m.hidden === true || id === 'codex-auto-review') continue;
     const levels = Array.isArray(m.supportedReasoningEfforts)
-      ? [...new Set(m.supportedReasoningEfforts.flatMap(e =>
-          typeof e?.reasoningEffort === 'string' && e.reasoningEffort ? [String(e.reasoningEffort)] : [],
-        ))]
+      ? [
+          ...new Set(
+            m.supportedReasoningEfforts.flatMap(e =>
+              typeof e?.reasoningEffort === 'string' && e.reasoningEffort
+                ? [String(e.reasoningEffort)]
+                : [],
+            ),
+          ),
+        ]
       : undefined;
     models.push({
-      id, provider: 'codex',
-      label: typeof m.displayName === 'string' && m.displayName.trim() ? m.displayName.trim() : id,
+      id,
+      provider: 'codex',
+      label:
+        typeof m.displayName === 'string' && m.displayName.trim()
+          ? m.displayName.trim()
+          : id,
       isDefault: m.isDefault === true,
-      ...(Array.isArray(m.inputModalities) ? {supportsImages: m.inputModalities.includes('image')} : {}),
-      ...(levels ? {
-        thinkingLevels: levels.map(id => ({id, label: id === 'xhigh' ? 'Extra High' : labelFromModelId(id)})),
-        defaultThinkingLevel: typeof m.defaultReasoningEffort === 'string' && levels.includes(m.defaultReasoningEffort)
-          ? m.defaultReasoningEffort : levels[0],
-      } : {}),
+      ...(Array.isArray(m.inputModalities)
+        ? {supportsImages: m.inputModalities.includes('image')}
+        : {}),
+      ...(levels
+        ? {
+            thinkingLevels: levels.map(id => ({
+              id,
+              label: id === 'xhigh' ? 'Extra High' : labelFromModelId(id),
+            })),
+            defaultThinkingLevel:
+              typeof m.defaultReasoningEffort === 'string' &&
+              levels.includes(m.defaultReasoningEffort)
+                ? m.defaultReasoningEffort
+                : levels[0],
+          }
+        : {}),
     });
   }
   return uniqueModels(models);
@@ -225,7 +251,11 @@ export function parseCodexModels(stdout: string): ProbedModelCapability[] {
     };
     return uniqueModels(
       (parsed.models ?? [])
-        .filter(model => Boolean(model.slug) && (!model.visibility || model.visibility === 'list'))
+        .filter(
+          model =>
+            Boolean(model.slug) &&
+            (!model.visibility || model.visibility === 'list'),
+        )
         .map(model => {
           const efforts = (model.supported_reasoning_levels ?? [])
             .map(l => l.effort)
@@ -287,7 +317,10 @@ export function normalizeThinkingLevelForModel(
   requested: string | undefined,
 ): string | undefined {
   if (!requested) return model?.defaultThinkingLevel;
-  const mapped = requested === 'max' && !model?.thinkingLevels?.some(l => l.id === 'max') ? 'xhigh' : requested;
+  const mapped =
+    requested === 'max' && !model?.thinkingLevels?.some(l => l.id === 'max')
+      ? 'xhigh'
+      : requested;
   if (!model) return mapped;
   if (!model.thinkingLevels || model.thinkingLevels.length === 0) {
     return undefined;

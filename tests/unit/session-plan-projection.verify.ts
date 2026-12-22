@@ -5,6 +5,7 @@ import {
 import {runnableAcceptance} from '../../src/main/spec-workflow/change-package-documents.ts';
 import {OrchestrationStore} from '../../src/main/orchestration/store.ts';
 import {createHash} from 'node:crypto';
+import {sha256Canonical} from '../../src/main/core/canonical-json.ts';
 import {SpecWorkflowStore} from '../../src/main/spec-workflow/spec-workflow-store.ts';
 import {
   batchFollowUp,
@@ -1494,6 +1495,47 @@ test('a finished T1 task retains independent step receipts across a partial revi
       'unrelated',
     );
     store.db.exec('ROLLBACK TO execution_receipt; RELEASE execution_receipt');
+    store.db.exec('SAVEPOINT local_receipt');
+    const id = 'local-check-clock';
+    insertChiefThread(store, {
+      id,
+      repoId: env.repo.id,
+      sessionId: session.id,
+      title: 'Local verification',
+      status: 'ready',
+    });
+    store.db
+      .prepare(
+        "UPDATE chief_threads SET mode='local_verification', bot_id='local-operator' WHERE id=?",
+      )
+      .run(id);
+    const append = store.db.prepare(
+      'INSERT INTO chief_thread_events(thread_id,kind,data_json,created_at) VALUES (?,?,?,?)',
+    );
+    append.run(id, 'frozen-task-binding', JSON.stringify(task), frozenAt);
+    const local = {
+      ...checkpoint,
+      commit: checkpoint.candidate,
+      taskTest: 'node --test clock.test.js',
+      localCheck: {id, command: 'node --test clock.test.js'},
+    };
+    const raw = JSON.stringify(local);
+    append.run(id, 'frozen-integration', raw, frozenAt);
+    assert.equal(nextNode(readPlan())?.action, 'execute');
+    store.setMeta(
+      'local-checkpoint:' + id,
+      sha256Canonical([session.id, env.repo.id, id, raw]),
+    );
+    assert.equal(nextNode(readPlan())?.action, 'verify');
+    assert.equal(view().completedCount, 0);
+    append.run(
+      id,
+      'frozen-integration',
+      JSON.stringify({...local, tree: 'b'.repeat(40)}),
+      frozenAt,
+    );
+    assert.equal(nextNode(readPlan())?.action, 'execute');
+    store.db.exec('ROLLBACK TO local_receipt; RELEASE local_receipt');
     const scope = {
       workspace,
       sessionId: session.id,

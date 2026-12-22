@@ -181,6 +181,13 @@ export function buildScrubbedEnvironment(
     // A repository's node --test command starts an independent test runner.
     // Inheriting the host runner's IPC marker makes Node silently skip every file.
     if (key.toUpperCase() === 'NODE_TEST_CONTEXT') continue;
+    // Edge relaunches outside the verification process tree with this inherited Windows shim.
+    if (
+      process.platform === 'win32' &&
+      key.toUpperCase() === '__COMPAT_LAYER' &&
+      value?.trim().toLowerCase() === 'detectorsapphealth'
+    )
+      continue;
     if (typeof value !== 'string') {
       continue;
     }

@@ -152,9 +152,10 @@ export function buildComposerModels(
                   ? 'OpenCode'
                   : 'Gemini';
       const compactProvider = subProv ? `${cliShort} · ${subProv}` : cliShort;
-      const supportedEfforts = m.efforts?.filter((e): e is ChatReasoningEffort =>
-        ['low', 'medium', 'high', 'xhigh', 'max'].includes(e),
-      ) ?? cliSupportedEfforts(cli.id, m.id, gateway?.providers);
+      const supportedEfforts =
+        m.efforts?.filter((e): e is ChatReasoningEffort =>
+          ['low', 'medium', 'high', 'xhigh', 'max'].includes(e),
+        ) ?? cliSupportedEfforts(cli.id, m.id, gateway?.providers);
       list.push({
         key,
         id: m.id,
@@ -166,9 +167,9 @@ export function buildComposerModels(
         modelId: m.id,
         supportsEffort: supportedEfforts.length > 0,
         supportedEfforts,
-        defaultEffort: supportedEfforts.find(e => e === m.defaultEffort) ?? (supportedEfforts.includes('high')
-          ? 'high'
-          : supportedEfforts[0]),
+        defaultEffort:
+          supportedEfforts.find(e => e === m.defaultEffort) ??
+          (supportedEfforts.includes('high') ? 'high' : supportedEfforts[0]),
         source: 'cli',
         contextWindow: m.contextK ? m.contextK * 1000 : 200_000,
       });
@@ -208,5 +209,7 @@ export function isUnavailableCliModel(
   if (cliId === 'pi' && isRetiredPiModel(model)) return true;
   const cli = clis?.find(c => c.id === cliId);
   const entry = cli?.models.find(m => m.id === model);
-  return entry ? entry.reachable === false || entry.authReady === false : cli?.nativeCatalog === true;
+  return entry
+    ? entry.reachable === false || entry.authReady === false
+    : cli?.nativeCatalog === true;
 }
