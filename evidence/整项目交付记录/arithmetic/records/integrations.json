@@ -1,0 +1,263 @@
+[
+  {
+    "event": 569,
+    "at": "2026-12-17T07:34:44.085Z",
+    "code": "1.1.1",
+    "taskId": "task-ab2b93f0",
+    "revision": 1,
+    "base": "cfb2f4b91e4f1704ce2498f027348a23c2e3e23a",
+    "origin": "cfb2f4b91e4f1704ce2498f027348a23c2e3e23a",
+    "candidate": "4c665e786ed2d9d65bd49adb30b6be30ceffd7ab",
+    "commit": "3eb2958aa37b7a3e119faebb4eb850f6e7e5cb3e",
+    "tree": "f225b813943df8f44fcb6b1f4414681ad176cc96",
+    "fingerprint": "5eb618dcac0a9fd198f17937b02f36ea246da1c4c144aeb74015c1dd9872e6fa",
+    "commandHash": "9c6f15ed98ad7983c203adfd5d135e77cb78ed2e4ae6f979eb00206e3d0ad9ab",
+    "command": "node --test tests/math.test.mjs",
+    "exitCode": 0,
+    "files": [
+      "package.json",
+      "src/math.mjs",
+      "tests/math.test.mjs"
+    ]
+  },
+  {
+    "event": 596,
+    "at": "2026-12-17T08:20:51.242Z",
+    "code": "1.1.2",
+    "taskId": "task-aa0bdd8f",
+    "revision": 1,
+    "base": "3eb2958aa37b7a3e119faebb4eb850f6e7e5cb3e",
+    "origin": "cfb2f4b91e4f1704ce2498f027348a23c2e3e23a",
+    "candidate": "662bf85ecb126f24ed72a72053009cdcbb1886f1",
+    "commit": "d3f599b805f2270b6033d0655f0aa13bab7dc7eb",
+    "tree": "b11115e6a91c1bd080ee53074326df763c786d25",
+    "fingerprint": "5eb618dcac0a9fd198f17937b02f36ea246da1c4c144aeb74015c1dd9872e6fa",
+    "commandHash": "9c6f15ed98ad7983c203adfd5d135e77cb78ed2e4ae6f979eb00206e3d0ad9ab",
+    "command": "node --test tests/math.test.mjs",
+    "exitCode": 0,
+    "files": [
+      "src/math.mjs",
+      "tests/math.test.mjs"
+    ]
+  },
+  {
+    "event": 637,
+    "at": "2026-12-17T08:39:12.883Z",
+    "code": "1.1.3",
+    "taskId": "task-ae75c27b",
+    "revision": 1,
+    "base": "d3f599b805f2270b6033d0655f0aa13bab7dc7eb",
+    "origin": "cfb2f4b91e4f1704ce2498f027348a23c2e3e23a",
+    "candidate": "45f56b6d5e3d08b603b6d8fb932d081cd7f81f0b",
+    "commit": "4532349f61573ffa29e26144e69b4f0c0058ad18",
+    "tree": "c2a3fb8a3296038a2a02fa2220a119f0fb0e7ac4",
+    "fingerprint": "5eb618dcac0a9fd198f17937b02f36ea246da1c4c144aeb74015c1dd9872e6fa",
+    "commandHash": "9c6f15ed98ad7983c203adfd5d135e77cb78ed2e4ae6f979eb00206e3d0ad9ab",
+    "command": "node --test tests/math.test.mjs",
+    "exitCode": 0,
+    "files": [
+      "index.html",
+      "src/app.mjs",
+      "src/storage.mjs",
+      "src/style.css",
+      "tests/history-concurrency.spec.mjs",
+      "tests/storage.test.mjs"
+    ]
+  },
+  {
+    "event": 720,
+    "at": "2026-12-17T09:50:54.201Z",
+    "code": "1.1.3",
+    "taskId": "task-ae75c27b",
+    "revision": 1,
+    "base": "4532349f61573ffa29e26144e69b4f0c0058ad18",
+    "origin": "cfb2f4b91e4f1704ce2498f027348a23c2e3e23a",
+    "candidate": "7b4f31bf4f7332eedd5475aec912e5fc202b8c45",
+    "commit": "38a09fd0341a422152ffbe50a2c417ef09f13854",
+    "tree": "66cbcc9e19bb0472fa291c57486d78b43ef09c2d",
+    "fingerprint": "5eb618dcac0a9fd198f17937b02f36ea246da1c4c144aeb74015c1dd9872e6fa",
+    "commandHash": "9c6f15ed98ad7983c203adfd5d135e77cb78ed2e4ae6f979eb00206e3d0ad9ab",
+    "command": "node --test tests/math.test.mjs",
+    "exitCode": 0,
+    "files": [
+      "index.html",
+      "src/app.mjs",
+      "tests/history-concurrency.spec.mjs",
+      "tests/storage.test.mjs"
+    ]
+  },
+  {
+    "event": 737,
+    "at": "2026-12-17T09:57:51.939Z",
+    "code": "1.1.3",
+    "taskId": "task-ae75c27b",
+    "revision": 1,
+    "base": "38a09fd0341a422152ffbe50a2c417ef09f13854",
+    "origin": "cfb2f4b91e4f1704ce2498f027348a23c2e3e23a",
+    "candidate": "deb081708c5b53629d2302bd5606313eeffae1b8",
+    "commit": "e427fb7e8ab78b37fe180592e4f63ecd41484fa7",
+    "tree": "decb23c3df3ec18fb522d301595ffc9dba1ef31f",
+    "fingerprint": "5eb618dcac0a9fd198f17937b02f36ea246da1c4c144aeb74015c1dd9872e6fa",
+    "commandHash": "9c6f15ed98ad7983c203adfd5d135e77cb78ed2e4ae6f979eb00206e3d0ad9ab",
+    "command": "node --test tests/math.test.mjs",
+    "exitCode": 0,
+    "files": [
+      "tests/history-concurrency.spec.mjs"
+    ]
+  },
+  {
+    "event": 783,
+    "at": "2026-12-17T11:15:36.961Z",
+    "code": "1.1.3",
+    "taskId": "task-ae75c27b",
+    "revision": 1,
+    "base": "e427fb7e8ab78b37fe180592e4f63ecd41484fa7",
+    "origin": "cfb2f4b91e4f1704ce2498f027348a23c2e3e23a",
+    "candidate": "9f83f11ed21d352d53af39de360683308647b8bd",
+    "commit": "8ef12a9a6f1fd2ccd2a0a3183c360354343ce7af",
+    "tree": "8b81f684462c2646fba89ca43b2081601d145d19",
+    "fingerprint": "5eb618dcac0a9fd198f17937b02f36ea246da1c4c144aeb74015c1dd9872e6fa",
+    "commandHash": "9c6f15ed98ad7983c203adfd5d135e77cb78ed2e4ae6f979eb00206e3d0ad9ab",
+    "command": "node --test tests/math.test.mjs",
+    "exitCode": 0,
+    "files": [
+      "tests/history-concurrency.spec.mjs"
+    ]
+  },
+  {
+    "event": 881,
+    "at": "2026-12-19T09:49:40.799Z",
+    "code": "1.1.4",
+    "taskId": "task-6a187065",
+    "revision": 1,
+    "base": "8ef12a9a6f1fd2ccd2a0a3183c360354343ce7af",
+    "origin": "cfb2f4b91e4f1704ce2498f027348a23c2e3e23a",
+    "candidate": "af4604c2c3d827ad20e1c2153c6582b5872ca67b",
+    "commit": "0d0a26235c06e7ed6d5741ab51cb5304fc66b2f3",
+    "tree": "58e4449519e95918a5a1c649234817609560a7b1",
+    "fingerprint": "5eb618dcac0a9fd198f17937b02f36ea246da1c4c144aeb74015c1dd9872e6fa",
+    "commandHash": "9c6f15ed98ad7983c203adfd5d135e77cb78ed2e4ae6f979eb00206e3d0ad9ab",
+    "command": "node --test tests/math.test.mjs",
+    "exitCode": 0,
+    "files": [
+      "src/app.mjs",
+      "src/storage.mjs",
+      "tests/history-concurrency.spec.mjs",
+      "tests/math.test.mjs",
+      "tests/storage.test.mjs"
+    ]
+  },
+  {
+    "event": 909,
+    "at": "2026-12-19T10:04:50.376Z",
+    "code": "1.2.1",
+    "taskId": "task-c5f93601",
+    "revision": 1,
+    "base": "0d0a26235c06e7ed6d5741ab51cb5304fc66b2f3",
+    "origin": "cfb2f4b91e4f1704ce2498f027348a23c2e3e23a",
+    "candidate": "6a0ff7747a2f1c8cf465df4265fcc80eacccf119",
+    "commit": "1bec7a1ab3d55a23551fb03a2f52029ba914a1fe",
+    "tree": "1fe254a63649c74823ad3dd96f600fd88ec6cb9e",
+    "fingerprint": "5eb618dcac0a9fd198f17937b02f36ea246da1c4c144aeb74015c1dd9872e6fa",
+    "commandHash": "9c6f15ed98ad7983c203adfd5d135e77cb78ed2e4ae6f979eb00206e3d0ad9ab",
+    "command": "node --test tests/math.test.mjs",
+    "exitCode": 0,
+    "files": [
+      "README.md"
+    ]
+  },
+  {
+    "event": 924,
+    "at": "2026-12-19T10:18:22.117Z",
+    "code": "1.2.1",
+    "taskId": "task-c5f93601",
+    "revision": 1,
+    "base": "1bec7a1ab3d55a23551fb03a2f52029ba914a1fe",
+    "origin": "cfb2f4b91e4f1704ce2498f027348a23c2e3e23a",
+    "candidate": "39a7c812d346101fc10f3b4931fc4be2d63aca42",
+    "commit": "923d8dfc5d9773ddbdc4155911a29b085c11106f",
+    "tree": "7e08b16ae60d544e83aa09e90a25dbbd25fd104b",
+    "fingerprint": "5eb618dcac0a9fd198f17937b02f36ea246da1c4c144aeb74015c1dd9872e6fa",
+    "commandHash": "9c6f15ed98ad7983c203adfd5d135e77cb78ed2e4ae6f979eb00206e3d0ad9ab",
+    "command": "node --test tests/math.test.mjs",
+    "exitCode": 0,
+    "files": [
+      "README.md"
+    ]
+  },
+  {
+    "event": 939,
+    "at": "2026-12-19T10:33:22.370Z",
+    "code": "1.2.1",
+    "taskId": "task-c5f93601",
+    "revision": 1,
+    "base": "923d8dfc5d9773ddbdc4155911a29b085c11106f",
+    "origin": "cfb2f4b91e4f1704ce2498f027348a23c2e3e23a",
+    "candidate": "365084740545ec89cac5647150493389d16209d0",
+    "commit": "e5c331bf19ad7ff7b9c79b5871e09348a89e0f1d",
+    "tree": "4d91a7304ce4e144b11a75202c7f18b09a682ae2",
+    "fingerprint": "5eb618dcac0a9fd198f17937b02f36ea246da1c4c144aeb74015c1dd9872e6fa",
+    "commandHash": "9c6f15ed98ad7983c203adfd5d135e77cb78ed2e4ae6f979eb00206e3d0ad9ab",
+    "command": "node --test tests/math.test.mjs",
+    "exitCode": 0,
+    "files": [
+      "README.md"
+    ]
+  },
+  {
+    "event": 1004,
+    "at": "2026-12-19T13:53:00.262Z",
+    "code": "1.2.2",
+    "taskId": "task-11753d0d",
+    "revision": 1,
+    "base": "e5c331bf19ad7ff7b9c79b5871e09348a89e0f1d",
+    "origin": "cfb2f4b91e4f1704ce2498f027348a23c2e3e23a",
+    "candidate": "f35f0eabec2067141757d30da9322a380fa86ad6",
+    "commit": "986d689339e310f339db56a99c4fa85c6e858d69",
+    "tree": "fe9f0652a6ab6ec4dbd7824535cb0c95f35e762a",
+    "fingerprint": "5eb618dcac0a9fd198f17937b02f36ea246da1c4c144aeb74015c1dd9872e6fa",
+    "commandHash": "9c6f15ed98ad7983c203adfd5d135e77cb78ed2e4ae6f979eb00206e3d0ad9ab",
+    "command": "node --test tests/math.test.mjs",
+    "exitCode": 0,
+    "files": [
+      "artifacts/visual-acceptance/answering-1280.png",
+      "artifacts/visual-acceptance/answering-320.png",
+      "artifacts/visual-acceptance/history-1280.png",
+      "artifacts/visual-acceptance/history-320.png",
+      "artifacts/visual-acceptance/results-1280.png",
+      "artifacts/visual-acceptance/results-320.png",
+      "artifacts/visual-acceptance/settings-1280.png",
+      "artifacts/visual-acceptance/settings-320.png",
+      "docs/changes/chinese-math-practice/verification.md",
+      "tests/visual-acceptance.spec.mjs"
+    ]
+  },
+  {
+    "event": 1029,
+    "at": "2026-12-19T14:52:22.111Z",
+    "code": "1.2.2",
+    "taskId": "task-11753d0d",
+    "revision": 1,
+    "base": "986d689339e310f339db56a99c4fa85c6e858d69",
+    "origin": "cfb2f4b91e4f1704ce2498f027348a23c2e3e23a",
+    "candidate": "9a388b90f91a4f6164afc7dad2ae91d881bd30d0",
+    "commit": "06e92e8cdde871b30fa15ac2e21c9fa228bf99d1",
+    "tree": "0c7d6c9add3854a3851df8f78c851b3955484eab",
+    "fingerprint": "5eb618dcac0a9fd198f17937b02f36ea246da1c4c144aeb74015c1dd9872e6fa",
+    "commandHash": "9c6f15ed98ad7983c203adfd5d135e77cb78ed2e4ae6f979eb00206e3d0ad9ab",
+    "command": "node --test tests/math.test.mjs",
+    "exitCode": 0,
+    "files": [
+      "artifacts/visual-acceptance/answering-1280.png",
+      "artifacts/visual-acceptance/answering-320.png",
+      "artifacts/visual-acceptance/history-1280.png",
+      "artifacts/visual-acceptance/history-320.png",
+      "artifacts/visual-acceptance/results-1280.png",
+      "artifacts/visual-acceptance/results-320.png",
+      "artifacts/visual-acceptance/settings-1280.png",
+      "artifacts/visual-acceptance/settings-320.png",
+      "docs/changes/chinese-math-practice/verification.md",
+      "tests/visual-acceptance.spec.mjs"
+    ]
+  }
+]

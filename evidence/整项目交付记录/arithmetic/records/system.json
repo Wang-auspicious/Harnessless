@@ -1,0 +1,355 @@
+{
+  "commit": "06e92e8cdde871b30fa15ac2e21c9fa228bf99d1",
+  "tree": "0c7d6c9add3854a3851df8f78c851b3955484eab",
+  "files": {
+    ".gitignore": "7565aee598357ee084cb0e57bac768d846995233",
+    "README.md": "26f9ec2cb6988b9fbbade6efe9029f418c4ae739",
+    "artifacts/visual-acceptance/answering-1280.png": "c7885f764c33edeec0fde52590d836ca7c05a7ac",
+    "artifacts/visual-acceptance/answering-320.png": "ce45939bbddb6ea847f738b8257eeb7d6113e893",
+    "artifacts/visual-acceptance/history-1280.png": "6be964c6732c23211eaaab2970725067c33e0275",
+    "artifacts/visual-acceptance/history-320.png": "5da0f4324451fbccf7499b19b7703cea5d37fb92",
+    "artifacts/visual-acceptance/results-1280.png": "a8033449f9edf6ffd8fc2142f3566e1904c5b01d",
+    "artifacts/visual-acceptance/results-320.png": "620a809ed2a26bd824d9f5482fdf96306c8220a5",
+    "artifacts/visual-acceptance/settings-1280.png": "ee9d8d7bde1913981f0abeed092d11ff2482c20d",
+    "artifacts/visual-acceptance/settings-320.png": "d5d6be5d52d6ea3137b402474c670c6c9240e597",
+    "docs/changes/chinese-math-practice/verification.md": "4ebf9523430d41bc0a126ce2252e7673e714415b",
+    "index.html": "2ee44260170860ec3d478dbf52feb9135782886f",
+    "package.json": "98c3c8b717eb9187e03abbad4007cfd290e01a28",
+    "src/app.mjs": "1e3771b836f65f86b8ac966729ff53f7d135e733",
+    "src/math.mjs": "826c9c56600d59ca62d50c0cee2b2a2646aed930",
+    "src/storage.mjs": "5db57dd67a8f042e909fbf4ea9239d101a6a0887",
+    "src/style.css": "0c6468cec5e2d9b0f0b353feac771b0645d9bf23",
+    "tests/history-concurrency.spec.mjs": "bdf062959711d584859b00155bc1acafe54d311b",
+    "tests/math.test.mjs": "194c75e6829ed51d15894658055c957a8d544de9",
+    "tests/storage.test.mjs": "a7898ea265629744fe7400b459224ec1edded400",
+    "tests/visual-acceptance.spec.mjs": "6440b2f7cbc57d95959a9c80d2cef58e1e6c6136"
+  },
+  "frozen": {
+    "frozenAt": "2026-12-17T06:59:54.375Z",
+    "changeDir": "docs/changes/chinese-math-practice",
+    "reviewRound": 4,
+    "consistencySummary": "Consistency Gate PASS (13 docs checked, 3 requirements traced)",
+    "files": [
+      {
+        "relPath": "docs/changes/chinese-math-practice/design.md",
+        "sha256": "faf95eabbc9e2eced1069b1cc8252931c07eccedf4d031d961d8f0b2746efaae",
+        "bytes": 9996
+      },
+      {
+        "relPath": "docs/changes/chinese-math-practice/prd.md",
+        "sha256": "f7457d81e01f31aa360e3af1747d2ebcde63d596c81e68849cd58b70b5789c1c",
+        "bytes": 11542
+      },
+      {
+        "relPath": "docs/changes/chinese-math-practice/proposal.md",
+        "sha256": "416c0c640e1305bcf7961a757e8e111fec862f7ce84e71599db339b7e995d502",
+        "bytes": 2972
+      },
+      {
+        "relPath": "docs/changes/chinese-math-practice/specs/chinese-math-practice/spec.md",
+        "sha256": "9ed6c55e60cd781c045082168643c65ae54e8524694876e66efa60a6dd4e8c2b",
+        "bytes": 9256
+      },
+      {
+        "relPath": "docs/changes/chinese-math-practice/tasks.md",
+        "sha256": "a41d61c1271302eb931a8577b6270e4d82660c36c59340d9a0c1624ab4bb70bb",
+        "bytes": 10086
+      },
+      {
+        "relPath": "docs/changes/chinese-math-practice/tasks/Task-1.1.1.md",
+        "sha256": "4f47e2b1b12e04ad5cd1fb54cfcebb1f7f9e45fb9367518fe1920ce10d1322d7",
+        "bytes": 1611
+      },
+      {
+        "relPath": "docs/changes/chinese-math-practice/tasks/Task-1.1.2.md",
+        "sha256": "35981caa1b0764fcbd2d27d1f3ad8e983a821c949304ffeb3190a85cf69002e1",
+        "bytes": 1429
+      },
+      {
+        "relPath": "docs/changes/chinese-math-practice/tasks/Task-1.1.3.md",
+        "sha256": "964dfa0318d0d1308c8f79b1b932e3a3ebdd488edb2144e631c88d803188ca1a",
+        "bytes": 3927
+      },
+      {
+        "relPath": "docs/changes/chinese-math-practice/tasks/Task-1.1.4.md",
+        "sha256": "d0e08d89d35a86a5d44e3ddc62a992c53b02e24ddb7d9eee6c5c32234895aa36",
+        "bytes": 1712
+      },
+      {
+        "relPath": "docs/changes/chinese-math-practice/tasks/Task-1.2.1.md",
+        "sha256": "db8cadfc9b678472ea7140348db8a1745b9905e757677fa2758179303a24f4d1",
+        "bytes": 1468
+      },
+      {
+        "relPath": "docs/changes/chinese-math-practice/tasks/Task-1.2.2.md",
+        "sha256": "f386c228a9f13bda4e363eca2dc394123e9e7a31f7df838c3303827d35cedd6e",
+        "bytes": 4062
+      },
+      {
+        "relPath": "docs/changes/chinese-math-practice/test.md",
+        "sha256": "e3a549ed3d71da8fcf3474d5dbdfd071136bc59f6462e78f2b8fe6fa762184e9",
+        "bytes": 17489
+      },
+      {
+        "relPath": "docs/changes/chinese-math-practice/evidence.md",
+        "sha256": "e62d5a94a73ac2256aac28773b0e7d63b4d28a0f2118f877918c4d588e1223f4",
+        "bytes": 18900
+      }
+    ]
+  },
+  "images": [
+    {
+      "path": "artifacts/visual-acceptance/settings-320.png",
+      "sha256": "2407edf9c3b7939c9f50be8d8dcbc0a10c00c728824d2e0f2c969fbe170fd7ea"
+    },
+    {
+      "path": "artifacts/visual-acceptance/settings-1280.png",
+      "sha256": "0c7646df0f20680a55230b08533d793d75aa20529a04b1097fe9423820c5b0f7"
+    },
+    {
+      "path": "artifacts/visual-acceptance/answering-320.png",
+      "sha256": "9dbaed5c9d76f29294a3d323d3650f47bb97763320bb886f8aa4fab070235b93"
+    },
+    {
+      "path": "artifacts/visual-acceptance/answering-1280.png",
+      "sha256": "55f6dbd9c381517e29e75ede22e261e196e179926b8756c9649fe62109f433b3"
+    },
+    {
+      "path": "artifacts/visual-acceptance/results-320.png",
+      "sha256": "506dfefe7dd757b1454b6f76c5dad5cdafd02723b52b1f47234f97ffaebf4151"
+    },
+    {
+      "path": "artifacts/visual-acceptance/results-1280.png",
+      "sha256": "b7a4e2e62f73bec17d561a9a5ef4e11fe9c67ea90a7d2a990b439eb0d00e6c6e"
+    },
+    {
+      "path": "artifacts/visual-acceptance/history-320.png",
+      "sha256": "68737e22d6a61ed89a02cb2e5abeebbbdceca5858f7ff07f68e061e64332968b"
+    },
+    {
+      "path": "artifacts/visual-acceptance/history-1280.png",
+      "sha256": "dd5cc1de0a9577bbe748efa6061796c7a90296d3590c953e9e98675a7a148594"
+    }
+  ],
+  "review": [
+    {
+      "id": "qa-6f5b8dd7-27b5-44d1-ae36-d626ee652e3f",
+      "findings": [],
+      "taskId": "task_ec77aa5605af",
+      "dispatchId": "dsp_12ce4306478b",
+      "revision": "986d689339e310f339db56a99c4fa85c6e858d69",
+      "tree": "fe9f0652a6ab6ec4dbd7824535cb0c95f35e762a",
+      "specDigest": "92288bd9757e1fbe9190c3428ca158d7676577964234c6dd960d5bb6a277c777",
+      "startedAt": "2026-12-19T13:58:28.506Z",
+      "decision": "REVIEW_REQUIRED",
+      "reason": "Independent review requires follow-up.",
+      "reports": [],
+      "files": [],
+      "finishedAt": "2026-12-19T13:58:35.083Z",
+      "environment": "win32/x64 Node 24.22.2"
+    },
+    {
+      "id": "qa-ff366a52-f98b-44f2-8891-e477b6b3b164",
+      "findings": [
+        {
+          "openedRevision": "986d689339e310f339db56a99c4fa85c6e858d69",
+          "kind": "verification",
+          "summary": "At integratedEvidence.tests[Browser/Visual], the required test `captures dated screenshots and independently inspects all required viewport pages` failed with a 30-second timeout on this revision. Although the appended receipt in `docs/changes/chinese-math-practice/verification.md` reports it passed, the supplied exact-commit TestPilot result conflicts with that claim; the required real-browser run is not established as passing.",
+          "criterionId": "AC-01",
+          "id": "ed696541da7d8da27896",
+          "owner": "qa-visual-verifier",
+          "openedBy": "qa-ff366a52-f98b-44f2-8891-e477b6b3b164"
+        }
+      ],
+      "taskId": "task_ec77aa5605af",
+      "dispatchId": "dsp_40a47b0e2b23",
+      "revision": "986d689339e310f339db56a99c4fa85c6e858d69",
+      "tree": "fe9f0652a6ab6ec4dbd7824535cb0c95f35e762a",
+      "specDigest": "92288bd9757e1fbe9190c3428ca158d7676577964234c6dd960d5bb6a277c777",
+      "startedAt": "2026-12-19T14:03:51.979Z",
+      "decision": "REVIEW_REQUIRED",
+      "reason": "1 independent review findings remain open.",
+      "reports": [],
+      "files": [],
+      "finishedAt": "2026-12-19T14:05:05.760Z",
+      "environment": "win32/x64 Node 24.22.2"
+    },
+    {
+      "id": "qa-b5899b69-68c9-4589-9295-b0626ab2556b",
+      "findings": [
+        {
+          "openedRevision": "986d689339e310f339db56a99c4fa85c6e858d69",
+          "kind": "verification",
+          "summary": "At integratedEvidence.tests[Browser/Visual], the required test `captures dated screenshots and independently inspects all required viewport pages` failed with a 30-second timeout on this revision. Although the appended receipt in `docs/changes/chinese-math-practice/verification.md` reports it passed, the supplied exact-commit TestPilot result conflicts with that claim; the required real-browser run is not established as passing.",
+          "criterionId": "AC-01",
+          "id": "ed696541da7d8da27896",
+          "owner": "qa-visual-verifier",
+          "openedBy": "qa-ff366a52-f98b-44f2-8891-e477b6b3b164"
+        }
+      ],
+      "taskId": "task_ec77aa5605af",
+      "dispatchId": "dsp_7540b190eaf5",
+      "revision": "06e92e8cdde871b30fa15ac2e21c9fa228bf99d1",
+      "tree": "0c7d6c9add3854a3851df8f78c851b3955484eab",
+      "specDigest": "92288bd9757e1fbe9190c3428ca158d7676577964234c6dd960d5bb6a277c777",
+      "startedAt": "2026-12-19T14:57:34.237Z",
+      "decision": "REVIEW_REQUIRED",
+      "reason": "Review response or resolution evidence could not be verified.",
+      "reports": [],
+      "files": [],
+      "finishedAt": "2026-12-19T14:58:31.409Z",
+      "environment": "win32/x64 Node 24.22.2"
+    },
+    {
+      "id": "qa-7ee69c7c-dcab-4571-9d78-a4a2c7049c5c",
+      "findings": [
+        {
+          "openedRevision": "986d689339e310f339db56a99c4fa85c6e858d69",
+          "kind": "verification",
+          "summary": "At integratedEvidence.tests[Browser/Visual], the required test `captures dated screenshots and independently inspects all required viewport pages` failed with a 30-second timeout on this revision. Although the appended receipt in `docs/changes/chinese-math-practice/verification.md` reports it passed, the supplied exact-commit TestPilot result conflicts with that claim; the required real-browser run is not established as passing.",
+          "criterionId": "AC-01",
+          "id": "ed696541da7d8da27896",
+          "owner": "qa-visual-verifier",
+          "openedBy": "qa-ff366a52-f98b-44f2-8891-e477b6b3b164",
+          "verification": {
+            "evidenceId": "qa-7ee69c7c-dcab-4571-9d78-a4a2c7049c5c",
+            "note": "+- captures dated screenshots and independently inspects all required viewport pages · passed"
+          }
+        },
+        {
+          "openedRevision": "06e92e8cdde871b30fa15ac2e21c9fa228bf99d1",
+          "kind": "verification",
+          "summary": "At integratedEvidence.tests[History/Concurrency], `tests/history-concurrency.spec.mjs:71` (`preserves concurrent history writes from two contexts`) failed on this revision. The expected behavior is to retain the old record and both new records exactly once after reload; the supplied result does not establish that contract.",
+          "criterionId": "AC-05",
+          "id": "3cce904358ee9fcdc52a",
+          "owner": "qa-visual-verifier",
+          "openedBy": "qa-7ee69c7c-dcab-4571-9d78-a4a2c7049c5c"
+        }
+      ],
+      "taskId": "task_ec77aa5605af",
+      "dispatchId": "dsp_055927707b31",
+      "revision": "06e92e8cdde871b30fa15ac2e21c9fa228bf99d1",
+      "tree": "0c7d6c9add3854a3851df8f78c851b3955484eab",
+      "specDigest": "92288bd9757e1fbe9190c3428ca158d7676577964234c6dd960d5bb6a277c777",
+      "startedAt": "2026-12-19T15:02:13.860Z",
+      "decision": "REVIEW_REQUIRED",
+      "reason": "1 independent review findings remain open.",
+      "reports": [],
+      "files": [],
+      "finishedAt": "2026-12-19T15:04:16.346Z",
+      "environment": "win32/x64 Node 24.22.2"
+    }
+  ],
+  "dispatch": [
+    {
+      "task_id": "task_33d32676b86a",
+      "id": "dsp_cde690c5cb1e",
+      "attempt_number": 1,
+      "status": "failed",
+      "failure_count": 1,
+      "dispatched_at": "2026-12-19T10:44:15.472Z",
+      "completed_at": "2026-12-19T10:44:29.486Z"
+    },
+    {
+      "task_id": "task_33d32676b86a",
+      "id": "dsp_e4cd4ede81bc",
+      "attempt_number": 2,
+      "status": "failed",
+      "failure_count": 0,
+      "dispatched_at": "2026-12-19T10:50:16.631Z",
+      "completed_at": "2026-12-19T10:54:04.513Z"
+    },
+    {
+      "task_id": "task_33d32676b86a",
+      "id": "dsp_a28a2d222bd5",
+      "attempt_number": 3,
+      "status": "failed",
+      "failure_count": 0,
+      "dispatched_at": "2026-12-19T11:01:53.150Z",
+      "completed_at": "2026-12-19T11:05:04.292Z"
+    },
+    {
+      "task_id": "task_33d32676b86a",
+      "id": "dsp_11fd97146b6f",
+      "attempt_number": 4,
+      "status": "failed",
+      "failure_count": 0,
+      "dispatched_at": "2026-12-19T11:12:45.705Z",
+      "completed_at": "2026-12-19T11:17:01.033Z"
+    },
+    {
+      "task_id": "task_33d32676b86a",
+      "id": "dsp_9d5dec105724",
+      "attempt_number": 5,
+      "status": "failed",
+      "failure_count": 0,
+      "dispatched_at": "2026-12-19T13:45:23.277Z",
+      "completed_at": "2026-12-19T13:48:04.894Z"
+    },
+    {
+      "task_id": "task_33d32676b86a",
+      "id": "dsp_4bf23e5d309c",
+      "attempt_number": 6,
+      "status": "completed",
+      "failure_count": 0,
+      "dispatched_at": "2026-12-19T13:51:30.381Z",
+      "completed_at": "2026-12-19T13:53:00.584Z"
+    },
+    {
+      "task_id": "task_ec77aa5605af",
+      "id": "dsp_12ce4306478b",
+      "attempt_number": 1,
+      "status": "failed",
+      "failure_count": 0,
+      "dispatched_at": "2026-12-19T13:58:27.213Z",
+      "completed_at": "2026-12-19T13:58:35.085Z"
+    },
+    {
+      "task_id": "task_ec77aa5605af",
+      "id": "dsp_40a47b0e2b23",
+      "attempt_number": 2,
+      "status": "failed",
+      "failure_count": 0,
+      "dispatched_at": "2026-12-19T14:03:50.505Z",
+      "completed_at": "2026-12-19T14:05:05.762Z"
+    },
+    {
+      "task_id": "task_33d32676b86a",
+      "id": "dsp_f8241945aefb",
+      "attempt_number": 7,
+      "status": "failed",
+      "failure_count": 1,
+      "dispatched_at": "2026-12-19T14:22:02.143Z",
+      "completed_at": "2026-12-19T14:22:04.483Z"
+    },
+    {
+      "task_id": "task_33d32676b86a",
+      "id": "dsp_2f397ecfcbdf",
+      "attempt_number": 8,
+      "status": "completed",
+      "failure_count": 0,
+      "dispatched_at": "2026-12-19T14:50:41.552Z",
+      "completed_at": "2026-12-19T14:52:23.819Z"
+    },
+    {
+      "task_id": "task_ec77aa5605af",
+      "id": "dsp_7540b190eaf5",
+      "attempt_number": 3,
+      "status": "failed",
+      "failure_count": 0,
+      "dispatched_at": "2026-12-19T14:57:20.214Z",
+      "completed_at": "2026-12-19T14:58:31.412Z"
+    },
+    {
+      "task_id": "task_ec77aa5605af",
+      "id": "dsp_055927707b31",
+      "attempt_number": 4,
+      "status": "failed",
+      "failure_count": 0,
+      "dispatched_at": "2026-12-19T15:01:58.628Z",
+      "completed_at": "2026-12-19T15:04:16.349Z"
+    }
+  ],
+  "host": "b19da821c885ffcd3ab0151cd2e2abaccbdc286f2c2b8bf2a5fa168ffbf4e375",
+  "zipDigest": "21682618d7fbc14fa234b577d1124dab84468e7d062b708274596cd0e78e557c"
+}
