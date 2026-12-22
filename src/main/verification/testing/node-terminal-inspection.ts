@@ -217,6 +217,10 @@ async function exercise(
           index++;
           log('stdin', step.input);
           controls.writeStdin(step.input + '\n');
+          if (index === steps.length) {
+            log('stdin', '<EOF>');
+            controls.endStdin();
+          }
         }, step.waitMs);
       },
     })

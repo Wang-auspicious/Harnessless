@@ -301,7 +301,6 @@ export async function readLocalObservation(
 
 async function checkLocalTree(
   runner: ISandboxProcessRunner,
-  worktreesRoot: string,
   context: ReturnType<typeof localContext>,
   tree: string,
   parent: string,
@@ -351,28 +350,17 @@ async function checkLocalTree(
       [],
       signal,
     );
-  const checked = await git.verifyTree(
-    root,
-    worktreesRoot,
-    parent,
-    tree,
-    execute,
-  );
-  let result = checked.result;
-  if (
-    projectFiles &&
-    !checked.inputsChanged &&
-    !result.timedOut &&
-    result.exitCode === 0
-  ) {
+  let result;
+  if (projectFiles) {
     await checkProjectRoot(git, context, projectFiles);
-    runs.length = 0;
-    images.length = 0;
     result = await execute(root);
     await checkProjectRoot(git, context, projectFiles);
+  } else {
+    const checked = await git.verifyTree(root, root, parent, tree, execute);
+    if (checked.inputsChanged) throw Error('验证期间候选文件发生变化。');
+    result = checked.result;
   }
   if (
-    checked.inputsChanged ||
     result.timedOut ||
     result.exitCode !== 0 ||
     !runs.length ||
@@ -390,7 +378,7 @@ async function checkLocalTree(
 export async function recheckLocalRepair(
   store: ForgeStore,
   runner: ISandboxProcessRunner,
-  worktreesRoot: string,
+  _worktreesRoot: string,
   input: LocalRepairRequest,
   requested: readonly string[],
   signal?: AbortSignal,
@@ -421,7 +409,6 @@ export async function recheckLocalRepair(
   const startedAt = new Date().toISOString();
   const {runs, images} = await checkLocalTree(
     runner,
-    worktreesRoot,
     context,
     receipt.tree,
     receipt.base,
@@ -447,7 +434,7 @@ export async function recheckLocalRepair(
 export async function verifyLocalRepair(
   store: ForgeStore,
   runner: ISandboxProcessRunner,
-  worktreesRoot: string,
+  _worktreesRoot: string,
   input: LocalRepairRequest,
   signal?: AbortSignal,
 ) {
@@ -650,11 +637,11 @@ export async function verifyLocalRepair(
     : undefined;
   const {result, runs, images} = await checkLocalTree(
     runner,
-    worktreesRoot,
     context,
     tree,
     parent,
     signal,
+    projectFiles,
   );
   await checkSource();
   if (projectFiles) await checkProjectRoot(git, context, projectFiles);

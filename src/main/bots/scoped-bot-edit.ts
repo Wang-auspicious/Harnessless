@@ -20,7 +20,7 @@ import {
   taskPlanSchema,
   renderTaskPlan,
 } from '../spec-workflow/task-plan.ts';
-import {compactAcceptanceInstructions} from '../spec-workflow/compact-acceptance.ts';
+import {backgroundAcceptanceInstructions, compactAcceptanceInstructions} from '../spec-workflow/compact-acceptance.ts';
 import {
   browserCases,
   browserTimeoutStep,
@@ -1954,8 +1954,9 @@ async function runScopedEdit(
             : '. Implement real assertion-bearing tests.')
         : '',
       savedSuite,
+      backgroundAcceptanceInstructions,
       input.frozen?.finalInspectionTaskId
-        ? 'Implement the scoped deliverable and its automated assertions only. Preserve every registered check. Independent QA owns all hands-on checks on the final integrated Task ' +
+        ? 'Implement the scoped deliverable and its automated assertions only. Preserve every registered check. Independent QA owns all background checks on the final integrated Task ' +
           input.frozen.finalInspectionTaskId +
           '. Do not perform, claim, or request those checks as a module prerequisite.'
         : '',

@@ -162,7 +162,8 @@ export class TaskGitCandidate {
     integrationCommit?: (result: T) => string | null,
   ): Promise<{result: T; inputsChanged: boolean; tree?: string}> {
     let storage = realpathSync(worktreesRoot);
-    if (process.platform === 'win32') {
+    const inProject = !relative(realpathSync(repo), storage);
+    if (process.platform === 'win32' && !inProject) {
       const temp = realpathSync(tmpdir());
       const fromRepo = relative(realpathSync(repo), temp);
       // Node's package imports on Windows can fail when a transitive package.json reaches 260 characters.
@@ -175,7 +176,7 @@ export class TaskGitCandidate {
       )
         storage = temp;
     }
-    const checkout = mkdtempSync(join(storage, 'hv-'));
+    const checkout = mkdtempSync(join(storage, inProject ? '.hv-' : 'hv-'));
     try {
       await this.checkout(repo, checkout, base);
     } catch (error) {

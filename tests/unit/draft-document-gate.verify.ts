@@ -179,6 +179,7 @@ import {
   taskCardEntries,
 } from '../../src/main/orchestration/spec-task-graph.ts';
 import {
+  backgroundPlanIssues,
   compactInspectionTask,
   compactCardIssues,
   compactTestIssues,
@@ -246,8 +247,23 @@ test('T1 consolidates hands-on checks after the full dependency graph and preser
     '用 Node 断言验证页面交互状态。',
     '模块自动化测试：模块断言全部通过。',
   ]);
-  assert.ok(steps[2]!.at(-1)!.includes(manual));
-  assert.equal(md.split(manual).length, 2);
+  const background = '在后台加载 index.html 检查窄屏并保存截图。';
+  assert.ok(steps[2]!.at(-1)!.includes(background));
+  assert.equal(md.split(background).length, 2);
+  assert.ok(!md.includes(manual));
+  assert.equal(
+    compactInspectionTask(rows, t =>
+      cards.find(c => c.file === 'tasks/Task-' + t.id + '.md')?.content.replace('最终后台验收：', '最终实机验收：'),
+    ),
+    '1.3.1',
+  );
+  const procedures = [
+    '用户双击 index.html 即可离线启动。',
+    '禁止每次重新打开资源管理器。',
+    '每个场景和每个错误分支须从资源管理器重新双击 index.html。',
+    'npx playwright test --headed',
+  ];
+  assert.deepEqual(backgroundPlanIssues('test.md', procedures.join('\n')).map(i => i.split(' ')[0]), ['test.md:3', 'test.md:4']);
   assert.equal(render(false).split(manual).length, 3);
   const duplicate = cards[1]!.content.replace(
     '1. 用 Node',

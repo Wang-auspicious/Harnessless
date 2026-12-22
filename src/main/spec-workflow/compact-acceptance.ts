@@ -5,13 +5,34 @@ import {
 } from '../orchestration/spec-task-graph.ts';
 import {frozenTestFiles, taskDependencies} from './initial-verification.ts';
 
-export const compactAcceptanceInstructions =
-  'T1: verify each module with its own executable automated assertions. Keep steps, verify and expected focused on implementation and that module test. UI behavior and state assertions are valid module work. No hands-on, screenshot, device, browser or full end-to-end checks during development. For visible or hands-on work, the last deliverable must depend transitively on every module. Include exactly one final step prefixed “最终实机验收：” there. Independent QA checks the integrated candidate once after automation passes. Put the detailed scenarios, inputs, observations and evidence once in test.md, referencing that final task. Keep functional ACs with their automated owners. Use only existing tools. Do not invent a QA-only coding task or require manual checks for a non-visual project without them.';
+export const backgroundAcceptanceInstructions =
+  'Run one background batch per integrated candidate from the project directory with project-relative paths. Include every AC, exact input, assertion and evidence path in one report. Reuse one isolated headless browser for desktop and narrow views. Reset state for independent scenarios and keep it for linked steps. Load the actual local entry directly. Never open foreground windows, focus the desktop, reopen files in Explorer, use a personal browser profile or invoke OS print dialogs. Automate print-state assertions. Explicitly report exclusions and leave any genuinely physical requirements pending. Retry only failed, missing or stale evidence.';
 
-export const inspectionPrefix = '最终实机验收：';
+export const inspectionPrefix = '最终后台验收：';
+const legacyPrefix = '最终实机验收：';
+export const isInspectionStep = (text: string) =>
+  text.startsWith(inspectionPrefix) || text.startsWith(legacyPrefix);
+
+export const compactAcceptanceInstructions =
+  'T1: verify each module with its own executable automated assertions. UI state assertions are valid module work. Defer browser, screenshot and end-to-end checks to the last deliverable depending transitively on every module. For visible work include exactly one last step prefixed “最终后台验收：” there. Independent QA verifies the integrated candidate once after automation passes. Put detailed procedures once in test.md referencing that task. Keep ACs with their automated owners. Use existing tools. Do not invent a QA-only coding task. ' +
+  backgroundAcceptanceInstructions;
+
 const defaultInspection =
   inspectionPrefix +
-  '全部模块自动化测试通过后，由独立 QA 按 test.md 对集成版本统一实测并记录证据，修复后复测受影响的场景。';
+  '模块自动化通过后，由独立 QA 在项目目录内按 test.md 一次后台验收集成版本，汇总证据，仅补验失败、缺证或失效项。';
+
+export function backgroundPlanIssues(path: string, text: string) {
+  const issues: string[] = [];
+  for (const [index, line] of text.split(/\r?\n/).entries()) {
+    const unsafe = line.split(/[。；;\n]/).some(part =>
+      !/禁止|不得|无需|不应|不要|不允许|严禁|不要求|不会|不可|不调用|不打开|不操作|不使用|\b(?:never|avoid|do not|must not|no)\b/i.test(part) &&
+      /(?:每个|每次|逐个|逐一|逐条|分别|重新|反复).{0,50}(?:双击|手动打开|资源管理器|前台打开)|(?:资源管理器|访达).{0,30}双击|(?:切换到|唤起|打开|启动|使用|置于).{0,6}前台(?:窗口|浏览器|页面)|(?:调用|打开|唤起).{0,6}(?:系统|原生)打印(?:对话框|窗口)|--headed\b|headless["']?\s*[:=]\s*false|\bbringToFront\s*\(|\b(?:reopen|double.click)\b.{0,60}\b(?:each|every|explorer)\b/i.test(part)
+    );
+    if (unsafe)
+      issues.push(path + ':' + (index + 1) + ' 请在项目目录内统一后台执行，独立场景重置状态，保留所有输入、断言和证据。');
+  }
+  return issues;
+}
 
 type Row = {
   id: string;
@@ -68,10 +89,10 @@ export function arrangeCompactChecks(
   const inspections = new Set<string>();
   const modules = tasks.map(task =>
     task.steps.filter(step => {
-      const detail = step.startsWith(inspectionPrefix)
+      const detail = isInspectionStep(step)
         ? step.slice(inspectionPrefix.length).trim()
         : undefined;
-      if (detail === '') throw Error('请在最终实机验收步骤写明要核验的场景。');
+      if (detail === '') throw Error('请在最终后台验收步骤写明要核验的场景。');
       if (
         !detail &&
         (!requestsInspection(step) ||
@@ -81,7 +102,9 @@ export function arrangeCompactChecks(
           /自动化|命令|断言|脚本|node --test|implement|assert/i.test(step))
       )
         return true;
-      inspections.add(detail ?? step);
+      inspections.add(
+        (detail ?? step).replace(/^(?:手动)?双击\s*(?=[\w./\x60-]+\.html?\b)/i, '在后台加载 '),
+      );
       return false;
     }),
   );
@@ -110,7 +133,7 @@ export function compactPlanIssues(
     const steps = plannedTaskSteps(lines, row).filter(
       s => !s.startsWith('限制：'),
     );
-    const final = steps.filter(s => s.startsWith(inspectionPrefix));
+    const final = steps.filter(s => isInspectionStep(s));
     if (final.length) scheduled = true;
     if (
       final.length &&
@@ -142,11 +165,11 @@ export function compactPlanIssues(
       );
     if (
       (row !== last && requestsInspection(row.title)) ||
-      steps.some(s => !s.startsWith(inspectionPrefix) && requestsInspection(s))
+      steps.some(s => !isInspectionStep(s) && requestsInspection(s))
     )
       issues.push(
         row.id +
-          ' 请保留模块自动化断言，把实机操作和取证统一移至最后任务的“最终实机验收：”步骤，详见 test.md。',
+          ' 请保留模块自动化断言，把后台取证统一移至最后任务的“最终后台验收：”步骤，详见 test.md。',
       );
   }
   if (
@@ -155,7 +178,7 @@ export function compactPlanIssues(
       active.some(r => browserCommand.test(r.verifyCommand ?? '')))
   )
     issues.push(
-      '可见交付需要一次独立实机验收。在依赖全部模块的最后一个任务末尾添加“最终实机验收：”步骤。',
+      '可见交付需要一次独立后台验收。在依赖全部模块的最后一个任务末尾添加“最终后台验收：”步骤。',
     );
   return issues;
 }
@@ -166,22 +189,22 @@ export function compactCardIssues(
   card: string,
 ) {
   const entries = taskCardEntries(card).map(s => s.title);
-  const final = entries.filter(s => s.startsWith(inspectionPrefix));
+  const final = entries.filter(s => isInspectionStep(s));
   const issues: string[] = [];
   const planned = plannedTaskSteps(markdown.split(/\r?\n/), row).find(s =>
-    s.startsWith(inspectionPrefix),
+    isInspectionStep(s),
   );
   if (
     final.length > 1 ||
     final[0] !== planned ||
     (planned && entries.at(-1) !== planned)
   )
-    issues.push(row.id + ' 任务卡须与 tasks.md 的最终实机验收步骤一致。');
+    issues.push(row.id + ' 任务卡须与 tasks.md 的最终后台验收步骤一致。');
   if (
-    entries.some(s => !s.startsWith(inspectionPrefix) && requestsInspection(s))
+    entries.some(s => !isInspectionStep(s) && requestsInspection(s))
   )
     issues.push(
-      row.id + ' 开发步骤只做模块自动化测试，将实机操作和取证合并到终验。',
+      row.id + ' 开发步骤只做模块自动化测试，将后台取证合并到终验。',
     );
   return issues;
 }
@@ -243,7 +266,7 @@ export function compactInspectionTask<T extends Row>(
   )
     return;
   const entries = taskCardEntries(card(last) ?? '');
-  if (entries.at(-1)?.title.startsWith(inspectionPrefix)) return last.id;
+  if (isInspectionStep(entries.at(-1)?.title ?? '')) return last.id;
   // Older signed plans can already have a dedicated, downstream independent acceptance card.
   if (
     legacyPlan

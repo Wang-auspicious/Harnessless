@@ -143,6 +143,7 @@ export interface QualityExecution {
   readonly reports: readonly {
     readonly key: string;
     readonly testDigest: string;
+    readonly reusedFrom?: string;
     readonly report: Omit<TestRunReport, 'artifacts'>;
   }[];
   readonly files: readonly {

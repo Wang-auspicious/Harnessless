@@ -63,7 +63,8 @@ import {
   codingBudget,
   frozenDispatch,
 } from '../../orchestration/coding-budget.ts';
-import {randomUUID} from 'node:crypto';
+import {createHash, randomUUID} from 'node:crypto';
+import {projectFilesCurrent} from '../../spec-workflow/local-task-files.ts';
 import {lstatSync, readFileSync, realpathSync, statSync} from 'node:fs';
 import {basename, dirname, isAbsolute, join, relative, sep} from 'node:path';
 import type {FrozenExecution} from '../../spec-workflow/frozen-execution.ts';
@@ -313,20 +314,18 @@ export class RunAcceptance {
   private readonly orch: OrchestrationStore;
   private readonly specs: SpecWorkflowService;
   private readonly runner: ISandboxProcessRunner;
-  private readonly worktreesRoot: string;
 
   constructor(
     store: ForgeStore,
     orch: OrchestrationStore,
     specs: SpecWorkflowService,
     runner: ISandboxProcessRunner,
-    worktreesRoot: string,
+    _worktreesRoot: string,
   ) {
     this.store = store;
     this.orch = orch;
     this.specs = specs;
     this.runner = runner;
-    this.worktreesRoot = worktreesRoot;
     this.git = new TaskGitCandidate(runner);
   }
 
@@ -522,7 +521,7 @@ export class RunAcceptance {
       const command = current.replay;
       const checked = await this.git.verifyTree(
         root,
-        this.worktreesRoot,
+        root,
         cp.commitSha,
         cp.tree,
         cwd =>
@@ -564,7 +563,7 @@ export class RunAcceptance {
     const {start, entry} = current;
     const checked = await this.git.verifyTree(
       root,
-      this.worktreesRoot,
+      root,
       cp.commitSha,
       cp.tree,
       async cwd => {
@@ -772,6 +771,7 @@ export class RunAcceptance {
         return {
           revision: bound.receipt.commitSha,
           tree: bound.receipt.tree,
+          projectFiles: bound.receipt.projectFiles,
           extensions: wf.userInput
             ? state.checkpoints.map(item => {
                 const repair = item.systemRepair;
@@ -960,6 +960,54 @@ export class RunAcceptance {
       : undefined;
   }
 
+  private reusableSuite(
+    task: OrchTaskRecord,
+    binding: QualityTaskBinding,
+    sessionId: string,
+    match: Pick<QualityExecution, 'revision' | 'tree' | 'specDigest' | 'environment'>,
+    key: string,
+    digest: string,
+  ) {
+    for (const id of [task.id, ...task.deps]) {
+      const source = this.orch.getTask(id);
+      const gate = this.orch.getTaskQuality(id);
+      if (
+        source?.runId !== task.runId ||
+        gate?.workflowId !== binding.workflowId ||
+        gate.candidateThreadId !== binding.candidateThreadId ||
+        (id !== task.id && (source.status !== 'completed' || gate.suite !== key))
+      ) continue;
+      const prior = this.latest(id);
+      if (
+        !prior ||
+        prior.revision !== match.revision ||
+        prior.tree !== match.tree ||
+        prior.specDigest !== match.specDigest ||
+        prior.environment !== match.environment ||
+        prior.testDigests?.[key] !== digest ||
+        prior.charge === 'context' ||
+        (id !== task.id && (prior.decision !== 'PASS' ||
+          prior.dispatchId !== this.orch.getLatestDispatchForTask(id)?.id)) ||
+        prior.findings?.some(f => !f.verification && (!f.suite || f.suite === key))
+      ) continue;
+      const entry = prior.reports.find(r => r.key === key && r.testDigest === digest);
+      if (!entry?.report.passed || entry.report.decision !== 'PASS' ||
+          entry.report.exitCode !== 0 || entry.report.timedOut ||
+          (entry.report.framework === 'playwright' && screenshotGaps([key], prior.files).size)) continue;
+      const artifacts = [];
+      for (const file of prior.files.filter(f => f.suite === key)) {
+        try {
+          const bytes = Buffer.from(this.readFile(sessionId, prior.id, file.index).bytes);
+          if (createHash('sha256').update(bytes).digest('hex') !== file.sha256) return;
+          artifacts.push({...file, size: bytes.length, base64: bytes.toString('base64')});
+        } catch {
+          return;
+        }
+      }
+      return {id: entry.reusedFrom ?? prior.id, result: {...entry.report, artifacts}};
+    }
+  }
+
   async execute(
     taskId: string,
     dispatchId: string,
@@ -1027,12 +1075,13 @@ export class RunAcceptance {
           : [binding.suite!, ...(group?.tasks ?? [])];
       const checked = await this.git.verifyTree(
         workflow.workspacePath,
-        this.worktreesRoot,
+        workflow.workspacePath,
         revision,
         tree,
         async checkout => {
+          const cwd = identity.projectFiles ? workflow.workspacePath : checkout;
           measurements = measureTables(
-            checkout,
+            cwd,
             plan.criteria.flatMap(c =>
               c.tableCheck &&
               keys.some(key =>
@@ -1075,9 +1124,15 @@ export class RunAcceptance {
                 `Independent test files changed for ${key}. Review and freeze the revised plan before retrying.`,
               );
             testDigests.set(key, digest);
-            const {artifacts, ...report} = await runCandidateTestSuite({
+            if (identity.projectFiles &&
+                (!suite.files.every(f => Object.hasOwn(identity.projectFiles!, f)) ||
+                  !projectFilesCurrent(cwd, identity.projectFiles)))
+              return conflict('The project files do not match the verified candidate.');
+            const reuse = this.reusableSuite(task, binding, session.id,
+              {revision, tree, specDigest, environment}, key, digest);
+            const {artifacts, ...report} = reuse?.result ?? await runCandidateTestSuite({
               runner: this.runner,
-              cwd: checkout,
+              cwd,
               plan: suite,
               signal,
               blockedCommandPatterns: [],
@@ -1100,7 +1155,8 @@ export class RunAcceptance {
                   report.browserDiagnostics.networkErrors.map(redact),
               },
             };
-            reports.push({key, testDigest: digest, report: safeReport});
+            reports.push({key, testDigest: digest, report: safeReport,
+              ...(reuse ? {reusedFrom: reuse.id} : {})});
             for (const artifact of artifacts ?? []) {
               const index =
                 files.length < MAX_TEST_ARTIFACTS
@@ -1347,7 +1403,7 @@ export class RunAcceptance {
     ensureActive();
     const checked = await this.git.verifyTree(
       root,
-      this.worktreesRoot,
+      root,
       revision,
       tree,
       async checkout => {
@@ -1648,7 +1704,7 @@ export class RunAcceptance {
     attempt.signal?.throwIfAborted();
     const checked = await this.git.verifyTree(
       root,
-      this.worktreesRoot,
+      root,
       revision,
       tree,
       async checkout => {
@@ -2810,6 +2866,7 @@ export class RunAcceptance {
     };
     const tools: Record<string, unknown> = {
       platform: release(),
+      execution: 'project-background-v1',
       host: process.versions.electron ?? 'cli',
       trusted: process.env['HARNESSLESS_ALLOW_TRUSTED_TESTPILOT'] === '1',
       locale: [process.env.LANG ?? null, process.env.LC_ALL ?? null],

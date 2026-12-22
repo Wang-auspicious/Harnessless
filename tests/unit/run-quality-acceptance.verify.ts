@@ -640,6 +640,8 @@ test('combines real operations', () => assert.equal(add(add(2, 3), add(1, 4)), 1
       integrated?.reports.map(item => item.key),
       ['@integration/total', 'Arithmetic/Add'],
     );
+    assert.equal(integrated?.reports[1]?.reusedFrom, passed.id);
+    assert.equal(integrated?.reports[0]?.reusedFrom, undefined);
     done(integrating);
     assert.equal(orch.getTask(review.id)?.status, 'ready');
     const firstReview = dispatch(review.id);
@@ -731,6 +733,8 @@ test('combines real operations', () => assert.equal(add(add(2, 3), add(1, 4)), 1
       (await quality.card(session.id, acceptance.id)).status,
       'BLOCKED',
     );
+    assert.equal(candidate.reports.find(r => r.key === 'Arithmetic/Add')?.reusedFrom, passed.id);
+    assert.equal(candidate.reports.find(r => r.key === '@integration/total')?.reusedFrom, integrated?.id);
     done(system);
     const dir = 'artifacts/verification/task-1/' + candidate.id;
     const archiveFile = dir + '/testpilot.json';

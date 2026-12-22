@@ -23,7 +23,7 @@ import {
   type ParsedTasksMdResult,
   type ParsedTaskMdItem,
 } from '../orchestration/spec-task-graph.ts';
-import {arrangeCompactChecks, compactPlanIssues} from './compact-acceptance.ts';
+import {arrangeCompactChecks, backgroundAcceptanceInstructions, compactPlanIssues} from './compact-acceptance.ts';
 import {extractFrontmatterMap} from './openspec-write-guard.ts';
 
 const MAX_VERIFY_LENGTH = 500;
@@ -33,7 +33,7 @@ export const taskOwnership =
 
 const taskInputs =
   'Use inputs only for existing read-only project data, source files or check scripts. Never list change documents, package manifests or writable files there. Specifications are provided separately. In JSON use [] for absent inputs or generated outputs. In Markdown omit empty inputs and generated tags.';
-export const taskCheckFormat = `${taskInputs} Use one direct verify command of at most ${MAX_VERIFY_LENGTH} characters. The host parses && into direct steps and never sends the chain to a shell. Put longer checks in a scoped project script and manual checks in test.md.`;
+export const taskCheckFormat = `${taskInputs} Use one direct verify command of at most ${MAX_VERIFY_LENGTH} characters. The host parses && into direct steps and never sends the chain to a shell. Put longer checks in a scoped project script and grouped scenarios in test.md. ${backgroundAcceptanceInstructions}`;
 const line = dslString(1200, 1, /^[^\r\n]+$/);
 const taskFile = dslString(200, 1, /^[^\s,;|:<>]+$/);
 const fileList = dslOptional(dslArray(taskFile));

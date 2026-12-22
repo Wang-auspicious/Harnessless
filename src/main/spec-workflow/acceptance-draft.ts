@@ -17,6 +17,8 @@ import {
   initialVerification,
 } from './initial-verification.ts';
 import {
+  backgroundAcceptanceInstructions,
+  backgroundPlanIssues,
   compactInspectionTask,
   compactPlanIssues,
   compactCardIssues,
@@ -40,7 +42,7 @@ import {
 import {requiredAcceptance, requiredBindings} from './review-scope.ts';
 
 export const planInstructions =
-  'QA: preserve existing test.md. Include one fenced acceptance-plan JSON block (opening line three backticks immediately followed by acceptance-plan, closing line three backticks alone). Each file belongs to a single suite. Keep exact executable task commands in the narrative, outside the JSON. Shape: {"criteria":[{"id":"AC-01","requirementId":"REQ-01","taskId":"1.1.1","required":true,"kind":"ui","condition":"observable assertion"}],"policy":{"schemaVersion":2,"tasks":{"Browser/Visual":{"framework":"playwright","level":"acceptance","files":["tests/visual.spec.mjs"],"acceptanceCases":{"AC-01":"exact test title"}}},"integrationGroups":[]}}. Replace example values with current IDs and real assertions. Cover EVERY registered requirement, link each AC to a card for that requirement. Preserve existing AC IDs and REQUIRED rows. Use functional, integration, nonfunctional, ui or human_visual. Use framework exactly playwright for UI (@playwright/test), node for node:test, or pytest/vitest/jest. Suite keys Module/Name without spaces, files only under tests/, test/, __tests__/ or e2e/. Manual checks remain in the narrative. No manual framework, no human_visual in automated mappings. Only when no browser suite exists, supply a top-level visualNotApplicable string. No commands or setup fields. Register with revise acceptancePlan={"fromTest":true}.';
+  'QA: preserve existing test.md. Include one fenced acceptance-plan JSON block (opening line three backticks immediately followed by acceptance-plan, closing line three backticks alone). Each file belongs to a single suite. Keep exact executable task commands in the narrative, outside the JSON. Shape: {"criteria":[{"id":"AC-01","requirementId":"REQ-01","taskId":"1.1.1","required":true,"kind":"ui","condition":"observable assertion"}],"policy":{"schemaVersion":2,"tasks":{"Browser/Visual":{"framework":"playwright","level":"acceptance","files":["tests/visual.spec.mjs"],"acceptanceCases":{"AC-01":"exact test title"}}},"integrationGroups":[]}}. Replace example values with current IDs and real assertions. Cover EVERY registered requirement, link each AC to a card for that requirement. Preserve existing AC IDs and REQUIRED rows. Use functional, integration, nonfunctional, ui or human_visual. Use framework exactly playwright for UI (@playwright/test), node for node:test, or pytest/vitest/jest. Suite keys Module/Name without spaces, files only under tests/, test/, __tests__/ or e2e/. Only genuine physical obligations remain pending in the narrative. No manual framework, no human_visual in automated mappings. Only when no browser suite exists, supply a top-level visualNotApplicable string. No commands or setup fields. Register with revise acceptancePlan={"fromTest":true}. ' + backgroundAcceptanceInstructions;
 
 export function draftScope(w: RequirementSpecWorkflow) {
   return (
@@ -649,6 +651,14 @@ export function compileDraft(
   )
     reject('INCOMPLETE_TASKS', 'tasks.md', {allowedIds});
   const compact = w.userInput && w.triage?.tier === 'T1' && !w.freezeManifest;
+  if (!w.freezeManifest) {
+    const issues = docs.flatMap(d =>
+      /\/(?:test\.md|tasks\.md|tasks\/[^/]+\.md)$/.test(d.file)
+        ? backgroundPlanIssues(d.file, d.content)
+        : [],
+    );
+    if (issues.length) reject('INVALID_TASK_PLAN', 'test.md', {issues}, backgroundAcceptanceInstructions);
+  }
   if (compact) {
     const markdown = docs.find(d => d.file.endsWith('/tasks.md'))!.content;
     const issues = [
@@ -662,7 +672,7 @@ export function compileDraft(
         'INVALID_TASK_PLAN',
         'tasks.md',
         {issues},
-        'Ask the architect to keep module automation and consolidate all hands-on checks in the final task. Synchronize its card before QA.',
+        'Ask the architect to keep module automation and consolidate all background checks in the final task. Synchronize its card before QA.',
       );
     const duplicates = compactTestIssues(
       test,
@@ -674,7 +684,7 @@ export function compileDraft(
         'INVALID_MAPPING',
         'test.md',
         {issues: duplicates, finalInspectionTaskId},
-        'Keep module commands and automated assertions. Move repeated hands-on procedures to the final integrated inspection in test.md. Preserve every scenario and AC binding.',
+        'Keep module commands and automated assertions. Move repeated browser procedures to the final integrated inspection in test.md. Preserve every scenario and AC binding.',
       );
   }
   keys(plan, 'criteria policy visualNotApplicable', 'acceptancePlan');
@@ -820,7 +830,7 @@ export function compileDraft(
           invalidId: c.taskId,
           allowedIds: finalInspectionTaskId ? [finalInspectionTaskId] : [],
         },
-        'Bind hands-on acceptance only to the final integrated task. Preserve automatic module assertions.',
+        'Bind background acceptance only to the final integrated task. Preserve automatic module assertions.',
       );
     const valid = cards
       .filter(t => t.reqIds.includes(String(c.requirementId)))
