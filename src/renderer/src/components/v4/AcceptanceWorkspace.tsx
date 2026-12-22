@@ -1,4 +1,8 @@
 import {useEffect, useState, type ReactElement} from 'react';
+import {
+  filterHighSignalArchivedRuns,
+  type ArchivedProjectRun,
+} from '../../../../shared/acceptance-digest.ts';
 import {v4Fetch} from '../../api/v4-client.ts';
 import type {MasterSession} from '../../api/v4-types.ts';
 import {CdsIcon} from './CdsIcon.tsx';
@@ -46,33 +50,59 @@ export function AcceptanceWorkspace(
     language = 'zh-CN',
   } = props;
   const [scope, setScope] = useState(0);
-  const [changes, setChanges] = useState<readonly (string | null)[]>();
-  const [failed, setFailed] = useState(false);
-  const [showHistory, setShowHistory] = useState<boolean>();
-  const [revision, setRevision] = useState(0);
+  const [changes, setChanges] = useState<readonly (string | null)[]>([]);
+  const [showHistory, setShowHistory] = useState(false);
   const historyUrl = sessionId
     ? '/api/v4/sessions/' +
       encodeURIComponent(sessionId) +
       '/acceptance-digest/history'
     : '';
+
   useEffect(() => {
+    setShowHistory(false);
+    setScope(0);
+    setChanges([]);
     if (!historyUrl) return;
     let current = true;
-    setFailed(false);
     void v4Fetch<{changes: (string | null)[]}>(historyUrl + '?index=1')
-      .then(data => {
-        if (current) setChanges(data.changes);
+      .then(async data => {
+        if (!current || !data.changes?.length) return;
+        const verified = await Promise.all(
+          data.changes.map(async id => {
+            try {
+              const runUrl =
+                historyUrl + (id ? '?changeId=' + encodeURIComponent(id) : '');
+              const payload = await v4Fetch<{runs: ArchivedProjectRun[]}>(
+                runUrl,
+              );
+              return filterHighSignalArchivedRuns(payload.runs).length > 0
+                ? id
+                : undefined;
+            } catch {
+              return undefined;
+            }
+          }),
+        );
+        if (!current) return;
+        setChanges(
+          verified.filter((id): id is string | null => id !== undefined),
+        );
       })
       .catch(() => {
-        if (current) setFailed(true);
+        if (current) setChanges([]);
       });
     return () => {
       current = false;
     };
-  }, [historyUrl, revision]);
+  }, [historyUrl]);
 
-  const active = showHistory ?? Boolean(changes?.length);
-  const change = changes?.[scope];
+  const hasMilestones = changes.length > 0;
+  const active = showHistory && hasMilestones;
+  const safeScope = Math.max(
+    0,
+    Math.min(scope, Math.max(0, changes.length - 1)),
+  );
+  const change = changes[safeScope];
   const path =
     historyUrl + (change ? '?changeId=' + encodeURIComponent(change) : '');
   return (
@@ -97,16 +127,8 @@ export function AcceptanceWorkspace(
             </option>
           ))}
         </select>
-        {sessionId && (
+        {sessionId && hasMilestones ? (
           <div className="acceptance-tabs">
-            <button
-              type="button"
-              aria-pressed={active}
-              onClick={() => setShowHistory(true)}
-              data-testid="qa-tab-history"
-            >
-              {t(language, '运行记录', 'History')}
-            </button>
             <button
               type="button"
               aria-pressed={!active}
@@ -115,8 +137,16 @@ export function AcceptanceWorkspace(
             >
               {t(language, '当前验收', 'Current checks')}
             </button>
+            <button
+              type="button"
+              aria-pressed={active}
+              onClick={() => setShowHistory(true)}
+              data-testid="qa-tab-history"
+            >
+              {t(language, '里程碑记录', 'Milestones')}
+            </button>
           </div>
-        )}
+        ) : null}
         <button
           type="button"
           className="acceptance-back"
@@ -135,53 +165,31 @@ export function AcceptanceWorkspace(
             'Select a project to review its checks.',
           )}
         </p>
-      ) : failed && showHistory !== false ? (
-        <div className="acceptance-empty">
-          {t(language, '无法读取本机记录。', 'Could not load local records.')}{' '}
-          <button type="button" onClick={() => setRevision(v => v + 1)}>
-            {t(language, '重试', 'Retry')}
-          </button>
+      ) : active ? (
+        <div className="acceptance-archive">
+          <AcceptanceHistory
+            key={path}
+            path={path}
+            language={language}
+            scopePicker={
+              changes.length > 1 ? (
+                <select
+                  value={safeScope}
+                  onChange={e => setScope(Number(e.target.value))}
+                  aria-label={t(language, '选择记录范围', 'Record scope')}
+                >
+                  {changes.map((id, index) => (
+                    <option value={index} key={id ?? ''}>
+                      {id ?? t(language, '项目里程碑', 'Project milestones')}
+                    </option>
+                  ))}
+                </select>
+              ) : undefined
+            }
+          />
         </div>
-      ) : !changes && !failed && showHistory === undefined ? (
-        <p className="acceptance-empty">
-          {t(language, '正在读取记录…', 'Loading records…')}
-        </p>
       ) : (
-        <>
-          {changes?.length ? (
-            <div className="acceptance-archive" hidden={!active}>
-              <AcceptanceHistory
-                key={path}
-                path={path}
-                language={language}
-                scopePicker={
-                  changes.length > 1 ? (
-                    <select
-                      value={scope}
-                      onChange={e => setScope(Number(e.target.value))}
-                      aria-label={t(language, '选择记录范围', 'Record scope')}
-                    >
-                      {changes.map((id, index) => (
-                        <option value={index} key={id ?? ''}>
-                          {id ?? t(language, '项目记录', 'Project records')}
-                        </option>
-                      ))}
-                    </select>
-                  ) : undefined
-                }
-              />
-            </div>
-          ) : active ? (
-            <p className="acceptance-empty">
-              {t(
-                language,
-                '此项目还没有本机运行记录。',
-                'No local runs have been saved for this project.',
-              )}
-            </p>
-          ) : null}
-          {!active && <CurrentChecks {...props} />}
-        </>
+        <CurrentChecks {...props} />
       )}
     </section>
   );

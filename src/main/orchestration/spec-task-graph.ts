@@ -648,7 +648,7 @@ function inferStageFromText(
     s.includes('verify') ||
     s.includes('gate')
   ) {
-    return {label: lang === 'en' ? 'Verify' : '验证门禁', tone: 'verify'};
+    return {label: lang === 'en' ? 'Verify' : '质量核验', tone: 'verify'};
   }
   if (s.includes('spec') || s.includes('prd') || s.includes('需求')) {
     return {label: lang === 'en' ? 'Spec' : '规格对齐', tone: 'ingest'};
@@ -870,7 +870,7 @@ export function buildOverviewExecutionFlow(
           th.goal ||
           (lang === 'en'
             ? 'Independent verification & sign-off'
-            : '独立复核与门禁签收'),
+            : '独立复核与签收'),
         stageLabel: lang === 'en' ? 'Review' : '独立复核',
         stageTone: 'review',
         status,
@@ -977,8 +977,9 @@ export function buildOverviewExecutionFlow(
     const gateId = 'delivery-gate';
     nodes.push({
       id: gateId,
-      title: lang === 'en' ? 'Release & Evidence Gate' : '交付门禁与回执归档',
-      subtitle: 'Verification Gate',
+      title:
+        lang === 'en' ? 'Release & Evidence Archive' : '验收归档与回执确认',
+      subtitle: 'Verification Archive',
       description:
         lang === 'en'
           ? 'Real-environment verification receipt & baseline merge'
@@ -1004,7 +1005,7 @@ export function buildOverviewExecutionFlow(
       ],
       outputRows: [
         {
-          key: lang === 'en' ? 'Gate State' : '门禁结论',
+          key: lang === 'en' ? 'Archive State' : '归档结论',
           value: gateMessage,
           status: stopped ? 'warn' : 'muted',
         },
@@ -1281,13 +1282,15 @@ export function buildOverviewExecutionFlow(
         id: cpNodeId,
         title: `${cpCode} · ${stageMeta.name}`,
         subtitle: stageMeta.gate
-          ? `Checkpoint · ${stageMeta.gate}`
-          : 'Checkpoint Gate',
+          ? `${lang === 'en' ? 'Checkpoint' : '检查点'} · ${stageMeta.gate}`
+          : lang === 'en'
+            ? 'Stage Checkpoint'
+            : '阶段检查点',
         description:
           lang === 'en'
             ? `Verify the ${stageTasks.length} tasks in this stage`
             : `核验本阶段的 ${stageTasks.length} 项任务`,
-        stageLabel: lang === 'en' ? 'Checkpoint' : '检查点门禁',
+        stageLabel: lang === 'en' ? 'Checkpoint' : '检查点',
         stageTone: 'schedule',
         status: cpStatus,
         metricLabel: allDone
@@ -1320,10 +1323,10 @@ export function buildOverviewExecutionFlow(
             status: allDone ? 'ok' : 'warn',
           },
           {
-            key: lang === 'en' ? 'Gate Policy' : '放行策略',
+            key: lang === 'en' ? 'Pass Criteria' : '通过条件',
             value:
               stageMeta.gate ||
-              (lang === 'en' ? 'Deterministic checks green' : '确定性门禁全绿'),
+              (lang === 'en' ? 'Deterministic checks green' : '校验项全部通过'),
           },
         ],
         diffSummary: null,

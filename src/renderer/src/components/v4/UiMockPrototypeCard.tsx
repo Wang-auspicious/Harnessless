@@ -10,10 +10,22 @@ interface PrototypeScenario {
   readonly description: string;
 }
 
+interface PrototypeStagePayload {
+  readonly changeId: string;
+  readonly status: 'not_started' | 'drafting' | 'in_review' | 'approved';
+  readonly summary: string;
+  readonly prototypeRelPath: string;
+  readonly customAuthored: boolean;
+  readonly approvedAt?: string;
+  readonly updatedAt: string;
+}
+
 interface PrototypeResponse {
   readonly projectName: string;
   readonly changeId: string;
   readonly prototypeRelPath: string;
+  readonly customAuthored?: boolean;
+  readonly stage?: PrototypeStagePayload;
   readonly extractedReqs: readonly {
     readonly id: string;
     readonly title: string;
@@ -38,6 +50,9 @@ export function UiMockPrototypeCard({
 }): ReactElement {
   const [proto, setProto] = useState<PrototypeResponse | null>(null);
   const [activeScenario, setActiveScenario] = useState('normal');
+  const [viewportMode, setViewportMode] = useState<'desktop' | 'mobile'>(
+    'desktop',
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -67,27 +82,56 @@ export function UiMockPrototypeCard({
   const activeMeta =
     proto?.scenarios.find(s => s.id === activeScenario) ?? proto?.scenarios[0];
   const reqs = proto?.extractedReqs ?? [];
+  const stage = proto?.stage;
+  const isCustomProto = Boolean(proto?.customAuthored || stage?.customAuthored);
 
   return (
     <div className="qa-mock-card" data-testid="ui-mock-prototype-card">
       <div className="qa-mock-head">
         <div>
           <strong className="qa-mock-title">
-            {t(
-              language,
-              'UI Mock 交互原型（5 场景隔离沙箱）',
-              'UI Mock Prototype (5-Scenario Sandbox)',
-            )}
+            {isCustomProto
+              ? t(language, '交互原型预览', 'Interactive Prototype Preview')
+              : t(
+                  language,
+                  'UI Mock 交互原型（5 场景隔离沙箱）',
+                  'UI Mock Prototype (5-Scenario Sandbox)',
+                )}
           </strong>
           <div className="qa-mock-sub">
-            {t(
-              language,
-              '直读 PRD 需求实时切换正常 / 空态 / 超长溢出 / 403 / 504 边界态',
-              'Live interactive preview across normal, empty, overflow, 403, and 504 states',
-            )}
+            {isCustomProto
+              ? stage?.summary ||
+                t(
+                  language,
+                  '支持桌面与手机视口预览；如需调整，直接在主对话里提修改意见即可',
+                  'Preview desktop and mobile layouts; discuss any revisions directly in chat',
+                )
+              : t(
+                  language,
+                  '直读 PRD 需求实时切换正常 / 空态 / 超长溢出 / 403 / 504 边界态',
+                  'Live interactive preview across normal, empty, overflow, 403, and 504 states',
+                )}
           </div>
         </div>
         <div className="qa-mock-head-actions">
+          {isCustomProto ? (
+            <>
+              <button
+                type="button"
+                className={`qa-btn-subtle${viewportMode === 'desktop' ? ' is-active' : ''}`}
+                onClick={() => setViewportMode('desktop')}
+              >
+                {t(language, '桌面', 'Desktop')}
+              </button>
+              <button
+                type="button"
+                className={`qa-btn-subtle${viewportMode === 'mobile' ? ' is-active' : ''}`}
+                onClick={() => setViewportMode('mobile')}
+              >
+                {t(language, '手机 390px', 'Mobile 390px')}
+              </button>
+            </>
+          ) : null}
           {proto && onOpenFile ? (
             <button
               type="button"
@@ -97,23 +141,62 @@ export function UiMockPrototypeCard({
               {t(language, '打开源码', 'View HTML')}
             </button>
           ) : null}
-          <button
-            type="button"
-            className="qa-btn-subtle"
-            data-testid="generate-mock-prototype-btn"
-            disabled={busy}
-            onClick={() => void loadPrototype(activeScenario, true)}
-          >
-            {busy
-              ? t(language, '生成中…', 'Building…')
-              : t(language, '重新生成原型', 'Rebuild Prototype')}
-          </button>
+          {!isCustomProto ? (
+            <button
+              type="button"
+              className="qa-btn-subtle"
+              data-testid="generate-mock-prototype-btn"
+              disabled={busy}
+              onClick={() => void loadPrototype(activeScenario, true)}
+            >
+              {busy
+                ? t(language, '生成中…', 'Building…')
+                : t(language, '重新生成原型', 'Rebuild Prototype')}
+            </button>
+          ) : null}
         </div>
       </div>
 
       {error ? <p className="qa-error-line">{error}</p> : null}
 
-      {proto ? (
+      {proto && isCustomProto ? (
+        <div className="qa-mock-body">
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'center',
+              padding: 10,
+              borderRadius: 'var(--cds-radius--lg)',
+              border: '1px solid var(--mp-rule)',
+              background: 'var(--ac-panel-bg)',
+            }}
+          >
+            <iframe
+              title={`${proto.projectName} interactive prototype`}
+              srcDoc={proto.html}
+              sandbox="allow-scripts"
+              data-testid="visual-prototype-iframe"
+              style={{
+                width: viewportMode === 'mobile' ? 390 : '100%',
+                height: viewportMode === 'mobile' ? 680 : 520,
+                border: '1px solid var(--mp-rule)',
+                borderRadius: 'var(--cds-radius)',
+                background: 'var(--ac-app-bg)',
+              }}
+            />
+          </div>
+
+          <div className="qa-mock-foot" style={{marginTop: 8}}>
+            <span>{t(language, '原型文件：', 'Prototype: ')}</span>
+            <code>{proto.prototypeRelPath}</code>
+            {stage?.status === 'approved' ? (
+              <span style={{marginLeft: 8, fontWeight: 600}}>
+                · {t(language, '已定稿', 'Confirmed')}
+              </span>
+            ) : null}
+          </div>
+        </div>
+      ) : proto ? (
         <div className="qa-mock-body">
           <div className="qa-mock-pills" role="tablist">
             {proto.scenarios.map(s => (

@@ -5,7 +5,10 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import type {ArchivedProjectRun} from '../../../../shared/acceptance-digest.ts';
+import {
+  isLowSignalArchivedRun,
+  type ArchivedProjectRun,
+} from '../../../../shared/acceptance-digest.ts';
 import {v4Fetch} from '../../api/v4-client.ts';
 import {CdsIcon} from './CdsIcon.tsx';
 import {MpMarkdown} from './MpMarkdown.tsx';
@@ -25,6 +28,17 @@ function toolFailed(status: string | undefined) {
   );
 }
 
+function summarizeConclusion(text: string): string {
+  const {preface, result} = splitRecord(text);
+  const raw = (result?.content || preface)
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/[#>*`]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!raw) return '';
+  return raw.length > 96 ? `${raw.slice(0, 95)}…` : raw;
+}
+
 function describe(run: ArchivedProjectRun) {
   const parts = run.title.match(
     /^(第\s*\d+\s*[轮次]|Run\s+\d+)\s*·\s*(已返回|失败|中断|取消|执行中|Completed|Failed|Interrupted)\s*·\s*(.+)$/i,
@@ -33,14 +47,16 @@ function describe(run: ArchivedProjectRun) {
   const errors = log
     .split('\n')
     .filter(line => toolFailed(line.split('\u3000')[2])).length;
+  const failedRun = /^(失败|中断|Failed|Interrupted)$/i.test(parts?.[2] ?? '');
   return {
     ...run,
     name: parts?.[3] || run.title,
     number: parts?.[1],
     status: parts?.[2],
     errors,
-    attention:
-      !!errors || /^(失败|中断|Failed|Interrupted)$/i.test(parts?.[2] ?? ''),
+    lowSignal: isLowSignalArchivedRun(run),
+    summary: summarizeConclusion(run.text),
+    attention: failedRun,
     search: [run.title, run.source, run.text].join('\n').toLowerCase(),
   };
 }
@@ -171,20 +187,7 @@ function RecordReader({run, language}: {run: Run; language: StudioLang}) {
           </button>
         </div>
         <h2>{run.name}</h2>
-        <div className="run-origin">
-          {run.source}
-          {run.errors > 0 && (
-            <span>
-              {' '}
-              ·{' '}
-              {t(
-                language,
-                `工具失败 ${run.errors} 次`,
-                `${run.errors} failed calls`,
-              )}
-            </span>
-          )}
-        </div>
+        <div className="run-origin">{run.source}</div>
         {raw ? (
           <pre>{run.text}</pre>
         ) : (
@@ -192,34 +195,39 @@ function RecordReader({run, language}: {run: Run; language: StudioLang}) {
             {result && (
               <section className="run-outcome">
                 <h3>
-                  {t(language, '最后回复', 'Last reply')}
+                  {t(language, '交付结论', 'Summary')}
                   <time>{result.time}</time>
                 </h3>
                 <MpMarkdown text={result.content} />
               </section>
             )}
-            {!messages.length && preface && <MpMarkdown text={preface} />}
-            {history.length > 0 && (
-              <section className="run-exchanges">
-                <h3>
-                  {t(language, '执行过程', 'Activity')}
-                  <span>{history.length}</span>
-                </h3>
-                {history.map((entry, i) => (
-                  <section className="run-entry" key={i}>
-                    <h4>
-                      {entry.speaker}
-                      <time>{entry.time}</time>
-                    </h4>
-                    <MpMarkdown text={entry.content} />
-                  </section>
-                ))}
+            {!result && preface && (
+              <section className="run-outcome">
+                <h3>{t(language, '记录结论', 'Summary')}</h3>
+                <MpMarkdown text={preface} />
               </section>
             )}
-            {log && <RunLog log={log} language={language} />}
-            {messages.length > 0 && preface && (
-              <p className="run-context">{preface}</p>
+            {history.length > 0 && (
+              <details className="run-log">
+                <summary>
+                  {t(language, '过程详情', 'Process details')} ·{' '}
+                  {history.length}
+                </summary>
+                <div className="run-exchanges-body">
+                  {history.map((entry, i) => (
+                    <section className="run-entry" key={i}>
+                      <h4>
+                        {entry.speaker}
+                        <time>{entry.time}</time>
+                      </h4>
+                      <MpMarkdown text={entry.content} />
+                    </section>
+                  ))}
+                </div>
+              </details>
             )}
+            {log && <RunLog log={log} language={language} />}
+            {result && preface && <p className="run-context">{preface}</p>}
           </>
         )}
       </div>
@@ -235,6 +243,7 @@ export function AcceptanceHistory({path, language, scopePicker}: HistoryProps) {
   const [text, setText] = useState('');
   const query = useDeferredValue(text.trim().toLowerCase());
   const [exceptions, setExceptions] = useState(false);
+  const [showNoise, setShowNoise] = useState(false);
   const [selection, setSelection] = useState<Run>();
   const [reading, setReading] = useState(false);
 
@@ -258,18 +267,27 @@ export function AcceptanceHistory({path, language, scopePicker}: HistoryProps) {
     };
   }, [path, retry]);
 
+  const visibleBase = useMemo(
+    () => (runs ? (showNoise ? runs : runs.filter(r => !r.lowSignal)) : []),
+    [runs, showNoise],
+  );
+  const hiddenNoiseCount = useMemo(
+    () => (runs ? runs.filter(r => r.lowSignal).length : 0),
+    [runs],
+  );
+
   const list = useMemo(
     () =>
-      runs?.filter(
+      visibleBase.filter(
         entry =>
           (!source || entry.source === source) &&
           (!exceptions || entry.attention) &&
           (!query || entry.search.includes(query)),
-      ) ?? [],
-    [runs, source, exceptions, query],
+      ),
+    [visibleBase, source, exceptions, query],
   );
   const selected = selection && list.includes(selection) ? selection : list[0];
-  const sources = [...new Set(runs?.map(run => run.source))];
+  const sources = [...new Set(visibleBase.map(run => run.source))];
   if (error)
     return (
       <div className="acceptance-empty">
@@ -334,13 +352,36 @@ export function AcceptanceHistory({path, language, scopePicker}: HistoryProps) {
             </button>
           </div>
           <div className="run-total" role="status">
-            {t(language, list.length + ' 条记录', list.length + ' runs')}
-            <span>{t(language, '最近优先', 'Newest first')}</span>
+            <span>
+              {t(
+                language,
+                `${list.length} 条里程碑`,
+                `${list.length} milestones`,
+              )}
+            </span>
+            {hiddenNoiseCount > 0 ? (
+              <button
+                type="button"
+                className="run-noise-toggle"
+                aria-pressed={showNoise}
+                onClick={() => setShowNoise(v => !v)}
+              >
+                {showNoise
+                  ? t(language, '隐藏试错记录', 'Hide trial logs')
+                  : t(
+                      language,
+                      `已过滤 ${hiddenNoiseCount} 条噪声`,
+                      `${hiddenNoiseCount} filtered`,
+                    )}
+              </button>
+            ) : (
+              <span>{t(language, '最近优先', 'Newest first')}</span>
+            )}
           </div>
         </div>
         <div
           className="run-options"
-          key={JSON.stringify([source, exceptions, query])}
+          key={JSON.stringify([source, exceptions, showNoise, query])}
         >
           {list.map((entry, i) => (
             <button
@@ -360,17 +401,11 @@ export function AcceptanceHistory({path, language, scopePicker}: HistoryProps) {
                 </time>
               </span>
               <span className="run-option-title">{entry.name}</span>
-              {entry.attention && (
-                <span className="run-note">
-                  {entry.errors
-                    ? t(
-                        language,
-                        `工具失败 ${entry.errors} 次`,
-                        `${entry.errors} failed calls`,
-                      )
-                    : entry.status}
-                </span>
-              )}
+              {entry.summary ? (
+                <span className="run-note">{entry.summary}</span>
+              ) : entry.attention && entry.status ? (
+                <span className="run-note">{entry.status}</span>
+              ) : null}
             </button>
           ))}
           {!list.length && (

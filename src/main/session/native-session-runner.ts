@@ -84,12 +84,18 @@ import {existsSync, statSync} from 'node:fs';
 import {isAbsolute, join} from 'node:path';
 import type {BotWorkspaceStore} from '../bots/bot-workspace.ts';
 import {
+  checkFrontendPrototypeStage,
   checkRequirementStageGate,
+  isPrototypeConfirmedByUser,
   requestsReadyImplementation,
   limitsExecution,
   permitsLocalHandoff,
   preferredPlanningBot,
 } from '../bots/chief-stage-routing.ts';
+import {
+  readVisualPrototypeState,
+  saveVisualPrototypeState,
+} from '../spec-workflow/ui-mock-prototype.ts';
 import {listChiefThreads} from '../bots/chief-thread-tools.ts';
 import {
   chiefToolSchemas,
@@ -2598,6 +2604,43 @@ export class NativeSessionRunner {
           });
           if (stageGateError) {
             throw new Error(stageGateError);
+          }
+          const activeWorkflows =
+            this.getSpecWorkflows?.()?.store.list(cwd).filter(scoped()) ?? [];
+          const latestUiWorkflow = activeWorkflows.find(
+            w => w.status === 'frozen' || w.status === 'handed_off',
+          );
+          if (latestUiWorkflow && cwd) {
+            let protoState = readVisualPrototypeState(
+              cwd,
+              latestUiWorkflow.changeId,
+            );
+            if (
+              protoState.status === 'in_review' &&
+              protoState.customAuthored &&
+              isPrototypeConfirmedByUser(post.content)
+            ) {
+              protoState = saveVisualPrototypeState(
+                cwd,
+                latestUiWorkflow.changeId,
+                {status: 'approved'},
+              );
+            }
+            if (protoState.status === 'in_review') {
+              const protoError = checkFrontendPrototypeStage({
+                instruction: post.content,
+                tool: toolName,
+                args,
+                workspacePath: cwd,
+                changeId: latestUiWorkflow.changeId,
+                prototypeApproved: false,
+                hasCustomPrototype: protoState.customAuthored,
+                language,
+              });
+              if (protoError) {
+                throw new Error(protoError);
+              }
+            }
           }
         }
         return check;
