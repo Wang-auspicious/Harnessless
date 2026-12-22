@@ -192,7 +192,11 @@ function pngWidth(path: string) {
   }
 }
 
-export function readNodeScreenshots(dir: string, output: string, images = new BrowserArtifacts('test')) {
+export function readNodeScreenshots(
+  dir: string,
+  output: string,
+  images = new BrowserArtifacts('test'),
+) {
   for (const file of new Set(nodeScreenshotPaths(output))) {
     const path = relative(dir, file);
     if (
@@ -462,7 +466,9 @@ export async function executeTestSuite(input: {
         args: command.args,
         extraEnv: {
           ...command.extraEnv,
-          ...(plan.framework === 'node' ? {TMP: dir, TMPDIR: dir, TEMP: dir} : {}),
+          ...(plan.framework === 'node'
+            ? {TMP: dir, TMPDIR: dir, TEMP: dir}
+            : {}),
           ...backgroundTestEnv,
           HARNESSLESS_TEST_ARTIFACTS_DIR: join(dir, 'browser'),
           ...(target
@@ -490,7 +496,9 @@ export async function executeTestSuite(input: {
       [run.stdout, run.stderr].filter(Boolean).join('\n'),
     ).slice(-8_000);
     const evidence = new BrowserArtifacts(
-      plan.framework === 'playwright' || plan.framework === 'node' ? 'test' : 'preview',
+      plan.framework === 'playwright' || plan.framework === 'node'
+        ? 'test'
+        : 'preview',
     );
     let reportError: string | undefined;
     let result: ReturnType<typeof parseTestResult> = {
@@ -511,7 +519,8 @@ export async function executeTestSuite(input: {
         const captures = (json as {captures?: string[]})?.captures;
         if (captures?.length) {
           const output = captures.join('\n');
-          if (nodeScreenshotPaths(output).length) readNodeScreenshots(dir, output, evidence);
+          if (nodeScreenshotPaths(output).length)
+            readNodeScreenshots(dir, output, evidence);
         }
       }
       const coverage =

@@ -1,3 +1,4 @@
+import {parse, type Program} from 'acorn';
 import type {
   QualityExecution,
   QualityFinding,
@@ -98,7 +99,7 @@ export function referencedSuiteFile(
     .find(
       file =>
         summary.startsWith(file) &&
-        /^`?\s*[:：]/u.test(summary.slice(file.length)),
+        /^`?\s*(?:[:：]|的)/u.test(summary.slice(file.length)),
     );
 }
 
@@ -235,6 +236,70 @@ export function browserRecheck(
 
 // A reviewer may see a different suite than the one carrying the frozen assertion.
 // Provide the actual added lines to a fresh reviewer without inventing a repair diff.
+// Keep the full new file in its own batch, but send complete assigned tests with a cross-suite dispute.
+function assignedNodeCases(diff: string, title: string) {
+  const hunk = /^@@ -0,0 \+1,(\d+) @@[^\n]*\n/m.exec(diff);
+  if (!hunk) return;
+  const lines = diff.slice(hunk.index + hunk[0].length).split('\n');
+  if (!lines.at(-1)) lines.pop();
+  if (lines.at(-1) === '\\ No newline at end of file') lines.pop();
+  if (Number(hunk[1]) !== lines.length || lines.some(l => !l.startsWith('+')))
+    return;
+  const sections: string[] = [];
+  function visit(body: Readonly<Program['body']>) {
+    for (const item of body) {
+      if (
+        item.type !== 'ExpressionStatement' ||
+        !item.loc ||
+        item.expression.type !== 'CallExpression'
+      )
+        continue;
+      const {callee, arguments: args} = item.expression;
+      const name =
+        callee.type === 'MemberExpression' && !callee.computed
+          ? callee.property
+          : callee;
+      if (name.type !== 'Identifier') continue;
+      const callback = args.at(-1);
+      if (
+        !callback ||
+        (callback.type !== 'ArrowFunctionExpression' &&
+          callback.type !== 'FunctionExpression') ||
+        callback.body.type !== 'BlockStatement'
+      )
+        continue;
+      if (['describe', 'suite'].includes(name.name)) visit(callback.body.body);
+      const label = args[0];
+      if (
+        !['test', 'it'].includes(name.name) ||
+        label?.type !== 'Literal' ||
+        typeof label.value !== 'string' ||
+        !label.value.startsWith(title) ||
+        !/^(?:$|[\s（(])/u.test(label.value.slice(title.length))
+      )
+        continue;
+      const {start, end} = item.loc;
+      if (
+        lines[start.line - 1]!.slice(1, start.column + 1).trim() ||
+        lines[end.line - 1]!.slice(end.column + 1).trim()
+      )
+        continue;
+      sections.push(lines.slice(start.line - 1, end.line).join('\n'));
+    }
+  }
+  try {
+    const program = parse(lines.map(line => line.slice(1)).join('\n'), {
+      ecmaVersion: 'latest',
+      sourceType: 'module',
+      locations: true,
+    });
+    visit(program.body);
+  } catch {
+    return;
+  }
+  return sections.length ? sections.join('\n') : undefined;
+}
+
 export function coverageSupplement(
   parts: readonly string[],
   suites: ReadonlyMap<string, TestPlan>,
@@ -295,9 +360,21 @@ export function coverageSupplement(
         !/^new file mode 100(?:644|755)$/m.test(item.diff)
       )
         return;
-      excerpts[file] = item.diff;
+      const assigned = assignments.find(
+        a => a.id === issue.criterionId && a.files.includes(file),
+      );
+      const plan = assigned && suites.get(assigned.suite);
+      const excerpt =
+        parts[rejected]!.length + item.diff.length + 1 <= limit
+          ? item.diff
+          : assigned && plan?.framework === 'node' && !plan.double
+            ? assignedNodeCases(item.diff, assigned.title)
+            : undefined;
+      if (!excerpt) return;
+      if (!excerpts[file]) excerpts[file] = excerpt;
+      else if (excerpts[file] !== excerpt) excerpts[file] += '\n' + excerpt;
       lines.push(
-        ...item.diff
+        ...excerpt
           .split(/\r?\n/)
           .filter(line =>
             /^\+\s*(?:await\s+)?(?:assert\b|expect\s*\()/.test(line),

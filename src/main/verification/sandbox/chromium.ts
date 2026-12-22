@@ -1,4 +1,11 @@
-import {cpSync, lstatSync, readdirSync, statSync, readFileSync, realpathSync} from 'node:fs';
+import {
+  cpSync,
+  lstatSync,
+  readdirSync,
+  statSync,
+  readFileSync,
+  realpathSync,
+} from 'node:fs';
 import {createRequire} from 'node:module';
 import {homedir} from 'node:os';
 import {dirname, isAbsolute, join, relative, resolve, sep} from 'node:path';
@@ -101,15 +108,27 @@ export const backgroundTestEnv = {
 };
 
 function checkBrowserLaunch(source: string, file: string) {
-  const code = source.split(/\r?\n/).filter(line => !/^\s*(?:\/\/|#)/.test(line)).join('\n');
+  const code = source
+    .split(/\r?\n/)
+    .filter(line => !/^\s*(?:\/\/|#)/.test(line))
+    .join('\n');
   if (
-    /--(?:headed|no-headless)\b|\bheadless["']?\s*[:=]\s*(?:false|0)\b|\b(?:bringToFront|app\.focus|page\.pause)\s*\(|\b(?:spawn|execFile)(?:Sync)?\s*\(\s*['"](?:explorer(?:\.exe)?|open|xdg-open)['"]/i.test(code) ||
-    (/--remote-debugging-(?:port|pipe)\b/.test(code) && !/--headless\b/.test(code))
+    /--(?:headed|no-headless)\b|\bheadless["']?\s*[:=]\s*(?:false|0)\b|\b(?:bringToFront|app\.focus|page\.pause)\s*\(|\b(?:spawn|execFile)(?:Sync)?\s*\(\s*['"](?:explorer(?:\.exe)?|open|xdg-open)['"]/i.test(
+      code,
+    ) ||
+    (/--remote-debugging-(?:port|pipe)\b/.test(code) &&
+      !/--headless\b/.test(code))
   )
-    throw Error('验收只能在后台运行，请移除前台启动或抢焦操作并使用无头浏览器。' + file);
+    throw Error(
+      '验收只能在后台运行，请移除前台启动或抢焦操作并使用无头浏览器。' + file,
+    );
 }
 
-export function checkBackgroundTests(cwd: string, files: readonly string[], playwright = false) {
+export function checkBackgroundTests(
+  cwd: string,
+  files: readonly string[],
+  playwright = false,
+) {
   const paths = [...files];
   if (playwright)
     for (const ext of ['ts', 'js', 'mjs', 'cjs', 'mts', 'cts']) {
@@ -120,8 +139,14 @@ export function checkBackgroundTests(cwd: string, files: readonly string[], play
   for (const file of paths) {
     const path = resolve(root, file);
     const part = relative(root, path);
-    if (!part || isAbsolute(part) || part === '..' || part.startsWith('..' + sep) ||
-        !lstatSync(path).isFile() || relative(path, realpathSync(path)))
+    if (
+      !part ||
+      isAbsolute(part) ||
+      part === '..' ||
+      part.startsWith('..' + sep) ||
+      !lstatSync(path).isFile() ||
+      relative(path, realpathSync(path))
+    )
       throw Error('验收脚本必须是项目内的普通文件。' + file);
     checkBrowserLaunch(readFileSync(path, 'utf8'), file);
   }

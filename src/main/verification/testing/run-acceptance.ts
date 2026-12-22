@@ -2,7 +2,11 @@ import {
   matchesFrozenProject,
   verifiedArchive,
 } from './frozen-project-records.ts';
-import {BrowserArtifacts, MAX_TEST_ARTIFACTS, readNodeScreenshots} from './executor.ts';
+import {
+  BrowserArtifacts,
+  MAX_TEST_ARTIFACTS,
+  readNodeScreenshots,
+} from './executor.ts';
 import {assertCompleteNodeTests} from '../../spec-workflow/frozen-checks.ts';
 import {withVerificationDirectory} from '../sandbox/verification-directory.ts';
 import type {EntryPreview} from './node-acceptance.ts';
@@ -20,7 +24,11 @@ import {
   projectSessionPlan,
 } from '../../session/session-plan-projection.ts';
 import {nodeExecutable} from '../sandbox/node-host.ts';
-import {backgroundTestEnv, checkBackgroundTests, findChromiumBinary} from '../sandbox/chromium.ts';
+import {
+  backgroundTestEnv,
+  checkBackgroundTests,
+  findChromiumBinary,
+} from '../sandbox/chromium.ts';
 import {authorizeVerificationRetry} from '../../orchestration/verification-budget.ts';
 import {
   authorizeCodingRetry,
@@ -509,7 +517,12 @@ export class RunAcceptance {
               executable: 'node',
               args: ['--test', ...nodeTestFiles(command)],
               cwd,
-              extraEnv: {...backgroundTestEnv, TMP: dir, TEMP: dir, TMPDIR: dir},
+              extraEnv: {
+                ...backgroundTestEnv,
+                TMP: dir,
+                TEMP: dir,
+                TMPDIR: dir,
+              },
               timeoutMs: 120000,
               signal,
             });
@@ -943,7 +956,10 @@ export class RunAcceptance {
     task: OrchTaskRecord,
     binding: QualityTaskBinding,
     sessionId: string,
-    match: Pick<QualityExecution, 'revision' | 'tree' | 'specDigest' | 'environment'>,
+    match: Pick<
+      QualityExecution,
+      'revision' | 'tree' | 'specDigest' | 'environment'
+    >,
     key: string,
     digest: string,
   ) {
@@ -954,8 +970,10 @@ export class RunAcceptance {
         source?.runId !== task.runId ||
         gate?.workflowId !== binding.workflowId ||
         gate.candidateThreadId !== binding.candidateThreadId ||
-        (id !== task.id && (source.status !== 'completed' || gate.suite !== key))
-      ) continue;
+        (id !== task.id &&
+          (source.status !== 'completed' || gate.suite !== key))
+      )
+        continue;
       const prior = this.latest(id);
       if (
         !prior ||
@@ -965,25 +983,47 @@ export class RunAcceptance {
         prior.environment !== match.environment ||
         prior.testDigests?.[key] !== digest ||
         prior.charge === 'context' ||
-        (id !== task.id && (prior.decision !== 'PASS' ||
-          prior.dispatchId !== this.orch.getLatestDispatchForTask(id)?.id)) ||
-        prior.findings?.some(f => !f.verification && (!f.suite || f.suite === key))
-      ) continue;
-      const entry = prior.reports.find(r => r.key === key && r.testDigest === digest);
-      if (!entry?.report.passed || entry.report.decision !== 'PASS' ||
-          entry.report.exitCode !== 0 || entry.report.timedOut ||
-          (entry.report.framework === 'playwright' && screenshotGaps([key], prior.files).size)) continue;
+        (id !== task.id &&
+          (prior.decision !== 'PASS' ||
+            prior.dispatchId !== this.orch.getLatestDispatchForTask(id)?.id)) ||
+        prior.findings?.some(
+          f => !f.verification && (!f.suite || f.suite === key),
+        )
+      )
+        continue;
+      const entry = prior.reports.find(
+        r => r.key === key && r.testDigest === digest,
+      );
+      if (
+        !entry?.report.passed ||
+        entry.report.decision !== 'PASS' ||
+        entry.report.exitCode !== 0 ||
+        entry.report.timedOut ||
+        (entry.report.framework === 'playwright' &&
+          screenshotGaps([key], prior.files).size)
+      )
+        continue;
       const artifacts = [];
       for (const file of prior.files.filter(f => f.suite === key)) {
         try {
-          const bytes = Buffer.from(this.readFile(sessionId, prior.id, file.index).bytes);
-          if (createHash('sha256').update(bytes).digest('hex') !== file.sha256) return;
-          artifacts.push({...file, size: bytes.length, base64: bytes.toString('base64')});
+          const bytes = Buffer.from(
+            this.readFile(sessionId, prior.id, file.index).bytes,
+          );
+          if (createHash('sha256').update(bytes).digest('hex') !== file.sha256)
+            return;
+          artifacts.push({
+            ...file,
+            size: bytes.length,
+            base64: bytes.toString('base64'),
+          });
         } catch {
           return;
         }
       }
-      return {id: entry.reusedFrom ?? prior.id, result: {...entry.report, artifacts}};
+      return {
+        id: entry.reusedFrom ?? prior.id,
+        result: {...entry.report, artifacts},
+      };
     }
   }
 
@@ -1054,109 +1094,133 @@ export class RunAcceptance {
           : [binding.suite!, ...(group?.tasks ?? [])];
       const {projectFiles} = identity;
       const runSuites = async (checkout: string) => {
-          measurements = measureTables(
-            checkout,
-            plan.criteria.flatMap(c =>
-              c.tableCheck &&
-              keys.some(key =>
-                Object.hasOwn(plan.suites.get(key)!.acceptanceCases, c.id),
-              )
-                ? [{criterionId: c.id, check: c.tableCheck}]
-                : [],
-            ),
-          );
-          for (const key of keys) {
-            signal?.throwIfAborted();
-            const suite = plan.suites.get(key);
-            if (!suite) return conflict(`Missing regression suite ${key}.`);
-            const digest = await suiteDigest(this.git, checkout, suite.files, projectFiles ? tree : undefined);
-            if (!digest)
-              return conflict(
-                `Test suite ${key} must contain tracked regular files.`,
-              );
-            const previousDigest = testDigests.get(key);
-            if (
-              previousDigest &&
-              previousDigest !== digest &&
-              !(
-                identity.extensions &&
-                previous &&
-                previous.reports.some(
-                  r => r.key === key && r.testDigest === previousDigest,
-                ) &&
-                (await extendsReviewedSuite(
-                  this.git,
-                  checkout,
-                  previous.revision,
-                  revision,
-                  suite.files,
-                  identity.extensions,
-                ))
-              )
+        measurements = measureTables(
+          checkout,
+          plan.criteria.flatMap(c =>
+            c.tableCheck &&
+            keys.some(key =>
+              Object.hasOwn(plan.suites.get(key)!.acceptanceCases, c.id),
             )
-              return conflict(
-                `Independent test files changed for ${key}. Review and freeze the revised plan before retrying.`,
-              );
-            testDigests.set(key, digest);
-            if (projectFiles &&
-                (!suite.files.every(f => Object.hasOwn(projectFiles, f)) ||
-                  !projectFilesCurrent(checkout, projectFiles)))
-              return conflict('The project files do not match the verified candidate.');
-            const reuse = this.reusableSuite(task, binding, session.id,
-              {revision, tree, specDigest, environment}, key, digest);
-            const {artifacts, ...report} = reuse?.result ?? await runCandidateTestSuite({
+              ? [{criterionId: c.id, check: c.tableCheck}]
+              : [],
+          ),
+        );
+        for (const key of keys) {
+          signal?.throwIfAborted();
+          const suite = plan.suites.get(key);
+          if (!suite) return conflict(`Missing regression suite ${key}.`);
+          const digest = await suiteDigest(
+            this.git,
+            checkout,
+            suite.files,
+            projectFiles ? tree : undefined,
+          );
+          if (!digest)
+            return conflict(
+              `Test suite ${key} must contain tracked regular files.`,
+            );
+          const previousDigest = testDigests.get(key);
+          if (
+            previousDigest &&
+            previousDigest !== digest &&
+            !(
+              identity.extensions &&
+              previous &&
+              previous.reports.some(
+                r => r.key === key && r.testDigest === previousDigest,
+              ) &&
+              (await extendsReviewedSuite(
+                this.git,
+                checkout,
+                previous.revision,
+                revision,
+                suite.files,
+                identity.extensions,
+              ))
+            )
+          )
+            return conflict(
+              `Independent test files changed for ${key}. Review and freeze the revised plan before retrying.`,
+            );
+          testDigests.set(key, digest);
+          if (
+            projectFiles &&
+            (!suite.files.every(f => Object.hasOwn(projectFiles, f)) ||
+              !projectFilesCurrent(checkout, projectFiles))
+          )
+            return conflict(
+              'The project files do not match the verified candidate.',
+            );
+          const reuse = this.reusableSuite(
+            task,
+            binding,
+            session.id,
+            {revision, tree, specDigest, environment},
+            key,
+            digest,
+          );
+          const {artifacts, ...report} =
+            reuse?.result ??
+            (await runCandidateTestSuite({
               runner: this.runner,
               cwd: checkout,
               plan: suite,
               signal,
               blockedCommandPatterns: [],
-            });
-            const safeReport = {
-              ...report,
-              log: redact(report.log),
-              cases: report.cases.map(item => ({
-                ...item,
-                name: redact(item.name),
-              })),
-              defect: report.defect && {
-                ...report.defect,
-                summary: redact(report.defect.summary),
-              },
-              browserDiagnostics: report.browserDiagnostics && {
-                consoleErrors:
-                  report.browserDiagnostics.consoleErrors.map(redact),
-                networkErrors:
-                  report.browserDiagnostics.networkErrors.map(redact),
-              },
-            };
-            reports.push({key, testDigest: digest, report: safeReport,
-              ...(reuse ? {reusedFrom: reuse.id} : {})});
-            for (const artifact of artifacts ?? []) {
-              const index =
-                files.length < MAX_TEST_ARTIFACTS
-                  ? files.length
-                  : artifact.mediaType === 'image/png'
-                    ? files.findIndex(f => f.mediaType === 'application/zip')
-                    : -1;
-              if (index < 0) {
-                if (artifact.mediaType === 'image/png') overflow.add(key);
-                continue;
-              }
-              files[index] = {
-                index,
-                name: redact(artifact.name),
-                mediaType: artifact.mediaType,
-                sha256: artifact.sha256,
-                suite: key,
-                criteria: Object.keys(suite.acceptanceCases),
-              };
-              bytes[index] = Buffer.from(artifact.base64, 'base64');
+            }));
+          const safeReport = {
+            ...report,
+            log: redact(report.log),
+            cases: report.cases.map(item => ({
+              ...item,
+              name: redact(item.name),
+            })),
+            defect: report.defect && {
+              ...report.defect,
+              summary: redact(report.defect.summary),
+            },
+            browserDiagnostics: report.browserDiagnostics && {
+              consoleErrors:
+                report.browserDiagnostics.consoleErrors.map(redact),
+              networkErrors:
+                report.browserDiagnostics.networkErrors.map(redact),
+            },
+          };
+          reports.push({
+            key,
+            testDigest: digest,
+            report: safeReport,
+            ...(reuse ? {reusedFrom: reuse.id} : {}),
+          });
+          for (const artifact of artifacts ?? []) {
+            const index =
+              files.length < MAX_TEST_ARTIFACTS
+                ? files.length
+                : artifact.mediaType === 'image/png'
+                  ? files.findIndex(f => f.mediaType === 'application/zip')
+                  : -1;
+            if (index < 0) {
+              if (artifact.mediaType === 'image/png') overflow.add(key);
+              continue;
             }
+            files[index] = {
+              index,
+              name: redact(artifact.name),
+              mediaType: artifact.mediaType,
+              sha256: artifact.sha256,
+              suite: key,
+              criteria: Object.keys(suite.acceptanceCases),
+            };
+            bytes[index] = Buffer.from(artifact.base64, 'base64');
           }
+        }
       };
       const root = workflow.workspacePath;
       const checked = projectFiles
-        ? {result: await runSuites(root), inputsChanged: !projectFilesCurrent(root, projectFiles)}
+        ? {
+            result: await runSuites(root),
+            inputsChanged: !projectFilesCurrent(root, projectFiles),
+          }
         : await this.git.verifyTree(root, root, revision, tree, runSuites);
       const current = await this.identity(
         workflow.workspacePath,

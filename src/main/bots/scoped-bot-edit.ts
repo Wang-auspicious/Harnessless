@@ -20,7 +20,10 @@ import {
   taskPlanSchema,
   renderTaskPlan,
 } from '../spec-workflow/task-plan.ts';
-import {backgroundAcceptanceInstructions, compactAcceptanceInstructions} from '../spec-workflow/compact-acceptance.ts';
+import {
+  backgroundAcceptanceInstructions,
+  compactAcceptanceInstructions,
+} from '../spec-workflow/compact-acceptance.ts';
 import {
   browserCases,
   browserTimeoutStep,

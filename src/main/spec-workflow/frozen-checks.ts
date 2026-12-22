@@ -9,7 +9,10 @@ import {
   verifyStaticEntry,
   verifyLoopbackConflict,
 } from './static-entry-verification.ts';
-import {backgroundTestEnv, checkBackgroundTests} from '../verification/sandbox/chromium.ts';
+import {
+  backgroundTestEnv,
+  checkBackgroundTests,
+} from '../verification/sandbox/chromium.ts';
 import {runCandidateTestSuite} from '../verification/testpilot-candidate.ts';
 import {withVerificationDirectory} from '../verification/sandbox/verification-directory.ts';
 import {

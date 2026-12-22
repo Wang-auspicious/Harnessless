@@ -253,7 +253,9 @@ test('T1 consolidates hands-on checks after the full dependency graph and preser
   assert.ok(!md.includes(manual));
   assert.equal(
     compactInspectionTask(rows, t =>
-      cards.find(c => c.file === 'tasks/Task-' + t.id + '.md')?.content.replace('最终后台验收：', '最终实机验收：'),
+      cards
+        .find(c => c.file === 'tasks/Task-' + t.id + '.md')
+        ?.content.replace('最终后台验收：', '最终实机验收：'),
     ),
     '1.3.1',
   );
@@ -263,7 +265,12 @@ test('T1 consolidates hands-on checks after the full dependency graph and preser
     '每个场景和每个错误分支须从资源管理器重新双击 index.html。',
     'npx playwright test --headed',
   ];
-  assert.deepEqual(backgroundPlanIssues('test.md', procedures.join('\n')).map(i => i.split(' ')[0]), ['test.md:3', 'test.md:4']);
+  assert.deepEqual(
+    backgroundPlanIssues('test.md', procedures.join('\n')).map(
+      i => i.split(' ')[0],
+    ),
+    ['test.md:3', 'test.md:4'],
+  );
   assert.equal(render(false).split(manual).length, 3);
   const duplicate = cards[1]!.content.replace(
     '1. 用 Node',

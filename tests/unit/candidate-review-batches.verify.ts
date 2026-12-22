@@ -459,6 +459,36 @@ test('cross-suite recheck requires an independent citation from the omitted froz
     'test',
   );
   assert.ok(supplement);
+  const diff = [
+    'diff --git a/domain.test.js b/domain.test.js',
+    'new file mode 100644',
+    '@@ -0,0 +1,7 @@',
+    '+// ' + 'x'.repeat(31000),
+    "+describe('module', () => {",
+    "+  test('assert AC-01（边界）', () => {",
+    '+    assert.equal(state.reset, true);',
+    '+  });',
+    "+  test('assert AC-010', () => { assert.fail(); });",
+    '+});',
+  ].join('\n');
+  const focused = coverageSupplement(
+    [diff, parts[1]!],
+    suites,
+    {
+      ...previous,
+      findings: previous.findings?.map(f => ({
+        ...f,
+        summary: 'page.spec.js 的检查未覆盖重置',
+      })),
+    },
+    'rev',
+    'tree',
+    'test',
+  );
+  assert.deepEqual(focused?.evidence.issue, [
+    '+    assert.equal(state.reset, true);',
+  ]);
+  assert.ok(!focused?.excerpts['domain.test.js']?.includes('assert.fail'));
   assert.equal(
     coverageSupplement(parts, suites, previous, 'rev', 'different', 'test'),
     undefined,

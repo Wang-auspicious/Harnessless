@@ -29,7 +29,9 @@ export async function withVerificationDirectory<T>(
   projectRoot?: string,
 ): Promise<T> {
   const parent = await realpath(projectRoot ?? tmpdir());
-  const dir = await mkdtemp(join(parent, (projectRoot ? '.hv-' : '') + purpose + '-'));
+  const dir = await mkdtemp(
+    join(parent, (projectRoot ? '.hv-' : '') + purpose + '-'),
+  );
   const initial = await lstat(dir, {bigint: true});
 
   async function release() {

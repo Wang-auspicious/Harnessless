@@ -162,15 +162,17 @@ export async function suiteDigest(
   tree?: string,
 ) {
   const output = tree
-    ? (await git.git(checkout, ['--no-replace-objects', 'ls-tree', '-rz', tree, '--', ...files]))
-        .replace(/(^|\0)(100(?:644|755)) blob ([0-9a-f]+)\t/g, '$1$2 $3 0\t')
-    : await git.git(checkout, [
-    'ls-files',
-    '--stage',
-    '-z',
-    '--',
-    ...files,
-  ]);
+    ? (
+        await git.git(checkout, [
+          '--no-replace-objects',
+          'ls-tree',
+          '-rz',
+          tree,
+          '--',
+          ...files,
+        ])
+      ).replace(/(^|\0)(100(?:644|755)) blob ([0-9a-f]+)\t/g, '$1$2 $3 0\t')
+    : await git.git(checkout, ['ls-files', '--stage', '-z', '--', ...files]);
   const entries = output.split('\0').filter(Boolean);
   return entries.length === files.length &&
     entries.every(e => /^100(?:644|755) [0-9a-f]+ 0\t/.test(e))

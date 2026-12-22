@@ -733,8 +733,16 @@ test('combines real operations', () => assert.equal(add(add(2, 3), add(1, 4)), 1
       (await quality.card(session.id, acceptance.id)).status,
       'BLOCKED',
     );
-    assert.equal(candidate.reports.find(r => r.key === 'Arithmetic/Add')?.reusedFrom, passed.id);
-    assert.equal(candidate.reports.find(r => r.key === '@integration/total')?.reusedFrom, integrated?.id);
+    assert.notEqual(candidate.tree, integrated?.tree);
+    assert.deepEqual(candidate.reports.map(r => r.key).sort(), [
+      '@integration/total',
+      'Arithmetic/Add',
+    ]);
+    for (const entry of candidate.reports) {
+      assert.equal(entry.reusedFrom, undefined);
+      assert.equal(entry.report.exitCode, 0);
+      assert.equal(entry.report.decision, 'PASS');
+    }
     done(system);
     const dir = 'artifacts/verification/task-1/' + candidate.id;
     const archiveFile = dir + '/testpilot.json';

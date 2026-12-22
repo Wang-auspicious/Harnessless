@@ -1,6 +1,10 @@
 import {bootstrapTaskIssues, formalBootstrap} from './initial-verification.ts';
 import {extractAtoms} from './requirement-trace.ts';
-import {backgroundPlanIssues, compactCardIssues, compactPlanIssues} from './compact-acceptance.ts';
+import {
+  backgroundPlanIssues,
+  compactCardIssues,
+  compactPlanIssues,
+} from './compact-acceptance.ts';
 import {draftScope} from './acceptance-draft.ts';
 import {
   parseDocFrontmatter,
@@ -373,7 +377,10 @@ export function checkDraftDocument(
   const type = draftDocumentType(path);
   const errors = [...validateOpenSpecDocumentContent(text, type).errors];
   const status = extractFrontmatterMap(text)?.fields.status;
-  if (!workflow?.freezeManifest && (type === 'test' || path.endsWith('/tasks.md') || path.includes('/tasks/')))
+  if (
+    !workflow?.freezeManifest &&
+    (type === 'test' || path.endsWith('/tasks.md') || path.includes('/tasks/'))
+  )
     errors.push(...backgroundPlanIssues(path, text));
   if (type === 'test') {
     const issue = testEnvironmentIssue(path, parseDocFrontmatter(text).body);

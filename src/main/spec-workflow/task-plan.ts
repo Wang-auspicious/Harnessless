@@ -23,7 +23,11 @@ import {
   type ParsedTasksMdResult,
   type ParsedTaskMdItem,
 } from '../orchestration/spec-task-graph.ts';
-import {arrangeCompactChecks, backgroundAcceptanceInstructions, compactPlanIssues} from './compact-acceptance.ts';
+import {
+  arrangeCompactChecks,
+  backgroundAcceptanceInstructions,
+  compactPlanIssues,
+} from './compact-acceptance.ts';
 import {extractFrontmatterMap} from './openspec-write-guard.ts';
 
 const MAX_VERIFY_LENGTH = 500;

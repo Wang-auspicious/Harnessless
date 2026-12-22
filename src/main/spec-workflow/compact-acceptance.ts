@@ -24,12 +24,24 @@ const defaultInspection =
 export function backgroundPlanIssues(path: string, text: string) {
   const issues: string[] = [];
   for (const [index, line] of text.split(/\r?\n/).entries()) {
-    const unsafe = line.split(/[。；;\n]/).some(part =>
-      !/禁止|不得|无需|不应|不要|不允许|严禁|不要求|不会|不可|不调用|不打开|不操作|不使用|\b(?:never|avoid|do not|must not|no)\b/i.test(part) &&
-      /(?:每个|每次|逐个|逐一|逐条|分别|重新|反复).{0,50}(?:双击|手动打开|资源管理器|前台打开)|(?:资源管理器|访达).{0,30}双击|(?:切换到|唤起|打开|启动|使用|置于).{0,6}前台(?:窗口|浏览器|页面)|(?:调用|打开|唤起).{0,6}(?:系统|原生)打印(?:对话框|窗口)|--headed\b|headless["']?\s*[:=]\s*false|\bbringToFront\s*\(|\b(?:reopen|double.click)\b.{0,60}\b(?:each|every|explorer)\b/i.test(part)
-    );
+    const unsafe = line
+      .split(/[。；;\n]/)
+      .some(
+        part =>
+          !/禁止|不得|无需|不应|不要|不允许|严禁|不要求|不会|不可|不调用|不打开|不操作|不使用|\b(?:never|avoid|do not|must not|no)\b/i.test(
+            part,
+          ) &&
+          /(?:每个|每次|逐个|逐一|逐条|分别|重新|反复).{0,50}(?:双击|手动打开|资源管理器|前台打开)|(?:资源管理器|访达).{0,30}双击|(?:切换到|唤起|打开|启动|使用|置于).{0,6}前台(?:窗口|浏览器|页面)|(?:调用|打开|唤起).{0,6}(?:系统|原生)打印(?:对话框|窗口)|--headed\b|headless["']?\s*[:=]\s*false|\bbringToFront\s*\(|\b(?:reopen|double.click)\b.{0,60}\b(?:each|every|explorer)\b/i.test(
+            part,
+          ),
+      );
     if (unsafe)
-      issues.push(path + ':' + (index + 1) + ' 请在项目目录内统一后台执行，独立场景重置状态，保留所有输入、断言和证据。');
+      issues.push(
+        path +
+          ':' +
+          (index + 1) +
+          ' 请在项目目录内统一后台执行，独立场景重置状态，保留所有输入、断言和证据。',
+      );
   }
   return issues;
 }
@@ -103,7 +115,10 @@ export function arrangeCompactChecks(
       )
         return true;
       inspections.add(
-        (detail ?? step).replace(/^(?:手动)?双击\s*(?=[\w./\x60-]+\.html?\b)/i, '在后台加载 '),
+        (detail ?? step).replace(
+          /^(?:手动)?双击\s*(?=[\w./\x60-]+\.html?\b)/i,
+          '在后台加载 ',
+        ),
       );
       return false;
     }),
@@ -200,12 +215,8 @@ export function compactCardIssues(
     (planned && entries.at(-1) !== planned)
   )
     issues.push(row.id + ' 任务卡须与 tasks.md 的最终后台验收步骤一致。');
-  if (
-    entries.some(s => !isInspectionStep(s) && requestsInspection(s))
-  )
-    issues.push(
-      row.id + ' 开发步骤只做模块自动化测试，将后台取证合并到终验。',
-    );
+  if (entries.some(s => !isInspectionStep(s) && requestsInspection(s)))
+    issues.push(row.id + ' 开发步骤只做模块自动化测试，将后台取证合并到终验。');
   return issues;
 }
 
