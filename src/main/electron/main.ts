@@ -477,6 +477,9 @@ async function bootstrapDesktop(): Promise<void> {
         import('../../shared/quality-acceptance.ts').TestExtension | undefined,
       replay: input.replay as
         import('../../shared/quality-acceptance.ts').ReplayProposal | undefined,
+      entryLink: input.entryLink as
+        | import('../../shared/quality-acceptance.ts').EntryLinkRepair
+        | undefined,
       sessionId: key('sessionId'),
       repoId: key('repoId'),
       workflowId: key('workflowId'),
@@ -489,6 +492,20 @@ async function bootstrapDesktop(): Promise<void> {
     try {
       const {store} = runtime;
       const revision = request.reportRevision;
+      const link = request.entryLink;
+      if (link) {
+        await runtime.master.collab.postToChannel(request.sessionId, {
+          skipSteerIfBusy: true,
+          requestId: 'budget-grant-' + request.dispatchId,
+          content: [
+            '我已授权一次入口补接。保持冻结范围、断言和签批不变。',
+            `先用 thread_resume 恢复入口任务 ${link.ownerCode}，threadId=${link.ownerThreadId}，instruction=仅在 ${link.entry} 启动前按宿主约定加载 ${link.modules.join('、')}，兼容文件尚未交付。`,
+            `通过验证和回执要求的节点检查后，用 thread_resume 恢复原任务 ${link.code}，threadId=${link.threadId}，instruction=入口已负责加载模块，按现有事件和原冻结范围完成实现与测试。`,
+            '校验通过后继续后续派工及独立验收。不要重复派工、重开规格或代签。',
+          ].join('\n'),
+        });
+        return {notified: true};
+      }
       await runtime.master.collab.postToChannel(request.sessionId, {
         skipSteerIfBusy: true,
         onCreated: revision?.citationReview

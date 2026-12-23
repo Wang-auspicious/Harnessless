@@ -177,13 +177,15 @@ function RecoveryCard({
                   '原报告只读双审',
                   'Read-only review of the original report',
                 )
-              : r.replay?.test
-                ? t(language, '原测试提案复测', 'Replay saved tests') +
-                  ' ' +
-                  (r.replay.test.attempt - 1) +
-                  ' → ' +
-                  r.replay.test.attempt
-                : label(r.limit)}
+              : r.entryLink
+                ? t(language, '入口未加载后续模块', 'Missing module imports')
+                : r.replay?.test
+                  ? t(language, '原测试提案复测', 'Replay saved tests') +
+                    ' ' +
+                    (r.replay.test.attempt - 1) +
+                    ' → ' +
+                    r.replay.test.attempt
+                  : label(r.limit)}
         </span>
       </header>
       <p>
@@ -273,33 +275,39 @@ function RecoveryCard({
                                       '只允许原卡在指定测试文件末尾追加一次，修改后增量审校一次。保留原断言、业务代码和系统测试额度。',
                                       'Allow one append to this test and one independent recheck of the new revision. Preserve earlier assertions, production code and the system test budget.',
                                     )
-                                  : r.replay?.test
+                                  : r.entryLink
                                     ? t(
                                         language,
-                                        '仅重放本次静态检查拒收的测试提案，不再调用开发模型。必须重新执行原检查和测试。失败即停止，原失败记录、断言和其他额度保持不变。',
-                                        'Replay only the saved test proposal rejected by the static check. No developer call. Rerun all checks and stop on failure. Preserve failures, assertions and all other budgets.',
+                                        `仅授权 ${r.entryLink.ownerCode} 在 ${r.entryLink.entry} 加载 ${r.entryLink.modules.join('、')}。通过验证后恢复 ${r.entryLink.code} 一次。保留原任务范围和全部测试。`,
+                                        `Allow ${r.entryLink.ownerCode} to load ${r.entryLink.modules.join(', ')} in ${r.entryLink.entry} only. Resume ${r.entryLink.code} once after verification. Keep all scopes and tests.`,
                                       )
-                                    : r.replay
+                                    : r.replay?.test
                                       ? t(
                                           language,
-                                          r.replay.browserTest
-                                            ? '宿主会在临时目录提供 Playwright，原样复测已保存的代码和界面测试。仅执行一次，保留原断言、失败记录和独立验收。'
-                                            : '仅原样复测已保存的第 9 次提案。第 10 次未启动开发，保留失败记录。此次不调用开发模型，仍须通过全部验证和独立验收。',
-                                          r.replay.browserTest
-                                            ? 'Provide Playwright in an isolated directory and rerun the saved code and UI tests unchanged once. Keep all assertions, failure records and independent checks.'
-                                            : 'Replay the saved ninth proposal unchanged. Dispatch ten did not start a worker. Keep both failures and every check. No new developer model call.',
+                                          '仅重放本次静态检查拒收的测试提案，不再调用开发模型。必须重新执行原检查和测试。失败即停止，原失败记录、断言和其他额度保持不变。',
+                                          'Replay only the saved test proposal rejected by the static check. No developer call. Rerun all checks and stop on failure. Preserve failures, assertions and all other budgets.',
                                         )
-                                      : r.limit === 'TASK_LIMIT'
+                                      : r.replay
                                         ? t(
                                             language,
-                                            '此卡已派工 10 次。仅允许原任务再派工 1 次，使用已有修订余额。工作流上限和全部检查不变。',
-                                            'This task has used 10 dispatches. Allow one more using the remaining revision budget. All workflow limits and checks still apply.',
+                                            r.replay.browserTest
+                                              ? '宿主会在临时目录提供 Playwright，原样复测已保存的代码和界面测试。仅执行一次，保留原断言、失败记录和独立验收。'
+                                              : '仅原样复测已保存的第 9 次提案。第 10 次未启动开发，保留失败记录。此次不调用开发模型，仍须通过全部验证和独立验收。',
+                                            r.replay.browserTest
+                                              ? 'Provide Playwright in an isolated directory and rerun the saved code and UI tests unchanged once. Keep all assertions, failure records and independent checks.'
+                                              : 'Replay the saved ninth proposal unchanged. Dispatch ten did not start a worker. Keep both failures and every check. No new developer model call.',
                                           )
-                                        : t(
-                                            language,
-                                            '仅追加本任务一次机会，继续原有检查和审批。',
-                                            'One attempt on this task only. All checks and approvals still apply.',
-                                          )}{' '}
+                                        : r.limit === 'TASK_LIMIT'
+                                          ? t(
+                                              language,
+                                              '此卡已派工 10 次。仅允许原任务再派工 1 次，使用已有修订余额。工作流上限和全部检查不变。',
+                                              'This task has used 10 dispatches. Allow one more using the remaining revision budget. All workflow limits and checks still apply.',
+                                            )
+                                          : t(
+                                              language,
+                                              '仅追加本任务一次机会，继续原有检查和审批。',
+                                              'One attempt on this task only. All checks and approvals still apply.',
+                                            )}{' '}
         {label(r.lane)} ·{' '}
         {t(language, '距硬上限剩余', 'Capacity before hard limit')}{' '}
         {r.remaining}
@@ -385,6 +393,10 @@ function RecoveryCard({
             r.reportRevision?.citationReview?.comparison?.digest,
             r.reportRevision?.browserCheck?.suite,
             r.reportRevision?.browserCheck?.digest,
+            r.entryLink?.ownerThreadId,
+            r.entryLink?.ownerDispatchId,
+            r.entryLink?.base,
+            r.entryLink?.digest,
             r.replay?.test?.eventId,
             r.replay?.test?.evidenceId,
             r.replay?.test?.base,
@@ -399,7 +411,7 @@ function RecoveryCard({
             .join('\n')}
         </pre>
       </details>
-      {!done && (requireNote || r.replay || r.threadId) && (
+      {!done && !r.entryLink && (requireNote || r.replay || r.threadId) && (
         <label>
           {requireNote
             ? t(
@@ -495,23 +507,29 @@ function RecoveryCard({
                                 '仅授权补测和复核各一次',
                                 'Allow one test append and one recheck',
                               )
-                            : r.replay
+                            : r.entryLink
                               ? t(
                                   language,
-                                  '仅授权原样复测一次',
-                                  'Allow one unchanged replay',
+                                  '授权原任务补接入口并继续',
+                                  'Allow entry repair and resume',
                                 )
-                              : r.limit === 'TASK_LIMIT'
+                              : r.replay
                                 ? t(
                                     language,
-                                    '仅授权第 11 次派工',
-                                    'Allow dispatch 11 only',
+                                    '仅授权原样复测一次',
+                                    'Allow one unchanged replay',
                                   )
-                                : t(
-                                    language,
-                                    '授权一次并继续',
-                                    'Allow one attempt and resume',
-                                  )}
+                                : r.limit === 'TASK_LIMIT'
+                                  ? t(
+                                      language,
+                                      '仅授权第 11 次派工',
+                                      'Allow dispatch 11 only',
+                                    )
+                                  : t(
+                                      language,
+                                      '授权一次并继续',
+                                      'Allow one attempt and resume',
+                                    )}
         </button>
       </div>
     </section>

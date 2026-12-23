@@ -1113,6 +1113,7 @@ interface ScopedEditInput {
   readonly systemRepair?: 'business' | 'acceptance';
   readonly appendTest?: string;
   readonly returnFile?: string;
+  readonly entryPrefix?: string;
   readonly browserRegression?: string;
   readonly beforeVerification?: (tree: string, content: string) => void;
   readonly incompleteCheck?: (
@@ -2120,6 +2121,21 @@ async function runScopedEdit(
             input.returnFile,
           retryable: true,
         };
+      if (input.entryPrefix && input.returnFile && 'edits' in parsed) {
+        const base = proposedSources.get(input.returnFile);
+        const next = parsed.edits.get(input.returnFile);
+        if (
+          !base ||
+          next?.replace(/\r\n/g, '\n') !==
+            input.entryPrefix + '\n' + base.replace(/\r\n/g, '\n')
+        )
+          return {
+            reason:
+              'Only prepend this exact first line and one newline, preserving the original file: ' +
+              input.entryPrefix,
+            retryable: true,
+          };
+      }
       if (browserDraft && 'edits' in parsed) {
         const next = parsed.edits.get(browserDraft.path);
         if (next !== undefined) {

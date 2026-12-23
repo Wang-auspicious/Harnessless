@@ -255,6 +255,7 @@ export class ForgeRuntime {
     this.master.sessionRunner.turnMachine.reconcileInterruptedOnStartup(
       'Process restarted before turn completed',
     );
+    this.master.sessionRunner.journalStore.retireVerifiedBlockers();
     this.master.botGroups.recoverOnStartup();
     this.master.sessionRunner.restoreHostPrompts(
       (sessionId, noticePostId) =>

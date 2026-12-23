@@ -284,6 +284,8 @@ export interface BrowserRegression {
 }
 
 export interface IntegrationCheckpoint {
+  entryLink?: import('../../shared/quality-acceptance.ts').EntryLinkRepair;
+  entryLinkContinuation?: string;
   workflowId: string;
   workspace?: import('./frozen-publication.ts').FrozenPublication;
   taskTest?: string;

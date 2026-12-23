@@ -33,6 +33,7 @@ import {
   independentRetryBase,
   pinnedVerificationAllowed,
 } from '../spec-workflow/frozen-execution.ts';
+import {linkedContinuation} from '../spec-workflow/entry-link-repair.ts';
 import {isSafeRelativeFilePath} from '../spec-workflow/scoped-file-path.ts';
 import {isConfiguredVerifyCommand} from '../../shared/repository-verification.ts';
 import {scopesOverlap} from '../core/glob-scope.ts';
@@ -872,6 +873,7 @@ function routineOperation(
           );
         if (!saved) {
           if (
+            !linkedContinuation(store, threadId, state.latest) &&
             !uncommittedProposal(
               store.db,
               threadId,

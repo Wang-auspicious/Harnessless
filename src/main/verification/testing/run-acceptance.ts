@@ -28,6 +28,10 @@ import {
 } from '../../orchestration/coding-budget.ts';
 import type {TestRunReport} from '../../../shared/testing-types.ts';
 import type {RecoveryRequest} from '../../../shared/quality-acceptance.ts';
+import {
+  entryLinkProposal,
+  grantEntryLink,
+} from '../../spec-workflow/entry-link-repair.ts';
 import {release} from 'node:os';
 import {
   verificationBudget,
@@ -3241,6 +3245,7 @@ export class RunAcceptance {
         const evidence = this.latest(taskId);
         const counts: Record<string, number> = {};
         let proposal = replay?.proposal;
+        let entryLink: RecoveryRequest['entryLink'];
         let failure =
           row.detail || row.last_failure || row.failure || row.charge;
         if (row.project) {
@@ -3283,6 +3288,16 @@ export class RunAcceptance {
               dispatchId,
               frozen,
             )?.proposal;
+            if (!proposal) {
+              const link = entryLinkProposal(
+                this.store,
+                session.id,
+                repo.id,
+                frozen,
+              );
+              if (link === 'authorized') continue;
+              entryLink = link;
+            }
           }
           const event = db
             .prepare(
@@ -3328,6 +3343,7 @@ export class RunAcceptance {
                   ? 'TASK_LIMIT'
                   : budget.reason,
           replay: proposal,
+          entryLink,
           lane:
             append && (append.regression || append.scope.continuation)
               ? 'business'
@@ -3557,6 +3573,7 @@ export class RunAcceptance {
       | 'dispatchId'
       | 'runId'
       | 'replay'
+      | 'entryLink'
       | 'extension'
       | 'reportRevision'
       | 'reviewRecovery'
@@ -3595,6 +3612,8 @@ export class RunAcceptance {
         (request.limit === 'TASK_LIMIT') !== (input.limit === 'TASK_LIMIT') ||
         (request.limit === 'REPLAY_LIMIT') !==
           (input.limit === 'REPLAY_LIMIT') ||
+        sha256Canonical(input.entryLink ?? null) !==
+          sha256Canonical(request.entryLink ?? null) ||
         sha256Canonical(input.replay ?? null) !==
           sha256Canonical(request.replay ?? null)
       )
@@ -3757,6 +3776,11 @@ export class RunAcceptance {
             ).changes !== 1
         )
           return conflict('需要记录授权依据，且只能复核指定的原候选一次。');
+        return request;
+      }
+      if (request.entryLink) {
+        if (!grantEntryLink(this.store, request.entryLink))
+          return conflict('本次入口补接已授权，请核对原线程。');
         return request;
       }
       if (request.replay?.test) {
