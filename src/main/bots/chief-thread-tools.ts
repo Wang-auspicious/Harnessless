@@ -4,6 +4,7 @@ import {
 } from '../verification/testing/return-observation.ts';
 import {formalBootstrap} from '../spec-workflow/initial-verification.ts';
 import {browserDependencyReplay} from '../verification/testing/candidate-return.ts';
+import {requireTrustedTestPilot} from '../verification/testing/executor.ts';
 import type {OrchTaskRecord} from '../orchestration/types.ts';
 import {nativeScope} from '../providers/native-usage.ts';
 import {extractAtoms} from '../spec-workflow/requirement-trace.ts';
@@ -3091,25 +3092,27 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                   !currentPlan())
               )
                 conflict('增量修订许可或候选已变化。');
-              const replayGrant =
+              const pilotRetry=!!previous && !repair && frozen?.taskTest?.startsWith('npx playwright test ')===true;
+              const predecessor =
                 typeof active === 'string' &&
                 sql
                   .prepare(
-                    `SELECT b.dispatch,b.grant_detail FROM orch_dispatches d
+                    `SELECT b.dispatch,b.grant_detail,b.grant_reason FROM orch_dispatches d
                    JOIN orch_coding_budget b ON b.task=d.task_id AND b.dispatch=d.retry_of_dispatch_id
-                   WHERE d.id=? AND d.status='dispatched' AND b.grant_reason='replay'`,
+                   WHERE d.id=? AND d.status='dispatched'`,
                   )
                   .get(active);
+              const replayGrant=predecessor && predecessor.grant_reason==='replay'?predecessor:undefined;
               const browserReplay = () =>
-                replayGrant &&
+                predecessor &&
                 !repair &&
                 frozen &&
                 typeof active === 'string' &&
-                JSON.parse(String(replayGrant.grant_detail)).browserTest
+                (pilotRetry || (replayGrant && JSON.parse(String(replayGrant.grant_detail)).browserTest))
                   ? browserDependencyReplay(
                       store,
                       thread.id,
-                      String(replayGrant.dispatch),
+                      String(predecessor.dispatch),
                       frozen,
                       active,
                     )?.attestation
@@ -3135,6 +3138,9 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                       replay.test.evidenceId !== repair?.system?.evidenceId ||
                       replay.test.attempt !== restricted?.attempt ||
                       restricted.lane !== 'acceptance'
+                    : pilotRetry
+                    ? !predecessor || replayGrant || predecessor.dispatch!==replay.blocked ||
+                      source.authorizationCurrent?.()!==true
                     : !replayGrant ||
                       replayGrant.dispatch !== replay.blocked ||
                       JSON.parse(String(replayGrant.grant_detail)).digest !==
@@ -5159,6 +5165,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     }
     if (!task) return run();
     const {binding, frozen} = checkCodingScope(thread, task);
+    if (frozen?.taskTest?.startsWith('npx playwright test ')) requireTrustedTestPilot();
     const repair = frozen && failedCheckpoint(thread);
     const reopen =
       (task.status === 'completed' ||
@@ -7160,6 +7167,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             handoff.scope,
             repo.verifyCommand,
           );
+          if (plan.taskTest?.startsWith('npx playwright test ')) requireTrustedTestPilot();
           if (plan.entry)
             integrationState(
               store,

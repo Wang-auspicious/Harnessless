@@ -386,8 +386,14 @@ function frameworkCommand(plan: TestPlan, cwd: string, dir: string) {
   }
 }
 
+export const testPilotDisabled = 'The host operator must enable trusted local TestPilot execution.';
+
+export function testPilotEnabled() {
+  return process.env.HARNESSLESS_ALLOW_TRUSTED_TESTPILOT === '1';
+}
+
 export function requireTrustedTestPilot() {
-  if (process.env.HARNESSLESS_ALLOW_TRUSTED_TESTPILOT !== '1')
+  if (!testPilotEnabled())
     throw Error(
       '当前进程未启用受信任的本地 TestPilot。已保留原验收记录，请在启用本地测试的宿主中继续。',
     );
@@ -427,12 +433,7 @@ export async function executeTestSuite(
   browser?: string,
 ): Promise<TestRunReport> {
   const {runner, cwd, plan, signal, blockedCommandPatterns, target} = input;
-  if (process.env['HARNESSLESS_ALLOW_TRUSTED_TESTPILOT'] !== '1') {
-    return unexecutedTestReport(
-      plan,
-      'The host operator must enable trusted local TestPilot execution.',
-    );
-  }
+  if (!testPilotEnabled()) return unexecutedTestReport(plan, testPilotDisabled);
   if (target) {
     const url = URL.parse(target.baseUrl);
     if (

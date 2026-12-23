@@ -4,6 +4,7 @@ import {
   type ObservationProof,
 } from './return-observation.ts';
 import {returnedTestReplay, testReturnFile} from './returned-test-replay.ts';
+import {testPilotDisabled,testPilotEnabled} from './executor.ts';
 import {verifiedWorker} from '../independent-review.ts';
 import {ForgeError} from '../../../shared/errors.ts';
 import type {
@@ -733,27 +734,31 @@ export function browserDependencyReplay(
   plan: ReturnType<typeof frozenExecution>,
   active?: string,
 ) {
-  const files = nodeTestFiles(plan.taskTest ?? '');
+  const pilot=!!active && plan.taskTest?.startsWith('npx playwright test ')===true;
+  if(pilot && !testPilotEnabled())return;
+  const files = pilot ? frozenTestFiles(plan.taskTest!) : nodeTestFiles(plan.taskTest ?? '');
   if (files.length !== 1) return;
   const file = files[0]!;
   const row = store.db
     .prepare(
-      `SELECT d.id blocked,b.grant_reason,b.grant_detail,d.worktree_path,
+      `WITH mode(pilot) AS (VALUES (?))
+       SELECT d.id blocked,b.grant_reason,b.grant_detail,d.worktree_path,
        p.id source,s.tree,s.candidate,s.fingerprint,t.repo_id,t.session_id,t.scope_json,t.base_commit,
        w.id event_id,w.data_json response,json_extract(f.data_json,'$.error') fault
-     FROM chief_threads t
+     FROM mode CROSS JOIN chief_threads t
      JOIN orch_dispatches d ON d.id=? AND d.task_id=t.orca_task_id AND d.status='failed'
        AND d.attempt_number<? AND d.worktree_path=t.worktree_path
        AND d.completed_at IS NOT NULL AND d.capability_revoked_at IS NOT NULL
      JOIN orch_coding_budget b ON b.dispatch=d.id AND b.task=d.task_id AND b.owner=t.bot_id
-       AND b.failure='blocked' AND b.candidate IS NULL AND b.tree IS NULL AND b.lane='business'
+       AND (mode.pilot OR (b.failure='blocked' AND b.candidate IS NULL AND b.tree IS NULL AND b.lane='business'))
        AND b.project=t.repo_id AND b.workflow=? AND b.card=? AND b.fingerprint=?
      JOIN orch_dispatches p ON p.task_id=d.task_id AND p.run_id=d.run_id
-       AND p.attempt_number<d.attempt_number AND p.worktree_path=d.worktree_path AND p.assignee_handle=d.assignee_handle
+       AND (p.attempt_number<d.attempt_number OR (mode.pilot AND p.id=d.id))
+       AND p.worktree_path=d.worktree_path AND p.assignee_handle=d.assignee_handle
        AND p.provider_key=d.provider_key AND p.status='failed' AND p.capability_revoked_at IS NOT NULL
      JOIN orch_coding_budget s ON s.dispatch=p.id AND s.task=b.task AND s.project=b.project
        AND s.workflow=b.workflow AND s.card=b.card AND s.fingerprint=b.fingerprint AND s.owner=b.owner
-       AND s.failure='verification' AND s.grant_reason IS NULL
+       AND s.failure=CASE WHEN mode.pilot THEN 'diagnosis' ELSE 'verification' END AND s.grant_reason IS NULL
      JOIN chief_thread_events w ON w.thread_id=t.id AND w.kind='worker-response'
        AND json_extract(w.data_json,'$.dispatchId')=p.id AND json_extract(w.data_json,'$.agent')=b.owner
      JOIN chief_thread_events f ON f.thread_id=t.id AND f.kind='worker-failed' AND f.id>w.id
@@ -771,16 +776,18 @@ export function browserDependencyReplay(
          WHERE x.task_id=d.task_id AND x.run_id=d.run_id AND x.attempt_number BETWEEN p.attempt_number+1 AND d.attempt_number
            AND x.status='failed' AND x.provider_key=d.provider_key AND x.worktree_path=d.worktree_path
            AND x.assignee_handle=d.assignee_handle AND x.capability_revoked_at IS NOT NULL
-           AND gap.failure='blocked' AND gap.tree IS NULL AND gap.candidate IS NULL AND gap.fingerprint=b.fingerprint
-           AND (x.id=d.id OR gap.grant_reason='progress'))
+            AND (gap.failure='blocked' OR (mode.pilot AND gap.failure='edit'))
+            AND gap.tree IS NULL AND gap.candidate IS NULL AND gap.fingerprint=b.fingerprint
+            AND (x.id=d.id OR gap.grant_reason='progress' OR (mode.pilot AND gap.grant_reason IS NULL)))
        AND NOT EXISTS(SELECT 1 FROM chief_thread_events e WHERE e.thread_id=t.id
          AND e.kind IN ('worker-end','frozen-integration','node-repair'))
-       AND (d.id=t.dispatch_id OR EXISTS(SELECT 1 FROM orch_dispatches x
+        AND ((NOT mode.pilot AND d.id=t.dispatch_id) OR EXISTS(SELECT 1 FROM orch_dispatches x
          WHERE x.id=t.dispatch_id AND x.task_id=d.task_id AND x.retry_of_dispatch_id=d.id
          AND x.run_id=d.run_id AND x.attempt_number=d.attempt_number+1 AND x.status='dispatched'
          AND x.provider_key=d.provider_key AND x.worktree_path=d.worktree_path))`,
     )
     .get(
+      Number(pilot),
       blocked,
       taskLimit,
       plan.workflowId,
@@ -793,10 +800,15 @@ export function browserDependencyReplay(
     !row ||
     typeof row.base_commit !== 'string' ||
     typeof row.fault !== 'string' ||
-    !row.fault.includes(plan.taskTest!) ||
-    projectManagesDependencies(String(row.worktree_path))
+    !row.fault.includes(plan.taskTest!)
   )
     return;
+  if(pilot){
+    if(!row.fault.split(/\r?\n/).includes(testPilotDisabled)) return;
+    return savedProposalReplay(store,row,row.base_commit,
+      ['trusted-testpilot',thread,active,plan.taskTest,row.fault],false,file,true);
+  }
+  if(projectManagesDependencies(String(row.worktree_path)))return;
   const missing =
     /^Error \[ERR_MODULE_NOT_FOUND\]: Cannot find package '(@playwright\/test|playwright|playwright-core)' imported from (.+)$/m.exec(
       row.fault,
@@ -826,6 +838,7 @@ function savedProposalReplay(
   basis: readonly unknown[],
   offer: boolean,
   browserTest?: string,
+  pilot = false,
 ) {
   if (
     typeof row.tree !== 'string' ||
@@ -863,7 +876,7 @@ function savedProposalReplay(
     !saved.edits.every(
       e =>
         saved.authorizedPaths.includes(e.path) &&
-        (e.path === browserTest || dependencySource(e.path)) &&
+        (e.path === browserTest || dependencySource(e.path) || (pilot && e.path==='test.md')) &&
         e.sha256 === sha256Text(e.content),
     )
   )
@@ -880,9 +893,11 @@ function savedProposalReplay(
         )
       )
         return;
-      const runtime = browserCheckRuntime(script.content);
-      if (!runtime) return;
-      basis = [...basis, browserTest, runtime.identity];
+      if(!pilot){
+        const runtime = browserCheckRuntime(script.content);
+        if (!runtime) return;
+        basis = [...basis, browserTest, runtime.identity];
+      }
     } catch {
       return;
     }
@@ -909,15 +924,17 @@ function savedProposalReplay(
   };
   const blocked = String(row.blocked);
   if (row.grant_reason === null && offer) return {blocked, proposal};
-  if (row.grant_reason !== 'replay') return;
-  const grant = JSON.parse(String(row.grant_detail));
-  if (
-    grant.digest !== digest ||
-    grant.source !== row.source ||
-    grant.browserTest !== browserTest ||
-    grant.tree !== row.tree
-  )
-    return invalid();
+  if(!pilot){
+    if (row.grant_reason !== 'replay') return;
+    const grant = JSON.parse(String(row.grant_detail));
+    if (
+      grant.digest !== digest ||
+      grant.source !== row.source ||
+      grant.browserTest !== browserTest ||
+      grant.tree !== row.tree
+    )
+      return invalid();
+  }
   return {
     blocked,
     proposal,
