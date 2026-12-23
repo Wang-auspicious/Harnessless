@@ -146,6 +146,10 @@ test('test edits cannot remove assertions, lower thresholds or skip failures', (
   assert.match(browserDraftIssue(suite, fixed, false)!, /append/);
   assert.equal(browserDraftIssue(suite, fixed, true), undefined);
   assert.match(
+    browserDraftIssue(suite, fixed, true, ['list'])!,
+    /passing case/,
+  );
+  assert.match(
     browserDraftIssue(suite, fixed.replace('Count(3)', 'Count(1)'), true)!,
     /toHaveCount\(3\)/,
   );
