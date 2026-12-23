@@ -155,6 +155,7 @@ export function frozenExecution(
   const command = task.verifyCommand ?? initial?.command ?? '';
   const tests = frozenTestFiles(command);
   const dependencies = taskDependencies(task, rows);
+  const dependents = rows.filter(row => row.deps.includes(task.id));
   const migration =
     entry &&
     card.includes(command) &&
@@ -243,6 +244,7 @@ export function frozenExecution(
         ]
       : [],
     dependencies,
+    dependents,
     conflictPort:
       initial && !initial.http && initial.scripts?.start === 'node server.mjs'
         ? fixedLoopbackPort(card, qa)
@@ -257,14 +259,12 @@ export function frozenExecution(
       card,
       ...(wf.userInput
         ? {
-            readOnlyDependents: rows
-              .filter(row => row.deps.includes(task.id))
-              .map(row => ({
-                id: row.id,
-                scope: row.scope,
-                requirements: row.reqIds,
-                verification: row.verifyCommand,
-              })),
+            readOnlyDependents: dependents.map(row => ({
+              id: row.id,
+              scope: row.scope,
+              requirements: row.reqIds,
+              verification: row.verifyCommand,
+            })),
           }
         : {}),
       documents: [{name: 'test.md', content: qa}, ...documents],

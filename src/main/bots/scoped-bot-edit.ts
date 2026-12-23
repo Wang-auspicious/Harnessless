@@ -1941,6 +1941,7 @@ async function runScopedEdit(
       input.frozen
         ? JSON.stringify({
             taskId: input.frozen.taskId,
+            taskCode: input.frozen.task.id,
             phase: previous || input.repair ? 'repair' : 'implementation',
             execution: useNativeWorktreeTools ? 'native' : 'proposal',
             verification: {
@@ -1948,9 +1949,7 @@ async function runScopedEdit(
               command: input.frozen.task.verifyCommand,
             },
             upstream: [...input.frozen.dependencies],
-            downstream: input.frozen.rows
-              .filter(row => row.deps.includes(input.frozen!.taskId))
-              .map(row => row.id),
+            downstream: input.frozen.dependents.map(row => row.id),
             candidate: previous?.threadId,
           })
         : '',
