@@ -599,10 +599,10 @@ test('source decisions, atomic coverage and evidence are bound to the original p
         files: [],
       },
     };
-    assert.equal(
-      workerObligations(frozen, prd(lines), ['REQ-01'])?.obligations.length,
-      3,
-    );
+    const input = workerObligations(frozen, prd(lines), ['REQ-01'])!;
+    assert.equal(input.obligations.length, 3);
+    assert.ok(!input.narrative.includes('```source-map'));
+    assert.ok(input.narrative.includes('REQ-01'));
     assert.throws(
       () =>
         workerObligations(frozen, prd(lines.replace('export', 'transfer')), [

@@ -198,6 +198,13 @@ export function frozenExecution(
     ),
     markdown.replace(/^(- \[)x\]/gm, '$1 ]'),
   ]);
+  const prd = documents.find(d => d.name === 'prd.md');
+  const {narrative, ...userRequirements} = workerObligations(
+    wf,
+    prd?.content ?? '',
+    task.reqIds,
+  ) ?? {narrative: undefined};
+  if (prd && narrative !== undefined) prd.content = narrative;
   const testsPlan =
     wf.userInput && wf.acceptancePlan
       ? workflowTestPlan(wf, wf.userInput.sessionId)
@@ -251,11 +258,7 @@ export function frozenExecution(
         : undefined,
     card,
     context: JSON.stringify({
-      userRequirements: workerObligations(
-        wf,
-        documents.find(d => d.name === 'prd.md')?.content ?? '',
-        task.reqIds,
-      ),
+      userRequirements: wf.userInput ? userRequirements : undefined,
       card,
       ...(wf.userInput
         ? {

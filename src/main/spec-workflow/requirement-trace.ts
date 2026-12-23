@@ -328,6 +328,8 @@ export function workerObligations(
       409,
     );
   return {
+    narrative: extracted.prd,
+    dispositions: extracted.dispositions,
     policy: inputPolicy,
     digest: w.userInput.digest,
     obligations: extracted.atoms.filter(a => reqs.includes(a.requirement)),
