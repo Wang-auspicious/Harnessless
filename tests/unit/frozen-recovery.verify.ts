@@ -15,6 +15,7 @@ import {
   reportedMissingDraft,
 } from '../../src/main/bots/scoped-bot-edit.ts';
 import {
+  advanceRepairBase,
   dependencySource,
   reportedSourceDefect,
   parseRecovery,
@@ -22,6 +23,26 @@ import {
   reserveRecovery,
   recoveryHash,
 } from '../../src/main/bots/frozen-recovery.ts';
+
+test('a repaired thread keeps the verified base across retries and rejects stale dispatches', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    initChiefThreadSchema(db);
+    db.exec(
+      "CREATE TABLE v4_master_sessions(id TEXT PRIMARY KEY); INSERT INTO v4_master_sessions VALUES('s'); INSERT INTO chief_threads(id,session_id,repo_id,bot_id,title,goal,mode,status,scope_json,updated_at,dispatch_id,base_commit) VALUES ('a','s','p','builder','task','g','coding','running','[]','now','d2','old')",
+    );
+    assert.equal(advanceRepairBase(db, 'a', 'd1', 'old', 'wrong'), false);
+    assert.equal(advanceRepairBase(db, 'a', 'd2', 'old', 'new'), true);
+    assert.equal(advanceRepairBase(db, 'a', 'd2', 'old', 'wrong'), false);
+    assert.equal(
+      db.prepare("SELECT base_commit FROM chief_threads WHERE id='a'").get()
+        ?.base_commit,
+      'new',
+    );
+  } finally {
+    db.close();
+  }
+});
 
 test('QA source repair binds the exact request, revision, owner and production file', () => {
   const rev = 'a'.repeat(40);

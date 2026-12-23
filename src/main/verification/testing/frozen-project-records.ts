@@ -65,6 +65,8 @@ export function frozenProjectRecord(
       basename(root),
       root,
       new Date(stamp),
+      !projectFiles.includes('package.json') ||
+        wf.grounding.probes.structure.configFiles.includes('package.json'),
     );
     if (content === template || kind !== 'CONTEXT.md')
       return content === template;

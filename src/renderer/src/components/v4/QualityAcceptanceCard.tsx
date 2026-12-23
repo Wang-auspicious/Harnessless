@@ -803,9 +803,9 @@ function AcceptanceCard({
     !historyReport &&
     card.status === 'REVIEW_REQUIRED' &&
     Boolean(window.harnessless?.resolveQualityAcceptance);
-  const options = card.criteria.filter(c =>
-    card.returnableCriteria?.includes(c.id),
-  );
+  const options = card.criteria
+    .filter(c => card.returnableCriteria?.includes(c.id))
+    .map(c => ({...c, taskId: card.returnTaskCodes?.[c.id] ?? c.taskId}));
   const canReturn =
     ready ||
     (!historyReport &&

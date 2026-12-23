@@ -26,6 +26,7 @@ import {
   recoveryStep,
 } from '../orchestration/coding-budget.ts';
 import {
+  advanceRepairBase,
   dependencySource,
   uncommittedProposal,
   recoveryHash,
@@ -2502,11 +2503,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     if (
       link &&
       thread.baseCommit !== expected &&
-      sql
-        .prepare(
-          'UPDATE chief_threads SET base_commit=? WHERE id=? AND base_commit=? AND dispatch_id=?',
-        )
-        .run(expected, thread.id, previous, link.dispatchId).changes !== 1
+      !advanceRepairBase(sql, thread.id, link.dispatchId, previous, expected)
     )
       conflict('入口接入后原线程状态已变化。');
   }
@@ -2853,6 +2850,11 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           state.latest?.systemRepair?.issueId.startsWith('qa-')
         ) {
           const path = thread.worktreePath;
+          const dispatch = sql
+            .prepare('SELECT dispatch_id FROM chief_threads WHERE id=?')
+            .get(thread.id)?.dispatch_id;
+          if (typeof dispatch !== 'string' || !dispatch)
+            conflict('Missing recovery dispatch.');
           await git.git(path, [
             '--no-replace-objects',
             '--literal-pathspecs',
@@ -2883,6 +2885,16 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             '--no-overwrite-ignore',
             latestBase,
           ]);
+          if (
+            (await git.git(path, ['rev-parse', 'HEAD'])).trim() !==
+              latestBase ||
+            !currentPlan() ||
+            integration(thread, frozen).latest?.commit !== latestBase ||
+            !advanceRepairBase(sql, thread.id, dispatch, head, latestBase)
+          )
+            conflict(
+              'Recovery dispatch or integration changed during fast-forward.',
+            );
           event(thread.id, 'repair-base', {
             from: head,
             commit: latestBase,

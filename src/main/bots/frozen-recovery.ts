@@ -3,6 +3,22 @@ import {isSafeRelativeFilePath} from '../spec-workflow/scoped-file-path.ts';
 import {isProtectedVerificationPath} from '../verification/write-isolation-and-risk.ts';
 import {createHash} from 'node:crypto';
 
+export function advanceRepairBase(
+  db: DatabaseSync,
+  threadId: string,
+  dispatchId: string,
+  previous: string,
+  expected: string,
+) {
+  return (
+    db
+      .prepare(
+        'UPDATE chief_threads SET base_commit=? WHERE id=? AND base_commit=? AND dispatch_id=?',
+      )
+      .run(expected, threadId, previous, dispatchId).changes === 1
+  );
+}
+
 export function dependencySource(file: string, inputs?: readonly string[]) {
   return (
     isSafeRelativeFilePath(file) &&

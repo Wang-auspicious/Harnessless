@@ -309,6 +309,7 @@ export function buildBaselineTemplate(
   projectName: string,
   workspacePath?: string,
   generatedAt = new Date(),
+  includePackageScripts = true,
 ): string {
   const now = generatedAt.toISOString();
   switch (kind) {
@@ -343,7 +344,7 @@ updated_at: ${now}
             .map(e => '- ' + e.name + '/')
         : [];
       let scripts: string[] = [];
-      if (workspacePath) {
+      if (workspacePath && includePackageScripts) {
         try {
           const file = join(workspacePath, 'package.json');
           const stat = lstatSync(file, {throwIfNoEntry: false});
