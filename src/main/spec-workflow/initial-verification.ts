@@ -296,12 +296,47 @@ export function bootstrapTaskIssues(
   }
   for (const t of rows) {
     const scope = t.scope ?? [];
+    const upstream = taskDependencies(t, rows);
+    if (upstream.has(t.id))
+      errors.push(
+        t.id + ' dependency cycle. Order producers before consumers.',
+      );
+    for (const dep of t.deps)
+      if (!rows.some(row => row.id === dep))
+        errors.push(t.id + ' unknown dependency ' + dep);
+    for (const other of rows) {
+      if (other === t || upstream.has(other.id)) continue;
+      const shared = scope.filter(file => other.scope?.includes(file));
+      if (
+        shared.length &&
+        !taskDependencies(other, rows).has(t.id) &&
+        other.lineNumber < t.lineNumber
+      )
+        errors.push(
+          t.id +
+            ' and ' +
+            other.id +
+            ' have unordered writes to ' +
+            shared.join(', ') +
+            '. Assign one owner or order the writers with deps.',
+        );
+      const reads = t.inputs?.filter(file => other.scope?.includes(file));
+      if (reads?.length && !taskDependencies(other, rows).has(t.id))
+        errors.push(
+          t.id +
+            ' reads ' +
+            reads.join(', ') +
+            ' written by ' +
+            other.id +
+            '. Declare ordering or separate the inputs.',
+        );
+    }
     const files = frozenTestFiles(t.verifyCommand ?? '');
     const documentation = inheritedTests(
       t.verifyCommand ?? '',
       scope,
       rows,
-      taskDependencies(t, rows),
+      upstream,
     );
     const unmatched = scope.filter(
       file => protectedTestPath(file) && !files.includes(file),

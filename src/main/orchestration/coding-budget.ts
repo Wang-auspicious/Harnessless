@@ -39,7 +39,11 @@ export function classifyFailure(
   )
     return 'context';
   if (/原仓库基线相同|提案没有修改/.test(error)) return 'edit';
-  if (/EMPTY_PROPOSAL|INVALID_EDIT_FORMAT|OUTPUT_TRUNCATED/.test(error))
+  if (
+    /EMPTY_PROPOSAL|INVALID_EDIT_FORMAT|OUTPUT_TRUNCATED|INVALID_JSON/.test(
+      error,
+    )
+  )
     return 'protocol';
   if (/ECONNRESET|ETIMEDOUT|EAI_AGAIN|spawn .*ENOENT/.test(error))
     return 'infrastructure';
@@ -165,7 +169,32 @@ export function codingBudget(db: DatabaseSync, task: string) {
       )
       .get(task)?.n,
   );
-  return budgetState(rows, total);
+  const state = budgetState(rows, total);
+  const last = rows.at(-1)!;
+  if (
+    state.reason !== 'NO_PROGRESS' ||
+    last.failure !== 'context' ||
+    last.candidate ||
+    last.status !== 'failed' ||
+    !state.remaining[state.lane]
+  )
+    return state;
+  const dependency = db
+    .prepare(
+      `SELECT u.id FROM orch_dispatches d
+    JOIN orch_tasks t ON t.id=d.task_id AND t.run_id=d.run_id
+    JOIN json_each(t.deps_json) dep
+    JOIN orch_tasks u ON u.id=dep.value AND u.run_id=t.run_id AND u.status='completed'
+    JOIN orch_coding_budget original ON original.dispatch=d.id AND original.task=t.id
+    JOIN orch_coding_budget b ON b.task=u.id AND b.project=original.project AND b.workflow=original.workflow AND b.fingerprint=original.fingerprint
+    JOIN orch_dispatches done ON done.id=b.dispatch AND done.task_id=u.id AND done.status='completed'
+    WHERE d.id=? AND b.candidate IS NOT NULL AND b.tree IS NOT NULL AND b.failure IS NULL
+    AND done.completed_at>d.completed_at AND d.capability_revoked_at IS NOT NULL LIMIT 1`,
+    )
+    .get(last.dispatch);
+  return dependency
+    ? {...state, reason: null, completedDependency: String(dependency.id)}
+    : state;
 }
 
 // A projected frozen card and the scheduling task have distinct IDs. The

@@ -390,8 +390,16 @@ function projectChiefRow(
         ? row.priority
         : 'medium',
     status,
-    activeTool,
-    activeOperation: operation,
+    activeTool: ['running', 'starting', 'monitoring', 'stalled'].includes(
+      status,
+    )
+      ? activeTool
+      : null,
+    activeOperation: ['running', 'starting', 'monitoring', 'stalled'].includes(
+      status,
+    )
+      ? operation
+      : null,
     lastSummary,
     error: errorText,
     branch,

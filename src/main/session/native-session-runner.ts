@@ -90,6 +90,7 @@ import {
 } from '../providers/native-provider-prompts.ts';
 import {existsSync, statSync} from 'node:fs';
 import {isAbsolute, join} from 'node:path';
+import {engineeringSkill} from '../bots/engineering-brief.ts';
 import type {BotWorkspaceStore} from '../bots/bot-workspace.ts';
 import {
   checkFrontendPrototypeStage,
@@ -1306,7 +1307,7 @@ export class NativeSessionRunner {
       '  * After an asynchronous dispatch, continue independent work if any, then end the turn. The host wakes you on completion. NEVER run `sleep` or poll for a worker.',
       '  * Multi-Bot Discussion Groups: when architectural alignment, cross-role trade-offs, or multi-perspective review is needed, call `group_convene(name, memberBotIds, repoId, replyMode="all", initialMessage)` so participating Bots read real code in their own native CLI sessions and debate concretely.',
       '  * Treat implementation eligibility separately from formal acceptance. A finding on another task, incomplete material, or an unrelated pending decision does not invalidate an authorized ready assignment.',
-      '- For an explicitly requested formal handoff, follow draftDispatch through tasks_and_test and freeze, then use only orchTaskId. Never combine orchTaskId with assignments or targetFiles. For implementation in an approved low-risk scope, inspect spec_workflow_run status.localTasks first. Dispatch requested tasks and corrections for the same owner together using thread_spawn with the repoId, owner as botId, threadKind="engineering", autoStart=true, title, goal, and assignments=[{workflowId,code}]. Include the requested downstream assignments with their dependencies. When an existing publication needs an edit, add correction={threadId,publication,instruction} to that assignment using its current IDs and the specific defect. The host starts disjoint work together, checks new publications, returns failures to the author and releases selected successors. Do not repeat steps with current receipts. Keep a busy owner free of duplicate home messages. Resolve listed reasons before retrying. Use registered tests to verify behavior. Leave excluded files unchanged.',
+      '- For an explicitly requested formal handoff, follow draftDispatch through tasks_and_test and freeze, then use only orchTaskId. Never combine orchTaskId with assignments or targetFiles. For implementation in an approved low-risk scope, inspect spec_workflow_run status.localTasks first. Dispatch requested tasks and corrections for the same owner together using thread_spawn with the repoId, owner as botId, threadKind="engineering", autoStart=true, title, goal, and assignments=[{workflowId,code}]. Include the requested downstream assignments with their dependencies. Only for status.localTasks, when an existing implementation publication needs an edit, add correction={threadId,publication,instruction} to that assignment using its current IDs and the specific defect. The host starts disjoint work together, checks new publications, returns failures to the author and releases selected successors. Do not repeat steps with current receipts. Keep a busy owner free of duplicate home messages. Resolve listed reasons before retrying. Use registered tests to verify behavior. Leave excluded files unchanged.',
       '- The registered project summary is available via repo_inspect(repoId, view="summary"). Ground performs the filesystem probe for a new change. Use the matching workflow ID on resume.',
       '- Tool boundary: for repo inspection, OpenSpec workflow (ground/review/revise/freeze), worker dispatch, and verification, ONLY use Harnessless host tools or native coding tools—never invoke unrelated external MCP servers (such as node_repl or desktop-automation tools).',
       '- Respect the requested stopping point. When the user requests only partial deliverables, finish at that stage and report the published files. Start subsequent review, freeze, or implementation only when it belongs to the requested outcome.',
@@ -3098,7 +3099,7 @@ export class NativeSessionRunner {
             ? {format: authorInstructions(dir + next.file)}
             : {}),
           instruction:
-            'Publish this file. Follow draftDispatch from its receipt directly. The host supplies versioned read-only sources. Stop at spec for a requirements-only request.',
+            'The file limit applies only to this writer. Preserve the full project scope in the document. Correct a draft via thread_steer on the existing thread, never assignments. Publish this file. Follow draftDispatch from its receipt directly. The host supplies versioned read-only sources. Stop at spec for a requirements-only request.',
         };
       };
       const executionReceipts = new Map<
@@ -3619,6 +3620,7 @@ export class NativeSessionRunner {
           .join(' · ');
         const description = phase ? label : rawDescription;
         const toolStartedAt = Date.now();
+        let decisionWaitMs = 0;
         let executionStartedAt: number | undefined;
         let stage = 'policy';
         let permission = 'pending';
@@ -3650,6 +3652,7 @@ export class NativeSessionRunner {
               stage,
               status,
               elapsedMs: Date.now() - toolStartedAt,
+              decisionWaitMs,
               executionMs:
                 executionStartedAt === undefined
                   ? undefined
@@ -3755,6 +3758,10 @@ export class NativeSessionRunner {
                 }),
               );
             }
+            if (hostPermission.invalidLocalAssignment(toolName, args))
+              throw Error(
+                'INVALID_LOCAL_ASSIGNMENT: No worker started. assignments accepts only status.localTasks codes. For a draft correction use thread_steer with the original author threadId, action=continue and the specific instruction. For new documents follow draftDispatch.targetFiles. Frozen work uses orchTaskId.',
+              );
             if (hostPermission.blockedReview(toolName, args))
               throw Error(
                 JSON.stringify({
@@ -3963,25 +3970,30 @@ export class NativeSessionRunner {
               (cliId === 'codex' || cliId === 'pi')
                 ? this.approvalStamp(session, toolName, args)
                 : undefined;
-            await askHostPermission(
-              session.id,
-              cwd,
-              toolName,
-              args,
-              prompt => {
-                if (stamp && prompt.status === 'pending')
-                  resumable.set(prompt.id, {
-                    stamp,
-                    tool: toolName,
-                    args,
-                    callId: effectiveCallId,
-                    cliId,
-                    model,
-                  });
-                handleNativePrompt(prompt);
-              },
-              signal,
-            );
+            const waitStarted = Date.now();
+            try {
+              await askHostPermission(
+                session.id,
+                cwd,
+                toolName,
+                args,
+                prompt => {
+                  if (stamp && prompt.status === 'pending')
+                    resumable.set(prompt.id, {
+                      stamp,
+                      tool: toolName,
+                      args,
+                      callId: effectiveCallId,
+                      cliId,
+                      model,
+                    });
+                  handleNativePrompt(prompt);
+                },
+                signal,
+              );
+            } finally {
+              decisionWaitMs += Date.now() - waitStarted;
+            }
             signal?.throwIfAborted();
             if (
               !isCurrent() ||
@@ -4417,19 +4429,6 @@ export class NativeSessionRunner {
                 const reqs = Array.isArray(args.requirements)
                   ? (args.requirements as readonly ReqRequirementSpec[])
                   : undefined;
-                const rawPlan =
-                  args.acceptancePlan && typeof args.acceptancePlan === 'object'
-                    ? (args.acceptancePlan as Record<string, unknown>)
-                    : undefined;
-                const validAcceptancePlan =
-                  rawPlan &&
-                  Array.isArray(rawPlan.criteria) &&
-                  rawPlan.policy &&
-                  typeof rawPlan.policy === 'object'
-                    ? (rawPlan as Parameters<
-                        SpecWorkflowService['startWorkflow']
-                      >[0]['acceptancePlan'])
-                    : undefined;
                 if (scope && records.length)
                   throw Error('Use the current independent workflow ID.');
                 const wf = await specWorkflows.startWorkflow({
@@ -4440,7 +4439,6 @@ export class NativeSessionRunner {
                   sourcePost,
                   rawRequest,
                   requirements: reqs,
-                  acceptancePlan: validAcceptancePlan,
                   nonGoals: Array.isArray(args.nonGoals)
                     ? args.nonGoals.map(String)
                     : undefined,
@@ -4886,26 +4884,31 @@ export class NativeSessionRunner {
                         ? this.approvalStamp(session, toolName, args, revision)
                         : undefined;
                     const waitStarted = Date.now();
-                    await askSpecSignoff(
-                      session.id,
-                      currentWf.changeId,
-                      `${currentWf.rawRequest.slice(0, 300)} · 第 ${currentWf.reviewRounds.length} 轮评审 · ${currentWf.generatedFiles.length} 份登记文件 · ${revision.slice(0, 12)}`,
-                      prompt => {
-                        if (stamp && prompt.status === 'pending')
-                          resumable.set(prompt.id, {
-                            stamp,
-                            tool: toolName,
-                            args,
-                            callId: effectiveCallId,
-                            cliId,
-                            model,
-                            signoffRevision: revision,
-                          });
-                        handleNativePrompt(prompt);
-                      },
-                      signal,
-                    );
-                    executionStartedAt += Date.now() - waitStarted;
+                    try {
+                      await askSpecSignoff(
+                        session.id,
+                        currentWf.changeId,
+                        `${currentWf.rawRequest.slice(0, 300)} · 第 ${currentWf.reviewRounds.length} 轮评审 · ${currentWf.generatedFiles.length} 份登记文件 · ${revision.slice(0, 12)}`,
+                        prompt => {
+                          if (stamp && prompt.status === 'pending')
+                            resumable.set(prompt.id, {
+                              stamp,
+                              tool: toolName,
+                              args,
+                              callId: effectiveCallId,
+                              cliId,
+                              model,
+                              signoffRevision: revision,
+                            });
+                          handleNativePrompt(prompt);
+                        },
+                        signal,
+                      );
+                    } finally {
+                      const waited = Date.now() - waitStarted;
+                      executionStartedAt += waited;
+                      decisionWaitMs += waited;
+                    }
                   }
                   signal?.throwIfAborted();
                   if (
@@ -5272,7 +5275,10 @@ export class NativeSessionRunner {
             input: compactInput,
             output: displayOutput,
             summary: resultLabel,
-            durationMs: Date.now() - toolStartedAt,
+            durationMs: Math.max(
+              0,
+              Date.now() - toolStartedAt - decisionWaitMs,
+            ),
             ok,
           });
           trace(
@@ -5326,7 +5332,10 @@ export class NativeSessionRunner {
             output: clipText(errMessage, 800),
             summary:
               (language === 'zh-CN' ? '工具异常 · ' : 'Tool error · ') + label,
-            durationMs: Date.now() - toolStartedAt,
+            durationMs: Math.max(
+              0,
+              Date.now() - toolStartedAt - decisionWaitMs,
+            ),
             ok: false,
           });
           throw error;
@@ -6035,6 +6044,9 @@ export class NativeSessionRunner {
       const hostToolsOnly =
         managedProject && !!projectReader && !frozenTasks.length;
       const systemPrompt =
+        (managedProject && !turn.readOnly
+          ? engineeringSkill('coordination') + '\n'
+          : '') +
         this.buildSystemPrompt({
           hostToolsOnly,
           session,
@@ -6506,7 +6518,9 @@ export class NativeSessionRunner {
                 // An MCP caller may give up before the host settles its review.
                 await settleHostCalls();
                 const continuation =
-                  reply.providerInterruption && cliId === 'codex'
+                  (reply.providerInterruption ||
+                    (reply.timedOut && !reply.aborted)) &&
+                  cliId === 'codex'
                     ? recoveryContext()
                     : '';
                 if (

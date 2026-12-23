@@ -443,6 +443,10 @@ export function acceptancePlanBlock(test: string) {
         'test.md',
         {
           position: position === undefined ? undefined : Number(position),
+          atEnd:
+            Number(position) === length ||
+            (error instanceof SyntaxError &&
+              /unexpected end/i.test(error.message)),
           length,
         },
         'Correct the JSON syntax in the acceptance-plan block. Check balanced braces, arrays and quotes' +
@@ -452,6 +456,59 @@ export function acceptancePlanBlock(test: string) {
     }
   }
   return source;
+}
+
+export function inheritDraftCoverage(before: string, after: string) {
+  let prior: Fields, next: Fields;
+  try {
+    prior = record(acceptancePlanBlock(before));
+    next = record(acceptancePlanBlock(after));
+  } catch {
+    return after;
+  }
+  if (
+    !Array.isArray(prior.criteria) ||
+    !Array.isArray(next.criteria) ||
+    !next.criteria.length
+  )
+    return after;
+  const incoming = new Set(next.criteria.map(c => record(c).id));
+  const ids = prior.criteria.map(c => record(c).id);
+  if (
+    !ids.some(id => incoming.has(id)) ||
+    new Set(ids).size !== ids.length ||
+    ids.some(id => typeof id !== 'string')
+  )
+    return after;
+  const omitted = prior.criteria.filter(c => !incoming.has(record(c).id));
+  if (!omitted.length) return after;
+  const tasks = record(record(next.policy).tasks);
+  const oldTasks = record(record(prior.policy).tasks);
+  for (const c of omitted) {
+    const id = String(record(c).id);
+    for (const [name, suite] of Object.entries(oldTasks)) {
+      const old = record(suite);
+      const cases = record(old.acceptanceCases);
+      if (!Object.hasOwn(cases, id)) continue;
+      if (!Object.hasOwn(tasks, name)) {
+        if (!/^[\w.-]+\/[\w.-]+$/.test(name)) return after;
+        tasks[name] = {...old, acceptanceCases: {}};
+      }
+      const target = record(tasks[name]);
+      const bindings = record(target.acceptanceCases);
+      if (!Object.hasOwn(bindings, id))
+        target.acceptanceCases = {...bindings, [id]: cases[id]};
+    }
+  }
+  next.criteria.push(...omitted);
+  return after.replace(
+    /^([ \t]*\x60{3}acceptance-plan[ \t]*\r?\n)[\s\S]*?^([ \t]*\x60{3}[ \t]*\r?$)/m,
+    (_, start, end) =>
+      start +
+      JSON.stringify(next) +
+      (start.endsWith('\r\n') ? '\r\n' : '\n') +
+      end,
+  );
 }
 
 const ac = dslString(64, 1, /^AC-[A-Za-z0-9][\w.-]*$/);
@@ -494,7 +551,7 @@ const planRevision = dslObject({
       files: dslArray(dslString(200, 1), 1, 20),
       cases: dslArray(dslObject({id: ac, title: dslString(250, 1)}), 0, 100),
     }),
-    1,
+    0,
     40,
   ),
 });
@@ -547,7 +604,7 @@ export function acceptanceRevision(w: RequirementSpecWorkflow, text: string) {
         : '') +
       'Revise the existing QA draft as structured JSON. Author the complete Markdown narrative without YAML or an acceptance-plan block. Include exact verification commands, independent responsibilities, executable assertions and evidence. The host preserves the header, IDs, original source links, all registered criteria and policy settings. Supply conditions only for disputed AC IDs ' +
       JSON.stringify([...disputed.keys()]) +
-      '. For each disputed machine assertion put the full strengthened condition in conditions. A narrative change alone leaves the executable contract unchanged. Keep each existing test title verbatim. An AC can have additional checks in downstream integration suites for the same requirement. Use [] when unchanged. For a new obligation add an explicit criterion with sourceIds under additions, otherwise []. Return all original suites under their exact names, framework and level with the current task file paths. The host retains their original AC mappings and titles in each suite. Use cases:[] for no additions; list only additional checks with exact IDs and test titles. Additional Module/Name suites may have empty cases for supplementary checks. Map ui only to Playwright. Retain legacy human_visual entries as context only. Use executable assertions for new acceptance checks. Never add a manual replay, screenshot or recording requirement. Do not move or rename existing assertions. Never invent evidence. No tools. Schema: ' +
+      '. For each disputed machine assertion put the full strengthened condition in conditions. A narrative change alone leaves the executable contract unchanged. Keep each existing test title verbatim. An AC can have additional checks in downstream integration suites for the same requirement. Use [] when unchanged. For a new obligation add an explicit criterion with sourceIds under additions, otherwise []. Omitted suites are inherited unchanged. Return only changed suites under their exact names, framework and level with the current task file paths. The host retains their original AC mappings and titles in each suite. Use cases:[] for no additions; list only additional checks with exact IDs and test titles. Additional Module/Name suites may have empty cases for supplementary checks. Map ui only to Playwright. Retain legacy human_visual entries as context only. Use executable assertions for new acceptance checks. Never add a manual replay, screenshot or recording requirement. Do not move or rename existing assertions. Never invent evidence. No tools. Schema: ' +
       JSON.stringify(planRevision.json),
     render(raw: unknown) {
       const {narrative, conditions, additions, suites} =
@@ -635,7 +692,7 @@ export function acceptanceRevision(w: RequirementSpecWorkflow, text: string) {
       const missing = Object.keys(tasks).filter(
         name => !Object.hasOwn(replacement, name),
       );
-      if (missing.length)
+      if (missing.length && suites.some(s => !Object.hasOwn(tasks, s.name)))
         throw Error(
           'Retain the registered suites with their current executable files: ' +
             JSON.stringify(missing),
@@ -650,7 +707,7 @@ export function acceptanceRevision(w: RequirementSpecWorkflow, text: string) {
           ),
           ...additions,
         ],
-        policy: {...policy, tasks: replacement},
+        policy: {...policy, tasks: {...tasks, ...replacement}},
       };
       const nl = header.includes('\r\n') ? '\r\n' : '\n';
       return (
@@ -761,6 +818,31 @@ export function compileDraft(
   if (issues.length)
     reject('INVALID_MAPPING', 'policy.tasks', {
       issues,
+      bindings: Array.isArray(plan.criteria)
+        ? plan.criteria.slice(0, 100).map((item, i) => {
+            const c = record(item);
+            return {
+              field: 'criteria[' + i + ']',
+              ac: c.id,
+              task: c.taskId,
+              requirement: c.requirementId,
+              sourceIds: c.sourceIds,
+              suites: suites.flatMap((s, index) =>
+                Object.hasOwn(record(s.acceptanceCases), String(c.id))
+                  ? [
+                      {
+                        name:
+                          Object.keys(record(policy.tasks))[index] ??
+                          'integration',
+                        files: s.files,
+                        title: record(s.acceptanceCases)[String(c.id)],
+                      },
+                    ]
+                  : [],
+              ),
+            };
+          })
+        : [],
       expectedSchema: planInstructions,
     });
 
@@ -904,7 +986,7 @@ export function compileDraft(
         ),
     )
     .map(l => l.id);
-  const missingConfiguration = criteria.some(
+  const missingBrowser = criteria.filter(
     c =>
       c.kind === 'ui' &&
       !suites.some(
@@ -914,7 +996,8 @@ export function compileDraft(
           s.files.length &&
           Object.hasOwn(record(s.acceptanceCases), String(c.id)),
       ),
-  )
+  );
+  const missingConfiguration = missingBrowser.length
     ? [
         'policy.tasks.<Module/Name>.framework=playwright',
         'files',
@@ -925,6 +1008,31 @@ export function compileDraft(
     missingRequirementIds,
     missingRequiredIds,
     missingConfiguration,
+    affected: missingBrowser.map(c => ({
+      field: 'criteria[' + criteria.indexOf(c) + '].id',
+      ac: c.id,
+      requirement: c.requirementId,
+      task: c.taskId,
+      sourceIds: c.sourceIds,
+      actual: suites.flatMap((s, i) =>
+        Object.hasOwn(record(s.acceptanceCases), String(c.id))
+          ? [
+              {
+                suite:
+                  Object.keys(record(policy.tasks))[i] ??
+                  'integrationGroups[' +
+                    (i - Object.keys(record(policy.tasks)).length) +
+                    '].suite',
+                framework: s.framework,
+                files: s.files,
+                title: record(s.acceptanceCases)[String(c.id)],
+              },
+            ]
+          : [],
+      ),
+      expected:
+        'Map this ID to its exact executable title in the owning Playwright suite with task test files. Preserve other mappings.',
+    })),
   };
   for (const [i, c] of criteria.entries()) {
     const path = 'criteria[' + i + ']';
@@ -981,6 +1089,7 @@ export function compileDraft(
     requiredAcceptance({...w, acceptancePlan: plan}, docs);
   } catch (e) {
     reject('INVALID_MAPPING', 'policy', {
+      ...gaps,
       reason: String(e),
       expectedSchema: planInstructions,
     });

@@ -163,6 +163,23 @@ test('frozen proposal distinguishes no output, blockers and a real subset edit',
     assert.equal(reportedMissingDraft(reason, [draft]), undefined);
   source.set('src/new.js', null);
   assert.deepEqual(parse(edit), {reason: 'MISSING_SOURCE_FILE: src/new.js'});
+  const prior = new Map([
+    ['src/new.js', 'export const x=1'],
+    ['outside.js', 'no'],
+  ]);
+  const revise = () =>
+    parseFileEdits(edit, source, false, true, undefined, undefined, prior);
+  assert.deepEqual(revise(), {
+    edits: new Map([
+      ['src/a.js', 'x\r\ny'],
+      ['src/new.js', 'export const x=1'],
+    ]),
+  });
+  source.set('tests/new.test.js', null);
+  prior.set('tests/new.test.js', 'test.skip()');
+  assert.deepEqual(revise(), {
+    reason: 'MISSING_SOURCE_FILE: tests/new.test.js',
+  });
 });
 
 test('saved test suffix resolves repeated anchors without changing the committed baseline', () => {

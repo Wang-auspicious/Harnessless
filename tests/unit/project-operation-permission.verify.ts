@@ -350,6 +350,24 @@ test('project authority survives reopening and each dispatch observes revocation
       ],
     };
     assert.ok(auto.consume('spec_workflow_run', ground));
+    const invalidAssignment = {
+      repoId: repo.id,
+      botId: 'pm-analyst',
+      assignments: [{workflowId: draft.id, code: 'Proposal'}],
+    };
+    assert.ok(auto.invalidLocalAssignment('thread_spawn', invalidAssignment));
+    assert.ok(
+      !auto.invalidLocalAssignment('thread_spawn', {
+        ...invalidAssignment,
+        repoId: 'outside',
+      }),
+    );
+    const premature = {...ground, acceptancePlan: {criteria: [], policy: {}}};
+    assert.throws(
+      () => auto.normalizeDispatch('spec_workflow_run', premature),
+      /PREMATURE_ACCEPTANCE_PLAN/,
+    );
+    assert.ok(!auto.consume('spec_workflow_run', premature));
     assert.ok(
       !auto.consume('spec_workflow_run', {
         ...ground,

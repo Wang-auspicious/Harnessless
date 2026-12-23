@@ -60,6 +60,30 @@ function expandLinks(row: string) {
     .split(/\s*[,，]\s*/u)
     .map(id => [matched[1], id, matched[3]].join(' '));
 }
+export function normalizeSourceLabels(w: Workflow, prd: string) {
+  const lines = new Map(sourceLines(w).map(l => [l.id, l.text.trim()]));
+  const registered = new Set(w.requirements.map(r => r.reqId));
+  return prd.replace(block, (whole, body: string) =>
+    whole.replace(body, () =>
+      body.replace(
+        /^([ \t]*)(S\d+\.\d+)[ \t]+(REQ-[\w-]+)[ \t]+context[ \t]+(?=\S)/gm,
+        (row, indent, id, req) => {
+          const text = lines.get(id) ?? '';
+          if (
+            !registered.has(req) ||
+            !/^(?:#{1,6}\s+.{1,48}|.{1,12}[:：])$/u.test(text) ||
+            /\d|[。；！!?]|必须|不得|禁止|不允许|至少|最多|默认|无需|需要|支持|可以|应当|允许|不能|不可|\b(?:must|shall|required|default|never|should|can)\b/i.test(
+              text,
+            )
+          )
+            return row;
+          return indent + id + ' context ';
+        },
+      ),
+    ),
+  );
+}
+
 export function extractAtoms(w: Workflow, prd: string) {
   const lines = sourceLines(w).filter(l => l.text.trim());
   const byId = new Map(lines.map(l => [l.id, l]));
@@ -79,8 +103,27 @@ export function extractAtoms(w: Workflow, prd: string) {
   const nonactive = new Set<string>();
   const seen = new Set<string>();
   const ordinals = new Map<string, number>();
-  if (matches.length !== 1)
-    issue('SOURCE_MAP', 'prd.md', 'Expected exactly one source-map block.');
+  if (
+    matches.length !== 1 ||
+    (prd.match(/^[ \t]*`{3}source-map[ \t]*\r?$/gm)?.length ?? 0) !== 1
+  ) {
+    issue(
+      'SOURCE_MAP',
+      'prd.md',
+      'Expected exactly one source-map block. Found ' +
+        matches.length +
+        ' complete blocks. Map each supplied nonblank line to a registered REQ or justified disposition.',
+    );
+    return {
+      atoms,
+      issues,
+      dispositions,
+      lines,
+      counted,
+      missing: lines.map(l => l.id),
+      prd: prd.replace(block, ''),
+    };
+  }
   for (const raw of (matches[0]?.[1] ?? '')
     .split(/\r?\n/)
     .flatMap(expandLinks)) {
@@ -200,7 +243,9 @@ export function extractAtoms(w: Workflow, prd: string) {
     counted.add(id);
   }
   const missing = lines.filter(l => !counted.has(l.id)).map(l => l.id);
-  if (missing.length) issue('SOURCE_OMISSION', missing[0]!, missing.join(', '));
+  const unexplained = missing.filter(id => !issues.some(i => i.source === id));
+  if (unexplained.length)
+    issue('SOURCE_OMISSION', unexplained[0]!, unexplained.join(', '));
   if (!atoms.length)
     issue('EMPTY_EXTRACTION', 'prd.md', 'No active obligations.');
   for (const line of lines) {
@@ -377,7 +422,9 @@ export function traceInputs(
         issue('INVALID_TEST_PLAN', 'test.md', 'test.md', String(e));
       }
   }
-  const criteria = plan?.criteria ?? [];
+  const criteria = issues.some(i => i.code === 'SOURCE_MAP')
+    ? []
+    : (plan?.criteria ?? []);
   const suites = [...(plan?.suites ?? [])];
   for (const c of criteria) {
     const refs = c.sourceIds ?? [];

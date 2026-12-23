@@ -1,5 +1,6 @@
 import {
   acceptanceRevision,
+  inheritDraftCoverage,
   acceptancePlanBlock,
   acceptanceResolutions,
   disputedChecks,
@@ -22,6 +23,7 @@ import {join} from 'node:path';
 import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
 import {
   extractAtoms,
+  normalizeSourceLabels,
   requireTrace,
   traceInputs,
   workerObligations,
@@ -113,6 +115,30 @@ test('source decisions, atomic coverage and evidence are bound to the original p
         raw,
         '```',
       ].join('\n');
+    for (const malformed of [
+      '',
+      prd(lines) + '\n' + prd(lines),
+      prd(lines) + '\n```source-map',
+    ]) {
+      const result = extractAtoms(next, malformed);
+      assert.deepEqual(
+        result.issues.map(i => i.code),
+        ['SOURCE_MAP'],
+      );
+      assert.equal(result.atoms.length, 0);
+    }
+    const labels = {
+      ...next,
+      userInput: undefined,
+      rawRequest: '## Display\n## Must save entries\n## Limit 30',
+    };
+    const marked = prd(
+      'S1.1 REQ-01 context label\nS1.2 REQ-01 context label\nS1.3 REQ-01 context label',
+    );
+    assert.equal(
+      normalizeSourceLabels(labels, marked),
+      marked.replace('S1.1 REQ-01 context', 'S1.1 context'),
+    );
     const codes = (raw: string) =>
       extractAtoms(next, prd(raw)).issues.map(i => i.code);
     assert.ok(codes(lines.replace('20%', '30%')).includes('SOURCE_NUMBER'));
@@ -279,6 +305,10 @@ test('source decisions, atomic coverage and evidence are bound to the original p
           ],
         }),
       /kind.*human_visual/,
+    );
+    assert.deepEqual(
+      acceptancePlanBlock(revision.render({...patch, suites: []})),
+      w.acceptancePlan,
     );
     const updated = revision.render(patch);
     assert.ok(updated.startsWith(header + 'Updated checks\n'));
@@ -543,4 +573,35 @@ test('source decisions, atomic coverage and evidence are bound to the original p
     await host.stop();
     rmSync(root, {recursive: true, force: true});
   }
+});
+
+test('a partial QA correction inherits omitted criteria and exact executable titles without repairing broken JSON', () => {
+  const draft = (ids: string[]) =>
+    [
+      '```acceptance-plan',
+      JSON.stringify({
+        criteria: ids.map(id => ({id, required: true})),
+        policy: {
+          tasks: {
+            'UI/Form': {
+              files: ['tests/form.spec.mjs'],
+              framework: 'playwright',
+              acceptanceCases: Object.fromEntries(
+                ids.map(id => [id, 'title ' + id]),
+              ),
+            },
+          },
+        },
+      }),
+      '```',
+    ].join('\n');
+  const base = draft(['AC-01', 'AC-02']);
+  const patch = draft(['AC-02']);
+  assert.deepEqual(
+    acceptancePlanBlock(inheritDraftCoverage(base, patch)),
+    acceptancePlanBlock(draft(['AC-02', 'AC-01'])),
+  );
+  const broken = patch.replace('}}}}}', '}}}');
+  assert.equal(inheritDraftCoverage(base, broken), broken);
+  assert.throws(() => acceptancePlanBlock(broken), /INVALID_JSON/);
 });

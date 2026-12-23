@@ -1754,12 +1754,29 @@ export function turnHostPermission(
     }
     return reason;
   };
+  const invalidLocalAssignment = (tool: string, args: Args) => {
+    if (
+      tool !== 'thread_spawn' ||
+      !auto ||
+      !canUseAuto() ||
+      args.repoId !== session.repoId ||
+      args.orchTaskId ||
+      !Array.isArray(args.assignments)
+    )
+      return false;
+    const records = auto.workflows();
+    return args.assignments.some(ref => {
+      const wf = records.find(w => w.id === ref?.workflowId);
+      return wf && !localTaskPlan(wf).some(task => task.code === ref.code);
+    });
+  };
   const blockedReview = (tool: string, args: Args) => {
     const decision = review(tool, args);
     return (
       decision === 'blocked' ||
       decision === 'missing' ||
-      !!recoveryStop(tool, args)
+      !!recoveryStop(tool, args) ||
+      invalidLocalAssignment(tool, args)
     );
   };
   const autonomous = (tool: string, raw: Args) => {
@@ -1820,6 +1837,14 @@ export function turnHostPermission(
     },
     autonomous,
     normalizeDispatch(tool: string, args: Args) {
+      if (
+        tool === 'spec_workflow_run' &&
+        args.action === 'ground' &&
+        'acceptancePlan' in args
+      )
+        throw Error(
+          'PREMATURE_ACCEPTANCE_PLAN: No workflow started. Retry ground with action and changeId only. The host binds the original user post. Register the plan separately with revise after QA publishes test.md.',
+        );
       if (
         tool === 'thread_spawn' &&
         args.botId === 'core-builder' &&
@@ -1888,6 +1913,7 @@ export function turnHostPermission(
       return canonical;
     },
     blockedReview,
+    invalidLocalAssignment,
     reviewTarget(tool: string, args: Args) {
       if (tool !== 'review_read_file' && tool !== 'review_list_directory')
         return;

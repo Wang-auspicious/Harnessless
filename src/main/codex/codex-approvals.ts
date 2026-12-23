@@ -116,7 +116,9 @@ export class CodexApprovals {
         // Delegate draft preflight to the mounted host, which still consumes permission after validation.
         (scope.hostPermission &&
           tool === 'spec_workflow_run' &&
-          (args.action === 'revise' || args.action === 'review') &&
+          (args.action === 'revise' ||
+            args.action === 'review' ||
+            args.action === 'ground') &&
           'acceptancePlan' in args) ||
         // Let the host return its non-retryable scope error without a user prompt.
         scope.hostPermission?.blockedReview?.(tool, args) ||
