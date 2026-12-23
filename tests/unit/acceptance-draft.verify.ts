@@ -228,7 +228,10 @@ test('draft rejection survives restart and only corrected QA coverage can advanc
       [badCase({id: 'AC-ID'}), /INVALID_AC/],
       [badCase({requirementId: 'REQ-99'}), /INVALID_REQUIREMENT/],
       [badCase({taskId: 'T2'}), /INVALID_TASK/],
-      [badSuite({framework: 'node'}), /missingConfiguration.*playwright/],
+      [
+        badSuite({framework: 'node'}),
+        /missingConfiguration.*playwright.*affected.*AC-.*Browser\/Show.*node/,
+      ],
       [
         badSuite({acceptanceCases: {'AC-02': 'stores history'}}),
         /missingRequiredIds.*CRIT-R1-2/,

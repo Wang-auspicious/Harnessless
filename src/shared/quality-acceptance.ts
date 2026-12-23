@@ -225,6 +225,7 @@ export interface QualityAcceptanceCard {
     readonly state:
       'waiting' | 'running' | 'blocked' | 'integrated' | 'needs_regression';
   };
+  readonly returnTaskCodes?: Readonly<Record<string, string>>;
   readonly returnableCriteria?: readonly string[];
   readonly returnAllowance?: ReturnAllowance;
   readonly pendingNodes?: readonly string[];

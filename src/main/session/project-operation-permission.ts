@@ -236,10 +236,22 @@ export function checkThreadOperation(
         args.instruction.trim() &&
         failedIntegratedNode(store, session.id, args.threadId, acceptance)
       )
-    )
+    ) {
+      const formal = store.db
+        .prepare(
+          `SELECT 1 FROM chief_thread_events e JOIN orch_verification_budget v
+        ON v.workflow=json_extract(e.data_json,'$.workflowId') AND v.session=?
+        WHERE e.thread_id=? AND e.kind='frozen-integration' LIMIT 1`,
+        )
+        .get(session.id, args.threadId);
+      if (formal)
+        throw Error(
+          'Formal verification has started for this integrated task. A CHECK or FAIL message cannot reopen it. Do not repeat the dispatch or change the checkout. Use the current acceptance card and preserve all conflicting evidence. If a passing candidate has a confirmed defect, report it for a targeted human return and stop. Never approve or return on behalf of the user.',
+        );
       throw Error(
-        'This frozen task is already integrated. Resume and continue cannot change its tree. Read the original integrationCheckpoint via thread_list_status. Preserve any failed independent check and report the missing evidence. Do not repeat this request.',
+        'This frozen task is already integrated. Resume and continue cannot change its tree. Read the original integrationCheckpoint via thread_list_status. Preserve any failed independent check. For a newly observed source defect before formal QA, ask qa-visual-verifier to reproduce read-only via bot_message. Include one exact line CHECK <full current integration commit> <task code> <REQ id> <owned src/ path>. Only if independently reproduced on that commit, QA should reply with that line replacing CHECK with FAIL, then actual versus expected evidence. Resume the original owner with that evidence. Do not repeat without new evidence.',
       );
+    }
   }
 }
 
@@ -1477,6 +1489,7 @@ export function turnHostPermission(
     const normalized = path.replaceAll('\\', '/').replace(/^\.\//, '');
     const directory = tool === 'review_list_directory';
     const rootListing = directory && path === '.';
+    const scriptsListing = directory && path === 'scripts';
     if (!rootListing && !isSafeRelativeFilePath(normalized)) return 'blocked';
     if (!auto) return;
     const archive = /^artifacts\/verification\/task-([\w.-]+)(?:\/|$)/.exec(
@@ -1496,6 +1509,7 @@ export function turnHostPermission(
       );
     if (
       !rootListing &&
+      !scriptsListing &&
       !managed &&
       !source &&
       !manifest &&
@@ -1559,6 +1573,11 @@ export function turnHostPermission(
       }
     }
     if (rootListing) return 'allowed';
+    if (scriptsListing) {
+      const entry = projectEntry(session.workspacePath, path, true);
+      if (entry === 'unsafe') return 'blocked';
+      return entry === 'missing' ? 'missing' : undefined;
+    }
     if (startCandidate) {
       if (projectEntry(session.workspacePath, path, false) === 'unsafe')
         return 'blocked';
@@ -1754,12 +1773,29 @@ export function turnHostPermission(
     }
     return reason;
   };
+  const invalidLocalAssignment = (tool: string, args: Args) => {
+    if (
+      tool !== 'thread_spawn' ||
+      !auto ||
+      !canUseAuto() ||
+      args.repoId !== session.repoId ||
+      args.orchTaskId ||
+      !Array.isArray(args.assignments)
+    )
+      return false;
+    const records = auto.workflows();
+    return args.assignments.some(ref => {
+      const wf = records.find(w => w.id === ref?.workflowId);
+      return wf && !localTaskPlan(wf).some(task => task.code === ref.code);
+    });
+  };
   const blockedReview = (tool: string, args: Args) => {
     const decision = review(tool, args);
     return (
       decision === 'blocked' ||
       decision === 'missing' ||
-      !!recoveryStop(tool, args)
+      !!recoveryStop(tool, args) ||
+      invalidLocalAssignment(tool, args)
     );
   };
   const autonomous = (tool: string, raw: Args) => {
@@ -1820,6 +1856,14 @@ export function turnHostPermission(
     },
     autonomous,
     normalizeDispatch(tool: string, args: Args) {
+      if (
+        tool === 'spec_workflow_run' &&
+        args.action === 'ground' &&
+        'acceptancePlan' in args
+      )
+        throw Error(
+          'PREMATURE_ACCEPTANCE_PLAN: No workflow started. Retry ground with action and changeId only. The host binds the original user post. Register the plan separately with revise after QA publishes test.md.',
+        );
       if (
         tool === 'thread_spawn' &&
         args.botId === 'core-builder' &&
@@ -1888,6 +1932,7 @@ export function turnHostPermission(
       return canonical;
     },
     blockedReview,
+    invalidLocalAssignment,
     reviewTarget(tool: string, args: Args) {
       if (tool !== 'review_read_file' && tool !== 'review_list_directory')
         return;

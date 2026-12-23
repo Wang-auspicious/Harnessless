@@ -155,6 +155,7 @@ export function frozenExecution(
   const command = task.verifyCommand ?? initial?.command ?? '';
   const tests = frozenTestFiles(command);
   const dependencies = taskDependencies(task, rows);
+  const dependents = rows.filter(row => row.deps.includes(task.id));
   const migration =
     entry &&
     card.includes(command) &&
@@ -197,6 +198,13 @@ export function frozenExecution(
     ),
     markdown.replace(/^(- \[)x\]/gm, '$1 ]'),
   ]);
+  const prd = documents.find(d => d.name === 'prd.md');
+  const {narrative, ...userRequirements} = workerObligations(
+    wf,
+    prd?.content ?? '',
+    task.reqIds,
+  ) ?? {narrative: undefined};
+  if (prd && narrative !== undefined) prd.content = narrative;
   const testsPlan =
     wf.userInput && wf.acceptancePlan
       ? workflowTestPlan(wf, wf.userInput.sessionId)
@@ -243,28 +251,23 @@ export function frozenExecution(
         ]
       : [],
     dependencies,
+    dependents,
     conflictPort:
       initial && !initial.http && initial.scripts?.start === 'node server.mjs'
         ? fixedLoopbackPort(card, qa)
         : undefined,
     card,
     context: JSON.stringify({
-      userRequirements: workerObligations(
-        wf,
-        documents.find(d => d.name === 'prd.md')?.content ?? '',
-        task.reqIds,
-      ),
+      userRequirements: wf.userInput ? userRequirements : undefined,
       card,
       ...(wf.userInput
         ? {
-            readOnlyDependents: rows
-              .filter(row => row.deps.includes(task.id))
-              .map(row => ({
-                id: row.id,
-                scope: row.scope,
-                requirements: row.reqIds,
-                verification: row.verifyCommand,
-              })),
+            readOnlyDependents: dependents.map(row => ({
+              id: row.id,
+              scope: row.scope,
+              requirements: row.reqIds,
+              verification: row.verifyCommand,
+            })),
           }
         : {}),
       documents: [{name: 'test.md', content: qa}, ...documents],

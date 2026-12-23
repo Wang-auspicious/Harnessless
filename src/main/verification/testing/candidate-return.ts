@@ -4,6 +4,7 @@ import {
   type ObservationProof,
 } from './return-observation.ts';
 import {returnedTestReplay, testReturnFile} from './returned-test-replay.ts';
+import {browserLock, missingBrowserLock} from '../sandbox/browser-lock.ts';
 import {testPilotDisabled} from './executor.ts';
 import {testPilotEnabled} from './bot-verification.ts';
 import {verifiedWorker} from '../independent-review.ts';
@@ -11,6 +12,7 @@ import {ForgeError} from '../../../shared/errors.ts';
 import type {
   ReviewRecovery,
   QualityCriterion,
+  QualityAcceptanceCard,
   QualityExecution,
   QualityFinding,
   QualityHumanDecision,
@@ -59,7 +61,7 @@ function invalid(): never {
   );
 }
 
-function owner(
+function integratedTask(
   store: ForgeStore,
   session: string,
   wf: RequirementSpecWorkflow,
@@ -97,7 +99,7 @@ function owner(
     !frozen.entry ||
     frozen.fingerprint !== row.fingerprint ||
     frozen.task.owner !== 'core-builder' ||
-    !frozen.task.scope?.some(file => dependencySource(file))
+    !frozen.task.scope?.length
   )
     return invalid();
   const state = integrationState(
@@ -125,6 +127,51 @@ function owner(
     threadId: execution.id,
     scope: frozen.task.scope,
   };
+}
+
+function owner(...args: Parameters<typeof integratedTask>) {
+  const task = integratedTask(...args);
+  if (!task.scope.some(file => dependencySource(file))) return invalid();
+  return task;
+}
+
+function returnOwner(
+  store: ForgeStore,
+  session: string,
+  wf: RequirementSpecWorkflow,
+  c: QualityCriterion,
+  cache = new Map<string, ReturnType<typeof integratedTask>>(),
+) {
+  const read = (code: string) => {
+    const existing = cache.get(code);
+    if (existing) return existing;
+    const task = integratedTask(store, session, wf, code);
+    cache.set(code, task);
+    return task;
+  };
+  if (!c.taskId) return invalid();
+  const assigned = read(c.taskId);
+  if (assigned.scope.some(file => dependencySource(file))) return assigned;
+  const {frozen, row} = assigned;
+  if (
+    c.kind !== 'ui' ||
+    row.status !== 'completed' ||
+    row.task_status !== 'completed' ||
+    !frozen.task.reqIds.includes(c.requirementId) ||
+    !frozen.taskTest?.includes('npx playwright test ') ||
+    !frozen.testCases.some(s => Object.hasOwn(s.acceptanceCases, c.id))
+  )
+    return invalid();
+  const sources = frozen.rows.filter(
+    r =>
+      frozen.task.deps.includes(r.id) &&
+      r.reqIds.includes(c.requirementId) &&
+      r.scope?.some(file => dependencySource(file)),
+  );
+  if (sources.length !== 1) return invalid();
+  const resolved = read(sources[0]!.id);
+  if (!resolved.scope.some(file => dependencySource(file))) return invalid();
+  return resolved;
 }
 
 export function bindReturnTargets(
@@ -158,11 +205,11 @@ export function bindReturnTargets(
       c => c.required && c.id === item.criterionId,
     );
     if (!criterion?.taskId) return invalid();
-    const {row, frozen, state, prior, threadId, scope} = owner(
+    const {row, frozen, state, prior, threadId, scope} = returnOwner(
       store,
       session,
       wf,
-      criterion.taskId,
+      criterion,
     );
     if (
       !frozen.task.reqIds.includes(criterion.requirementId) ||
@@ -537,27 +584,30 @@ export function returnOptions(
   criteria: readonly QualityCriterion[],
   review: QualityExecution | undefined,
 ) {
-  const eligible = new Map<string, readonly string[]>();
+  const cache = new Map<string, ReturnType<typeof integratedTask>>();
+  const returnTaskCodes: Record<string, string> = {};
   const nodes: ReturnAllowance['nodes'][number][] = [];
   const returnableCriteria = criteria.flatMap(c => {
     if (!c.required || !c.taskId) return [];
-    if (!eligible.has(c.taskId)) {
-      eligible.set(c.taskId, []);
-      try {
-        const {row, state, frozen, threadId} = owner(
-          store,
-          session,
-          wf,
-          c.taskId,
-        );
-        if (
-          row.task_status !== 'completed' ||
-          row.status !== 'completed' ||
-          state.latest?.commit !== evidence.revision ||
-          state.latest.tree !== evidence.tree
-        )
-          return [];
-        eligible.set(c.taskId, frozen.task.reqIds);
+    try {
+      const {row, state, frozen, threadId} = returnOwner(
+        store,
+        session,
+        wf,
+        c,
+        cache,
+      );
+      if (
+        row.task_status !== 'completed' ||
+        row.status !== 'completed' ||
+        state.latest?.commit !== evidence.revision ||
+        state.latest.tree !== evidence.tree ||
+        !frozen.task.reqIds.includes(c.requirementId)
+      )
+        return [];
+      const code = frozen.task.id;
+      if (code !== c.taskId) returnTaskCodes[c.id] = code;
+      if (!nodes.some(n => n.code === code)) {
         const budget = codingBudget(store.db, String(row.task));
         const used = nodeRepairCount(store, threadId);
         if (
@@ -570,16 +620,23 @@ export function returnOptions(
             3
         )
           nodes.push({
-            code: c.taskId,
+            code,
             dispatchId: String(row.dispatch),
             extraNodeRepair: used === 2,
           });
-      } catch {
-        return [];
       }
+      return [c.id];
+    } catch {
+      return [];
     }
-    return eligible.get(c.taskId)?.includes(c.requirementId) ? [c.id] : [];
   });
+  const choices: Pick<
+    QualityAcceptanceCard,
+    'returnTaskCodes' | 'returnableCriteria' | 'returnAllowance'
+  > = {
+    returnableCriteria,
+    ...(Object.keys(returnTaskCodes).length ? {returnTaskCodes} : {}),
+  };
   const reviewBudget = review && verificationBudget(store.db, review.taskId);
   const systemBudget = verificationBudget(store.db, evidence.taskId);
   const limited = (budget: typeof reviewBudget) =>
@@ -598,7 +655,7 @@ export function returnOptions(
     !limited(reviewBudget) ||
     !limited(systemBudget)
   )
-    return {returnableCriteria};
+    return choices;
   const prior = store.db
     .prepare(
       `SELECT a.id, a.dispatch_id FROM orch_quality_decisions d JOIN orch_quality_attempts a ON a.id=d.evidence_id
@@ -616,11 +673,11 @@ export function returnOptions(
           returnableCriteria: offer.nodes.map(n => n.restriction!.criterionId),
           returnAllowance: offer,
         }
-      : {returnableCriteria};
+      : choices;
   }
-  if (!nodes.length) return {returnableCriteria};
+  if (!nodes.length) return choices;
   return {
-    returnableCriteria,
+    ...choices,
     returnAllowance: {
       reviewDispatchId: review.dispatchId,
       systemDispatchId: evidence.dispatchId,
@@ -861,7 +918,11 @@ export function browserDependencyReplay(
   )
     return;
   if (pilot) {
-    if (!row.fault.split(/\r?\n/).includes(testPilotDisabled)) return;
+    const lines = row.fault.split(/\r?\n/);
+    const pinned =
+      lines.includes(missingBrowserLock) &&
+      browserLock(String(row.worktree_path));
+    if (!lines.includes(testPilotDisabled) && !pinned) return;
     return savedProposalReplay(
       store,
       row,
@@ -870,6 +931,7 @@ export function browserDependencyReplay(
       false,
       file,
       true,
+      pinned ? pinned.pin : undefined,
     );
   }
   if (projectManagesDependencies(String(row.worktree_path))) return;
@@ -903,6 +965,7 @@ function savedProposalReplay(
   offer: boolean,
   browserTest?: string,
   pilot = false,
+  provisionedPin?: string,
 ) {
   if (
     typeof row.tree !== 'string' ||
@@ -927,7 +990,7 @@ function savedProposalReplay(
   if (
     !repo ||
     !saved ||
-    saved.previousThreadId ||
+    (saved.previousThreadId && !provisionedPin) ||
     saved.baseCommit !== base ||
     saved.repoId !== repo.id ||
     saved.sessionId !== row.session_id ||
@@ -942,7 +1005,10 @@ function savedProposalReplay(
         saved.authorizedPaths.includes(e.path) &&
         (e.path === browserTest ||
           dependencySource(e.path) ||
-          (pilot && e.path === 'test.md')) &&
+          (pilot && e.path === 'test.md') ||
+          (provisionedPin &&
+            (e.path === 'README.md' ||
+              /^scripts\/[\w-]+\.[cm]?js$/.test(e.path)))) &&
         e.sha256 === sha256Text(e.content),
     )
   )
@@ -970,6 +1036,7 @@ function savedProposalReplay(
   }
   const digest = sha256Canonical([
     ...basis,
+    ...(provisionedPin ? [provisionedPin] : []),
     base,
     row.blocked,
     row.source,

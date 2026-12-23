@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdtempSync} from 'node:fs';
+import {mkdtempSync, writeFileSync} from 'node:fs';
 import {rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -20,6 +20,37 @@ import {
   readProjectDoc,
   writeProjectDoc,
 } from '../../src/main/spec-workflow/project-docs-workspace.ts';
+
+test('a new published package does not rewrite the baseline command inventory', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'frozen-context-'));
+  try {
+    initProjectBaselineDocs(root);
+    const path = 'docs/CONTEXT.md';
+    const original = readProjectDoc(root, path).content;
+    const workflow = {
+      workspacePath: root,
+      integrity: {ok: true},
+      grounding: {probes: {structure: {configFiles: [], topDirs: []}}},
+      userInput: {digest: 'frozen'},
+      freezeManifest: {
+        sourceDigest: 'frozen',
+        frozenAt: new Date().toISOString(),
+      },
+    } as unknown as RequirementSpecWorkflow;
+    writeFileSync(
+      join(root, 'package.json'),
+      JSON.stringify({scripts: {start: 'node server.js'}}),
+    );
+    const accepted = () =>
+      frozenProjectRecord(workflow, '?? ' + path, false, ['package.json']);
+    assert.equal(accepted(), true);
+    assert.equal(frozenProjectRecord(workflow, '?? ' + path), false);
+    writeProjectDoc(root, path, original + 'extra\n');
+    assert.equal(accepted(), false);
+  } finally {
+    await rm(root, {recursive: true, force: true});
+  }
+});
 
 test('a frozen decision record survives UTC rollover but not an edited date or body', async () => {
   const root = mkdtempSync(join(tmpdir(), 'frozen-adr-'));

@@ -1,4 +1,5 @@
-import {lstatSync, readFileSync} from 'node:fs';
+import {browserLock, missingBrowserLock} from './sandbox/browser-lock.ts';
+import {lstatSync} from 'node:fs';
 import {join} from 'node:path';
 import {bootstrapTestFile} from '../spec-workflow/initial-verification.ts';
 import {sha256Text} from '../core/canonical-json.ts';
@@ -132,27 +133,14 @@ export async function runCandidateTestSuite(
       throwIfNoEntry: false,
     })?.isFile()
   ) {
-    const pin = process.env['HARNESSLESS_TESTPILOT_NPM_PIN'];
-    const path = process.env['HARNESSLESS_TESTPILOT_NPM_LOCK'];
-    if (
-      path &&
-      pin &&
-      plan.framework === 'playwright' &&
-      lstatSync(join(cwd, 'package.json'), {throwIfNoEntry: false})?.isFile()
-    ) {
-      const lock = readFileSync(path);
-      const pkg = readFileSync(join(cwd, 'package.json'), 'utf8').trim();
-      if (pin === sha256Text(pkg + '\n' + lock.toString('utf8'))) {
-        provisionedLock = lock;
-        provisionedManifest = manifest =>
-          pinnedBrowserManifest(manifest, lock, pin);
-      }
+    const inputLock = plan.framework === 'playwright' && browserLock(cwd);
+    if (inputLock) {
+      const {lock, pin} = inputLock;
+      provisionedLock = lock;
+      provisionedManifest = manifest =>
+        pinnedBrowserManifest(manifest, lock, pin);
     }
-    if (!provisionedLock)
-      return unexecutedTestReport(
-        plan,
-        'Framework dependencies require the target repository npm lockfile or a pre-provisioned checkout.',
-      );
+    if (!provisionedLock) return unexecutedTestReport(plan, missingBrowserLock);
   }
   try {
     return await withOfflineNpmPreparation({

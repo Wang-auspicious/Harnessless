@@ -305,7 +305,7 @@ export const EXTRA_HOST_TOOLS: readonly HostControlToolDefinition[] = [
         acceptancePlan: {
           type: 'object',
           description:
-            'For revise use only workflowId and acceptancePlan: {"fromTest":true} to register the QA acceptance-plan JSON block in test.md. UI uses framework playwright with files ["tests/visual.spec.mjs"] and acceptanceCases keyed by concrete AC-01 etc. For ground: optional QA acceptance plan. When provided, MUST include both `criteria` ([{id, requirementId, required: true, kind: "functional"|"nonfunctional"|"integration"|"ui", condition, tableCheck?}]) AND `policy` ({schemaVersion: 2, tasks: {"Suite/Name": {framework: "node", level: "unit"|"system"|"acceptance", files: ["tests/..."], acceptanceCases: {"AC-01": "exact test name"}}}, integrationGroups: [...]}).',
+            'Only after QA publishes test.md, call revise with workflowId and acceptancePlan: {"fromTest":true}. Omit acceptancePlan on ground, start, review and freeze. The host reads the QA block.',
         },
       },
       required: ['action'],

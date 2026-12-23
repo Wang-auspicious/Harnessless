@@ -4011,6 +4011,7 @@ export class SpecWorkflowService {
       }),
       ...(reviewStage === 'tasks_and_test'
         ? [
+            'A test title is an immutable lookup key. Read the current acceptance-plan condition for the required actions and assertions and match the AC ID to its registered suite, file and title. A title need not repeat every subcondition. Report missing behavior, missing routes, or a concrete execution gap. A narrative alone cannot replace a machine condition. Execution evidence is due during acceptance.',
             'For a defective criterion name the AC-ID in your evidence and compare both the narrative and acceptance-plan block. A corrected draft must preserve or strengthen the original behavior. Reject weakened coverage or assertions.',
           ]
         : []),

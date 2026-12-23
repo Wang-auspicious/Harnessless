@@ -146,6 +146,10 @@ test('test edits cannot remove assertions, lower thresholds or skip failures', (
   assert.match(browserDraftIssue(suite, fixed, false)!, /append/);
   assert.equal(browserDraftIssue(suite, fixed, true), undefined);
   assert.match(
+    browserDraftIssue(suite, fixed, true, ['list'])!,
+    /passing case/,
+  );
+  assert.match(
     browserDraftIssue(suite, fixed.replace('Count(3)', 'Count(1)'), true)!,
     /toHaveCount\(3\)/,
   );
@@ -743,6 +747,65 @@ test('one operator-bound task extension spends remaining revisions and cannot op
   } finally {
     if (old === undefined) delete process.env.HARNESSLESS_TASK_LIMIT_DISPATCH;
     else process.env.HARNESSLESS_TASK_LIMIT_DISPATCH = old;
+    db.close();
+  }
+});
+
+test('only a newer completed dependency with matching frozen identity reopens a stalled context attempt', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    const orch = new OrchestrationStore(db);
+    const run = orch.createRun({sessionId: 's', objective: 'context recovery'});
+    const a = orch.createTask({runId: run.id, title: 'producer', spec: 'api'});
+    const b = orch.createTask({
+      runId: run.id,
+      title: 'consumer',
+      spec: 'usage',
+      deps: [a.id],
+    });
+    const add = db.prepare(
+      "INSERT INTO orch_dispatches(id,run_id,task_id,attempt_number,provider_key,assignee_handle,status,created_at,completed_at,capability_revoked_at) VALUES(?,?,?,?,'codex','worker',?,'2026-01-01',?,'2026-01-02')",
+    );
+    const record = db.prepare(
+      "INSERT INTO orch_coding_budget(dispatch,task,project,workflow,card,fingerprint,owner,lane,candidate,tree,failure) VALUES(?,?,'r','w',?,?,'worker','business',?,?,?)",
+    );
+    for (const [i, id] of ['first', 'second'].entries()) {
+      add.run(id, run.id, b.id, i + 1, 'failed', '2026-01-02');
+      record.run(id, b.id, 'consumer', 'f', null, null, 'context');
+    }
+    assert.equal(codingBudget(db, b.id)?.reason, 'NO_PROGRESS');
+    add.run('producer', run.id, a.id, 1, 'completed', '2026-01-03');
+    db.prepare("UPDATE orch_tasks SET status='completed' WHERE id=?").run(a.id);
+    record.run(
+      'producer',
+      a.id,
+      'producer',
+      'stale',
+      'candidate',
+      'tree',
+      null,
+    );
+    assert.equal(codingBudget(db, b.id)?.reason, 'NO_PROGRESS');
+    db.exec(
+      "UPDATE orch_coding_budget SET fingerprint='f' WHERE dispatch='producer'",
+    );
+    const state = codingBudget(db, b.id)!;
+    assert.equal(state.reason, null);
+    assert.equal(state.remaining.task, 8);
+    assert.equal(state.remaining.workflow, 77);
+    assert.equal(
+      db
+        .prepare(
+          'SELECT count(*) n FROM orch_coding_budget WHERE grant_reason IS NOT NULL',
+        )
+        .get()?.n,
+      0,
+    );
+    db.exec(
+      "UPDATE orch_dispatches SET completed_at='2026-01-01' WHERE id='producer'",
+    );
+    assert.equal(codingBudget(db, b.id)?.reason, 'NO_PROGRESS');
+  } finally {
     db.close();
   }
 });

@@ -1,5 +1,6 @@
 import {
   acceptanceRevision,
+  inheritDraftCoverage,
   acceptancePlanBlock,
   acceptanceResolutions,
   disputedChecks,
@@ -22,6 +23,7 @@ import {join} from 'node:path';
 import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
 import {
   extractAtoms,
+  normalizeSourceLabels,
   requireTrace,
   traceInputs,
   workerObligations,
@@ -113,6 +115,30 @@ test('source decisions, atomic coverage and evidence are bound to the original p
         raw,
         '```',
       ].join('\n');
+    for (const malformed of [
+      '',
+      prd(lines) + '\n' + prd(lines),
+      prd(lines) + '\n```source-map',
+    ]) {
+      const result = extractAtoms(next, malformed);
+      assert.deepEqual(
+        result.issues.map(i => i.code),
+        ['SOURCE_MAP'],
+      );
+      assert.equal(result.atoms.length, 0);
+    }
+    const labels = {
+      ...next,
+      userInput: undefined,
+      rawRequest: '## Display\n## Must save entries\n## Limit 30',
+    };
+    const marked = prd(
+      'S1.1 REQ-01 context label\nS1.2 REQ-01 context label\nS1.3 REQ-01 context label',
+    );
+    assert.equal(
+      normalizeSourceLabels(labels, marked),
+      marked.replace('S1.1 REQ-01 context', 'S1.1 context'),
+    );
     const codes = (raw: string) =>
       extractAtoms(next, prd(raw)).issues.map(i => i.code);
     assert.ok(codes(lines.replace('20%', '30%')).includes('SOURCE_NUMBER'));
@@ -280,6 +306,10 @@ test('source decisions, atomic coverage and evidence are bound to the original p
         }),
       /kind.*human_visual/,
     );
+    assert.deepEqual(
+      acceptancePlanBlock(revision.render({...patch, suites: []})),
+      w.acceptancePlan,
+    );
     const updated = revision.render(patch);
     assert.ok(updated.startsWith(header + 'Updated checks\n'));
     assert.deepEqual(acceptancePlanBlock(updated), w.acceptancePlan);
@@ -290,6 +320,15 @@ test('source decisions, atomic coverage and evidence are bound to the original p
           conditions: [{id: 'AC-01', condition: 'Any result'}],
         }),
       /disputed/,
+    );
+    assert.throws(
+      () =>
+        revision.render({
+          ...patch,
+          conditions: [{id: 'AC-01', condition: 'Any result'}],
+          suites: [{...suite, cases: [{id: 'AC-01', title: 'replacement'}]}],
+        }),
+      /disputed[\s\S]*original test title[\s\S]*retains slots without external output/,
     );
     const testFile = 'docs/changes/audit/test.md';
     const reviewer = 'independent-critic';
@@ -386,6 +425,48 @@ test('source decisions, atomic coverage and evidence are bound to the original p
       }).size,
       0,
     );
+    const current = round('v3', 3);
+    const participants = [
+      ['pm', 'pm-analyst'],
+      ['architect', 'architect-lead'],
+      ['critic', 'independent-critic'],
+      ['qa', 'qa-visual-verifier'],
+    ].map(([role, botId]) => ({
+      role: role!,
+      botId: botId!,
+      botName: botId!,
+      modelLabel: 'fixture',
+      vendorFamily: 'fixture',
+    }));
+    const legacy = {
+      ...current,
+      participants,
+      replies: participants.map(p => ({
+        ...current.replies[0]!,
+        botId: p.botId,
+      })),
+    };
+    Reflect.deleteProperty(legacy, 'panelComplete');
+    assert.deepEqual(
+      [
+        ...disputedChecks({
+          ...reviewed,
+          reviewRounds: [round('v2', 2), legacy],
+        }).keys(),
+      ],
+      ['AC-01'],
+    );
+    for (const incomplete of [
+      {...legacy, panelComplete: false},
+      {...legacy, replies: legacy.replies.slice(1)},
+    ])
+      assert.equal(
+        disputedChecks({
+          ...reviewed,
+          reviewRounds: [round('v2', 2), incomplete],
+        }).size,
+        0,
+      );
     const repair = acceptanceRevision(reviewed, content)!;
     assert.throws(() => repair.render(patch), /machine assertions.*AC-01/);
     const condition =
@@ -518,10 +599,10 @@ test('source decisions, atomic coverage and evidence are bound to the original p
         files: [],
       },
     };
-    assert.equal(
-      workerObligations(frozen, prd(lines), ['REQ-01'])?.obligations.length,
-      3,
-    );
+    const input = workerObligations(frozen, prd(lines), ['REQ-01'])!;
+    assert.equal(input.obligations.length, 3);
+    assert.ok(!input.narrative.includes('```source-map'));
+    assert.ok(input.narrative.includes('REQ-01'));
     assert.throws(
       () =>
         workerObligations(frozen, prd(lines.replace('export', 'transfer')), [
@@ -543,4 +624,35 @@ test('source decisions, atomic coverage and evidence are bound to the original p
     await host.stop();
     rmSync(root, {recursive: true, force: true});
   }
+});
+
+test('a partial QA correction inherits omitted criteria and exact executable titles without repairing broken JSON', () => {
+  const draft = (ids: string[]) =>
+    [
+      '```acceptance-plan',
+      JSON.stringify({
+        criteria: ids.map(id => ({id, required: true})),
+        policy: {
+          tasks: {
+            'UI/Form': {
+              files: ['tests/form.spec.mjs'],
+              framework: 'playwright',
+              acceptanceCases: Object.fromEntries(
+                ids.map(id => [id, 'title ' + id]),
+              ),
+            },
+          },
+        },
+      }),
+      '```',
+    ].join('\n');
+  const base = draft(['AC-01', 'AC-02']);
+  const patch = draft(['AC-02']);
+  assert.deepEqual(
+    acceptancePlanBlock(inheritDraftCoverage(base, patch)),
+    acceptancePlanBlock(draft(['AC-02', 'AC-01'])),
+  );
+  const broken = patch.replace('}}}}}', '}}}');
+  assert.equal(inheritDraftCoverage(base, broken), broken);
+  assert.throws(() => acceptancePlanBlock(broken), /INVALID_JSON/);
 });

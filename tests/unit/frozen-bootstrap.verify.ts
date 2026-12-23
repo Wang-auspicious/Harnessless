@@ -426,6 +426,17 @@ test('a formal bootstrap cannot publish local-only builds or detach test owners 
   const check = (md: string, formal = true) =>
     bootstrapTaskIssues(md, parseTasksMarkdown(md).tasks, formal);
   assert.deepEqual(check(plan), []);
+  const concurrent = plan.replace(
+    'deps:1.1.2 scope:README.md',
+    'deps:1.1.1 scope:index.html',
+  );
+  assert.match(check(concurrent).join(' '), /unordered writes to index.html/);
+  assert.match(
+    check(
+      plan.replace('deps:1.1.2 scope:README.md', 'deps:1.1.3 scope:README.md'),
+    ).join(' '),
+    /dependency cycle/,
+  );
   const singular = plan.replaceAll('tests/a.test.mjs', 'test/a.test.mjs');
   assert.deepEqual(check(singular), []);
   assert.match(
@@ -484,5 +495,40 @@ test('a formal bootstrap cannot publish local-only builds or detach test owners 
       ),
     ).join(' '),
     /1.1.3 needs a frozen test/,
+  );
+});
+
+test('a delivery manifest covers every declared suite without expanding the bootstrap command', () => {
+  const md = [
+    '- [ ] **Task 1.1.1** Core <!-- id:1.1.1 deps:- scope:package.json,app.js,tests/core.test.js verify:node --test tests/core.test.js -->',
+    '- [ ] **Task 1.2.1** UI <!-- id:1.2.1 deps:1.1.1 scope:ui.js,tests/ui.test.js verify:node --test tests/ui.test.js -->',
+    '- [ ] **Task 1.3.1** Ship <!-- id:1.3.1 deps:1.2.1 scope:build.js,tests/ui.spec.js verify:npx playwright test tests/ui.spec.js -->',
+  ].join('\n');
+  const verify = 'node --test tests/core.test.js';
+  const card =
+    '\x60dev\x60 \x60start\x60 \x60node app.js\x60 \x60build\x60 \x60node build.js\x60 \x60test\x60 \x60npm run test:unit && npm run test:e2e\x60 \x60test:unit\x60 \x60node --test tests/core.test.js tests/ui.test.js\x60 \x60test:e2e\x60 \x60npx playwright test tests/ui.spec.js\x60';
+  const read = (body: string) =>
+    initialVerification(
+      md,
+      ['package.json', 'app.js', 'tests/core.test.js'],
+      body,
+      verify,
+    );
+  assert.deepEqual(read(card), {
+    command: verify,
+    http: false,
+    scripts: {
+      start: 'node app.js',
+      dev: 'node app.js',
+      build: 'node build.js',
+      test: 'npm run test:unit && npm run test:e2e',
+      'test:unit': 'node --test tests/core.test.js tests/ui.test.js',
+      'test:e2e': 'npx playwright test tests/ui.spec.js',
+    },
+  });
+  assert.equal(read(card.replace(' tests/ui.test.js', '')), undefined);
+  assert.equal(
+    read(card.replace('node build.js', 'node build.js && whoami')),
+    undefined,
   );
 });
