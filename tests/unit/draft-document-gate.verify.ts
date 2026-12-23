@@ -542,7 +542,7 @@ test('a scoped task revision preserves the DAG, unedited cards, and prior obliga
     scope: ['package.json', 'src/lib.mjs', 'tests/lib.test.mjs'],
     deps: [],
     req: ['REQ-01'],
-    steps: ['Implement library'],
+    steps: ['Implement library，scripts.start 为 node src/lib.mjs。'],
     limits: 'local',
     verify: 'node --test tests/lib.test.mjs',
     expected: 'exports work',
@@ -586,6 +586,7 @@ test('a scoped task revision preserves the DAG, unedited cards, and prior obliga
     req: base.req,
   };
   const roles = 'owner:core-builder verifier:qa-visual-verifier';
+  assert.ok(md.includes('scripts.start 为 \x60node src/lib.mjs\x60。'));
   const assignment = parseTasksMarkdown(md).tasks[1]!;
   assert.equal(assignment.owner, 'core-builder');
   assert.equal(assignment.verifier, 'qa-visual-verifier');

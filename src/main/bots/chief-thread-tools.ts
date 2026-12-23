@@ -3508,7 +3508,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                           : []),
                         ...(frozen.taskTest?.startsWith('npx playwright test ')
                           ? [
-                              'TestPilot executes the Playwright JSON reporter in a clean checkout. Preserve the frozen evidence paths and also expose actual PNG captures through testInfo.attach or testInfo.outputPath. Only observed results are evidence. Close the server and browser processes created by the suite.',
+                              'TestPilot executes the Playwright JSON reporter in a clean checkout. Preserve any existing evidence paths. If capturing actual PNGs use testInfo.attach or testInfo.outputPath. Do not make screenshots a condition for passing. Only observed results are evidence. Close the server and browser processes created by the suite.',
                             ]
                           : []),
                         ...inherited,

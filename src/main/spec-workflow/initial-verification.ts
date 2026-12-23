@@ -161,7 +161,7 @@ export function formalBootstrap(w?: RequirementSpecWorkflow) {
 
 export const nodeBootstrapContract =
   'For browser apps, assign one task to load all feature modules from the real page. Prefer integrating after module delivery. If the entry comes first, define downstream paths, a startup event contract and an integration check on the assembled page. ' +
-  'For a new Node project declare package.json and its scripts only on the initial module if needed. Declare scripts.test as the exact first verify command. No wildcards or additional aliases. For a start script the initial task must quote the exact Node entry command between backticks: `scripts.start` = `node relative/entry.mjs` with the actual entry in scope here or in a dependent task. Each coding task owns a real deliverable and its scoped, assertion-bearing check. Use node --test tests/<name>.test.mjs or npx playwright test tests/<name>.spec.mjs with @playwright/test. Use flat tests/ paths or the approved test/ directory for Node checks, distinct suites and exact commands in the QA narrative. A Playwright suite cannot run as node --test. A local-only builder + check pair is not a frozen test. Plan the source files, omit generated metadata, and exercise any build inside the test. Never assign a test-only coding task. The builder implements the tests, independent QA executes and signs.';
+  'For a new Node project declare package.json and its scripts only on the initial module if needed. Default scripts.test to the exact first verify command. No wildcards or arbitrary aliases. For an explicitly required full Node and Playwright test script, list `test` = `npm run test:unit && npm run test:e2e`, `test:unit` = one quoted node --test command with every Node test path in task order and `test:e2e` = the quoted Playwright commands joined by && in task order. Use backticks. Keep first verify module-only. Optional `dev` repeats start and `build` requires a quoted node command for one owned build module. For a start script the initial task must quote the exact Node entry command between backticks: `scripts.start` = `node relative/entry.mjs` with the actual entry in scope here or in a dependent task. Each coding task owns a real deliverable and its scoped, assertion-bearing check. Use node --test tests/<name>.test.mjs or npx playwright test tests/<name>.spec.mjs with @playwright/test. Use flat tests/ paths or the approved test/ directory for Node checks, distinct suites and exact commands in the QA narrative. A Playwright suite cannot run as node --test. A local-only builder + check pair is not a frozen test. Plan the source files, omit generated metadata, and exercise any build inside the test. Never assign a test-only coding task. The builder implements the tests, independent QA executes and signs.';
 
 export const codingScopeConflict =
   'Coding tasks require a production file scope outside independent tests and their configuration.';
@@ -386,6 +386,59 @@ export function bootstrapTaskIssues(
   return errors;
 }
 
+const aggregateTest = 'npm run test:unit && npm run test:e2e';
+
+function deliveryScripts(
+  card: string,
+  tasks: readonly ParsedTaskMdItem[],
+  start?: string,
+) {
+  if (!start || !card.includes('\x60' + aggregateTest + '\x60')) return;
+  const unit = new Set<string>();
+  const browser = new Set<string>();
+  for (const row of tasks) {
+    for (const cmd of (row.verifyCommand ?? '').split(' && ')) {
+      const files = frozenTestFiles(cmd);
+      if (!files.length) return;
+      for (const file of files) {
+        if (tasks.filter(t => t.scope?.includes(file)).length !== 1) return;
+        if (cmd.startsWith('node --test ')) unit.add(file);
+        else browser.add(cmd);
+      }
+    }
+  }
+  const unitCommand = 'node --test ' + [...unit].join(' ');
+  const e2eCommand = [...browser].join(' && ');
+  const quoted = (s: string) => card.includes('\x60' + s + '\x60');
+  if (
+    !unit.size ||
+    !browser.size ||
+    ![unitCommand, e2eCommand, 'test:unit', 'test:e2e', 'test'].every(quoted)
+  )
+    return;
+  const result: Record<string, string> = {
+    start,
+    test: aggregateTest,
+    'test:unit': unitCommand,
+    'test:e2e': e2eCommand,
+  };
+  if (quoted('dev')) result.dev = start;
+  if (quoted('build')) {
+    const builds = tasks
+      .flatMap(t => t.scope ?? [])
+      .filter(
+        file =>
+          /^(?:[\w-]+\/)*build\.[cm]?js$/.test(file) &&
+          isSafeRelativeFilePath(file) &&
+          !inTestDirectory(file) &&
+          quoted('node ' + file),
+      );
+    if (builds.length !== 1) return;
+    result.build = 'node ' + builds[0];
+  }
+  return result;
+}
+
 export function initialScriptIssues(
   markdown: string,
   scope: readonly string[],
@@ -396,6 +449,14 @@ export function initialScriptIssues(
   const scripts = [...body.matchAll(/\bscripts\.([\w-]+(?::[\w-]+)?)/g)].map(
     m => m[1]!,
   );
+  if (
+    body.includes(aggregateTest) &&
+    initialVerification(markdown, scope, body + '\n' + command, command)
+      ?.scripts?.test !== aggregateTest
+  )
+    issues.push(
+      'Aggregate npm test requires a unique start entry, literal test, test:unit and test:e2e names in backticks, and exact backtick commands covering every owned Node and Playwright file in task order. Declare build only with a uniquely owned build module.',
+    );
   const other = scripts.filter(
     name => !['start', 'test', 'test:browser'].includes(name),
   );
@@ -457,7 +518,12 @@ export function initialVerification(
       /^[a-zA-Z0-9_][a-zA-Z0-9_/.-]*\.(mjs|cjs|js)$/.test(file) &&
       isSafeRelativeFilePath(file) &&
       (scope.includes(file) || (test && !inTestDirectory(file))) &&
-      card.includes('`node ' + file + '`'),
+      !(
+        card.includes(aggregateTest) &&
+        card.includes('\x60build\x60') &&
+        /(?:^|\/)build\.[cm]?js$/.test(file)
+      ) &&
+      card.includes('\x60node ' + file + '\x60'),
   );
   if (
     starts.length === 1 &&
@@ -467,6 +533,12 @@ export function initialVerification(
     scripts.start = 'node ' + starts[0];
   if (test) {
     if (!card.includes(test) || !qa.includes(test)) return;
+    if (card.includes(aggregateTest)) {
+      const delivery = deliveryScripts(card, tasks, scripts.start);
+      return delivery
+        ? {scripts: delivery, command: test, http: false}
+        : undefined;
+    }
     scripts.test = test;
     if (/\x60(?:scripts\.)?test:browser\x60/.test(card)) {
       const commands = new Set(
