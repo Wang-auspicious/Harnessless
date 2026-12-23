@@ -168,6 +168,16 @@ function conditionReview(w: RequirementSpecWorkflow) {
     )
   )
     return {ids, corrections};
+  // Earlier records lack panelComplete. Reconstruct draft edit eligibility only, never approval.
+  const legacyPanel =
+    last.panelComplete === undefined &&
+    last.participants.length === 4 &&
+    last.replies.length === 4 &&
+    Object.entries(reviewBotByRole).every(
+      ([role, botId]) =>
+        last.participants.some(p => p.role === role && p.botId === botId) &&
+        last.replies.some(r => r.botId === botId && r.status === 'completed'),
+    );
   let pending: ReturnType<typeof pendingAnnotations> | undefined;
   for (const f of w.critiqueFindings) {
     if (
@@ -213,7 +223,7 @@ function conditionReview(w: RequirementSpecWorkflow) {
     if (originalReview)
       for (const ac of references) ids.set(ac, f.contract.requirement);
     if (
-      !last.panelComplete ||
+      (!last.panelComplete && !legacyPanel) ||
       last.sourceCheck.verdict !== 'GAP' ||
       !last.effectiveDigest ||
       !last.documentDigest ||
@@ -252,9 +262,12 @@ function conditionReview(w: RequirementSpecWorkflow) {
       ids.set(ac, f.contract.requirement);
       if (
         item.filePath.endsWith('/test.md') &&
-        machine.test(f.contract.fix) &&
         machine.test(vote.note) &&
-        citedChecks(f.contract.fix).includes(ac)
+        ((machine.test(f.contract.fix) &&
+          citedChecks(f.contract.fix).includes(ac)) ||
+          (legacyPanel &&
+            f.contract.category === 'test' &&
+            citedChecks(f.contract.evidence).includes(ac)))
       )
         corrections.add(ac);
     }

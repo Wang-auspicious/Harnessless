@@ -416,6 +416,48 @@ test('source decisions, atomic coverage and evidence are bound to the original p
       }).size,
       0,
     );
+    const current = round('v3', 3);
+    const participants = [
+      ['pm', 'pm-analyst'],
+      ['architect', 'architect-lead'],
+      ['critic', 'independent-critic'],
+      ['qa', 'qa-visual-verifier'],
+    ].map(([role, botId]) => ({
+      role: role!,
+      botId: botId!,
+      botName: botId!,
+      modelLabel: 'fixture',
+      vendorFamily: 'fixture',
+    }));
+    const legacy = {
+      ...current,
+      participants,
+      replies: participants.map(p => ({
+        ...current.replies[0]!,
+        botId: p.botId,
+      })),
+    };
+    Reflect.deleteProperty(legacy, 'panelComplete');
+    assert.deepEqual(
+      [
+        ...disputedChecks({
+          ...reviewed,
+          reviewRounds: [round('v2', 2), legacy],
+        }).keys(),
+      ],
+      ['AC-01'],
+    );
+    for (const incomplete of [
+      {...legacy, panelComplete: false},
+      {...legacy, replies: legacy.replies.slice(1)},
+    ])
+      assert.equal(
+        disputedChecks({
+          ...reviewed,
+          reviewRounds: [round('v2', 2), incomplete],
+        }).size,
+        0,
+      );
     const repair = acceptanceRevision(reviewed, content)!;
     assert.throws(() => repair.render(patch), /machine assertions.*AC-01/);
     const condition =
