@@ -4829,14 +4829,41 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       decision.effect === 'freeze_and_consult_critic' ||
       decision.effect === 'await_independent_vendor'
     ) {
+      const draft =
+        decision.reasonCodes.includes('repeated_error_fingerprint') &&
+        specs.length === 1 &&
+        !specs[0]?.readOnly &&
+        thread.targetFiles.length === 1
+          ? currentDraft(thread)
+          : undefined;
+      const pause =
+        draft?.userInput?.sessionId === source.sourceSessionId &&
+        draft.userInput.channelId === source.channelId &&
+        draft.repoId === thread.repoId
+          ? {
+              workflowId: draft.id,
+              pausedDraft: thread.targetFiles[0]!,
+            }
+          : undefined;
       event(thread.id, 'route-blocked', {
         recovery,
         decisionId,
         effect: decision.effect,
         reasonCodes: decision.reasonCodes,
+        sourcePostId: source.sourcePostId,
+        ...pause,
       });
       status(thread.id, 'paused');
       return {
+        ok: false,
+        status: 'paused' as const,
+        reason: decision.reasonCodes.join(', '),
+        ...pause,
+        nextAction: pause
+          ? source.language === 'en'
+            ? 'No author started. Check the current inputs and independent diagnosis. Keep this author paused. Do not repeat or reassign this request.'
+            : '本次未启动作者。请核对当前文档和独立诊断结果，保留暂停记录。同一请求不得重复恢复或另派作者。'
+          : undefined,
         threadId: thread.id,
         decisionId,
         decision,
@@ -7556,11 +7583,13 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       }
       if (input.autoStart ?? Boolean(currentDraft(get(id)))) {
         try {
-          await this.thread_steer({
+          const started = await this.thread_steer({
             threadId: id,
             action: 'continue',
             instruction: input.goal,
           });
+          if ('blocked' in started && started.blocked)
+            return {...get(id), ...started};
         } catch (error) {
           const latest = getChiefThread(store, id);
           if (

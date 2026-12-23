@@ -68,6 +68,7 @@ import {
   nextDraftDocument,
   draftDocumentWorkflow,
   pendingTaskRevision,
+  newDraftRejection,
   reviewBudgetExhausted,
   reviewRepairCount,
 } from '../spec-workflow/draft-document-gate.ts';
@@ -96,6 +97,7 @@ import {
   checkFrontendPrototypeStage,
   checkRequirementStageGate,
   isPrototypeConfirmedByUser,
+  requestsDraftOnly,
   requestsReadyImplementation,
   limitsExecution,
   permitsLocalHandoff,
@@ -2413,8 +2415,7 @@ export class NativeSessionRunner {
           : undefined,
       );
       const requestedExecutions = new Map<string, 'missing' | 'attempted'>();
-      const managedProject =
-        permissionMode === 'auto' &&
+      const projectWorkspace =
         !turn.readOnly &&
         !locked &&
         !!registered &&
@@ -2422,6 +2423,42 @@ export class NativeSessionRunner {
         !isBotInboxConversation(session.id) &&
         repoIds.length === 1 &&
         repoIds[0] === session.repoId;
+      const managedProject = projectWorkspace && permissionMode === 'auto';
+      const draftPause = (workflowId: string, file: string) => {
+        const held = this.store.db
+          .prepare(
+            `SELECT t.id FROM v4_visible_chief_threads t
+           JOIN chief_thread_events e ON e.thread_id=t.id AND e.kind='route-blocked'
+           WHERE t.repo_id=? AND t.source_session_id=? AND t.channel_id=?
+             AND t.scope_json=? AND t.status='paused'
+             AND json_extract(e.data_json,'$.sourcePostId')=?
+             AND json_extract(e.data_json,'$.workflowId')=?
+             AND json_extract(e.data_json,'$.pausedDraft')=? LIMIT 1`,
+          )
+          .get(
+            session.repoId,
+            session.id,
+            post.channelId,
+            JSON.stringify([file]),
+            post.id,
+            workflowId,
+            file,
+          );
+        if (held)
+          return {
+            workflowId,
+            file,
+            threadId: String(held.id),
+            action: 'paused',
+            reason: 'repeated_error_fingerprint',
+            instruction:
+              'Preserve the pause. Do not retry or replace this writer for this request.',
+          };
+      };
+      const checkDraftPause = (workflowId: string, file: string) => {
+        const pause = draftPause(workflowId, file);
+        if (pause) throw Error(JSON.stringify(pause));
+      };
       const checkDispatchStage = (
         toolName: string,
         args: Record<string, unknown>,
@@ -2637,7 +2674,7 @@ export class NativeSessionRunner {
         ) {
           const prior = this.store.db
             .prepare(
-              "SELECT scope_json FROM v4_visible_chief_threads WHERE id=? AND repo_id=? AND session_id=? AND source_session_id=? AND thread_kind='engineering' AND orca_task_id IS NULL AND dispatch_id IS NULL",
+              "SELECT scope_json,bot_id FROM v4_visible_chief_threads WHERE id=? AND repo_id=? AND session_id=? AND source_session_id=? AND thread_kind='engineering' AND orca_task_id IS NULL AND dispatch_id IS NULL",
             )
             .get(args.threadId, session.repoId, session.id, session.id);
           if (prior) {
@@ -2656,12 +2693,23 @@ export class NativeSessionRunner {
                 'Publish the open task correction before revising dependent files: ' +
                   upstream,
               );
-            if (draft && paths[0]?.endsWith('/test.md')) {
-              const next = nextDraftDocument(draft);
-              if (next.file === 'tasks.md' && next.issues?.length)
+            if (draft) {
+              checkDraftPause(draft.id, paths[0]);
+              if (
+                !args.readOnly &&
+                !draftAuthorScope(draft, prior.bot_id, paths)
+              ) {
+                const next = nextDraftDocument(draft);
                 throw Error(
-                  JSON.stringify({errorCode: 'INVALID_TASK_PLAN', ...next}),
+                  JSON.stringify({
+                    errorCode:
+                      next.file === 'tasks.md' && next.issues?.length
+                        ? 'INVALID_TASK_PLAN'
+                        : 'DRAFT_PREREQUISITE',
+                    ...next,
+                  }),
                 );
+              }
             }
           }
         }
@@ -2694,6 +2742,7 @@ export class NativeSessionRunner {
               args.targetFiles,
             );
             if (draft) {
+              checkDraftPause(draft.id, args.targetFiles[0]!);
               if (chiefDispatch(draft))
                 throw Error(
                   'Technical review limit reached. Follow the chief adjudicate dispatch from workflow status.',
@@ -2777,6 +2826,7 @@ export class NativeSessionRunner {
       let pendingPublication: unknown;
       let pendingReviewDecision = false;
       let activeWorkflowId: string | undefined;
+      let publishedDraftId: string | undefined;
       const planChange = () => {
         if (!activeWorkflowId) return initialPlan.changeId;
         const workflow = this.getSpecWorkflows?.()?.store.get(activeWorkflowId);
@@ -3021,6 +3071,8 @@ export class NativeSessionRunner {
         next = nextDraftDocument(workflow),
       ) => {
         const dir = 'docs/changes/' + workflow.changeId + '/';
+        const pause = next.file && draftPause(workflow.id, dir + next.file);
+        if (pause) return pause;
         const obligations = workflow.critiqueFindings
           .filter(f => f.severity === 'required')
           .map(f => ({id: f.id, ...f.contract}));
@@ -3055,17 +3107,19 @@ export class NativeSessionRunner {
         ) {
           const {diagnostic, needsRegistration} = inspectDraft(workflow);
           if (diagnostic)
-            return {
-              tool: 'thread_spawn',
-              botId: 'qa-visual-verifier',
-              repoId: session.repoId,
-              threadKind: 'engineering',
-              autoStart: true,
-              targetFiles: [dir + 'test.md'],
-              workflowId: workflow.id,
-              diagnostic,
-              ...handoff,
-            };
+            return (
+              draftPause(workflow.id, dir + 'test.md') ?? {
+                tool: 'thread_spawn',
+                botId: 'qa-visual-verifier',
+                repoId: session.repoId,
+                threadKind: 'engineering',
+                autoStart: true,
+                targetFiles: [dir + 'test.md'],
+                workflowId: workflow.id,
+                diagnostic,
+                ...handoff,
+              }
+            );
           if (needsRegistration)
             return {
               tool: 'spec_workflow_run',
@@ -3246,11 +3300,14 @@ export class NativeSessionRunner {
             workspacePathKey(this.store.getRepository(id)?.localPath ?? '') ===
             workspacePathKey(cwd),
         );
+        const registerEdits =
+          directed ||
+          (workflow.id === publishedDraftId && !workflow.revisionDigest);
         const writable = jobs.filter(
           job =>
             job.action === 'revise' &&
             job.author &&
-            !(directed && last?.authorEdits?.[job.file]) &&
+            !(registerEdits && last?.authorEdits?.[job.file]) &&
             draftAuthorScope(workflow, job.author, [job.file]),
         );
         const awaiting = jobs.filter(job => job.action === 'recheck');
@@ -3260,7 +3317,8 @@ export class NativeSessionRunner {
         const next = nextDraftDocument(workflow);
         if (
           next.file?.startsWith('tasks/') ||
-          (next.file === 'tasks.md' && next.issues?.length) ||
+          ((next.file === 'prd.md' || next.file === 'tasks.md') &&
+            next.issues?.length) ||
           (next.reviewStage === 'tasks_and_test' && cardCompilation(workflow))
         )
           return {...decision, draftDispatch: draftDispatch(workflow, next)};
@@ -3278,7 +3336,7 @@ export class NativeSessionRunner {
           if (step.action !== 'review')
             return {...decision, draftDispatch: step};
         }
-        if (directed && !writable.length && published.length)
+        if (registerEdits && !writable.length && published.length)
           return {
             ...decision,
             draftDispatch: {
@@ -3290,6 +3348,13 @@ export class NativeSessionRunner {
               findingIds: published.flatMap(job => job.findingIds),
             },
           };
+        const revisions = writable.map(job => ({
+          ...job,
+          pause: draftPause(workflow.id, job.file),
+        }));
+        const ready = revisions.filter(job => !job.pause);
+        if (!ready.length && revisions[0]?.pause)
+          return {...decision, draftDispatch: revisions[0].pause};
         const retry = service.reviewRetry(workflow, next.reviewStage);
         return {
           ...decision,
@@ -3297,7 +3362,7 @@ export class NativeSessionRunner {
           repairInstructions: directed
             ? 'Apply the authorized correction once. Combine all findings per file in one targeted author assignment. Preserve the scope. Register the changed acceptance plan from test.md separately, then register resolutions and run one independent recheck.'
             : 'The chief dispatches exactly one document per thread_spawn. A Bot message cannot publish a managed draft or run a formal review. Never ask a worker to locate a workflow in a user profile. An author fixes a document, the critic rechecks independently. Respect pending decisions and repair limits.',
-          ...(repoId && writable.length
+          ...(repoId && ready.length
             ? {
                 draftDispatch: {
                   tool: 'thread_spawn',
@@ -3306,7 +3371,7 @@ export class NativeSessionRunner {
                     threadKind: 'engineering',
                     autoStart: true,
                   },
-                  authors: writable.map(job => ({
+                  authors: ready.map(job => ({
                     botId: job.author,
                     targetFiles: [job.file],
                     ...(/\/tasks(?:\.md|\/)/.test(job.file)
@@ -3376,10 +3441,13 @@ export class NativeSessionRunner {
         },
         execute: (tool, args) => runHostTool(tool, args),
       };
-      const progressLocalWork =
-        managedProject &&
+      const progressDraft =
+        projectWorkspace &&
+        (managedProject || permissionMode === 'full-access') &&
         !turn.workerEscalations?.length &&
         permitsLocalHandoff(post.content);
+      const progressLocalWork =
+        managedProject && progressDraft && !requestsDraftOnly(post.content);
       const pendingChecks = new Map<
         string,
         {publication: number; done: Promise<void>}
@@ -4581,6 +4649,28 @@ export class NativeSessionRunner {
               const ruling = reviewed.reviewRounds.at(-1)?.chiefDecision;
               const awaitingChief =
                 repair.draftDispatch && 'reviewDigest' in repair.draftDispatch;
+              const returnToAuthors =
+                action === 'review' &&
+                publishedDraftId === reviewed.id &&
+                reviewed.reviewRounds.length > current.reviewRounds.length &&
+                newDraftRejection(reviewed.reviewRounds) &&
+                !lastRepairDecision(reviewed) &&
+                !repairDecision(reviewed) &&
+                !reviewed.pendingAnnotationFreeze &&
+                !annotations.some(
+                  a =>
+                    a.severity === 'veto' ||
+                    a.requiredRoles.includes('human') ||
+                    a.votes.some(
+                      v => v.role === 'human' || v.stance === 'disagree',
+                    ),
+                ) &&
+                !openBlocking.some(f => f.summary.startsWith('[VETO]')) &&
+                repair.draftDispatch &&
+                'authors' in repair.draftDispatch &&
+                repair.draftDispatch.authors?.some(
+                  a => 'findingIds' in a && a.findingIds.length,
+                );
               result = {
                 localTasks,
                 ok:
@@ -4666,16 +4756,19 @@ export class NativeSessionRunner {
               };
               if (
                 !pendingReviewDecision &&
-                progressLocalWork &&
-                (awaitingChief ||
-                  action === 'adjudicate' ||
-                  receipt?.outcome === 'approved')
-              )
+                (returnToAuthors ||
+                  (progressLocalWork &&
+                    (awaitingChief ||
+                      action === 'adjudicate' ||
+                      receipt?.outcome === 'approved')))
+              ) {
+                activeWorkflowId = wfId;
                 pendingPublication = {
                   workflowId: wfId,
                   stage: reviewStage,
                   outcome: receipt?.outcome,
                 };
+              }
             } else if (action === 'revise') {
               const wfId =
                 typeof args.workflowId === 'string'
@@ -4750,6 +4843,7 @@ export class NativeSessionRunner {
                   journalStore: this.journalStore,
                 });
               }
+              const revisedRepair = repairDispatch(revised);
               result = {
                 ok: true,
                 workflowId: revised.id,
@@ -4776,18 +4870,24 @@ export class NativeSessionRunner {
                 consistencySummary: revised.consistencyReport?.summary ?? null,
                 consistencyErrors: repairDiagnostics(revised.consistencyReport),
                 rework: specWorkflows.reviewAssignments(revised),
-                ...repairDispatch(revised),
+                ...revisedRepair,
                 openBlockingCount: revised.critiqueFindings.filter(
                   f => f.severity === 'blocking' && f.status === 'open',
                 ).length,
               };
               if (
-                progressLocalWork &&
                 args.recordUserInput !== true &&
                 revised.status === 'changes_requested' &&
-                revised.reviewRounds.at(-1)?.chiefDecision?.verdict ===
-                  'repair' &&
-                !repairDecision(revised)
+                !repairDecision(revised) &&
+                ((progressLocalWork &&
+                  revised.reviewRounds.at(-1)?.chiefDecision?.verdict ===
+                    'repair') ||
+                  (publishedDraftId === revised.id &&
+                    revised.revisionDigest &&
+                    revised.revisionDigest !==
+                      revised.reviewRounds.at(-1)?.documentDigest &&
+                    'recheckDispatch' in revisedRepair &&
+                    revisedRepair.recheckDispatch))
               )
                 pendingPublication = {
                   workflowId: revised.id,
@@ -5183,6 +5283,17 @@ export class NativeSessionRunner {
                     .filter(scoped())
                     .find(w => w.id === publication.workflowId)
                 : undefined;
+            if (
+              progressDraft &&
+              !explicitlyLimited &&
+              wf?.userInput?.sessionId === session.id &&
+              wf.userInput.channelId === post.channelId &&
+              wf.repoId === session.repoId &&
+              !wf.freezeManifest
+            ) {
+              publishedDraftId = wf.id;
+              activeWorkflowId = wf.id;
+            }
             if (wf?.status === 'drafting')
               result = {...result, draftDispatch: draftDispatch(wf)};
             else if (wf?.status === 'changes_requested')
@@ -5224,6 +5335,17 @@ export class NativeSessionRunner {
                 'Continue the ready frozen tasks in scope. Keep final QA independent.',
             };
           }
+          const refused =
+            result &&
+            typeof result === 'object' &&
+            'blocked' in result &&
+            result.blocked === true
+              ? settledWorkflowResult(
+                  {status: 'fulfilled', value: result},
+                  toolName,
+                  language === 'en',
+                )
+              : undefined;
           const displayOutput = chiefToolOutput(result);
           const blocked =
             toolName === 'spec_workflow_run' &&
@@ -5245,7 +5367,8 @@ export class NativeSessionRunner {
             !(
               result &&
               typeof result === 'object' &&
-              (('ok' in result && result.ok === false) ||
+              (refused?.stop ||
+                ('ok' in result && result.ok === false) ||
                 ((toolName === 'thread_verify_claim' ||
                   toolName === 'verify_run_gates') &&
                   'passed' in result &&
@@ -5262,7 +5385,9 @@ export class NativeSessionRunner {
             target,
             displayOutput,
             references: extractReferences(result),
-            result: clipText(resultStr, 8000),
+            result: refused?.stop
+              ? (displayOutput ?? refused.summary)
+              : clipText(resultStr, 8000),
           });
           const resultLabel = blocked
             ? (language === 'zh-CN'
@@ -6760,7 +6885,9 @@ export class NativeSessionRunner {
           const open = projected ? conversationPlanItems(projected, true) : [];
           const managed =
             outstandingRepair ??
-            (pendingPublication && activeWorkflowId && progressLocalWork
+            (pendingPublication &&
+            activeWorkflowId &&
+            (progressLocalWork || publishedDraftId === activeWorkflowId)
               ? this.getSpecWorkflows?.()?.store.get(activeWorkflowId)
               : view?.changeId && view.source !== 'threads'
                 ? this.getSpecWorkflows?.()?.store.findByChangeId(
@@ -6885,6 +7012,10 @@ export class NativeSessionRunner {
                 ...repairDispatch(planning),
               }
             : undefined;
+          if (guide?.draftDispatch?.action === 'paused') {
+            followUpPaused = true;
+            break;
+          }
           if (guide) progress.add(JSON.stringify(guide));
           if (node)
             progress.add(

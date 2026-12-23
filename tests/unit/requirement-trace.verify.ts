@@ -10,7 +10,10 @@ import {
   recordAnnotationReview,
 } from '../../src/main/spec-workflow/doc-review-annotations.ts';
 import {repairConfirmation} from '../../src/main/spec-workflow/user-input.ts';
-import {draftCorrection} from '../../src/main/spec-workflow/draft-document-gate.ts';
+import {
+  checkDraftDocument,
+  draftCorrection,
+} from '../../src/main/spec-workflow/draft-document-gate.ts';
 import {
   readSourceCheck,
   reviewToken,
@@ -217,6 +220,11 @@ test('source decisions, atomic coverage and evidence are bound to the original p
       codes(lines.replace('REQ-01 must', 'must')).includes('ATOM_SCHEMA'),
     );
     const second = {...next.requirements[0]!, reqId: 'REQ-02'};
+    const split = {...next, requirements: [...next.requirements, second]};
+    assert.deepEqual(
+      extractAtoms(split, prd(lines)).issues.map(i => [i.code, i.source]),
+      [['MISSING_SOURCE_LINK', 'REQ-02']],
+    );
     const multi = (v: string) =>
       extractAtoms(
         {...next, requirements: [...next.requirements, second]},
@@ -281,6 +289,16 @@ test('source decisions, atomic coverage and evidence are bound to the original p
       content,
     }));
     const w = map(['S1.1', 'S1.2']);
+    const plan = docs.find(d => d.file.endsWith('/tasks.md'))!;
+    const uncovered = (content: string) =>
+      checkDraftDocument(plan.file, content, [], split).filter(s =>
+        s.includes('Unassigned requirements:'),
+      );
+    assert.match(uncovered(plan.content + '\nREQ-02')[0]!, /REQ-02/);
+    assert.deepEqual(
+      uncovered(plan.content.replace('req:REQ-01', 'req:REQ-01,REQ-02')),
+      [],
+    );
     const {probes} = w.grounding;
     const rejected = {
       ...w,

@@ -55,6 +55,8 @@ export function chiefToolTarget(args: Record<string, unknown>) {
 
 const PRIMITIVE_OUTPUT_KEYS = [
   'ok',
+  'blocked',
+  'pausedDraft',
   'stage',
   'gateOutcome',
   'workflowId',
@@ -233,8 +235,8 @@ export function settledWorkflowResult(
       stop: true,
       summary: repeated
         ? en
-          ? 'The same failure recurred. Dispatch is paused for independent diagnosis.'
-          : '同一错误重复出现，派工已暂停，需独立诊断。'
+          ? 'Dispatch paused before any worker started. Check the repeated failure with an independent reviewer (repeated_error_fingerprint).'
+          : '相同错误重复出现，派工已暂停，本次未启动执行者。请核对独立诊断结果（repeated_error_fingerprint）。'
         : en
           ? 'The original task is blocked. Inspect its state before any further dispatch.'
           : '原任务已暂停或失败，须核对阻塞原因，不能重复派工。',
