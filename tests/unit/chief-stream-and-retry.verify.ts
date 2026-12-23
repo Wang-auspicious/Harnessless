@@ -3,8 +3,51 @@ import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
-import {chiefToolReceipt} from '../../src/main/bots/chief-tool-display.ts';
+import {
+  chiefToolReceipt,
+  settledWorkflowResult,
+} from '../../src/main/bots/chief-tool-display.ts';
 import {summarizeToolCallsText} from '../../src/renderer/src/components/v4/chat-tool-summary.ts';
+
+test('a late synchronous Bot answer reaches the chief without becoming a workflow approval', () => {
+  const message = {
+    mode: 'sync',
+    status: 'completed',
+    ok: true,
+    reply: 'BLOCKED',
+    workflowId: 'untrusted',
+  };
+  const [received, pending, rejected] = [
+    message,
+    {...message, mode: 'async', status: 'reply_pending'},
+    {...message, ok: false, status: 'failed'},
+  ].map(value =>
+    settledWorkflowResult({status: 'fulfilled', value}, 'bot_message', false),
+  );
+  assert.equal(received?.reply, 'BLOCKED');
+  assert.equal(received?.workflowId, undefined);
+  assert.equal(pending, undefined);
+  assert.equal(rejected?.reply, undefined);
+  const suspended = settledWorkflowResult(
+    {
+      status: 'fulfilled',
+      value: {
+        blocked: true,
+        decision: {reasonCodes: ['repeated_error_fingerprint']},
+      },
+    },
+    'thread_resume',
+    false,
+  );
+  assert.equal(suspended?.stop, true);
+  const failed = settledWorkflowResult(
+    {status: 'rejected', reason: Error('SOURCE_CONFLICT S1.3 private wording')},
+    'thread_steer',
+    true,
+  );
+  assert.equal(failed?.stop, true);
+  assert.match(failed!.summary, /SOURCE_CONFLICT S1\.3$/);
+});
 
 test('chief receipts omit internal repairs without hiding real failures', () => {
   const repair = {tool: 'protocol', ok: false, result: 'internal correction'};

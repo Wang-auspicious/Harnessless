@@ -10,6 +10,7 @@ import {
   recordAnnotationReview,
 } from '../../src/main/spec-workflow/doc-review-annotations.ts';
 import {repairConfirmation} from '../../src/main/spec-workflow/user-input.ts';
+import {draftCorrection} from '../../src/main/spec-workflow/draft-document-gate.ts';
 import {
   readSourceCheck,
   reviewToken,
@@ -132,6 +133,49 @@ test('source decisions, atomic coverage and evidence are bound to the original p
       userInput: undefined,
       rawRequest: '## Display\n## Must save entries\n## Limit 30',
     };
+    const draft = prd(lines)
+      .replace('```source-map', '```text')
+      .replace('must reserve', 'must: reserve')
+      .replaceAll('\n', '\r\n');
+    assert.deepEqual(extractAtoms(next, draft).atoms, []);
+    assert.equal(
+      normalizeSourceLabels(next, draft),
+      prd(lines).replaceAll('\n', '\r\n'),
+    );
+    const incomplete = draft.replace(/S1\.3 [^\r]+\r\n/, '');
+    const ambiguous = draft + '\r\n```text\r\nexample\r\n```';
+    assert.equal(normalizeSourceLabels(next, incomplete), incomplete);
+    assert.equal(normalizeSourceLabels(next, ambiguous), ambiguous);
+    const file = 'docs/changes/audit/prd.md';
+    const mapErrors = extractAtoms(next, incomplete).issues.map(i => i.code);
+    assert.deepEqual(
+      draftCorrection(next, file, incomplete, mapErrors)?.sourceMap
+        ?.afterSyntaxFix,
+      [['SOURCE_OMISSION', 'S1.3', 'S1.3']],
+    );
+    assert.equal(
+      draftCorrection(next, file, incomplete, mapErrors, mapErrors),
+      undefined,
+    );
+    assert.equal(
+      draftCorrection(
+        next,
+        file,
+        draft.replace('context exclusion', 'conflict exclusion'),
+        mapErrors,
+      ),
+      undefined,
+    );
+    assert.deepEqual(
+      draftCorrection(
+        next,
+        file,
+        incomplete.replace('```text', '```source-map').replace('must:', 'must'),
+        ['SOURCE_OMISSION S1.3'],
+        mapErrors,
+      )?.issues,
+      ['SOURCE_OMISSION'],
+    );
     const marked = prd(
       'S1.1 REQ-01 context label\nS1.2 REQ-01 context label\nS1.3 REQ-01 context label',
     );

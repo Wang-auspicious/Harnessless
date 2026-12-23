@@ -1,5 +1,5 @@
 import {bootstrapTaskIssues, formalBootstrap} from './initial-verification.ts';
-import {extractAtoms} from './requirement-trace.ts';
+import {extractAtoms, sourceMapRepair} from './requirement-trace.ts';
 import {
   backgroundPlanIssues,
   compactCardIssues,
@@ -418,6 +418,41 @@ export function normalizeDraftHeader(
   return match[1] + header + match[3] + text.slice(match[0].length);
 }
 
+export function draftCorrection(
+  workflow: RequirementSpecWorkflow,
+  file: string,
+  content: string,
+  errors: readonly string[],
+  previous?: readonly string[],
+) {
+  if (!errors.length || !draftDocumentWorkflow([workflow], [file])) return;
+  const codes = (items: readonly string[]) =>
+    new Set(
+      items.map(s => /^([A-Z][A-Z_]+)(?:\s|$)/.exec(s)?.[1] ?? 'DOCUMENT'),
+    );
+  const current = codes(errors);
+  if (current.has('SOURCE_CONFLICT')) return;
+  if (previous) {
+    // A second correction needs evidence that the preceding failure cleared.
+    const prior = codes(previous);
+    if ([...current].some(code => prior.has(code))) return;
+  }
+  const sourceMap =
+    file.endsWith('/prd.md') && workflow.userInput
+      ? sourceMapRepair(workflow, content)
+      : undefined;
+  if (sourceMap?.needsDecision) return;
+  return {
+    workflowId: workflow.id,
+    file,
+    sourceDigest: workflow.userInput?.digest,
+    issues: [...current],
+    instruction:
+      'Correct the reported defects in this file only. Keep valid content and upstream contracts intact. Do not invent a decision. The host will validate the full replacement against the original inputs before publication.',
+    sourceMap,
+  };
+}
+
 export function checkDraftDocument(
   path: string,
   text: string,
@@ -483,10 +518,17 @@ export function checkDraftDocument(
       ),
     );
   }
-  return [
+  const failures = [
     ...errors,
     ...(status && status !== 'draft' ? ['草稿写入要求 status: draft。'] : []),
   ].map(message => path + ' · ' + message);
+  if (workflow?.userInput && type === 'prd')
+    failures.push(
+      ...extractAtoms(workflow, text)
+        .issues.slice(0, 12)
+        .map(i => [i.code, i.source, i.detail].join(' ')),
+    );
+  return failures;
 }
 
 export function draftDocumentType(path: string) {

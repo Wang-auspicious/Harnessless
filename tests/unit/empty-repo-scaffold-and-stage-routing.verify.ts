@@ -10,6 +10,7 @@ import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
 import {
   DEFAULT_MAX_SCOPED_FILES,
   EMPTY_REPO_SCAFFOLD_MAX_FILES,
+  canInitializeVerification,
   diagnoseFileScopeError,
   isBootstrapEmptyRepoFiles,
   validFileScope,
@@ -17,6 +18,7 @@ import {
 import {
   checkRequirementStageGate,
   isNewRequirementOrGreenfieldRequest,
+  limitsExecution,
   requestsReadyImplementation,
 } from '../../src/main/bots/chief-stage-routing.ts';
 import {
@@ -26,6 +28,9 @@ import {
 import {createChiefTools} from '../../src/main/bots/chief-tools.ts';
 
 test('automatic dispatch requires an explicit request for all ready local work', () => {
+  assert.equal(limitsExecution('只发布 prd.md，保留原提案。'), true);
+  assert.equal(limitsExecution('核对写入结果后停下。'), true);
+  assert.equal(limitsExecution('继续推进，遇到校验失败就派修并复验。'), false);
   assert.equal(
     requestsReadyImplementation(
       '把当前项目里所有已就绪的本地实现任务并行派出去。',
@@ -194,6 +199,35 @@ test('onboardFolder bootstraps committed HEAD for both plain empty folders and u
       'tests/smoke.test.mjs',
     ];
     assert.equal(isBootstrapEmptyRepoFiles(['.gitignore', 'README.md']), true);
+    const materials = ['.gitignore', 'raw/年谱.doc', 'images/画作.jpg'];
+    const unset = {
+      verifyCommand: 'git status --short',
+      verifyCommandRevision: 0,
+    };
+    assert.equal(isBootstrapEmptyRepoFiles(materials), false);
+    assert.equal(
+      canInitializeVerification(materials, unset, sixScaffoldFiles),
+      true,
+    );
+    assert.equal(
+      canInitializeVerification(materials, unset, ['raw/年谱.doc']),
+      false,
+    );
+    assert.equal(
+      canInitializeVerification([...materials, 'src/main.js'], unset),
+      false,
+    );
+    assert.equal(
+      canInitializeVerification(materials, {
+        ...unset,
+        verifyCommandRevision: 1,
+      }),
+      false,
+    );
+    assert.equal(
+      canInitializeVerification(materials, {verifyCommand: 'npm test'}),
+      false,
+    );
     assert.equal(
       isBootstrapEmptyRepoFiles(['.gitignore', 'README.md', 'src/index.ts']),
       false,

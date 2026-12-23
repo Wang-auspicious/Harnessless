@@ -61,7 +61,7 @@ export function isNewRequirementOrGreenfieldRequest(
 }
 
 export function limitsExecution(text: string): boolean {
-  return /(?:只(?:做|写|到|看|需|分析|输出|查|读|检查)|(?:先)?(?:别|不要)改|等我(?:确认|决定|回复)|先停|暂停|不要继续|到此为止|stop (?:at|after|here)|wait for (?:me|my)|\bonly\b)/i.test(
+  return /(?:只(?:做|写|到|看|需|分析|输出|查|读|检查)|(?:只|仅)(?:完成|发布|修订|派发)|(?:先)?(?:别|不要)改|等我(?:确认|决定|回复)|先停|暂停|(?:后|就)(?:先)?停(?:下|止)?(?:[。！!，,.\s]|$)|不要继续|到此为止|stop (?:at|after|here)|wait for (?:me|my)|\bonly\b)/i.test(
     text,
   );
 }

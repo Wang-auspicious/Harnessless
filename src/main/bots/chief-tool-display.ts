@@ -156,14 +156,34 @@ export function settledWorkflowResult(
   result: PromiseSettledResult<unknown>,
   tool: string,
   en: boolean,
-) {
+):
+  | {summary: string; workflowId?: string; reply?: string; stop?: boolean}
+  | undefined {
+  const writer = ['thread_spawn', 'thread_resume', 'thread_steer'].includes(
+    tool,
+  );
   if (result.status === 'rejected') {
-    if (tool === 'thread_spawn')
+    if (writer || tool === 'bot_message') {
+      const message =
+        result.reason instanceof Error ? result.reason.message : '';
+      const codes = [
+        ...new Set(
+          message.match(/^[A-Z][A-Z_]{2,48}(?: S\d+\.\d+)?(?=\s|:|$)/gm),
+        ),
+      ].slice(0, 6);
       return {
-        summary: en
-          ? 'The worker failed. Check the original task and its error.'
-          : '任务执行失败，请核对原任务和失败原因。',
+        stop: /\b(?:SOURCE_CONFLICT|MANUAL_DIAGNOSIS|repeated_error_fingerprint)\b/.test(
+          message,
+        ),
+        summary: [
+          tool,
+          en
+            ? 'Call failed. Check the original receipt.'
+            : '调用失败，请核对原回执。',
+          ...codes,
+        ].join(' · '),
       };
+    }
     if (tool === 'spec_workflow_run')
       return {
         summary: en
@@ -174,7 +194,53 @@ export function settledWorkflowResult(
   }
   const value = result.value;
   if (!value || typeof value !== 'object') return;
-  if ('draftPublication' in value) {
+  if (tool === 'bot_message') {
+    if (!('status' in value) || !('mode' in value) || value.mode !== 'sync')
+      return;
+    if (value.status !== 'completed' || !('ok' in value) || value.ok !== true)
+      return {
+        summary: en
+          ? 'The Bot did not complete its reply.'
+          : 'Bot 未能完成本次回复。',
+      };
+    if (
+      !('reply' in value) ||
+      typeof value.reply !== 'string' ||
+      !value.reply.trim()
+    )
+      return;
+    return {
+      summary: en
+        ? 'The Bot replied. This consultation does not grant approval.'
+        : '已收到 Bot 的咨询回复，尚需按工作流独立评审。',
+      reply: value.reply.trim().slice(0, 2400),
+    };
+  }
+  if (
+    writer &&
+    (('blocked' in value && value.blocked === true) ||
+      ('status' in value &&
+        (value.status === 'paused' || value.status === 'failed')))
+  ) {
+    const decision = 'decision' in value && value.decision;
+    const repeated =
+      decision &&
+      typeof decision === 'object' &&
+      'reasonCodes' in decision &&
+      Array.isArray(decision.reasonCodes) &&
+      decision.reasonCodes.includes('repeated_error_fingerprint');
+    return {
+      stop: true,
+      summary: repeated
+        ? en
+          ? 'The same failure recurred. Dispatch is paused for independent diagnosis.'
+          : '同一错误重复出现，派工已暂停，需独立诊断。'
+        : en
+          ? 'The original task is blocked. Inspect its state before any further dispatch.'
+          : '原任务已暂停或失败，须核对阻塞原因，不能重复派工。',
+    };
+  }
+  if (writer && 'draftPublication' in value) {
     const doc = publishedDocument(value.draftPublication);
     if (doc?.workflowId)
       return {

@@ -11,7 +11,6 @@ import {
 import {
   authorInstructions,
   normalizeSourceLabels,
-  extractAtoms,
 } from '../spec-workflow/requirement-trace.ts';
 import {verifyDocumentedStart} from '../spec-workflow/static-entry-verification.ts';
 import {visualScope} from './visual-run.ts';
@@ -45,6 +44,7 @@ import {
 import {analyzeTestQualityInDiff} from '../core/static-gates.ts';
 import {
   checkDraftDocument,
+  draftCorrection,
   draftDocumentType,
   normalizeDraftHeader,
 } from '../spec-workflow/draft-document-gate.ts';
@@ -114,6 +114,32 @@ export function isBootstrapEmptyRepoFiles(
   return trackedFiles.every(file => {
     const normalized = file.replace(/\\/g, '/').toLowerCase();
     return !normalized.includes('/') && BOOTSTRAP_REPO_FILES.has(normalized);
+  });
+}
+
+export function canInitializeVerification(
+  files: readonly string[],
+  repo: Pick<RepositoryEntry, 'verifyCommand' | 'verifyCommandRevision'>,
+  scope: readonly string[] = [],
+) {
+  const tracked = files.filter(file => !file.startsWith('docs/'));
+  if (isBootstrapEmptyRepoFiles(tracked)) return true;
+  if (
+    (repo.verifyCommandRevision ?? 0) !== 0 ||
+    !['', 'git status --short'].includes(repo.verifyCommand.trim())
+  )
+    return false;
+  const targets = new Set(scope.map(file => file.toLowerCase()));
+  return tracked.every(file => {
+    if (targets.has(file.toLowerCase())) return false;
+    if (BOOTSTRAP_REPO_FILES.has(file.toLowerCase())) return true;
+    return (
+      isSafeRelativeFilePath(file) &&
+      !/(?:^|\/)(?:\.|node_modules\/)/i.test(file) &&
+      /\.(?:(?:avif|gif|jfif|jpe?g|png|svg|webp)(?:\.crdownload)?|csv|docx?|pdf|xlsx?)$/i.test(
+        file,
+      )
+    );
   });
 }
 
@@ -1191,7 +1217,8 @@ interface ScopedEditInput {
   readonly rejectedTest?: string;
   readonly saveRejectedTest?: (content: string) => void;
   readonly checkTestPlan?: (content: string) => unknown;
-  readonly sourceWorkflow?: Parameters<typeof extractAtoms>[0];
+  readonly sourceWorkflow?: Parameters<typeof draftCorrection>[0];
+  readonly onDraftCorrection?: (issues: readonly string[]) => void;
   readonly draftSources?: ReadonlyMap<string, string | null>;
   readonly localSources?: ReadonlyMap<string, string | null>;
   readonly localStillCurrent?: () => boolean;
@@ -1391,6 +1418,17 @@ async function runScopedEdit(
     );
   }
   if (!isConfiguredVerifyCommand(verifyCommand)) {
+    if (input.frozen) {
+      const task = input.frozen.task.id;
+      return failure(
+        input.frozen.initial
+          ? `Task ${task} has a frozen check, but the repository baseline or existing settings prevent automatic registration. Review project verification before retrying.`
+          : `Task ${task} has no eligible initial check. Confirm that the first task, its scope, card and QA plan specify the same supported test before retrying.`,
+        input.frozen.initial
+          ? `任务 ${task} 已匹配冻结验收方案，但仓库基线或现有配置不允许自动登记。请先核对工程验收命令，暂停重复派工。`
+          : `任务 ${task} 没有可登记的首次验收方案。请先核对首项任务的范围、任务卡和测试计划是否指定同一条受支持的命令，暂停重复派工。`,
+      );
+    }
     return failure(
       'Set a test or build command in Verification before dispatching this edit.',
       '未发现适用的冻结验证方案。请检查当前项目的「实机验收 → 工程验收命令」和任务范围。',
@@ -2461,19 +2499,12 @@ async function runScopedEdit(
             ([file, content]) =>
               content === null
                 ? ['Missing document: ' + file]
-                : [
-                    ...checkDraftDocument(
-                      file,
-                      content,
-                      input.sourcePaths,
-                      input.sourceWorkflow,
-                    ),
-                    ...(input.sourceWorkflow && file.endsWith('/prd.md')
-                      ? extractAtoms(input.sourceWorkflow, content)
-                          .issues.slice(0, 12)
-                          .map(i => [i.code, i.source, i.detail].join(' '))
-                      : []),
-                  ],
+                : checkDraftDocument(
+                    file,
+                    content,
+                    input.sourcePaths,
+                    input.sourceWorkflow,
+                  ),
           )
         : [];
     };
@@ -2557,18 +2588,49 @@ async function runScopedEdit(
         candidate.edits.set(paths[0]!, merged);
       }
     }
-    const errors =
+    let errors =
       'edits' in candidate
         ? normalizeAndCheckDraft(candidate.edits)
         : candidate.retryable
           ? [candidate.reason]
           : [];
-    if (
+    let previousErrors: string[] | undefined;
+    for (
+      let round = 0;
+      round < 2 &&
       errors.length &&
       !correction &&
-      (useNativeWorktreeTools || suppliedSources || input.frozen)
+      (useNativeWorktreeTools || suppliedSources || input.frozen);
+      round++
     ) {
       if (!verificationStillCurrent()) return staleVerification();
+      const file = paths[0]!;
+      const draft =
+        input.draftSources && input.sourceWorkflow && 'edits' in candidate
+          ? candidate.edits.get(file)
+          : undefined;
+      const repair =
+        draft && input.sourceWorkflow
+          ? draftCorrection(
+              input.sourceWorkflow,
+              file,
+              draft,
+              errors,
+              previousErrors,
+            )
+          : undefined;
+      if (!repair && (round || draft)) break;
+      if (repair) {
+        input.onDraftCorrection?.(repair.issues);
+        const reason = repair.issues.join(', ');
+        record(
+          'Returning ' +
+            file +
+            ' to its author for correction and recheck: ' +
+            reason,
+          '交回原作者修订并复验 ' + file + ' · ' + reason,
+        );
+      }
       const missing =
         input.frozen && previous && 'reason' in candidate
           ? reportedMissingDraft(candidate.reason, previous.edits)
@@ -2599,14 +2661,21 @@ async function runScopedEdit(
           : revision
             ? '\n\nResolve these validation errors in the structured revision. Preserve valid content. Return only the complete corrected revision JSON in the same schema.\n'
             : '\n\nCorrect the following issues in the authorized files. Follow the current execution mode and return format.\n') +
-        errors.join('\n');
+        errors.join('\n') +
+        (repair
+          ? '\nScoped correction from the project supervisor:\n' +
+            JSON.stringify(repair)
+          : '');
       const priorTest =
         input.checkTestPlan && !revision && 'edits' in candidate
           ? candidate.edits.get(paths[0]!)
           : undefined;
       retainPlan(priorTest);
       const rejected = proposal;
-      proposal = await invokeWorker(prompt, 'correction');
+      proposal = await invokeWorker(
+        prompt,
+        round ? 'targeted-correction' : 'correction',
+      );
       if (!verificationStillCurrent()) return staleVerification();
       if (
         'reason' in candidate &&
@@ -2637,13 +2706,16 @@ async function runScopedEdit(
           candidate.edits.set(paths[0]!, merged);
         }
       }
+      if (!('edits' in candidate)) break;
+      previousErrors = errors;
+      errors = normalizeAndCheckDraft(candidate.edits);
+      if (!repair) break;
     }
     if (!verificationStillCurrent()) return staleVerification();
-    if ('edits' in candidate) {
-      const remaining = normalizeAndCheckDraft(candidate.edits);
-      if (remaining.length) retainPlan(candidate.edits.get(paths[0]!));
-      if (remaining.length)
-        return failure(remaining.join('\n'), remaining.join('\n'));
+    if ('edits' in candidate && errors.length) {
+      retainPlan(candidate.edits.get(paths[0]!));
+      const reason = errors.join('\n');
+      return failure(reason, reason);
     }
     if ('reason' in candidate) {
       if (input.frozen && candidate.reason.startsWith('NO_CHANGE_NEEDED:')) {
