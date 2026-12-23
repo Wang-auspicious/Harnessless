@@ -10,7 +10,10 @@ import {
   planReferences,
   preflightDraft,
 } from '../../src/main/spec-workflow/acceptance-draft.ts';
-import {draftInputs} from '../../src/main/spec-workflow/draft-document-gate.ts';
+import {
+  draftCorrection,
+  draftInputs,
+} from '../../src/main/spec-workflow/draft-document-gate.ts';
 import {
   reviewDocuments,
   requirementDigest,
@@ -181,6 +184,37 @@ test('draft rejection survives restart and only corrected QA coverage can advanc
     assert.equal(draftDiagnostic(w, [...upstream, candidate]), undefined);
     const invalidBlock = (content: string) =>
       draftDiagnostic(w, [...upstream, {...candidate, content}]);
+    const optionalOnly = candidate.content.replace(
+      JSON.stringify(plan),
+      JSON.stringify({
+        ...plan,
+        criteria: [plan.criteria[0], {...plan.criteria[1], required: false}],
+      }),
+    );
+    const gap = invalidBlock(optionalOnly);
+    assert.deepEqual(gap?.optionalOnly, [
+      {id: 'AC-02', requirementId: 'REQ-02', taskId: 'T1'},
+    ]);
+    const errors = [JSON.stringify(gap)];
+    assert.deepEqual(
+      draftCorrection(w, testFile, optionalOnly, errors, [
+        JSON.stringify(invalidBlock(candidate.content.slice(0, -3))),
+      ])?.issues,
+      ['INCOMPLETE_COVERAGE'],
+    );
+    assert.equal(
+      draftCorrection(w, testFile, optionalOnly, errors, errors),
+      undefined,
+    );
+    const stale = draftDiagnostic(w, [
+      ...upstream.filter(d => !d.file.endsWith('/prd.md')),
+      candidate,
+    ]);
+    assert.equal(stale?.errorCode, 'UPSTREAM_CHANGED');
+    assert.equal(
+      draftCorrection(w, testFile, candidate.content, [JSON.stringify(stale)]),
+      undefined,
+    );
     assert.equal(
       invalidBlock(candidate.content.slice(0, -3))?.errorCode,
       'UNCLOSED_PLAN',

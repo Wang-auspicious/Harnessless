@@ -463,19 +463,35 @@ export function draftCorrection(
 ) {
   if (!errors.length || !draftDocumentWorkflow([workflow], [file])) return;
   const prefix = file + ' · ';
-  const codes = (items: readonly string[]) =>
-    new Set(
-      items.map(s => {
-        const detail = s.startsWith(prefix) ? s.slice(prefix.length) : s;
-        return /^([A-Z][A-Z_]+)(?:\s|$)/.exec(detail)?.[1] ?? 'DOCUMENT';
-      }),
-    );
+  const codes = (items: readonly string[]) => {
+    const result = new Set<string>();
+    for (const s of items) {
+      const detail = s.startsWith(prefix) ? s.slice(prefix.length) : s;
+      if (file.endsWith('/test.md') && detail.startsWith('{')) {
+        try {
+          const diagnostic = JSON.parse(detail);
+          if (
+            diagnostic.recoverable !== true ||
+            typeof diagnostic.errorCode !== 'string' ||
+            !/^[A-Z][A-Z_]+$/.test(diagnostic.errorCode)
+          )
+            return;
+          result.add(diagnostic.errorCode);
+        } catch {
+          return;
+        }
+      } else {
+        result.add(/^([A-Z][A-Z_]+)(?:\s|$)/.exec(detail)?.[1] ?? 'DOCUMENT');
+      }
+    }
+    return result;
+  };
   const current = codes(errors);
-  if (current.has('SOURCE_CONFLICT')) return;
+  if (!current || current.has('SOURCE_CONFLICT')) return;
   if (previous) {
     // A second correction needs evidence that the preceding failure cleared.
     const prior = codes(previous);
-    if ([...current].some(code => prior.has(code))) return;
+    if (!prior || [...current].some(code => prior.has(code))) return;
   }
   const sourceMap =
     file.endsWith('/prd.md') && workflow.userInput

@@ -480,6 +480,28 @@ test('source decisions, atomic coverage and evidence are bound to the original p
       ],
     };
     assert.deepEqual([...disputedChecks(reviewed).keys()], ['AC-01']);
+    const finding = reviewed.critiqueFindings[0]!;
+    const boundary = {
+      ...reviewed,
+      critiqueFindings: [
+        {
+          ...finding,
+          contract: {...finding.contract, category: 'boundary'},
+        },
+      ],
+    };
+    assert.deepEqual([...disputedChecks(boundary)], [['AC-01', 'REQ-01']]);
+    assert.equal(
+      disputedChecks({
+        ...boundary,
+        reviewRounds: [round('v2', 2), round('v4', 4)],
+      }).size,
+      0,
+    );
+    assert.throws(
+      () => acceptanceRevision(boundary, content)!.render(patch),
+      /machine assertions.*AC-01/,
+    );
     assert.equal(
       disputedChecks({
         ...reviewed,
