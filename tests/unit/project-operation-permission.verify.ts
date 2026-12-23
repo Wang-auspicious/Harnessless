@@ -597,6 +597,11 @@ test('managed MCP reads and independent requests cannot revive a displaced chang
     assert.ok(!permission.missingReview(tool, manifest));
     assert.ok(!permission.blockedReview(tool, manifest));
     assert.ok(!permission.consume(tool, manifest));
+    assert.ok(permission.missingReview(list, {path: 'scripts'}));
+    assert.ok(!permission.consume(list, {path: 'scripts'}));
+    mkdirSync(join(project, 'scripts'));
+    assert.ok(!permission.missingReview(list, {path: 'scripts'}));
+    assert.ok(!permission.consume(list, {path: 'scripts'}));
     assert.ok(permission.missingReview(list, {path: 'tests'}));
     assert.ok(permission.blockedReview(list, {path: 'tests'}));
     assert.ok(!permission.consume(list, {path: 'tests'}));

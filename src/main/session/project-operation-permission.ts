@@ -1477,6 +1477,7 @@ export function turnHostPermission(
     const normalized = path.replaceAll('\\', '/').replace(/^\.\//, '');
     const directory = tool === 'review_list_directory';
     const rootListing = directory && path === '.';
+    const scriptsListing = directory && path === 'scripts';
     if (!rootListing && !isSafeRelativeFilePath(normalized)) return 'blocked';
     if (!auto) return;
     const archive = /^artifacts\/verification\/task-([\w.-]+)(?:\/|$)/.exec(
@@ -1496,6 +1497,7 @@ export function turnHostPermission(
       );
     if (
       !rootListing &&
+      !scriptsListing &&
       !managed &&
       !source &&
       !manifest &&
@@ -1559,6 +1561,11 @@ export function turnHostPermission(
       }
     }
     if (rootListing) return 'allowed';
+    if (scriptsListing) {
+      const entry = projectEntry(session.workspacePath, path, true);
+      if (entry === 'unsafe') return 'blocked';
+      return entry === 'missing' ? 'missing' : undefined;
+    }
     if (startCandidate) {
       if (projectEntry(session.workspacePath, path, false) === 'unsafe')
         return 'blocked';
