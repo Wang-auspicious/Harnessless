@@ -3392,6 +3392,7 @@ export async function handleV4Route(
       detail.session.workspacePath,
       changeParam,
       scenarioParam,
+      {previewOnly: true},
     );
     res.writeHead(200, {
       'Content-Type': 'text/html; charset=utf-8',
@@ -3443,6 +3444,7 @@ export async function handleV4Route(
       (typeof body.scenario === 'string'
         ? body.scenario
         : 'normal') as MockApiScenarioId,
+      {previewOnly: method === 'GET'},
     );
     helpers.sendJson(res, 200, artifact);
     return true;

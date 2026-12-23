@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
-import {mkdtempSync, writeFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {existsSync, mkdirSync, mkdtempSync, writeFileSync} from 'node:fs';
 import {rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
 import type {RequirementSpecWorkflow} from '../../src/shared/spec-workflow.ts';
+import {buildUiMockPrototype} from '../../src/main/spec-workflow/ui-mock-prototype.ts';
 import {frozenProjectRecord} from '../../src/main/verification/testing/frozen-project-records.ts';
 import {
   healConsistencyGate,
@@ -20,6 +22,46 @@ import {
   readProjectDoc,
   writeProjectDoc,
 } from '../../src/main/spec-workflow/project-docs-workspace.ts';
+
+test('preview leaves the candidate untouched and only exact legacy output matches the frozen PRD', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'frozen-preview-'));
+  try {
+    const changeId = 'chg-preview';
+    const dir = 'docs/changes/' + changeId;
+    const relPath = dir + '/prd.md';
+    const prd = '## REQ-01: Display results';
+    mkdirSync(join(root, dir), {recursive: true});
+    writeFileSync(join(root, relPath), prd);
+    const workflow = {
+      workspacePath: root,
+      changeId,
+      integrity: {ok: true},
+      userInput: {digest: 'frozen'},
+      freezeManifest: {
+        sourceDigest: 'frozen',
+        files: [
+          {relPath, sha256: createHash('sha256').update(prd).digest('hex')},
+        ],
+      },
+    } as unknown as RequirementSpecWorkflow;
+    const preview = buildUiMockPrototype(root, changeId, 'normal', {
+      previewOnly: true,
+    });
+    const file = join(root, preview.prototypeRelPath);
+    assert.equal(existsSync(file), false);
+    const accepted = () =>
+      frozenProjectRecord(workflow, '?? ' + preview.prototypeRelPath);
+    buildUiMockPrototype(root, changeId);
+    assert.equal(accepted(), true);
+    writeFileSync(file, preview.html + ' ');
+    assert.equal(accepted(), false);
+    writeFileSync(file, preview.html);
+    writeFileSync(join(root, relPath), prd + ' ');
+    assert.equal(accepted(), false);
+  } finally {
+    await rm(root, {recursive: true, force: true});
+  }
+});
 
 test('a new published package does not rewrite the baseline command inventory', async () => {
   const root = mkdtempSync(join(tmpdir(), 'frozen-context-'));
