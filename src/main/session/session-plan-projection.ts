@@ -19,6 +19,7 @@ import {
 } from 'node:fs';
 import {dirname, join, relative, isAbsolute} from 'node:path';
 import {boundTaskExecution} from '../spec-workflow/frozen-execution.ts';
+import {authorizedEntryLink} from '../spec-workflow/entry-link-repair.ts';
 import {frozenTestFiles} from '../spec-workflow/initial-verification.ts';
 import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
 import type {QualityExecution} from '../../shared/quality-acceptance.ts';
@@ -2011,5 +2012,15 @@ export function failedIntegratedNode(
       previousCommit: system.previousCommit,
       taskId: system.taskId,
       system,
+    };
+  const entryLink = authorizedEntryLink(store, sessionId, threadId, cp);
+  if (entryLink)
+    return {
+      commit: entryLink.base,
+      previousCommit: entryLink.base,
+      integratedTree: String(cp.tree),
+      taskId: String(cp.taskId),
+      system: undefined,
+      entryLink,
     };
 }

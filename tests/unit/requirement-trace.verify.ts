@@ -1,7 +1,14 @@
 import {
   acceptanceRevision,
   acceptancePlanBlock,
+  acceptanceResolutions,
+  disputedChecks,
 } from '../../src/main/spec-workflow/acceptance-draft.ts';
+import {
+  createDocAnnotation,
+  recordAnnotationReview,
+} from '../../src/main/spec-workflow/doc-review-annotations.ts';
+import {repairConfirmation} from '../../src/main/spec-workflow/user-input.ts';
 import {
   readSourceCheck,
   reviewToken,
@@ -54,6 +61,40 @@ test('source decisions, atomic coverage and evidence are bound to the original p
       rawRequest: 'Reserve',
       sourcePost: await post(text),
     });
+    const journal = host.master.sessionRunner.journalStore;
+    const decision = journal.upsertStreamItem({
+      sessionId: session.id,
+      channelId,
+      turnId: 'technical-review',
+      attemptId: 1,
+      kind: 'decision_prompt',
+      itemKey: 'repair',
+      status: 'pending',
+      payload: {
+        workflowId: original.id,
+        repairRound: 3,
+        question: '已修订 2 次，是否再修订一次？',
+        options: [{id: 'repair-once', label: '追加一次定向修订与复评'}],
+      },
+    });
+    journal.resolveDecisionEntry(session.id, decision.entryId, {
+      optionId: 'repair-once',
+    });
+    const textChoice =
+      '决策确认：追加一次定向修订与复评\n问题：已修订 2 次，是否再修订一次？';
+    const choice = (input: string) =>
+      repairConfirmation(service.store.db, session.id, channelId, input);
+    assert.deepEqual(choice(textChoice), {
+      workflowId: original.id,
+      round: 3,
+      choice: 'repair-once',
+    });
+    assert.equal(choice(textChoice + '\n补充说明：先别改'), undefined);
+    const confirmation = await post(textChoice);
+    assert.equal(
+      service.recordUserInput(original.id, confirmation).userInput?.digest,
+      original.userInput?.digest,
+    );
     const next = service.recordUserInput(
       original.id,
       await post('Remove email from scope.'),
@@ -249,6 +290,118 @@ test('source decisions, atomic coverage and evidence are bound to the original p
           conditions: [{id: 'AC-01', condition: 'Any result'}],
         }),
       /disputed/,
+    );
+    const testFile = 'docs/changes/audit/test.md';
+    const reviewer = 'independent-critic';
+    const annotation = createDocAnnotation(workspacePath, {
+      filePath: testFile,
+      severity: 'blocking',
+      raisedById: 'qa-visual-verifier',
+      raisedByName: 'QA',
+      claim: 'Missing export check',
+      requiredRoles: ['qa', 'critic'],
+    });
+    recordAnnotationReview(
+      workspacePath,
+      [annotation],
+      new Map([
+        [
+          annotation.id,
+          [
+            {
+              actorId: reviewer,
+              actorName: 'critic',
+              role: 'critic',
+              stance: 'revise',
+              note: 'Add the missing assertion to acceptance-plan AC-01.',
+              votedAt: w.createdAt,
+              reviewMessageId: 'recheck',
+              documentDigest: 'v3',
+            },
+          ],
+        ],
+      ]),
+      {messageId: 'recheck', documentDigest: 'v3', raisedAgain: new Set()},
+    );
+    const round = (version: string, number: number) => ({
+      ...rejected.reviewRounds[0]!,
+      round: number,
+      documentDigest: version,
+      panelComplete: true,
+      annotationMessageId: 'recheck',
+      effectiveDigest: 'same-source',
+      sourceCheck: {
+        token: reviewToken('tasks_and_test', 'same-source', version),
+        verdict: 'GAP' as const,
+        actualModel: 'fixture',
+        sessionId: 'review-' + number,
+        operationId: 'op-' + number,
+      },
+      replies: [annotation.raisedById, reviewer].map(botId => ({
+        botId,
+        botName: botId,
+        modelLabel: 'fixture',
+        status: 'completed' as const,
+        excerpt: '',
+      })),
+    });
+    const reviewed = {
+      ...rejected,
+      generatedFiles: [testFile],
+      reviewRounds: [round('v2', 2), round('v3', 3)],
+      critiqueFindings: [
+        {
+          id: 'CRIT-R2-1',
+          annotationId: annotation.id,
+          targetDoc: testFile + '#L4',
+          round: 2,
+          authorBotId: annotation.raisedById,
+          authorBotName: 'QA',
+          modelLabel: 'fixture',
+          createdAt: w.createdAt,
+          citation: null,
+          resolution: null,
+          status: 'open' as const,
+          severity: 'blocking' as const,
+          summary: annotation.claim,
+          contract: {
+            category: 'test',
+            owner: 'core-builder',
+            requirement: 'REQ-01',
+            evidence: 'AC-01 omits export. AC-02 is unrelated.',
+            counterexample: 'export',
+            impact: 'leak',
+            reason: 'no assertion',
+            closure: 'reject exported data',
+            fix: 'Update acceptance-plan AC-01 to detect exports',
+          },
+        },
+      ],
+    };
+    assert.deepEqual([...disputedChecks(reviewed).keys()], ['AC-01']);
+    assert.equal(
+      disputedChecks({
+        ...reviewed,
+        reviewRounds: [round('v2', 2), round('v4', 4)],
+      }).size,
+      0,
+    );
+    const repair = acceptanceRevision(reviewed, content)!;
+    assert.throws(() => repair.render(patch), /machine assertions.*AC-01/);
+    const condition =
+      'Verify the reserved slots and assert zero exported or logged messages';
+    const fixed = acceptancePlanBlock(
+      repair.render({...patch, conditions: [{id: 'AC-01', condition}]}),
+    );
+    assert.deepEqual(
+      acceptanceResolutions(reviewed, {
+        ...reviewed,
+        acceptancePlan: fixed,
+        revisionDigest: 'updated',
+      }),
+      {
+        'CRIT-R2-1': 'test.md · AC-01 ' + condition,
+      },
     );
     assert.deepEqual(
       acceptancePlanBlock(

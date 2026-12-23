@@ -5,6 +5,7 @@ import {
   nextDraftDocument,
 } from '../../src/main/spec-workflow/draft-document-gate.ts';
 import {existingChange} from './existing-change.ts';
+import {chiefReviewRequest} from '../../src/main/spec-workflow/chief-review-decision.ts';
 import assert from 'node:assert/strict';
 import {
   existsSync,
@@ -922,16 +923,19 @@ test('T1 merges one repair, requires fresh votes and retires an older optional Q
     let reviewingTasks = false;
     let annotationId = '';
     let quote = '';
+    let nextPmQuote: string | undefined;
     const botGroups = new BotGroupRuntime({
       db,
       botWorkspaces,
       gateway: {} as never,
-      invokeMember: async ({bot}) => {
+      invokeMember: async ({bot, operationId}) => {
         if (!reviewingTasks)
           return {
             text: 'APPROVE',
             modelLabel: 'pi · opencode-go/glm-5.3-flash',
           };
+        const cited = bot.id === 'pm-analyst' ? (nextPmQuote ?? quote) : quote;
+        if (bot.id === 'pm-analyst') nextPmQuote = undefined;
         const text = !annotationId
           ? '[BLOCKING] [test.md#L13] 已有用户会话时直接打开默认浏览器可能复用个人配置并修改历史，' +
             (bot.id === 'pm-analyst' ? '影响用户' : '无法隔离') +
@@ -941,10 +945,15 @@ test('T1 merges one repair, requires fresh votes and retires an older optional Q
               id: annotationId,
               stance: bot.id === 'qa-visual-verifier' ? 'revise' : 'agree',
               note: 'Check the isolated session in test.md.',
-              quote,
+              quote: cited,
             }) +
             '\nAPPROVE';
-        return {text, modelLabel: 'pi · opencode-go/glm-5.3-flash'};
+        return {
+          text,
+          modelLabel: 'pi · opencode-go/glm-5.3-flash',
+          actualModelLabel: 'pi · opencode-go/glm-5.3-flash',
+          providerSessionId: operationId,
+        };
       },
     });
     const service = new SpecWorkflowService({db, botWorkspaces, botGroups});
@@ -1030,6 +1039,7 @@ test('T1 merges one repair, requires fresh votes and retires an older optional Q
     service.reviseWorkflow(wf.id);
     const missing = await service.runBotGroupReview(wf.id);
     assert.equal(missing.reviewRounds.at(-1)?.outcome, 'partial');
+    assert.equal(missing.reviewRounds.at(-1)?.citationRecheck, undefined);
     assert.equal(missing.critiqueFindings[0]?.status, 'open');
     assert.deepEqual(draftReviewFindings(missing)[0]?.reviewNotes, []);
     assert.deepEqual(
@@ -1037,7 +1047,26 @@ test('T1 merges one repair, requires fresh votes and retires an older optional Q
       [],
     );
     quote = 'Use a temporary profile and remove it on exit.';
+    nextPmQuote = 'Use an isolated profile, then remove it.';
     const verified = await service.runBotGroupReview(wf.id);
+    const round = verified.reviewRounds.at(-1)!;
+    assert.equal(round.round, missing.reviewRounds.length + 1);
+    assert.equal(round.citationRecheck?.botId, 'pm-analyst');
+    assert.deepEqual(round.citationRecheck.annotationIds, [annotationId]);
+    const original = botGroups.store.getMessage(round.annotationMessageId!)!;
+    const correction = botGroups.store.getMessage(
+      round.citationRecheck.messageId,
+    )!;
+    assert.match(
+      original.turns.find(t => t.botId === 'pm-analyst')!.reply!,
+      /isolated profile/,
+    );
+    assert.deepEqual(
+      correction.turns.map(t => t.botId),
+      ['pm-analyst'],
+    );
+    assert.equal(correction.turns[0]?.coldReview, true);
+    assert.ok(correction.turns[0]?.reply?.includes(quote));
     assert.deepEqual(
       verified.reviewRounds
         .at(-1)
@@ -1050,6 +1079,216 @@ test('T1 merges one repair, requires fresh votes and retires an older optional Q
     assert.equal(service.freezeWorkflow(wf.id).status, 'frozen');
   } finally {
     db.close();
+    await rm(root, {recursive: true, force: true});
+  }
+});
+
+test('Only a current, evidenced chief ruling can settle a repeated technical objection and advance the specification', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'hl-chief-review-'));
+  const workspacePath = join(root, 'project');
+  const host = new ForgeRuntime({
+    dataDir: join(root, 'state'),
+    seedDemoOnEmpty: false,
+  });
+  const db = host.store.db;
+  try {
+    mkdirSync(workspacePath);
+    const {session} = await host.master.onboardFolder({
+      folderPath: workspacePath,
+    });
+    existingChange(workspacePath, 'timer', ['Show remaining seconds']);
+    const file = 'docs/changes/timer/spec.md';
+    const path = join(workspacePath, file);
+    const original = readFileSync(path, 'utf8');
+    const botWorkspaces = new BotWorkspaceStore(root);
+    for (const id of [
+      'pm-analyst',
+      'architect-lead',
+      'independent-critic',
+      'qa-visual-verifier',
+    ]) {
+      botWorkspaces.update(id, {
+        primaryCli: 'pi',
+        model: 'opencode-go/glm-5.3-flash',
+        status: 'enabled',
+      });
+    }
+    let annotation = '';
+    let quote = '';
+    let checkTasks = false;
+    const botGroups = new BotGroupRuntime({
+      db,
+      botWorkspaces,
+      gateway: {} as never,
+      invokeMember: async ({bot}) => ({
+        modelLabel: 'pi · opencode-go/glm-5.3-flash',
+        text: annotation
+          ? 'REVIEW_VOTE ' +
+            JSON.stringify({
+              id: annotation,
+              quote,
+              stance:
+                !checkTasks && bot.id === 'architect-lead' ? 'revise' : 'agree',
+              note: 'Should the timer show negative values?',
+            }) +
+            '\nAPPROVE'
+          : bot.id === 'independent-critic'
+            ? checkTasks
+              ? '[BLOCKING] [test.md#L12] test | REQ-01 | Run node --test | At zero | No assertion | Cannot detect negatives | Add negative input | Displays zero | core-builder'
+              : '[BLOCKING] [spec.md#L12] boundary | REQ-01 | Show remaining seconds | At zero | Negative time | Invalid display | Clamp to zero | Displays zero | core-builder'
+            : 'APPROVE',
+      }),
+    });
+    const service = new SpecWorkflowService({db, botWorkspaces, botGroups});
+    const wf = await service.startWorkflow({
+      workspacePath,
+      changeId: 'timer',
+      repoId: session.repoId,
+      rawRequest: 'Show remaining seconds',
+    });
+    const review = () =>
+      service.runBotGroupReview(wf.id, {
+        reviewStage: checkTasks ? 'tasks_and_test' : 'spec',
+        botIds: [
+          'pm-analyst',
+          'architect-lead',
+          'independent-critic',
+          'qa-visual-verifier',
+        ],
+      });
+    let reviewed = await review();
+    annotation = reviewed.critiqueFindings[0]!.annotationId!;
+    for (quote of [
+      'Stop countdown at zero.',
+      'Display zero for every remaining time below one second.',
+    ]) {
+      assert.equal(chiefReviewRequest(reviewed), undefined);
+      writeFileSync(path, original + quote);
+      service.reviseWorkflow(wf.id, {resolveFindings: {'CRIT-R1-1': quote}});
+      reviewed = await review();
+    }
+    const request = chiefReviewRequest(reviewed);
+    assert.ok(request);
+    assert.equal(
+      chiefReviewRequest({
+        ...reviewed,
+        critiqueFindings: reviewed.critiqueFindings.map(f => ({
+          ...f,
+          contract: {...f.contract!, category: 'business'},
+        })),
+      }),
+      undefined,
+    );
+    assert.deepEqual(request.dispatch.verdicts, ['accept', 'repair']);
+    const args = {
+      action: 'adjudicate',
+      workflowId: wf.id,
+      reviewDigest: request.dispatch.reviewDigest,
+      verdict: 'accept',
+      findings: [
+        {
+          id: 'CRIT-R1-1',
+          quote,
+          reason:
+            'Negative values are below one second, so the explicit zero rule covers them.',
+        },
+      ],
+    };
+    const permission = turnHostPermission(
+      host.store,
+      session,
+      true,
+      undefined,
+      undefined,
+      undefined,
+      {
+        workflows: () => [service.getWorkflow(wf.id)],
+        enabled: id => id === 'chief-supervisor',
+        sameRoute: () => false,
+      },
+    );
+    assert.ok(permission.consume('spec_workflow_run', args));
+    assert.ok(
+      !permission.consume('spec_workflow_run', {...args, confirmSpec: true}),
+    );
+    assert.throws(
+      () => service.adjudicateTechnicalReview(wf.id, {...args, findings: []}),
+      /current technical/,
+    );
+    writeFileSync(path, original);
+    assert.throws(
+      () => service.adjudicateTechnicalReview(wf.id, args),
+      /current technical/,
+    );
+    assert.equal(listDocAnnotations(workspacePath).gate.openBlockingCount, 1);
+    writeFileSync(path, original + quote);
+    const evidence = join(workspacePath, 'docs/changes/timer/evidence.md');
+    const before = readFileSync(evidence, 'utf8');
+    db.exec(`CREATE TEMP TRIGGER reject_ruling BEFORE UPDATE ON req_spec_workflows
+      BEGIN SELECT RAISE(ABORT, 'write interrupted'); END`);
+    assert.throws(
+      () => service.adjudicateTechnicalReview(wf.id, args),
+      /write interrupted/,
+    );
+    assert.equal(listDocAnnotations(workspacePath).gate.openBlockingCount, 1);
+    assert.equal(readFileSync(evidence, 'utf8'), before);
+    db.exec('DROP TRIGGER reject_ruling');
+    const decided = service.adjudicateTechnicalReview(wf.id, args);
+    assert.equal(nextDraftDocument(decided).file, 'tasks.md');
+    assert.equal(decided.critiqueFindings[0]?.status, 'resolved');
+    const item = listDocAnnotations(workspacePath).annotations[0]!;
+    assert.equal(item.resolvedBy, 'chief-supervisor');
+    assert.ok(item.votes.some(v => v.stance === 'revise'));
+    assert.equal(
+      service.getWorkflow(wf.id).reviewRounds.at(-1)?.chiefDecision?.verdict,
+      'accept',
+    );
+    assert.throws(
+      () => service.adjudicateTechnicalReview(wf.id, args),
+      /current technical/,
+    );
+
+    checkTasks = true;
+    annotation = '';
+    const tasks = await review();
+    const problem = tasks.critiqueFindings.find(f => f.status === 'open')!;
+    annotation = problem.annotationId!;
+    const testFile = 'docs/changes/timer/test.md';
+    const testPath = join(workspacePath, testFile);
+    service.recordDraftDocuments(wf.id, [testFile]);
+    const publish = (example: string) => {
+      writeFileSync(testPath, readFileSync(testPath, 'utf8') + '\n' + example);
+      service.recordDraftDocuments(wf.id, [testFile]);
+      return service.getWorkflow(wf.id);
+    };
+    assert.equal(chiefReviewRequest(publish('Test zero seconds.')), undefined);
+    service.recordDraftDocuments(wf.id, [testFile]);
+    assert.equal(chiefReviewRequest(service.getWorkflow(wf.id)), undefined);
+    const edited = publish('Test negative seconds.');
+    const fix = chiefReviewRequest(edited)!.dispatch;
+    assert.deepEqual(fix.verdicts, ['repair']);
+    const directed = service.adjudicateTechnicalReview(wf.id, {
+      workflowId: wf.id,
+      reviewDigest: fix.reviewDigest,
+      verdict: 'repair',
+      findings: [
+        {
+          id: problem.id,
+          quote: 'Test negative seconds.',
+          reason: 'Assert zero for an explicit negative input.',
+        },
+      ],
+    });
+    assert.equal(directed.status, 'changes_requested');
+    assert.equal(chiefReviewRequest(directed), undefined);
+    quote = 'Assert that -1 seconds displays zero.';
+    publish(quote);
+    service.reviseWorkflow(wf.id, {resolveFindings: {[problem.id]: quote}});
+    const rechecked = await review();
+    assert.equal(rechecked.status, 'ready_to_freeze');
+    assert.equal(listDocAnnotations(workspacePath).gate.openBlockingCount, 0);
+  } finally {
+    await host.stop();
     await rm(root, {recursive: true, force: true});
   }
 });

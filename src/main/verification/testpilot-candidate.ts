@@ -5,8 +5,14 @@ import {sha256Text} from '../core/canonical-json.ts';
 import type {TestPlan} from '../../shared/testing-types.ts';
 import {readTestPolicy, TEST_POLICY_PATH} from './testing/qa-lead.ts';
 import {executeTestSuite, unexecutedTestReport} from './testing/executor.ts';
+import {testPilotEnabled} from './testing/bot-verification.ts';
 import {withOfflineNpmPreparation} from '../git/scoped-npm-preparation.ts';
 import {observeScopedFiles} from '../git/scoped-file-observer.ts';
+import {
+  checkBackgroundTests,
+  projectManagesDependencies,
+  withBrowserTestRuntime,
+} from './sandbox/chromium.ts';
 import type {TaskGitCandidate} from '../git/task-git-candidate.ts';
 
 const testConfig =
@@ -76,9 +82,11 @@ export async function runCandidateTestSuite(
   input: Parameters<typeof executeTestSuite>[0],
 ) {
   const {cwd, plan, runner, signal} = input;
-  const execute = async () => {
+  if (!testPilotEnabled(input.target ? undefined : input.testPilot, plan))
+    return executeTestSuite(input);
+  const execute = async (browser?: string) => {
     const checked = await observeScopedFiles(cwd, plan.files, () =>
-      executeTestSuite(input),
+      executeTestSuite(input, browser),
     );
     return checked.touched
       ? {
@@ -93,14 +101,25 @@ export async function runCandidateTestSuite(
         }
       : checked.result;
   };
+  if (
+    (plan.framework === 'node' || plan.framework === 'playwright') &&
+    !projectManagesDependencies(cwd)
+  ) {
+    try {
+      const playwright = plan.framework === 'playwright';
+      const source = checkBackgroundTests(cwd, plan.files, playwright);
+      return await withBrowserTestRuntime(cwd, source, playwright, execute);
+    } catch (error) {
+      return unexecutedTestReport(plan, String(error).slice(0, 800));
+    }
+  }
   const jsPackage =
     plan.framework === 'vitest' ||
     plan.framework === 'jest' ||
     plan.framework === 'playwright';
   if (
     !jsPackage ||
-    lstatSync(join(cwd, 'node_modules'), {throwIfNoEntry: false}) ||
-    process.env['HARNESSLESS_ALLOW_TRUSTED_TESTPILOT'] !== '1'
+    lstatSync(join(cwd, 'node_modules'), {throwIfNoEntry: false})
   )
     return execute();
   let provisionedLock: Buffer | undefined;

@@ -34,13 +34,16 @@ export function readSourceCheck(reply: string, token: string) {
 }
 
 export function approvedSource(round: Round | undefined) {
+  return round?.outcome === 'approved' && verifiedSource(round);
+}
+
+export function verifiedSource(round: Round | undefined) {
   const check = round?.sourceCheck;
   if (
     !round?.effectiveDigest ||
     !round.documentDigest ||
     !round.reviewStage ||
     round.reviewStage === 'full' ||
-    round.outcome !== 'approved' ||
     !check
   )
     return false;

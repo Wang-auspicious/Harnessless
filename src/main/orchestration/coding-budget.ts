@@ -902,10 +902,16 @@ export function verificationStarted(
       `SELECT s.candidate,s.tree FROM orch_dispatches d
       JOIN orch_dispatches p ON p.id=d.retry_of_dispatch_id AND p.task_id=d.task_id AND p.run_id=d.run_id
       JOIN orch_coding_budget b ON b.dispatch=p.id AND b.task=d.task_id AND b.grant_reason='replay'
-      JOIN orch_coding_budget s ON s.dispatch=p.retry_of_dispatch_id AND s.task=d.task_id
-      WHERE d.id=? AND d.attempt_number=? AND d.status='dispatched'`,
+      JOIN orch_coding_budget s ON s.task=d.task_id AND s.dispatch=CASE
+        WHEN d.attempt_number<=? AND json_valid(b.grant_detail) THEN json_extract(b.grant_detail,'$.source')
+        ELSE p.retry_of_dispatch_id END
+      WHERE d.id=? AND d.status='dispatched' AND
+        (d.attempt_number=? OR (d.attempt_number<=? AND json_valid(b.grant_detail)
+         AND json_extract(b.grant_detail,'$.browserTest') IS NOT NULL
+         AND json_extract(b.grant_detail,'$.source')=s.dispatch AND json_extract(b.grant_detail,'$.tree')=s.tree
+         AND s.failure='verification' AND b.failure='blocked' AND b.candidate IS NULL))`,
     )
-    .get(dispatch, taskLimit + 1);
+    .get(taskLimit, dispatch, taskLimit + 1, taskLimit);
   if (replay && (replay.tree !== tree || replay.candidate !== digest))
     throw Error('NO_PROGRESS: replay must match the saved tree and content');
   const prior = db

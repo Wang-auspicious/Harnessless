@@ -2,7 +2,11 @@ import {
   matchesFrozenProject,
   verifiedArchive,
 } from './frozen-project-records.ts';
-import {requireTrustedTestPilot} from './executor.ts';
+import {
+  requireTrustedTestPilot,
+  testPilotEnabled,
+  workflowTestPlan,
+} from './bot-verification.ts';
 import {isCompleteTestPass} from './report.ts';
 import {refusedReport, rejectedSuite} from './node-acceptance.ts';
 import {grantReportRevision} from './qa-report-revision.ts';
@@ -28,6 +32,10 @@ import {
 } from '../../orchestration/coding-budget.ts';
 import type {TestRunReport} from '../../../shared/testing-types.ts';
 import type {RecoveryRequest} from '../../../shared/quality-acceptance.ts';
+import {
+  entryLinkProposal,
+  grantEntryLink,
+} from '../../spec-workflow/entry-link-repair.ts';
 import {release} from 'node:os';
 import {
   verificationBudget,
@@ -122,6 +130,7 @@ import {
   type RegressionProof,
   proposedRegression,
   protectedTestCases,
+  browserDependencyReplay,
   candidateReturn,
   returnedReviewRecovery,
   returnedTestExtension,
@@ -342,10 +351,7 @@ export class RunAcceptance {
       return conflict(
         'The Run and frozen QA plan must belong to the same workspace.',
       );
-    const plan = readAcceptancePlan(
-      workflow.acceptancePlan,
-      workflow.requirements.map(item => item.reqId),
-    );
+    const plan = workflowTestPlan(workflow, session.id);
     return {workflow, plan, session};
   }
 
@@ -476,6 +482,8 @@ export class RunAcceptance {
       await this.git.git(root, ['rev-parse', `${revision}^{tree}`])
     ).trim();
     const dirty = await this.git.git(root, [
+      '-c',
+      'core.quotepath=false',
       'status',
       '--porcelain=v1',
       '--untracked-files=all',
@@ -534,7 +542,8 @@ export class RunAcceptance {
           !bound?.receipt ||
           bound.id !== last.id ||
           bound.receipt.raw !== last.data_json ||
-          state.latest?.commit !== cp.commit ||
+          !state.latest ||
+          state.latest.commit !== cp.commit ||
           !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(cp.commit) ||
           state.checkpoints.some(item => item.origin !== revision) ||
           rootKey(await this.git.root(path)) !== rootKey(path) ||
@@ -560,6 +569,7 @@ export class RunAcceptance {
             archived,
             Object.keys(bound.receipt.projectFiles ?? {}),
             cp.commit,
+            state.latest.workspace,
           ))
         )
           return conflict('Frozen integration receipt, base or tree changed');
@@ -572,7 +582,10 @@ export class RunAcceptance {
         return {
           revision: bound.receipt.commitSha,
           tree: bound.receipt.tree,
-          checkout: bound.receipt.projectFiles ? root : path,
+          checkout:
+            bound.receipt.projectFiles || state.latest.workspace?.complete
+              ? root
+              : path,
           projectFiles: bound.receipt.projectFiles,
           extensions: wf.userInput
             ? state.checkpoints.map((item, index, checkpoints) => {
@@ -634,6 +647,7 @@ export class RunAcceptance {
     scope: readonly string[],
     bootstrap?: {
       frozen: FrozenExecution;
+      threadId: string;
       worktree: string;
       prior: ReadonlySet<string>;
     },
@@ -641,6 +655,17 @@ export class RunAcceptance {
     const {plan, workflow} = this.admit(task, binding);
     const tests = [...plan.suites.values()].flatMap(suite => suite.files);
     const frozen = bootstrap?.frozen;
+    const isGrantedCopy = (file: string) => {
+      const failed = this.orch.getLatestDispatchForTask(task.id);
+      if (!bootstrap || !frozen || failed?.status !== 'failed') return false;
+      const replay = browserDependencyReplay(
+        this.store,
+        bootstrap.threadId,
+        failed.id,
+        frozen,
+      )?.attestation;
+      return replay?.browserTest === file;
+    };
     const taskTests =
       frozen?.taskTest &&
       frozen.workflowId === workflow.id &&
@@ -683,7 +708,8 @@ export class RunAcceptance {
           (extension
             ? root === bootstrap.worktree &&
               !lstatSync(join(root, file), {throwIfNoEntry: false})?.isFile()
-            : !!lstatSync(join(root, file), {throwIfNoEntry: false})),
+            : !!lstatSync(join(root, file), {throwIfNoEntry: false}) &&
+              (root !== workflow.workspacePath || !isGrantedCopy(file))),
       );
     });
     if (
@@ -746,7 +772,7 @@ export class RunAcceptance {
       binding.stage !== 'coding' &&
       binding.stage !== 'review'
     )
-      requireTrustedTestPilot();
+      requireTrustedTestPilot(plan.testPilot);
     const group = plan.policy.groups.find(
       item => `@integration/${item.id}` === binding.suite,
     );
@@ -964,7 +990,7 @@ export class RunAcceptance {
     if (!task || !binding || binding.stage === 'coding') return null;
     const context = this.admit(task, binding);
     const {workflow, specDigest, plan, session} = context;
-    if (plan.suites.size) requireTrustedTestPilot();
+    if (plan.suites.size) requireTrustedTestPilot(plan.testPilot);
     const environment = this.environment(plan);
     const startedAt = new Date().toISOString();
     const previous = this.previousEvidence(session.id, binding, specDigest);
@@ -1118,6 +1144,7 @@ export class RunAcceptance {
           const report =
             reuse?.result ??
             (await runCandidateTestSuite({
+              testPilot: plan.testPilot,
               runner: this.runner,
               cwd: checkout,
               plan: suite,
@@ -1403,6 +1430,7 @@ export class RunAcceptance {
           )
             return conflict('Unreviewed supporting test changes.');
           const report = await runCandidateTestSuite({
+            testPilot: plan.testPilot,
             runner: this.runner,
             cwd: checkout,
             plan: suite,
@@ -1482,12 +1510,9 @@ export class RunAcceptance {
       })
     | undefined
   > {
-    if (
-      process.env.HARNESSLESS_ALLOW_TRUSTED_TESTPILOT !== '1' ||
-      !identity.extensions
-    )
-      return;
+    if (!identity.extensions) return;
     const {workflow, specDigest, plan, session} = this.admit(task, binding);
+    if (!testPilotEnabled(plan.testPilot)) return;
     const environment = this.environment(plan);
     const {revision, tree} = identity;
     const suite = plan.suites.get(target.suite);
@@ -1664,6 +1689,7 @@ export class RunAcceptance {
         if (digest !== prior.testDigest)
           return conflict('Review test digest changed.');
         return runCandidateTestSuite({
+          testPilot: plan.testPilot,
           runner: this.runner,
           cwd: checkout,
           plan: suite,
@@ -3219,6 +3245,8 @@ export class RunAcceptance {
           continue;
         const evidence = this.latest(taskId);
         const counts: Record<string, number> = {};
+        let proposal = replay?.proposal;
+        let entryLink: RecoveryRequest['entryLink'];
         let failure =
           row.detail || row.last_failure || row.failure || row.charge;
         if (row.project) {
@@ -3240,16 +3268,38 @@ export class RunAcceptance {
             !dispatch ||
             dispatch.id !== row.thread_id ||
             dispatch.dispatch !== dispatchId ||
-            dispatch.task !== taskId ||
-            dispatch.fingerprint !==
-              frozenExecution(
-                workflow,
-                bound.taskId,
-                JSON.parse(String(dispatch.scope_json)),
-                repo.verifyCommand,
-              ).fingerprint
+            dispatch.task !== taskId
           )
             continue;
+          const frozen = frozenExecution(
+            workflow,
+            bound.taskId,
+            JSON.parse(String(dispatch.scope_json)),
+            repo.verifyCommand,
+          );
+          if (dispatch.fingerprint !== frozen.fingerprint) continue;
+          if (
+            budget.reason === 'MANUAL_DIAGNOSIS' &&
+            row.failure === 'blocked' &&
+            task.quality.stage === 'coding'
+          ) {
+            proposal = browserDependencyReplay(
+              this.store,
+              String(dispatch.id),
+              dispatchId,
+              frozen,
+            )?.proposal;
+            if (!proposal) {
+              const link = entryLinkProposal(
+                this.store,
+                session.id,
+                repo.id,
+                frozen,
+              );
+              if (link === 'authorized') continue;
+              entryLink = link;
+            }
+          }
           const event = db
             .prepare(
               "SELECT json_extract(data_json,'$.error') fault FROM chief_thread_events WHERE thread_id=? AND kind='worker-failed' AND json_extract(data_json,'$.dispatchId')=? ORDER BY id DESC LIMIT 1",
@@ -3293,7 +3343,8 @@ export class RunAcceptance {
                 : extension
                   ? 'TASK_LIMIT'
                   : budget.reason,
-          replay: replay?.proposal,
+          replay: proposal,
+          entryLink,
           lane:
             append && (append.regression || append.scope.continuation)
               ? 'business'
@@ -3343,15 +3394,12 @@ export class RunAcceptance {
   ): Promise<RegressionProof> {
     const pin = request.regression!;
     const task = this.orch.getTask(request.taskId);
-    if (
-      !task?.quality ||
-      process.env.HARNESSLESS_ALLOW_TRUSTED_TESTPILOT !== '1'
-    )
-      return conflict('浏览器回归环境尚未就绪。');
+    if (!task?.quality) return conflict('浏览器回归环境尚未就绪。');
     const {session, workflow, plan, specDigest} = this.admit(
       task,
       task.quality,
     );
+    requireTrustedTestPilot(plan.testPilot);
     const result = candidateReturn(this.store, session.id, workflow);
     const check = result?.allowance?.nodes[1]?.restriction;
     const original = result?.evidence;
@@ -3468,6 +3516,7 @@ export class RunAcceptance {
         )
           return conflict('受保护的回归脚本已改变。');
         return runCandidateTestSuite({
+          testPilot: plan.testPilot,
           runner: this.runner,
           cwd: checkout,
           plan: suite,
@@ -3523,6 +3572,7 @@ export class RunAcceptance {
       | 'dispatchId'
       | 'runId'
       | 'replay'
+      | 'entryLink'
       | 'extension'
       | 'reportRevision'
       | 'reviewRecovery'
@@ -3561,6 +3611,8 @@ export class RunAcceptance {
         (request.limit === 'TASK_LIMIT') !== (input.limit === 'TASK_LIMIT') ||
         (request.limit === 'REPLAY_LIMIT') !==
           (input.limit === 'REPLAY_LIMIT') ||
+        sha256Canonical(input.entryLink ?? null) !==
+          sha256Canonical(request.entryLink ?? null) ||
         sha256Canonical(input.replay ?? null) !==
           sha256Canonical(request.replay ?? null)
       )
@@ -3725,6 +3777,11 @@ export class RunAcceptance {
           return conflict('需要记录授权依据，且只能复核指定的原候选一次。');
         return request;
       }
+      if (request.entryLink) {
+        if (!grantEntryLink(this.store, request.entryLink))
+          return conflict('本次入口补接已授权，请核对原线程。');
+        return request;
+      }
       if (request.replay?.test) {
         grantTestReplay(this.store, request.replay, input.note);
         return request;
@@ -3783,6 +3840,7 @@ export class RunAcceptance {
                   note: input.note?.trim().slice(0, 500),
                   at: new Date().toISOString(),
                   digest: request.replay.digest,
+                  browserTest: request.replay.browserTest,
                   source: request.replay.dispatchId,
                   tree: request.replay.tree,
                 }),
@@ -4126,7 +4184,7 @@ export class RunAcceptance {
     }
   }
 
-  private executionTools(plan: ReturnType<typeof readAcceptancePlan>) {
+  private executionTools(plan: ReturnType<typeof workflowTestPlan>) {
     const frameworks = new Set([...plan.suites.values()].map(s => s.framework));
     const binary = (path: string | null) => {
       if (!path) return null;
@@ -4147,7 +4205,7 @@ export class RunAcceptance {
       platform: release(),
       execution: 'project-background-v1',
       host: process.versions.electron ?? 'cli',
-      trusted: process.env['HARNESSLESS_ALLOW_TRUSTED_TESTPILOT'] === '1',
+      trusted: testPilotEnabled(plan.testPilot),
       locale: [process.env.LANG ?? null, process.env.LC_ALL ?? null],
     };
     if ([...frameworks].some(f => f !== 'pytest'))
@@ -4170,12 +4228,12 @@ export class RunAcceptance {
     return tools;
   }
 
-  private environment(plan: ReturnType<typeof readAcceptancePlan>) {
+  private environment(plan: ReturnType<typeof workflowTestPlan>) {
     return `${process.platform}/${process.arch} Node ${process.versions.node} / ${sha256Canonical(this.executionTools(plan))}`;
   }
 
   private currentEnvironment(
-    plan: ReturnType<typeof readAcceptancePlan>,
+    plan: ReturnType<typeof workflowTestPlan>,
     evidence: QualityExecution,
     verifiedProject: boolean,
   ) {
@@ -4209,7 +4267,7 @@ export class RunAcceptance {
     const evidence = this.attempts(taskId)[0];
     if (!evidence) return;
     const {workflow, specDigest, plan} = this.admit(task, binding);
-    if (plan.suites.size) requireTrustedTestPilot();
+    if (plan.suites.size) requireTrustedTestPilot(plan.testPilot);
     const candidate = await this.identity(
       workflow.workspacePath,
       sessionId,

@@ -570,7 +570,7 @@ test('an additional browser observation binds both case sets and the actual upst
   );
 });
 
-function prepareFrozenRetries(db: DatabaseSync) {
+function prepareFrozenRetries(db: DatabaseSync, warmup = true) {
   const orch = new OrchestrationStore(db);
   orch.qualityAdmission = () => {};
   const run = orch.createRun({sessionId: 's', objective: 'test'});
@@ -611,19 +611,55 @@ function prepareFrozenRetries(db: DatabaseSync) {
     });
     return d.id;
   };
-  for (const reason of [
-    'MISSING_CONTEXT',
-    'EMPTY_PROPOSAL',
-    'test',
-    'MISSING_CONTEXT',
-    'EMPTY_PROPOSAL',
-    'test',
-    'MISSING_CONTEXT',
-    'EMPTY_PROPOSAL',
-  ])
-    fail(reason);
+  if (warmup)
+    for (const reason of [
+      'MISSING_CONTEXT',
+      'EMPTY_PROPOSAL',
+      'test',
+      'MISSING_CONTEXT',
+      'EMPTY_PROPOSAL',
+      'test',
+      'MISSING_CONTEXT',
+      'EMPTY_PROPOSAL',
+    ])
+      fail(reason);
   return {orch, task, dispatch, fail};
 }
+
+test('a browser dependency replay uses the original tree across blocked attempts without charging another revision', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    const {orch, task, dispatch, fail} = prepareFrozenRetries(db, false);
+    const source = fail('test');
+    const first = fail('blocked');
+    assert.equal(
+      orch.authorizeCodingRetry('s', task.id, first, 'check dependencies'),
+      true,
+    );
+    const blocked = fail('blocked');
+    assert.throws(() => dispatch(), /MANUAL_DIAGNOSIS/);
+    db.prepare(
+      "UPDATE orch_coding_budget SET grant_reason='replay', grant_detail=? WHERE dispatch=?",
+    ).run(
+      JSON.stringify({source, tree: source, browserTest: 'tests/ui.test.mjs'}),
+      blocked,
+    );
+    const replay = dispatch().dispatch.id;
+    assert.throws(
+      () => verificationStarted(db, replay, source, 'changed'),
+      /NO_PROGRESS/,
+    );
+    assert.throws(
+      () => verificationStarted(db, replay, 'changed', source),
+      /NO_PROGRESS/,
+    );
+    verificationStarted(db, replay, source, source);
+    assert.equal(codingBudget(db, task.id)?.candidates, 1);
+    assert.equal(codingBudget(db, task.id)?.remaining.business, 3);
+  } finally {
+    db.close();
+  }
+});
 
 test('a replay after a blocked launch can recheck only the bound tree and consumes no second business revision', () => {
   const db = new DatabaseSync(':memory:');

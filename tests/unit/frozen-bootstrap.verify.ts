@@ -2,7 +2,11 @@ import {taskPlanErrors} from '../../src/main/spec-workflow/task-plan.ts';
 import {parseTasksMarkdown} from '../../src/main/orchestration/spec-task-graph.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {linkSync, mkdirSync, writeFileSync} from 'node:fs';
+import {linkSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
+import {
+  prepareFrozenPublication,
+  publicationCurrent,
+} from '../../src/main/spec-workflow/frozen-publication.ts';
 import {join} from 'node:path';
 import {withVerificationDirectory} from '../../src/main/verification/sandbox/verification-directory.ts';
 import {readNodeScreenshots} from '../../src/main/verification/testing/run-acceptance.ts';
@@ -350,6 +354,48 @@ test(
       }),
       /共享文件/,
     );
+    const paths = ['a.test.mjs', 'b.test.mjs'];
+    const verified = {
+      treeSha: tree,
+      changedFiles: paths,
+      verification: merged.verification,
+    };
+    const publish = await prepareFrozenPublication(
+      git,
+      path,
+      candidateBase,
+      paths,
+      verified,
+    );
+    assert.throws(
+      () =>
+        publish(() => {
+          throw Error('receipt failed');
+        }),
+      /receipt failed/,
+    );
+    assert.equal(await run('status', '--porcelain'), '');
+    publish(workspace => {
+      assert.equal(workspace.complete, true);
+      assert.equal(publicationCurrent(path, workspace), true);
+      assert.deepEqual(Object.keys(workspace.files).sort(), paths);
+    });
+    assert.equal(await run('rev-parse', 'HEAD'), candidateBase);
+    assert.equal(await run('diff', '--cached', '--name-only'), '');
+    assert.match(readFileSync(join(path, paths[0]!), 'utf8'), /test\('first'/);
+    const again = await prepareFrozenPublication(
+      git,
+      path,
+      candidateBase,
+      paths,
+      verified,
+    );
+    writeFileSync(join(path, paths[1]!), 'user edit');
+    assert.throws(
+      () => again(() => assert.fail('stale publication')),
+      /changed/,
+    );
+    assert.equal(readFileSync(join(path, paths[1]!), 'utf8'), 'user edit');
   },
 );
 

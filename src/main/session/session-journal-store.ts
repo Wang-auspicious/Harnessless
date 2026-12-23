@@ -848,6 +848,92 @@ export class SessionJournalStore {
     ).map(mapEntryRow);
   }
 
+  retireVerifiedBlockers(sessionId?: string): SessionJournalEntry[] {
+    const retired: SessionJournalEntry[] = [];
+    const rows = this.db
+      .prepare(
+        `SELECT DISTINCT j.*, d.id AS verified_dispatch,b.workflow,b.grant_detail,
+         json_extract(c.data_json,'$.code') AS task_code
+       FROM session_journal_entries j
+       JOIN chief_threads t ON t.session_id=j.session_id AND t.channel_id=j.channel_id
+       JOIN (SELECT task,project,workflow,dispatch,card,fingerprint,grant_reason,
+                    CASE WHEN json_valid(grant_detail) THEN grant_detail END grant_detail
+             FROM orch_coding_budget WHERE failure='blocked' AND grant_reason IN ('replay','progress')) b
+         ON b.task=t.orca_task_id AND b.project=t.repo_id
+       JOIN orch_dispatches d ON d.retry_of_dispatch_id=b.dispatch AND d.task_id=b.task AND d.status='completed'
+       JOIN chief_thread_events c ON c.thread_id=t.id AND c.kind='frozen-integration'
+         AND c.created_at BETWEEN d.created_at AND d.completed_at AND json_extract(c.data_json,'$.workflowId')=b.workflow
+         AND json_extract(c.data_json,'$.taskId')=b.card AND json_extract(c.data_json,'$.fingerprint')=b.fingerprint
+         AND json_extract(c.data_json,'$.verification.exitCode')=0
+       WHERE j.kind='decision_prompt' AND j.status='pending' AND j.superseded_by_attempt_id IS NULL
+         AND (? IS NULL OR j.session_id=?)
+         AND json_extract(b.grant_detail,'$.via')='trusted-window'
+         AND j.created_at BETWEEN json_extract(c.data_json,'$.frozenAt') AND json_extract(b.grant_detail,'$.at')
+         AND ((b.grant_reason='replay' AND json_extract(c.data_json,'$.tree')=json_extract(b.grant_detail,'$.tree')
+           AND EXISTS(SELECT 1 FROM chief_thread_events e WHERE e.thread_id=t.id AND e.kind='worker-replay'
+             AND e.id<c.id AND json_extract(e.data_json,'$.dispatchId')=d.id
+             AND json_extract(e.data_json,'$.source.digest')=json_extract(b.grant_detail,'$.digest')))
+           OR (b.grant_reason='progress' AND json_extract(b.grant_detail,'$.kind')='entry-link'
+             AND json_extract(c.data_json,'$.entryLinkContinuation')=json_extract(b.grant_detail,'$.digest')))`,
+      )
+      .all(sessionId ?? null, sessionId ?? null);
+    for (const row of rows) {
+      const entry = mapEntryRow(row);
+      const p = entry.payload;
+      const question = String(p.question ?? '');
+      const summary = String(p.summary ?? '');
+      const codes = [
+        ...question.matchAll(
+          /(?:\btask\s*|任务\s*)(\d+(?:\.\d+)+)(?![\d.])/giu,
+        ),
+      ];
+      if (
+        codes.length !== 1 ||
+        codes[0]?.[1] !== row.task_code ||
+        (p.workflowId && p.workflowId !== row.workflow) ||
+        'repairRound' in p ||
+        p.chosenOptionId ||
+        p.decidedBy ||
+        !Array.isArray(p.options) ||
+        p.options.some(
+          o => o && typeof o === 'object' && needsReviewerSignature(o),
+        )
+      )
+        continue;
+      const grant = JSON.parse(String(row.grant_detail));
+      if (
+        grant.kind === 'entry-link'
+          ? !grant.entry ||
+            !summary.includes(grant.entry) ||
+            !/入口|entry.point/iu.test(question)
+          : p.workflowId !== row.workflow ||
+            !grant.browserTest ||
+            !summary.includes(grant.browserTest) ||
+            !/playwright/iu.test(summary) ||
+            !/依赖|dependenc/iu.test(question)
+      )
+        continue;
+      const ts = nowIso();
+      const result = this.db
+        .prepare(
+          `UPDATE session_journal_entries SET status='resolved',updated_at=?,payload_json=?
+           WHERE entry_id=? AND status='pending' AND payload_json=? AND superseded_by_attempt_id IS NULL`,
+        )
+        .run(
+          ts,
+          JSON.stringify({
+            ...p,
+            supersededByDispatchId: row.verified_dispatch,
+            resolvedAt: ts,
+          }),
+          entry.entryId,
+          row.payload_json!,
+        );
+      if (result.changes) retired.push(this.getEntryById(entry.entryId)!);
+    }
+    return retired;
+  }
+
   resolveDecisionEntry(
     sessionId: string,
     entryId: string,

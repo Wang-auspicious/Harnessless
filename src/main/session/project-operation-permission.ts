@@ -5,7 +5,11 @@ import {
   permittedSource,
 } from '../spec-workflow/local-task-files.ts';
 import {browserArchiveTarget} from '../verification/testing/frozen-project-records.ts';
-import {readAcceptancePlan} from '../verification/testing/acceptance-plan.ts';
+import {browserDependencyReplay} from '../verification/testing/candidate-return.ts';
+import {
+  testPilotEnabled,
+  workflowTestPlan,
+} from '../verification/testing/bot-verification.ts';
 import {codingBudget, frozenDispatch} from '../orchestration/coding-budget.ts';
 import {validReviewFilter} from '../codex/codex-review-files.ts';
 import {
@@ -32,6 +36,7 @@ import {
   independentRetryBase,
   pinnedVerificationAllowed,
 } from '../spec-workflow/frozen-execution.ts';
+import {linkedContinuation} from '../spec-workflow/entry-link-repair.ts';
 import {isSafeRelativeFilePath} from '../spec-workflow/scoped-file-path.ts';
 import {isConfiguredVerifyCommand} from '../../shared/repository-verification.ts';
 import {scopesOverlap} from '../core/glob-scope.ts';
@@ -43,6 +48,7 @@ import {
 } from '../persistence/project-identity.ts';
 import {isAbsolute, relative} from 'node:path';
 import {isBotInboxConversation} from '../../shared/bot-chat.ts';
+import {readChiefDecision} from '../spec-workflow/chief-review-decision.ts';
 import {
   isDraftDocumentPath,
   currentCardCompilation,
@@ -389,8 +395,7 @@ function routineOperation(
       (args.runTitle !== undefined &&
         (typeof args.runTitle !== 'string' ||
           args.runTitle.length > 240 ||
-          /[\0\r\n]/.test(args.runTitle))) ||
-      process.env['HARNESSLESS_ALLOW_TRUSTED_TESTPILOT'] !== '1'
+          /[\0\r\n]/.test(args.runTitle)))
     )
       return false;
     const wf = scope.workflows().find(w => w.id === args.workflowId);
@@ -422,11 +427,8 @@ function routineOperation(
           !currentSystemRun(store, session.id, wf.id, args.retryRunId))
       )
         return false;
-      const plan = readAcceptancePlan(
-        wf.acceptancePlan,
-        wf.requirements.map(r => r.reqId),
-      );
-      if (!plan.suites.size) return false;
+      const plan = workflowTestPlan(wf, session.id);
+      if (!plan.suites.size || !testPilotEnabled(plan.testPilot)) return false;
       const repo = session.repoId && store.getRepository(session.repoId);
       if (
         !repo ||
@@ -870,6 +872,7 @@ function routineOperation(
           );
         if (!saved) {
           if (
+            !linkedContinuation(store, threadId, state.latest) &&
             !uncommittedProposal(
               store.db,
               threadId,
@@ -919,6 +922,12 @@ function routineOperation(
               row.bot_id,
               repair?.failures?.length ? 1 : 0,
             )
+        ) &&
+        !(
+          tool === 'thread_resume' &&
+          typeof row.dispatch_id === 'string' &&
+          browserDependencyReplay(store, threadId, row.dispatch_id, plan)
+            ?.attestation
         )
       )
         return false;
@@ -1237,6 +1246,23 @@ function routineOperation(
   )
     return false;
   switch (args.action) {
+    case 'adjudicate':
+      if (
+        !only('action', 'workflowId', 'reviewDigest', 'verdict', 'findings') ||
+        !scope.enabled('chief-supervisor') ||
+        scope.repairDecision?.(wf) ||
+        relative(session.workspacePath, wf.workspacePath) ||
+        wf.repoId !== session.repoId ||
+        (wf.userInput && wf.userInput.sessionId !== session.id) ||
+        !inWorkflowScope(store, session.id, session.repoId)(wf) ||
+        !availableWorkflow(wf)
+      )
+        return false;
+      try {
+        return !!readChiefDecision(wf, args);
+      } catch {
+        return false;
+      }
     case 'compile_cards':
       if (
         !only('action', 'workflowId', 'changeId', 'documentDigest') ||

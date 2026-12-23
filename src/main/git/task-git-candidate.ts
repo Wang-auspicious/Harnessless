@@ -82,6 +82,7 @@ export class TaskGitCandidate {
     )
       throw Error('Invalid integration tree or path.');
     const entry = await this.git(root, [
+      '--no-replace-objects',
       '--literal-pathspecs',
       'ls-tree',
       '-lz',
@@ -103,7 +104,12 @@ export class TaskGitCandidate {
     )
       throw Error('当前树中的产物缺失、为空、非普通文件或超出复核限制。');
     const bytes = Buffer.from(
-      await this.git(root, ['cat-file', 'blob', match[1]!]),
+      await this.git(root, [
+        '--no-replace-objects',
+        'cat-file',
+        'blob',
+        match[1]!,
+      ]),
     );
     if (bytes.length !== size || bytes.includes(0))
       throw Error('读取集成文本不完整。');

@@ -12,11 +12,26 @@ import {
 import {
   backgroundTestEnv,
   checkBackgroundTests,
+  withBrowserTestRuntime,
 } from '../verification/sandbox/chromium.ts';
 import {runCandidateTestSuite} from '../verification/testpilot-candidate.ts';
+import {
+  requireTrustedTestPilot,
+  testPilotEnabled,
+} from '../verification/testing/bot-verification.ts';
 import {isCompleteTestPass} from '../verification/testing/report.ts';
 import {withVerificationDirectory} from '../verification/sandbox/verification-directory.ts';
 import {frozenTestFiles, nodeTestFiles} from './initial-verification.ts';
+
+export function requireFrozenBrowserTests(plan: FrozenExecution) {
+  for (const command of plan.taskTest?.split(' && ') ?? []) {
+    if (command.startsWith('npx playwright test '))
+      requireTrustedTestPilot(plan.testPilot, {
+        framework: 'playwright',
+        files: frozenTestFiles(command),
+      });
+  }
+}
 
 export function browserCases(
   tests: FrozenExecution['testCases'] | undefined,
@@ -55,7 +70,7 @@ export async function diagnoseSavedTimeout(
     signal?.aborted ||
     !plan.taskTest?.split(' && ').includes('npx playwright test ' + file) ||
     !prior.edits.some(edit => edit.path === file) ||
-    process.env.HARNESSLESS_ALLOW_TRUSTED_TESTPILOT !== '1'
+    !testPilotEnabled(plan.testPilot, {framework: 'playwright', files: [file]})
   )
     return;
   const {repositoryRoot, baseCommit} = prior;
@@ -96,6 +111,7 @@ export async function diagnoseSavedTimeout(
     tree,
     checkout =>
       runCandidateTestSuite({
+        testPilot: plan.testPilot,
         runner,
         cwd: checkout,
         signal,
@@ -146,7 +162,7 @@ export async function runFrozenChecks(
   command: string,
   timeoutMs: number,
   plan?: Pick<FrozenExecution, 'entry' | 'entryCard' | 'taskTest'> &
-    Partial<Pick<FrozenExecution, 'testCases'>> & {
+    Partial<Pick<FrozenExecution, 'testCases' | 'testPilot'>> & {
       captureNode?: (
         cmd: string,
         result: ProcessRunResult,
@@ -175,24 +191,36 @@ export async function runFrozenChecks(
   const checks = new Set(commands.flatMap(cmd => cmd.split(' && ')));
   const check = async (cmd: string): Promise<ProcessRunResult> => {
     const tests = nodeTestFiles(cmd);
-    if (tests.length) checkBackgroundTests(cwd, tests);
-    if (plan?.captureNode && checks.has(cmd) && tests.length)
-      return withVerificationDirectory('node-proof', async dir => {
-        const result = await runner.run({
-          executable: 'node',
-          args: ['--test', ...tests],
-          extraEnv: {...backgroundTestEnv, TMP: dir, TMPDIR: dir, TEMP: dir},
-          cwd,
-          signal,
-          timeoutMs,
+    if (tests.length && checks.has(cmd)) {
+      const source = checkBackgroundTests(cwd, tests);
+      return withBrowserTestRuntime(cwd, source, false, browser => {
+        if (!plan?.captureNode && !browser) return run(cmd);
+        return withVerificationDirectory('node-proof', async dir => {
+          const result = await runner.run({
+            executable: 'node',
+            args: ['--test', ...tests],
+            extraEnv: {
+              ...backgroundTestEnv,
+              TMP: dir,
+              TMPDIR: dir,
+              TEMP: dir,
+              ...(browser ? {CHROMIUM_PATH: browser, CHROME_BIN: browser} : {}),
+            },
+            cwd,
+            signal,
+            timeoutMs,
+          });
+          plan?.captureNode?.(cmd, result, dir);
+          return result;
         });
-        plan.captureNode?.(cmd, result, dir);
-        return result;
       });
+    }
+    if (tests.length) checkBackgroundTests(cwd, tests);
     if (!checks.has(cmd) || !cmd.startsWith('npx playwright test '))
       return run(cmd);
     const files = frozenTestFiles(cmd);
     const report = await runCandidateTestSuite({
+      testPilot: plan?.testPilot,
       runner,
       cwd,
       signal,

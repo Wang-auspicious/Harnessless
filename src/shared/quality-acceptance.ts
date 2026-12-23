@@ -253,6 +253,7 @@ export interface QualityAcceptanceCard {
 }
 
 export interface ReplayProposal {
+  readonly browserTest?: string;
   readonly test?: {
     readonly eventId: number;
     readonly evidenceId: string;
@@ -359,7 +360,22 @@ export interface ReviewRecovery {
   readonly digest: string;
 }
 
+export interface EntryLinkRepair {
+  readonly ownerCode: string;
+  readonly ownerThreadId: string;
+  readonly ownerDispatchId: string;
+  readonly code: string;
+  readonly threadId: string;
+  readonly dispatchId: string;
+  readonly taskId: string;
+  readonly base: string;
+  readonly entry: string;
+  readonly modules: readonly string[];
+  readonly digest: string;
+}
+
 export interface RecoveryRequest {
+  readonly entryLink?: EntryLinkRepair;
   readonly reviewRecovery?: ReviewRecovery;
   readonly regression?: ReturnRegression;
   readonly reportRevision?: ReportRevision;

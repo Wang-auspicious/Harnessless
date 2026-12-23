@@ -696,6 +696,7 @@ export function publishLocalSources(
   original: ReadonlyMap<string, string | null>,
   changes: ReadonlyMap<string, string>,
   maxBytes?: number,
+  record?: (files: Record<string, string>) => void,
 ) {
   const installed: string[] = [];
   const modes = new Map<string, number>();
@@ -720,7 +721,7 @@ export function publishLocalSources(
       atomicWriteFileSync(path, content, {mode});
       installed.push(file);
     }
-    return Object.fromEntries(
+    const files = Object.fromEntries(
       [...original.keys()].map(file => {
         const content = readLocalSource(workspace, file, maxBytes);
         if (
@@ -731,6 +732,8 @@ export function publishLocalSources(
         return [file, sha256Text(content)];
       }),
     );
+    record?.(files);
+    return files;
   } catch (error) {
     const failures: unknown[] = [error];
     for (const file of installed.reverse()) {

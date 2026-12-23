@@ -1,4 +1,5 @@
 import {backgroundTestEnv, checkBackgroundTests} from '../sandbox/chromium.ts';
+import {type BotVerification, testPilotEnabled} from './bot-verification.ts';
 import {createHash} from 'node:crypto';
 import {
   closeSync,
@@ -386,12 +387,8 @@ function frameworkCommand(plan: TestPlan, cwd: string, dir: string) {
   }
 }
 
-export function requireTrustedTestPilot() {
-  if (process.env.HARNESSLESS_ALLOW_TRUSTED_TESTPILOT !== '1')
-    throw Error(
-      '当前进程未启用受信任的本地 TestPilot。已保留原验收记录，请在启用本地测试的宿主中继续。',
-    );
-}
+export const testPilotDisabled =
+  'The host operator must enable trusted local TestPilot execution.';
 
 export function unexecutedTestReport(
   plan: TestPlan,
@@ -415,21 +412,21 @@ export function unexecutedTestReport(
   };
 }
 
-export async function executeTestSuite(input: {
-  readonly runner: ISandboxProcessRunner;
-  readonly cwd: string;
-  readonly plan: TestPlan;
-  readonly blockedCommandPatterns: readonly string[];
-  readonly signal?: AbortSignal;
-  readonly target?: import('../../../shared/testing-types.ts').TestEnvironmentTarget;
-}): Promise<TestRunReport> {
+export async function executeTestSuite(
+  input: {
+    readonly runner: ISandboxProcessRunner;
+    readonly cwd: string;
+    readonly plan: TestPlan;
+    readonly blockedCommandPatterns: readonly string[];
+    readonly signal?: AbortSignal;
+    readonly target?: import('../../../shared/testing-types.ts').TestEnvironmentTarget;
+    readonly testPilot?: BotVerification;
+  },
+  browser?: string,
+): Promise<TestRunReport> {
   const {runner, cwd, plan, signal, blockedCommandPatterns, target} = input;
-  if (process.env['HARNESSLESS_ALLOW_TRUSTED_TESTPILOT'] !== '1') {
-    return unexecutedTestReport(
-      plan,
-      'The host operator must enable trusted local TestPilot execution.',
-    );
-  }
+  if (!testPilotEnabled(target ? undefined : input.testPilot, plan))
+    return unexecutedTestReport(plan, testPilotDisabled);
   if (target) {
     const url = URL.parse(target.baseUrl);
     if (
@@ -471,6 +468,7 @@ export async function executeTestSuite(input: {
             ? {TMP: dir, TMPDIR: dir, TEMP: dir}
             : {}),
           ...backgroundTestEnv,
+          ...(browser ? {CHROMIUM_PATH: browser, CHROME_BIN: browser} : {}),
           HARNESSLESS_TEST_ARTIFACTS_DIR: join(dir, 'browser'),
           ...(target
             ? {
