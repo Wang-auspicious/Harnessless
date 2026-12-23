@@ -21,6 +21,7 @@ interface PrototypeStagePayload {
 }
 
 interface PrototypeResponse {
+  readonly persisted?: boolean;
   readonly projectName: string;
   readonly changeId: string;
   readonly prototypeRelPath: string;
@@ -132,7 +133,7 @@ export function UiMockPrototypeCard({
               </button>
             </>
           ) : null}
-          {proto && onOpenFile ? (
+          {proto && proto.persisted !== false && onOpenFile ? (
             <button
               type="button"
               className="qa-btn-subtle"

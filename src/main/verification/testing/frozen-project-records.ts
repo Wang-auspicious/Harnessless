@@ -6,6 +6,7 @@ import {
   realpathSync,
   writeFileSync,
 } from 'node:fs';
+import {renderDefaultPrototype} from '../../spec-workflow/ui-mock-prototype.ts';
 import {projectEntry} from '../../spec-workflow/spec-workflow-store.ts';
 import type {ForgeStore} from '../../persistence/database.ts';
 import type {QualityExecution} from '../../../shared/quality-acceptance.ts';
@@ -41,7 +42,10 @@ export function frozenProjectRecord(
     return false;
   const file = status.slice(3);
   const kind = BASELINE_FILENAMES.find(name => file === 'docs/' + name);
-  if (!kind && file !== 'docs/.review-annotations.json') return false;
+  const change = `docs/changes/${wf.changeId}`;
+  const preview = file === `${change}/prototype/index.html`;
+  if (!kind && !preview && file !== 'docs/.review-annotations.json')
+    return false;
   const root = realpathSync(wf.workspacePath);
   if (projectEntry(root, file, false) !== 'available') return false;
   const path = join(root, file);
@@ -53,6 +57,19 @@ export function frozenProjectRecord(
     relative(root, realpathSync(path)).replaceAll('\\', '/') !== file
   )
     return false;
+  if (preview) {
+    const prd = `${change}/prd.md`;
+    const frozen = manifest.files.find(item => item.relPath === prd);
+    if (!frozen || projectEntry(root, prd, false) !== 'available') return false;
+    const bytes = readFileSync(join(root, prd));
+    if (digest(bytes) !== frozen.sha256) return false;
+    const expected = renderDefaultPrototype(
+      basename(root),
+      wf.changeId,
+      bytes.toString('utf8'),
+    );
+    return readFileSync(path).equals(Buffer.from(expected));
+  }
   const content = readFileSync(path, 'utf8');
   if (kind) {
     const stamp = /^updated_at: (\d{4}-\d\d-\d\dT[\d:.]+Z)$/m.exec(

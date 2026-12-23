@@ -75,6 +75,7 @@ export interface UiMockPrototypeArtifact {
   readonly changeId: string;
   readonly prototypeRelPath: string;
   readonly customAuthored: boolean;
+  readonly persisted?: boolean;
   readonly stage: VisualPrototypeStageState;
   readonly extractedReqs: readonly {
     readonly id: string;
@@ -303,7 +304,10 @@ export function buildUiMockPrototype(
   workspacePath: string,
   requestedChangeId?: string,
   activeScenario: MockApiScenarioId = 'normal',
-  options?: {readonly forceRebuildFallback?: boolean},
+  options?: {
+    readonly forceRebuildFallback?: boolean;
+    readonly previewOnly?: boolean;
+  },
 ): UiMockPrototypeArtifact {
   const projectName = basename(workspacePath) || 'workspace';
   const {specRoot, changesDir, changeId} = resolvePrototypeChangeId(
@@ -313,13 +317,7 @@ export function buildUiMockPrototype(
 
   const prdPath = join(changesDir, changeId, 'prd.md');
   const prdText = existsSync(prdPath) ? readFileSync(prdPath, 'utf8') : '';
-  const extractedReqs =
-    extractRequirementsFromPrd(prdText).length > 0
-      ? extractRequirementsFromPrd(prdText)
-      : [
-          {id: 'REQ-01', title: `${projectName} 核心工作流交互视图`},
-          {id: 'REQ-02', title: '异常边界与空态恢复路径'},
-        ];
+  const extractedReqs = prototypeRequirements(projectName, prdText);
 
   const protoDir = join(changesDir, changeId, 'prototype');
   const absOut = join(protoDir, 'index.html');
@@ -342,6 +340,60 @@ export function buildUiMockPrototype(
     };
   }
 
+  const html = renderPrototype(
+    projectName,
+    changeId,
+    extractedReqs,
+    activeScenario,
+  );
+  if (!options?.previewOnly) {
+    mkdirSync(protoDir, {recursive: true});
+    writeFileSync(absOut, html, 'utf8');
+  }
+
+  return {
+    projectName,
+    changeId,
+    prototypeRelPath: `${specRoot}/changes/${changeId}/prototype/index.html`,
+    customAuthored: false,
+    persisted: !options?.previewOnly || existingHtml === html,
+    stage,
+    extractedReqs,
+    scenarios: MOCK_API_SCENARIOS,
+    html,
+    generatedAt: new Date().toISOString(),
+  };
+}
+
+function prototypeRequirements(projectName: string, prdText: string) {
+  const requirements = extractRequirementsFromPrd(prdText);
+  return requirements.length > 0
+    ? requirements
+    : [
+        {id: 'REQ-01', title: `${projectName} 核心工作流交互视图`},
+        {id: 'REQ-02', title: '异常边界与空态恢复路径'},
+      ];
+}
+
+export function renderDefaultPrototype(
+  projectName: string,
+  changeId: string,
+  prd: string,
+) {
+  return renderPrototype(
+    projectName,
+    changeId,
+    prototypeRequirements(projectName, prd),
+    'normal',
+  );
+}
+
+function renderPrototype(
+  projectName: string,
+  changeId: string,
+  extractedReqs: UiMockPrototypeArtifact['extractedReqs'],
+  activeScenario: MockApiScenarioId,
+) {
   const activeMeta =
     MOCK_API_SCENARIOS.find(s => s.id === activeScenario) ??
     MOCK_API_SCENARIOS[0]!;
@@ -357,7 +409,7 @@ export function buildUiMockPrototype(
   const reqJson = JSON.stringify(extractedReqs);
   const scenarioJson = JSON.stringify(MOCK_API_SCENARIOS);
 
-  const html = `<!doctype html>
+  return `<!doctype html>
 ${GENERATED_PROTOTYPE_MARKER}
 <html lang="zh-CN">
 <head>
@@ -457,19 +509,4 @@ ${GENERATED_PROTOTYPE_MARKER}
 </script>
 </body>
 </html>`;
-
-  mkdirSync(protoDir, {recursive: true});
-  writeFileSync(absOut, html, 'utf8');
-
-  return {
-    projectName,
-    changeId,
-    prototypeRelPath: `${specRoot}/changes/${changeId}/prototype/index.html`,
-    customAuthored: false,
-    stage,
-    extractedReqs,
-    scenarios: MOCK_API_SCENARIOS,
-    html,
-    generatedAt: new Date().toISOString(),
-  };
 }
