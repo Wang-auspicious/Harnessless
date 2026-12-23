@@ -236,10 +236,22 @@ export function checkThreadOperation(
         args.instruction.trim() &&
         failedIntegratedNode(store, session.id, args.threadId, acceptance)
       )
-    )
+    ) {
+      const formal = store.db
+        .prepare(
+          `SELECT 1 FROM chief_thread_events e JOIN orch_verification_budget v
+        ON v.workflow=json_extract(e.data_json,'$.workflowId') AND v.session=?
+        WHERE e.thread_id=? AND e.kind='frozen-integration' LIMIT 1`,
+        )
+        .get(session.id, args.threadId);
+      if (formal)
+        throw Error(
+          'Formal verification has started for this integrated task. A CHECK or FAIL message cannot reopen it. Do not repeat the dispatch or change the checkout. Use the current acceptance card and preserve all conflicting evidence. If a passing candidate has a confirmed defect, report it for a targeted human return and stop. Never approve or return on behalf of the user.',
+        );
       throw Error(
         'This frozen task is already integrated. Resume and continue cannot change its tree. Read the original integrationCheckpoint via thread_list_status. Preserve any failed independent check. For a newly observed source defect before formal QA, ask qa-visual-verifier to reproduce read-only via bot_message. Include one exact line CHECK <full current integration commit> <task code> <REQ id> <owned src/ path>. Only if independently reproduced on that commit, QA should reply with that line replacing CHECK with FAIL, then actual versus expected evidence. Resume the original owner with that evidence. Do not repeat without new evidence.',
       );
+    }
   }
 }
 
