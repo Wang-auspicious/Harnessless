@@ -445,6 +445,12 @@ export interface ChiefToolContext {
   readonly signal?: AbortSignal;
   readonly authorizationCurrent?: () => boolean;
   readonly approvedResume?: string;
+  readonly testPilotReplay?: {
+    threadId: string;
+    blocked: string;
+    workerId: string;
+    tree: string;
+  };
   readonly pinnedGateOnly?: boolean;
   readonly pinnedClaim?: {command: string; timeoutMs?: number};
   readonly onWorkerWait?: (operation: string, waiting: boolean) => void;

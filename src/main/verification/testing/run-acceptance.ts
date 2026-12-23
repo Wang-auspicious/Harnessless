@@ -2,7 +2,11 @@ import {
   matchesFrozenProject,
   verifiedArchive,
 } from './frozen-project-records.ts';
-import {requireTrustedTestPilot} from './executor.ts';
+import {
+  requireTrustedTestPilot,
+  testPilotEnabled,
+  workflowTestPlan,
+} from './bot-verification.ts';
 import {isCompleteTestPass} from './report.ts';
 import {refusedReport, rejectedSuite} from './node-acceptance.ts';
 import {grantReportRevision} from './qa-report-revision.ts';
@@ -347,10 +351,7 @@ export class RunAcceptance {
       return conflict(
         'The Run and frozen QA plan must belong to the same workspace.',
       );
-    const plan = readAcceptancePlan(
-      workflow.acceptancePlan,
-      workflow.requirements.map(item => item.reqId),
-    );
+    const plan = workflowTestPlan(workflow, session.id);
     return {workflow, plan, session};
   }
 
@@ -771,7 +772,7 @@ export class RunAcceptance {
       binding.stage !== 'coding' &&
       binding.stage !== 'review'
     )
-      requireTrustedTestPilot();
+      requireTrustedTestPilot(plan.testPilot);
     const group = plan.policy.groups.find(
       item => `@integration/${item.id}` === binding.suite,
     );
@@ -989,7 +990,7 @@ export class RunAcceptance {
     if (!task || !binding || binding.stage === 'coding') return null;
     const context = this.admit(task, binding);
     const {workflow, specDigest, plan, session} = context;
-    if (plan.suites.size) requireTrustedTestPilot();
+    if (plan.suites.size) requireTrustedTestPilot(plan.testPilot);
     const environment = this.environment(plan);
     const startedAt = new Date().toISOString();
     const previous = this.previousEvidence(session.id, binding, specDigest);
@@ -1143,6 +1144,7 @@ export class RunAcceptance {
           const report =
             reuse?.result ??
             (await runCandidateTestSuite({
+              testPilot: plan.testPilot,
               runner: this.runner,
               cwd: checkout,
               plan: suite,
@@ -1428,6 +1430,7 @@ export class RunAcceptance {
           )
             return conflict('Unreviewed supporting test changes.');
           const report = await runCandidateTestSuite({
+            testPilot: plan.testPilot,
             runner: this.runner,
             cwd: checkout,
             plan: suite,
@@ -1507,12 +1510,9 @@ export class RunAcceptance {
       })
     | undefined
   > {
-    if (
-      process.env.HARNESSLESS_ALLOW_TRUSTED_TESTPILOT !== '1' ||
-      !identity.extensions
-    )
-      return;
+    if (!identity.extensions) return;
     const {workflow, specDigest, plan, session} = this.admit(task, binding);
+    if (!testPilotEnabled(plan.testPilot)) return;
     const environment = this.environment(plan);
     const {revision, tree} = identity;
     const suite = plan.suites.get(target.suite);
@@ -1689,6 +1689,7 @@ export class RunAcceptance {
         if (digest !== prior.testDigest)
           return conflict('Review test digest changed.');
         return runCandidateTestSuite({
+          testPilot: plan.testPilot,
           runner: this.runner,
           cwd: checkout,
           plan: suite,
@@ -3393,15 +3394,12 @@ export class RunAcceptance {
   ): Promise<RegressionProof> {
     const pin = request.regression!;
     const task = this.orch.getTask(request.taskId);
-    if (
-      !task?.quality ||
-      process.env.HARNESSLESS_ALLOW_TRUSTED_TESTPILOT !== '1'
-    )
-      return conflict('浏览器回归环境尚未就绪。');
+    if (!task?.quality) return conflict('浏览器回归环境尚未就绪。');
     const {session, workflow, plan, specDigest} = this.admit(
       task,
       task.quality,
     );
+    requireTrustedTestPilot(plan.testPilot);
     const result = candidateReturn(this.store, session.id, workflow);
     const check = result?.allowance?.nodes[1]?.restriction;
     const original = result?.evidence;
@@ -3518,6 +3516,7 @@ export class RunAcceptance {
         )
           return conflict('受保护的回归脚本已改变。');
         return runCandidateTestSuite({
+          testPilot: plan.testPilot,
           runner: this.runner,
           cwd: checkout,
           plan: suite,
@@ -4185,7 +4184,7 @@ export class RunAcceptance {
     }
   }
 
-  private executionTools(plan: ReturnType<typeof readAcceptancePlan>) {
+  private executionTools(plan: ReturnType<typeof workflowTestPlan>) {
     const frameworks = new Set([...plan.suites.values()].map(s => s.framework));
     const binary = (path: string | null) => {
       if (!path) return null;
@@ -4206,7 +4205,7 @@ export class RunAcceptance {
       platform: release(),
       execution: 'project-background-v1',
       host: process.versions.electron ?? 'cli',
-      trusted: process.env['HARNESSLESS_ALLOW_TRUSTED_TESTPILOT'] === '1',
+      trusted: testPilotEnabled(plan.testPilot),
       locale: [process.env.LANG ?? null, process.env.LC_ALL ?? null],
     };
     if ([...frameworks].some(f => f !== 'pytest'))
@@ -4229,12 +4228,12 @@ export class RunAcceptance {
     return tools;
   }
 
-  private environment(plan: ReturnType<typeof readAcceptancePlan>) {
+  private environment(plan: ReturnType<typeof workflowTestPlan>) {
     return `${process.platform}/${process.arch} Node ${process.versions.node} / ${sha256Canonical(this.executionTools(plan))}`;
   }
 
   private currentEnvironment(
-    plan: ReturnType<typeof readAcceptancePlan>,
+    plan: ReturnType<typeof workflowTestPlan>,
     evidence: QualityExecution,
     verifiedProject: boolean,
   ) {
@@ -4268,7 +4267,7 @@ export class RunAcceptance {
     const evidence = this.attempts(taskId)[0];
     if (!evidence) return;
     const {workflow, specDigest, plan} = this.admit(task, binding);
-    if (plan.suites.size) requireTrustedTestPilot();
+    if (plan.suites.size) requireTrustedTestPilot(plan.testPilot);
     const candidate = await this.identity(
       workflow.workspacePath,
       sessionId,

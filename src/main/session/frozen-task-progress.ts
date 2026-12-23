@@ -6,7 +6,7 @@ import {join, relative} from 'node:path';
 import {readFileSync, realpathSync} from 'node:fs';
 import {runnableAcceptance} from '../spec-workflow/change-package-documents.ts';
 import type {ForgeStore} from '../persistence/database.ts';
-import {testPilotEnabled} from '../verification/testing/executor.ts';
+import {testPilotOptedOut} from '../verification/testing/bot-verification.ts';
 import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
 import {
   isDevelopmentComplete,
@@ -684,15 +684,20 @@ export function deliveryHold(
         ? 'An approval or decision is pending in chat.'
         : '有待确认事项，请在对话中处理。',
     );
-  const browserTask=items.find(t=>
-    (t.status==='failed' || t.status==='blocked' || (paused && t.status==='pending')) &&
-    t.verifyCommand?.startsWith('npx playwright test ') &&
-    t.deps?.every(id=>byId.get(id)?.status==='completed')
+  const browserTask = items.find(
+    t =>
+      (t.status === 'failed' ||
+        t.status === 'blocked' ||
+        (paused && t.status === 'pending')) &&
+      t.verifyCommand?.startsWith('npx playwright test ') &&
+      t.deps?.every(id => byId.get(id)?.status === 'completed'),
   );
-  if(browserTask && !waiting && !testPilotEnabled())
-    lines.push(en
-      ? `Task ${browserTask.id} needs trusted local TestPilot. Browser checks have not run. If you trust the project tests, fully quit Harnessless, set HARNESSLESS_ALLOW_TRUSTED_TESTPILOT=1 in the launch environment, restart and resume the original task.`
-      : `Task ${browserTask.id} 需要本地 TestPilot 许可，浏览器验收尚未运行。如果你信任项目中的测试代码，请完全退出 Harnessless，在启动环境中设置 HARNESSLESS_ALLOW_TRUSTED_TESTPILOT=1，重启后继续原任务。无需改写代码或重开规格。`);
+  if (browserTask && !waiting && testPilotOptedOut())
+    lines.push(
+      en
+        ? `Task ${browserTask.id} · The host has disabled local TestPilot. The candidate is preserved.`
+        : `Task ${browserTask.id} · 宿主明确禁用了本地 TestPilot。已保留候选，不会跳过浏览器验收。`,
+    );
   else if (waiting)
     lines.push(
       en ? 'Waiting for worker receipts.' : '正在等待并核对执行回执。',

@@ -1,4 +1,4 @@
-import {readAcceptancePlan} from '../verification/testing/acceptance-plan.ts';
+import {workflowTestPlan} from '../verification/testing/bot-verification.ts';
 import {workerObligations} from './requirement-trace.ts';
 import {
   hasExecutionReceipt,
@@ -56,7 +56,7 @@ export function frozenVisualCards(wf: RequirementSpecWorkflow) {
 }
 
 export function scopedTestCases(
-  suites: ReturnType<typeof readAcceptancePlan>['suites'],
+  suites: ReturnType<typeof workflowTestPlan>['suites'],
   command: string,
   scope: readonly string[],
 ) {
@@ -197,6 +197,10 @@ export function frozenExecution(
     ),
     markdown.replace(/^(- \[)x\]/gm, '$1 ]'),
   ]);
+  const testsPlan =
+    wf.userInput && wf.acceptancePlan
+      ? workflowTestPlan(wf, wf.userInput.sessionId)
+      : undefined;
   return {
     workflowId: wf.id,
     changeId: wf.changeId,
@@ -212,16 +216,10 @@ export function frozenExecution(
     entryCard,
     taskTest,
     migration,
+    testPilot: testsPlan?.testPilot,
     testCases:
-      taskTest && !inheritedSuite && wf.userInput && wf.acceptancePlan
-        ? scopedTestCases(
-            readAcceptancePlan(
-              wf.acceptancePlan,
-              wf.requirements.map(req => req.reqId),
-            ).suites,
-            taskTest,
-            scope,
-          )
+      taskTest && !inheritedSuite && testsPlan
+        ? scopedTestCases(testsPlan.suites, taskTest, scope)
         : [],
     inheritedSuite,
     documentationTests: inheritedSuite

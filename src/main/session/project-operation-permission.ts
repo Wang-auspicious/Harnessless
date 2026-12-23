@@ -6,7 +6,10 @@ import {
 } from '../spec-workflow/local-task-files.ts';
 import {browserArchiveTarget} from '../verification/testing/frozen-project-records.ts';
 import {browserDependencyReplay} from '../verification/testing/candidate-return.ts';
-import {readAcceptancePlan} from '../verification/testing/acceptance-plan.ts';
+import {
+  testPilotEnabled,
+  workflowTestPlan,
+} from '../verification/testing/bot-verification.ts';
 import {codingBudget, frozenDispatch} from '../orchestration/coding-budget.ts';
 import {validReviewFilter} from '../codex/codex-review-files.ts';
 import {
@@ -392,8 +395,7 @@ function routineOperation(
       (args.runTitle !== undefined &&
         (typeof args.runTitle !== 'string' ||
           args.runTitle.length > 240 ||
-          /[\0\r\n]/.test(args.runTitle))) ||
-      process.env['HARNESSLESS_ALLOW_TRUSTED_TESTPILOT'] !== '1'
+          /[\0\r\n]/.test(args.runTitle)))
     )
       return false;
     const wf = scope.workflows().find(w => w.id === args.workflowId);
@@ -425,11 +427,8 @@ function routineOperation(
           !currentSystemRun(store, session.id, wf.id, args.retryRunId))
       )
         return false;
-      const plan = readAcceptancePlan(
-        wf.acceptancePlan,
-        wf.requirements.map(r => r.reqId),
-      );
-      if (!plan.suites.size) return false;
+      const plan = workflowTestPlan(wf, session.id);
+      if (!plan.suites.size || !testPilotEnabled(plan.testPilot)) return false;
       const repo = session.repoId && store.getRepository(session.repoId);
       if (
         !repo ||

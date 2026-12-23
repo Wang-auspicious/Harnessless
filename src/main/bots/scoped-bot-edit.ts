@@ -2798,6 +2798,7 @@ async function runScopedEdit(
       for (const [name, plan] of testPolicy) {
         const report = await runCandidateTestSuite({
           cwd: checkout,
+          testPilot: input.frozen?.testPilot,
           runner,
           plan,
           blockedCommandPatterns: [],

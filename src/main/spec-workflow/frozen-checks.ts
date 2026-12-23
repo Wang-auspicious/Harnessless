@@ -15,9 +15,23 @@ import {
   withBrowserTestRuntime,
 } from '../verification/sandbox/chromium.ts';
 import {runCandidateTestSuite} from '../verification/testpilot-candidate.ts';
+import {
+  requireTrustedTestPilot,
+  testPilotEnabled,
+} from '../verification/testing/bot-verification.ts';
 import {isCompleteTestPass} from '../verification/testing/report.ts';
 import {withVerificationDirectory} from '../verification/sandbox/verification-directory.ts';
 import {frozenTestFiles, nodeTestFiles} from './initial-verification.ts';
+
+export function requireFrozenBrowserTests(plan: FrozenExecution) {
+  for (const command of plan.taskTest?.split(' && ') ?? []) {
+    if (command.startsWith('npx playwright test '))
+      requireTrustedTestPilot(plan.testPilot, {
+        framework: 'playwright',
+        files: frozenTestFiles(command),
+      });
+  }
+}
 
 export function browserCases(
   tests: FrozenExecution['testCases'] | undefined,
@@ -56,7 +70,7 @@ export async function diagnoseSavedTimeout(
     signal?.aborted ||
     !plan.taskTest?.split(' && ').includes('npx playwright test ' + file) ||
     !prior.edits.some(edit => edit.path === file) ||
-    process.env.HARNESSLESS_ALLOW_TRUSTED_TESTPILOT !== '1'
+    !testPilotEnabled(plan.testPilot, {framework: 'playwright', files: [file]})
   )
     return;
   const {repositoryRoot, baseCommit} = prior;
@@ -97,6 +111,7 @@ export async function diagnoseSavedTimeout(
     tree,
     checkout =>
       runCandidateTestSuite({
+        testPilot: plan.testPilot,
         runner,
         cwd: checkout,
         signal,
@@ -147,7 +162,7 @@ export async function runFrozenChecks(
   command: string,
   timeoutMs: number,
   plan?: Pick<FrozenExecution, 'entry' | 'entryCard' | 'taskTest'> &
-    Partial<Pick<FrozenExecution, 'testCases'>> & {
+    Partial<Pick<FrozenExecution, 'testCases' | 'testPilot'>> & {
       captureNode?: (
         cmd: string,
         result: ProcessRunResult,
@@ -205,6 +220,7 @@ export async function runFrozenChecks(
       return run(cmd);
     const files = frozenTestFiles(cmd);
     const report = await runCandidateTestSuite({
+      testPilot: plan?.testPilot,
       runner,
       cwd,
       signal,

@@ -5,6 +5,7 @@ import {sha256Text} from '../core/canonical-json.ts';
 import type {TestPlan} from '../../shared/testing-types.ts';
 import {readTestPolicy, TEST_POLICY_PATH} from './testing/qa-lead.ts';
 import {executeTestSuite, unexecutedTestReport} from './testing/executor.ts';
+import {testPilotEnabled} from './testing/bot-verification.ts';
 import {withOfflineNpmPreparation} from '../git/scoped-npm-preparation.ts';
 import {observeScopedFiles} from '../git/scoped-file-observer.ts';
 import {
@@ -81,6 +82,8 @@ export async function runCandidateTestSuite(
   input: Parameters<typeof executeTestSuite>[0],
 ) {
   const {cwd, plan, runner, signal} = input;
+  if (!testPilotEnabled(input.target ? undefined : input.testPilot, plan))
+    return executeTestSuite(input);
   const execute = async (browser?: string) => {
     const checked = await observeScopedFiles(cwd, plan.files, () =>
       executeTestSuite(input, browser),
@@ -100,7 +103,6 @@ export async function runCandidateTestSuite(
   };
   if (
     (plan.framework === 'node' || plan.framework === 'playwright') &&
-    process.env.HARNESSLESS_ALLOW_TRUSTED_TESTPILOT === '1' &&
     !projectManagesDependencies(cwd)
   ) {
     try {
@@ -117,8 +119,7 @@ export async function runCandidateTestSuite(
     plan.framework === 'playwright';
   if (
     !jsPackage ||
-    lstatSync(join(cwd, 'node_modules'), {throwIfNoEntry: false}) ||
-    process.env['HARNESSLESS_ALLOW_TRUSTED_TESTPILOT'] !== '1'
+    lstatSync(join(cwd, 'node_modules'), {throwIfNoEntry: false})
   )
     return execute();
   let provisionedLock: Buffer | undefined;

@@ -1,4 +1,5 @@
 import {backgroundTestEnv, checkBackgroundTests} from '../sandbox/chromium.ts';
+import {type BotVerification, testPilotEnabled} from './bot-verification.ts';
 import {createHash} from 'node:crypto';
 import {
   closeSync,
@@ -386,18 +387,8 @@ function frameworkCommand(plan: TestPlan, cwd: string, dir: string) {
   }
 }
 
-export const testPilotDisabled = 'The host operator must enable trusted local TestPilot execution.';
-
-export function testPilotEnabled() {
-  return process.env.HARNESSLESS_ALLOW_TRUSTED_TESTPILOT === '1';
-}
-
-export function requireTrustedTestPilot() {
-  if (!testPilotEnabled())
-    throw Error(
-      '当前进程未启用受信任的本地 TestPilot。已保留原验收记录，请在启用本地测试的宿主中继续。',
-    );
-}
+export const testPilotDisabled =
+  'The host operator must enable trusted local TestPilot execution.';
 
 export function unexecutedTestReport(
   plan: TestPlan,
@@ -429,11 +420,13 @@ export async function executeTestSuite(
     readonly blockedCommandPatterns: readonly string[];
     readonly signal?: AbortSignal;
     readonly target?: import('../../../shared/testing-types.ts').TestEnvironmentTarget;
+    readonly testPilot?: BotVerification;
   },
   browser?: string,
 ): Promise<TestRunReport> {
   const {runner, cwd, plan, signal, blockedCommandPatterns, target} = input;
-  if (!testPilotEnabled()) return unexecutedTestReport(plan, testPilotDisabled);
+  if (!testPilotEnabled(target ? undefined : input.testPilot, plan))
+    return unexecutedTestReport(plan, testPilotDisabled);
   if (target) {
     const url = URL.parse(target.baseUrl);
     if (

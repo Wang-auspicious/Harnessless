@@ -4,7 +4,6 @@ import {
 } from '../verification/testing/return-observation.ts';
 import {formalBootstrap} from '../spec-workflow/initial-verification.ts';
 import {browserDependencyReplay} from '../verification/testing/candidate-return.ts';
-import {requireTrustedTestPilot} from '../verification/testing/executor.ts';
 import type {OrchTaskRecord} from '../orchestration/types.ts';
 import {nativeScope} from '../providers/native-usage.ts';
 import {extractAtoms} from '../spec-workflow/requirement-trace.ts';
@@ -51,7 +50,10 @@ import {
   prepareFrozenPublication,
   publicationCurrent,
 } from '../spec-workflow/frozen-publication.ts';
-import {runFrozenChecks} from '../spec-workflow/frozen-checks.ts';
+import {
+  requireFrozenBrowserTests,
+  runFrozenChecks,
+} from '../spec-workflow/frozen-checks.ts';
 import {WorktreeLockManager} from '../git/worktree-lock.ts';
 import {
   projectDirectoryIdentity,
@@ -3092,7 +3094,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                   !currentPlan())
               )
                 conflict('增量修订许可或候选已变化。');
-              const pilotRetry=!!previous && !repair && frozen?.taskTest?.startsWith('npx playwright test ')===true;
+              const pilotRetry =
+                !!previous &&
+                !repair &&
+                frozen?.taskTest?.startsWith('npx playwright test ') === true;
               const predecessor =
                 typeof active === 'string' &&
                 sql
@@ -3102,13 +3107,18 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                    WHERE d.id=? AND d.status='dispatched'`,
                   )
                   .get(active);
-              const replayGrant=predecessor && predecessor.grant_reason==='replay'?predecessor:undefined;
+              const replayGrant =
+                predecessor && predecessor.grant_reason === 'replay'
+                  ? predecessor
+                  : undefined;
               const browserReplay = () =>
                 predecessor &&
                 !repair &&
                 frozen &&
                 typeof active === 'string' &&
-                (pilotRetry || (replayGrant && JSON.parse(String(replayGrant.grant_detail)).browserTest))
+                (pilotRetry ||
+                  (replayGrant &&
+                    JSON.parse(String(replayGrant.grant_detail)).browserTest))
                   ? browserDependencyReplay(
                       store,
                       thread.id,
@@ -3120,6 +3130,16 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
               const replay: NonNullable<
                 NonNullable<typeof repair>['system']
               >['replay'] = repair?.system?.replay ?? browserReplay();
+              const expected = source.testPilotReplay;
+              if (
+                expected &&
+                (!pilotRetry ||
+                  expected.threadId !== thread.id ||
+                  expected.blocked !== replay?.blocked ||
+                  expected.workerId !== replay.workerId ||
+                  expected.tree !== replay.tree)
+              )
+                conflict('自动复测的原候选已变化，未请求开发模型。');
               const savedTest =
                 replay?.test &&
                 store.getMeta<{proposal: typeof replay}>(
@@ -3139,12 +3159,14 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                       replay.test.attempt !== restricted?.attempt ||
                       restricted.lane !== 'acceptance'
                     : pilotRetry
-                    ? !predecessor || replayGrant || predecessor.dispatch!==replay.blocked ||
-                      source.authorizationCurrent?.()!==true
-                    : !replayGrant ||
-                      replayGrant.dispatch !== replay.blocked ||
-                      JSON.parse(String(replayGrant.grant_detail)).digest !==
-                        replay.digest) ||
+                      ? !predecessor ||
+                        replayGrant ||
+                        predecessor.dispatch !== replay.blocked ||
+                        source.authorizationCurrent?.() !== true
+                      : !replayGrant ||
+                        replayGrant.dispatch !== replay.blocked ||
+                        JSON.parse(String(replayGrant.grant_detail)).digest !==
+                          replay.digest) ||
                   !previous ||
                   saved?.data.dispatchId !== replay.dispatchId ||
                   previous.threadId !== replay.workerId ||
@@ -5165,7 +5187,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     }
     if (!task) return run();
     const {binding, frozen} = checkCodingScope(thread, task);
-    if (frozen?.taskTest?.startsWith('npx playwright test ')) requireTrustedTestPilot();
+    if (frozen) requireFrozenBrowserTests(frozen);
     const repair = frozen && failedCheckpoint(thread);
     const reopen =
       (task.status === 'completed' ||
@@ -7167,7 +7189,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             handoff.scope,
             repo.verifyCommand,
           );
-          if (plan.taskTest?.startsWith('npx playwright test ')) requireTrustedTestPilot();
+          requireFrozenBrowserTests(plan);
           if (plan.entry)
             integrationState(
               store,

@@ -4,7 +4,8 @@ import {
   type ObservationProof,
 } from './return-observation.ts';
 import {returnedTestReplay, testReturnFile} from './returned-test-replay.ts';
-import {testPilotDisabled,testPilotEnabled} from './executor.ts';
+import {testPilotDisabled} from './executor.ts';
+import {testPilotEnabled} from './bot-verification.ts';
 import {verifiedWorker} from '../independent-review.ts';
 import {ForgeError} from '../../../shared/errors.ts';
 import type {
@@ -727,17 +728,73 @@ function savedReturnReplay(
   );
 }
 
+export function pendingTestPilotReplay(
+  store: ForgeStore,
+  workflow: RequirementSpecWorkflow,
+  taskId: string,
+  sessionId: string,
+) {
+  if (workflow.userInput?.sessionId !== sessionId || !workflow.repoId) return;
+  const repo = store.getRepository(workflow.repoId);
+  const dispatch = frozenDispatch(
+    store.db,
+    sessionId,
+    workflow.repoId,
+    workflow.id,
+    taskId,
+  );
+  if (
+    !repo ||
+    !dispatch ||
+    dispatch.status !== 'failed' ||
+    typeof dispatch.id !== 'string' ||
+    typeof dispatch.dispatch !== 'string' ||
+    codingBudget(store.db, String(dispatch.task))?.reason !== null
+  )
+    return;
+  const plan = frozenExecution(
+    workflow,
+    taskId,
+    JSON.parse(String(dispatch.scope_json)),
+    repo.verifyCommand,
+  );
+  if (!plan.testPilot || !plan.taskTest?.startsWith('npx playwright test '))
+    return;
+  const proof = browserDependencyReplay(
+    store,
+    dispatch.id,
+    dispatch.dispatch,
+    plan,
+    {preview: true},
+  )?.attestation;
+  if (proof)
+    return {
+      threadId: dispatch.id,
+      blocked: proof.blocked,
+      workerId: proof.workerId,
+      tree: proof.tree,
+    };
+}
+
 export function browserDependencyReplay(
   store: ForgeStore,
   thread: string,
   blocked: string,
   plan: ReturnType<typeof frozenExecution>,
-  active?: string,
+  retry?: string | {preview: true},
 ) {
-  const pilot=!!active && plan.taskTest?.startsWith('npx playwright test ')===true;
-  if(pilot && !testPilotEnabled())return;
-  const files = pilot ? frozenTestFiles(plan.taskTest!) : nodeTestFiles(plan.taskTest ?? '');
+  const active = typeof retry === 'string' ? retry : undefined;
+  const pilot =
+    !!retry && plan.taskTest?.startsWith('npx playwright test ') === true;
+  const files = pilot
+    ? frozenTestFiles(plan.taskTest!)
+    : nodeTestFiles(plan.taskTest ?? '');
   if (files.length !== 1) return;
+  if (
+    pilot &&
+    !testPilotEnabled(plan.testPilot, {framework: 'playwright', files})
+  )
+    return;
   const file = files[0]!;
   const row = store.db
     .prepare(
@@ -781,7 +838,7 @@ export function browserDependencyReplay(
             AND (x.id=d.id OR gap.grant_reason='progress' OR (mode.pilot AND gap.grant_reason IS NULL)))
        AND NOT EXISTS(SELECT 1 FROM chief_thread_events e WHERE e.thread_id=t.id
          AND e.kind IN ('worker-end','frozen-integration','node-repair'))
-        AND ((NOT mode.pilot AND d.id=t.dispatch_id) OR EXISTS(SELECT 1 FROM orch_dispatches x
+        AND (d.id=t.dispatch_id OR EXISTS(SELECT 1 FROM orch_dispatches x
          WHERE x.id=t.dispatch_id AND x.task_id=d.task_id AND x.retry_of_dispatch_id=d.id
          AND x.run_id=d.run_id AND x.attempt_number=d.attempt_number+1 AND x.status='dispatched'
          AND x.provider_key=d.provider_key AND x.worktree_path=d.worktree_path))`,
@@ -803,12 +860,19 @@ export function browserDependencyReplay(
     !row.fault.includes(plan.taskTest!)
   )
     return;
-  if(pilot){
-    if(!row.fault.split(/\r?\n/).includes(testPilotDisabled)) return;
-    return savedProposalReplay(store,row,row.base_commit,
-      ['trusted-testpilot',thread,active,plan.taskTest,row.fault],false,file,true);
+  if (pilot) {
+    if (!row.fault.split(/\r?\n/).includes(testPilotDisabled)) return;
+    return savedProposalReplay(
+      store,
+      row,
+      row.base_commit,
+      ['trusted-testpilot', thread, active, plan.taskTest, row.fault],
+      false,
+      file,
+      true,
+    );
   }
-  if(projectManagesDependencies(String(row.worktree_path)))return;
+  if (projectManagesDependencies(String(row.worktree_path))) return;
   const missing =
     /^Error \[ERR_MODULE_NOT_FOUND\]: Cannot find package '(@playwright\/test|playwright|playwright-core)' imported from (.+)$/m.exec(
       row.fault,
@@ -876,7 +940,9 @@ function savedProposalReplay(
     !saved.edits.every(
       e =>
         saved.authorizedPaths.includes(e.path) &&
-        (e.path === browserTest || dependencySource(e.path) || (pilot && e.path==='test.md')) &&
+        (e.path === browserTest ||
+          dependencySource(e.path) ||
+          (pilot && e.path === 'test.md')) &&
         e.sha256 === sha256Text(e.content),
     )
   )
@@ -893,7 +959,7 @@ function savedProposalReplay(
         )
       )
         return;
-      if(!pilot){
+      if (!pilot) {
         const runtime = browserCheckRuntime(script.content);
         if (!runtime) return;
         basis = [...basis, browserTest, runtime.identity];
@@ -924,7 +990,7 @@ function savedProposalReplay(
   };
   const blocked = String(row.blocked);
   if (row.grant_reason === null && offer) return {blocked, proposal};
-  if(!pilot){
+  if (!pilot) {
     if (row.grant_reason !== 'replay') return;
     const grant = JSON.parse(String(row.grant_detail));
     if (

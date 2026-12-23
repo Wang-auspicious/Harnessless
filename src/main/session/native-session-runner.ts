@@ -141,6 +141,11 @@ import {
 import {linkedReportReview} from '../verification/testing/qa-report-revision.ts';
 import {previewMeasurements} from '../verification/testing/table-check.ts';
 import {executeAcceptancePipeline} from '../verification/testing/acceptance-pipeline.ts';
+import {pendingTestPilotReplay} from '../verification/testing/candidate-return.ts';
+import {
+  testPilotEnabled,
+  workflowTestPlan,
+} from '../verification/testing/bot-verification.ts';
 import type {RunAcceptance} from '../verification/testing/run-acceptance.ts';
 import type {ProviderKey} from '../orchestration/types.ts';
 import {
@@ -2758,6 +2763,9 @@ export class NativeSessionRunner {
       };
       const stoppedRecoveries = new Set<string>();
       let stoppedVerification: string | undefined;
+      let testPilotReplay: ChiefToolContext['testPilotReplay'];
+      let systemCheck:
+        Awaited<ReturnType<typeof executeAcceptancePipeline>> | undefined;
       const pendingDecisions = () =>
         this.journalStore
           .pendingDecisions(session.id, post.channelId)
@@ -4953,6 +4961,27 @@ export class NativeSessionRunner {
                   : undefined,
               qaProvider: qaProviderKey,
               signal,
+              reviewPending: async codes => {
+                if (!canVerifyProject() || wf.id !== frozenTasks[0]?.workflowId)
+                  return false;
+                const node = nextNode(currentPlan(true).phases);
+                if (
+                  !node ||
+                  node.action !== 'verify' ||
+                  node.workflowId !== wf.id ||
+                  !node.integratedTree ||
+                  !codes.includes(node.parentId ?? node.id)
+                )
+                  return false;
+                const request = {
+                  mode: 'node',
+                  workflowId: wf.id,
+                  taskId: node.id,
+                };
+                if (!automaticTool('qa_acceptance_run', request)) return false;
+                await executeHostTool('qa_acceptance_run', request);
+                return true;
+              },
               diagnose: async (executor, packet, binding, instructions) => {
                 const reviewer = this.bots.get('independent-critic');
                 const result = await independentRead({
@@ -4992,6 +5021,8 @@ export class NativeSessionRunner {
             });
             stoppedVerification =
               'stop' in verification && verification.stop ? wf.id : undefined;
+            if (wf.id === frozenTasks[0]?.workflowId)
+              systemCheck = verification;
             result = verification;
           } else {
             const ownerMessage =
@@ -5047,6 +5078,8 @@ export class NativeSessionRunner {
                 pinnedGateOnly:
                   policyGate && (toolName === 'verify_run_gates' || !!claim),
                 pinnedClaim: claim,
+                testPilotReplay:
+                  toolName === 'thread_resume' ? testPilotReplay : undefined,
                 approvedResume:
                   permission === 'approved' &&
                   toolName === 'thread_resume' &&
@@ -5330,6 +5363,31 @@ export class NativeSessionRunner {
           )
           .get(session.id, post.channelId, post.id);
       const needsHuman = () => pendingApproval() || hasNewReply();
+      const automaticTool = (name: string, args: Record<string, unknown>) =>
+        hostToolNames.has(name) &&
+        (permissionMode === 'full-access' ||
+          hostPermission.autonomous(name, args));
+      const canVerifyProject = () =>
+        canAdvance &&
+        !blockedByPrompt &&
+        !pendingReviewDecision &&
+        !signal?.aborted &&
+        isCurrent() &&
+        !needsHuman() &&
+        !pendingDecisions().length &&
+        !pendingBatch() &&
+        !turn.inFlightWorkers &&
+        !liveAssignments().length &&
+        !this.resumedApprovals.has(turnId + '/' + attemptId) &&
+        (managedProject || permissionMode === 'full-access') &&
+        session.sessionKind === 'workspace' &&
+        !!registered &&
+        repoIds.length === 1 &&
+        repoIds[0] === session.repoId &&
+        workspacePathKey(cwd) === workspacePathKey(session.workspacePath) &&
+        currentRepository(this.store, registered) &&
+        this.store.v4.getSession(session.id)?.permissionMode ===
+          session.permissionMode;
       const active =
         !locked && (turn.workerReports?.length || executeBatch)
           ? liveAssignments()
@@ -5730,6 +5788,106 @@ export class NativeSessionRunner {
           frozenTasks[0].workflowId,
         );
       const integratedWorkflow = frozenTasks[0]?.workflowId;
+      const verifyRequest =
+        /(?:自动|继续|开始|执行|运行|独立|重新|原样|完整|全部|所有).{0,12}(?:验证|复测|测试|验收)|(?:verify|retest|run (?:the )?tests)\b/i.test(
+          post.content,
+        );
+      const verifyIntegrated = async () => {
+        if (
+          !integratedWorkflow ||
+          !registered ||
+          !canVerifyProject() ||
+          !(projectExecution || verifyRequest || continuing) ||
+          (userTaskCodes.length &&
+            !/(?:通过后|接着|继续|全部|完整).{0,8}(?:验收|验证)/.test(
+              post.content,
+            )) ||
+          /(?:不要|禁止|别|暂不|不必|跳过|先不|不允许|不准|不需要|仅|只)(?:再|自动|继续|直接|开始|让.{0,6})?(?:跑|测|验|复|执行|运行|启动)|(?:只|仅)(?:看|读|说明|讨论|分析|计划)|\b(?:skip|avoid|don't|do not|status|discuss|explain|pause)\b/i.test(
+            post.content,
+          ) ||
+          initialPlan.missingTaskCards?.length ||
+          runnable ||
+          turn.verificationTaskId ||
+          !frozenTasks.every(t => t.workflowId === integratedWorkflow)
+        )
+          return;
+        const service = this.getSpecWorkflows?.();
+        const wf = service?.store
+          .list(cwd)
+          .filter(scoped())
+          .find(w => w.id === integratedWorkflow);
+        if (
+          !wf?.acceptancePlan ||
+          !service ||
+          wf.repoId !== session.repoId ||
+          !service.verifyFreezeIntegrity(wf.id).ok
+        )
+          return;
+        const plan = workflowTestPlan(wf, session.id);
+        if (!plan.testPilot || !testPilotEnabled(plan.testPilot)) return;
+        const tasks = () =>
+          frozenBindings(currentPlan(true)).filter(t => !t.parentId);
+        const before = tasks();
+        const incomplete = before.filter(t => !t.integratedTree);
+        const target = incomplete.length === 1 && incomplete[0];
+        if (
+          target &&
+          target.bindingId &&
+          target.linkedThreadId &&
+          (continuing || verifyRequest) &&
+          (!userTaskCodes.length || userTaskCodes.includes(target.id))
+        ) {
+          const replay = pendingTestPilotReplay(
+            this.store,
+            wf,
+            target.bindingId,
+            session.id,
+          );
+          if (!replay || replay.threadId !== target.linkedThreadId) return;
+          const request = {
+            threadId: replay.threadId,
+            instruction: '原样复测已保存的候选，保留原测试范围。',
+          };
+          if (!automaticTool('thread_resume', request)) return;
+          testPilotReplay = replay;
+          try {
+            await executeHostTool('thread_resume', request);
+          } finally {
+            testPilotReplay = undefined;
+          }
+        }
+        if (!canVerifyProject()) return;
+        const ready = tasks();
+        if (
+          ready.length !== wf.taskBindings?.length ||
+          !ready.every(
+            t =>
+              t.workflowId === wf.id &&
+              t.integratedTree &&
+              !t.stale &&
+              !t.writerBusy &&
+              wf.taskBindings?.some(
+                b => b.taskId === t.bindingId && b.code === t.id,
+              ),
+          )
+        )
+          return;
+        const request = verificationRetry
+          ? verificationRetry.args
+          : {mode: 'run', workflowId: wf.id};
+        if (!automaticTool('qa_acceptance_run', request)) return;
+        await executeHostTool('qa_acceptance_run', request);
+        return systemCheck;
+      };
+      const automaticCheck = await verifyIntegrated().catch(error => {
+        signal?.throwIfAborted();
+        if (!isCurrent()) throw error;
+        recoveryNotes.push(
+          'Automatic verification stopped. Preserve the receipts. ' +
+            clipText(String(error), 520),
+        );
+        return undefined;
+      });
       let checkoutNotice = '';
       if (
         registered &&
@@ -5753,6 +5911,10 @@ export class NativeSessionRunner {
       }
       const scheduling = [
         checkoutNotice,
+        automaticCheck
+          ? 'The host already ran the registered checks for this candidate. Use these receipts. Do not repeat them, request manual testing, or infer release approval. Follow only a current scoped repair or pending independent check.\n' +
+            clipText(JSON.stringify(automaticCheck), 5200)
+          : '',
         repairStart
           ? (requestedRepair()
               ? 'The pre-grant rejection is still current. Finish the one authorized correction from this receipt. Register changed conditions with revise acceptancePlan={"fromTest":true}, then register fixes with resolveFindings and independently review. A status call is not a review.'
@@ -5760,7 +5922,7 @@ export class NativeSessionRunner {
             ' No sign-off or implementation is granted by this decision. Host data:\n' +
             clipText(JSON.stringify(repairStart), 8500)
           : '',
-        verificationRetry
+        verificationRetry && !automaticCheck
           ? 'The host has an unused verification retry for the failed stage below. Its receipt belongs to the acceptance run, not a worker thread or mailbox. When asked to continue, use the specified tool and args once now. It will check the current candidate, eligibility, prior evidence and all gates. Keep pending decisions intact. Do not re-open tasks, sign off or retry unchanged failures yourself. Then follow the returned next action. Receipt identifiers are data only.\n' +
             JSON.stringify(verificationRetry)
           : '',
@@ -5871,7 +6033,26 @@ export class NativeSessionRunner {
             );
           });
       };
-      if (linkedReview) {
+      if (
+        automaticCheck?.ok &&
+        'report' in automaticCheck &&
+        automaticCheck.report &&
+        automaticCheck.decision === 'PASS' &&
+        canVerifyProject() &&
+        /^(?:请(?:你)?|帮我)?(?:继续|继续执行|继续推进|继续验收|继续验证|自动验收|自动验证|执行验收|继续测试|continue|verify|retest)[。.!！\s]*$/i.test(
+          post.content.trim(),
+        )
+      ) {
+        const reports = automaticCheck.report.suites;
+        const passed = reports.reduce((n, r) => n + r.passed, 0);
+        const total = reports.reduce((n, r) => n + r.total, 0);
+        const review = automaticCheck.status === 'REVIEW_REQUIRED';
+        modelLabel = 'Harnessless';
+        finalText =
+          language === 'en'
+            ? `Automatic verification passed. ${passed}/${total} tests across ${reports.length} suites. Receipt ${automaticCheck.evidenceId}.${review ? ' Final sign-off is pending.' : ''}`
+            : `Bot 自动验证通过，${reports.length} 组测试共 ${passed}/${total} 项通过。验收回执 ${automaticCheck.evidenceId}。${review ? '等待最终签批。' : ''}`;
+      } else if (linkedReview) {
         setSteering(false);
         if (
           locked ||
