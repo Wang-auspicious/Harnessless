@@ -321,6 +321,15 @@ test('source decisions, atomic coverage and evidence are bound to the original p
         }),
       /disputed/,
     );
+    assert.throws(
+      () =>
+        revision.render({
+          ...patch,
+          conditions: [{id: 'AC-01', condition: 'Any result'}],
+          suites: [{...suite, cases: [{id: 'AC-01', title: 'replacement'}]}],
+        }),
+      /disputed[\s\S]*original test title[\s\S]*retains slots without external output/,
+    );
     const testFile = 'docs/changes/audit/test.md';
     const reviewer = 'independent-critic';
     const annotation = createDocAnnotation(workspacePath, {

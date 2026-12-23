@@ -617,7 +617,7 @@ export function acceptanceRevision(w: RequirementSpecWorkflow, text: string) {
         : '') +
       'Revise the existing QA draft as structured JSON. Author the complete Markdown narrative without YAML or an acceptance-plan block. Include exact verification commands, independent responsibilities, executable assertions and evidence. The host preserves the header, IDs, original source links, all registered criteria and policy settings. Supply conditions only for disputed AC IDs ' +
       JSON.stringify([...disputed.keys()]) +
-      '. For each disputed machine assertion put the full strengthened condition in conditions. A narrative change alone leaves the executable contract unchanged. Keep each existing test title verbatim. An AC can have additional checks in downstream integration suites for the same requirement. Use [] when unchanged. For a new obligation add an explicit criterion with sourceIds under additions, otherwise []. Omitted suites are inherited unchanged. Return only changed suites under their exact names, framework and level with the current task file paths. The host retains their original AC mappings and titles in each suite. Use cases:[] for no additions; list only additional checks with exact IDs and test titles. Additional Module/Name suites may have empty cases for supplementary checks. Map ui only to Playwright. Retain legacy human_visual entries as context only. Use executable assertions for new acceptance checks. Never add a manual replay, screenshot or recording requirement. Do not move or rename existing assertions. Never invent evidence. No tools. Schema: ' +
+      '. For each disputed machine assertion put the full strengthened condition in conditions. A narrative change alone leaves the executable contract unchanged. Keep each existing test title verbatim. A title is a stable lookup key, not a description to rewrite. If a separate test is needed, add a new required criterion and bind the new title to its new ID. An AC can have additional checks in downstream integration suites for the same requirement. Use [] when unchanged. For a new obligation add an explicit criterion with sourceIds under additions, otherwise []. Omitted suites are inherited unchanged. Return only changed suites under their exact names, framework and level with the current task file paths. The host retains their original AC mappings and titles in each suite. Use cases:[] for no additions; list only additional checks with exact IDs and test titles. Additional Module/Name suites may have empty cases for supplementary checks. Map ui only to Playwright. Retain legacy human_visual entries as context only. Use executable assertions for new acceptance checks. Never add a manual replay, screenshot or recording requirement. Do not move or rename existing assertions. Never invent evidence. No tools. Schema: ' +
       JSON.stringify(planRevision.json),
     render(raw: unknown) {
       const {narrative, conditions, additions, suites} =
@@ -629,6 +629,7 @@ export function acceptanceRevision(w: RequirementSpecWorkflow, text: string) {
         throw Error(
           'Return only the narrative in narrative. The host renders the acceptance plan.',
         );
+      const issues: string[] = [];
       const corrections = new Map(conditions.map(c => [c.id, c.condition]));
       if (
         corrections.size !== conditions.length ||
@@ -640,9 +641,10 @@ export function acceptanceRevision(w: RequirementSpecWorkflow, text: string) {
             ),
         )
       )
-        throw Error(
+        issues.push(
           'Only explicitly disputed draft conditions can be corrected: ' +
-            JSON.stringify([...disputed.keys()]),
+            JSON.stringify([...disputed.keys()]) +
+            '. Leave conditions empty when no IDs are listed.',
         );
       const missingCorrections = criteria.filter(
         c =>
@@ -658,7 +660,7 @@ export function acceptanceRevision(w: RequirementSpecWorkflow, text: string) {
           ),
       );
       if (missingCorrections.length)
-        throw Error(
+        issues.push(
           'The independent recheck still requires machine assertions. Supply the complete updated condition under conditions for ' +
             missingCorrections.map(c => c.id).join(', ') +
             '. Editing only the narrative leaves the same gap.',
@@ -669,7 +671,7 @@ export function acceptanceRevision(w: RequirementSpecWorkflow, text: string) {
           Object.hasOwn(tasks, name) &&
           (prior.framework !== framework || prior.level !== level)
         )
-          throw Error(
+          issues.push(
             'Retain the registered suite framework and level: ' +
               JSON.stringify({
                 name,
@@ -680,11 +682,11 @@ export function acceptanceRevision(w: RequirementSpecWorkflow, text: string) {
         const previousCases = record(prior.acceptanceCases);
         const updates = Object.fromEntries(cases.map(c => [c.id, c.title]));
         if (Object.keys(updates).length !== cases.length)
-          throw Error('Duplicate case ID in ' + name);
+          issues.push('Duplicate case ID in ' + name);
         for (const {id, title} of cases) {
           if (Object.hasOwn(previousCases, id) && previousCases[id] !== title)
-            throw Error(
-              'Keep the original test title: ' +
+            issues.push(
+              'Keep the original test title. Omit existing mappings from cases. For a separate new assertion use additions with a new ID and bind its exact title in the owning suite. Original: ' +
                 JSON.stringify({name, id, title: previousCases[id]}),
             );
         }
@@ -701,15 +703,16 @@ export function acceptanceRevision(w: RequirementSpecWorkflow, text: string) {
       });
       const replacement = Object.fromEntries(entries);
       if (Object.keys(replacement).length !== suites.length)
-        throw Error('Duplicate suite name.');
+        issues.push('Duplicate suite name.');
       const missing = Object.keys(tasks).filter(
         name => !Object.hasOwn(replacement, name),
       );
       if (missing.length && suites.some(s => !Object.hasOwn(tasks, s.name)))
-        throw Error(
+        issues.push(
           'Retain the registered suites with their current executable files: ' +
             JSON.stringify(missing),
         );
+      if (issues.length) throw Error(issues.join('\n'));
       const plan = {
         ...previous,
         criteria: [
