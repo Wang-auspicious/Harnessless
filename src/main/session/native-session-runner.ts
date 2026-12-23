@@ -2766,6 +2766,7 @@ export class NativeSessionRunner {
       let testPilotReplay: ChiefToolContext['testPilotReplay'];
       let systemCheck:
         Awaited<ReturnType<typeof executeAcceptancePipeline>> | undefined;
+      let checkAfterIntegration = false;
       const pendingDecisions = () =>
         this.journalStore
           .pendingDecisions(session.id, post.channelId)
@@ -3360,6 +3361,20 @@ export class NativeSessionRunner {
             if (!follow || !resume || !(error instanceof LocalTaskChanged))
               throw error;
             result = await refreshChangedTask(error, localHandoff);
+          }
+          if (
+            checkAfterIntegration &&
+            !testPilotReplay &&
+            !readOnlyReview &&
+            !args.readOnly &&
+            !systemCheck?.ok &&
+            (resume || (name === 'thread_spawn' && args.orchTaskId)) &&
+            result &&
+            typeof result === 'object' &&
+            !Array.isArray(result)
+          ) {
+            const systemVerification = await verifyIntegrated(false);
+            if (systemVerification) return {...result, systemVerification};
           }
           if (!follow) return result;
           const dispatch = {...args};
@@ -5792,7 +5807,9 @@ export class NativeSessionRunner {
         /(?:自动|继续|开始|执行|运行|独立|重新|原样|完整|全部|所有).{0,12}(?:验证|复测|测试|验收)|(?:verify|retest|run (?:the )?tests)\b/i.test(
           post.content,
         );
-      const verifyIntegrated = async () => {
+      const verifyIntegrated = async (
+        recover: boolean,
+      ): Promise<typeof systemCheck> => {
         if (
           !integratedWorkflow ||
           !registered ||
@@ -5831,6 +5848,7 @@ export class NativeSessionRunner {
         const incomplete = before.filter(t => !t.integratedTree);
         const target = incomplete.length === 1 && incomplete[0];
         if (
+          recover &&
           target &&
           target.bindingId &&
           target.linkedThreadId &&
@@ -5879,7 +5897,7 @@ export class NativeSessionRunner {
         await executeHostTool('qa_acceptance_run', request);
         return systemCheck;
       };
-      const automaticCheck = await verifyIntegrated().catch(error => {
+      const automaticCheck = await verifyIntegrated(true).catch(error => {
         signal?.throwIfAborted();
         if (!isCurrent()) throw error;
         recoveryNotes.push(
@@ -5888,6 +5906,7 @@ export class NativeSessionRunner {
         );
         return undefined;
       });
+      checkAfterIntegration = true;
       let checkoutNotice = '';
       if (
         registered &&
