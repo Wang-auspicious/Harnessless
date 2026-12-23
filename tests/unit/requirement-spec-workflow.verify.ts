@@ -33,6 +33,7 @@ import {
 } from '../../src/main/spec-workflow/codebase-grounding.ts';
 import {
   parseAnnotationVotes,
+  citationRecheckTarget,
   draftReviewFindings,
   listDocAnnotations,
   createDocAnnotation,
@@ -1629,6 +1630,26 @@ test('staged workflow skips stub dump, preserves specialist modular specs/tasks 
       );
     assert.equal(parse(line).votes.get(item.id)?.stance, 'agree');
     assert.equal(parse(line, 'different').votes.size, 0);
+    const pm = {...parse(line + '\nAPPROVE', 'different'), botId: 'pm-analyst'};
+    const qa = {
+      ...parse(line.replace('"agree"', '"revise"') + '\nAPPROVE'),
+      botId: 'qa-visual-verifier',
+    };
+    const blocking = {
+      ...item,
+      severity: 'blocking' as const,
+      requiredRoles: ['pm' as const, 'qa' as const],
+    };
+    assert.deepEqual(citationRecheckTarget([blocking], [pm, qa]), {
+      botId: 'pm-analyst',
+      annotationIds: [item.id],
+    });
+    assert.equal(qa.votes.get(item.id)?.stance, 'revise');
+    const human = {
+      ...parse(line.replace('"agree"', '"disagree"') + '\nAPPROVE'),
+      botId: qa.botId,
+    };
+    assert.equal(citationRecheckTarget([blocking], [pm, human]), undefined);
     assert.equal(parse('REVIEW_VOTE {').invalid[0], 'json');
     const anchored = {...item, lineStart: 2, lineEnd: 2};
     const fieldVote = (content: string, quote: string) =>

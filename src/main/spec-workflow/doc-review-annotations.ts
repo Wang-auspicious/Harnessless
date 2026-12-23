@@ -511,7 +511,7 @@ export function annotationProtocol(items: readonly DocReviewAnnotation[]) {
     ),
     'Vote only on IDs assigned to your role in requiredRoles. Use ANN IDs, never finding IDs. For historical access failures you MUST use review_read_file or a native read tool on the actual repository in this turn. Report the file you checked in your note. If required access is unavailable report REVIEW_UNAVAILABLE. Do not duplicate historical claims as new findings.',
     'For each id output one separate line REVIEW_VOTE {"id":"<id>","stance":"agree|revise|disagree","note":"<specific reason with file and line>","quote":"<verbatim continuous excerpt from the current annotated file, 8-240 characters or the complete short key-value line at the exact annotation anchor>"}',
-    'For agree copy a short exact substring directly from the assigned current file, preserving punctuation and whitespace. A quote from a related document, an old version, or a paraphrase is invalid. Explain related evidence in note.',
+    'For agree copy one short literal phrase (prefer 12–30 characters) from the assigned current file. Check that it occurs byte-for-byte, preserving punctuation and whitespace. Do not join adjacent sentences or normalize commas. A quote from a related document, an old version, or a paraphrase is invalid. Explain related evidence in note.',
     'The vote answers only “Can this annotation be CLOSED now?” agree = YES, verified resolved or obsolete (including a previous read failure when access now works). revise = NO, a concrete defect still needs edits. disagree = closure requires a human policy decision. If the historical statement is no longer true, vote agree with evidence. Never infer votes from earlier approvals.',
     'No code fences. After all votes give the normal verdict for NEW defects only (APPROVE on its own line if none).',
   ].join('\n');
@@ -617,7 +617,10 @@ export function citationRecheckTarget(
   for (const {botId, votes, verdict, invalid} of receipts) {
     if (
       verdict !== 'APPROVE' ||
-      [...votes.values()].some(v => v.stance !== 'agree') ||
+      [...votes.values()].some(
+        v =>
+          v.stance === 'disagree' || (invalid.length && v.stance !== 'agree'),
+      ) ||
       invalid.some(issue => !issue.startsWith('quote:'))
     )
       return;
