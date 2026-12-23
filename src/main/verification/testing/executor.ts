@@ -1,4 +1,8 @@
-import {backgroundTestEnv, checkBackgroundTests} from '../sandbox/chromium.ts';
+import {
+  backgroundTestEnv,
+  checkBackgroundTests,
+  findChromiumBinary,
+} from '../sandbox/chromium.ts';
 import {type BotVerification, testPilotEnabled} from './bot-verification.ts';
 import {createHash} from 'node:crypto';
 import {
@@ -361,6 +365,29 @@ function frameworkCommand(plan: TestPlan, cwd: string, dir: string) {
         coverage,
       };
     case 'playwright': {
+      const config = join(dir, 'host-playwright.cjs');
+      const useHostBrowser =
+        !!process.env.CHROMIUM_PATH &&
+        !['ts', 'js', 'mjs', 'cjs', 'mts', 'cts'].some(ext =>
+          lstatSync(join(cwd, 'playwright.config.' + ext), {
+            throwIfNoEntry: false,
+          }),
+        );
+      if (useHostBrowser)
+        writeFileSync(
+          config,
+          'module.exports=' +
+            JSON.stringify({
+              testDir: cwd,
+              use: {
+                launchOptions: {
+                  executablePath: findChromiumBinary(),
+                  headless: true,
+                },
+              },
+            }),
+          {flag: 'wx'},
+        );
       const reporter = join(dir, 'timeout-reporter.cjs');
       if (!reporter.includes(','))
         writeFileSync(reporter, timeoutReporter, {flag: 'wx'});
@@ -369,6 +396,7 @@ function frameworkCommand(plan: TestPlan, cwd: string, dir: string) {
         args: [
           join(cwd, 'node_modules/@playwright/test/cli.js'),
           'test',
+          ...(useHostBrowser ? ['--config=' + config] : []),
           reporter.includes(',')
             ? '--reporter=json'
             : `--reporter=json,${reporter}`,

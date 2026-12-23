@@ -2589,12 +2589,11 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     persistentAsk?: PersistentAsk,
   ) {
     const repo = await checkout(thread);
-    const {
-      head,
-      files,
-      isBootstrapRepo,
-      maxFiles: defaultLimit,
-    } = await readWorktreeHeadSnapshot(thread.worktreePath);
+    const snapshotBeforeEdit = await readWorktreeHeadSnapshot(
+      thread.worktreePath,
+    );
+    let head = snapshotBeforeEdit.head;
+    const {files, isBootstrapRepo, maxFiles: defaultLimit} = snapshotBeforeEdit;
     if ((await git.git(thread.worktreePath, ['status', '--porcelain'])).trim())
       conflict('工作树有人工修改，保留现场。');
     const maxFiles = assertWriteSpecsValid(
@@ -2724,7 +2723,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     const draftHistory = failedDraft(thread, frozen, head, writeScope, repo);
     const {saved, lastFailure} = draftHistory;
     const continuation = repair?.system?.testExtension?.continuation;
-    const previous = continuation
+    let previous = continuation
       ? (store.v4.getScopedEditReceipt(continuation.worker) ?? undefined)
       : draftHistory.previous;
     if (
@@ -2848,6 +2847,54 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           head,
           latestBase,
         ]);
+        if (
+          previous &&
+          !repair &&
+          state.latest?.systemRepair?.issueId.startsWith('qa-')
+        ) {
+          const path = thread.worktreePath;
+          await git.git(path, [
+            '--no-replace-objects',
+            '--literal-pathspecs',
+            'diff',
+            '--quiet',
+            '--no-ext-diff',
+            '--no-textconv',
+            head,
+            latestBase,
+            '--',
+            ...writeScope,
+          ]);
+          if (
+            !currentPlan() ||
+            integration(thread, frozen).latest?.commit !== latestBase ||
+            (
+              await git.git(path, [
+                'status',
+                '--porcelain',
+                '--untracked-files=all',
+              ])
+            ).trim()
+          )
+            conflict('上游修订或工作树已变化。');
+          await git.git(path, [
+            'merge',
+            '--ff-only',
+            '--no-overwrite-ignore',
+            latestBase,
+          ]);
+          event(thread.id, 'repair-base', {
+            from: head,
+            commit: latestBase,
+            evidence: state.latest.systemRepair.evidenceId,
+            proposal: previous.threadId,
+          });
+          head = latestBase;
+          previous = {...previous, baseCommit: head};
+          inherited.push(
+            'An upstream repair was integrated. Recheck the retained draft against the updated implementation. All original tests and actions remain protected.',
+          );
+        }
       }
       const snapshot = await frozenSources(
         thread,
@@ -3312,7 +3359,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                   (restricted?.lane === 'acceptance'
                     ? restricted.file
                     : undefined),
-                returnFile: repair?.entryLink?.entry ?? restricted?.file,
+                returnFile:
+                  repair?.entryLink?.entry ??
+                  restricted?.file ??
+                  repair?.system?.sourceFile,
                 browserRegression: repair?.system?.browserRegression,
                 capture: (tree, command, report) => {
                   if (command === repair?.system?.browserRegression) {

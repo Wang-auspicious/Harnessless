@@ -238,7 +238,7 @@ export function checkThreadOperation(
       )
     )
       throw Error(
-        'This frozen task is already integrated. Resume and continue cannot change its tree. Read the original integrationCheckpoint via thread_list_status. Preserve any failed independent check and report the missing evidence. Do not repeat this request.',
+        'This frozen task is already integrated. Resume and continue cannot change its tree. Read the original integrationCheckpoint via thread_list_status. Preserve any failed independent check. For a newly observed source defect before formal QA, ask qa-visual-verifier to reproduce read-only via bot_message. Include one exact line CHECK <full current integration commit> <task code> <REQ id> <owned src/ path>. Only if independently reproduced on that commit, QA should reply with that line replacing CHECK with FAIL, then actual versus expected evidence. Resume the original owner with that evidence. Do not repeat without new evidence.',
       );
   }
 }

@@ -1,3 +1,7 @@
+import {
+  browserLock,
+  missingBrowserLock,
+} from '../verification/sandbox/browser-lock.ts';
 import type {
   TestExtension,
   QualityHumanDecision,
@@ -171,6 +175,89 @@ export function codingBudget(db: DatabaseSync, task: string) {
   );
   const state = budgetState(rows, total);
   const last = rows.at(-1)!;
+  if (
+    state.reason === 'MANUAL_DIAGNOSIS' &&
+    last.failure === 'blocked' &&
+    !last.candidate &&
+    last.status === 'failed' &&
+    state.remaining[state.lane] &&
+    rows.filter(r => r.failure === 'blocked').length === 1 &&
+    db
+      .prepare(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='chief_threads'",
+      )
+      .get() &&
+    db
+      .prepare(
+        `SELECT 1 FROM orch_dispatches d JOIN chief_threads t ON t.dispatch_id=d.id AND t.orca_task_id=d.task_id
+      JOIN orch_coding_budget b ON b.dispatch=d.id AND b.task=t.orca_task_id AND b.project=t.repo_id AND b.owner=t.bot_id
+      WHERE d.id=? AND d.capability_revoked_at IS NOT NULL AND b.tree IS NULL
+      AND json_valid(d.last_failure) AND json_extract(d.last_failure,'$.threadId')=t.id
+      AND json_extract(d.last_failure,'$.reason')=?
+      AND EXISTS (SELECT 1 FROM json_each(t.scope_json) WHERE value LIKE 'tests/%.spec.%js')`,
+      )
+      .get(
+        last.dispatch,
+        '未能应用本次修改：修改超出授权文件范围：test-results/.last-run.json。',
+      )
+  )
+    return {...state, reason: null};
+
+  if (
+    state.reason === 'MANUAL_DIAGNOSIS' &&
+    last.failure === 'blocked' &&
+    last.status === 'failed' &&
+    !last.candidate &&
+    state.remaining[state.lane] &&
+    rows.some(r => r.failure === 'verification' && r.candidate) &&
+    db
+      .prepare(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='chief_thread_events'",
+      )
+      .get()
+  ) {
+    const upstream = db
+      .prepare(
+        `SELECT u.id FROM orch_dispatches d
+       JOIN orch_coding_budget b ON b.dispatch=d.id
+       JOIN chief_threads t ON t.dispatch_id=d.id AND t.orca_task_id=b.task AND t.repo_id=b.project
+       JOIN chief_threads u ON u.session_id=t.session_id AND u.repo_id=t.repo_id AND u.id<>t.id
+       JOIN orch_coding_budget p ON p.dispatch=u.dispatch_id AND p.task=u.orca_task_id AND p.workflow=b.workflow AND p.fingerprint=b.fingerprint AND p.project=b.project
+       JOIN orch_dispatches done ON done.id=p.dispatch AND done.status='completed' AND done.capability_revoked_at IS NOT NULL
+       JOIN chief_thread_events e ON e.thread_id=u.id AND e.kind='frozen-integration' AND e.created_at>d.completed_at
+       WHERE d.id=? AND d.capability_revoked_at IS NOT NULL AND json_valid(d.last_failure)
+       AND json_extract(d.last_failure,'$.reason') LIKE '未能应用本次修改：SCOPE_CONFLICT:%'
+       AND json_extract(e.data_json,'$.systemRepair.issueId') GLOB 'qa-*'
+       AND json_extract(e.data_json,'$.taskId')=p.card AND json_extract(e.data_json,'$.tree')=p.tree
+       AND p.candidate IS NOT NULL AND p.failure IS NULL
+       AND EXISTS(SELECT 1 FROM json_each(u.scope_json) WHERE instr(json_extract(d.last_failure,'$.reason'),value)>0)
+       LIMIT 1`,
+      )
+      .get(last.dispatch);
+    if (upstream)
+      return {...state, reason: null, completedDependency: String(upstream.id)};
+  }
+  if (
+    state.reason === 'NO_PROGRESS' &&
+    last.failure === 'diagnosis' &&
+    last.candidate &&
+    state.remaining[state.lane] &&
+    process.env.HARNESSLESS_TESTPILOT_NPM_PIN
+  ) {
+    const failure = db
+      .prepare(
+        `SELECT d.worktree_path, json_extract(d.last_failure,'$.reason') fault FROM orch_dispatches d
+    WHERE d.id=? AND json_valid(d.last_failure) AND d.status='failed' AND d.capability_revoked_at IS NOT NULL`,
+      )
+      .get(last.dispatch);
+    if (
+      typeof failure?.worktree_path === 'string' &&
+      typeof failure.fault === 'string' &&
+      failure.fault.split(/\r?\n/).includes(missingBrowserLock) &&
+      browserLock(failure.worktree_path)
+    )
+      return {...state, reason: null};
+  }
   if (
     state.reason !== 'NO_PROGRESS' ||
     last.failure !== 'context' ||

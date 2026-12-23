@@ -6,6 +6,7 @@ import {initChiefThreadSchema} from '../../src/main/persistence/chief-thread-sch
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  alignBrowserTitles,
   parseFileEdits,
   prepareNodeTestMigration,
   retainsNodeMigration,
@@ -15,11 +16,59 @@ import {
 } from '../../src/main/bots/scoped-bot-edit.ts';
 import {
   dependencySource,
+  reportedSourceDefect,
   parseRecovery,
   recoveryAdmission,
   reserveRecovery,
   recoveryHash,
 } from '../../src/main/bots/frozen-recovery.ts';
+
+test('QA source repair binds the exact request, revision, owner and production file', () => {
+  const rev = 'a'.repeat(40);
+  const key = rev + ' 1.2 REQ-03 src/app.js';
+  const request = 'CHECK ' + key;
+  const check = (line: string, scope = ['src/app.js']) =>
+    reportedSourceDefect(
+      request,
+      'FAIL ' + line + '\nObserved mismatch',
+      rev,
+      '1.2',
+      ['REQ-03'],
+      scope,
+    );
+  assert.deepEqual(check(key), {
+    requirement: 'REQ-03',
+    file: 'src/app.js',
+    reason: 'Observed mismatch',
+  });
+  assert.equal(check(key.replace(rev, 'b'.repeat(40))), undefined);
+  assert.equal(check(key, []), undefined);
+  assert.equal(check(key.replace('1.2', '1.3')), undefined);
+  const testKey = key.replace('app.js', 'app.test.js');
+  assert.equal(
+    reportedSourceDefect(
+      'CHECK ' + testKey,
+      'FAIL ' + testKey + '\nMismatch',
+      rev,
+      '1.2',
+      ['REQ-03'],
+      ['src/app.test.js'],
+    ),
+    undefined,
+  );
+});
+
+test('new Playwright declarations bind only an exact unique AC id and title without altering assertions', () => {
+  const mapping = {'AC-01': 'loads'};
+  const line = 'test("AC-01 loads",()=>expect("AC-01 loads").toBeTruthy());';
+  assert.equal(
+    alignBrowserTitles(line, mapping),
+    'test("loads",()=>expect("AC-01 loads").toBeTruthy());',
+  );
+  assert.equal(alignBrowserTitles(line, {'AC-02': 'loads'}), line);
+  const duplicate = line + 'test("loads",()=>{});';
+  assert.equal(alignBrowserTitles(duplicate, mapping), duplicate);
+});
 
 test('migration rebases only declared Node imports into a new matching test', () => {
   const original = [

@@ -29,6 +29,7 @@ import {
   compactAcceptanceInstructions,
 } from '../spec-workflow/compact-acceptance.ts';
 import {
+  browserCases,
   browserTimeoutStep,
   diagnoseSavedTimeout,
   runFrozenChecks,
@@ -282,6 +283,50 @@ export function prepareNodeTestMigration(
     '',
   ].join(nl);
   return existing + nl + appended;
+}
+
+export function alignBrowserTitles(
+  text: string,
+  mapping: Readonly<Record<string, string>>,
+) {
+  if (!Object.keys(mapping).length) return text;
+  try {
+    const program = parseScript(text, {
+      ecmaVersion: 'latest',
+      sourceType: 'module',
+    });
+    const edits = [];
+    const titles = new Set<string>();
+    for (const item of program.body) {
+      if (
+        item.type !== 'ExpressionStatement' ||
+        item.expression.type !== 'CallExpression' ||
+        item.expression.callee.type !== 'Identifier' ||
+        item.expression.callee.name !== 'test'
+      )
+        continue;
+      const arg = item.expression.arguments[0];
+      if (arg?.type !== 'Literal' || typeof arg.value !== 'string') continue;
+      const match = /^(AC-[\w-]+) (.+)$/.exec(arg.value);
+      const expected = match && mapping[match[1]!];
+      const title =
+        expected &&
+        expected === match![2] &&
+        !Object.values(mapping).includes(arg.value)
+          ? expected
+          : arg.value;
+      if (titles.has(title)) return text;
+      titles.add(title);
+      if (title !== arg.value)
+        edits.push({start: arg.start, end: arg.end, title});
+    }
+    for (const e of edits.reverse())
+      text =
+        text.slice(0, e.start) + JSON.stringify(e.title) + text.slice(e.end);
+  } catch {
+    return text;
+  }
+  return text;
 }
 
 export function browserDraftIssue(
@@ -1580,12 +1625,12 @@ async function runScopedEdit(
       );
     }
 
-    // Restore native worktree tools for real engineering edits (only OpenSpec draft JSON
-    // authoring and schema task-plan generation stay tool-free structured JSON).
+    // Playwright writes runner artifacts outside the source scope. Only the host runs it.
     const useNativeWorktreeTools = Boolean(
       allowCli &&
       !input.draftSources &&
       !input.newTaskPlan &&
+      !input.frozen?.taskTest?.includes('npx playwright test ') &&
       !benchmarkModelLocked(),
     );
     if (useNativeWorktreeTools) {
@@ -2618,7 +2663,22 @@ async function runScopedEdit(
         ]);
         if (before.trim() === after.trim()) continue;
       }
-      edits.set(file, content);
+      const aligned =
+        original === null &&
+        input.frozen?.taskTest
+          ?.split(' && ')
+          .includes('npx playwright test ' + file)
+          ? alignBrowserTitles(
+              content,
+              browserCases(input.frozen.testCases, file),
+            )
+          : content;
+      if (aligned !== content)
+        record(
+          'Aligned new test titles with registered case IDs: ' + file,
+          '已按登记编号对齐新测试标题：' + file,
+        );
+      edits.set(file, aligned);
     }
   }
   if (input.frozen)
@@ -2877,9 +2937,14 @@ async function runScopedEdit(
     }
   };
 
+  const taskCheck = input.frozen?.taskTest;
+  const checks =
+    taskCheck && taskCheck !== verifyCommand
+      ? [verifyCommand, taskCheck].join(' / ')
+      : verifyCommand;
   record(
-    `Applied the proposal in the isolated worktree. Running ${verifyCommand}`,
-    `已在隔离工作树应用修改，正在运行 ${verifyCommand}`,
+    `Applied the proposal in the isolated worktree. Running ${checks}`,
+    `已在隔离工作树应用修改，正在运行 ${checks}`,
   );
   reportStage(1);
   const timeoutMs = benchmarkModelLocked()
@@ -3043,8 +3108,8 @@ async function runScopedEdit(
           record,
           verify: async () => {
             record(
-              `Retrying unchanged verification command: ${verifyCommand}.`,
-              `正在重试原验证命令：${verifyCommand}。`,
+              `Retrying unchanged verification checks: ${checks}.`,
+              `正在重试原验证命令：${checks}。`,
             );
             const result = await runCommand(checkout);
             const outcome = `exit=${result.exitCode}, timeout=${result.timedOut}, durationMs=${result.durationMs}`;
@@ -3184,7 +3249,7 @@ async function runScopedEdit(
         ? `Local source checks passed for ${files}. Behavior is unverified.`
         : `已检查源码，功能待实测。改动文件为 ${files}。`
       : isEn
-        ? `Verified commit ${commitSha} on ${worktree.branchName}. Ready for review. Files: ${files}. Verification: ${verifyCommand}.`
-        : `验证通过。提交 ${commitSha} 位于 ${worktree.branchName}，等待审查合并。改动文件：${files}。验证命令：${verifyCommand}。`,
+        ? `Verified commit ${commitSha} on ${worktree.branchName}. Ready for review. Files: ${files}. Verification: ${checks}.`
+        : `验证通过。提交 ${commitSha} 位于 ${worktree.branchName}，等待审查合并。改动文件：${files}。验证命令：${checks}。`,
   };
 }

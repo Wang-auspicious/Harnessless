@@ -4,6 +4,7 @@ import {
   type ObservationProof,
 } from './return-observation.ts';
 import {returnedTestReplay, testReturnFile} from './returned-test-replay.ts';
+import {browserLock, missingBrowserLock} from '../sandbox/browser-lock.ts';
 import {testPilotDisabled} from './executor.ts';
 import {testPilotEnabled} from './bot-verification.ts';
 import {verifiedWorker} from '../independent-review.ts';
@@ -861,7 +862,11 @@ export function browserDependencyReplay(
   )
     return;
   if (pilot) {
-    if (!row.fault.split(/\r?\n/).includes(testPilotDisabled)) return;
+    const lines = row.fault.split(/\r?\n/);
+    const pinned =
+      lines.includes(missingBrowserLock) &&
+      browserLock(String(row.worktree_path));
+    if (!lines.includes(testPilotDisabled) && !pinned) return;
     return savedProposalReplay(
       store,
       row,
@@ -870,6 +875,7 @@ export function browserDependencyReplay(
       false,
       file,
       true,
+      pinned ? pinned.pin : undefined,
     );
   }
   if (projectManagesDependencies(String(row.worktree_path))) return;
@@ -903,6 +909,7 @@ function savedProposalReplay(
   offer: boolean,
   browserTest?: string,
   pilot = false,
+  provisionedPin?: string,
 ) {
   if (
     typeof row.tree !== 'string' ||
@@ -927,7 +934,7 @@ function savedProposalReplay(
   if (
     !repo ||
     !saved ||
-    saved.previousThreadId ||
+    (saved.previousThreadId && !provisionedPin) ||
     saved.baseCommit !== base ||
     saved.repoId !== repo.id ||
     saved.sessionId !== row.session_id ||
@@ -942,7 +949,10 @@ function savedProposalReplay(
         saved.authorizedPaths.includes(e.path) &&
         (e.path === browserTest ||
           dependencySource(e.path) ||
-          (pilot && e.path === 'test.md')) &&
+          (pilot && e.path === 'test.md') ||
+          (provisionedPin &&
+            (e.path === 'README.md' ||
+              /^scripts\/[\w-]+\.[cm]?js$/.test(e.path)))) &&
         e.sha256 === sha256Text(e.content),
     )
   )
@@ -970,6 +980,7 @@ function savedProposalReplay(
   }
   const digest = sha256Canonical([
     ...basis,
+    ...(provisionedPin ? [provisionedPin] : []),
     base,
     row.blocked,
     row.source,

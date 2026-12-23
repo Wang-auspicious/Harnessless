@@ -18,6 +18,35 @@ export function dependencySource(file: string, inputs?: readonly string[]) {
   );
 }
 
+export function reportedSourceDefect(
+  request: string,
+  report: string,
+  commit: string,
+  code: string,
+  requirements: readonly string[],
+  scope: readonly string[],
+) {
+  const [header, ...body] = report.trim().split(/\r?\n/);
+  const [result, revision, card, requirement, file, ...extra] =
+    header!.split(' ');
+  if (
+    result !== 'FAIL' ||
+    revision !== commit ||
+    card !== code ||
+    !requirement ||
+    !requirements.includes(requirement) ||
+    !file ||
+    !scope.includes(file) ||
+    !file.startsWith('src/') ||
+    !dependencySource(file) ||
+    extra.length ||
+    !body.join('').trim() ||
+    !request.split(/\r?\n/).includes('CHECK ' + header!.slice(5))
+  )
+    return;
+  return {file, requirement, reason: body.join('\n').slice(0, 1000)};
+}
+
 export function uncommittedProposal(
   db: DatabaseSync,
   threadId: string,

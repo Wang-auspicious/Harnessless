@@ -10,7 +10,10 @@ import {
 import {isCompleteTestPass} from './report.ts';
 import {refusedReport, rejectedSuite} from './node-acceptance.ts';
 import {grantReportRevision} from './qa-report-revision.ts';
-import {dependencySource} from '../../bots/frozen-recovery.ts';
+import {
+  dependencySource,
+  reportedSourceDefect,
+} from '../../bots/frozen-recovery.ts';
 import {
   diagnoseAssertion,
   hasDiagnosis,
@@ -2687,6 +2690,111 @@ export class RunAcceptance {
         revision,
         finishedAt,
       })),
+    };
+  }
+
+  reportedDefect(
+    sessionId: string,
+    workflowId: string,
+    taskId: string,
+  ): ReturnType<IntegratedRepairSource['directedRepairs']>[number] | undefined {
+    const db = this.store.db;
+    const result = db
+      .prepare(
+        `SELECT d.id,t.spec,json_extract(t.result_json,'$.body') body
+      FROM orch_runs r JOIN orch_tasks t ON t.run_id=r.id
+      JOIN orch_dispatches d ON d.task_id=t.id AND d.run_id=r.id
+      WHERE r.session_id=? AND r.coordinator_bot_id='chief-supervisor'
+      AND d.assignee_handle='bot:qa-visual-verifier' AND t.status='completed'
+      AND d.status='completed' AND d.capability_revoked_at IS NOT NULL
+      AND json_extract(t.result_json,'$.reportedBy')=d.assignee_handle
+      AND json_extract(t.result_json,'$.completedAt')=d.completed_at
+      AND NOT EXISTS (SELECT 1 FROM orch_verification_budget WHERE session=? AND workflow=?)
+      ORDER BY d.completed_at DESC LIMIT 1`,
+      )
+      .get(sessionId, sessionId, workflowId);
+    if (typeof result?.body !== 'string' || !result.body.startsWith('FAIL '))
+      return;
+    const workflow = this.specs.getWorkflow(workflowId);
+    const binding = workflow.taskBindings?.find(b => b.taskId === taskId);
+    if (!workflow.repoId) return;
+    const repo = this.store.getRepository(workflow.repoId);
+    if (
+      !binding ||
+      !repo ||
+      workflow.status !== 'handed_off' ||
+      !workflow.freezeManifest ||
+      binding.frozenAt !== workflow.freezeManifest.frozenAt ||
+      workflow.userInput?.sessionId !== sessionId ||
+      !workflow.handedOffTaskIds.includes(taskId)
+    )
+      return;
+    const row = frozenDispatch(db, sessionId, repo.id, workflowId, taskId);
+    if (!row) return;
+    const plan = frozenExecution(
+      workflow,
+      taskId,
+      JSON.parse(String(row.scope_json)),
+      repo.verifyCommand,
+    );
+    if (
+      plan.fingerprint !== row.fingerprint ||
+      plan.task.owner !== 'core-builder' ||
+      !plan.taskTest
+    )
+      return;
+    const state = integrationState(
+      this.store,
+      repo.id,
+      sessionId,
+      plan,
+      repo.verifyCommandRevision ?? 0,
+      repo.verifyCommand,
+    );
+    const head = state.latest;
+    const prior = state.checkpoints.filter(cp => cp.taskId === taskId).at(-1);
+    if (
+      !head ||
+      !prior ||
+      !head.workspace?.complete ||
+      state.checkpoints.some(cp => cp.systemRepair?.evidenceId === result.id)
+    )
+      return;
+    const defect = reportedSourceDefect(
+      String(result.spec),
+      result.body,
+      head.commit,
+      binding.code,
+      plan.task.reqIds,
+      plan.task.scope ?? [],
+    );
+    if (
+      !defect ||
+      plan.rows.some(
+        t => t.id !== binding.code && t.scope?.includes(defect.file),
+      )
+    )
+      return;
+    const executor = boundTaskExecution(this.store, sessionId, prior);
+    const last = boundTaskExecution(this.store, sessionId, head);
+    if (
+      executor?.id !== row.id ||
+      executor?.receipt?.commitSha !== prior.commit ||
+      last?.receipt?.commitSha !== head.commit ||
+      last.receipt.tree !== head.tree
+    )
+      return;
+    return {
+      threadId: executor.id,
+      taskId,
+      commit: head.commit,
+      tree: head.tree,
+      previousCommit: prior.commit,
+      lane: 'business',
+      evidenceId: String(result.id),
+      issueId: 'qa-' + defect.requirement,
+      sourceFile: defect.file,
+      reason: defect.reason,
     };
   }
 
