@@ -2708,7 +2708,12 @@ export class RunAcceptance {
       AND d.assignee_handle='bot:qa-visual-verifier' AND t.status='completed'
       AND d.status='completed' AND d.capability_revoked_at IS NOT NULL
       AND json_extract(t.result_json,'$.reportedBy')=d.assignee_handle
-      AND json_extract(t.result_json,'$.completedAt')=d.completed_at
+      AND EXISTS (SELECT 1 FROM orch_messages m
+        WHERE m.id=json_extract(t.result_json,'$.messageId') AND m.run_id=r.id
+        AND m.type='worker_done' AND m.from_handle=d.assignee_handle
+        AND json_extract(m.payload_json,'$.dispatchId')=d.id
+        AND json_extract(m.payload_json,'$.taskId')=t.id
+        AND m.body=json_extract(t.result_json,'$.body'))
       AND NOT EXISTS (SELECT 1 FROM orch_verification_budget WHERE session=? AND workflow=?)
       ORDER BY d.completed_at DESC LIMIT 1`,
       )
