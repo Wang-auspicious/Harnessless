@@ -16,9 +16,10 @@ const requirement = /\bREQ-[\w-]+\b/g;
 const decisions =
   /撤销|取消|不再|移除|删除|不需要|排除|改[成为]|更改|改成|(?:明确|批准|同意).{0,16}(?:范围|取舍|不做|暂缓|豁免)|\b(?:replace|withdraw|remove|exclude|instead|no longer|waive|change|drop)\b/i;
 export const extractionInstructions = [
+  'Link each registered requirement to a real source clause. Preserve suggestions as may or should, even when the heading uses context. Keep literal project paths intact, including digits in filenames. Source and requirement IDs do not count as numbers in the statement.',
   'PM: In prd.md include exactly one fenced source-map block. Use every nonblank source line ID given in Business request. One row per independently verifiable obligation, repeat the line ID for independent subconditions. Split a list of invalid inputs or prohibited outcomes into individually testable rows under the same REQ-ID. Shared constraints can have multiple rows, one per applicable REQ-ID. A prohibition gets a separate prohibit row. Write in the user language except literal schema fields and identifiers. Keep the same row order on revision.',
   'Inside the source-map fence every active row has four mandatory fields: S1.3 REQ-01 must normalized obligation (replace with real line and registered ID, even for engineering constraints). Use must, prohibit, should, may, not EARS syntax inside this fence. Optional type suffix e.g. must:interaction. Keep numeric limits, sets, units, defaults, polarity, ordering and flexible qualifications intact. Do not reproduce private user text.',
-  'Headings and non-requirements: S1.2 context rationale. For a superseded or excluded clause only: S1.5 replaced S2.1 rationale OR S1.5 excluded S2.1 rationale (requires an explicit later user decision). Unresolved contradictions: S1.6 conflict question. All active registered IDs also appear in the PRD narrative. This block is an index, not a separate task list.',
+  'Skip blank lines entirely. Never give them context rows or shift later IDs to fill gaps. For a nonblank heading use Sx.y context rationale with its actual ID. For a superseded or excluded clause only use S1.5 replaced S2.1 rationale OR S1.5 excluded S2.1 rationale (requires an explicit later user decision). Mark unresolved contradictions with S1.6 conflict question. All active registered IDs also appear in the PRD narrative. This block is an index, not a separate task list.',
 ].join(' ');
 export const sourceTestInstructions =
   'Use only the listed taskIds verbatim, including their stage number. Never infer sequential taskIds. For every required automated criterion map the ID to an exact executable test title in acceptanceCases in a suite named Module/Name. Use automated tests for verification. Do not require interaction logs or screenshots. Include sourceIds on EACH criterion in the acceptance-plan block, e.g. "sourceIds":["S1.3","S1.4"]. Use only the PM source-map lines belonging to the same registered REQ-ID. Cover every mandatory and prohibited clause with a concrete required executable assertion. A line ID means all its obligations for that requirement. Use individual U1.3.1 atom IDs instead for subsets. Group compatible checks only when every subcondition has a specific action and an observable result. Map user-facing sequences and failure paths to a check at the actual interaction boundary. A state transition tested in isolation does not prove the interface reaches that state correctly. Do not invent cases or one task per source. Preserve explicit exceptions and existing required checks.';
@@ -60,10 +61,40 @@ function expandLinks(row: string) {
     .split(/\s*[,，]\s*/u)
     .map(id => [matched[1], id, matched[3]].join(' '));
 }
+const mapOpening = /^[ \t]*`{3}source-map[ \t]*\r?$/gm;
+const textOpening = /^([ \t]*`{3})text(?=[ \t]*\r?$)/m;
+const emptyType =
+  /^([ \t]*S\d+\.\d+[ \t]+REQ-[\w-]+[ \t]+(?:must|prohibit|should|may)):(?=[ \t]+\S)/gm;
+
+function draftIndexSyntax(prd: string) {
+  if (!prd.match(mapOpening) && textOpening.test(prd)) {
+    // A text example next to another fence is not an unambiguous index.
+    if ((prd.match(/^[ \t]*(?:`{3}|~{3})/gm)?.length ?? 0) !== 2) return prd;
+    prd = prd.replace(textOpening, '$1source-map');
+  }
+  return prd.replace(block, whole => whole.replace(emptyType, '$1'));
+}
+
+export function sourceMapRepair(w: Workflow, prd: string) {
+  const probe = draftIndexSyntax(prd);
+  const {lines, issues} = extractAtoms(w, probe);
+  return {
+    instruction:
+      'Repair only the rejected draft. Open exactly one ```source-map fence, never ```text. Write Sx.y REQ-ID must statement without a dangling colon. Use Sx.y context reason for pure headings. Match every obligation to the text at its original source ID. Do not shift IDs after blanks or headings. Keep optional clauses separate. Recheck the narrative against the registered IDs.',
+    sourceIds: lines.map(l => l.id),
+    requirements: w.requirements.map(r => r.reqId),
+    needsDecision: issues.some(i => i.code === 'SOURCE_CONFLICT'),
+    afterSyntaxFix:
+      probe !== prd
+        ? issues.slice(0, 12).map(i => [i.code, i.source, i.detail])
+        : undefined,
+  };
+}
+
 export function normalizeSourceLabels(w: Workflow, prd: string) {
   const lines = new Map(sourceLines(w).map(l => [l.id, l.text.trim()]));
   const registered = new Set(w.requirements.map(r => r.reqId));
-  return prd.replace(block, (whole, body: string) =>
+  const labeled = prd.replace(block, (whole, body: string) =>
     whole.replace(body, () =>
       body.replace(
         /^([ \t]*)(S\d+\.\d+)[ \t]+(REQ-[\w-]+)[ \t]+context[ \t]+(?=\S)/gm,
@@ -82,6 +113,10 @@ export function normalizeSourceLabels(w: Workflow, prd: string) {
       ),
     ),
   );
+  const fixed = draftIndexSyntax(labeled);
+  return fixed !== labeled && !extractAtoms(w, fixed).issues.length
+    ? fixed
+    : labeled;
 }
 
 export function extractAtoms(w: Workflow, prd: string) {
@@ -103,16 +138,17 @@ export function extractAtoms(w: Workflow, prd: string) {
   const nonactive = new Set<string>();
   const seen = new Set<string>();
   const ordinals = new Map<string, number>();
-  if (
-    matches.length !== 1 ||
-    (prd.match(/^[ \t]*`{3}source-map[ \t]*\r?$/gm)?.length ?? 0) !== 1
-  ) {
+  if (matches.length !== 1 || prd.match(mapOpening)?.length !== 1) {
     issue(
       'SOURCE_MAP',
       'prd.md',
       'Expected exactly one source-map block. Found ' +
         matches.length +
-        ' complete blocks. Map each supplied nonblank line to a registered REQ or justified disposition.',
+        ' complete blocks. ' +
+        (textOpening.test(prd) && !matches.length
+          ? 'The text fence is not a source-map. '
+          : '') +
+        'Use exactly ```source-map on its own line and close with ```. Use Sx.y REQ-ID must statement, without a trailing colon. Keep the original nonblank line IDs including headings as context. Do not renumber.',
     );
     return {
       atoms,
@@ -134,7 +170,7 @@ export function extractAtoms(w: Workflow, prd: string) {
       issue(
         'SOURCE_REF',
         id.slice(0, 50),
-        'Unknown line or missing statement.',
+        'Unknown or blank source line, or missing statement. Omit blank lines entirely and retain the original nonblank IDs.',
       );
       continue;
     }
@@ -203,7 +239,7 @@ export function extractAtoms(w: Workflow, prd: string) {
         issue(
           'ATOM_SCHEMA',
           id,
-          'Use Sx.y <registered REQ-ID> must|prohibit|should|may <statement>. IDs: ' +
+          'Use Sx.y <registered REQ-ID> must|prohibit|should|may <statement>. No trailing colon. A typed modality needs a type, e.g. must:interaction. IDs: ' +
             [...registered].join(', '),
         );
         continue;
@@ -248,6 +284,16 @@ export function extractAtoms(w: Workflow, prd: string) {
     issue('SOURCE_OMISSION', unexplained[0]!, unexplained.join(', '));
   if (!atoms.length)
     issue('EMPTY_EXTRACTION', 'prd.md', 'No active obligations.');
+  if (w.userInput && !issues.length) {
+    const linked = new Set(atoms.map(a => a.requirement));
+    for (const reqId of registered)
+      if (!linked.has(reqId))
+        issue(
+          'MISSING_SOURCE_LINK',
+          reqId,
+          'No source row for this registered requirement. Link the actual source clause, preserving its modality. Keep suggestions as may or should. A heading alone cannot support an acceptance criterion. Report a conflict if there is no valid source.',
+        );
+  }
   for (const line of lines) {
     const rows = atoms.filter(a => a.source === line.id);
     if (
@@ -282,12 +328,20 @@ export function extractAtoms(w: Workflow, prd: string) {
     const absent = numeric(line.text).filter(
       n => !rows.some(a => a.constraints.includes(n)),
     );
-    if (absent.length)
+    if (absent.length) {
+      const inFilename = [
+        ...line.text.matchAll(/`([^`\r\n]+\.[a-z][a-z\d]{0,11})`/gi),
+      ].some(([literal]) => numeric(literal).some(n => absent.includes(n)));
       issue(
         'SOURCE_NUMBER',
         line.id,
-        'Preserve original numbers: ' + absent.join(', '),
+        'Preserve original numbers: ' +
+          absent.join(', ') +
+          (inFilename
+            ? '. Restore the exact project filename including its path and digits in the statement for this source line. Keep source IDs unchanged. Do not invent a count.'
+            : ''),
       );
+    }
   }
   return {
     atoms,

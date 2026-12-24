@@ -4,6 +4,7 @@ import {
   draftDocumentWorkflow,
   checkDraftDocument,
   normalizeDraftHeader,
+  newDraftRejection,
   reviewBudgetExhausted,
   reviewRepairCount,
 } from '../../src/main/spec-workflow/draft-document-gate.ts';
@@ -63,6 +64,22 @@ test('two distinct rejected repairs exhaust the same stage across partial receip
     {...first, round: 9, documentDigest: 'b'},
     {...first, round: 10, documentDigest: 'c', outcome: 'partial'},
   ] as const;
+  assert.equal(newDraftRejection(history), false);
+  const revised = {
+    ...first,
+    round: 11,
+    documentDigest: 'c',
+    panelComplete: false,
+  };
+  assert.equal(newDraftRejection([...history, revised]), true);
+  assert.equal(
+    newDraftRejection([...history, revised, {...revised, round: 12}]),
+    false,
+  );
+  assert.equal(
+    newDraftRejection([...history, {...revised, panelComplete: true}]),
+    false,
+  );
   assert.equal(
     reviewRepairCount([
       ...history,

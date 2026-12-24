@@ -31,6 +31,7 @@ import {localCheckCommands} from '../spec-workflow/local-task-command.ts';
 import {inWorkflowScope} from './workflow-scope.ts';
 import {
   frozenExecution,
+  staleTaskBindings,
   boundTaskExecution,
   integrationState,
   independentRetryBase,
@@ -1251,6 +1252,31 @@ function routineOperation(
         ))
     );
   const wf = records.find(w => w.id === args.workflowId);
+  if (
+    wf?.freezeManifest &&
+    wf.status === 'handed_off' &&
+    wf.humanConfirmed &&
+    wf.repoId === session.repoId &&
+    wf.userInput?.sessionId === session.id &&
+    args.action === 'freeze' &&
+    only('action', 'workflowId') &&
+    !relative(session.workspacePath, wf.workspacePath) &&
+    inWorkflowScope(store, session.id, session.repoId)(wf) &&
+    scope.verifyFrozen?.(wf.id)
+  ) {
+    const stale = staleTaskBindings(store.db, wf);
+    return (
+      stale.length > 0 &&
+      stale.every(
+        p =>
+          !p.active &&
+          p.session_id === session.id &&
+          p.channel_id === wf.userInput?.channelId &&
+          typeof p.card === 'string' &&
+          scope.ownsFrozenTask?.(p.card),
+      )
+    );
+  }
   if (
     !wf ||
     wf.freezeManifest ||

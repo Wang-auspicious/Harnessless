@@ -16,6 +16,10 @@ import {BASELINE_FILENAMES} from '../../spec-workflow/doc-consistency-gate.ts';
 import {buildBaselineTemplate} from '../../spec-workflow/project-docs-workspace.ts';
 import {listDocAnnotations} from '../../spec-workflow/doc-review-annotations.ts';
 import type {TaskGitCandidate} from '../../git/task-git-candidate.ts';
+import {recordedBootstrapReadme} from '../../codex/recorded-bootstrap-readme.ts';
+import {sha256Text} from '../../core/canonical-json.ts';
+import {sameWorkspacePath} from '../../persistence/workspace-path.ts';
+import {readLocalSource} from '../../spec-workflow/local-task-files.ts';
 import {
   publicationCurrent,
   type FrozenPublication,
@@ -122,21 +126,23 @@ export function frozenProjectRecord(
   );
 }
 
-async function missingBootstrapTemplates(
+async function matchesBootstrapOrigin(
   git: TaskGitCandidate,
   wf: RequirementSpecWorkflow,
   origin: string,
+  originalReadme: boolean,
 ) {
   const {testsAndVcs: vcs, docsAndBaseline} = wf.grounding.probes;
   const root = wf.workspacePath;
   if (
+    !vcs.isGitRepo ||
     vcs.branch !== 'harnessless/bootstrap' ||
     !vcs.headSha ||
     !origin.startsWith(vcs.headSha) ||
     vcs.statusUnavailable ||
     vcs.otherFileCount !== 0 ||
     vcs.dirtyCount !== 2 ||
-    docsAndBaseline.hasReadme ||
+    docsAndBaseline.hasReadme !== originalReadme ||
     (await git.git(root, ['branch', '--show-current'])).trim() !== vcs.branch ||
     (
       await git.git(root, [
@@ -153,15 +159,43 @@ async function missingBootstrapTemplates(
       '-z',
       '--name-only',
       origin,
-    ])) !== '.gitignore\0README.md\0'
+      ...(originalReadme ? ['--', '.gitignore', 'README.md'] : []),
+    ])) !== (originalReadme ? '.gitignore\0' : '.gitignore\0README.md\0')
   )
     return false;
   const read = async (file: string) =>
     (await git.readTreeFile(root, origin, file, 1024)).toString('utf8');
   return (
     (await read('.gitignore')) === bootstrapIgnore &&
-    (await read('README.md')) === bootstrapReadme(basename(root))
+    (originalReadme ||
+      (await read('README.md')) === bootstrapReadme(basename(root)))
   );
+}
+
+async function originalBootstrapReadme(
+  wf: RequirementSpecWorkflow,
+  store?: ForgeStore,
+) {
+  if (
+    wf.status !== 'handed_off' ||
+    !wf.humanConfirmed ||
+    !wf.integrity?.ok ||
+    !wf.userInput?.digest ||
+    wf.freezeManifest?.sourceDigest !== wf.userInput.digest ||
+    !sameWorkspacePath(wf.workspacePath, wf.grounding.workspacePath) ||
+    !(wf.grounding.collectedAt <= wf.freezeManifest.frozenAt)
+  )
+    return false;
+  try {
+    const text = readLocalSource(wf.workspacePath, 'README.md');
+    if (!text) return false;
+    const expected = wf.grounding.probes.testsAndVcs.bootstrapReadmeSha256;
+    if (expected !== undefined)
+      return !!expected && sha256Text(text) === expected;
+    return !!store && (await recordedBootstrapReadme(store, wf, text));
+  } catch {
+    return false;
+  }
 }
 
 export async function matchesFrozenProject(
@@ -173,6 +207,7 @@ export async function matchesFrozenProject(
   projectFiles: readonly string[] = [],
   candidate?: string,
   workspace?: FrozenPublication,
+  store?: ForgeStore,
 ) {
   if (workspace && !publicationCurrent(wf.workspacePath, workspace))
     return false;
@@ -196,13 +231,32 @@ export async function matchesFrozenProject(
     );
   if (candidate && extra.length)
     await git.assertVerificationIdle(wf.workspacePath, candidate, extra);
+  const {testsAndVcs: vcs, docsAndBaseline} = wf.grounding.probes;
+  const pinned = vcs.bootstrapReadmeSha256 !== undefined;
+  if (!extra.length) {
+    if (pinned) return false;
+    if (
+      vcs.branch === 'harnessless/bootstrap' &&
+      vcs.dirtyCount === 2 &&
+      docsAndBaseline.hasReadme
+    )
+      return projectEntry(wf.workspacePath, 'README.md', false) === 'available';
+    return true;
+  }
+  if (
+    !delivered.length ||
+    extra.length !== 2 ||
+    !extra.includes(' D .gitignore')
+  )
+    return false;
+  if (!pinned && extra.includes(' D README.md'))
+    return matchesBootstrapOrigin(git, wf, origin, false);
   return (
-    !extra.length ||
-    (!!delivered.length &&
-      extra.length === 2 &&
-      extra.includes(' D .gitignore') &&
-      extra.includes(' D README.md') &&
-      (await missingBootstrapTemplates(git, wf, origin)))
+    !!candidate &&
+    !!workspace?.complete &&
+    extra.includes('?? README.md') &&
+    (await matchesBootstrapOrigin(git, wf, origin, true)) &&
+    (await originalBootstrapReadme(wf, store))
   );
 }
 

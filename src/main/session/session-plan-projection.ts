@@ -18,7 +18,10 @@ import {
   statSync,
 } from 'node:fs';
 import {dirname, join, relative, isAbsolute} from 'node:path';
-import {boundTaskExecution} from '../spec-workflow/frozen-execution.ts';
+import {
+  boundTaskExecution,
+  frozenExecution,
+} from '../spec-workflow/frozen-execution.ts';
 import {authorizedEntryLink} from '../spec-workflow/entry-link-repair.ts';
 import {frozenTestFiles} from '../spec-workflow/initial-verification.ts';
 import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
@@ -1395,6 +1398,32 @@ function passedSystemTests(
     return result.id;
 }
 
+function verifiedModuleCommand(
+  draft: RequirementSpecWorkflow,
+  task: SessionPlanTaskItem,
+  binding: string,
+  receipt: {command: string; taskTest?: string},
+) {
+  const check = receipt.taskTest;
+  if (!check || (check !== task.verifyCommand && check !== receipt.command))
+    return false;
+  if (frozenTestFiles(check).length) return true;
+  if (
+    draft.triage?.tier !== 'T1' ||
+    !task.fileScope ||
+    check !== task.verifyCommand
+  )
+    return false;
+  try {
+    return (
+      frozenExecution(draft, binding, task.fileScope, receipt.command).dataBuild
+        ?.command === check
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function projectSessionPlan(
   store: ForgeStore,
   sessionId: string,
@@ -1595,10 +1624,12 @@ export function projectSessionPlan(
                 row.status === 'ready' &&
                 row.receipt &&
                 (systemTests ||
-                  (row.receipt.taskTest &&
-                    (row.receipt.taskTest === task.verifyCommand ||
-                      row.receipt.taskTest === row.receipt.command) &&
-                    frozenTestFiles(row.receipt.taskTest).length)) &&
+                  verifiedModuleCommand(
+                    draft,
+                    task,
+                    binding.taskId,
+                    row.receipt,
+                  )) &&
                 draft.integrity?.ok &&
                 !task.stale &&
                 !task.writerBusy

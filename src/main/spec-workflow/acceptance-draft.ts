@@ -48,6 +48,7 @@ import {
 } from './doc-review-annotations.ts';
 
 export const planInstructions =
+  'Every registered requirement needs at least one required:true executable criterion. For may or should clauses, require the applicability check, retain the original choice and test the selected behavior only when applicable. Missing output cannot decide applicability. ' +
   'QA: preserve existing test.md. Include one fenced acceptance-plan JSON block (opening line three backticks immediately followed by acceptance-plan, closing line three backticks alone). Each file belongs to a single suite. Keep exact executable task commands in the narrative, outside the JSON. Shape: {"criteria":[{"id":"AC-01","requirementId":"REQ-01","taskId":"1.1.1","required":true,"kind":"ui","condition":"observable assertion"}],"policy":{"schemaVersion":2,"tasks":{"Browser/Visual":{"framework":"playwright","level":"acceptance","files":["tests/visual.spec.mjs"],"acceptanceCases":{"AC-01":"exact test title"}}},"integrationGroups":[]}}. Replace example values with current IDs and real assertions. Cover EVERY registered requirement, link each AC to a card for that requirement. Preserve existing AC IDs and REQUIRED rows. Use functional, integration, nonfunctional or ui. Use framework exactly playwright for UI (@playwright/test), node for node:test, or pytest/vitest/jest. Suite keys Module/Name without spaces, files only under tests/, test/, __tests__/ or e2e/. Use automated assertions only. Passing the registered tests is sufficient. No manual checks, evidence files, screenshots or replay steps are required. No commands or setup fields. Register with revise acceptancePlan={"fromTest":true}. ' +
   backgroundAcceptanceInstructions;
 
@@ -209,7 +210,7 @@ function conditionReview(w: RequirementSpecWorkflow) {
           /\/(?:test|tasks\/T[\w.-]+)\.md$/.test(path),
       ) ||
       !f.contract ||
-      !['test', 'risk'].includes(f.contract.category) ||
+      !['test', 'risk', 'boundary'].includes(f.contract.category) ||
       !['qa-visual-verifier', 'core-builder'].includes(f.contract.owner) ||
       !f.contract.closure.trim()
     )
@@ -259,17 +260,21 @@ function conditionReview(w: RequirementSpecWorkflow) {
     for (const ac of citedChecks(vote.note).filter(id =>
       references.includes(id),
     )) {
-      ids.set(ac, f.contract.requirement);
-      if (
+      const needsCondition =
         item.filePath.endsWith('/test.md') &&
         machine.test(vote.note) &&
         ((machine.test(f.contract.fix) &&
           citedChecks(f.contract.fix).includes(ac)) ||
           (legacyPanel &&
             f.contract.category === 'test' &&
-            citedChecks(f.contract.evidence).includes(ac)))
+            citedChecks(f.contract.evidence).includes(ac)));
+      if (
+        f.contract.category === 'boundary' &&
+        (!needsCondition || !citedChecks(f.contract.evidence).includes(ac))
       )
-        corrections.add(ac);
+        continue;
+      ids.set(ac, f.contract.requirement);
+      if (needsCondition) corrections.add(ac);
     }
   }
   return {ids, corrections};
@@ -380,6 +385,7 @@ function checkBootstrapBindings(
       );
   }
   const files = new Map<string, string>();
+  const testsByTask = new Map<string, string[]>();
   for (const t of rows) {
     const command = t.verifyCommand ?? '';
     if (
@@ -393,9 +399,12 @@ function checkBootstrapBindings(
           ' requires inherited test steps in both the task card and QA plan: ' +
           command,
       );
-    for (const file of frozenTestFiles(t.verifyCommand ?? ''))
-      if (t.scope?.includes(file))
-        files.set(file, file.includes('.spec.') ? 'playwright' : 'node');
+    const owned = frozenTestFiles(command).filter(file =>
+      t.scope?.includes(file),
+    );
+    testsByTask.set(t.id, owned);
+    for (const file of owned)
+      files.set(file, file.includes('.spec.') ? 'playwright' : 'node');
   }
   for (const suite of suites) {
     if (!Array.isArray(suite.files)) continue;
@@ -417,6 +426,7 @@ function checkBootstrapBindings(
       {issues, tasks: planReferences(w, docs).tasks},
       'Keep required criteria and exact titles. Map every test file once under the matching framework. Align the narrative with the approved task commands.',
     );
+  return testsByTask;
 }
 
 export function acceptancePlanBlock(test: string) {
@@ -612,6 +622,11 @@ export function acceptanceRevision(w: RequirementSpecWorkflow, text: string) {
     schema: planRevision.json,
     instructions:
       'Include a Runtime Environment section (运行环境), working directory and concrete setup for the verification commands. ' +
+      (requested.size
+        ? 'Review requires machine corrections for ' +
+          JSON.stringify([...requested]) +
+          '. For condition-only repairs keep the original task, requirement and suite bindings, including shared suites. Return suites:[] and additions:[] when no new check is needed. Do not bind an existing check to an upstream task merely because it consumes its output. '
+        : '') +
       (afterApproval
         ? 'Keep all registered suite files and settings unchanged. For newly required source lines append a required criterion under additions and a matching executable case in the owning suite. Group compatible sourceIds on the new criterion. '
         : '') +
@@ -1022,6 +1037,21 @@ export function compileDraft(
     : [];
   const gaps = {
     missingRequirementIds,
+    ...(missingRequirementIds.length
+      ? {
+          optionalOnly: criteria
+            .filter(
+              c =>
+                c.required === false &&
+                missingRequirementIds.includes(String(c.requirementId)),
+            )
+            .map(c => ({
+              requirementId: c.requirementId,
+              id: c.id,
+              taskId: c.taskId,
+            })),
+        }
+      : {}),
     missingRequiredIds,
     missingConfiguration,
     affected: missingBrowser.map(c => ({
@@ -1110,7 +1140,7 @@ export function compileDraft(
       expectedSchema: planInstructions,
     });
   }
-  checkBootstrapBindings(w, docs, test, suites);
+  const testsByTask = checkBootstrapBindings(w, docs, test, suites);
   if (
     !source ||
     (!fromTest && sha256Canonical(source) !== sha256Canonical(input))
@@ -1151,6 +1181,8 @@ export function compileDraft(
       );
     };
     const originalChecks: Fields[] = [];
+    const {ids: disputed, corrections} = conditionReview(w);
+    const groupedConditions = new Set<string>();
     for (const [id, old] of entries) {
       const prior = record(old);
       const current = record(record(policy.tasks)[id]);
@@ -1163,8 +1195,34 @@ export function compileDraft(
         Object.keys(record(after)).every(
           ac => hasCase(prior, ac) || (draftScope(w) && scoped(ac, current)),
         )
-      )
+      ) {
+        const files = current.files;
+        if (
+          remap &&
+          testsByTask &&
+          Array.isArray(files) &&
+          files.length > 1 &&
+          sha256Canonical(prior) === sha256Canonical(current)
+        ) {
+          const owners = cases.map(ac => {
+            const task = criteria.find(c => c.id === ac)?.taskId;
+            const tests = typeof task === 'string' && testsByTask.get(task);
+            return {
+              ac,
+              files: tests ? tests.filter(file => files.includes(file)) : [],
+            };
+          });
+          if (files.every(file => owners.some(o => o.files.includes(file))))
+            for (const owner of owners)
+              if (
+                owner.files.length &&
+                corrections.has(owner.ac) &&
+                suites.filter(s => hasCase(s, owner.ac)).length === 1
+              )
+                groupedConditions.add(owner.ac);
+        }
         continue;
+      }
       const missing = !remap
         ? cases
         : cases.filter(
@@ -1201,7 +1259,6 @@ export function compileDraft(
           })),
         });
     }
-    const disputed = disputedChecks(w);
     const preserve = Array.isArray(previous.criteria)
       ? previous.criteria.map(record).flatMap(old => {
           const current = criteria.find(c => c.id === old.id);
@@ -1211,18 +1268,19 @@ export function compileDraft(
           if (remap && current && typeof old.id === 'string') {
             const ac = old.id;
             const dest = suites.find(s => hasCase(s, ac) && scoped(ac, s));
-            if (dest) {
-              if (
-                disputed.get(ac) === old.requirementId &&
-                old.taskId === current.taskId &&
-                current.required === true &&
-                typeof current.condition === 'string' &&
-                current.condition.trim() &&
-                !/\b(?:skip|waive|disable|ignore)\b|跳过|豁免|无需验收/i.test(
-                  current.condition,
-                )
+            if (
+              (dest || groupedConditions.has(ac)) &&
+              disputed.get(ac) === old.requirementId &&
+              old.taskId === current.taskId &&
+              current.required === true &&
+              typeof current.condition === 'string' &&
+              current.condition.trim() &&
+              !/\b(?:skip|waive|disable|ignore)\b|跳过|豁免|无需验收/i.test(
+                current.condition,
               )
-                before.condition = current.condition;
+            )
+              before.condition = current.condition;
+            if (dest) {
               if (!formalBootstrap(w)) before.taskId = current.taskId;
               const files = dest.files;
               if (

@@ -61,8 +61,14 @@ export function isNewRequirementOrGreenfieldRequest(
 }
 
 export function limitsExecution(text: string): boolean {
-  return /(?:只(?:做|写|到|看|需|分析|输出|查|读|检查)|(?:先)?(?:别|不要)改|等我(?:确认|决定|回复)|先停|暂停|不要继续|到此为止|stop (?:at|after|here)|wait for (?:me|my)|\bonly\b)/i.test(
+  return /(?:只(?:做|写|到|看|需|分析|输出|查|读|检查)|(?:只|仅)(?:完成|发布|修订|派发|评审|复评|报告|诊断)|(?:先)?(?:别|不要)改|等我(?:确认|决定|回复)|先停|暂停|(?:后|就)(?:先)?停(?:下|止)?(?:[。！!，,.\s]|$)|不要继续|到此为止|stop (?:at|after|here)|wait for (?:me|my)|\bonly\b)/i.test(
     text,
+  );
+}
+
+export function requestsDraftOnly(instruction: string): boolean {
+  return /^(?:请|现在|先|开始|继续|帮我)*起草(?:需求|规格|需求规格)?(?:文档)?[。！!\s]*$|^(?:please )?(?:start|continue) drafting[.!\s]*$/i.test(
+    instruction.trim(),
   );
 }
 
@@ -87,6 +93,23 @@ export function permitsLocalHandoff(instruction: string): boolean {
       '',
     ),
   );
+}
+
+export function requestedFrozenTask(instruction: string): string | undefined {
+  const text = instruction.trim().replace(/[。.!！]$/, '');
+  const [request, preserve, ...other] = text.split(/\s*[，,]\s*/);
+  if (
+    !request ||
+    other.length ||
+    (preserve !== undefined &&
+      !/^(?:保留|沿用|保持)(?:当前|原有|原)?(?:冻结)?(?:验收)?命令(?:(?:和|及|、)(?:前[一二两三四五六七八九十\d]+项|已有|原有)?(?:验收)?回执)?$/.test(
+        preserve,
+      ))
+  )
+    return;
+  return /^(?:(?:请(?:你)?|帮我)?(?:继续|开始)?(?:执行|派发|实现|开发)\s*(?:当前)?(?:冻结)?(?:任务|task)?\s*|(?:please )?(?:execute|implement|dispatch|start|continue) (?:frozen )?task )(\d+(?:\.\d+)+|T\d+)$/i.exec(
+    request,
+  )?.[1];
 }
 
 export function requestsReadyImplementation(instruction: string): boolean {

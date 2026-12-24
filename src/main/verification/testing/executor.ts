@@ -17,7 +17,10 @@ import {
 } from 'node:fs';
 import {withVerificationDirectory} from '../sandbox/verification-directory.ts';
 import {basename, isAbsolute, join, relative, resolve, sep} from 'node:path';
-import {nodeScreenshotPaths} from '../../spec-workflow/initial-verification.ts';
+import {
+  nodeScreenshotPaths,
+  nodeTestFiles,
+} from '../../spec-workflow/initial-verification.ts';
 import {pathToFileURL} from 'node:url';
 import {stripVTControlCharacters} from 'node:util';
 import {nodeExecutable} from '../sandbox/node-host.ts';
@@ -36,8 +39,13 @@ const nodeReporter = `export default async function* (events) {
   const cases = [];
   const errors = [];
   let coverage;
+  let browserLaunched = false;
   for await (const {type, data} of events) {
     if (type === 'test:coverage') coverage = data.summary.totals;
+    if (type === 'test:stderr' && process.env.DEBUG === 'pw:browser' && String(data.message).includes('pw:browser')) {
+      if (/<launched> pid=[1-9]/.test(data.message)) browserLaunched = true;
+      continue;
+    }
     if (type === 'test:stderr' && errors.length < 5) errors.push(String(data.message).slice(0, 1500));
     if (!['test:pass', 'test:fail'].includes(type) || (data.details?.type === 'suite' && !data.skip && !data.todo)) continue;
     if (type === 'test:fail' && errors.length < 5) errors.push(String(data.details?.error?.stack ?? '').slice(0, 1500));
@@ -45,7 +53,7 @@ const nodeReporter = `export default async function* (events) {
     if (cases.length >= 2000) throw new Error('Test report exceeded 2000 cases');
     cases.push({name: data.name, file: data.file, status: data.skip || data.todo ? 'skipped' : type === 'test:pass' ? 'passed' : 'failed'});
   }
-  yield JSON.stringify({cases, coverage, errors});
+  yield JSON.stringify({cases, coverage, errors, browserLaunched});
 };`;
 
 // Playwright JSON omits pending API calls. Titles and arguments may contain user input.
@@ -449,12 +457,27 @@ export async function executeTestSuite(
     readonly signal?: AbortSignal;
     readonly target?: import('../../../shared/testing-types.ts').TestEnvironmentTarget;
     readonly testPilot?: BotVerification;
+    readonly frozenBrowserTest?: string;
   },
   browser?: string,
 ): Promise<TestRunReport> {
   const {runner, cwd, plan, signal, blockedCommandPatterns, target} = input;
   if (!testPilotEnabled(target ? undefined : input.testPilot, plan))
     return unexecutedTestReport(plan, testPilotDisabled);
+  const nodeBrowser = input.frozenBrowserTest;
+  if (
+    nodeBrowser !== undefined &&
+    (!browser ||
+      target ||
+      plan.framework !== 'playwright' ||
+      plan.files.length !== 1 ||
+      !input.testPilot?.(plan) ||
+      nodeTestFiles(nodeBrowser).length !== 1 ||
+      nodeBrowser !== 'node --test ' + plan.files[0])
+  )
+    return unexecutedTestReport(plan, 'Unverified Node browser test entry.');
+  // Keep the registered Playwright suite and use its frozen Node entry for collection.
+  const entry = nodeBrowser ? {...plan, framework: 'node' as const} : plan;
   if (target) {
     const url = URL.parse(target.baseUrl);
     if (
@@ -484,7 +507,7 @@ export async function executeTestSuite(
     return unexecutedTestReport(plan, String(error));
   }
   return withVerificationDirectory('forge-testpilot', async dir => {
-    const command = frameworkCommand(plan, cwd, dir);
+    const command = frameworkCommand(entry, cwd, dir);
     let run: ProcessRunResult;
     try {
       run = await runner.run({
@@ -492,10 +515,11 @@ export async function executeTestSuite(
         args: command.args,
         extraEnv: {
           ...command.extraEnv,
-          ...(plan.framework === 'node'
+          ...(entry.framework === 'node'
             ? {TMP: dir, TMPDIR: dir, TEMP: dir}
             : {}),
           ...backgroundTestEnv,
+          ...(nodeBrowser ? {DEBUG: 'pw:browser'} : {}),
           ...(browser ? {CHROMIUM_PATH: browser, CHROME_BIN: browser} : {}),
           HARNESSLESS_TEST_ARTIFACTS_DIR: join(dir, 'browser'),
           ...(target
@@ -529,8 +553,14 @@ export async function executeTestSuite(
     };
     try {
       const json = readJson(command.report);
+      if (
+        nodeBrowser &&
+        (json as {browserLaunched?: boolean}).browserLaunched !== true
+      )
+        reportError =
+          'No Playwright browser launch was observed in the Node test.';
       const nodeErrors =
-        plan.framework === 'node'
+        entry.framework === 'node'
           ? (json as {errors?: unknown})?.errors
           : undefined;
       if (Array.isArray(nodeErrors))
@@ -540,10 +570,10 @@ export async function executeTestSuite(
       const coverage =
         command.coverage && lstatSync(command.coverage, {throwIfNoEntry: false})
           ? readJson(command.coverage)
-          : plan.framework === 'node'
+          : entry.framework === 'node'
             ? (json as {coverage?: unknown})?.coverage
             : undefined;
-      result = parseTestResult(plan, json, coverage);
+      result = parseTestResult(entry, json, coverage);
     } catch {
       reportError =
         'Missing, invalid or oversized structured framework output.';

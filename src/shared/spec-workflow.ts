@@ -49,6 +49,7 @@ export interface DocsBaselineProbeResult {
 
 export interface TestsVcsProbeResult {
   readonly statusUnavailable?: boolean;
+  readonly bootstrapReadmeSha256?: string | null;
   readonly otherFileCount?: number;
   readonly testDirs: readonly string[];
   readonly testFileCount: number;

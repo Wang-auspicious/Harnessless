@@ -7,36 +7,26 @@ import {
 } from '../persistence/project-identity.ts';
 import type {IntegrationCheckpoint} from './frozen-execution.ts';
 import {
-  permittedBuildPath,
+  MAX_FROZEN_FILE_BYTES as limit,
+  permittedFrozenPath,
   projectFilesCurrent,
   readLocalSource,
 } from './local-task-files.ts';
 import {publishLocalSources} from './local-task-source.ts';
-import {isSafeRelativeFilePath} from './scoped-file-path.ts';
 
 export interface FrozenPublication {
   files: Record<string, string>;
   complete: boolean;
 }
 
-const limit = 512 * 1024;
 const lines = (s: string) => s.replace(/\r\n/g, '\n');
 const oid = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
-
-function permitted(file: string) {
-  return (
-    permittedBuildPath(file) ||
-    file === 'package.json' ||
-    (isSafeRelativeFilePath(file) &&
-      /^docs\/changes\/[^/]+\/verification\.md$/.test(file))
-  );
-}
 
 export function publicationCurrent(
   root: string,
   publication: FrozenPublication,
 ) {
-  return projectFilesCurrent(root, publication.files, permitted);
+  return projectFilesCurrent(root, publication.files, permittedFrozenPath);
 }
 
 async function delta(
@@ -67,7 +57,11 @@ async function delta(
   for (let i = 0; i < fields.length; i += 2) {
     const file = fields[i + 1]!;
     const kind = fields[i]!;
-    if (!permitted(file) || !['A', 'M'].includes(kind) || result.has(file))
+    if (
+      !permittedFrozenPath(file) ||
+      !['A', 'M'].includes(kind) ||
+      result.has(file)
+    )
       throw Error('不能将该路径或变更类型写入项目：' + file);
     result.set(file, kind);
   }

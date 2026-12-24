@@ -3,7 +3,18 @@ import {
   plannedTaskSteps,
   type ParsedTaskMdItem,
 } from '../orchestration/spec-task-graph.ts';
-import {frozenTestFiles, taskDependencies} from './initial-verification.ts';
+import {
+  bootstrapTestFile,
+  frozenPathIssues,
+  frozenTestFiles,
+  initialTask,
+  nodeTestFiles,
+  protectedTestPath,
+  taskDependencies,
+  usesNodeBootstrap,
+} from './initial-verification.ts';
+import {localCheckCommands} from './local-task-command.ts';
+import {permittedBuildPath} from './local-task-files.ts';
 
 export const backgroundAcceptanceInstructions =
   'Reuse an installed browser. Its isolated launch in the integrated test is the readiness check. Avoid separate setup tasks, downloads or preliminary launch probes unless explicitly required. Report actual launch failures with the failed command. ' +
@@ -63,6 +74,66 @@ function terminalTask<T extends Row>(rows: readonly T[]) {
   if (deps.has(last.id) || !roots.slice(0, -1).every(t => deps.has(t.id)))
     return;
   return last;
+}
+
+export function compactDataBuild(
+  task: ParsedTaskMdItem,
+  rows: readonly ParsedTaskMdItem[],
+) {
+  const command = task.verifyCommand;
+  const output = task.generated?.[0];
+  const scope = task.scope;
+  if (
+    !command ||
+    !scope ||
+    !output ||
+    task.generated?.length !== 1 ||
+    task.owner !== 'core-builder' ||
+    !task.deps.length ||
+    terminalTask(rows) !== task ||
+    !scope.includes(output) ||
+    !output.endsWith('.json') ||
+    !permittedBuildPath(output) ||
+    protectedTestPath(output)
+  )
+    return;
+  const [make, test, ...extra] = command.split(' && ');
+  const script = /^node (\w[\w./-]*\.[cm]?js)$/.exec(make ?? '')?.[1];
+  const files = nodeTestFiles(test ?? '');
+  const suite = files[0];
+  if (
+    !script ||
+    !test ||
+    extra.length ||
+    !suite ||
+    files.length !== 1 ||
+    !bootstrapTestFile(suite) ||
+    !scope.includes(suite) ||
+    !scope.includes(script) ||
+    protectedTestPath(script) ||
+    /\.(?:test|spec)\.[cm]?js$/i.test(script) ||
+    scope.some(file => file !== suite && protectedTestPath(file)) ||
+    rows.some(
+      row =>
+        row !== task &&
+        row.scope?.some(file =>
+          [output, script, suite].some(
+            p => p.toLowerCase() === file.toLowerCase(),
+          ),
+        ),
+    )
+  )
+    return;
+  const build = {command, root: '.', outputs: [output], output, script, test};
+  try {
+    localCheckCommands(
+      {paths: scope, inputs: task.inputs ?? [], verify: command, build},
+      command,
+    );
+    return build;
+  } catch {
+    return;
+  }
 }
 
 function hasVisibleOutput(tasks: readonly {scope?: readonly string[]}[]) {
@@ -142,10 +213,20 @@ export function compactPlanIssues(
 ) {
   const active = rows.filter(t => !t.checked);
   const last = terminalTask(active);
+  const modules = rows.filter(t => !t.parentId);
+  const node = usesNodeBootstrap(modules) && !!initialTask(modules);
   const lines = markdown.split(/\r?\n/);
   const issues: string[] = [];
   let scheduled = false;
   for (const row of active) {
+    if (node && !row.parentId) {
+      issues.push(...frozenPathIssues(row));
+      if (row.generated?.length && !compactDataBuild(row, modules))
+        issues.push(
+          row.id +
+            ' 仅允许在依赖全部模块的最终任务中生成一份独占 JSON。请在本任务范围声明生成器、JSON 和独立测试，并登记 node scripts/build.cjs && node --test tests/integration.test.cjs 形式的两步命令。',
+        );
+    }
     const steps = plannedTaskSteps(lines, row).filter(
       s => !s.startsWith('限制：'),
     );

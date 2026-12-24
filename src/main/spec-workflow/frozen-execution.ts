@@ -6,6 +6,7 @@ import {
   workerExecutionIdentity,
 } from '../verification/independent-review.ts';
 import {readFileSync, realpathSync} from 'node:fs';
+import type {DatabaseSync} from 'node:sqlite';
 import {join, relative} from 'node:path';
 import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
 import {isConfiguredVerifyCommand} from '../../shared/repository-verification.ts';
@@ -29,9 +30,70 @@ import {
   frozenTestFiles,
   nodeTestFiles,
 } from './initial-verification.ts';
-import {compactInspectionTask} from './compact-acceptance.ts';
+import {compactDataBuild, compactInspectionTask} from './compact-acceptance.ts';
 import {isSafeRelativeFilePath} from './scoped-file-path.ts';
 import {projectFilesCurrent} from './local-task-files.ts';
+
+export function earlierFrozenWork(
+  db: DatabaseSync,
+  project: string,
+  workflow: string,
+  frozenAt: string,
+) {
+  if (
+    db
+      .prepare(
+        "SELECT count(*) n FROM sqlite_master WHERE type='table' AND name IN ('orch_coding_budget','chief_thread_events')",
+      )
+      .get()?.n !== 2
+  )
+    return [];
+  // The engineering card can still say "idle" when the native thread already spent a dispatch.
+  return db
+    .prepare(
+      `SELECT b.card, b.dispatch, c.id, c.bot_id, c.session_id, c.channel_id, c.base_commit,
+      c.worktree_path, c.scope_json, d.status, b.failure,
+      json_extract(e.data_json,'$.code') code,
+      c.operation IS NOT NULL OR c.status NOT IN ('ready','failed','completed','archived')
+        OR d.status NOT IN ('failed','completed') OR d.capability_revoked_at IS NULL
+        OR d.completed_at IS NULL OR EXISTS (
+          SELECT 1 FROM chief_threads other JOIN chief_thread_events link ON link.thread_id=other.id
+          WHERE other.repo_id=b.project AND other.id<>c.id AND link.kind='frozen-task-binding'
+            AND json_extract(link.data_json,'$.workflowId')=b.workflow
+            AND json_extract(link.data_json,'$.taskId')=b.card
+            AND (other.operation IS NOT NULL OR other.status IN ('running','queued','starting','paused')
+              OR other.dispatch_id IS NOT NULL)
+        ) AS active
+    FROM orch_coding_budget b
+    JOIN chief_threads c ON c.dispatch_id=b.dispatch AND c.orca_task_id=b.task
+      AND c.repo_id=b.project AND c.bot_id=b.owner AND c.session_id=c.source_session_id
+    JOIN orch_dispatches d ON d.id=b.dispatch AND d.task_id=b.task
+    JOIN orch_runs r ON r.id=d.run_id AND r.session_id=c.session_id
+    JOIN chief_thread_events e ON e.id=(SELECT max(id) FROM chief_thread_events
+      WHERE thread_id=c.id AND kind='frozen-task-binding')
+    WHERE b.project=? AND b.workflow=?
+      AND json_extract(e.data_json,'$.workflowId')=b.workflow
+      AND json_extract(e.data_json,'$.taskId')=b.card
+      AND json_extract(e.data_json,'$.frozenAt') < ?
+    ORDER BY e.id DESC`,
+    )
+    .all(project, workflow, frozenAt);
+}
+
+export function staleTaskBindings(
+  db: DatabaseSync,
+  wf: RequirementSpecWorkflow,
+) {
+  if (!wf.repoId || !wf.taskBindings?.length || !wf.freezeManifest) return [];
+  return earlierFrozenWork(
+    db,
+    wf.repoId,
+    wf.id,
+    wf.freezeManifest.frozenAt,
+  ).filter(p =>
+    wf.taskBindings?.some(b => b.taskId === p.card && b.code === p.code),
+  );
+}
 
 export function frozenVisualCards(wf: RequirementSpecWorkflow) {
   const manifest = wf.freezeManifest;
@@ -153,7 +215,20 @@ export function frozenExecution(
   const entry = !proposed?.scripts && hasOtherCommand ? undefined : proposed;
   const initial = first === task ? entry : undefined;
   const command = task.verifyCommand ?? initial?.command ?? '';
-  const tests = frozenTestFiles(command);
+  const dataBuild =
+    entry &&
+    !initial &&
+    wf.triage?.tier === 'T1' &&
+    !wf.triage.requiresHumanSignOff &&
+    wf.userInput &&
+    wf.humanConfirmed &&
+    card.includes(command) &&
+    qa.includes(command)
+      ? compactDataBuild(task, rows)
+      : undefined;
+  if (entry && task.generated?.length && !dataBuild)
+    throw Error('冻结卡的生成范围或构建与独立测试命令不一致：' + task.id);
+  const tests = frozenTestFiles(dataBuild?.test ?? command);
   const dependencies = taskDependencies(task, rows);
   const dependents = rows.filter(row => row.deps.includes(task.id));
   const migration =
@@ -223,11 +298,12 @@ export function frozenExecution(
     entry,
     entryCard,
     taskTest,
+    ...(dataBuild ? {dataBuild} : {}),
     migration,
     testPilot: testsPlan?.testPilot,
     testCases:
       taskTest && !inheritedSuite && testsPlan
-        ? scopedTestCases(testsPlan.suites, taskTest, scope)
+        ? scopedTestCases(testsPlan.suites, dataBuild?.test ?? taskTest, scope)
         : [],
     inheritedSuite,
     documentationTests: inheritedSuite

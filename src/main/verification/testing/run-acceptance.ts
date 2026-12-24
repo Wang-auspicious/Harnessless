@@ -86,6 +86,7 @@ import {projectFilesCurrent} from '../../spec-workflow/local-task-files.ts';
 import {lstatSync, realpathSync, statSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import type {FrozenExecution} from '../../spec-workflow/frozen-execution.ts';
+import {verifyFrozenData} from '../../spec-workflow/frozen-checks.ts';
 import {
   bootstrapTestFile,
   codingScopeConflict,
@@ -563,7 +564,15 @@ export class RunAcceptance {
           ).trim() ||
           (
             await this.git.git(root, ['rev-parse', cp.commit + '^{tree}'])
-          ).trim() !== cp.tree ||
+          ).trim() !== cp.tree
+        )
+          return conflict('Frozen integration receipt, base or tree changed');
+        if (
+          frozen.dataBuild &&
+          bound.receipt.taskTest !== frozen.dataBuild.command
+        )
+          return conflict('Frozen integration command changed.');
+        if (
           !(await matchesFrozenProject(
             this.git,
             wf,
@@ -573,9 +582,12 @@ export class RunAcceptance {
             Object.keys(bound.receipt.projectFiles ?? {}),
             cp.commit,
             state.latest.workspace,
+            wf.userInput?.sessionId === sessionId ? this.store : undefined,
           ))
         )
-          return conflict('Frozen integration receipt, base or tree changed');
+          return conflict(
+            '项目文件与冻结交付不一致，或无法核实初始工作区差异。请核对交付文件和开工前的 Git 状态。',
+          );
         await this.git.git(root, [
           'merge-base',
           '--is-ancestor',
@@ -633,6 +645,7 @@ export class RunAcceptance {
             executor: bound.receipt.executor,
             command: bound.receipt.command,
             taskTest: bound.receipt.taskTest,
+            dataBuild: frozen.dataBuild,
             output: redact(bound.receipt.output ?? ''),
             event: bound.receipt.eventId,
           },
@@ -675,7 +688,7 @@ export class RunAcceptance {
       frozen.frozenAt === workflow.freezeManifest?.frozenAt &&
       frozen.task.owner === 'core-builder' &&
       frozen.taskTest === (frozen.initial?.command ?? frozen.task.verifyCommand)
-        ? frozenTestFiles(frozen.taskTest)
+        ? frozenTestFiles(frozen.dataBuild?.test ?? frozen.taskTest)
         : [];
     const production = scope.filter(file => {
       if (
@@ -1144,6 +1157,22 @@ export class RunAcceptance {
             key,
             digest,
           );
+          const build = identity.integrated?.dataBuild;
+          const builtSuite =
+            build &&
+            suite.files.length === 1 &&
+            build.test === 'node --test ' + suite.files[0]
+              ? build
+              : undefined;
+          if (!reuse && builtSuite) {
+            await verifyFrozenData(
+              this.runner,
+              checkout,
+              builtSuite,
+              suite.timeoutMs,
+              signal,
+            );
+          }
           const report =
             reuse?.result ??
             (await runCandidateTestSuite({
@@ -1151,6 +1180,8 @@ export class RunAcceptance {
               runner: this.runner,
               cwd: checkout,
               plan: suite,
+              frozenBrowserTest:
+                suite.framework === 'playwright' ? builtSuite?.test : undefined,
               signal,
               blockedCommandPatterns: [],
             }));

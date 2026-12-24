@@ -12,6 +12,7 @@ const PROTECTED =
 
 const MAX_SOURCE_BYTES = 128_000;
 export const MAX_BUILD_FILE_BYTES = 32 * 1024 * 1024;
+export const MAX_FROZEN_FILE_BYTES = 512 * 1024;
 const CREDENTIAL_NAME =
   /(?:secret|password|credential|(?:private|api)[_-]?key|(?:access|auth)[_-]?token)/i;
 export function permittedBuildPath(file: string) {
@@ -19,6 +20,15 @@ export function permittedBuildPath(file: string) {
     isSafeRelativeFilePath(file) &&
     !PROTECTED.test(file) &&
     !CREDENTIAL_NAME.test(file)
+  );
+}
+
+export function permittedFrozenPath(file: string) {
+  return (
+    permittedBuildPath(file) ||
+    file === 'package.json' ||
+    (isSafeRelativeFilePath(file) &&
+      /^docs\/changes\/[^/]+\/verification\.md$/.test(file))
   );
 }
 
@@ -127,7 +137,7 @@ export function projectFilesCurrent(
   try {
     return Object.entries(files).every(([file, sha]) => {
       if (!permitted(file)) return false;
-      const source = readLocalSource(root, file, 512 * 1024);
+      const source = readLocalSource(root, file, MAX_FROZEN_FILE_BYTES);
       return source !== null && sha256Text(source) === sha;
     });
   } catch {

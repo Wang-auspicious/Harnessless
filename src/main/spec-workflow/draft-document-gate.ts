@@ -1,5 +1,5 @@
 import {bootstrapTaskIssues, formalBootstrap} from './initial-verification.ts';
-import {extractAtoms} from './requirement-trace.ts';
+import {extractAtoms, sourceMapRepair} from './requirement-trace.ts';
 import {
   backgroundPlanIssues,
   compactCardIssues,
@@ -71,31 +71,46 @@ type ReviewHistory = readonly Pick<
   | 'panelComplete'
 >[];
 
-export function reviewRepairCount(rounds: ReviewHistory) {
+const REVIEW_REPAIR_LIMIT = 2;
+
+function rejectionHistory(rounds: ReviewHistory) {
   const last = rounds.at(-1);
-  if (last?.outcome !== 'changes_requested') return 0;
+  if (last?.outcome !== 'changes_requested') return {repairs: 0, fresh: false};
   const rejected = new Set<string | number>();
+  const key = (r: ReviewHistory[number]) =>
+    r.reviewStage === 'spec'
+      ? (r.specDigest ?? r.documentDigest)
+      : r.documentDigest;
+  const current = key(last);
+  let fresh = !!current;
   for (let i = rounds.length - 1; i >= 0; i--) {
     const r = rounds[i]!;
     if (r.requirementDigest !== last.requirementDigest) break;
+    if (r.reviewStage !== last.reviewStage || r.outcome === 'partial') continue;
     if (
-      r.reviewStage !== last.reviewStage ||
-      r.outcome === 'partial' ||
-      r.panelComplete === false
+      i < rounds.length - 1 &&
+      r.outcome === 'changes_requested' &&
+      key(r) === current
     )
-      continue;
+      fresh = false;
+    if (r.panelComplete === false) continue;
     if (r.outcome === 'approved') break;
-    const digest =
-      r.reviewStage === 'spec'
-        ? (r.specDigest ?? r.documentDigest)
-        : r.documentDigest;
-    rejected.add(digest ?? r.round);
+    rejected.add(key(r) ?? r.round);
   }
-  return Math.max(0, rejected.size - 1);
+  return {repairs: Math.max(0, rejected.size - 1), fresh};
+}
+
+export function reviewRepairCount(rounds: ReviewHistory) {
+  return rejectionHistory(rounds).repairs;
 }
 
 export function reviewBudgetExhausted(rounds: ReviewHistory) {
-  return reviewRepairCount(rounds) >= 2;
+  return reviewRepairCount(rounds) >= REVIEW_REPAIR_LIMIT;
+}
+
+export function newDraftRejection(rounds: ReviewHistory) {
+  const {fresh, repairs} = rejectionHistory(rounds);
+  return fresh && repairs < REVIEW_REPAIR_LIMIT;
 }
 
 export function draftInputs(workflow: RequirementSpecWorkflow, target: string) {
@@ -189,6 +204,26 @@ export function currentCardCompilation(
   return cardCompilation(workflow)?.digest === digest;
 }
 
+function draftTaskCoverage(
+  workflow: RequirementSpecWorkflow | undefined,
+  tasks: ReturnType<typeof parseTasksMarkdown>['tasks'],
+) {
+  if (!workflow?.userInput || !tasks.length) return [];
+  const assigned = new Set(
+    tasks.flatMap(t => (!t.parentId || t.specFile ? t.reqIds : [])),
+  );
+  const missing = workflow.requirements
+    .map(r => r.reqId)
+    .filter(id => !assigned.has(id));
+  return missing.length
+    ? [
+        'MISSING_TASK_LINK Unassigned requirements: ' +
+          missing.join(', ') +
+          '. Complete the implementation plan before QA. Preserve existing tasks. Give each uncovered deliverable actual owned files, dependencies and executable verification. Adding labels alone cannot supply missing behavior.',
+      ]
+    : [];
+}
+
 function draftTaskPlan(workflow: RequirementSpecWorkflow) {
   const path = join(
     workflow.workspacePath,
@@ -200,6 +235,7 @@ function draftTaskPlan(workflow: RequirementSpecWorkflow) {
   const markdown = readFileSync(path, 'utf8');
   const parsed = parseTasksMarkdown(markdown, workflow.changeId);
   const issues = taskDispatchErrors(parsed);
+  issues.push(...draftTaskCoverage(workflow, parsed.tasks));
   if (formalBootstrap(workflow))
     issues.push(...bootstrapTaskIssues(markdown, parsed.tasks, true));
   if (workflow.triage?.tier === 'T1')
@@ -418,6 +454,61 @@ export function normalizeDraftHeader(
   return match[1] + header + match[3] + text.slice(match[0].length);
 }
 
+export function draftCorrection(
+  workflow: RequirementSpecWorkflow,
+  file: string,
+  content: string,
+  errors: readonly string[],
+  previous?: readonly string[],
+) {
+  if (!errors.length || !draftDocumentWorkflow([workflow], [file])) return;
+  const prefix = file + ' · ';
+  const codes = (items: readonly string[]) => {
+    const result = new Set<string>();
+    for (const s of items) {
+      const detail = s.startsWith(prefix) ? s.slice(prefix.length) : s;
+      if (file.endsWith('/test.md') && detail.startsWith('{')) {
+        try {
+          const diagnostic = JSON.parse(detail);
+          if (
+            diagnostic.recoverable !== true ||
+            typeof diagnostic.errorCode !== 'string' ||
+            !/^[A-Z][A-Z_]+$/.test(diagnostic.errorCode)
+          )
+            return;
+          result.add(diagnostic.errorCode);
+        } catch {
+          return;
+        }
+      } else {
+        result.add(/^([A-Z][A-Z_]+)(?:\s|$)/.exec(detail)?.[1] ?? 'DOCUMENT');
+      }
+    }
+    return result;
+  };
+  const current = codes(errors);
+  if (!current || current.has('SOURCE_CONFLICT')) return;
+  if (previous) {
+    // A second correction needs evidence that the preceding failure cleared.
+    const prior = codes(previous);
+    if (!prior || [...current].some(code => prior.has(code))) return;
+  }
+  const sourceMap =
+    file.endsWith('/prd.md') && workflow.userInput
+      ? sourceMapRepair(workflow, content)
+      : undefined;
+  if (sourceMap?.needsDecision) return;
+  return {
+    workflowId: workflow.id,
+    file,
+    sourceDigest: workflow.userInput?.digest,
+    issues: [...current],
+    instruction:
+      'Correct the reported defects in this file only. Keep valid content and upstream contracts intact. Do not invent a decision. The host will validate the full replacement against the original inputs before publication.',
+    sourceMap,
+  };
+}
+
 export function checkDraftDocument(
   path: string,
   text: string,
@@ -476,6 +567,7 @@ export function checkDraftDocument(
     if (workflow?.triage?.tier === 'T1')
       errors.push(...compactPlanIssues(text, parsed.tasks));
     errors.push(
+      ...draftTaskCoverage(workflow, parsed.tasks),
       ...taskPlanErrors(
         parsed,
         sourcePaths,
@@ -483,10 +575,17 @@ export function checkDraftDocument(
       ),
     );
   }
-  return [
+  const failures = [
     ...errors,
     ...(status && status !== 'draft' ? ['草稿写入要求 status: draft。'] : []),
   ].map(message => path + ' · ' + message);
+  if (workflow?.userInput && type === 'prd')
+    failures.push(
+      ...extractAtoms(workflow, text)
+        .issues.slice(0, 12)
+        .map(i => [i.code, i.source, i.detail].join(' ')),
+    );
+  return failures;
 }
 
 export function draftDocumentType(path: string) {

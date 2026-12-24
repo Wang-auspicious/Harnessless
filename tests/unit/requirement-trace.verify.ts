@@ -11,6 +11,10 @@ import {
 } from '../../src/main/spec-workflow/doc-review-annotations.ts';
 import {repairConfirmation} from '../../src/main/spec-workflow/user-input.ts';
 import {
+  checkDraftDocument,
+  draftCorrection,
+} from '../../src/main/spec-workflow/draft-document-gate.ts';
+import {
   readSourceCheck,
   reviewToken,
   sourceReviewMap,
@@ -132,6 +136,49 @@ test('source decisions, atomic coverage and evidence are bound to the original p
       userInput: undefined,
       rawRequest: '## Display\n## Must save entries\n## Limit 30',
     };
+    const draft = prd(lines)
+      .replace('```source-map', '```text')
+      .replace('must reserve', 'must: reserve')
+      .replaceAll('\n', '\r\n');
+    assert.deepEqual(extractAtoms(next, draft).atoms, []);
+    assert.equal(
+      normalizeSourceLabels(next, draft),
+      prd(lines).replaceAll('\n', '\r\n'),
+    );
+    const incomplete = draft.replace(/S1\.3 [^\r]+\r\n/, '');
+    const ambiguous = draft + '\r\n```text\r\nexample\r\n```';
+    assert.equal(normalizeSourceLabels(next, incomplete), incomplete);
+    assert.equal(normalizeSourceLabels(next, ambiguous), ambiguous);
+    const file = 'docs/changes/audit/prd.md';
+    const mapErrors = extractAtoms(next, incomplete).issues.map(i => i.code);
+    assert.deepEqual(
+      draftCorrection(next, file, incomplete, mapErrors)?.sourceMap
+        ?.afterSyntaxFix,
+      [['SOURCE_OMISSION', 'S1.3', 'S1.3']],
+    );
+    assert.equal(
+      draftCorrection(next, file, incomplete, mapErrors, mapErrors),
+      undefined,
+    );
+    assert.equal(
+      draftCorrection(
+        next,
+        file,
+        draft.replace('context exclusion', 'conflict exclusion'),
+        mapErrors,
+      ),
+      undefined,
+    );
+    assert.deepEqual(
+      draftCorrection(
+        next,
+        file,
+        incomplete.replace('```text', '```source-map').replace('must:', 'must'),
+        ['SOURCE_OMISSION S1.3'],
+        mapErrors,
+      )?.issues,
+      ['SOURCE_OMISSION'],
+    );
     const marked = prd(
       'S1.1 REQ-01 context label\nS1.2 REQ-01 context label\nS1.3 REQ-01 context label',
     );
@@ -173,6 +220,11 @@ test('source decisions, atomic coverage and evidence are bound to the original p
       codes(lines.replace('REQ-01 must', 'must')).includes('ATOM_SCHEMA'),
     );
     const second = {...next.requirements[0]!, reqId: 'REQ-02'};
+    const split = {...next, requirements: [...next.requirements, second]};
+    assert.deepEqual(
+      extractAtoms(split, prd(lines)).issues.map(i => [i.code, i.source]),
+      [['MISSING_SOURCE_LINK', 'REQ-02']],
+    );
     const multi = (v: string) =>
       extractAtoms(
         {...next, requirements: [...next.requirements, second]},
@@ -237,6 +289,16 @@ test('source decisions, atomic coverage and evidence are bound to the original p
       content,
     }));
     const w = map(['S1.1', 'S1.2']);
+    const plan = docs.find(d => d.file.endsWith('/tasks.md'))!;
+    const uncovered = (content: string) =>
+      checkDraftDocument(plan.file, content, [], split).filter(s =>
+        s.includes('Unassigned requirements:'),
+      );
+    assert.match(uncovered(plan.content + '\nREQ-02')[0]!, /REQ-02/);
+    assert.deepEqual(
+      uncovered(plan.content.replace('req:REQ-01', 'req:REQ-01,REQ-02')),
+      [],
+    );
     const {probes} = w.grounding;
     const rejected = {
       ...w,
@@ -418,6 +480,28 @@ test('source decisions, atomic coverage and evidence are bound to the original p
       ],
     };
     assert.deepEqual([...disputedChecks(reviewed).keys()], ['AC-01']);
+    const finding = reviewed.critiqueFindings[0]!;
+    const boundary = {
+      ...reviewed,
+      critiqueFindings: [
+        {
+          ...finding,
+          contract: {...finding.contract, category: 'boundary'},
+        },
+      ],
+    };
+    assert.deepEqual([...disputedChecks(boundary)], [['AC-01', 'REQ-01']]);
+    assert.equal(
+      disputedChecks({
+        ...boundary,
+        reviewRounds: [round('v2', 2), round('v4', 4)],
+      }).size,
+      0,
+    );
+    assert.throws(
+      () => acceptanceRevision(boundary, content)!.render(patch),
+      /machine assertions.*AC-01/,
+    );
     assert.equal(
       disputedChecks({
         ...reviewed,

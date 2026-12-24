@@ -10,6 +10,7 @@ import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
 import {
   DEFAULT_MAX_SCOPED_FILES,
   EMPTY_REPO_SCAFFOLD_MAX_FILES,
+  canInitializeVerification,
   diagnoseFileScopeError,
   isBootstrapEmptyRepoFiles,
   validFileScope,
@@ -17,6 +18,8 @@ import {
 import {
   checkRequirementStageGate,
   isNewRequirementOrGreenfieldRequest,
+  limitsExecution,
+  requestedFrozenTask,
   requestsReadyImplementation,
 } from '../../src/main/bots/chief-stage-routing.ts';
 import {
@@ -25,7 +28,27 @@ import {
 } from '../../src/main/bots/chief-thread-tools.ts';
 import {createChiefTools} from '../../src/main/bots/chief-tools.ts';
 
+test('named execution accepts one explicit task and rejects questions, conditions and wider scope', () => {
+  assert.equal(
+    requestedFrozenTask('继续执行 1.2.1，保留当前冻结命令和前两项回执'),
+    '1.2.1',
+  );
+  assert.equal(requestedFrozenTask('Please execute task T42.'), 'T42');
+  for (const message of [
+    '继续执行 1.2.1 吗？',
+    '如果可以就继续执行 1.2.1',
+    '继续执行 1.2.1，保留原命令，等我确认',
+    '只看状态，不要执行 1.2.1',
+    '执行任务 1.2.1 至 1.2.3',
+    'Execute task T42 after approval.',
+  ])
+    assert.equal(requestedFrozenTask(message), undefined, message);
+});
+
 test('automatic dispatch requires an explicit request for all ready local work', () => {
+  assert.equal(limitsExecution('只发布 prd.md，保留原提案。'), true);
+  assert.equal(limitsExecution('核对写入结果后停下。'), true);
+  assert.equal(limitsExecution('继续推进，遇到校验失败就派修并复验。'), false);
   assert.equal(
     requestsReadyImplementation(
       '把当前项目里所有已就绪的本地实现任务并行派出去。',
@@ -194,6 +217,35 @@ test('onboardFolder bootstraps committed HEAD for both plain empty folders and u
       'tests/smoke.test.mjs',
     ];
     assert.equal(isBootstrapEmptyRepoFiles(['.gitignore', 'README.md']), true);
+    const materials = ['.gitignore', 'raw/年谱.doc', 'images/画作.jpg'];
+    const unset = {
+      verifyCommand: 'git status --short',
+      verifyCommandRevision: 0,
+    };
+    assert.equal(isBootstrapEmptyRepoFiles(materials), false);
+    assert.equal(
+      canInitializeVerification(materials, unset, sixScaffoldFiles),
+      true,
+    );
+    assert.equal(
+      canInitializeVerification(materials, unset, ['raw/年谱.doc']),
+      false,
+    );
+    assert.equal(
+      canInitializeVerification([...materials, 'src/main.js'], unset),
+      false,
+    );
+    assert.equal(
+      canInitializeVerification(materials, {
+        ...unset,
+        verifyCommandRevision: 1,
+      }),
+      false,
+    );
+    assert.equal(
+      canInitializeVerification(materials, {verifyCommand: 'npm test'}),
+      false,
+    );
     assert.equal(
       isBootstrapEmptyRepoFiles(['.gitignore', 'README.md', 'src/index.ts']),
       false,

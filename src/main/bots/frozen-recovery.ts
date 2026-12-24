@@ -1,7 +1,80 @@
 import type {DatabaseSync} from 'node:sqlite';
+import {relative} from 'node:path';
+import type {ForgeStore} from '../persistence/database.ts';
+import {sha256Text} from '../core/canonical-json.ts';
+import {
+  earlierFrozenWork,
+  type FrozenExecution,
+} from '../spec-workflow/frozen-execution.ts';
 import {isSafeRelativeFilePath} from '../spec-workflow/scoped-file-path.ts';
 import {isProtectedVerificationPath} from '../verification/write-isolation-and-risk.ts';
 import {createHash} from 'node:crypto';
+
+export function priorFrozenDraft(
+  store: ForgeStore,
+  thread: {repoId: string; sessionId: string; channelId: string; botId: string},
+  plan: FrozenExecution,
+  base: string,
+  revision: number,
+) {
+  const paths = plan.task.scope;
+  if (!paths?.length || !plan.initial || plan.initial.command !== plan.taskTest)
+    return;
+  const prior = earlierFrozenWork(
+    store.db,
+    thread.repoId,
+    plan.workflowId,
+    plan.frozenAt,
+  ).find(p => p.code === plan.task.id);
+  if (
+    !prior ||
+    prior.active ||
+    prior.status !== 'failed' ||
+    prior.failure !== 'blocked' ||
+    prior.session_id !== thread.sessionId ||
+    prior.channel_id !== thread.channelId ||
+    prior.bot_id !== thread.botId ||
+    prior.base_commit !== base ||
+    typeof prior.id !== 'string' ||
+    typeof prior.dispatch !== 'string' ||
+    typeof prior.worktree_path !== 'string' ||
+    typeof prior.scope_json !== 'string'
+  )
+    return;
+  const failed = store.db
+    .prepare(
+      `SELECT json_extract(data_json,'$.workerId') worker FROM chief_thread_events
+     WHERE thread_id=? AND kind='worker-failed' AND json_extract(data_json,'$.readOnly')=0
+       AND json_extract(data_json,'$.dispatchId')=? AND json_extract(data_json,'$.botId')=?
+     ORDER BY id DESC LIMIT 1`,
+    )
+    .get(prior.id, prior.dispatch, thread.botId);
+  if (typeof failed?.worker !== 'string') return;
+  const saved = store.v4.getScopedEditReceipt(failed.worker);
+  if (
+    !saved ||
+    saved.sessionId !== thread.sessionId ||
+    saved.repoId !== thread.repoId ||
+    saved.baseCommit !== base ||
+    relative(saved.repositoryRoot, prior.worktree_path) ||
+    saved.verifyCommand !== plan.taskTest ||
+    (saved.verifyCommandRevision ?? 0) !== revision ||
+    saved.authorizedPaths.length <= paths.length ||
+    JSON.stringify(saved.authorizedPaths) !== prior.scope_json ||
+    saved.edits.length !== paths.length ||
+    !paths.every(
+      file =>
+        saved.authorizedPaths.includes(file) &&
+        saved.edits.some(e => e.path === file),
+    ) ||
+    saved.edits.some(e => sha256Text(e.content) !== e.sha256)
+  )
+    return;
+  const reference = JSON.stringify(
+    saved.edits.map(({path, content}) => ({path, content})),
+  );
+  if (Buffer.byteLength(reference) <= 32_000) return reference;
+}
 
 export function advanceRepairBase(
   db: DatabaseSync,

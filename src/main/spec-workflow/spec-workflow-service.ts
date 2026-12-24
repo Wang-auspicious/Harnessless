@@ -16,7 +16,7 @@ import {
   checkInputSize,
   type ChatSource,
 } from './user-input.ts';
-import {frozenVisualCards} from './frozen-execution.ts';
+import {staleTaskBindings, frozenVisualCards} from './frozen-execution.ts';
 import {readChiefDecision} from './chief-review-decision.ts';
 import {
   acceptancePlanBlock,
@@ -3474,6 +3474,19 @@ export class SpecWorkflowService {
     let reusedCount = 0;
     const bindings = new Map(wf.taskBindings?.map(b => [b.code, b]));
     const frozenAt = wf.freezeManifest.frozenAt;
+    const stale = staleTaskBindings(this.store.db, wf);
+    if (
+      stale.some(
+        p =>
+          p.active ||
+          (options?.sessionId && p.session_id !== options.sessionId),
+      )
+    )
+      throw new ForgeError(
+        'CONFLICT',
+        'The previous frozen task is still active or belongs to another session.',
+        409,
+      );
 
     for (const top of topTasks) {
       const prefix = `[${top.id}]`;
@@ -3483,7 +3496,8 @@ export class SpecWorkflowService {
           ? t.id === binding.taskId
           : !wf.taskBindings && t.title.startsWith(prefix),
       );
-      if (matched && binding?.frozenAt === frozenAt) {
+      const spent = stale.some(p => p.card === matched?.id);
+      if (matched && binding?.frozenAt === frozenAt && !spent) {
         projected.push(matched);
         reusedCount += 1;
         continue;
@@ -3540,6 +3554,7 @@ export class SpecWorkflowService {
       };
       const refresh =
         matched &&
+        !spent &&
         !matched.dispatchRun &&
         matched.status !== 'done' &&
         adapter.refreshTask;

@@ -137,13 +137,29 @@ export function sourceChecks(
         n => !specification.replace(/\s+%/g, '%').includes(n),
       );
       const inspect = [...flags, ...absent];
+      // Only point out possible shifts. A paraphrase is not a failed requirement.
+      const anchors = line.text
+        .normalize('NFKC')
+        .split(/[\p{P}\n]/u)
+        .map(part => part.trim())
+        .filter(part => part.length >= 6);
+      for (const anchor of anchors) {
+        if (rows.some(r => r.statement.includes(anchor))) continue;
+        const other = trace.rows.find(
+          r => r.source !== line.id && r.statement.includes(anchor),
+        );
+        if (other) {
+          inspect.push('check source alignment with ' + other.source);
+          break;
+        }
+      }
       if (inspect.length) cautions.push({source: line.id, inspect});
     }
   }
   const checks =
     stage === 'spec'
       ? [
-          'Independent critic: read the original numbered human lines first, even when every authored document agrees. Recover each explicit subcondition independently, then compare the source-map and the actual PRD, proposal, design and normative spec. Check every disposition, including context and claimed exclusions, against the scope of the cited later human decision. A suggestion is not authorization.',
+          'Independent critic: read the original numbered human lines first, even when every authored document agrees. Recover each explicit subcondition independently, then compare the source-map and the actual PRD, proposal, design and normative spec. Check each mapping against its own source ID, especially after headings or blank lines. Full structural coverage can hide shifted rows. Check every disposition, including context and claimed exclusions, against the scope of the cited later human decision. A suggestion is not authorization.',
           'Check missing cases, incorrect defaults, reversed polarity, omitted set members, weakened bounds, approximate vs absolute values, sequence, exceptions, unauthorized additions, contradictions and acceptance semantics. Surface material ambiguity. Lexical signals below are prompts to inspect, never a verdict. Equivalent wording is acceptable.',
         ]
       : [

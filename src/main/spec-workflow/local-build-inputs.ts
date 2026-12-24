@@ -34,6 +34,7 @@ function buildInputs(
   root: string,
   plan: LocalBuild,
   known: ReadonlySet<string>,
+  frozenDocuments = false,
 ) {
   const paths: string[] = [];
   const skip = new Set(
@@ -66,7 +67,11 @@ function buildInputs(
         continue;
       if (entry.isSymbolicLink()) throw Error('Linked build input: ' + file);
       if (entry.isDirectory()) pending.push(file);
-      else if (entry.isFile() && BUILD_INPUT.test(file)) paths.push(file);
+      else if (
+        entry.isFile() &&
+        (BUILD_INPUT.test(file) || (frozenDocuments && /\.docx?$/i.test(file)))
+      )
+        paths.push(file);
     }
   }
   return paths.sort();
@@ -209,8 +214,15 @@ export function documentedBuildData(
   return [...inputs, ...tables];
 }
 
-export function buildInputStamp(root: string, plan: LocalBuild) {
-  const inputs = localInputStamp(root, buildInputs(root, plan, new Set()));
+export function buildInputStamp(
+  root: string,
+  plan: LocalBuild,
+  frozenDocuments = false,
+) {
+  const inputs = localInputStamp(
+    root,
+    buildInputs(root, plan, new Set(), frozenDocuments),
+  );
   return plan.outputs.length
     ? inputs
     : sha256Canonical({
@@ -227,6 +239,7 @@ export function stageBuildInputs(
   cwd: string,
   plan: LocalBuild,
   known: ReadonlySet<string>,
+  frozenDocuments = false,
 ) {
   const original = new Map<string, string | null>();
   for (const file of plan.outputs) {
@@ -238,8 +251,8 @@ export function stageBuildInputs(
       throw Error('Invalid build output: ' + file);
     original.set(file, readLocalSource(root, file, MAX_BUILD_FILE_BYTES));
   }
-  const stamp = buildInputStamp(root, plan);
-  const paths = buildInputs(root, plan, known);
+  const stamp = buildInputStamp(root, plan, frozenDocuments);
+  const paths = buildInputs(root, plan, known, frozenDocuments);
   let bytes = 0;
   const snapshot = (source: string, copy = false) => {
     const hash = createHash('sha256');
@@ -266,7 +279,7 @@ export function stageBuildInputs(
     inputs: new Set([...known, ...paths, ...plan.outputs]),
     validate() {
       if (
-        stamp !== buildInputStamp(root, plan) ||
+        stamp !== buildInputStamp(root, plan, frozenDocuments) ||
         digest !== snapshot(root) ||
         digest !== snapshot(cwd)
       )

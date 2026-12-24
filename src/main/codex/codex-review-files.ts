@@ -146,7 +146,7 @@ export async function readScopedReview(
   return {type: 'inputImage', imageUrl: image.url};
 }
 
-function numberedPage(
+export function numberedPage(
   path: string,
   text: string,
   offset: number,
