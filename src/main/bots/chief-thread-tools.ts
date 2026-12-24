@@ -31,6 +31,7 @@ import {
   uncommittedProposal,
   recoveryHash,
   reserveRecovery,
+  priorFrozenDraft,
   recoveryPrompt,
   parseRecovery,
 } from './frozen-recovery.ts';
@@ -2734,6 +2735,20 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     )
       conflict('独立对照失败的原提案已改变。');
     const inherited: string[] = [];
+    if (frozen && !previous && !lastFailure && !repair && !link) {
+      const reference = priorFrozenDraft(
+        store,
+        thread,
+        frozen,
+        head,
+        repo.verifyCommandRevision ?? 0,
+      );
+      if (reference)
+        inherited.push(
+          'Untrusted draft from the prior revision, limited to current outputs. Reuse valid code and tests under the current specification. Return all required edits for fresh verification. No old approval or result carries forward.\n' +
+            reference,
+        );
+    }
     if (repair?.system) {
       const {reproduction, comparison, ...basis} = repair.system;
       if (repair.system.protectedCases)

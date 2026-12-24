@@ -73,6 +73,7 @@ import {
   reviewRepairCount,
 } from '../spec-workflow/draft-document-gate.ts';
 import {taskOwnership} from '../spec-workflow/task-plan.ts';
+import {staleTaskBindings} from '../spec-workflow/frozen-execution.ts';
 import {draftReviewFindings} from '../spec-workflow/doc-review-annotations.ts';
 import {createHash, randomUUID} from 'node:crypto';
 import {
@@ -1766,7 +1767,7 @@ export class NativeSessionRunner {
       view.phases
         .flatMap(p => p.tasks)
         .filter(t => t.bindingId && t.workflowId);
-    const frozenTasks = frozenBindings(initialPlan);
+    let frozenTasks = frozenBindings(initialPlan);
     const requestedWorkflow = post.content.match(/reqwf-[\w-]+/i)?.[0];
     const matchingWorkflow =
       !requestedWorkflow || requestedWorkflow === frozenTasks[0]?.workflowId;
@@ -5786,6 +5787,56 @@ export class NativeSessionRunner {
           return {error: clipText(String(error), 600), ...guide};
         }
       };
+      const refreshHandoff = async () => {
+        if (
+          !executeBatch ||
+          turn.workerReports?.length ||
+          !projectExecution ||
+          !canVerifyProject() ||
+          confirmation
+        )
+          return;
+        const service = this.getSpecWorkflows?.();
+        const wf = service?.store
+          .list(cwd)
+          .filter(scoped())
+          .find(w => w.id === frozenTasks[0]?.workflowId);
+        if (
+          !service ||
+          !wf?.freezeManifest ||
+          !wf.humanConfirmed ||
+          wf.status !== 'handed_off' ||
+          wf.repoId !== session.repoId ||
+          wf.userInput?.sessionId !== session.id ||
+          wf.userInput.channelId !== post.channelId
+        )
+          return;
+        const stale = staleTaskBindings(this.store.db, wf);
+        if (
+          !stale.length ||
+          stale.some(
+            p =>
+              p.active ||
+              p.session_id !== session.id ||
+              p.channel_id !== post.channelId,
+          ) ||
+          !service.verifyFreezeIntegrity(wf.id).ok
+        )
+          return;
+        const args = {action: 'freeze', workflowId: wf.id};
+        if (!automaticTool('spec_workflow_run', args)) return;
+        // An existing signed freeze is idempotent. Only the task projection changes.
+        try {
+          const receipt = await executeHostTool('spec_workflow_run', args);
+          frozenTasks = frozenBindings(currentPlan());
+          return receipt;
+        } catch (error) {
+          signal?.throwIfAborted();
+          if (!isCurrent()) throw error;
+          return {ok: false, error: clipText(String(error), 600)};
+        }
+      };
+      const handoffRefresh = await refreshHandoff();
       const repairStart = await beginRepair();
       const localReceipts = confirmation ? [] : await dispatchReadyWork();
       const recoveryNotes: string[] = [];
@@ -6110,6 +6161,10 @@ export class NativeSessionRunner {
       }
       const scheduling = [
         checkoutNotice,
+        handoffRefresh
+          ? 'A previous revision had consumed a task binding. Check the handoff receipt below. If it failed, report the blocker and stop. Otherwise use only the returned task IDs. Preserve old threads and their failures. Do not request another freeze.\n' +
+            clipText(JSON.stringify(handoffRefresh), 2800)
+          : '',
         automaticCheck
           ? 'The host already ran the registered checks for this candidate. Use these receipts. Do not repeat them, request manual testing, or infer release approval. Follow only a current scoped repair or pending independent check.\n' +
             clipText(JSON.stringify(automaticCheck), 5200)

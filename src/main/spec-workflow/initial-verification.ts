@@ -4,6 +4,7 @@ import {
   type ParsedTaskMdItem,
 } from '../orchestration/spec-task-graph.ts';
 import {isSafeRelativeFilePath} from './scoped-file-path.ts';
+import {permittedFrozenPath} from './local-task-files.ts';
 
 export const loopbackCheck =
   "node -e \"let c=require('node:child_process').spawn(process.execPath,['server.mjs'],{env:{...process.env,PORT:'0'}}),s='';function end(n){c.kill();process.exit(n)}setTimeout(end,10000,1);c.on('exit',()=>end(1));c.stdout.on('data',b=>{s+=b;let m=s.match(/http:[/][/]127[.]0[.]0[.]1:[0-9]+(?=\\s)/);if(m)fetch(m[0],{redirect:'error'}).then(async r=>end(r.status===200&&(await r.text()).trim()?0:1),()=>end(1))})\"";
@@ -259,6 +260,18 @@ export function usesNodeBootstrap(rows: readonly ParsedTaskMdItem[]) {
   );
 }
 
+export function frozenPathIssues(task: ParsedTaskMdItem) {
+  const blocked = task.scope?.filter(file => !permittedFrozenPath(file));
+  return blocked?.length
+    ? [
+        task.id +
+          ' cannot publish these paths: ' +
+          blocked.join(', ') +
+          '. Remove protected outputs from the task scope. Keep existing read-only dependencies as inputs and preserve the executable verification command.',
+      ]
+    : [];
+}
+
 export function bootstrapTaskIssues(
   markdown: string,
   items: readonly ParsedTaskMdItem[],
@@ -296,6 +309,7 @@ export function bootstrapTaskIssues(
   }
   for (const t of rows) {
     const scope = t.scope ?? [];
+    errors.push(...frozenPathIssues(t));
     const upstream = taskDependencies(t, rows);
     if (upstream.has(t.id))
       errors.push(

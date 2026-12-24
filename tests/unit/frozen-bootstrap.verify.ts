@@ -1,4 +1,10 @@
 import {taskPlanErrors} from '../../src/main/spec-workflow/task-plan.ts';
+import {
+  compactDataBuild,
+  compactPlanIssues,
+} from '../../src/main/spec-workflow/compact-acceptance.ts';
+import {runFrozenChecks} from '../../src/main/spec-workflow/frozen-checks.ts';
+import {SandboxProcessRunner} from '../../src/main/verification/sandbox/process-runner.ts';
 import {parseTasksMarkdown} from '../../src/main/orchestration/spec-task-graph.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
@@ -417,6 +423,62 @@ test('frozen suites admit only exact test files and never forward shell fragment
     assert.deepEqual(frozenTestFiles(unit + ' && ' + bad), []);
 });
 
+test('a signed data build must reproduce its exclusive output before the scoped integration assertions run', async () => {
+  const command = 'node build.cjs && node --test tests/data.test.cjs';
+  const markdown = [
+    '- [ ] **Task 1.1.1** Input <!-- id:1.1.1 deps:- owner:core-builder scope:read.cjs,tests/read.test.cjs verify:node --test tests/read.test.cjs -->',
+    '- [ ] **Task 1.2.1** Output <!-- id:1.2.1 deps:1.1.1 owner:core-builder scope:build.cjs,data/out.json,tests/data.test.cjs generated:data/out.json verify:' +
+      command +
+      ' -->',
+  ].join('\n');
+  const read = (md: string) => {
+    const rows = parseTasksMarkdown(md).tasks;
+    return compactDataBuild(rows[1]!, rows);
+  };
+  const build = read(markdown);
+  assert.equal(build?.output, 'data/out.json');
+  assert.equal(
+    read(markdown.replace(command, command + ' && node build.cjs')),
+    undefined,
+  );
+  assert.equal(read(markdown.replace('deps:1.1.1', 'deps:-')), undefined);
+  const locked = markdown.replace(
+    'scope:read.cjs',
+    'scope:package-lock.json,read.cjs',
+  );
+  assert.match(
+    compactPlanIssues(locked, parseTasksMarkdown(locked).tasks).join('\n'),
+    /package-lock\.json/,
+  );
+  await withVerificationDirectory('task-check', async root => {
+    mkdirSync(join(root, 'tests'));
+    mkdirSync(join(root, 'data'));
+    writeFileSync(join(root, 'input.doc'), '42');
+    writeFileSync(
+      join(root, 'build.cjs'),
+      "const fs=require('node:fs');fs.writeFileSync('data/out.json',JSON.stringify({n:+fs.readFileSync('input.doc','utf8')}));",
+    );
+    writeFileSync(
+      join(root, 'tests/data.test.cjs'),
+      "require('node:test')('generated value',()=>require('node:assert/strict').equal(require('../data/out.json').n,42));",
+    );
+    const output = join(root, 'data/out.json');
+    const runner = new SandboxProcessRunner();
+    const verify = () =>
+      runFrozenChecks(runner, root, root, command, 15000, {
+        entry: undefined,
+        entryCard: '',
+        taskTest: command,
+        dataBuild: build,
+      });
+    writeFileSync(output, '{"n":42}');
+    assert.equal((await verify()).exitCode, 0);
+    writeFileSync(output, '{"n":42,"unverified":true}');
+    await assert.rejects(verify, /Generated file differs/);
+    assert.equal(readFileSync(output, 'utf8'), '{"n":42,"unverified":true}');
+  });
+});
+
 test('a formal bootstrap cannot publish local-only builds or detach test owners during revision', () => {
   const plan = [
     '- [ ] **Task 1.1.1** First <!-- id:1.1.1 deps:- scope:package.json,src/a.mjs,tests/a.test.mjs verify:node --test tests/a.test.mjs -->',
@@ -426,6 +488,11 @@ test('a formal bootstrap cannot publish local-only builds or detach test owners 
   const check = (md: string, formal = true) =>
     bootstrapTaskIssues(md, parseTasksMarkdown(md).tasks, formal);
   assert.deepEqual(check(plan), []);
+  const lock = plan.replace('package.json,', 'package.json,package-lock.json,');
+  assert.match(
+    check(lock).join(' '),
+    /1\.1\.1 cannot publish these paths: package-lock\.json/,
+  );
   const concurrent = plan.replace(
     'deps:1.1.2 scope:README.md',
     'deps:1.1.1 scope:index.html',

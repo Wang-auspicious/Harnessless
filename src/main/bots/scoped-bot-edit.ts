@@ -30,6 +30,7 @@ import {
 import {
   browserCases,
   browserTimeoutStep,
+  buildFrozenData,
   diagnoseSavedTimeout,
   runFrozenChecks,
   type FrozenCheckResult,
@@ -64,7 +65,10 @@ import type {
   ISandboxProcessRunner,
 } from '../verification/sandbox/contracts.ts';
 import type {RepositoryEntry} from '../../shared/types.ts';
-import {mentionsFile} from '../spec-workflow/local-task-files.ts';
+import {
+  MAX_FROZEN_FILE_BYTES,
+  mentionsFile,
+} from '../spec-workflow/local-task-files.ts';
 import {checkLocalSources} from '../spec-workflow/local-task-source.ts';
 import {isConfiguredVerifyCommand} from '../../shared/repository-verification.ts';
 import type {ScopedEditReceipt} from '../../shared/scoped-edit-receipt.ts';
@@ -1322,6 +1326,7 @@ async function runScopedEdit(
   } = input;
   const legacyVisual = input.frozen && visualScope(input.frozen, authorized);
   const paths = legacyVisual ? [legacyVisual.test] : authorized;
+  const dataBuild = input.frozen?.dataBuild;
   let modelLabel = 'Bot Dispatch';
   let builderAttestedModel: string | undefined;
   let builderSessionHash: string | undefined;
@@ -1489,6 +1494,7 @@ async function runScopedEdit(
       previous.edits.some(
         edit =>
           !paths.includes(edit.path) ||
+          edit.path === dataBuild?.output ||
           !previous.authorizedPaths.includes(edit.path) ||
           typeof edit.content !== 'string' ||
           Buffer.byteLength(edit.content) > MAX_FILE_BYTES ||
@@ -1542,7 +1548,12 @@ async function runScopedEdit(
     const info = lstatSync(abs, {throwIfNoEntry: false});
     if (
       !samePath(abs, resolve(worktree.worktreePath, path)) ||
-      (info && (!info.isFile() || info.size > MAX_FILE_BYTES))
+      (info &&
+        (!info.isFile() ||
+          info.size >
+            (path === dataBuild?.output
+              ? MAX_FROZEN_FILE_BYTES
+              : MAX_FILE_BYTES)))
     ) {
       return failure(
         'The authorized files must be ordinary text files of at most 128,000 bytes.',
@@ -1588,6 +1599,7 @@ async function runScopedEdit(
     for (const edit of previous?.edits ?? []) {
       proposedSources.set(edit.path, edit.content);
     }
+    if (dataBuild) proposedSources.delete(dataBuild.output);
     const migrations = new Map<string, string>();
     if (input.frozen && !previous) {
       const roots = [...paths, ...(input.frozen.task.inputs ?? [])];
@@ -1731,13 +1743,15 @@ async function runScopedEdit(
       }
     }
 
-    const allowedPaths = paths.filter(file =>
-      input.returnFile
-        ? file === input.returnFile
-        : input.appendTest
-          ? file === input.appendTest
-          : !input.systemRepair ||
-            (input.systemRepair === 'acceptance') === inTestDirectory(file),
+    const allowedPaths = paths.filter(
+      file =>
+        file !== dataBuild?.output &&
+        (input.returnFile
+          ? file === input.returnFile
+          : input.appendTest
+            ? file === input.appendTest
+            : !input.systemRepair ||
+              (input.systemRepair === 'acceptance') === inTestDirectory(file)),
     );
     const nativeSystemPrompt = `You are working inside an isolated Git worktree (${worktree.worktreePath}). Implement the Goal by writing or editing ONLY these exact authorized file path(s) using your native Write/Edit tools: ${allowedPaths.join(', ')}. Do NOT create or modify any file outside the authorized list. If your environment has no file tools, return ONLY a JSON array of {"path":"...","content":"..."} entries.`;
     const toolFreeSystemPrompt =
@@ -1750,7 +1764,9 @@ async function runScopedEdit(
       input.newTaskPlan?.formal ?? formalBootstrap(input.sourceWorkflow);
     const buildInstruction = formalPlan
       ? 'For formal Node work omit generated outputs from scope and use an empty generated array. Plan source files with direct Node or Playwright test commands. Use automated UI assertions. Keep test reports, videos and screenshots out of task scope.'
-      : 'For a local generated page, declare generated only in the final integration task. Scope its outputs, builder and check. Use exactly two direct scripts, e.g. node scripts/build.mjs && node tests/check.mjs. Omit install steps. The local Node check can import playwright and launch headless with executablePath set to process.env.CHROMIUM_PATH. The host supplies the library and installed browser path for this check. Use @playwright/test for registered Playwright suites.';
+      : input.newTaskPlan?.compact && input.newTaskPlan.needsBootstrap
+        ? 'For a new Node project use direct scoped node --test commands. Keep package-lock.json out of scope. Only the last integration task depending on all modules can own one generated JSON. Include the scoped builder, JSON and test in its scope. Use exactly node scripts/build.cjs && node --test tests/integration.test.cjs with the actual paths in the plan, task card and QA plan. Keep page source separate from generated data. The host runs the builder before testing.'
+        : 'For a local generated page, declare generated only in the final integration task. Scope its outputs, builder and check. Use exactly two direct scripts, e.g. node scripts/build.mjs && node tests/check.mjs. Omit install steps. The local Node check can import playwright and launch headless with executablePath set to process.env.CHROMIUM_PATH. The host supplies the library and installed browser path for this check. Use @playwright/test for registered Playwright suites.';
     const originalTasks =
       paths.length === 1 && paths[0]?.endsWith('/tasks.md')
         ? input.draftSources?.get(paths[0])
@@ -1939,7 +1955,9 @@ async function runScopedEdit(
         worktree.worktreePath,
       );
       if (changed.length === 0) return {status: 'none'};
-      const outOfScope = changed.filter(file => !targets.has(file));
+      const outOfScope = changed.filter(
+        file => !targets.has(file) || file === dataBuild?.output,
+      );
       if (outOfScope.length > 0) {
         return {status: 'out_of_scope', files: outOfScope};
       }
@@ -2140,6 +2158,13 @@ async function runScopedEdit(
       input.frozen && (!input.repair || input.systemRepair)
         ? 'Write allowlist (unchanged existing files may be omitted): ' +
           JSON.stringify(allowedPaths)
+        : '',
+      dataBuild
+        ? 'Implement ' +
+          dataBuild.script +
+          ' to generate ' +
+          dataBuild.output +
+          ' deterministically from project inputs. The host runs it in a clean directory and supplies its JSON output to the integration test. Return source edits only. Never hand-author the generated file. Use compact UTF-8 JSON up to 512 KiB. Omit timestamps and absolute paths. No shell, child processes, extra output files or network. Use the project input document directly and preserve evidence. For browser assertions use the installed headless browser via process.env.CHROMIUM_PATH.'
         : '',
       input.frozen &&
       initialization?.scripts?.start &&
@@ -2865,6 +2890,11 @@ async function runScopedEdit(
       'The repair exceeds the diagnosed scope.',
       '修订只能覆盖独立审校确定的缺陷范围。',
     );
+  if (dataBuild && edits.has(dataBuild.output))
+    return failure(
+      'The host generates the data file.',
+      '生成文件由宿主构建，不能手写。',
+    );
   if (edits.size === 0) {
     return failure(
       'The proposal leaves the repository at its original baseline.',
@@ -2970,7 +3000,7 @@ async function runScopedEdit(
       'Git 暂存结果与完整提案不符。',
     );
   }
-  const verifiedTree = (await git.git(path, ['write-tree'])).trim();
+  let verifiedTree = (await git.git(path, ['write-tree'])).trim();
   const patch = await git.git(path, [
     '-c',
     'core.quotepath=false',
@@ -2982,20 +3012,14 @@ async function runScopedEdit(
     verifiedTree,
   ]);
   const testPolicy = await candidateTestPolicy(git, path, baseCommit);
-  if (
-    input.frozen &&
-    !input.repair &&
-    paths.some(p => sources.get(p) === null && !staged.includes(p))
-  )
+  const missing = paths.filter(
+    p =>
+      p !== dataBuild?.output && sources.get(p) === null && !staged.includes(p),
+  );
+  if (input.frozen && !input.repair && missing.length)
     return failure(
-      'Missing frozen deliverables: ' +
-        paths
-          .filter(p => sources.get(p) === null && !staged.includes(p))
-          .join(', '),
-      '缺少冻结交付物：' +
-        paths
-          .filter(p => sources.get(p) === null && !staged.includes(p))
-          .join(', '),
+      'Missing frozen deliverables: ' + missing.join(', '),
+      '缺少冻结交付物：' + missing.join(', '),
     );
   const initialPackage =
     !!initialization?.scripts &&
@@ -3080,6 +3104,64 @@ async function runScopedEdit(
   const timeoutMs = benchmarkModelLocked()
     ? benchmarkTimeoutMs('verify')
     : 120_000;
+  if (dataBuild && sources.get(dataBuild.output) === null) {
+    if (
+      input.repair ||
+      input.systemRepair ||
+      !verificationStillCurrent() ||
+      !(await verifiedCandidateIntact())
+    )
+      return staleVerification();
+    const file = dataBuild.output;
+    let content: string;
+    try {
+      content = await buildFrozenData(runner, path, dataBuild, timeoutMs);
+    } catch (error) {
+      const message = String(error).slice(0, 2000);
+      return failure(
+        'Data build failed: ' + message,
+        '生成数据失败。' + message,
+      );
+    }
+    const target = targets.get(file);
+    if (
+      !target ||
+      !verificationStillCurrent() ||
+      !(await verifiedCandidateIntact()) ||
+      !samePath(target, worktrees.resolveInside(path, file))
+    )
+      return staleVerification();
+    mkdirSync(dirname(target), {recursive: true});
+    writeFileSync(target, content, {flag: 'wx'});
+    edits.set(file, content);
+    await git.git(path, ['--literal-pathspecs', 'add', '--', file]);
+    const builtTree = (await git.git(path, ['write-tree'])).trim();
+    const delta = await git.git(path, [
+      'diff',
+      '--no-ext-diff',
+      '--no-textconv',
+      '--no-renames',
+      verifiedTree,
+      builtTree,
+    ]);
+    if (
+      (await git.git(path, [
+        'diff',
+        '--no-renames',
+        '--name-only',
+        '-z',
+        verifiedTree,
+        builtTree,
+      ])) !==
+        file + '\0' ||
+      protectedTestChanges([file], testPolicy.values()).length ||
+      guardCandidatePatch(delta, [file], paths).length
+    )
+      return failure('Rejected generated data.', '生成数据未通过候选检查。');
+    staged.push(file);
+    verifiedTree = builtTree;
+    if (!(await verifiedCandidateIntact())) return staleVerification();
+  }
   let checked = false;
   let verifyTouchedFiles = false;
   const runCommand = async (checkout: string) => {

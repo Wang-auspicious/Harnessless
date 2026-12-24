@@ -26,6 +26,8 @@ import {turnHostPermission} from '../../src/main/session/project-operation-permi
 import {localTaskPlan} from '../../src/main/spec-workflow/local-task-plan.ts';
 import {requirementDigest} from '../../src/main/spec-workflow/change-package-documents.ts';
 import {WorkspaceSuiteEngine} from '../../src/main/orchestration/workspace-suite-engine.ts';
+import {OrchestrationStore} from '../../src/main/orchestration/store.ts';
+import {initChiefThreadSchema} from '../../src/main/persistence/chief-thread-schema.ts';
 import {ForgeStore} from '../../src/main/persistence/database.ts';
 import {
   planningFiles,
@@ -274,6 +276,7 @@ test('Requirement-to-Spec closed loop enforces BotGroup blocking review, freeze 
     const started = await service.startWorkflow({
       workspacePath: targetWs,
       changeId: 'chg-scan-timeout',
+      repoId: 'scan-repo',
       rawRequest: 'Add bounded scan timeout and SQLite progress checkpoint',
       requirements: [
         {
@@ -522,6 +525,66 @@ test('Requirement-to-Spec closed loop enforces BotGroup blocking review, freeze 
     assert.equal(secondHandoff.createdCount, 0);
     assert.equal(secondHandoff.reusedCount, 2);
     assert.equal(taskAdapter.listTasks().length, 3);
+
+    const orch = new OrchestrationStore(db);
+    initChiefThreadSchema(db);
+    db.exec(
+      "CREATE TABLE v4_master_sessions(id TEXT PRIMARY KEY); INSERT INTO v4_master_sessions VALUES('scan')",
+    );
+    const run = orch.createRun({sessionId: 'scan', objective: 'scan'});
+    const task = orch.createTask({
+      runId: run.id,
+      title: 'scan',
+      spec: 'scan',
+      quality: {workflowId: started.id, stage: 'coding'},
+    });
+    orch.qualityAdmission = () => {};
+    const {dispatch, dispatchCapability} = orch.dispatchTask({
+      runId: run.id,
+      taskId: task.id,
+      providerKey: 'codex',
+      assigneeHandle: 'core-builder',
+      immediateStart: true,
+      frozenCard: {
+        repo: 'scan-repo',
+        workflow: started.id,
+        card: 'task-2',
+        fingerprint: 'prior',
+        owner: 'core-builder',
+        lane: 'business',
+      },
+    });
+    db.prepare(
+      "INSERT INTO chief_threads(id,session_id,source_session_id,repo_id,bot_id,title,goal,mode,status,scope_json,updated_at,orca_task_id,dispatch_id) VALUES('worker','scan','scan','scan-repo','core-builder','scan','scan','single_worker','ready','[]','now',?,?)",
+    ).run(task.id, dispatch.id);
+    db.prepare(
+      "INSERT INTO chief_thread_events(thread_id,kind,data_json,created_at) VALUES('worker','frozen-task-binding',?,'2025-01-01T00:00:00.000Z')",
+    ).run(
+      JSON.stringify({
+        code: 'T1',
+        workflowId: started.id,
+        taskId: 'task-2',
+        frozenAt: '2025-01-01T00:00:00.000Z',
+      }),
+    );
+    const handoff = () =>
+      service.handoffToTasks(started.id, taskAdapter, {sessionId: 'scan'});
+    assert.throws(handoff, /still active/);
+    orch.settleWorkerReport({
+      dispatchCapability,
+      taskId: task.id,
+      dispatchId: dispatch.id,
+      outcome: 'failed',
+      result: {reason: 'obsolete scope'},
+    });
+    const recovered = handoff();
+    assert.deepEqual(recovered.workflow.handedOffTaskIds, ['task-4', 'task-3']);
+    assert.equal(
+      recovered.workflow.freezeManifest?.frozenAt,
+      secondHandoff.workflow.freezeManifest?.frozenAt,
+    );
+    assert.equal(handoff().createdCount, 0);
+    assert.equal(orch.getDispatch(dispatch.id)?.status, 'failed');
   } finally {
     db.close();
     await rm(scratch, {recursive: true, force: true});

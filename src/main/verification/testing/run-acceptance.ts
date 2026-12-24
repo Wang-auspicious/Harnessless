@@ -675,7 +675,7 @@ export class RunAcceptance {
       frozen.frozenAt === workflow.freezeManifest?.frozenAt &&
       frozen.task.owner === 'core-builder' &&
       frozen.taskTest === (frozen.initial?.command ?? frozen.task.verifyCommand)
-        ? frozenTestFiles(frozen.taskTest)
+        ? frozenTestFiles(frozen.dataBuild?.test ?? frozen.taskTest)
         : [];
     const production = scope.filter(file => {
       if (

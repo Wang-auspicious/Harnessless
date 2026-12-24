@@ -1,3 +1,5 @@
+import {mkdirSync, readdirSync} from 'node:fs';
+import {dirname, join, relative, sep} from 'node:path';
 import type {
   ISandboxProcessRunner,
   ProcessRunResult,
@@ -22,6 +24,8 @@ import {
 import {isCompleteTestPass} from '../verification/testing/report.ts';
 import {withVerificationDirectory} from '../verification/sandbox/verification-directory.ts';
 import {frozenTestFiles, nodeTestFiles} from './initial-verification.ts';
+import {stageBuildInputs} from './local-build-inputs.ts';
+import {MAX_FROZEN_FILE_BYTES, readLocalSource} from './local-task-files.ts';
 
 export function requireFrozenBrowserTests(plan: FrozenExecution) {
   for (const command of plan.taskTest?.split(' && ') ?? []) {
@@ -155,6 +159,73 @@ export function assertCompleteNodeTests(cmd: string, stdout: string) {
 
 export type FrozenCheckResult = ProcessRunResult;
 
+export async function buildFrozenData(
+  runner: ISandboxProcessRunner,
+  root: string,
+  build: NonNullable<FrozenExecution['dataBuild']>,
+  timeoutMs: number,
+  signal?: AbortSignal,
+) {
+  if (
+    build.command !== 'node ' + build.script + ' && ' + build.test ||
+    !nodeTestFiles(build.test).length ||
+    build.outputs.length !== 1 ||
+    build.outputs[0] !== build.output ||
+    !build.output.endsWith('.json')
+  )
+    throw Error('Invalid frozen data build.');
+  return withVerificationDirectory('task-check', async cwd => {
+    const staged = stageBuildInputs(root, cwd, build, new Set(), true);
+    if (!staged.inputs.has(build.script))
+      throw Error('Missing frozen builder: ' + build.script);
+    const output = join(cwd, build.output);
+    const dir = dirname(output);
+    mkdirSync(dir, {recursive: true});
+    const result = await runner.run({
+      executable: 'node',
+      args: [
+        '--permission',
+        '--allow-fs-read=' + cwd,
+        '--allow-fs-write=' + (dir === cwd ? output : dir),
+        './' + build.script,
+      ],
+      cwd,
+      extraEnv: {...backgroundTestEnv, TMP: cwd, TMPDIR: cwd, TEMP: cwd},
+      timeoutMs,
+      signal,
+      maxOutputChars: 8192,
+    });
+    if (result.exitCode !== 0 || result.timedOut)
+      throw Error(
+        'Build failed: node ' +
+          build.script +
+          ' (exit ' +
+          result.exitCode +
+          ', timeout ' +
+          result.timedOut +
+          ') ' +
+          (result.stderr || result.stdout).slice(-1800),
+      );
+    staged.validate();
+    for (const entry of readdirSync(cwd, {
+      recursive: true,
+      withFileTypes: true,
+    })) {
+      if (entry.isDirectory()) continue;
+      const file = relative(cwd, join(entry.parentPath, entry.name))
+        .split(sep)
+        .join('/');
+      if (!entry.isFile() || !staged.inputs.has(file))
+        throw Error('Undeclared build output: ' + file);
+    }
+    const content = readLocalSource(cwd, build.output, MAX_FROZEN_FILE_BYTES);
+    const value: unknown = content && JSON.parse(content);
+    if (!content || value === null || typeof value !== 'object')
+      throw Error('Expected a JSON object or array at ' + build.output);
+    return content;
+  });
+}
+
 export async function runFrozenChecks(
   runner: ISandboxProcessRunner,
   cwd: string,
@@ -162,7 +233,7 @@ export async function runFrozenChecks(
   command: string,
   timeoutMs: number,
   plan?: Pick<FrozenExecution, 'entry' | 'entryCard' | 'taskTest'> &
-    Partial<Pick<FrozenExecution, 'testCases' | 'testPilot'>> & {
+    Partial<Pick<FrozenExecution, 'testCases' | 'testPilot' | 'dataBuild'>> & {
       captureNode?: (
         cmd: string,
         result: ProcessRunResult,
@@ -181,9 +252,12 @@ export async function runFrozenChecks(
     runner.runCommandString(cmd, cwd, timeoutMs, [], signal, {
       repositoryRoot,
     });
+  const build = plan?.dataBuild;
+  if (build && plan.taskTest !== build.command)
+    throw Error('Frozen build command changed.');
   const commands = [
     plan?.entry?.http ? undefined : plan?.entry?.command,
-    plan?.taskTest,
+    build?.test ?? plan?.taskTest,
     ...priorTests,
   ].filter((s): s is string => !!s);
   if (plan && commands.some(cmd => !frozenTestFiles(cmd).length))
@@ -192,6 +266,20 @@ export async function runFrozenChecks(
   const check = async (cmd: string): Promise<ProcessRunResult> => {
     const tests = nodeTestFiles(cmd);
     if (tests.length && checks.has(cmd)) {
+      if (build && cmd === build.test) {
+        const generated = await buildFrozenData(
+          runner,
+          cwd,
+          build,
+          timeoutMs,
+          signal,
+        );
+        const saved = readLocalSource(cwd, build.output, MAX_FROZEN_FILE_BYTES);
+        if (saved?.replace(/\r\n/g, '\n') !== generated.replace(/\r\n/g, '\n'))
+          throw Error(
+            'Generated file differs from the frozen candidate: ' + build.output,
+          );
+      }
       const source = checkBackgroundTests(cwd, tests);
       return withBrowserTestRuntime(cwd, source, false, browser => {
         if (!plan?.captureNode && !browser) return run(cmd);
@@ -251,9 +339,12 @@ export async function runFrozenChecks(
           ].join('\n'),
     };
   };
-  const primary = commands.includes(command)
-    ? command.split(' && ')[0]!
-    : command;
+  const primary =
+    build && command === build.command
+      ? build.test
+      : commands.includes(command)
+        ? command.split(' && ')[0]!
+        : command;
   let result = await check(primary);
   const first = result;
   if (!plan || result.exitCode !== 0 || result.timedOut) return result;
@@ -275,7 +366,8 @@ export async function runFrozenChecks(
   }
   for (const cmd of checks) {
     const step = cmd === primary ? first : await check(cmd);
-    if (step !== first) result = combine(cmd, step);
+    if (step !== first)
+      result = combine(build && cmd === build.test ? build.command : cmd, step);
     if (step.exitCode !== 0 || step.timedOut) return result;
     if (!nodeTestFiles(cmd).length) continue;
     assertCompleteNodeTests(cmd, step.stdout);
