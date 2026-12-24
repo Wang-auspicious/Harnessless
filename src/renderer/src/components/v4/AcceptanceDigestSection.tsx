@@ -3,6 +3,7 @@ import {
   useEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactElement,
 } from 'react';
 import type {
@@ -12,7 +13,13 @@ import type {
 } from '../../../../shared/acceptance-digest.ts';
 import {AcceptanceProgress} from './AcceptanceProgress.tsx';
 import {validTestCounts} from '../../../../shared/acceptance-digest.ts';
-import {v4Api, v4Fetch} from '../../api/v4-client.ts';
+import {v4Api, V4ApiError, v4Fetch} from '../../api/v4-client.ts';
+import {
+  getProbeRuns,
+  probeScope,
+  runAcceptanceProbes,
+  subscribeProbeRuns,
+} from '../../store/acceptance-probe-runs.ts';
 import {
   ImageCarouselLightbox,
   type LightboxImageItem,
@@ -25,6 +32,7 @@ import {AcceptanceIssues} from './AcceptanceIssues.tsx';
 type QaTabId = 'overview' | 'text' | 'visual' | 'issues';
 
 export interface AcceptanceDigestSectionProps {
+  readonly candidateCommit?: string;
   readonly sessionPlan?:
     import('../../../../shared/session-plan-types.ts').SessionPlanView | null;
   readonly sessionId: string;
@@ -152,6 +160,7 @@ function CheckStatusGlyph({
 }
 
 export function AcceptanceDigestSection({
+  candidateCommit,
   sessionPlan,
   sessionId,
   language,
@@ -164,14 +173,14 @@ export function AcceptanceDigestSection({
   onOpenFile,
   onOpenDiff,
 }: AcceptanceDigestSectionProps): ReactElement {
-  const [selection, setSelection] = useState('');
+  const runs = useSyncExternalStore(subscribeProbeRuns, getProbeRuns);
+  const latest = runs.find(run => run.sessionId === sessionId);
+  const [selection, setSelection] = useState(latest?.selection ?? '');
   const [saving, setSaving] = useState(false);
   const [digest, setDigest] = useState<AcceptanceDigestPayload | null>(null);
-  const [activeTab, setActiveTab] = useState<QaTabId>('overview');
-  const [liveResults, setLiveResults] = useState<
-    Readonly<Record<string, LiveAcceptanceProbeEntry>>
-  >({});
-  const [runningProbeId, setRunningProbeId] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<QaTabId>(
+    latest?.tab ?? 'overview',
+  );
   const [visualImages, setVisualImages] = useState<
     Readonly<Record<string, string>>
   >({});
@@ -201,6 +210,10 @@ export function AcceptanceDigestSection({
       setDigest(data);
       setError('');
     } catch (err) {
+      if (selection && err instanceof V4ApiError && err.status === 409) {
+        setSelection('');
+        return;
+      }
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
@@ -252,42 +265,6 @@ export function AcceptanceDigestSection({
     };
   }, [activeTab, apiBase, digest?.visualArtifacts]);
 
-  async function runProbe(probeId: string): Promise<void> {
-    setRunningProbeId(probeId);
-    try {
-      const res = await v4Fetch<{result: LiveAcceptanceProbeEntry}>(
-        `${apiBase}/run-probe`,
-        {
-          method: 'POST',
-          body: {probeId},
-        },
-      );
-      setLiveResults(prev => ({...prev, [probeId]: res.result}));
-    } catch (err) {
-      setLiveResults(prev => ({
-        ...prev,
-        [probeId]: {
-          id: probeId,
-          title: probeId,
-          kind: 'cli_api',
-          status: 'failed',
-          exitCode: 1,
-          outputExcerpt: err instanceof Error ? err.message : String(err),
-          ranAt: new Date().toISOString(),
-        },
-      }));
-    } finally {
-      setRunningProbeId(null);
-    }
-  }
-
-  async function runAllProbes(): Promise<void> {
-    if (!digest) return;
-    for (const probe of digest.runnableProbes) {
-      await runProbe(probe.id);
-    }
-  }
-
   if (loading && !digest) {
     return (
       <div className="qa-shell" data-testid="acceptance-digest-loading">
@@ -318,6 +295,30 @@ export function AcceptanceDigestSection({
   }
 
   if (!digest) return <></>;
+
+  const scope = probeScope(sessionId, digest, candidateCommit);
+  const currentRun = runs.find(run => run.scope === scope);
+  const liveResults = currentRun?.results ?? {};
+  const runningProbeId = currentRun?.runningProbeId;
+  const selectedChange = digest.changeId ?? '';
+  function runProbes(ids: readonly string[]) {
+    return runAcceptanceProbes(
+      {
+        sessionId,
+        scope,
+        selection: selectedChange,
+        tab: activeTab === 'text' ? 'text' : 'overview',
+      },
+      ids,
+      async probeId => {
+        const response = await v4Fetch<{result: LiveAcceptanceProbeEntry}>(
+          `${apiBase}/run-probe`,
+          {method: 'POST', body: {probeId}},
+        );
+        return response.result;
+      },
+    );
+  }
 
   // Merge live probe runs into overview checks
   const effectiveChecks: AcceptanceCheckRow[] = digest.overviewChecks.map(
@@ -384,7 +385,7 @@ export function AcceptanceDigestSection({
           ? t(language, '可确认交付', 'Ready for sign-off')
           : t(language, '待验证', 'Pending');
   const needsChange = !digest.changeId && digest.changeIds.length > 1;
-  const unavailable = busy || saving || loading || !!runningProbeId;
+  const unavailable = busy || saving || loading || !!latest?.runningProbeId;
   const canConfirm =
     deliveryReady &&
     !nodePending &&
@@ -506,7 +507,6 @@ export function AcceptanceDigestSection({
             setHumanConfirmed(false);
             setActionMsg('');
             setVisualImages({});
-            setLiveResults({});
             setLightbox(null);
           }}
         >
@@ -605,7 +605,7 @@ export function AcceptanceDigestSection({
                           type="button"
                           className="qa-btn-subtle"
                           disabled={unavailable}
-                          onClick={() => void runProbe(row.probeId!)}
+                          onClick={() => void runProbes([row.probeId!])}
                         >
                           {isRunning ? '运行中…' : '运行'}
                         </button>
@@ -740,7 +740,9 @@ export function AcceptanceDigestSection({
                   type="button"
                   className="qa-btn-subtle"
                   disabled={unavailable}
-                  onClick={() => void runAllProbes()}
+                  onClick={() =>
+                    void runProbes(digest.runnableProbes.map(probe => probe.id))
+                  }
                 >
                   {runningProbeId
                     ? t(language, '实跑中…', 'Running…')
@@ -820,7 +822,7 @@ export function AcceptanceDigestSection({
                         className="qa-btn-subtle"
                         data-testid={`run-live-probe-${probe.id}`}
                         disabled={unavailable}
-                        onClick={() => void runProbe(probe.id)}
+                        onClick={() => void runProbes([probe.id])}
                       >
                         {isRunning ? '运行中…' : res ? '重跑' : '运行'}
                       </button>

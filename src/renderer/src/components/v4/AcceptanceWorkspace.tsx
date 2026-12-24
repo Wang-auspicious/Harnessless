@@ -225,6 +225,7 @@ function CurrentChecks({
       {activeSessionId ? (
         <AcceptanceDigestSection
           sessionPlan={sessionPlan}
+          candidateCommit={verifiedCandidate?.commit}
           key={JSON.stringify([
             activeSessionId,
             verifiedCandidate?.commit,
