@@ -19,6 +19,7 @@ import {
   checkRequirementStageGate,
   isNewRequirementOrGreenfieldRequest,
   limitsExecution,
+  requestedFrozenTask,
   requestsReadyImplementation,
 } from '../../src/main/bots/chief-stage-routing.ts';
 import {
@@ -26,6 +27,23 @@ import {
   getChiefThread,
 } from '../../src/main/bots/chief-thread-tools.ts';
 import {createChiefTools} from '../../src/main/bots/chief-tools.ts';
+
+test('named execution accepts one explicit task and rejects questions, conditions and wider scope', () => {
+  assert.equal(
+    requestedFrozenTask('继续执行 1.2.1，保留当前冻结命令和前两项回执'),
+    '1.2.1',
+  );
+  assert.equal(requestedFrozenTask('Please execute task T42.'), 'T42');
+  for (const message of [
+    '继续执行 1.2.1 吗？',
+    '如果可以就继续执行 1.2.1',
+    '继续执行 1.2.1，保留原命令，等我确认',
+    '只看状态，不要执行 1.2.1',
+    '执行任务 1.2.1 至 1.2.3',
+    'Execute task T42 after approval.',
+  ])
+    assert.equal(requestedFrozenTask(message), undefined, message);
+});
 
 test('automatic dispatch requires an explicit request for all ready local work', () => {
   assert.equal(limitsExecution('只发布 prd.md，保留原提案。'), true);

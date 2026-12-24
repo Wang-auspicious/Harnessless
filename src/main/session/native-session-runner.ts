@@ -99,6 +99,7 @@ import {
   checkRequirementStageGate,
   isPrototypeConfirmedByUser,
   requestsDraftOnly,
+  requestedFrozenTask,
   requestsReadyImplementation,
   limitsExecution,
   permitsLocalHandoff,
@@ -1771,11 +1772,14 @@ export class NativeSessionRunner {
     const requestedWorkflow = post.content.match(/reqwf-[\w-]+/i)?.[0];
     const matchingWorkflow =
       !requestedWorkflow || requestedWorkflow === frozenTasks[0]?.workflowId;
-    const userTaskCodes = assignedCodes(
-      post.content,
-      frozenTasks[0]?.workflowId ?? '',
-      frozenTasks.map(t => t.id),
-    );
+    const requestedTask = requestedFrozenTask(post.content);
+    const userTaskCodes = requestedTask
+      ? [requestedTask]
+      : assignedCodes(
+          post.content,
+          frozenTasks[0]?.workflowId ?? '',
+          frozenTasks.map(t => t.id),
+        );
     const canAdvance =
       !linkedReview &&
       !locked &&
@@ -1790,6 +1794,7 @@ export class NativeSessionRunner {
       );
     const executeBatch =
       canAdvance &&
+      !requestedTask &&
       ((continuing &&
         /^(?:继续|往下做|keep going|continue)[。.!！\s]*$|执行|修复|处理|整改|推进|实现|开发|跑通|做完|implement|execute|fix/i.test(
           post.content.trim(),
@@ -1830,6 +1835,7 @@ export class NativeSessionRunner {
       );
     const projectExecution =
       !locked &&
+      !requestedTask &&
       matchingWorkflow &&
       (deliveryRequest ||
         (!explicitlyLimited &&
@@ -2465,6 +2471,15 @@ export class NativeSessionRunner {
         args: Record<string, unknown>,
         reviewOnly = false,
       ) => {
+        if (
+          requestedTask &&
+          toolName === 'thread_spawn' &&
+          typeof args.orchTaskId === 'string' &&
+          requestedExecutions.get(args.orchTaskId) === 'attempted'
+        )
+          throw Error(
+            'The named task already has a dispatch receipt for this turn. Inspect it without dispatching again.',
+          );
         if (managedProject && !reviewOnly) {
           if (
             toolName === 'thread_spawn' &&
@@ -5473,14 +5488,28 @@ export class NativeSessionRunner {
         }
       };
 
+      const signedHandoff = (id: string | undefined) => {
+        const wf = this.getSpecWorkflows?.()
+          ?.store.list(cwd)
+          .filter(scoped())
+          .find(w => w.id === id);
+        if (
+          wf?.freezeManifest &&
+          wf.humanConfirmed &&
+          wf.status === 'handed_off' &&
+          wf.repoId === session.repoId &&
+          wf.userInput?.sessionId === session.id &&
+          wf.userInput.channelId === post.channelId
+        )
+          return wf;
+      };
       const dispatchMissingExecution = async (
         node: NonNullable<ReturnType<typeof nextNode>>,
+        requestedPlan?: ReturnType<typeof currentPlan>,
       ) => {
         const pre = node.prerequisite;
         if (
           pre?.action !== 'dispatch' ||
-          requestedExecutions.get(pre.orchTaskId) !== 'missing' ||
-          !executeBatch ||
           turn.verificationTaskId ||
           blockedByPrompt ||
           runnable ||
@@ -5493,12 +5522,47 @@ export class NativeSessionRunner {
           (userTaskCodes.length && !userTaskCodes.includes(pre.code))
         )
           return false;
-        const requestedWork =
-          /实现|编码|开发|修复|修正|implement|develop|\bfix\b/i;
-        const restricted =
-          /只验|只查|禁止|暂缓|不要|别改|不得|仅验|限于|\b(?:only|skip|avoid|don't)\b/i;
-        if (!requestedWork.test(post.content) || restricted.test(post.content))
-          return false;
+        if (requestedPlan) {
+          const wf = signedHandoff(pre.workflowId);
+          const verified = frozenBindings(requestedPlan).filter(
+            t =>
+              t.workflowId === pre.workflowId &&
+              t.status === 'completed' &&
+              t.integratedTree &&
+              !t.stale &&
+              !t.writerBusy &&
+              t.acceptance?.state === 'passed',
+          );
+          if (
+            requestedTask !== pre.code ||
+            node.id !== pre.code ||
+            node.status !== 'pending' ||
+            node.stale ||
+            node.integratedTree ||
+            requestedExecutions.has(pre.orchTaskId) ||
+            !wf ||
+            staleTaskBindings(this.store.db, wf).length ||
+            !frozenTasks.some(
+              t => t.bindingId === pre.orchTaskId && t.id === pre.code,
+            ) ||
+            !pre.botId ||
+            !eligibleBots().has(pre.botId) ||
+            node.deps?.some(id => !verified.some(t => t.id === id))
+          )
+            return false;
+        } else {
+          const requestedWork =
+            /实现|编码|开发|修复|修正|implement|develop|\bfix\b/i;
+          const restricted =
+            /只验|只查|禁止|暂缓|不要|别改|不得|仅验|限于|\b(?:only|skip|avoid|don't)\b/i;
+          if (
+            requestedExecutions.get(pre.orchTaskId) !== 'missing' ||
+            !executeBatch ||
+            !requestedWork.test(post.content) ||
+            restricted.test(post.content)
+          )
+            return false;
+        }
 
         const task = this.getSpecWorkflows?.()
           ?.frozenThreadTasks(cwd, session.id)
@@ -5528,7 +5592,6 @@ export class NativeSessionRunner {
             !hostPermission.autonomous('thread_spawn', request))
         )
           return false;
-        requestedExecutions.set(task.taskId, 'attempted');
         let summary: string;
         try {
           const result = await executeHostTool('thread_spawn', request);
@@ -5542,7 +5605,9 @@ export class NativeSessionRunner {
             'The prerequisite did not complete. Do not repeat unchanged work. ' +
             clipText(String(error), 400);
         }
-        lateResults.push({workflowId: pre.workflowId, summary});
+        requestedExecutions.set(task.taskId, 'attempted');
+        if (requestedPlan) localReceipts.push(summary);
+        else lateResults.push({workflowId: pre.workflowId, summary});
         return true;
       };
       const pendingApproval = () =>
@@ -5797,20 +5862,8 @@ export class NativeSessionRunner {
         )
           return;
         const service = this.getSpecWorkflows?.();
-        const wf = service?.store
-          .list(cwd)
-          .filter(scoped())
-          .find(w => w.id === frozenTasks[0]?.workflowId);
-        if (
-          !service ||
-          !wf?.freezeManifest ||
-          !wf.humanConfirmed ||
-          wf.status !== 'handed_off' ||
-          wf.repoId !== session.repoId ||
-          wf.userInput?.sessionId !== session.id ||
-          wf.userInput.channelId !== post.channelId
-        )
-          return;
+        const wf = signedHandoff(frozenTasks[0]?.workflowId);
+        if (!service || !wf) return;
         const stale = staleTaskBindings(this.store.db, wf);
         if (
           !stale.length ||
@@ -6138,6 +6191,23 @@ export class NativeSessionRunner {
         return undefined;
       });
       checkAfterIntegration = true;
+      if (
+        requestedTask &&
+        attemptId === 1 &&
+        !post.attachments.length &&
+        !turn.workerReports?.length &&
+        !confirmation &&
+        !handoffRefresh &&
+        !repairStart &&
+        !automaticCheck &&
+        !localReceipts.length &&
+        canVerifyProject()
+      ) {
+        const view = currentPlan();
+        const node = nextNode(view.phases);
+        if (node && !view.missingTaskCards?.length)
+          await dispatchMissingExecution(node, view);
+      }
       let checkoutNotice = '';
       if (
         registered &&

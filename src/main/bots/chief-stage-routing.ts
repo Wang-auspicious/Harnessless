@@ -95,6 +95,23 @@ export function permitsLocalHandoff(instruction: string): boolean {
   );
 }
 
+export function requestedFrozenTask(instruction: string): string | undefined {
+  const text = instruction.trim().replace(/[。.!！]$/, '');
+  const [request, preserve, ...other] = text.split(/\s*[，,]\s*/);
+  if (
+    !request ||
+    other.length ||
+    (preserve !== undefined &&
+      !/^(?:保留|沿用|保持)(?:当前|原有|原)?(?:冻结)?(?:验收)?命令(?:(?:和|及|、)(?:前[一二两三四五六七八九十\d]+项|已有|原有)?(?:验收)?回执)?$/.test(
+        preserve,
+      ))
+  )
+    return;
+  return /^(?:(?:请(?:你)?|帮我)?(?:继续|开始)?(?:执行|派发|实现|开发)\s*(?:当前)?(?:冻结)?(?:任务|task)?\s*|(?:please )?(?:execute|implement|dispatch|start|continue) (?:frozen )?task )(\d+(?:\.\d+)+|T\d+)$/i.exec(
+    request,
+  )?.[1];
+}
+
 export function requestsReadyImplementation(instruction: string): boolean {
   const text = instruction.trim().replace(/[。.!！]$/, '');
   const chinese =
