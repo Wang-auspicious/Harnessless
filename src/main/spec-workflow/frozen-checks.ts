@@ -226,6 +226,19 @@ export async function buildFrozenData(
   });
 }
 
+export async function verifyFrozenData(
+  runner: ISandboxProcessRunner,
+  cwd: string,
+  build: NonNullable<FrozenExecution['dataBuild']>,
+  timeoutMs: number,
+  signal?: AbortSignal,
+) {
+  const generated = await buildFrozenData(runner, cwd, build, timeoutMs, signal);
+  const saved = readLocalSource(cwd, build.output, MAX_FROZEN_FILE_BYTES);
+  if (saved?.replace(/\r\n/g, '\n') !== generated.replace(/\r\n/g, '\n'))
+    throw Error('Generated file differs from the frozen candidate: ' + build.output);
+}
+
 export async function runFrozenChecks(
   runner: ISandboxProcessRunner,
   cwd: string,
@@ -266,22 +279,13 @@ export async function runFrozenChecks(
   const check = async (cmd: string): Promise<ProcessRunResult> => {
     const tests = nodeTestFiles(cmd);
     if (tests.length && checks.has(cmd)) {
-      if (build && cmd === build.test) {
-        const generated = await buildFrozenData(
-          runner,
-          cwd,
-          build,
-          timeoutMs,
-          signal,
-        );
-        const saved = readLocalSource(cwd, build.output, MAX_FROZEN_FILE_BYTES);
-        if (saved?.replace(/\r\n/g, '\n') !== generated.replace(/\r\n/g, '\n'))
-          throw Error(
-            'Generated file differs from the frozen candidate: ' + build.output,
-          );
-      }
+      const suite = {framework: 'playwright' as const, files: tests};
+      const browserSuite = build?.test === cmd && !!plan?.testPilot?.(suite);
+      if (browserSuite) requireTrustedTestPilot(plan?.testPilot, suite);
+      if (build && cmd === build.test)
+        await verifyFrozenData(runner, cwd, build, timeoutMs, signal);
       const source = checkBackgroundTests(cwd, tests);
-      return withBrowserTestRuntime(cwd, source, false, browser => {
+      return withBrowserTestRuntime(cwd, source, browserSuite, browser => {
         if (!plan?.captureNode && !browser) return run(cmd);
         return withVerificationDirectory('node-proof', async dir => {
           const result = await runner.run({

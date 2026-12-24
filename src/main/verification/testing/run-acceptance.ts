@@ -86,6 +86,7 @@ import {projectFilesCurrent} from '../../spec-workflow/local-task-files.ts';
 import {lstatSync, realpathSync, statSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import type {FrozenExecution} from '../../spec-workflow/frozen-execution.ts';
+import {verifyFrozenData} from '../../spec-workflow/frozen-checks.ts';
 import {
   bootstrapTestFile,
   codingScopeConflict,
@@ -633,6 +634,7 @@ export class RunAcceptance {
             executor: bound.receipt.executor,
             command: bound.receipt.command,
             taskTest: bound.receipt.taskTest,
+            dataBuild: frozen.dataBuild,
             output: redact(bound.receipt.output ?? ''),
             event: bound.receipt.eventId,
           },
@@ -1144,6 +1146,14 @@ export class RunAcceptance {
             key,
             digest,
           );
+          const build = identity.integrated?.dataBuild;
+          const builtSuite = build && suite.files.length === 1 &&
+            build.test === 'node --test ' + suite.files[0] ? build : undefined;
+          if (!reuse && builtSuite) {
+            if (identity.integrated?.taskTest !== builtSuite.command)
+              return conflict('Frozen integration command changed.');
+            await verifyFrozenData(this.runner, checkout, builtSuite, suite.timeoutMs, signal);
+          }
           const report =
             reuse?.result ??
             (await runCandidateTestSuite({
@@ -1151,6 +1161,7 @@ export class RunAcceptance {
               runner: this.runner,
               cwd: checkout,
               plan: suite,
+              frozenBrowserTest: suite.framework === 'playwright' ? builtSuite?.test : undefined,
               signal,
               blockedCommandPatterns: [],
             }));

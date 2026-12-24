@@ -1,6 +1,7 @@
 import {scanWorkspaceFiles} from '../daemon/workspace-browser.ts';
 import {isSafeRelativeFilePath} from './scoped-file-path.ts';
-import {eligibleData} from './local-task-files.ts';
+import {eligibleData, readLocalSource} from './local-task-files.ts';
+import {sha256Text} from '../core/canonical-json.ts';
 import {execFile} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import {open, readdir} from 'node:fs/promises';
@@ -366,8 +367,21 @@ async function probeTestsAndVcs(root: string): Promise<TestsVcsProbeResult> {
     git('rev-parse', '--verify', '--short', 'HEAD'),
     git('status', '--porcelain=v1', '--untracked-files=all'),
   ]);
+  let bootstrapReadmeSha256: string | undefined;
+  if (
+    branch?.trim() === 'harnessless/bootstrap' &&
+    status?.replaceAll('\r\n','\n').trimEnd() === ' D .gitignore\n?? README.md'
+  ) {
+    try {
+      const text = readLocalSource(root, 'README.md');
+      if (text) bootstrapReadmeSha256 = sha256Text(text);
+    } catch {
+      // An unreadable or linked input cannot attest a later checkout.
+    }
+  }
   return {
     ...result,
+    ...(bootstrapReadmeSha256 ? {bootstrapReadmeSha256} : {}),
     isGitRepo: true,
     branch: branch?.trim() || null,
     headSha: head?.trim() || null,
