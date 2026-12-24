@@ -108,6 +108,37 @@ export function sourceMessages(w: Binding) {
     return {version: v.version, text};
   });
 }
+export function repairConfirmation(
+  db: DatabaseSync,
+  sessionId: string,
+  channelId: string,
+  text: string,
+) {
+  if (!text.startsWith('决策确认：')) return;
+  const row = db
+    .prepare(
+      `SELECT json_extract(payload_json,'$.workflowId') workflowId,
+              json_extract(payload_json,'$.repairRound') round,
+              json_extract(payload_json,'$.chosenOptionId') choice
+         FROM session_journal_entries
+        WHERE session_id=? AND channel_id=? AND kind='decision_prompt'
+          AND status='resolved' AND superseded_by_attempt_id IS NULL
+          AND json_extract(payload_json,'$.decidedBy')='user'
+          AND json_extract(payload_json,'$.repairRound')>0
+          AND json_extract(payload_json,'$.chosenOptionId') IN ('repair-once','pause')
+          AND '决策确认：'||json_extract(payload_json,'$.chosenLabel')||char(10)||
+              '问题：'||json_extract(payload_json,'$.question')=?
+        ORDER BY seq DESC LIMIT 1`,
+    )
+    .get(sessionId, channelId, text);
+  if (
+    row &&
+    typeof row.workflowId === 'string' &&
+    typeof row.round === 'number'
+  )
+    return {workflowId: row.workflowId, round: row.round, choice: row.choice};
+}
+
 export function bindInput(
   db: DatabaseSync,
   w: Binding,
@@ -141,6 +172,12 @@ export function bindInput(
       w.workspacePath,
     );
     if (last.position >= next.position) invalid('SOURCE_ORDER');
+    // A host-posted repair choice must not restart requirements review.
+    if (
+      repairConfirmation(db, sessionId, channelId, next.text)?.workflowId ===
+      w.id
+    )
+      return prior;
     checkInputSize(messages.map(x => x.text).join('\n') + '\n' + next.text);
   }
   const v: UserInputVersion = {

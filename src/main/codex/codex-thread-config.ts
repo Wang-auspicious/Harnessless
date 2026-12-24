@@ -22,10 +22,10 @@ const RESTRICTED_CODEX_FEATURES = [
   'skill_mcp_dependency_install',
 ];
 
-export function restrictedCodexLaunchArgs(readOnlyShell: boolean): string[] {
+export function restrictedCodexLaunchArgs(allowScopedShell: boolean): string[] {
   return [
     ...['shell_tool', 'unified_exec'].flatMap(feature => [
-      readOnlyShell ? '--enable' : '--disable',
+      allowScopedShell ? '--enable' : '--disable',
       feature,
     ]),
     ...RESTRICTED_CODEX_FEATURES.flatMap(feature => ['--disable', feature]),

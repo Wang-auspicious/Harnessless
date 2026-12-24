@@ -6,6 +6,7 @@ import {initChiefThreadSchema} from '../../src/main/persistence/chief-thread-sch
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  alignBrowserTitles,
   parseFileEdits,
   prepareNodeTestMigration,
   retainsNodeMigration,
@@ -14,12 +15,81 @@ import {
   reportedMissingDraft,
 } from '../../src/main/bots/scoped-bot-edit.ts';
 import {
+  advanceRepairBase,
   dependencySource,
+  reportedSourceDefect,
   parseRecovery,
   recoveryAdmission,
   reserveRecovery,
   recoveryHash,
 } from '../../src/main/bots/frozen-recovery.ts';
+
+test('a repaired thread keeps the verified base across retries and rejects stale dispatches', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    initChiefThreadSchema(db);
+    db.exec(
+      "CREATE TABLE v4_master_sessions(id TEXT PRIMARY KEY); INSERT INTO v4_master_sessions VALUES('s'); INSERT INTO chief_threads(id,session_id,repo_id,bot_id,title,goal,mode,status,scope_json,updated_at,dispatch_id,base_commit) VALUES ('a','s','p','builder','task','g','coding','running','[]','now','d2','old')",
+    );
+    assert.equal(advanceRepairBase(db, 'a', 'd1', 'old', 'wrong'), false);
+    assert.equal(advanceRepairBase(db, 'a', 'd2', 'old', 'new'), true);
+    assert.equal(advanceRepairBase(db, 'a', 'd2', 'old', 'wrong'), false);
+    assert.equal(
+      db.prepare("SELECT base_commit FROM chief_threads WHERE id='a'").get()
+        ?.base_commit,
+      'new',
+    );
+  } finally {
+    db.close();
+  }
+});
+
+test('QA source repair binds the exact request, revision, owner and production file', () => {
+  const rev = 'a'.repeat(40);
+  const key = rev + ' 1.2 REQ-03 src/app.js';
+  const request = 'CHECK ' + key;
+  const check = (line: string, scope = ['src/app.js']) =>
+    reportedSourceDefect(
+      request,
+      'FAIL ' + line + '\nObserved mismatch',
+      rev,
+      '1.2',
+      ['REQ-03'],
+      scope,
+    );
+  assert.deepEqual(check(key), {
+    requirement: 'REQ-03',
+    file: 'src/app.js',
+    reason: 'Observed mismatch',
+  });
+  assert.equal(check(key.replace(rev, 'b'.repeat(40))), undefined);
+  assert.equal(check(key, []), undefined);
+  assert.equal(check(key.replace('1.2', '1.3')), undefined);
+  const testKey = key.replace('app.js', 'app.test.js');
+  assert.equal(
+    reportedSourceDefect(
+      'CHECK ' + testKey,
+      'FAIL ' + testKey + '\nMismatch',
+      rev,
+      '1.2',
+      ['REQ-03'],
+      ['src/app.test.js'],
+    ),
+    undefined,
+  );
+});
+
+test('new Playwright declarations bind only an exact unique AC id and title without altering assertions', () => {
+  const mapping = {'AC-01': 'loads'};
+  const line = 'test("AC-01 loads",()=>expect("AC-01 loads").toBeTruthy());';
+  assert.equal(
+    alignBrowserTitles(line, mapping),
+    'test("loads",()=>expect("AC-01 loads").toBeTruthy());',
+  );
+  assert.equal(alignBrowserTitles(line, {'AC-02': 'loads'}), line);
+  const duplicate = line + 'test("loads",()=>{});';
+  assert.equal(alignBrowserTitles(duplicate, mapping), duplicate);
+});
 
 test('migration rebases only declared Node imports into a new matching test', () => {
   const original = [
@@ -163,6 +233,23 @@ test('frozen proposal distinguishes no output, blockers and a real subset edit',
     assert.equal(reportedMissingDraft(reason, [draft]), undefined);
   source.set('src/new.js', null);
   assert.deepEqual(parse(edit), {reason: 'MISSING_SOURCE_FILE: src/new.js'});
+  const prior = new Map([
+    ['src/new.js', 'export const x=1'],
+    ['outside.js', 'no'],
+  ]);
+  const revise = () =>
+    parseFileEdits(edit, source, false, true, undefined, undefined, prior);
+  assert.deepEqual(revise(), {
+    edits: new Map([
+      ['src/a.js', 'x\r\ny'],
+      ['src/new.js', 'export const x=1'],
+    ]),
+  });
+  source.set('tests/new.test.js', null);
+  prior.set('tests/new.test.js', 'test.skip()');
+  assert.deepEqual(revise(), {
+    reason: 'MISSING_SOURCE_FILE: tests/new.test.js',
+  });
 });
 
 test('saved test suffix resolves repeated anchors without changing the committed baseline', () => {

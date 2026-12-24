@@ -6,6 +6,7 @@ import {
   compactPlanIssues,
 } from './compact-acceptance.ts';
 import {draftScope} from './acceptance-draft.ts';
+import {findingFile} from './review-scope.ts';
 import {
   parseDocFrontmatter,
   testEnvironmentIssue,
@@ -61,7 +62,13 @@ export function draftDocumentWorkflow<
 
 type ReviewHistory = readonly Pick<
   RequirementSpecWorkflow['reviewRounds'][number],
-  'reviewStage' | 'outcome' | 'documentDigest' | 'specDigest' | 'round'
+  | 'reviewStage'
+  | 'outcome'
+  | 'documentDigest'
+  | 'specDigest'
+  | 'round'
+  | 'requirementDigest'
+  | 'panelComplete'
 >[];
 
 export function reviewRepairCount(rounds: ReviewHistory) {
@@ -70,7 +77,13 @@ export function reviewRepairCount(rounds: ReviewHistory) {
   const rejected = new Set<string | number>();
   for (let i = rounds.length - 1; i >= 0; i--) {
     const r = rounds[i]!;
-    if (r.reviewStage !== last.reviewStage || r.outcome === 'partial') continue;
+    if (r.requirementDigest !== last.requirementDigest) break;
+    if (
+      r.reviewStage !== last.reviewStage ||
+      r.outcome === 'partial' ||
+      r.panelComplete === false
+    )
+      continue;
     if (r.outcome === 'approved') break;
     const digest =
       r.reviewStage === 'spec'
@@ -168,7 +181,9 @@ export function currentCardCompilation(
     !/^[a-f0-9]{64}$/.test(digest) ||
     decision === 'pending' ||
     decision === 'pause' ||
-    (reviewBudgetExhausted(workflow.reviewRounds) && decision !== 'repair-once')
+    (reviewBudgetExhausted(workflow.reviewRounds) &&
+      workflow.reviewRounds.at(-1)?.chiefDecision?.verdict !== 'repair' &&
+      decision !== 'repair-once')
   )
     return false;
   return cardCompilation(workflow)?.digest === digest;
@@ -276,12 +291,46 @@ export function draftDocumentAuthor(relative: string) {
   return undefined;
 }
 
+export function pendingTaskRevision(
+  workflow: RequirementSpecWorkflow,
+  target: string,
+) {
+  const last = workflow.reviewRounds.at(-1);
+  if (
+    workflow.status !== 'changes_requested' ||
+    last?.reviewStage !== 'tasks_and_test' ||
+    last.outcome !== 'changes_requested'
+  )
+    return;
+  const prefix = 'docs/changes/' + workflow.changeId + '/';
+  const qa = target === prefix + 'test.md';
+  if (!qa && !target.startsWith(prefix + 'tasks/')) return;
+  for (const f of workflow.critiqueFindings) {
+    if (f.severity !== 'blocking' || f.status !== 'open' || f.resolution)
+      continue;
+    const file = findingFile(workflow.changeId, f);
+    if (last.authorEdits?.[file]) continue;
+    if (
+      file === prefix + 'tasks.md' ||
+      (qa && file.startsWith(prefix + 'tasks/'))
+    )
+      return file;
+  }
+}
+
 export function draftAuthorScope(
   workflow: RequirementSpecWorkflow,
   bot: unknown,
   files: readonly string[],
 ) {
   if (files.length !== 1 || !draftDocumentWorkflow([workflow], files))
+    return false;
+  const last = workflow.reviewRounds?.at(-1);
+  if (
+    workflow.status === 'changes_requested' &&
+    last?.chiefDecision?.verdict === 'repair' &&
+    last.authorEdits?.[files[0]!]
+  )
     return false;
   const prefix = 'docs/changes/' + workflow.changeId + '/';
   const path = files[0]!.slice(prefix.length);
@@ -297,6 +346,7 @@ export function draftAuthorScope(
   if (path === 'design.md') return bot === 'architect-lead';
   if (workflow.triage?.requiresDesignDoc && !has('design.md')) return false;
   if (path.startsWith('specs/')) return bot === 'architect-lead';
+  if (pendingTaskRevision(workflow, files[0]!)) return false;
   if (
     !existing.some(file => file.endsWith('/spec.md')) ||
     !currentSpecificationApproved(workflow)
@@ -403,6 +453,26 @@ export function checkDraftDocument(
   }
   if (path.endsWith('/tasks.md')) {
     const parsed = parseTasksMarkdown(text, basename(dirname(path)));
+    const last = workflow?.reviewRounds.at(-1);
+    if (
+      workflow?.status === 'changes_requested' &&
+      last?.reviewStage === 'tasks_and_test' &&
+      last.outcome === 'changes_requested' &&
+      formalBootstrap(workflow)
+    ) {
+      const original = last.baseline?.find(d => d.file === path);
+      if (original) {
+        const prior = parseTasksMarkdown(original.content, workflow.changeId);
+        const retained = new Set(parsed.tasks.map(t => t.id));
+        const missing = prior.tasks.filter(t => !retained.has(t.id));
+        if (!prior.errors.length && missing.length)
+          errors.push(
+            '修订遗漏了已评审任务 ' +
+              missing.map(t => t.id).join('、') +
+              '。请基于完整清单定向修改，保留其余任务及依赖关系。',
+          );
+      }
+    }
     if (workflow?.triage?.tier === 'T1')
       errors.push(...compactPlanIssues(text, parsed.tasks));
     errors.push(

@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {test} from 'node:test';
 import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
 import {ForgeStore} from '../../src/main/persistence/database.ts';
+import {OrchestrationStore} from '../../src/main/orchestration/store.ts';
 import type {LocalCliInvokeRequest} from '../../src/main/providers/local-cli-discovery.ts';
 import {SessionJournalStore} from '../../src/main/session/session-journal-store.ts';
 import {
@@ -29,6 +30,115 @@ function initTempGitRepo(root: string, name: string): string {
   git('commit', '-qm', 'init');
   return dir;
 }
+
+test('a verified replay retires only its matching pending decision and cannot record a user choice', () => {
+  const store = new ForgeStore(':memory:');
+  try {
+    const {db} = store;
+    const journal = new SessionJournalStore(store);
+    const orch = new OrchestrationStore(db);
+    const run = orch.createRun({sessionId: 's', objective: 'replay'});
+    const task = orch.createTask({runId: run.id, title: 'entry', spec: 'test'});
+    const dispatch = () =>
+      orch.dispatchTask({
+        runId: run.id,
+        taskId: task.id,
+        providerKey: 'codex',
+        assigneeHandle: 'worker',
+        immediateStart: true,
+        retryFailed: true,
+      });
+    const failed = dispatch();
+    orch.settleWorkerReport({
+      dispatchCapability: failed.dispatchCapability,
+      taskId: task.id,
+      dispatchId: failed.dispatch.id,
+      outcome: 'failed',
+      result: {reason: 'blocked'},
+    });
+    db.exec(`INSERT INTO v4_master_sessions(id,title,mode,execution_mode,workspace_path,hub_id,repo_id,stage,created_at,updated_at)
+      VALUES('s','session','team','local','project','hub','repo','executing','now','now')`);
+    db.prepare(
+      `INSERT INTO chief_threads(id,session_id,channel_id,repo_id,bot_id,title,goal,mode,status,scope_json,updated_at,orca_task_id)
+      VALUES('thread','s','ch','repo','core-builder','entry','g','coding','ready','[]','now',?)`,
+    ).run(task.id);
+    const ask = (code: string, signed = false) =>
+      journal.appendEntry({
+        sessionId: 's',
+        channelId: 'ch',
+        turnId: 'turn',
+        attemptId: 1,
+        kind: 'decision_prompt',
+        itemKey: code + signed,
+        status: 'pending',
+        payload: {
+          question: 'Task ' + code + ' 的测试依赖如何处理？',
+          summary: 'tests/ui.test.mjs 依赖 Playwright',
+          workflowId: 'wf',
+          options: [{id: 'open', label: '重开', requiresSignature: signed}],
+        },
+      });
+    const old = ask('1.1.2'),
+      other = ask('1.2.1'),
+      signature = ask('1.1.2', true);
+    const grant = {
+      via: 'trusted-window',
+      at: new Date().toISOString(),
+      browserTest: 'tests/ui.test.mjs',
+      tree: 'tree',
+      digest: 'proof',
+    };
+    db.prepare(
+      `INSERT INTO orch_coding_budget(dispatch,task,project,workflow,card,fingerprint,owner,lane,failure,grant_reason,grant_detail)
+      VALUES(?,?,'repo','wf','card','f','core-builder','business','blocked','replay',?)`,
+    ).run(failed.dispatch.id, task.id, JSON.stringify(grant));
+    const retried = dispatch();
+    const event = (kind: string, data: unknown) =>
+      db
+        .prepare(
+          "INSERT INTO chief_thread_events(thread_id,kind,data_json,created_at) VALUES('thread',?,?,?)",
+        )
+        .run(kind, JSON.stringify(data), new Date().toISOString());
+    event('worker-replay', {
+      dispatchId: retried.dispatch.id,
+      source: {digest: 'proof'},
+    });
+    event('frozen-integration', {
+      workflowId: 'wf',
+      taskId: 'card',
+      code: '1.1.2',
+      fingerprint: 'f',
+      frozenAt: '2000',
+      tree: 'tree',
+      verification: {exitCode: 0},
+    });
+    assert.deepEqual(journal.retireVerifiedBlockers('s'), []);
+    orch.settleWorkerReport({
+      dispatchCapability: retried.dispatchCapability,
+      taskId: task.id,
+      dispatchId: retried.dispatch.id,
+      outcome: 'succeeded',
+      result: {},
+    });
+    assert.deepEqual(
+      journal.retireVerifiedBlockers().map(e => e.entryId),
+      [old.entryId],
+    );
+    assert.deepEqual(journal.retireVerifiedBlockers(), []);
+    assert.deepEqual(
+      journal.pendingDecisions('s', 'ch').map(e => e.entryId),
+      [signature.entryId, other.entryId],
+    );
+    const stale = journal.resolveDecisionEntry('s', old.entryId, {
+      optionId: 'open',
+    });
+    assert.equal(stale?.alreadyResolved, true);
+    assert.equal(stale?.payload.chosenOptionId, undefined);
+    assert.equal(stale?.payload.decidedBy, undefined);
+  } finally {
+    store.close();
+  }
+});
 
 test('SessionJournalStore enforces monotonic seq and idempotent in-place stream upserts', () => {
   const store = new ForgeStore(':memory:');

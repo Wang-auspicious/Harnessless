@@ -1,12 +1,19 @@
-import {lstatSync, readFileSync} from 'node:fs';
+import {browserLock, missingBrowserLock} from './sandbox/browser-lock.ts';
+import {lstatSync} from 'node:fs';
 import {join} from 'node:path';
 import {bootstrapTestFile} from '../spec-workflow/initial-verification.ts';
 import {sha256Text} from '../core/canonical-json.ts';
 import type {TestPlan} from '../../shared/testing-types.ts';
 import {readTestPolicy, TEST_POLICY_PATH} from './testing/qa-lead.ts';
 import {executeTestSuite, unexecutedTestReport} from './testing/executor.ts';
+import {testPilotEnabled} from './testing/bot-verification.ts';
 import {withOfflineNpmPreparation} from '../git/scoped-npm-preparation.ts';
 import {observeScopedFiles} from '../git/scoped-file-observer.ts';
+import {
+  checkBackgroundTests,
+  projectManagesDependencies,
+  withBrowserTestRuntime,
+} from './sandbox/chromium.ts';
 import type {TaskGitCandidate} from '../git/task-git-candidate.ts';
 
 const testConfig =
@@ -76,9 +83,11 @@ export async function runCandidateTestSuite(
   input: Parameters<typeof executeTestSuite>[0],
 ) {
   const {cwd, plan, runner, signal} = input;
-  const execute = async () => {
+  if (!testPilotEnabled(input.target ? undefined : input.testPilot, plan))
+    return executeTestSuite(input);
+  const execute = async (browser?: string) => {
     const checked = await observeScopedFiles(cwd, plan.files, () =>
-      executeTestSuite(input),
+      executeTestSuite(input, browser),
     );
     return checked.touched
       ? {
@@ -93,14 +102,25 @@ export async function runCandidateTestSuite(
         }
       : checked.result;
   };
+  if (
+    (plan.framework === 'node' || plan.framework === 'playwright') &&
+    !projectManagesDependencies(cwd)
+  ) {
+    try {
+      const playwright = plan.framework === 'playwright';
+      const source = checkBackgroundTests(cwd, plan.files, playwright);
+      return await withBrowserTestRuntime(cwd, source, playwright, execute);
+    } catch (error) {
+      return unexecutedTestReport(plan, String(error).slice(0, 800));
+    }
+  }
   const jsPackage =
     plan.framework === 'vitest' ||
     plan.framework === 'jest' ||
     plan.framework === 'playwright';
   if (
     !jsPackage ||
-    lstatSync(join(cwd, 'node_modules'), {throwIfNoEntry: false}) ||
-    process.env['HARNESSLESS_ALLOW_TRUSTED_TESTPILOT'] !== '1'
+    lstatSync(join(cwd, 'node_modules'), {throwIfNoEntry: false})
   )
     return execute();
   let provisionedLock: Buffer | undefined;
@@ -113,27 +133,14 @@ export async function runCandidateTestSuite(
       throwIfNoEntry: false,
     })?.isFile()
   ) {
-    const pin = process.env['HARNESSLESS_TESTPILOT_NPM_PIN'];
-    const path = process.env['HARNESSLESS_TESTPILOT_NPM_LOCK'];
-    if (
-      path &&
-      pin &&
-      plan.framework === 'playwright' &&
-      lstatSync(join(cwd, 'package.json'), {throwIfNoEntry: false})?.isFile()
-    ) {
-      const lock = readFileSync(path);
-      const pkg = readFileSync(join(cwd, 'package.json'), 'utf8').trim();
-      if (pin === sha256Text(pkg + '\n' + lock.toString('utf8'))) {
-        provisionedLock = lock;
-        provisionedManifest = manifest =>
-          pinnedBrowserManifest(manifest, lock, pin);
-      }
+    const inputLock = plan.framework === 'playwright' && browserLock(cwd);
+    if (inputLock) {
+      const {lock, pin} = inputLock;
+      provisionedLock = lock;
+      provisionedManifest = manifest =>
+        pinnedBrowserManifest(manifest, lock, pin);
     }
-    if (!provisionedLock)
-      return unexecutedTestReport(
-        plan,
-        'Framework dependencies require the target repository npm lockfile or a pre-provisioned checkout.',
-      );
+    if (!provisionedLock) return unexecutedTestReport(plan, missingBrowserLock);
   }
   try {
     return await withOfflineNpmPreparation({

@@ -122,10 +122,11 @@ export function permittedSource(file: string) {
 export function projectFilesCurrent(
   root: string,
   files: Readonly<Record<string, string>>,
+  permitted: (file: string) => boolean = permittedSource,
 ) {
   try {
     return Object.entries(files).every(([file, sha]) => {
-      if (!permittedSource(file)) return false;
+      if (!permitted(file)) return false;
       const source = readLocalSource(root, file, 512 * 1024);
       return source !== null && sha256Text(source) === sha;
     });

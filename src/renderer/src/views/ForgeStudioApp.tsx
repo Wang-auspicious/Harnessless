@@ -510,8 +510,21 @@ export function ForgeStudioApp(): ReactElement {
   const [focusedFlowTask, setFocusedFlowTask] = useState<DrawerTaskItem | null>(
     null,
   );
+  const [focusedFlowNodeId, setFocusedFlowNodeId] = useState<string | null>(
+    null,
+  );
+  const [focusedChatPostId, setFocusedChatPostId] = useState<string | null>(
+    null,
+  );
+  const preserveJumpFocusRef = useRef(false);
   useEffect(() => {
+    if (preserveJumpFocusRef.current) {
+      preserveJumpFocusRef.current = false;
+      return;
+    }
     setFocusedFlowTask(null);
+    setFocusedFlowNodeId(null);
+    setFocusedChatPostId(null);
   }, [activeSessionId]);
   const [loopsResetKey, setLoopsResetKey] = useState(0);
   const [activeThreadRootId, setActiveThreadRootId] = useState<string | null>(
@@ -3334,9 +3347,10 @@ export function ForgeStudioApp(): ReactElement {
                       setBgDrawerOpen(true);
                     }}
                     focusPostId={
-                      navHistory[navCursor]?.sessionId === activeSessionId
+                      focusedChatPostId ??
+                      (navHistory[navCursor]?.sessionId === activeSessionId
                         ? navHistory[navCursor]?.chatAnchor?.postId
-                        : undefined
+                        : undefined)
                     }
                   />
                 );
@@ -3600,12 +3614,55 @@ export function ForgeStudioApp(): ReactElement {
                 onOpenInbox={() => setActiveNav('attention')}
                 sessionPlan={sessionPlan}
                 projectTitle={detail?.session.title}
-                onOpenTaskFlow={(sid, task) => {
-                  setFocusedFlowTask(task ?? null);
-                  setActiveSessionId(sid);
-                  void loadSessionDetail(sid);
+                workspaceName={
+                  detail?.session.projectName ||
+                  detail?.session.workspacePath
+                    ?.trim()
+                    .replace(/[\\/]+$/, '')
+                    .split(/[\\/]/)
+                    .pop()
+                }
+                sessionCreatedAt={detail?.session.createdAt}
+                sessionUpdatedAt={detail?.session.updatedAt}
+                sessionPosts={detail?.posts ?? []}
+                bots={botSidebarSummary?.bots ?? []}
+                onOpenTaskFlow={(sid, target) => {
+                  preserveJumpFocusRef.current = sid !== activeSessionId;
+                  setFocusedFlowTask(target?.task ?? null);
+                  setFocusedFlowNodeId(
+                    target?.flowNodeId ??
+                      target?.checkpointId ??
+                      target?.task?.id ??
+                      null,
+                  );
+                  if (sid !== activeSessionId) {
+                    setActiveSessionId(sid);
+                    void loadSessionDetail(sid);
+                  }
                   setActiveNav('chat');
                   openInspectorTab('dag');
+                }}
+                onOpenTaskConversation={(sid, target) => {
+                  preserveJumpFocusRef.current = sid !== activeSessionId;
+                  if (sid !== activeSessionId) {
+                    setActiveSessionId(sid);
+                    void loadSessionDetail(sid);
+                  }
+                  setActiveNav('chat');
+                  if (target?.channelId) {
+                    setActiveChannel(target.channelId);
+                  }
+                  if (target?.threadId) {
+                    setFocusedChatPostId(target.postId ?? null);
+                    openInspectorTab('thread', {threadId: target.threadId});
+                    return;
+                  }
+                  if (target?.parentPostId) {
+                    setFocusedChatPostId(target.postId ?? target.parentPostId);
+                    openInspectorTab('thread', {threadId: target.parentPostId});
+                    return;
+                  }
+                  setFocusedChatPostId(target?.postId ?? null);
                 }}
                 onOpenMeeting={id => openSuiteRecord('meetings', id)}
                 onBackToChat={() => setActiveNav('chat')}
@@ -3857,7 +3914,9 @@ export function ForgeStudioApp(): ReactElement {
               twinGraph={twinGraph}
               sessionPlan={sessionPlan}
               focusedFlowTask={focusedFlowTask}
+              focusedFlowNodeId={focusedFlowNodeId}
               onClearFocusedFlowTask={() => setFocusedFlowTask(null)}
+              onClearFocusedFlowNode={() => setFocusedFlowNodeId(null)}
             />
           </Suspense>
         </RecoverableErrorBoundary>

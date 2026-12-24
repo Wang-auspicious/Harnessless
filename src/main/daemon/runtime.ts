@@ -36,6 +36,7 @@ import {
   setActiveEventLoopWatchdog,
 } from './event-loop-watchdog.ts';
 import {ForgeHttpServer} from './http-router.ts';
+import {disposeSpecWatchersForMaster} from './v4-routes.ts';
 import {OutboxWorker} from './outbox-worker.ts';
 import {
   acquireRuntimeOwnership,
@@ -255,6 +256,7 @@ export class ForgeRuntime {
     this.master.sessionRunner.turnMachine.reconcileInterruptedOnStartup(
       'Process restarted before turn completed',
     );
+    this.master.sessionRunner.journalStore.retireVerifiedBlockers();
     this.master.botGroups.recoverOnStartup();
     this.master.sessionRunner.restoreHostPrompts(
       (sessionId, noticePostId) =>
@@ -339,6 +341,7 @@ export class ForgeRuntime {
   }
 
   private async stopOwnedRuntime(): Promise<void> {
+    disposeSpecWatchersForMaster(this.master);
     executionBudget(this.store).close();
     await this.master.sessionRunner.close();
     await closeClaudeTerminals();

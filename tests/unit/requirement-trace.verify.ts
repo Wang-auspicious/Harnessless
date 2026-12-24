@@ -1,7 +1,15 @@
 import {
   acceptanceRevision,
+  inheritDraftCoverage,
   acceptancePlanBlock,
+  acceptanceResolutions,
+  disputedChecks,
 } from '../../src/main/spec-workflow/acceptance-draft.ts';
+import {
+  createDocAnnotation,
+  recordAnnotationReview,
+} from '../../src/main/spec-workflow/doc-review-annotations.ts';
+import {repairConfirmation} from '../../src/main/spec-workflow/user-input.ts';
 import {
   readSourceCheck,
   reviewToken,
@@ -15,6 +23,7 @@ import {join} from 'node:path';
 import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
 import {
   extractAtoms,
+  normalizeSourceLabels,
   requireTrace,
   traceInputs,
   workerObligations,
@@ -54,6 +63,40 @@ test('source decisions, atomic coverage and evidence are bound to the original p
       rawRequest: 'Reserve',
       sourcePost: await post(text),
     });
+    const journal = host.master.sessionRunner.journalStore;
+    const decision = journal.upsertStreamItem({
+      sessionId: session.id,
+      channelId,
+      turnId: 'technical-review',
+      attemptId: 1,
+      kind: 'decision_prompt',
+      itemKey: 'repair',
+      status: 'pending',
+      payload: {
+        workflowId: original.id,
+        repairRound: 3,
+        question: '已修订 2 次，是否再修订一次？',
+        options: [{id: 'repair-once', label: '追加一次定向修订与复评'}],
+      },
+    });
+    journal.resolveDecisionEntry(session.id, decision.entryId, {
+      optionId: 'repair-once',
+    });
+    const textChoice =
+      '决策确认：追加一次定向修订与复评\n问题：已修订 2 次，是否再修订一次？';
+    const choice = (input: string) =>
+      repairConfirmation(service.store.db, session.id, channelId, input);
+    assert.deepEqual(choice(textChoice), {
+      workflowId: original.id,
+      round: 3,
+      choice: 'repair-once',
+    });
+    assert.equal(choice(textChoice + '\n补充说明：先别改'), undefined);
+    const confirmation = await post(textChoice);
+    assert.equal(
+      service.recordUserInput(original.id, confirmation).userInput?.digest,
+      original.userInput?.digest,
+    );
     const next = service.recordUserInput(
       original.id,
       await post('Remove email from scope.'),
@@ -72,6 +115,30 @@ test('source decisions, atomic coverage and evidence are bound to the original p
         raw,
         '```',
       ].join('\n');
+    for (const malformed of [
+      '',
+      prd(lines) + '\n' + prd(lines),
+      prd(lines) + '\n```source-map',
+    ]) {
+      const result = extractAtoms(next, malformed);
+      assert.deepEqual(
+        result.issues.map(i => i.code),
+        ['SOURCE_MAP'],
+      );
+      assert.equal(result.atoms.length, 0);
+    }
+    const labels = {
+      ...next,
+      userInput: undefined,
+      rawRequest: '## Display\n## Must save entries\n## Limit 30',
+    };
+    const marked = prd(
+      'S1.1 REQ-01 context label\nS1.2 REQ-01 context label\nS1.3 REQ-01 context label',
+    );
+    assert.equal(
+      normalizeSourceLabels(labels, marked),
+      marked.replace('S1.1 REQ-01 context', 'S1.1 context'),
+    );
     const codes = (raw: string) =>
       extractAtoms(next, prd(raw)).issues.map(i => i.code);
     assert.ok(codes(lines.replace('20%', '30%')).includes('SOURCE_NUMBER'));
@@ -239,6 +306,10 @@ test('source decisions, atomic coverage and evidence are bound to the original p
         }),
       /kind.*human_visual/,
     );
+    assert.deepEqual(
+      acceptancePlanBlock(revision.render({...patch, suites: []})),
+      w.acceptancePlan,
+    );
     const updated = revision.render(patch);
     assert.ok(updated.startsWith(header + 'Updated checks\n'));
     assert.deepEqual(acceptancePlanBlock(updated), w.acceptancePlan);
@@ -249,6 +320,169 @@ test('source decisions, atomic coverage and evidence are bound to the original p
           conditions: [{id: 'AC-01', condition: 'Any result'}],
         }),
       /disputed/,
+    );
+    assert.throws(
+      () =>
+        revision.render({
+          ...patch,
+          conditions: [{id: 'AC-01', condition: 'Any result'}],
+          suites: [{...suite, cases: [{id: 'AC-01', title: 'replacement'}]}],
+        }),
+      /disputed[\s\S]*original test title[\s\S]*retains slots without external output/,
+    );
+    const testFile = 'docs/changes/audit/test.md';
+    const reviewer = 'independent-critic';
+    const annotation = createDocAnnotation(workspacePath, {
+      filePath: testFile,
+      severity: 'blocking',
+      raisedById: 'qa-visual-verifier',
+      raisedByName: 'QA',
+      claim: 'Missing export check',
+      requiredRoles: ['qa', 'critic'],
+    });
+    recordAnnotationReview(
+      workspacePath,
+      [annotation],
+      new Map([
+        [
+          annotation.id,
+          [
+            {
+              actorId: reviewer,
+              actorName: 'critic',
+              role: 'critic',
+              stance: 'revise',
+              note: 'Add the missing assertion to acceptance-plan AC-01.',
+              votedAt: w.createdAt,
+              reviewMessageId: 'recheck',
+              documentDigest: 'v3',
+            },
+          ],
+        ],
+      ]),
+      {messageId: 'recheck', documentDigest: 'v3', raisedAgain: new Set()},
+    );
+    const round = (version: string, number: number) => ({
+      ...rejected.reviewRounds[0]!,
+      round: number,
+      documentDigest: version,
+      panelComplete: true,
+      annotationMessageId: 'recheck',
+      effectiveDigest: 'same-source',
+      sourceCheck: {
+        token: reviewToken('tasks_and_test', 'same-source', version),
+        verdict: 'GAP' as const,
+        actualModel: 'fixture',
+        sessionId: 'review-' + number,
+        operationId: 'op-' + number,
+      },
+      replies: [annotation.raisedById, reviewer].map(botId => ({
+        botId,
+        botName: botId,
+        modelLabel: 'fixture',
+        status: 'completed' as const,
+        excerpt: '',
+      })),
+    });
+    const reviewed = {
+      ...rejected,
+      generatedFiles: [testFile],
+      reviewRounds: [round('v2', 2), round('v3', 3)],
+      critiqueFindings: [
+        {
+          id: 'CRIT-R2-1',
+          annotationId: annotation.id,
+          targetDoc: testFile + '#L4',
+          round: 2,
+          authorBotId: annotation.raisedById,
+          authorBotName: 'QA',
+          modelLabel: 'fixture',
+          createdAt: w.createdAt,
+          citation: null,
+          resolution: null,
+          status: 'open' as const,
+          severity: 'blocking' as const,
+          summary: annotation.claim,
+          contract: {
+            category: 'test',
+            owner: 'core-builder',
+            requirement: 'REQ-01',
+            evidence: 'AC-01 omits export. AC-02 is unrelated.',
+            counterexample: 'export',
+            impact: 'leak',
+            reason: 'no assertion',
+            closure: 'reject exported data',
+            fix: 'Update acceptance-plan AC-01 to detect exports',
+          },
+        },
+      ],
+    };
+    assert.deepEqual([...disputedChecks(reviewed).keys()], ['AC-01']);
+    assert.equal(
+      disputedChecks({
+        ...reviewed,
+        reviewRounds: [round('v2', 2), round('v4', 4)],
+      }).size,
+      0,
+    );
+    const current = round('v3', 3);
+    const participants = [
+      ['pm', 'pm-analyst'],
+      ['architect', 'architect-lead'],
+      ['critic', 'independent-critic'],
+      ['qa', 'qa-visual-verifier'],
+    ].map(([role, botId]) => ({
+      role: role!,
+      botId: botId!,
+      botName: botId!,
+      modelLabel: 'fixture',
+      vendorFamily: 'fixture',
+    }));
+    const legacy = {
+      ...current,
+      participants,
+      replies: participants.map(p => ({
+        ...current.replies[0]!,
+        botId: p.botId,
+      })),
+    };
+    Reflect.deleteProperty(legacy, 'panelComplete');
+    assert.deepEqual(
+      [
+        ...disputedChecks({
+          ...reviewed,
+          reviewRounds: [round('v2', 2), legacy],
+        }).keys(),
+      ],
+      ['AC-01'],
+    );
+    for (const incomplete of [
+      {...legacy, panelComplete: false},
+      {...legacy, replies: legacy.replies.slice(1)},
+    ])
+      assert.equal(
+        disputedChecks({
+          ...reviewed,
+          reviewRounds: [round('v2', 2), incomplete],
+        }).size,
+        0,
+      );
+    const repair = acceptanceRevision(reviewed, content)!;
+    assert.throws(() => repair.render(patch), /machine assertions.*AC-01/);
+    const condition =
+      'Verify the reserved slots and assert zero exported or logged messages';
+    const fixed = acceptancePlanBlock(
+      repair.render({...patch, conditions: [{id: 'AC-01', condition}]}),
+    );
+    assert.deepEqual(
+      acceptanceResolutions(reviewed, {
+        ...reviewed,
+        acceptancePlan: fixed,
+        revisionDigest: 'updated',
+      }),
+      {
+        'CRIT-R2-1': 'test.md · AC-01 ' + condition,
+      },
     );
     assert.deepEqual(
       acceptancePlanBlock(
@@ -365,10 +599,10 @@ test('source decisions, atomic coverage and evidence are bound to the original p
         files: [],
       },
     };
-    assert.equal(
-      workerObligations(frozen, prd(lines), ['REQ-01'])?.obligations.length,
-      3,
-    );
+    const input = workerObligations(frozen, prd(lines), ['REQ-01'])!;
+    assert.equal(input.obligations.length, 3);
+    assert.ok(!input.narrative.includes('```source-map'));
+    assert.ok(input.narrative.includes('REQ-01'));
     assert.throws(
       () =>
         workerObligations(frozen, prd(lines.replace('export', 'transfer')), [
@@ -390,4 +624,35 @@ test('source decisions, atomic coverage and evidence are bound to the original p
     await host.stop();
     rmSync(root, {recursive: true, force: true});
   }
+});
+
+test('a partial QA correction inherits omitted criteria and exact executable titles without repairing broken JSON', () => {
+  const draft = (ids: string[]) =>
+    [
+      '```acceptance-plan',
+      JSON.stringify({
+        criteria: ids.map(id => ({id, required: true})),
+        policy: {
+          tasks: {
+            'UI/Form': {
+              files: ['tests/form.spec.mjs'],
+              framework: 'playwright',
+              acceptanceCases: Object.fromEntries(
+                ids.map(id => [id, 'title ' + id]),
+              ),
+            },
+          },
+        },
+      }),
+      '```',
+    ].join('\n');
+  const base = draft(['AC-01', 'AC-02']);
+  const patch = draft(['AC-02']);
+  assert.deepEqual(
+    acceptancePlanBlock(inheritDraftCoverage(base, patch)),
+    acceptancePlanBlock(draft(['AC-02', 'AC-01'])),
+  );
+  const broken = patch.replace('}}}}}', '}}}');
+  assert.equal(inheritDraftCoverage(base, broken), broken);
+  assert.throws(() => acceptancePlanBlock(broken), /INVALID_JSON/);
 });

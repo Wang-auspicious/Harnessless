@@ -384,21 +384,71 @@ export function pendingAnnotations(workspacePath: string, changeId: string) {
   );
 }
 
-export function currentReviewNotes(
+export function closeAdjudicatedAnnotations(
+  workspacePath: string,
+  expected: readonly DocReviewAnnotation[],
+  reasons: ReadonlyMap<string, string>,
+) {
+  const all = readAll(workspacePath);
+  const closed: DocReviewAnnotation[] = [];
+  const updated = all.map(item => {
+    const note = reasons.get(item.id);
+    if (!note) return item;
+    if (
+      item.severity !== 'blocking' ||
+      item.status !== 'open' ||
+      JSON.stringify(expected.find(a => a.id === item.id)) !==
+        JSON.stringify(item)
+    )
+      throw new ForgeError(
+        'CONFLICT',
+        'Review annotation changed before adjudication.',
+        409,
+      );
+    const resolved = {
+      ...item,
+      status: 'resolved' as const,
+      resolvedBy: 'chief-supervisor',
+      resolutionNote: note,
+      updatedAt: new Date().toISOString(),
+    };
+    closed.push(resolved);
+    return resolved;
+  });
+  if (closed.length !== expected.length || closed.length !== reasons.size)
+    throw new ForgeError('CONFLICT', 'Incomplete adjudication.', 409);
+  writeAll(workspacePath, updated);
+  return {
+    closed,
+    restore: () => {
+      if (JSON.stringify(readAll(workspacePath)) === JSON.stringify(updated))
+        writeAll(workspacePath, all);
+    },
+  };
+}
+
+export function currentReviewVotes(
   workflow: RequirementSpecWorkflow,
   annotation?: DocReviewAnnotation,
 ) {
   const round = workflow.reviewRounds?.at(-1);
   if (!annotation || !round?.annotationMessageId || !round.documentDigest)
     return [];
-  return annotation.votes
-    .filter(
-      vote =>
-        vote.reviewMessageId === round.annotationMessageId &&
-        vote.documentDigest === round.documentDigest &&
-        typeof vote.note === 'string',
-    )
-    .map(({role, stance, note}) => ({role, stance, note: note.slice(0, 800)}));
+  return annotation.votes.filter(
+    vote =>
+      vote.reviewMessageId === round.annotationMessageId &&
+      vote.documentDigest === round.documentDigest &&
+      typeof vote.note === 'string',
+  );
+}
+
+export function currentReviewNotes(
+  workflow: RequirementSpecWorkflow,
+  annotation?: DocReviewAnnotation,
+) {
+  return currentReviewVotes(workflow, annotation).map(
+    ({role, stance, note}) => ({role, stance, note: note.slice(0, 800)}),
+  );
 }
 
 export function draftReviewFindings(workflow: RequirementSpecWorkflow) {
@@ -461,13 +511,13 @@ export function annotationProtocol(items: readonly DocReviewAnnotation[]) {
     ),
     'Vote only on IDs assigned to your role in requiredRoles. Use ANN IDs, never finding IDs. For historical access failures you MUST use review_read_file or a native read tool on the actual repository in this turn. Report the file you checked in your note. If required access is unavailable report REVIEW_UNAVAILABLE. Do not duplicate historical claims as new findings.',
     'For each id output one separate line REVIEW_VOTE {"id":"<id>","stance":"agree|revise|disagree","note":"<specific reason with file and line>","quote":"<verbatim continuous excerpt from the current annotated file, 8-240 characters or the complete short key-value line at the exact annotation anchor>"}',
-    'For agree copy a short exact substring directly from the assigned current file, preserving punctuation and whitespace. A quote from a related document, an old version, or a paraphrase is invalid. Explain related evidence in note.',
+    'For agree copy one short literal phrase (prefer 12–30 characters) from the assigned current file. Check that it occurs byte-for-byte, preserving punctuation and whitespace. Do not join adjacent sentences or normalize commas. A quote from a related document, an old version, or a paraphrase is invalid. Explain related evidence in note.',
     'The vote answers only “Can this annotation be CLOSED now?” agree = YES, verified resolved or obsolete (including a previous read failure when access now works). revise = NO, a concrete defect still needs edits. disagree = closure requires a human policy decision. If the historical statement is no longer true, vote agree with evidence. Never infer votes from earlier approvals.',
     'No code fences. After all votes give the normal verdict for NEW defects only (APPROVE on its own line if none).',
   ].join('\n');
 }
 
-function matchesReviewQuote(
+export function matchesReviewQuote(
   item: DocReviewAnnotation,
   content: string,
   quote: string,
@@ -554,6 +604,61 @@ export function parseAnnotationVotes(
     verdict: textVerdict,
     excerpt: notes.join('\n').trim(),
   };
+}
+
+export function citationRecheckTarget(
+  items: readonly DocReviewAnnotation[],
+  receipts: readonly (ReturnType<typeof parseAnnotationVotes> & {
+    botId: string;
+  })[],
+) {
+  if (!items.some(item => item.severity === 'blocking')) return;
+  let target: {botId: string; annotationIds: string[]} | undefined;
+  for (const {botId, votes, verdict, invalid} of receipts) {
+    if (
+      verdict !== 'APPROVE' ||
+      [...votes.values()].some(
+        v =>
+          v.stance === 'disagree' || (invalid.length && v.stance !== 'agree'),
+      ) ||
+      invalid.some(issue => !issue.startsWith('quote:'))
+    )
+      return;
+    if (!invalid.length) continue;
+    if (target) return;
+    const annotationIds = invalid.map(issue => issue.slice('quote:'.length));
+    const role = Object.entries(reviewBotByRole).find(
+      ([, id]) => id === botId,
+    )?.[0];
+    if (
+      !role ||
+      !annotationIds.every(id =>
+        items.some(
+          item =>
+            item.id === id &&
+            item.severity === 'blocking' &&
+            item.requiredRoles.some(r => r === role),
+        ),
+      )
+    )
+      return;
+    target = {botId, annotationIds};
+  }
+  if (!target) return;
+  for (const item of items) {
+    if (item.severity === 'veto' || requiresRepositoryRead(item)) return;
+    for (const role of item.requiredRoles) {
+      if (role === 'human' || role === 'chief') return;
+      const botId = reviewBotByRole[role];
+      const receipt = receipts.find(r => r.botId === botId);
+      if (
+        !receipt?.votes.has(item.id) &&
+        !receipt?.invalid.includes('quote:' + item.id)
+      )
+        return;
+    }
+  }
+  return target;
 }
 
 export function needsAnnotationDecision(item: DocReviewAnnotation): boolean {

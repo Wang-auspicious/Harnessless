@@ -143,6 +143,156 @@ export function isPrematureBuilderDispatch(
   return false;
 }
 
+export interface FrontendPrototypeStageInput {
+  readonly instruction: string;
+  readonly tool: string;
+  readonly args: Record<string, unknown>;
+  readonly workspacePath?: string;
+  readonly changeId?: string;
+  readonly prototypeApproved: boolean;
+  readonly hasCustomPrototype: boolean;
+  readonly language?: 'zh-CN' | 'en';
+}
+
+export type DelegationStrategy =
+  'direct' | 'parallel_workers' | 'independent_review';
+
+export interface DelegationDecision {
+  readonly strategy: DelegationStrategy;
+  readonly reason: string;
+}
+
+const SKIP_PROTOTYPE_RE =
+  /(跳过\s*(原型|视觉原型|prototype)|不用\s*(画原型|做原型|视觉原型)|直接(写前端|写页面|改样式)|skip\s+(?:visual\s+)?prototype)/i;
+
+const PROTOTYPE_CONFIRMED_RE =
+  /(确认\s*(?:这个|当前)?原型|原型\s*(?:确认|定稿|通过|没问题|可以了)|就?按(?:这个|当前)?原型(?:开始|来做|实现|写)|(?:就按这个|就这样|可以)(?:开始)?(?:做|写前端|实现|开发)|approve\s+prototype|prototype\s+(?:looks\s+good|approved)|go\s+ahead\s+(?:and\s+)?build)/i;
+
+const PRODUCTION_FRONTEND_FILE_RE =
+  /\.(?:tsx|jsx|html|htm|css|scss|less|vue|svelte)$/i;
+
+export function isPrototypeConfirmedByUser(instruction: string): boolean {
+  return PROTOTYPE_CONFIRMED_RE.test(instruction.trim());
+}
+
+export function isProductionFrontendDispatch(
+  tool: string,
+  args: Record<string, unknown>,
+): boolean {
+  if (tool !== 'thread_spawn' && tool !== 'thread_fanout_subagents') {
+    return false;
+  }
+  const files: string[] = [];
+  if (Array.isArray(args.targetFiles)) {
+    for (const item of args.targetFiles) {
+      if (typeof item === 'string') files.push(item);
+    }
+  }
+  if (Array.isArray(args.subtasks)) {
+    for (const st of args.subtasks) {
+      if (
+        st &&
+        typeof st === 'object' &&
+        Array.isArray((st as Record<string, unknown>).targetFiles)
+      ) {
+        for (const item of (st as {targetFiles: unknown[]}).targetFiles) {
+          if (typeof item === 'string') files.push(item);
+        }
+      }
+    }
+  }
+  return files.some(raw => {
+    const clean = raw.replace(/\\/g, '/').trim();
+    if (!PRODUCTION_FRONTEND_FILE_RE.test(clean)) return false;
+    if (/\/prototype\//i.test(clean)) return false;
+    if (/(?:^|\/)(?:tests?|__tests__|e2e)\//i.test(clean)) return false;
+    return true;
+  });
+}
+
+/**
+ * Keeps frontend work in a conversational prototype stage before production
+ * frontend implementation starts, so the user can review and refine the
+ * prototype directly in chat and confirm when ready.
+ */
+export function checkFrontendPrototypeStage(
+  input: FrontendPrototypeStageInput,
+): string | null {
+  if (input.prototypeApproved) return null;
+  if (SKIP_PROTOTYPE_RE.test(input.instruction)) return null;
+  if (
+    input.hasCustomPrototype &&
+    isPrototypeConfirmedByUser(input.instruction)
+  ) {
+    return null;
+  }
+  if (!isProductionFrontendDispatch(input.tool, input.args)) return null;
+  if (
+    !isNewRequirementOrGreenfieldRequest(input.instruction) &&
+    !input.changeId
+  ) {
+    return null;
+  }
+  const changeHint = input.changeId
+    ? `docs/changes/${input.changeId}/prototype/index.html`
+    : 'docs/changes/<change-id>/prototype/index.html';
+  if (input.language === 'en') {
+    return input.hasCustomPrototype
+      ? `Prototype review stage: the interactive prototype (${changeHint}) has not been confirmed by the user yet. Share it in chat, iterate on their feedback, and start production frontend coding once they confirm.`
+      : `Prototype review stage: before dispatching production frontend coding (${input.tool}), align visual layout and interactions internally, produce a clickable HTML prototype at ${changeHint}, and discuss it with the user in chat until confirmed.`;
+  }
+  return input.hasCustomPrototype
+    ? `前端原型阶段：交互原型（${changeHint}）尚未经用户确认定稿。请先在对话里发给用户预览并按反馈微调，等用户明确确认后再派发正式前端编码。`
+    : `前端原型阶段：进入正式前端编码（${input.tool}）前，请先完成内部视觉和交互讨论，产出可交互原型 ${changeHint}，发到主对话里和用户对齐几轮，确认后再开始写正式前端代码。`;
+}
+
+/**
+ * Pragmatic 3-tier delegation rule: workers are not formalism.
+ */
+export function evaluateDelegationStrategy(input: {
+  readonly readyTasks: readonly {
+    readonly id: string;
+    readonly scope: readonly string[];
+    readonly kind?: 'implementation' | 'verification' | 'research';
+  }[];
+}): DelegationDecision {
+  if (input.readyTasks.some(t => t.kind === 'verification')) {
+    return {
+      strategy: 'independent_review',
+      reason: '独立冷审、数据正交核验与视觉验收必须由非作者视角执行。',
+    };
+  }
+  if (input.readyTasks.length <= 1) {
+    return {
+      strategy: 'direct',
+      reason: '单一就绪任务无需形式主义拆子代理，直接由负责角色端到端完成。',
+    };
+  }
+  const seen = new Set<string>();
+  let disjoint = true;
+  for (const task of input.readyTasks) {
+    for (const file of task.scope) {
+      const key = file.replace(/\\/g, '/').toLowerCase();
+      if (seen.has(key)) {
+        disjoint = false;
+        break;
+      }
+      seen.add(key);
+    }
+    if (!disjoint) break;
+  }
+  if (disjoint && seen.size > 0) {
+    return {
+      strategy: 'parallel_workers',
+      reason: `${input.readyTasks.length} 个就绪任务文件作用域互不重叠，适合并行派工提速。`,
+    };
+  }
+  return {
+    strategy: 'direct',
+    reason: '任务涉及共享文件写范围，串行直做避免合并冲突与无谓调度开销。',
+  };
+}
+
 export function checkRequirementStageGate(
   input: RequirementStageGateInput,
 ): string | null {

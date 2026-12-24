@@ -6,6 +6,7 @@ import {
 import {frozenTestFiles, taskDependencies} from './initial-verification.ts';
 
 export const backgroundAcceptanceInstructions =
+  'Reuse an installed browser. Its isolated launch in the integrated test is the readiness check. Avoid separate setup tasks, downloads or preliminary launch probes unless explicitly required. Report actual launch failures with the failed command. ' +
   'Run one background batch per integrated candidate from the project directory with project-relative paths. Map each required AC to its executable assertion and exact inputs. Use registered test outcomes for the batch result. Do not require screenshots, separate action logs or a manual replay. When browser tests are needed, group all scenarios into one registered suite with one command. Reuse one isolated headless browser for desktop and narrow views. Reset state for independent scenarios and keep it for linked steps. Load the actual local entry directly. Never open foreground windows, focus the desktop, reopen files in Explorer, use a personal browser profile or invoke OS print dialogs. Automate print-state assertions. Explicitly report exclusions and leave any genuinely physical requirements pending. Rerun only failed, missing or stale tests.';
 
 export const inspectionPrefix = '最终后台验收：';
@@ -71,7 +72,7 @@ function hasVisibleOutput(tasks: readonly {scope?: readonly string[]}[]) {
 }
 
 const browserCommand =
-  /(?:^|\s)(?:playwright|cypress|puppeteer|webdriverio)(?:\s|$)/i;
+  /(?:^|\s|[\\/])(?:playwright|cypress|puppeteer|webdriverio|@playwright[\\/]test)(?:[\\/]cli\.js)?(?:\s|$)/i;
 const inspectionAction =
   /实机(?:操作|实测|检查|验证|验收|测试|取证)|(?:手[动工]|人工|真机|肉眼)(?:操作|检查|验证|验收|测试|确认)|(?:留存|保存|采集|提供|核对|检查|截取).{0,16}(?:截图|屏幕快照)|双击.{0,65}(?:检查|验收|验证|确认|留证)|(?:操作|查看|检查)打印预览|视觉验收/i;
 const englishInspection =
@@ -168,6 +169,15 @@ export function compactPlanIssues(
     )
       issues.push(
         row.id + ' 开发阶段需要模块自动化测试命令，浏览器联测只能放在最后。',
+      );
+    if (
+      !row.parentId &&
+      /^node\s+--check\s+/i.test(row.verifyCommand ?? '') &&
+      !row.verifyCommand?.includes('&&')
+    )
+      issues.push(
+        row.id +
+          ' 仅检查语法无法验证模块。请在本任务范围内添加断言脚本并用 node --test 执行，页面任务直接检查对应 HTML 和 CSS。',
       );
     if (
       row !== last &&

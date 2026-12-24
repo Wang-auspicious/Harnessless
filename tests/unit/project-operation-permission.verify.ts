@@ -350,6 +350,24 @@ test('project authority survives reopening and each dispatch observes revocation
       ],
     };
     assert.ok(auto.consume('spec_workflow_run', ground));
+    const invalidAssignment = {
+      repoId: repo.id,
+      botId: 'pm-analyst',
+      assignments: [{workflowId: draft.id, code: 'Proposal'}],
+    };
+    assert.ok(auto.invalidLocalAssignment('thread_spawn', invalidAssignment));
+    assert.ok(
+      !auto.invalidLocalAssignment('thread_spawn', {
+        ...invalidAssignment,
+        repoId: 'outside',
+      }),
+    );
+    const premature = {...ground, acceptancePlan: {criteria: [], policy: {}}};
+    assert.throws(
+      () => auto.normalizeDispatch('spec_workflow_run', premature),
+      /PREMATURE_ACCEPTANCE_PLAN/,
+    );
+    assert.ok(!auto.consume('spec_workflow_run', premature));
     assert.ok(
       !auto.consume('spec_workflow_run', {
         ...ground,
@@ -579,6 +597,11 @@ test('managed MCP reads and independent requests cannot revive a displaced chang
     assert.ok(!permission.missingReview(tool, manifest));
     assert.ok(!permission.blockedReview(tool, manifest));
     assert.ok(!permission.consume(tool, manifest));
+    assert.ok(permission.missingReview(list, {path: 'scripts'}));
+    assert.ok(!permission.consume(list, {path: 'scripts'}));
+    mkdirSync(join(project, 'scripts'));
+    assert.ok(!permission.missingReview(list, {path: 'scripts'}));
+    assert.ok(!permission.consume(list, {path: 'scripts'}));
     assert.ok(permission.missingReview(list, {path: 'tests'}));
     assert.ok(permission.blockedReview(list, {path: 'tests'}));
     assert.ok(!permission.consume(list, {path: 'tests'}));

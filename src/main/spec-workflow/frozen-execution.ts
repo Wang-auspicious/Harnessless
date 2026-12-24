@@ -1,4 +1,4 @@
-import {readAcceptancePlan} from '../verification/testing/acceptance-plan.ts';
+import {workflowTestPlan} from '../verification/testing/bot-verification.ts';
 import {workerObligations} from './requirement-trace.ts';
 import {
   hasExecutionReceipt,
@@ -56,7 +56,7 @@ export function frozenVisualCards(wf: RequirementSpecWorkflow) {
 }
 
 export function scopedTestCases(
-  suites: ReturnType<typeof readAcceptancePlan>['suites'],
+  suites: ReturnType<typeof workflowTestPlan>['suites'],
   command: string,
   scope: readonly string[],
 ) {
@@ -155,6 +155,7 @@ export function frozenExecution(
   const command = task.verifyCommand ?? initial?.command ?? '';
   const tests = frozenTestFiles(command);
   const dependencies = taskDependencies(task, rows);
+  const dependents = rows.filter(row => row.deps.includes(task.id));
   const migration =
     entry &&
     card.includes(command) &&
@@ -197,6 +198,17 @@ export function frozenExecution(
     ),
     markdown.replace(/^(- \[)x\]/gm, '$1 ]'),
   ]);
+  const prd = documents.find(d => d.name === 'prd.md');
+  const {narrative, ...userRequirements} = workerObligations(
+    wf,
+    prd?.content ?? '',
+    task.reqIds,
+  ) ?? {narrative: undefined};
+  if (prd && narrative !== undefined) prd.content = narrative;
+  const testsPlan =
+    wf.userInput && wf.acceptancePlan
+      ? workflowTestPlan(wf, wf.userInput.sessionId)
+      : undefined;
   return {
     workflowId: wf.id,
     changeId: wf.changeId,
@@ -212,16 +224,10 @@ export function frozenExecution(
     entryCard,
     taskTest,
     migration,
+    testPilot: testsPlan?.testPilot,
     testCases:
-      taskTest && !inheritedSuite && wf.userInput && wf.acceptancePlan
-        ? scopedTestCases(
-            readAcceptancePlan(
-              wf.acceptancePlan,
-              wf.requirements.map(req => req.reqId),
-            ).suites,
-            taskTest,
-            scope,
-          )
+      taskTest && !inheritedSuite && testsPlan
+        ? scopedTestCases(testsPlan.suites, taskTest, scope)
         : [],
     inheritedSuite,
     documentationTests: inheritedSuite
@@ -245,28 +251,23 @@ export function frozenExecution(
         ]
       : [],
     dependencies,
+    dependents,
     conflictPort:
       initial && !initial.http && initial.scripts?.start === 'node server.mjs'
         ? fixedLoopbackPort(card, qa)
         : undefined,
     card,
     context: JSON.stringify({
-      userRequirements: workerObligations(
-        wf,
-        documents.find(d => d.name === 'prd.md')?.content ?? '',
-        task.reqIds,
-      ),
+      userRequirements: wf.userInput ? userRequirements : undefined,
       card,
       ...(wf.userInput
         ? {
-            readOnlyDependents: rows
-              .filter(row => row.deps.includes(task.id))
-              .map(row => ({
-                id: row.id,
-                scope: row.scope,
-                requirements: row.reqIds,
-                verification: row.verifyCommand,
-              })),
+            readOnlyDependents: dependents.map(row => ({
+              id: row.id,
+              scope: row.scope,
+              requirements: row.reqIds,
+              verification: row.verifyCommand,
+            })),
           }
         : {}),
       documents: [{name: 'test.md', content: qa}, ...documents],
@@ -284,7 +285,10 @@ export interface BrowserRegression {
 }
 
 export interface IntegrationCheckpoint {
+  entryLink?: import('../../shared/quality-acceptance.ts').EntryLinkRepair;
+  entryLinkContinuation?: string;
   workflowId: string;
+  workspace?: import('./frozen-publication.ts').FrozenPublication;
   taskTest?: string;
   frozenAt: string;
   fingerprint: string;

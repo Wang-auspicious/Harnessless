@@ -19,6 +19,7 @@ import {
 } from 'node:fs';
 import {dirname, join, relative, isAbsolute} from 'node:path';
 import {boundTaskExecution} from '../spec-workflow/frozen-execution.ts';
+import {authorizedEntryLink} from '../spec-workflow/entry-link-repair.ts';
 import {frozenTestFiles} from '../spec-workflow/initial-verification.ts';
 import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
 import type {QualityExecution} from '../../shared/quality-acceptance.ts';
@@ -1897,6 +1898,11 @@ export function publishSessionPlanUpdate(
 }
 
 export interface IntegratedRepairSource {
+  reportedDefect?(
+    sessionId: string,
+    workflowId: string,
+    taskId: string,
+  ): ReturnType<IntegratedRepairSource['directedRepairs']>[number] | undefined;
   directedRepairs(
     sessionId: string,
     workflowId: string,
@@ -1906,6 +1912,7 @@ export interface IntegratedRepairSource {
     commit: string;
     tree: string;
     previousCommit: string;
+    sourceFile?: string;
     extraNodeRepairs?: number;
     contextRetry?: boolean;
     observationRetry?: boolean;
@@ -1962,7 +1969,7 @@ export function failedIntegratedNode(
       )
   )
     return;
-  const system = acceptance
+  const directed = acceptance
     ?.directedRepairs(sessionId, cp.workflowId)
     .find(
       r =>
@@ -1970,6 +1977,9 @@ export function failedIntegratedNode(
         r.taskId === cp.taskId &&
         r.previousCommit === cp.commit,
     );
+  const system =
+    directed ??
+    acceptance?.reportedDefect?.(sessionId, cp.workflowId, cp.taskId);
   if (
     !system?.restriction &&
     !system?.testExtension?.paired?.source &&
@@ -2011,5 +2021,15 @@ export function failedIntegratedNode(
       previousCommit: system.previousCommit,
       taskId: system.taskId,
       system,
+    };
+  const entryLink = authorizedEntryLink(store, sessionId, threadId, cp);
+  if (entryLink)
+    return {
+      commit: entryLink.base,
+      previousCommit: entryLink.base,
+      integratedTree: String(cp.tree),
+      taskId: String(cp.taskId),
+      system: undefined,
+      entryLink,
     };
 }

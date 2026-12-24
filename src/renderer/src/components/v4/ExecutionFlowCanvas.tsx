@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -13,24 +14,68 @@ import {
   buildTaskDrilldownFlow,
   type FlowCardNode,
   type FlowNodeRunLogEntry,
+  type FlowNodeStatus,
   type FlowPlanLike,
   type ParsedTasksMdResult,
 } from '../../../../main/orchestration/spec-task-graph.ts';
 import type {ChangeExecutionLedger} from '../../../../shared/execution-ledger.ts';
 import type {TwinWorkflowGraph} from '../../../../shared/twin-checkpoint-types.ts';
 import type {SessionPlanView} from '../../../../shared/session-plan-types.ts';
-import {v4Fetch} from '../../api/v4-client.ts';
+import {v4Api, v4Fetch} from '../../api/v4-client.ts';
 import type {UnifiedThreadProjection} from '../../api/v4-types.ts';
-import {ListChecks} from 'lucide-react';
-import {AgentBrandIcon} from './AgentAvatar.tsx';
+import {
+  ArrowUpRight,
+  Check,
+  Clock,
+  Code2,
+  Copy,
+  Database,
+  ExternalLink,
+  FileText,
+  Flag,
+  GitBranch,
+  ListChecks,
+  Maximize2,
+  Minimize2,
+  PackageCheck,
+  Pause,
+  RefreshCw,
+  RotateCcw,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
+import {AgentBrandIcon, type AgentBrandId} from './AgentAvatar.tsx';
 import type {DrawerTaskItem} from './CenterEdgeTaskDrawer.tsx';
 import {CdsIcon} from './CdsIcon.tsx';
+import {
+  MarkdownFrontmatterBlock,
+  parseMarkdownFrontmatter,
+} from './MarkdownFrontmatterBlock.tsx';
 import {MpMarkdown} from './MpMarkdown.tsx';
 import {WorkspaceSource} from './WorkspaceSource.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
 import './workspace-file-browser.css';
 import './workspace-file-wrap.css';
 import './execution-flow-canvas.css';
+
+export interface CheckpointRollbackContext {
+  readonly checkpointId: string;
+  readonly targetSha?: string | null;
+  readonly taskId?: string | null;
+  readonly nodeId?: string;
+  readonly nodeTitle?: string;
+}
+
+export interface CheckpointRollbackReceipt {
+  readonly checkpointId?: string;
+  readonly backupRef?: string;
+  readonly restoredSha?: string | null;
+  readonly restoredFiles?: readonly string[];
+  readonly removedFiles?: readonly string[];
+  readonly openSpecRestored?: boolean;
+  readonly rewoundAt?: string;
+  readonly resetTaskIds?: readonly string[];
+}
 
 export interface ExecutionFlowCanvasProps {
   readonly sessionId?: string;
@@ -51,9 +96,17 @@ export interface ExecutionFlowCanvasProps {
   readonly language: StudioLang;
   readonly busy?: boolean;
   readonly onSelectLiveThread?: (thread: UnifiedThreadProjection) => void;
-  readonly onRollbackCheckpoint?: (checkpointId: string) => Promise<void>;
+  readonly onRollbackCheckpoint?: (
+    checkpointId: string,
+    context?: CheckpointRollbackContext,
+  ) => Promise<CheckpointRollbackReceipt | void>;
   readonly onRetryTask?: (taskId: string) => Promise<void>;
   readonly onOpenDocs?: () => void;
+  readonly onOpenWorkspaceFile?: (
+    filePath: string,
+    lineStart?: number,
+    lineEnd?: number,
+  ) => void;
   readonly onClearFocusedTask?: () => void;
 }
 
@@ -110,26 +163,343 @@ function edgePath(
 
 const SPLIT_RATIO_STORAGE_KEY = 'harnessless.eflow.dagRatio';
 
-function parseFrontmatter(markdown: string): {
-  readonly fields: readonly {readonly key: string; readonly value: string}[];
-  readonly body: string;
-} {
-  const match = markdown.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
-  if (!match) return {fields: [], body: markdown};
-  const fields: {readonly key: string; readonly value: string}[] = [];
-  for (const line of match[1]!.split(/\r?\n/)) {
-    const idx = line.indexOf(':');
-    if (idx <= 0) continue;
-    const key = line.slice(0, idx).trim();
-    const rawVal = line
-      .slice(idx + 1)
-      .trim()
-      .replace(/^["']|["']$/g, '');
-    if (key && rawVal && rawVal !== 'none') {
-      fields.push({key, value: rawVal});
+interface LiveCheckpointSummary {
+  readonly checkpointId: string;
+  readonly label?: string;
+  readonly taskId?: string;
+  readonly changeId?: string;
+  readonly createdAt?: string;
+}
+
+interface SpecFlowEndpointResponse {
+  readonly changeId?: string | null;
+  readonly parsedTasksMd?: ParsedTasksMdResult | null;
+  readonly plan?: SessionPlanView | null;
+  readonly ledger?: ChangeExecutionLedger | null;
+  readonly checkpoints?: readonly LiveCheckpointSummary[] | null;
+}
+
+type IoRefKind = 'task' | 'req' | 'file' | 'checkpoint' | 'dep';
+
+interface IoDocLinkToken {
+  readonly label: string;
+  readonly kind: IoRefKind;
+  readonly target: string;
+}
+
+function classifyIoTokens(
+  key: string,
+  value: string,
+): readonly IoDocLinkToken[] {
+  const raw = value.trim();
+  if (
+    !raw ||
+    raw === '—' ||
+    raw === '-' ||
+    raw === '无' ||
+    /^none$/i.test(raw)
+  ) {
+    return [];
+  }
+  const lowerKey = key.toLowerCase();
+  const parts = raw
+    .split(/[,，]\s*/)
+    .map(p => p.trim())
+    .filter(Boolean);
+
+  const tokens: IoDocLinkToken[] = [];
+  for (const part of parts) {
+    if (
+      /^req\b|需求|requirement/i.test(lowerKey) ||
+      /^REQ[-_][A-Z0-9._-]+$/i.test(part)
+    ) {
+      tokens.push({label: part, kind: 'req', target: part});
+      continue;
+    }
+    if (
+      /checkpoint|回退锚点|检查点|rollback/i.test(lowerKey) ||
+      /^CP[-_][A-Z0-9._-]+$/i.test(part)
+    ) {
+      tokens.push({label: part, kind: 'checkpoint', target: part});
+      continue;
+    }
+    if (/任务编号|task\s*id|^task$/i.test(lowerKey)) {
+      const code = part.replace(/^Task\s+/i, '').trim();
+      if (code) tokens.push({label: part, kind: 'task', target: code});
+      continue;
+    }
+    if (/前置依赖|depends|deps|依赖/i.test(lowerKey)) {
+      const code = part.replace(/^Task\s+/i, '').trim();
+      if (code && code !== '无' && !/^none$/i.test(code)) {
+        tokens.push({label: part, kind: 'dep', target: code});
+      }
+      continue;
+    }
+    if (
+      /目标文件|文件|scope|path|artifact|产物|源码|规格/i.test(lowerKey) ||
+      /[\\/]/.test(part) ||
+      /\.[a-z0-9]{1,8}(?::\d+(?:-\d+)?)?$/i.test(part)
+    ) {
+      const cleanPath = part.replace(/^`|`$/g, '').trim();
+      if (cleanPath) {
+        tokens.push({label: cleanPath, kind: 'file', target: cleanPath});
+      }
+      continue;
+    }
+    const embeddedTask = /^Task\s+([A-Za-z0-9._-]+)$/i.exec(part);
+    if (embeddedTask) {
+      tokens.push({label: part, kind: 'task', target: embeddedTask[1]!});
     }
   }
-  return {fields, body: match[2]!.trimStart()};
+  return tokens;
+}
+
+function findMatchingLine(
+  content: string,
+  patterns: readonly string[],
+): number | undefined {
+  const lines = content.split(/\r?\n/);
+  const needles = patterns.map(p => p.trim()).filter(Boolean);
+  for (const needle of needles) {
+    const idx = lines.findIndex(line => line.includes(needle));
+    if (idx >= 0) return idx + 1;
+  }
+  return undefined;
+}
+
+interface SpecFlowDiffSummaryPayload {
+  readonly addedIds?: readonly string[];
+  readonly removedIds?: readonly string[];
+  readonly updatedIds?: readonly string[];
+}
+
+function formatDiffDeltaBadge(
+  diff: SpecFlowDiffSummaryPayload | undefined,
+): string {
+  if (!diff) return '';
+  const parts: string[] = [];
+  if (diff.addedIds?.length) parts.push(`+${diff.addedIds.length}`);
+  if (diff.updatedIds?.length) parts.push(`~${diff.updatedIds.length}`);
+  if (diff.removedIds?.length) parts.push(`-${diff.removedIds.length}`);
+  return parts.join(' ');
+}
+
+function isRollbackableNode(
+  node: FlowCardNode,
+  persistedCheckpointIds?: ReadonlySet<string> | null,
+): boolean {
+  if (
+    !node.checkpointId ||
+    node.status === 'skipped' ||
+    node.id === 'orch-root' ||
+    node.id === 'delivery-gate'
+  ) {
+    return false;
+  }
+  if (!persistedCheckpointIds) return true;
+  return (
+    persistedCheckpointIds.has(node.checkpointId) ||
+    /^[0-9a-f]{7,40}$/i.test(node.checkpointId)
+  );
+}
+
+function renderNodeStatusIndicator(
+  status: FlowNodeStatus,
+  language: StudioLang,
+): ReactElement {
+  if (status === 'done') {
+    return (
+      <span
+        className="eflow-status-chip is-done"
+        aria-label="done"
+        title={t(language, '已完成', 'Done')}
+      >
+        <Check size={12} strokeWidth={2.4} />
+      </span>
+    );
+  }
+  if (status === 'running') {
+    return (
+      <span
+        className="eflow-status-chip is-running"
+        aria-label="running"
+        title={t(language, '运行中', 'Running')}
+      >
+        <span className="eflow-spinner" />
+      </span>
+    );
+  }
+  if (status === 'blocked') {
+    return (
+      <span
+        className="eflow-status-chip is-blocked"
+        aria-label="blocked"
+        title={t(language, '等待上游依赖', 'Waiting on upstream')}
+      >
+        <Clock size={12} strokeWidth={2} />
+      </span>
+    );
+  }
+  if (status === 'paused') {
+    return (
+      <span
+        className="eflow-status-chip is-paused"
+        aria-label="paused"
+        title={t(language, '已暂停', 'Paused')}
+      >
+        <Pause size={12} strokeWidth={2} />
+      </span>
+    );
+  }
+  if (status === 'awaiting_human') {
+    return (
+      <span
+        className="eflow-status-chip is-awaiting_human"
+        aria-label="awaiting_human"
+        title={t(language, '等待人工拍板', 'Needs human decision')}
+      >
+        {t(language, '待拍板', 'Review')}
+      </span>
+    );
+  }
+  if (status === 'failed') {
+    return (
+      <span
+        className="eflow-status-chip is-failed"
+        aria-label="failed"
+        title={t(language, '执行失败', 'Failed')}
+      >
+        <X size={12} strokeWidth={2.4} />
+      </span>
+    );
+  }
+  return (
+    <span
+      className={`eflow-status-chip is-${status}`}
+      aria-label={status}
+      title={
+        status === 'in_review'
+          ? t(language, '待复核', 'In review')
+          : status === 'skipped'
+            ? t(language, '已跳过', 'Skipped')
+            : t(language, '待排期', 'Pending')
+      }
+    >
+      <span className="eflow-pending-dot" />
+    </span>
+  );
+}
+
+const REAL_CLI_BRANDS = new Set<string>([
+  'codex',
+  'pi',
+  'claude-code',
+  'gemini',
+  'gemini-cli',
+  'opencode',
+  'deepseek',
+]);
+
+function renderFlowNodeIcon(
+  node: FlowCardNode,
+  theme: 'light' | 'dark',
+  size = 15,
+): ReactElement {
+  if (
+    node.id.startsWith('cp:') ||
+    (node.stageTone === 'schedule' && Boolean(node.checkpointId))
+  ) {
+    return (
+      <Flag
+        size={size}
+        strokeWidth={1.9}
+        className="eflow-node-glyph is-checkpoint"
+      />
+    );
+  }
+  if (node.id === 'delivery-gate') {
+    return (
+      <PackageCheck
+        size={size}
+        strokeWidth={1.9}
+        className="eflow-node-glyph is-archive"
+      />
+    );
+  }
+  if (node.id === 'orch-root') {
+    return (
+      <GitBranch
+        size={size}
+        strokeWidth={1.9}
+        className="eflow-node-glyph is-orchestrator"
+      />
+    );
+  }
+  if (node.linkedThreadId && REAL_CLI_BRANDS.has(node.brand)) {
+    return (
+      <AgentBrandIcon
+        kernelId={node.brand as AgentBrandId}
+        theme={theme}
+        size={size}
+      />
+    );
+  }
+  const primaryCue = `${node.title} ${node.subtitle}`.toLowerCase();
+  const stageCue = `${node.stageTone} ${node.stageLabel}`.toLowerCase();
+  const pickSemanticIcon = (cue: string): ReactElement | null => {
+    if (/qa|review|audit|verify|验收|复核|审校|测试|校验/.test(cue)) {
+      return (
+        <ShieldCheck
+          size={size}
+          strokeWidth={1.9}
+          className="eflow-node-glyph is-verify"
+        />
+      );
+    }
+    if (/data|etl|parse|sql|schema|数据|清洗|解析|文献|索引/.test(cue)) {
+      return (
+        <Database
+          size={size}
+          strokeWidth={1.9}
+          className="eflow-node-glyph is-data"
+        />
+      );
+    }
+    if (/architect|pm|spec|prd|proposal|原型|规格|架构|设计/.test(cue)) {
+      return (
+        <FileText
+          size={size}
+          strokeWidth={1.9}
+          className="eflow-node-glyph is-spec"
+        />
+      );
+    }
+    if (/builder|coder|impl|ui|实现|前端|视图|动效|代码|脚本/.test(cue)) {
+      return (
+        <Code2
+          size={size}
+          strokeWidth={1.9}
+          className="eflow-node-glyph is-code"
+        />
+      );
+    }
+    return null;
+  };
+  const matched =
+    pickSemanticIcon(primaryCue) ||
+    (node.stageTone === 'verify' || node.stageTone === 'review' ? (
+      <ShieldCheck
+        size={size}
+        strokeWidth={1.9}
+        className="eflow-node-glyph is-verify"
+      />
+    ) : (
+      pickSemanticIcon(stageCue)
+    ));
+  if (matched) return matched;
+  return (
+    <ListChecks size={size} strokeWidth={1.9} className="eflow-node-glyph" />
+  );
 }
 
 function buildNodeMarkdownSummary(
@@ -137,54 +507,45 @@ function buildNodeMarkdownSummary(
   focusedTask: DrawerTaskItem | null,
   language: StudioLang,
 ): string {
-  if (focusedTask) return focusedTask.markdown;
+  if (focusedTask?.markdown?.trim()) return focusedTask.markdown;
   if (!node) {
     return t(
       language,
-      '在上方点击任意节点，或从中间栏右侧抽屉点选 `x.x.x` 任务查看规格摘要。',
-      'Click any node above or pick an `x.x.x` task from the right-edge drawer to inspect its Markdown summary.',
+      '在上方点击任意节点，或从中间栏右侧抽屉点选任务查看节点文档。',
+      'Click any node above or pick a task from the right-edge drawer to inspect its document.',
     );
   }
+  const cleanId =
+    node.linkedTaskId ||
+    (node.id.startsWith('md:') ? node.id.slice(3) : node.id);
   const lines = [
     '---',
-    `node: "${node.id}"`,
+    `id: "${cleanId.replace(/"/g, '\\"')}"`,
     `stage: "${node.stageLabel.replace(/"/g, '\\"')}"`,
     `status: "${node.status}"`,
-    `duration: "${node.durationLabel.replace(/"/g, '\\"')}"`,
     ...(node.subtitle
       ? [`executor: "${node.subtitle.replace(/"/g, '\\"')}"`]
+      : []),
+    ...(node.checkpointId
+      ? [`checkpoint: "${node.checkpointId.replace(/"/g, '\\"')}"`]
+      : []),
+    ...(node.durationLabel && node.durationLabel !== '—'
+      ? [`duration: "${node.durationLabel.replace(/"/g, '\\"')}"`]
       : []),
     '---',
     '',
     `# ${node.title}`,
-    '',
-    `| ${t(language, '字段', 'Field')} | ${t(language, '内容', 'Value')} |`,
-    '| --- | --- |',
-    `| **${t(language, '阶段', 'Stage')}** | \`${node.stageLabel}\` |`,
-    `| **${t(language, '状态', 'Status')}** | \`${node.status}\` |`,
-    `| **${t(language, '耗时', 'Duration')}** | ${node.durationLabel} |`,
-    ...(node.subtitle
-      ? [`| **${t(language, '执行体', 'Executor')}** | \`${node.subtitle}\` |`]
-      : []),
   ];
   if (node.description?.trim()) {
-    lines.push(
-      '',
-      `## ${t(language, '任务说明', 'Description')}`,
-      '',
-      node.description.trim(),
-    );
+    lines.push('', node.description.trim());
   }
-  if (node.inputRows.length > 0) {
-    lines.push('', `## ${t(language, '输入契约', 'Inputs')}`, '');
-    for (const r of node.inputRows.slice(0, 6)) {
-      lines.push(`- **${r.key}**: ${r.value}`);
-    }
-  }
-  if (node.outputRows.length > 0) {
-    lines.push('', `## ${t(language, '交付摘要', 'Output Summary')}`, '');
-    for (const r of node.outputRows.slice(0, 6)) {
-      lines.push(`- **${r.key}**: ${r.value}`);
+  const scopeBullets = node.inputRows.filter(
+    r => !/^阶段|^stage|^状态|^status/i.test(r.key),
+  );
+  if (scopeBullets.length > 0) {
+    lines.push('');
+    for (const row of scopeBullets.slice(0, 6)) {
+      lines.push(`- ${row.key}：${row.value}`);
     }
   }
   return lines.join('\n');
@@ -208,6 +569,7 @@ export function ExecutionFlowCanvas({
   onRollbackCheckpoint,
   onRetryTask,
   onOpenDocs,
+  onOpenWorkspaceFile,
   onClearFocusedTask,
 }: ExecutionFlowCanvasProps): ReactElement {
   const [drillNodeId, setDrillNodeId] = useState<string | null>(null);
@@ -215,12 +577,16 @@ export function ExecutionFlowCanvas({
     focusedNodeId,
   );
   const [inspectorTab, setInspectorTab] = useState<
-    'summary' | 'logs' | 'input' | 'output' | 'diff'
+    'summary' | 'io' | 'logs' | 'diff'
   >('summary');
   const [logScope, setLogScope] = useState<'node' | 'all'>('node');
   const [logFilter, setLogFilter] = useState<'all' | 'repair' | 'ci' | 'pass'>(
     'all',
   );
+  const [expandedLogIds, setExpandedLogIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const [liveChangeId, setLiveChangeId] = useState<string | null>(null);
   const [mdViewMode, setMdViewMode] = useState<'rendered' | 'raw'>('rendered');
   const [inspectorCollapsed, setInspectorCollapsed] = useState(false);
   const [inspectorMaximized, setInspectorMaximized] = useState(false);
@@ -238,7 +604,23 @@ export function ExecutionFlowCanvas({
   });
   const rootRef = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState(0.88);
-  const [rollbackNotice, setRollbackNotice] = useState<string | null>(null);
+  const [rollbackFeedback, setRollbackFeedback] = useState<{
+    readonly ok: boolean;
+    readonly text: string;
+  } | null>(null);
+  const [pendingRollbackNode, setPendingRollbackNode] =
+    useState<FlowCardNode | null>(null);
+  const [rollbackInFlight, setRollbackInFlight] = useState(false);
+  const [liveSessionPlan, setLiveSessionPlan] =
+    useState<SessionPlanView | null>(sessionPlan);
+  const [liveParsedTasksMd, setLiveParsedTasksMd] =
+    useState<ParsedTasksMdResult | null>(null);
+  const [syncState, setSyncState] = useState<'live' | 'syncing' | 'synced'>(
+    'live',
+  );
+  const [syncDeltaText, setSyncDeltaText] = useState<string>('');
+  const syncFadeTimerRef = useRef<number | null>(null);
+  const lastSyncAtRef = useRef<number>(0);
 
   const handleSplitterMouseDown = (
     e: ReactMouseEvent<HTMLDivElement>,
@@ -270,38 +652,226 @@ export function ExecutionFlowCanvas({
 
   const [executionLedger, setExecutionLedger] =
     useState<ChangeExecutionLedger | null>(null);
+  const [liveCheckpoints, setLiveCheckpoints] = useState<
+    readonly LiveCheckpointSummary[]
+  >([]);
+  const [checkpointsLoaded, setCheckpointsLoaded] = useState(false);
+
+  useEffect(() => {
+    setLiveSessionPlan(sessionPlan);
+  }, [sessionPlan]);
+
+  useEffect(() => {
+    setLiveParsedTasksMd(null);
+    setLiveChangeId(null);
+    setLiveCheckpoints([]);
+    setCheckpointsLoaded(false);
+    setPendingRollbackNode(null);
+    setRollbackFeedback(null);
+  }, [sessionId]);
+
+  const markRecentlySynced = useCallback((deltaText = '') => {
+    lastSyncAtRef.current = Date.now();
+    setSyncState('synced');
+    setSyncDeltaText(deltaText);
+    if (syncFadeTimerRef.current !== null) {
+      window.clearTimeout(syncFadeTimerRef.current);
+    }
+    syncFadeTimerRef.current = window.setTimeout(() => {
+      syncFadeTimerRef.current = null;
+      setSyncState('live');
+      setSyncDeltaText('');
+    }, 5500);
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (syncFadeTimerRef.current !== null) {
+        window.clearTimeout(syncFadeTimerRef.current);
+      }
+    },
+    [],
+  );
+
+  const refreshLiveFlow = useCallback(
+    async (deltaText = '') => {
+      if (!sessionId) return;
+      setSyncState('syncing');
+      try {
+        let handledByFlowEndpoint = false;
+        try {
+          const flowRes = await v4Fetch<SpecFlowEndpointResponse>(
+            `/api/v4/sessions/${encodeURIComponent(sessionId)}/execution-flow`,
+          );
+          if (flowRes && typeof flowRes === 'object') {
+            if (
+              typeof flowRes.changeId === 'string' &&
+              flowRes.changeId.trim()
+            ) {
+              setLiveChangeId(flowRes.changeId.trim());
+            }
+            if (flowRes.parsedTasksMd) {
+              setLiveParsedTasksMd(flowRes.parsedTasksMd);
+              handledByFlowEndpoint = true;
+            }
+            if (flowRes.plan) {
+              setLiveSessionPlan(flowRes.plan);
+              handledByFlowEndpoint = true;
+            }
+            if (flowRes.ledger !== undefined) {
+              setExecutionLedger(flowRes.ledger ?? null);
+              handledByFlowEndpoint = true;
+            }
+            if (Array.isArray(flowRes.checkpoints)) {
+              setLiveCheckpoints(flowRes.checkpoints);
+              setCheckpointsLoaded(true);
+            }
+          }
+        } catch {
+          // Fall back to existing session plan + ledger endpoints.
+        }
+
+        if (!handledByFlowEndpoint) {
+          const [planRes, ledgerRes] = await Promise.all([
+            v4Api.getSessionPlan(sessionId).catch(() => null),
+            v4Fetch<{ledger: ChangeExecutionLedger | null}>(
+              `/api/v4/sessions/${encodeURIComponent(sessionId)}/execution-ledger`,
+            ).catch(() => null),
+          ]);
+          if (planRes?.plan) {
+            setLiveSessionPlan(planRes.plan);
+          }
+          if (ledgerRes) {
+            const activeChangeId =
+              planRes?.plan?.changeId ?? sessionPlan?.changeId;
+            setExecutionLedger(
+              ledgerRes.ledger &&
+                (!activeChangeId ||
+                  activeChangeId === ledgerRes.ledger.changeId)
+                ? ledgerRes.ledger
+                : null,
+            );
+          }
+        }
+        markRecentlySynced(deltaText);
+      } catch {
+        setSyncState('live');
+      }
+    },
+    [sessionId, sessionPlan?.changeId, markRecentlySynced],
+  );
 
   useEffect(() => {
     if (!sessionId) {
       setExecutionLedger(null);
       return;
     }
-    let cancelled = false;
-    setExecutionLedger(null);
-    void v4Fetch<{ledger: ChangeExecutionLedger | null}>(
-      `/api/v4/sessions/${encodeURIComponent(sessionId)}/execution-ledger`,
-    )
-      .then(res => {
-        if (!cancelled)
-          setExecutionLedger(
-            res.ledger &&
-              (!sessionPlan?.changeId ||
-                sessionPlan.changeId === res.ledger.changeId)
-              ? res.ledger
-              : null,
-          );
-      })
-      .catch(() => {
-        if (!cancelled) setExecutionLedger(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [sessionId, sessionPlan?.changeId]);
+    void refreshLiveFlow();
+  }, [sessionId, refreshLiveFlow]);
 
+  useEffect(() => {
+    if (!sessionId) return;
+    let unsubscribe: (() => void) | null = null;
+    try {
+      unsubscribe = v4Api.subscribeEvents(ev => {
+        if (ev.sessionId && ev.sessionId !== sessionId) return;
+        const isSpecFlowEvent =
+          ev.type === 'spec_flow_updated' ||
+          ev.type === 'spec.flow.updated' ||
+          ev.type === 'session.plan.updated' ||
+          ev.type === 'execution_ledger_updated' ||
+          ev.type === 'checkpoint.rewound';
+        if (!isSpecFlowEvent) return;
+
+        if (ev.plan) {
+          setLiveSessionPlan(ev.plan);
+        }
+        const payload =
+          ev.payload && typeof ev.payload === 'object'
+            ? (ev.payload as {
+                readonly parsedTasks?: ParsedTasksMdResult;
+                readonly parsedTasksMd?: ParsedTasksMdResult;
+                readonly diff?: SpecFlowDiffSummaryPayload;
+              })
+            : null;
+        const directParsed = payload?.parsedTasks ?? payload?.parsedTasksMd;
+        const deltaText = formatDiffDeltaBadge(payload?.diff);
+        if (directParsed && Array.isArray(directParsed.tasks)) {
+          setLiveParsedTasksMd(directParsed);
+          markRecentlySynced(deltaText);
+        }
+        void refreshLiveFlow(deltaText);
+      });
+    } catch {
+      // EventSource may be unavailable in isolated test environments.
+    }
+
+    const onCustomSpecFlow = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{
+          readonly sessionId?: string;
+          readonly parsedTasks?: ParsedTasksMdResult;
+          readonly diff?: SpecFlowDiffSummaryPayload;
+        }>
+      ).detail;
+      if (detail?.sessionId && detail.sessionId !== sessionId) return;
+      const deltaText = formatDiffDeltaBadge(detail?.diff);
+      if (detail?.parsedTasks && Array.isArray(detail.parsedTasks.tasks)) {
+        setLiveParsedTasksMd(detail.parsedTasks);
+        markRecentlySynced(deltaText);
+      }
+      void refreshLiveFlow(deltaText);
+    };
+    window.addEventListener('harnessless:spec-flow-updated', onCustomSpecFlow);
+
+    const onVisibility = () => {
+      if (
+        document.visibilityState === 'visible' &&
+        Date.now() - lastSyncAtRef.current > 4000
+      ) {
+        void refreshLiveFlow();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    const pollId = window.setInterval(() => {
+      if (
+        document.visibilityState === 'visible' &&
+        Date.now() - lastSyncAtRef.current > 12_000
+      ) {
+        void refreshLiveFlow();
+      }
+    }, 15_000);
+
+    return () => {
+      unsubscribe?.();
+      window.removeEventListener(
+        'harnessless:spec-flow-updated',
+        onCustomSpecFlow,
+      );
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.clearInterval(pollId);
+    };
+  }, [sessionId, refreshLiveFlow, markRecentlySynced]);
+
+  useEffect(() => {
+    if (!pendingRollbackNode) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !rollbackInFlight) {
+        setPendingRollbackNode(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [pendingRollbackNode, rollbackInFlight]);
+
+  const activeSessionPlan = liveSessionPlan ?? sessionPlan;
   const effectiveParsedTasksMd = useMemo(
-    () => parsedTasksMd ?? sessionPlanToParsedTasksMd(sessionPlan),
-    [parsedTasksMd, sessionPlan],
+    () =>
+      liveParsedTasksMd ??
+      parsedTasksMd ??
+      sessionPlanToParsedTasksMd(activeSessionPlan),
+    [liveParsedTasksMd, parsedTasksMd, activeSessionPlan],
   );
 
   const flowInput = useMemo(
@@ -364,12 +934,229 @@ export function ExecutionFlowCanvas({
     }
   }, [focusedTask, drawerPreview, overview.nodes, effectiveParsedTasksMd]);
 
+  const persistedCheckpointIds = useMemo(
+    () =>
+      checkpointsLoaded
+        ? new Set(liveCheckpoints.map(cp => cp.checkpointId))
+        : null,
+    [checkpointsLoaded, liveCheckpoints],
+  );
+
   const activeLevel = useMemo(() => {
-    if (drillNodeId && overview.nodes.some(n => n.id === drillNodeId)) {
-      return buildTaskDrilldownFlow(overview, drillNodeId, flowInput);
+    const rawLevel =
+      drillNodeId && overview.nodes.some(n => n.id === drillNodeId)
+        ? buildTaskDrilldownFlow(overview, drillNodeId, flowInput)
+        : overview;
+    if (liveCheckpoints.length === 0) return rawLevel;
+    const byTaskId = new Map<string, LiveCheckpointSummary>();
+    const byId = new Set<string>();
+    for (const cp of liveCheckpoints) {
+      byId.add(cp.checkpointId);
+      if (cp.taskId && !byTaskId.has(cp.taskId)) {
+        byTaskId.set(cp.taskId, cp);
+      }
     }
-    return overview;
-  }, [drillNodeId, overview, flowInput]);
+    const enrichedNodes = rawLevel.nodes.map(node => {
+      if (node.checkpointId && byId.has(node.checkpointId)) return node;
+      const matchedByTask = node.linkedTaskId
+        ? byTaskId.get(node.linkedTaskId)
+        : undefined;
+      if (matchedByTask) {
+        return {
+          ...node,
+          checkpointId: matchedByTask.checkpointId,
+        };
+      }
+      if (
+        node.stageTone === 'schedule' &&
+        node.checkpointId &&
+        !byId.has(node.checkpointId)
+      ) {
+        const anchorCell = node.outputRows.find(
+          c => c.key === '回退锚点' || c.key === 'Rollback Anchor',
+        );
+        const anchorIds = (anchorCell?.value ?? '')
+          .split(',')
+          .map(s => s.trim())
+          .filter(Boolean);
+        const realAnchor = anchorIds.find(id => byId.has(id));
+        if (realAnchor) {
+          return {
+            ...node,
+            checkpointId: realAnchor,
+          };
+        }
+      }
+      return node;
+    });
+    return {
+      ...rawLevel,
+      nodes: enrichedNodes,
+    };
+  }, [drillNodeId, overview, flowInput, liveCheckpoints]);
+
+  useEffect(() => {
+    if (!focusedNodeId) return;
+    const cleanFocus = focusedNodeId.replace(/^md:/, '').trim();
+    const matchedNode = overview.nodes.find(
+      n =>
+        n.id === focusedNodeId ||
+        n.id === `md:${cleanFocus}` ||
+        n.linkedTaskId === cleanFocus ||
+        n.checkpointId === focusedNodeId ||
+        n.linkedThreadId === focusedNodeId,
+    );
+    if (matchedNode) {
+      setDrillNodeId(null);
+      setSelectedNodeId(matchedNode.id);
+      setInspectorTab('summary');
+      return;
+    }
+    const child = effectiveParsedTasksMd?.tasks.find(
+      tk => tk.id === cleanFocus || tk.id === focusedNodeId,
+    );
+    if (child?.parentId) {
+      setDrillNodeId(`md:${child.parentId}`);
+      setSelectedNodeId(`sub:${child.id}`);
+      setInspectorTab('summary');
+    }
+  }, [focusedNodeId, overview.nodes, effectiveParsedTasksMd]);
+
+  const activeChangeId = useMemo(
+    () =>
+      liveChangeId ||
+      activeSessionPlan?.changeId ||
+      executionLedger?.changeId ||
+      liveCheckpoints.find(c => c.changeId)?.changeId ||
+      null,
+    [
+      liveChangeId,
+      activeSessionPlan?.changeId,
+      executionLedger?.changeId,
+      liveCheckpoints,
+    ],
+  );
+
+  const openDocumentForReference = useCallback(
+    async (kind: IoRefKind, rawTarget: string): Promise<void> => {
+      const target = rawTarget.trim();
+      if (!target) return;
+
+      if (kind === 'file') {
+        const lineMatch = /^(.+?):(\d+)(?:-(\d+))?$/.exec(target);
+        const filePath = lineMatch ? lineMatch[1]! : target;
+        const startLine = lineMatch ? Number(lineMatch[2]) : undefined;
+        const endLine = lineMatch?.[3] ? Number(lineMatch[3]) : startLine;
+        if (onOpenWorkspaceFile) {
+          onOpenWorkspaceFile(filePath, startLine, endLine);
+        } else {
+          onOpenDocs?.();
+        }
+        return;
+      }
+
+      if (kind === 'dep') {
+        const matchedNode = overview.nodes.find(
+          n =>
+            n.linkedTaskId === target ||
+            n.id === target ||
+            n.id === `md:${target}`,
+        );
+        if (!activeChangeId && matchedNode) {
+          setSelectedNodeId(matchedNode.id);
+          setInspectorTab('summary');
+          return;
+        }
+      }
+
+      const candidates: string[] = [];
+      const searchPatterns: string[] = [];
+
+      if (activeChangeId) {
+        const base = `docs/changes/${activeChangeId}`;
+        if (kind === 'req') {
+          candidates.push(
+            `${base}/prd.md`,
+            `${base}/spec.md`,
+            `${base}/proposal.md`,
+            `${base}/tasks.md`,
+          );
+          searchPatterns.push(target);
+        } else if (kind === 'checkpoint') {
+          candidates.push(
+            `${base}/evidence.md`,
+            `${base}/tasks.md`,
+            `${base}/test.md`,
+          );
+          searchPatterns.push(target, `cp:${target}`);
+        } else {
+          candidates.push(
+            `${base}/tasks.md`,
+            `${base}/prd.md`,
+            `${base}/spec.md`,
+          );
+          searchPatterns.push(
+            `id:${target}`,
+            `**${target}**`,
+            `Task ${target}`,
+            target,
+          );
+        }
+      }
+
+      if (sessionId && onOpenWorkspaceFile && candidates.length > 0) {
+        let fallbackPath: string | null = null;
+        for (const candidate of candidates) {
+          try {
+            const preview = await v4Api.workspacePreview(sessionId, candidate);
+            if (preview && preview.kind === 'text') {
+              if (!fallbackPath) fallbackPath = preview.path || candidate;
+              const line = findMatchingLine(preview.content, searchPatterns);
+              if (line !== undefined) {
+                onOpenWorkspaceFile(preview.path || candidate, line, line);
+                return;
+              }
+            }
+          } catch {
+            // Try next candidate spec document
+          }
+        }
+        if (fallbackPath) {
+          onOpenWorkspaceFile(fallbackPath);
+          return;
+        }
+      }
+
+      const fallbackNode = overview.nodes.find(
+        n =>
+          n.linkedTaskId === target ||
+          n.checkpointId === target ||
+          n.id === `md:${target}`,
+      );
+      if (fallbackNode) {
+        setSelectedNodeId(fallbackNode.id);
+        setInspectorTab('summary');
+        return;
+      }
+      onOpenDocs?.();
+    },
+    [
+      sessionId,
+      activeChangeId,
+      overview.nodes,
+      onOpenWorkspaceFile,
+      onOpenDocs,
+    ],
+  );
+
+  const toggleLogExpanded = useCallback((id: string) => {
+    setExpandedLogIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
 
   const effectiveSelectedId = drawerPreview
     ? null
@@ -404,7 +1191,7 @@ export function ExecutionFlowCanvas({
     [activeLevel.nodes],
   );
 
-  const selectedTask = sessionPlan?.phases
+  const selectedTask = activeSessionPlan?.phases
     .flatMap(p => p.tasks)
     .find(t => t.id === selectedNode?.linkedTaskId);
   const summaryMarkdown =
@@ -425,17 +1212,64 @@ export function ExecutionFlowCanvas({
   }, [effectiveSelectedId]);
 
   const parsedSummary = useMemo(() => {
-    const parsed = parseFrontmatter(summaryMarkdown);
-    if (!selectedTask?.acceptance || !parsed.fields.length) return parsed;
-    const fields = parsed.fields.filter(
-      field => field.key.toLowerCase() !== 'status',
-    );
-    fields.unshift({
-      key: t(language, '验收', 'Checks'),
-      value: nodeAcceptanceLabel(selectedTask, language),
-    });
-    return {...parsed, fields};
-  }, [summaryMarkdown, selectedTask, language]);
+    const parsed = parseMarkdownFrontmatter(summaryMarkdown);
+    const fields = [...parsed.fields];
+    if (selectedTask?.acceptance) {
+      const idx = fields.findIndex(f => f.key.toLowerCase() === 'status');
+      const acceptanceRow = {
+        key: 'acceptance',
+        value: nodeAcceptanceLabel(selectedTask, language),
+      };
+      if (idx >= 0) {
+        fields.splice(idx + 1, 0, acceptanceRow);
+      } else {
+        fields.unshift(acceptanceRow);
+      }
+    }
+    if (
+      selectedTask?.bindingId &&
+      selectedTask.markdown &&
+      activeLevel.level === 'overview' &&
+      selectedNode?.metricLabel
+    ) {
+      fields.push({
+        key: 'progress',
+        value: selectedNode.metricLabel,
+      });
+    }
+    return {fields, body: parsed.body};
+  }, [
+    summaryMarkdown,
+    selectedTask,
+    language,
+    activeLevel.level,
+    selectedNode?.metricLabel,
+  ]);
+
+  const inspectorMetrics = useMemo(() => {
+    const ioCount =
+      (selectedNode?.inputRows.length ?? 0) +
+      (selectedNode?.outputRows.length ?? 0);
+    const parent =
+      activeLevel.level === 'overview'
+        ? selectedNode
+        : overview.nodes.find(n => n.id === activeLevel.parentNodeId);
+    const allStageLogs: readonly FlowNodeRunLogEntry[] = parent?.runLogs?.length
+      ? parent.runLogs
+      : activeLevel.level === 'drilldown'
+        ? activeLevel.nodes.flatMap(n => n.runLogs ?? [])
+        : selectedNode
+          ? buildTaskDrilldownFlow(
+              overview,
+              selectedNode.id,
+              flowInput,
+            ).nodes.flatMap(n => n.runLogs ?? [])
+          : [];
+    const nodeOnlyLogs: readonly FlowNodeRunLogEntry[] =
+      selectedNode?.runLogs ?? [];
+    const hasDiff = Boolean(selectedNode?.diffSummary?.trim());
+    return {ioCount, allStageLogs, nodeOnlyLogs, hasDiff};
+  }, [activeLevel, overview, selectedNode, flowInput]);
 
   const taskVirtualPath = useMemo(() => {
     const slug = (
@@ -465,18 +1299,81 @@ export function ExecutionFlowCanvas({
     if (found) onSelectLiveThread(found);
   };
 
-  const handleRollback = async (node: FlowCardNode): Promise<void> => {
+  const handleRequestRollback = (node: FlowCardNode): void => {
+    if (!isRollbackableNode(node, persistedCheckpointIds)) return;
+    setRollbackFeedback(null);
+    setPendingRollbackNode(node);
+  };
+
+  const handleConfirmRollback = async (node: FlowCardNode): Promise<void> => {
     if (!node.checkpointId) return;
-    setRollbackNotice(null);
-    if (onRollbackCheckpoint) {
-      await onRollbackCheckpoint(node.checkpointId);
-      setRollbackNotice(
+    if (!onRollbackCheckpoint) {
+      setPendingRollbackNode(null);
+      setRollbackFeedback({
+        ok: false,
+        text: t(
+          language,
+          '当前视图未连接检查点回退接口',
+          'Checkpoint rollback handler is not connected',
+        ),
+      });
+      return;
+    }
+    setRollbackInFlight(true);
+    setRollbackFeedback(null);
+    try {
+      const receipt = await onRollbackCheckpoint(node.checkpointId, {
+        checkpointId: node.checkpointId,
+        taskId: node.linkedTaskId,
+        nodeId: node.id,
+        nodeTitle: node.title,
+      });
+      setPendingRollbackNode(null);
+      const parts: string[] = [
         t(
           language,
-          `已触发回退至检查点 ${node.checkpointId}`,
-          `Rolled back to checkpoint ${node.checkpointId}`,
+          `已回退至检查点 ${node.checkpointId}`,
+          `Rewound to checkpoint ${node.checkpointId}`,
         ),
-      );
+      ];
+      if (receipt?.restoredFiles?.length) {
+        parts.push(
+          t(
+            language,
+            `还原 ${receipt.restoredFiles.length} 个文件`,
+            `${receipt.restoredFiles.length} files restored`,
+          ),
+        );
+      }
+      if (receipt?.removedFiles?.length) {
+        parts.push(
+          t(
+            language,
+            `清理 ${receipt.removedFiles.length} 个新增文件`,
+            `${receipt.removedFiles.length} added files removed`,
+          ),
+        );
+      }
+      if (receipt?.backupRef) {
+        parts.push(
+          t(
+            language,
+            `备份 ${receipt.backupRef}`,
+            `Backup ${receipt.backupRef}`,
+          ),
+        );
+      }
+      setRollbackFeedback({ok: true, text: parts.join(' · ')});
+      void refreshLiveFlow();
+    } catch (err) {
+      setPendingRollbackNode(null);
+      const message =
+        err instanceof Error && err.message.trim()
+          ? err.message.trim()
+          : t(language, '检查点回退失败', 'Checkpoint rollback failed');
+      setRollbackFeedback({ok: false, text: message});
+    } finally {
+      setRollbackInFlight(false);
     }
   };
 
@@ -496,7 +1393,8 @@ export function ExecutionFlowCanvas({
             onClick={() => {
               setDrillNodeId(null);
               onClearFocusedTask?.();
-              setRollbackNotice(null);
+              setPendingRollbackNode(null);
+              setRollbackFeedback(null);
             }}
           >
             <CdsIcon name="Tasks" size="xs" />
@@ -517,6 +1415,29 @@ export function ExecutionFlowCanvas({
         </div>
 
         <div className="eflow-topbar-right">
+          {sessionId ? (
+            <button
+              type="button"
+              className={`eflow-badge is-sync-${syncState}`}
+              data-testid="flow-spec-sync-badge"
+              title={t(
+                language,
+                '点击立即从 OpenSpec 同步最新任务节点',
+                'Click to refresh task nodes from OpenSpec now',
+              )}
+              onClick={() => void refreshLiveFlow()}
+            >
+              <span className="eflow-badge-dot" />
+              <span>
+                {syncState === 'syncing'
+                  ? t(language, '正在同步规格…', 'Syncing specs…')
+                  : syncState === 'synced'
+                    ? `${t(language, '刚刚同步', 'Just synced')}${syncDeltaText ? ` · ${syncDeltaText}` : ''}`
+                    : t(language, '规格实时同步中', 'Live spec sync')}
+              </span>
+            </button>
+          ) : null}
+
           {consistencyStatus ? (
             <button
               type="button"
@@ -543,12 +1464,73 @@ export function ExecutionFlowCanvas({
               className="eflow-badge is-needs-you"
               data-testid="flow-needs-you-badge"
             >
-              <CdsIcon name="Warning" size="xs" />
-              <span>{t(language, '待拍板', 'Needs you')}</span>
+              <span className="eflow-badge-dot" />
+              <span>
+                {t(
+                  language,
+                  `待拍板 (${activeLevel.needsHumanCount})`,
+                  `Needs you (${activeLevel.needsHumanCount})`,
+                )}
+              </span>
             </span>
           ) : null}
         </div>
       </div>
+
+      {pendingRollbackNode && pendingRollbackNode.checkpointId ? (
+        <div
+          className="eflow-rollback-confirm"
+          role="alertdialog"
+          aria-label={t(
+            language,
+            '确认回退检查点',
+            'Confirm checkpoint rollback',
+          )}
+          data-testid="flow-rollback-confirm"
+        >
+          <div className="eflow-rollback-confirm-body">
+            <strong className="eflow-rollback-confirm-title">
+              <RotateCcw size={13} />
+              <span>
+                {t(
+                  language,
+                  `回退至检查点 ${pendingRollbackNode.checkpointId}`,
+                  `Rewind to checkpoint ${pendingRollbackNode.checkpointId}`,
+                )}
+              </span>
+            </strong>
+            <span className="eflow-rollback-confirm-desc">
+              {t(
+                language,
+                `节点「${pendingRollbackNode.title}」：回退前会自动创建安全备份，该检查点之后的下游节点将重置为待执行。`,
+                `Node "${pendingRollbackNode.title}": a safety backup will be created first, and downstream nodes after this checkpoint will reset to pending.`,
+              )}
+            </span>
+          </div>
+          <div className="eflow-rollback-confirm-actions">
+            <button
+              type="button"
+              className="eflow-rollback-cancel-btn"
+              data-testid="flow-rollback-cancel"
+              disabled={rollbackInFlight}
+              onClick={() => setPendingRollbackNode(null)}
+            >
+              {t(language, '取消', 'Cancel')}
+            </button>
+            <button
+              type="button"
+              className="eflow-rollback-submit-btn"
+              data-testid="flow-rollback-submit"
+              disabled={rollbackInFlight || busy}
+              onClick={() => void handleConfirmRollback(pendingRollbackNode)}
+            >
+              {rollbackInFlight
+                ? t(language, '回退中…', 'Rewinding…')
+                : t(language, '确认回退', 'Confirm rollback')}
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {/* Main Clean Flat Horizontal Multi-Level DAG Canvas */}
       <div
@@ -672,17 +1654,7 @@ export function ExecutionFlowCanvas({
 
                     <div className="eflow-card-head">
                       <span className="eflow-card-icon">
-                        {node.id.startsWith('md:') && !node.linkedThreadId ? (
-                          <ListChecks size={15} />
-                        ) : (
-                          <AgentBrandIcon
-                            kernelId={
-                              node.brand === 'code' ? 'codex' : node.brand
-                            }
-                            theme={theme}
-                            size={15}
-                          />
-                        )}
+                        {renderFlowNodeIcon(node, theme, 15)}
                       </span>
                       <div className="eflow-card-titles">
                         <strong className="eflow-card-title" title={node.title}>
@@ -690,23 +1662,7 @@ export function ExecutionFlowCanvas({
                         </strong>
                         <span className="eflow-card-sub">{node.subtitle}</span>
                       </div>
-                      <span
-                        className={`eflow-status-chip is-${node.status}`}
-                        aria-label={node.status}
-                      >
-                        {node.status === 'done' ? (
-                          <CdsIcon name="Check" size="xs" />
-                        ) : node.status === 'running' ? (
-                          <span className="eflow-spinner" />
-                        ) : node.status === 'blocked' ||
-                          node.status === 'failed' ||
-                          node.status === 'awaiting_human' ||
-                          node.status === 'paused' ? (
-                          <CdsIcon name="Warning" size="xs" />
-                        ) : (
-                          <span className="eflow-pending-dot" />
-                        )}
-                      </span>
+                      {renderNodeStatusIndicator(node.status, language)}
                     </div>
 
                     <p className="eflow-card-desc" title={node.description}>
@@ -717,42 +1673,54 @@ export function ExecutionFlowCanvas({
                       <span className="eflow-card-metric">
                         {node.metricLabel}
                       </span>
-                      {activeLevel.level === 'overview' &&
-                      node.drilldownCount > 0 &&
-                      node.id !== 'orch-root' ? (
-                        <button
-                          type="button"
-                          className="eflow-drill-btn"
-                          data-testid={`flow-drill-${node.id}`}
-                          onClick={e => {
-                            e.stopPropagation();
-                            onClearFocusedTask?.();
-                            setDrillNodeId(node.id);
-                            setSelectedNodeId(null);
-                          }}
-                        >
-                          {t(
-                            language,
-                            `展开层级 (${node.drilldownCount})`,
-                            `Drill down (${node.drilldownCount})`,
-                          )}
-                        </button>
-                      ) : activeLevel.level === 'drilldown' &&
-                        node.checkpointId &&
-                        node.status !== 'skipped' ? (
-                        <button
-                          type="button"
-                          className="eflow-drill-btn is-rollback"
-                          data-testid={`flow-rollback-${node.id}`}
-                          disabled={busy}
-                          onClick={e => {
-                            e.stopPropagation();
-                            void handleRollback(node);
-                          }}
-                        >
-                          {t(language, '回退检查点', 'Rollback')}
-                        </button>
-                      ) : null}
+                      <div className="eflow-card-actions">
+                        {activeLevel.level === 'overview' &&
+                        node.drilldownCount > 0 &&
+                        node.id !== 'orch-root' ? (
+                          <button
+                            type="button"
+                            className="eflow-drill-btn"
+                            data-testid={`flow-drill-${node.id}`}
+                            onClick={e => {
+                              e.stopPropagation();
+                              onClearFocusedTask?.();
+                              setDrillNodeId(node.id);
+                              setSelectedNodeId(null);
+                            }}
+                          >
+                            {t(
+                              language,
+                              `展开 (${node.drilldownCount})`,
+                              `Drill (${node.drilldownCount})`,
+                            )}
+                          </button>
+                        ) : null}
+                        {isRollbackableNode(node, persistedCheckpointIds) ? (
+                          <button
+                            type="button"
+                            className="eflow-drill-btn is-rollback"
+                            data-testid={`flow-rollback-${node.id}`}
+                            disabled={busy || rollbackInFlight}
+                            title={t(
+                              language,
+                              `回退至检查点 ${node.checkpointId}`,
+                              `Rewind to checkpoint ${node.checkpointId}`,
+                            )}
+                            onClick={e => {
+                              e.stopPropagation();
+                              handleRequestRollback(node);
+                            }}
+                          >
+                            <RotateCcw size={10} />
+                            <span>
+                              {activeLevel.level === 'overview' &&
+                              node.drilldownCount > 0
+                                ? t(language, '回退', 'Rewind')
+                                : t(language, '回退到此检查点', 'Rewind')}
+                            </span>
+                          </button>
+                        ) : null}
+                      </div>
                     </div>
                   </div>
                 );
@@ -791,8 +1759,14 @@ export function ExecutionFlowCanvas({
               1:1
             </button>
           </div>
-          {rollbackNotice ? (
-            <span className="eflow-notice-pill">{rollbackNotice}</span>
+          {rollbackFeedback ? (
+            <span
+              className={`eflow-notice-pill ${rollbackFeedback.ok ? '' : 'is-error'}`}
+              data-testid="flow-rollback-feedback"
+              title={rollbackFeedback.text}
+            >
+              {rollbackFeedback.text}
+            </span>
           ) : null}
         </div>
       </div>
@@ -814,14 +1788,15 @@ export function ExecutionFlowCanvas({
         </div>
       ) : null}
 
-      {/* Bottom Spacious Task Markdown (WorkspaceFileBrowser Parity) & I/O Inspector */}
+      {/* Bottom Document & Execution Inspector */}
       <div
         className={`eflow-inspector is-single-pane ${inspectorCollapsed ? 'is-collapsed' : ''} ${inspectorMaximized ? 'is-maximized' : ''}`}
         data-testid="flow-bottom-inspector"
       >
         <div className="eflow-inspector-right">
-          <div className="eflow-inspector-head">
-            <div className="eflow-io-title">
+          {/* Tier 1: Calm Document Header Bar (Title + Preview/Raw + Minimal Icon Actions) */}
+          <div className="eflow-doc-bar">
+            <div className="eflow-doc-crumb">
               <button
                 type="button"
                 className="eflow-logs-toggle"
@@ -834,35 +1809,23 @@ export function ExecutionFlowCanvas({
                   name={inspectorCollapsed ? 'CaretRight' : 'CaretDown'}
                   size="xs"
                 />
-                <strong>
+                {selectedNode && !drawerPreview ? (
+                  <span className="eflow-doc-crumb-icon" aria-hidden="true">
+                    {renderFlowNodeIcon(selectedNode, theme, 14)}
+                  </span>
+                ) : null}
+                <strong
+                  title={drawerPreview?.code || selectedNode?.title || ''}
+                >
                   {drawerPreview?.code || selectedNode?.title || '—'}
                 </strong>
               </button>
-              {selectedNode?.linkedThreadId && onSelectLiveThread ? (
-                <button
-                  type="button"
-                  className="eflow-io-link-btn"
-                  onClick={() => handleOpenLinkedThread(selectedNode)}
-                >
-                  {t(language, '打开对话', 'Open thread')}
-                </button>
-              ) : null}
-              {selectedNode?.linkedTaskId && onRetryTask ? (
-                <button
-                  type="button"
-                  className="eflow-io-link-btn"
-                  disabled={busy}
-                  onClick={() => void onRetryTask(selectedNode.linkedTaskId!)}
-                >
-                  {t(language, '重试节点', 'Retry')}
-                </button>
-              ) : null}
             </div>
 
-            <div className="eflow-inspector-controls">
+            <div className="eflow-doc-actions">
               {inspectorTab === 'summary' && !inspectorCollapsed ? (
                 <div
-                  className="eflow-md-mode-group"
+                  className="eflow-preview-toggle"
                   role="group"
                   aria-label={t(
                     language,
@@ -873,15 +1836,15 @@ export function ExecutionFlowCanvas({
                   <button
                     type="button"
                     data-testid="flow-md-mode-rendered"
-                    className={`eflow-io-tab ${mdViewMode === 'rendered' ? 'is-active' : ''}`}
+                    className={`eflow-preview-seg ${mdViewMode === 'rendered' ? 'is-active' : ''}`}
                     onClick={() => setMdViewMode('rendered')}
                   >
-                    {t(language, '渲染', 'Rendered')}
+                    {t(language, '预览', 'Preview')}
                   </button>
                   <button
                     type="button"
                     data-testid="flow-md-mode-raw"
-                    className={`eflow-io-tab ${mdViewMode === 'raw' ? 'is-active' : ''}`}
+                    className={`eflow-preview-seg ${mdViewMode === 'raw' ? 'is-active' : ''}`}
                     onClick={() => setMdViewMode('raw')}
                   >
                     {t(language, '源码', 'Raw')}
@@ -889,69 +1852,144 @@ export function ExecutionFlowCanvas({
                 </div>
               ) : null}
 
-              <div className="eflow-io-tabs" role="tablist">
-                {(drawerPreview
-                  ? (['summary'] as const)
-                  : (['summary', 'logs', 'input', 'output', 'diff'] as const)
-                ).map(tab => (
-                  <button
-                    key={tab}
-                    type="button"
-                    role="tab"
-                    data-testid={`flow-inspector-tab-${tab}`}
-                    aria-selected={inspectorTab === tab}
-                    className={`eflow-io-tab ${inspectorTab === tab ? 'is-active' : ''}`}
-                    onClick={() => {
-                      setInspectorTab(tab);
-                      if (inspectorCollapsed) setInspectorCollapsed(false);
-                    }}
-                  >
-                    {tab === 'summary'
-                      ? t(language, '规格', 'Spec')
-                      : tab === 'logs'
-                        ? t(language, '运行日志', 'Run Logs')
-                        : tab === 'input'
-                          ? 'Input'
-                          : tab === 'output'
-                            ? 'Output'
-                            : 'Diff'}
-                  </button>
-                ))}
-              </div>
+              {!drawerPreview &&
+              selectedNode &&
+              isRollbackableNode(selectedNode, persistedCheckpointIds) ? (
+                <button
+                  type="button"
+                  className="eflow-action-btn is-rewind"
+                  data-testid="flow-inspector-rollback"
+                  disabled={busy || rollbackInFlight}
+                  title={t(
+                    language,
+                    `回退至检查点 ${selectedNode.checkpointId}`,
+                    `Rewind to checkpoint ${selectedNode.checkpointId}`,
+                  )}
+                  onClick={() => handleRequestRollback(selectedNode)}
+                >
+                  <RotateCcw size={12} />
+                  <span>{t(language, '回退', 'Rewind')}</span>
+                </button>
+              ) : null}
+
+              {!drawerPreview &&
+              selectedNode?.linkedThreadId &&
+              onSelectLiveThread ? (
+                <button
+                  type="button"
+                  className="eflow-action-icon-btn"
+                  title={t(language, '打开关联对话', 'Open linked thread')}
+                  onClick={() => handleOpenLinkedThread(selectedNode)}
+                >
+                  <ExternalLink size={13} />
+                </button>
+              ) : null}
+
+              {!drawerPreview && selectedNode?.linkedTaskId && onRetryTask ? (
+                <button
+                  type="button"
+                  className="eflow-action-icon-btn"
+                  disabled={busy}
+                  title={t(language, '重试此节点', 'Retry node')}
+                  onClick={() => void onRetryTask(selectedNode.linkedTaskId!)}
+                >
+                  <RefreshCw size={13} />
+                </button>
+              ) : null}
 
               {inspectorTab === 'summary' && !inspectorCollapsed ? (
                 <button
                   type="button"
-                  className="eflow-icon-btn"
-                  title={t(language, '复制 Markdown', 'Copy Markdown')}
+                  className="eflow-action-icon-btn"
+                  title={
+                    copiedMd
+                      ? t(language, '已复制 Markdown', 'Copied Markdown')
+                      : t(language, '复制 Markdown', 'Copy Markdown')
+                  }
                   onClick={handleCopySummary}
                 >
-                  {copiedMd
-                    ? t(language, '已复制', 'Copied')
-                    : t(language, '复制', 'Copy')}
+                  {copiedMd ? <Check size={13} /> : <Copy size={13} />}
                 </button>
               ) : null}
 
               <button
                 type="button"
-                className="eflow-icon-btn"
+                className="eflow-action-icon-btn"
                 data-testid="flow-inspector-maximize"
                 title={
                   inspectorMaximized
                     ? t(language, '恢复上下分屏', 'Restore split view')
-                    : t(language, '全屏阅读任务文档', 'Expand task document')
+                    : t(language, '全屏阅读节点详情', 'Expand inspector')
                 }
                 onClick={() => {
                   setInspectorCollapsed(false);
                   setInspectorMaximized(prev => !prev);
                 }}
               >
-                {inspectorMaximized
-                  ? t(language, '分屏', 'Split')
-                  : t(language, '放大', 'Expand')}
+                {inspectorMaximized ? (
+                  <Minimize2 size={13} />
+                ) : (
+                  <Maximize2 size={13} />
+                )}
               </button>
             </div>
           </div>
+
+          {/* Tier 2: Clean Underline Section Strip (4 Non-Redundant Sections) */}
+          {!inspectorCollapsed ? (
+            <div className="eflow-section-bar" role="tablist">
+              {(
+                [
+                  {
+                    id: 'summary' as const,
+                    label: t(language, '文档', 'Document'),
+                    count: null,
+                    dot: false,
+                  },
+                  {
+                    id: 'io' as const,
+                    label: t(language, '输入输出', 'I/O'),
+                    count:
+                      inspectorMetrics.ioCount > 0
+                        ? inspectorMetrics.ioCount
+                        : null,
+                    dot: false,
+                  },
+                  {
+                    id: 'logs' as const,
+                    label: t(language, '运行日志', 'Run Logs'),
+                    count:
+                      inspectorMetrics.allStageLogs.length > 0
+                        ? inspectorMetrics.allStageLogs.length
+                        : null,
+                    dot: false,
+                  },
+                  {
+                    id: 'diff' as const,
+                    label: t(language, '代码变更', 'Diff'),
+                    count: null,
+                    dot: inspectorMetrics.hasDiff,
+                  },
+                ] as const
+              ).map(tab => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  data-testid={`flow-inspector-tab-${tab.id}`}
+                  aria-selected={inspectorTab === tab.id}
+                  className={`eflow-section-tab ${inspectorTab === tab.id ? 'is-active' : ''}`}
+                  onClick={() => setInspectorTab(tab.id)}
+                >
+                  <span>{tab.label}</span>
+                  {tab.count !== null ? (
+                    <span className="eflow-section-count">{tab.count}</span>
+                  ) : null}
+                  {tab.dot ? <span className="eflow-section-dot" /> : null}
+                </button>
+              ))}
+            </div>
+          ) : null}
 
           {!inspectorCollapsed ? (
             <div
@@ -978,74 +2016,207 @@ export function ExecutionFlowCanvas({
                     data-word-wrap="true"
                     data-testid="flow-task-md-summary"
                   >
-                    {drawerPreview && (
-                      <div className="eflow-frontmatter-strip">
-                        <span className="eflow-fm-chip">
-                          {drawerPreview.historyId &&
-                            t(language, '历史 · ', 'History · ')}
-                          {drawerPreview.phaseTitle}
-                        </span>
-                      </div>
-                    )}
-                    {selectedTask?.bindingId &&
-                      selectedTask.markdown &&
-                      activeLevel.level === 'overview' && (
-                        <div className="eflow-frontmatter-strip">
-                          <span className="eflow-fm-chip">
-                            <span className="eflow-fm-key">
-                              {t(language, '当前进度', 'Current progress')}
-                            </span>
-                            <span className="eflow-fm-val">
-                              {selectedNode?.metricLabel}
-                            </span>
-                          </span>
-                          <span className="eflow-fm-chip">
-                            {t(
-                              language,
-                              '以下为冻结时的任务原文',
-                              'Original task at freeze time',
-                            )}
-                          </span>
-                        </div>
-                      )}
-                    {parsedSummary.fields.length > 0 ? (
-                      <div
-                        className="eflow-frontmatter-strip"
-                        data-testid="flow-task-frontmatter"
-                      >
-                        {parsedSummary.fields.map(field => (
-                          <span key={field.key} className="eflow-fm-chip">
-                            <span className="eflow-fm-key">{field.key}</span>
-                            <span className="eflow-fm-val">{field.value}</span>
-                          </span>
-                        ))}
-                      </div>
-                    ) : null}
-                    <MpMarkdown text={parsedSummary.body} />
+                    <MarkdownFrontmatterBlock
+                      fields={
+                        drawerPreview
+                          ? [
+                              {
+                                key: drawerPreview.historyId
+                                  ? 'history'
+                                  : 'phase',
+                                value: drawerPreview.phaseTitle,
+                              },
+                              ...parsedSummary.fields,
+                            ]
+                          : parsedSummary.fields
+                      }
+                      testId="flow-task-frontmatter"
+                    />
+                    <MpMarkdown
+                      text={parsedSummary.body}
+                      onFileClick={filePath =>
+                        void openDocumentForReference('file', filePath)
+                      }
+                    />
                   </div>
                 )
+              ) : inspectorTab === 'io' ? (
+                <div
+                  className="eflow-io-structured"
+                  data-testid="flow-io-panel"
+                >
+                  {(selectedNode?.inputRows.length ?? 0) === 0 &&
+                  (selectedNode?.outputRows.length ?? 0) === 0 ? (
+                    <div className="eflow-runlogs-empty">
+                      {t(
+                        language,
+                        '当前节点尚未产生输入或输出记录。',
+                        'No input or output records on this node yet.',
+                      )}
+                    </div>
+                  ) : (
+                    <>
+                      {(selectedNode?.inputRows.length ?? 0) > 0 ? (
+                        <section className="eflow-io-group">
+                          <h4 className="eflow-io-group-title">
+                            {t(language, '输入', 'Inputs')}
+                          </h4>
+                          <dl className="md-fm-grid eflow-io-dl">
+                            {selectedNode!.inputRows.map(row => {
+                              const tokens = classifyIoTokens(
+                                row.key,
+                                row.value,
+                              );
+                              return (
+                                <div key={row.key} className="md-fm-row">
+                                  <dt className="md-fm-key">{row.key}</dt>
+                                  <dd className="md-fm-val">
+                                    {tokens.length > 0 ? (
+                                      <span className="eflow-io-links">
+                                        {row.status ? (
+                                          <span
+                                            className={`eflow-io-inline-dot is-${row.status}`}
+                                            aria-hidden="true"
+                                          />
+                                        ) : null}
+                                        {tokens.map((tok, i) => (
+                                          <span
+                                            key={`${tok.kind}:${tok.target}:${i}`}
+                                            className="eflow-io-link-wrap"
+                                          >
+                                            {i > 0 ? (
+                                              <span className="eflow-io-link-sep">
+                                                ,{' '}
+                                              </span>
+                                            ) : null}
+                                            <button
+                                              type="button"
+                                              className="eflow-io-doc-link"
+                                              data-testid="flow-io-doc-link"
+                                              data-ref-kind={tok.kind}
+                                              data-ref-target={tok.target}
+                                              title={t(
+                                                language,
+                                                `跳转到文档查看 ${tok.label}`,
+                                                `Open document for ${tok.label}`,
+                                              )}
+                                              onClick={() =>
+                                                void openDocumentForReference(
+                                                  tok.kind,
+                                                  tok.target,
+                                                )
+                                              }
+                                            >
+                                              <span>{tok.label}</span>
+                                              <ArrowUpRight
+                                                size={11}
+                                                className="eflow-io-link-arrow"
+                                              />
+                                            </button>
+                                          </span>
+                                        ))}
+                                      </span>
+                                    ) : row.status ? (
+                                      <span
+                                        className={`eflow-io-inline-status is-${row.status}`}
+                                      >
+                                        <span className="eflow-io-inline-dot" />
+                                        <span>{row.value}</span>
+                                      </span>
+                                    ) : (
+                                      row.value
+                                    )}
+                                  </dd>
+                                </div>
+                              );
+                            })}
+                          </dl>
+                        </section>
+                      ) : null}
+
+                      {(selectedNode?.outputRows.length ?? 0) > 0 ? (
+                        <section className="eflow-io-group">
+                          <h4 className="eflow-io-group-title">
+                            {t(language, '输出', 'Outputs')}
+                          </h4>
+                          <dl className="md-fm-grid eflow-io-dl">
+                            {selectedNode!.outputRows.map(row => {
+                              const tokens = classifyIoTokens(
+                                row.key,
+                                row.value,
+                              );
+                              return (
+                                <div key={row.key} className="md-fm-row">
+                                  <dt className="md-fm-key">{row.key}</dt>
+                                  <dd className="md-fm-val">
+                                    {tokens.length > 0 ? (
+                                      <span className="eflow-io-links">
+                                        {row.status ? (
+                                          <span
+                                            className={`eflow-io-inline-dot is-${row.status}`}
+                                            aria-hidden="true"
+                                          />
+                                        ) : null}
+                                        {tokens.map((tok, i) => (
+                                          <span
+                                            key={`${tok.kind}:${tok.target}:${i}`}
+                                            className="eflow-io-link-wrap"
+                                          >
+                                            {i > 0 ? (
+                                              <span className="eflow-io-link-sep">
+                                                ,{' '}
+                                              </span>
+                                            ) : null}
+                                            <button
+                                              type="button"
+                                              className="eflow-io-doc-link"
+                                              data-testid="flow-io-doc-link"
+                                              data-ref-kind={tok.kind}
+                                              data-ref-target={tok.target}
+                                              title={t(
+                                                language,
+                                                `跳转到文档查看 ${tok.label}`,
+                                                `Open document for ${tok.label}`,
+                                              )}
+                                              onClick={() =>
+                                                void openDocumentForReference(
+                                                  tok.kind,
+                                                  tok.target,
+                                                )
+                                              }
+                                            >
+                                              <span>{tok.label}</span>
+                                              <ArrowUpRight
+                                                size={11}
+                                                className="eflow-io-link-arrow"
+                                              />
+                                            </button>
+                                          </span>
+                                        ))}
+                                      </span>
+                                    ) : row.status ? (
+                                      <span
+                                        className={`eflow-io-inline-status is-${row.status}`}
+                                      >
+                                        <span className="eflow-io-inline-dot" />
+                                        <span>{row.value}</span>
+                                      </span>
+                                    ) : (
+                                      row.value
+                                    )}
+                                  </dd>
+                                </div>
+                              );
+                            })}
+                          </dl>
+                        </section>
+                      ) : null}
+                    </>
+                  )}
+                </div>
               ) : inspectorTab === 'logs' ? (
                 (() => {
-                  const parent =
-                    activeLevel.level === 'overview'
-                      ? selectedNode
-                      : overview.nodes.find(
-                          n => n.id === activeLevel.parentNodeId,
-                        );
-                  const allStageLogs: readonly FlowNodeRunLogEntry[] = parent
-                    ?.runLogs?.length
-                    ? parent.runLogs
-                    : activeLevel.level === 'drilldown'
-                      ? activeLevel.nodes.flatMap(n => n.runLogs ?? [])
-                      : selectedNode
-                        ? buildTaskDrilldownFlow(
-                            overview,
-                            selectedNode.id,
-                            flowInput,
-                          ).nodes.flatMap(n => n.runLogs ?? [])
-                        : [];
-                  const nodeOnlyLogs: readonly FlowNodeRunLogEntry[] =
-                    selectedNode?.runLogs ?? [];
+                  const {allStageLogs, nodeOnlyLogs} = inspectorMetrics;
                   const baseLogs =
                     logScope === 'all' || activeLevel.level === 'overview'
                       ? allStageLogs
@@ -1067,29 +2238,30 @@ export function ExecutionFlowCanvas({
                       className="eflow-runlogs-wrap"
                       data-testid="flow-run-logs-panel"
                     >
-                      <div className="eflow-runlogs-bar">
+                      <div className="eflow-log-toolbar">
                         {activeLevel.level === 'drilldown' ? (
-                          <div className="eflow-md-mode-group">
+                          <div className="eflow-log-scope-links">
                             <button
                               type="button"
-                              className={`eflow-io-tab ${logScope === 'node' ? 'is-active' : ''}`}
+                              className={`eflow-log-filter-btn ${logScope === 'node' ? 'is-active' : ''}`}
                               onClick={() => setLogScope('node')}
                             >
                               {t(
                                 language,
-                                `当前细节点 (${nodeOnlyLogs.length})`,
+                                `当前节点 (${nodeOnlyLogs.length})`,
                                 `Node (${nodeOnlyLogs.length})`,
                               )}
                             </button>
+                            <span className="eflow-log-sep">/</span>
                             <button
                               type="button"
-                              className={`eflow-io-tab ${logScope === 'all' ? 'is-active' : ''}`}
+                              className={`eflow-log-filter-btn ${logScope === 'all' ? 'is-active' : ''}`}
                               onClick={() => setLogScope('all')}
                             >
                               {t(
                                 language,
-                                `全链路存档 (${allStageLogs.length})`,
-                                `Full Archive (${allStageLogs.length})`,
+                                `全链路 (${allStageLogs.length})`,
+                                `All (${allStageLogs.length})`,
                               )}
                             </button>
                           </div>
@@ -1097,25 +2269,25 @@ export function ExecutionFlowCanvas({
                           <span className="eflow-runlogs-meta">
                             {t(
                               language,
-                              `已存档运行日志（共 ${allStageLogs.length} 条 · 含单测失败微调与 CI 层）`,
-                              `Archived run logs (${allStageLogs.length} events)`,
+                              `共 ${allStageLogs.length} 条记录`,
+                              `${allStageLogs.length} entries`,
                             )}
                           </span>
                         )}
 
-                        <div className="eflow-runlogs-filters">
+                        <div className="eflow-log-filters" role="group">
                           {(
                             [
                               ['all', '全部', 'All'],
-                              ['repair', '失败与微调', 'Fail & Repair'],
-                              ['ci', 'CI 门禁', 'CI Gate'],
-                              ['pass', '通过回执', 'Passed'],
+                              ['repair', '异常与修复', 'Issues'],
+                              ['ci', 'CI 检查', 'CI'],
+                              ['pass', '已通过', 'Passed'],
                             ] as const
                           ).map(([fid, zh, en]) => (
                             <button
                               key={fid}
                               type="button"
-                              className={`eflow-runlogs-pill ${logFilter === fid ? 'is-active' : ''}`}
+                              className={`eflow-log-filter-btn ${logFilter === fid ? 'is-active' : ''}`}
                               onClick={() => setLogFilter(fid)}
                             >
                               {t(language, zh, en)}
@@ -1128,106 +2300,135 @@ export function ExecutionFlowCanvas({
                         <div className="eflow-runlogs-empty">
                           {t(
                             language,
-                            '当前筛选条件下暂无存档日志。',
-                            'No archived log entries match this filter.',
+                            '暂无匹配的运行记录。',
+                            'No matching execution logs.',
                           )}
                         </div>
                       ) : (
-                        <div className="eflow-runlogs-timeline">
-                          {filteredLogs.map(entry => (
-                            <div
-                              key={entry.id}
-                              className={`eflow-runlog-item is-${entry.level}`}
-                            >
-                              <div className="eflow-runlog-head">
-                                <code className="eflow-runlog-ts">
+                        <ol className="eflow-log-stream">
+                          {filteredLogs.map(entry => {
+                            const isExpanded = expandedLogIds.has(entry.id);
+                            const metaParts: string[] = [];
+                            if (entry.actor) metaParts.push(entry.actor);
+                            if (entry.durationMs !== undefined) {
+                              metaParts.push(`${entry.durationMs}ms`);
+                            }
+                            if (entry.exitCode !== undefined) {
+                              metaParts.push(`exit ${entry.exitCode}`);
+                            }
+                            return (
+                              <li
+                                key={entry.id}
+                                className={`eflow-log-entry is-${entry.level}`}
+                              >
+                                <time className="eflow-log-ts">
                                   {entry.timestamp}
-                                </code>
-                                <span
-                                  className={`eflow-runlog-badge is-${entry.level}`}
-                                >
-                                  {entry.level === 'error'
-                                    ? 'FAIL'
-                                    : entry.level === 'repair'
-                                      ? 'REPAIR'
-                                      : entry.level === 'ci'
-                                        ? 'CI'
-                                        : entry.level === 'pass'
-                                          ? 'PASS'
-                                          : entry.level === 'warn'
-                                            ? 'WARN'
-                                            : 'INFO'}
-                                </span>
-                                <strong className="eflow-runlog-phase">
-                                  {entry.phase}
-                                </strong>
-                                <span className="eflow-runlog-actor">
-                                  {entry.actor}
-                                </span>
-                                {entry.exitCode !== undefined ? (
-                                  <code
-                                    className={`eflow-runlog-exit ${entry.exitCode === 0 ? 'is-ok' : 'is-err'}`}
-                                  >
-                                    exit {entry.exitCode}
-                                  </code>
-                                ) : null}
-                                {entry.durationMs !== undefined ? (
-                                  <span className="eflow-runlog-dur">
-                                    {entry.durationMs}ms
-                                  </span>
-                                ) : null}
-                              </div>
-                              <div className="eflow-runlog-summary">
-                                {entry.summary}
-                              </div>
-                              {entry.command ? (
-                                <code className="eflow-runlog-cmd">
-                                  $ {entry.command}
-                                </code>
-                              ) : null}
-                              {entry.detail ? (
-                                <pre className="eflow-runlog-detail">
-                                  {entry.detail}
-                                </pre>
-                              ) : null}
-                            </div>
-                          ))}
-                        </div>
+                                </time>
+                                <div className="eflow-log-main">
+                                  <div className="eflow-log-line">
+                                    <span
+                                      className={`eflow-log-dot is-${entry.level}`}
+                                      aria-hidden="true"
+                                    />
+                                    <span className="eflow-log-phase">
+                                      {entry.phase}
+                                    </span>
+                                    <span className="eflow-log-summary">
+                                      {entry.summary}
+                                    </span>
+                                    {metaParts.length > 0 ? (
+                                      <span
+                                        className={`eflow-log-meta ${entry.exitCode !== undefined && entry.exitCode !== 0 ? 'is-err' : ''}`}
+                                      >
+                                        {metaParts.join(' · ')}
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                  {entry.command ? (
+                                    <div className="eflow-log-cmd-row">
+                                      <code className="eflow-log-cmd">
+                                        $ {entry.command}
+                                      </code>
+                                      {entry.detail ? (
+                                        <button
+                                          type="button"
+                                          className="eflow-log-expand-btn"
+                                          onClick={() =>
+                                            toggleLogExpanded(entry.id)
+                                          }
+                                        >
+                                          {isExpanded
+                                            ? t(language, '收起', 'Hide')
+                                            : t(language, '查看输出', 'Output')}
+                                        </button>
+                                      ) : null}
+                                    </div>
+                                  ) : entry.detail ? (
+                                    <button
+                                      type="button"
+                                      className="eflow-log-expand-btn"
+                                      onClick={() =>
+                                        toggleLogExpanded(entry.id)
+                                      }
+                                    >
+                                      {isExpanded
+                                        ? t(language, '收起详情', 'Hide detail')
+                                        : t(language, '查看详情', 'Detail')}
+                                    </button>
+                                  ) : null}
+                                  {entry.detail && isExpanded ? (
+                                    <pre className="eflow-log-detail">
+                                      {entry.detail}
+                                    </pre>
+                                  ) : null}
+                                </div>
+                              </li>
+                            );
+                          })}
+                        </ol>
                       )}
                     </div>
                   );
                 })()
-              ) : inspectorTab === 'diff' ? (
-                <pre className="eflow-diff-pre">
-                  {selectedNode?.diffSummary ||
-                    t(
-                      language,
-                      '当前节点无未归档工作树 diff。',
-                      'No unarchived worktree diff on this node.',
-                    )}
-                </pre>
               ) : (
-                <table className="eflow-io-table">
-                  <tbody>
-                    {(inspectorTab === 'input'
-                      ? (selectedNode?.inputRows ?? [])
-                      : (selectedNode?.outputRows ?? [])
-                    ).map(row => (
-                      <tr key={row.key}>
-                        <td className="eflow-io-key">{row.key}</td>
-                        <td className="eflow-io-val">
-                          {row.status ? (
-                            <span className={`eflow-io-pill is-${row.status}`}>
-                              {row.value}
-                            </span>
-                          ) : (
-                            row.value
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                (() => {
+                  const rawDiff = selectedNode?.diffSummary?.trim();
+                  if (!rawDiff) {
+                    return (
+                      <div className="eflow-runlogs-empty">
+                        {t(
+                          language,
+                          '当前节点暂无未归档代码变更。',
+                          'No unarchived worktree diff on this node.',
+                        )}
+                      </div>
+                    );
+                  }
+                  const diffLines = rawDiff.split(/\r?\n/);
+                  return (
+                    <div
+                      className="eflow-diff-view"
+                      data-testid="flow-diff-panel"
+                    >
+                      {diffLines.map((line, idx) => {
+                        const cls = line.startsWith('@@')
+                          ? 'is-hunk'
+                          : line.startsWith('+++') || line.startsWith('---')
+                            ? 'is-meta'
+                            : line.startsWith('+')
+                              ? 'is-add'
+                              : line.startsWith('-')
+                                ? 'is-del'
+                                : '';
+                        return (
+                          <div key={idx} className={`eflow-diff-line ${cls}`}>
+                            {line || ' '}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()
               )}
             </div>
           ) : null}

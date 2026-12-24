@@ -35,7 +35,7 @@ export interface LiveExecutionStep {
 export interface LiveExecutionSnapshot {
   readonly agentName: string;
   readonly vendor: VendorBrandId;
-  readonly state: 'working' | 'passed' | 'failed' | 'idle';
+  readonly state: 'working' | 'passed' | 'failed' | 'blocked' | 'idle';
   readonly statusLine: string;
   readonly elapsedLabel: string;
   readonly currentAction: string;
@@ -258,21 +258,29 @@ export function buildTaskLiveExecution(
     task.dispatchStatus === 'queued' ||
     linkedThread?.status === 'running';
   const isFailed =
-    task.dispatchStatus === 'failed' ||
-    task.status === 'blocked' ||
-    linkedThread?.status === 'failed';
+    task.dispatchStatus === 'failed' || linkedThread?.status === 'failed';
+  const isBlocked =
+    !isRunning &&
+    !isFailed &&
+    (task.status === 'blocked' ||
+      linkedThread?.status === 'waiting' ||
+      linkedThread?.status === 'paused');
   const isPassed =
-    task.dispatchStatus === 'verified' ||
-    task.status === 'done' ||
-    (linkedThread?.status === 'done' && !isFailed);
+    !isFailed &&
+    !isBlocked &&
+    (task.dispatchStatus === 'verified' ||
+      task.status === 'done' ||
+      linkedThread?.status === 'done');
 
   const state: LiveExecutionSnapshot['state'] = isRunning
     ? 'working'
     : isFailed
       ? 'failed'
-      : isPassed
-        ? 'passed'
-        : 'idle';
+      : isBlocked
+        ? 'blocked'
+        : isPassed
+          ? 'passed'
+          : 'idle';
 
   const agentName =
     linkedThread?.botName ||
@@ -309,7 +317,7 @@ export function buildTaskLiveExecution(
       language === 'en'
         ? 'Reading task context and spec'
         : '读取任务上下文与规格约束',
-    state: state === 'idle' ? 'pending' : 'done',
+    state: state === 'idle' || state === 'blocked' ? 'pending' : 'done',
   });
 
   if (paths.length > 0) {
@@ -319,7 +327,7 @@ export function buildTaskLiveExecution(
         language === 'en'
           ? `Inspecting ${paths[0]}${paths.length > 1 ? ` (+${paths.length - 1})` : ''}`
           : `核对作用域文件 ${paths.slice(0, 2).join(', ')}`,
-      state: state === 'idle' ? 'pending' : 'done',
+      state: state === 'idle' || state === 'blocked' ? 'pending' : 'done',
     });
     steps.push({
       id: 'step-edit',
@@ -328,7 +336,7 @@ export function buildTaskLiveExecution(
           ? `Applying scoped edits to ${paths[0]}`
           : '在授权文件域内实施修改',
       state:
-        state === 'idle'
+        state === 'idle' || state === 'blocked'
           ? 'pending'
           : state === 'working' && !linkedThread?.activeTool
             ? 'running'
@@ -368,27 +376,33 @@ export function buildTaskLiveExecution(
           (language === 'en'
             ? 'Verification failed — needs adjustment before landing'
             : '验证未通过，需调整命令或修复失败用例')
-        : state === 'passed'
-          ? task.dispatchOutput ||
-            (language === 'en'
-              ? 'Verification receipt signed and ready'
-              : '门禁验收通过，回执已签发')
-          : language === 'en'
-            ? 'Ready to assign or run on authorized file scope'
-            : '准备就绪，可直接派发 Agent 在受控文件域内执行');
+        : state === 'blocked'
+          ? language === 'en'
+            ? 'Waiting on upstream dependencies or paused'
+            : '等待上游依赖或已暂停，尚未进入失败态'
+          : state === 'passed'
+            ? task.dispatchOutput ||
+              (language === 'en'
+                ? 'Verification receipt signed and ready'
+                : '门禁验收通过，回执已签发')
+            : language === 'en'
+              ? 'Ready to assign or run on authorized file scope'
+              : '准备就绪，可直接派发 Agent 在受控文件域内执行');
 
   const statusLine =
     state === 'working'
       ? `${language === 'en' ? 'Working' : '执行中'}${elapsedLabel ? ` · ${elapsedLabel}` : ''}`
       : state === 'failed'
-        ? `${language === 'en' ? 'Needs attention' : '执行受阻'}${elapsedLabel ? ` · ${elapsedLabel}` : ''}`
-        : state === 'passed'
-          ? `${language === 'en' ? 'Completed' : '已完成验收'}${elapsedLabel ? ` · ${elapsedLabel}` : ''}`
-          : modelLabel && modelLabel !== 'Unassigned'
-            ? modelLabel
-            : language === 'en'
-              ? 'Idle'
-              : '待派发';
+        ? `${language === 'en' ? 'Failed' : '执行失败'}${elapsedLabel ? ` · ${elapsedLabel}` : ''}`
+        : state === 'blocked'
+          ? `${language === 'en' ? 'Waiting upstream' : '等待上游'}${elapsedLabel ? ` · ${elapsedLabel}` : ''}`
+          : state === 'passed'
+            ? `${language === 'en' ? 'Completed' : '已完成验收'}${elapsedLabel ? ` · ${elapsedLabel}` : ''}`
+            : modelLabel && modelLabel !== 'Unassigned'
+              ? modelLabel
+              : language === 'en'
+                ? 'Idle'
+                : '待派发';
 
   return {
     agentName,
@@ -457,11 +471,12 @@ export function buildTaskActivityTimeline(
       ? taskReceiptVendor(task.dispatchRun.modelLabel)
       : task.assigneeVendor;
     const isFailed =
-      task.dispatchStatus === 'failed' ||
-      task.status === 'blocked' ||
-      linkedThread?.status === 'failed';
+      task.dispatchStatus === 'failed' || linkedThread?.status === 'failed';
+    const isBlocked = !isFailed && task.status === 'blocked';
     const isVerified =
-      task.dispatchStatus === 'verified' || task.status === 'done';
+      !isFailed &&
+      !isBlocked &&
+      (task.dispatchStatus === 'verified' || task.status === 'done');
 
     events.push({
       id: `act-run-${task.id}`,
@@ -471,14 +486,18 @@ export function buildTaskActivityTimeline(
       actionText: isFailed
         ? language === 'en'
           ? 'reported a failed check and paused for review'
-          : '上报执行受阻，已暂停等待调整'
-        : isVerified
+          : '上报验证失败，等待排查与修复'
+        : isBlocked
           ? language === 'en'
-            ? 'completed verification and attached receipt'
-            : '完成门禁验证并附带回执'
-          : language === 'en'
-            ? `moved status to ${task.status}`
-            : '更新了当前执行状态',
+            ? 'is waiting on upstream dependencies'
+            : '正在等待上游依赖完成'
+          : isVerified
+            ? language === 'en'
+              ? 'completed verification and attached receipt'
+              : '完成门禁验证并附带回执'
+            : language === 'en'
+              ? `moved status to ${task.status}`
+              : '更新了当前执行状态',
       quote:
         (
           linkedThread?.error ||

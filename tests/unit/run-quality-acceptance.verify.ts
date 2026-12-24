@@ -5,6 +5,8 @@ import {missingTestTitles} from '../../src/main/bots/scoped-bot-edit.ts';
 import {scopedTestCases} from '../../src/main/spec-workflow/frozen-execution.ts';
 import {testFindings} from '../../src/main/verification/testing/quality-findings.ts';
 import {executeAcceptancePipeline} from '../../src/main/verification/testing/acceptance-pipeline.ts';
+import {workflowTestPlan} from '../../src/main/verification/testing/bot-verification.ts';
+import {executeTestSuite} from '../../src/main/verification/testing/executor.ts';
 import {decideTestGate} from '../../src/main/verification/testing/report.ts';
 import {TaskGitCandidate} from '../../src/main/git/task-git-candidate.ts';
 import {
@@ -428,9 +430,80 @@ test('combines real operations', () => assert.equal(add(add(2, 3), add(1, 4)), 1
     const downstream = await specs.runBotGroupReview(workflow.id);
     assert.equal(downstream.reviewRounds.at(-1)?.reviewStage, 'tasks_and_test');
     specs.submitDecision(workflow.id, {confirmSpec: true});
-    specs.freezeWorkflow(workflow.id);
+    const frozen = specs.freezeWorkflow(workflow.id);
     git('add', '.');
     git('commit', '-m', 'Frozen QA fixture');
+
+    const sourceDigest = createHash('sha256')
+      .update(frozen.rawRequest)
+      .digest('hex');
+    const manifest = frozen.freezeManifest!;
+    const bound = {
+      ...frozen,
+      status: 'handed_off' as const,
+      repoId: repo.id,
+      userInput: {
+        sessionId: session.id,
+        channelId: 'main',
+        versions: [],
+        digest: sourceDigest,
+      },
+      freezeManifest: {
+        ...manifest,
+        sourceDigest,
+        effectiveDigest: sourceDigest,
+      },
+      taskBindings: [
+        {code: '1.1.1', taskId: implementation.id, frozenAt: manifest.frozenAt},
+      ],
+      handedOffTaskIds: [implementation.id],
+    };
+    const registered = workflowTestPlan(bound, session.id);
+    const suite = registered.suites.get('Arithmetic/Add')!;
+    const check = (
+      testPilot: typeof registered.testPilot,
+      files = suite.files,
+    ) =>
+      executeTestSuite({
+        cwd: workspace,
+        runner: new SandboxProcessRunner(),
+        testPilot,
+        plan: {...suite, files},
+        blockedCommandPatterns: [],
+      });
+    delete process.env.HARNESSLESS_ALLOW_TRUSTED_TESTPILOT;
+    try {
+      assert.equal(
+        (await check(registered.testPilot)).cases[0]?.status,
+        'failed',
+      );
+      assert.equal(
+        (
+          await check(registered.testPilot, [
+            'tests/total.test.mjs',
+            ...suite.files,
+          ])
+        ).exitCode,
+        null,
+      );
+      assert.equal(
+        (await check(workflowTestPlan(bound, 'foreign').testPilot)).exitCode,
+        null,
+      );
+      assert.equal(
+        (
+          await check(
+            workflowTestPlan({...bound, humanConfirmed: false}, session.id)
+              .testPilot,
+          )
+        ).exitCode,
+        null,
+      );
+      process.env.HARNESSLESS_ALLOW_TRUSTED_TESTPILOT = '0';
+      assert.equal((await check(registered.testPilot)).exitCode, null);
+    } finally {
+      process.env.HARNESSLESS_ALLOW_TRUSTED_TESTPILOT = '1';
+    }
 
     const unexecuted = dispatch(module.id);
     done(unexecuted);

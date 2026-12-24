@@ -37,7 +37,7 @@ export const taskOwnership =
 
 const taskInputs =
   'Use inputs only for existing read-only project data, source files or check scripts. Never list change documents, package manifests or writable files there. Specifications are provided separately. In JSON use [] for absent inputs or generated outputs. In Markdown omit empty inputs and generated tags.';
-export const taskCheckFormat = `${taskInputs} Use one direct verify command of at most ${MAX_VERIFY_LENGTH} characters. The host parses && into direct steps and never sends the chain to a shell. Put longer checks in a scoped project script and grouped scenarios in test.md. ${backgroundAcceptanceInstructions}`;
+export const taskCheckFormat = `${taskInputs} Use one direct verify command of at most ${MAX_VERIFY_LENGTH} characters. The host parses && into direct steps and never sends the chain to a shell. Assert this task's actual outputs. For HTML/CSS, use a scoped script that checks the markup and styles. A syntax check alone proves no behavior. Put longer checks in a scoped project script and grouped scenarios in test.md. ${backgroundAcceptanceInstructions}`;
 const line = dslString(1200, 1, /^[^\r\n]+$/);
 const taskFile = dslString(200, 1, /^[^\s,;|:<>]+$/);
 const fileList = dslOptional(dslArray(taskFile));
@@ -132,7 +132,15 @@ function taskLines(
       ' verify:' +
       task.verify +
       ' -->',
-    ...task.steps.map(step => '  - ' + step),
+    ...task.steps.map(step => {
+      if (independentQA && task.scope.includes('package.json')) {
+        step = step.replace(
+          /(^|[，,；;。]\s*)(scripts\.start\s*(?:=|为|:|：)\s*)(node [a-zA-Z0-9_][a-zA-Z0-9_/.-]*\.(?:mjs|cjs|js))(?=\s*(?:[，,；;。]|$))/,
+          '$1$2\x60$3\x60',
+        );
+      }
+      return '  - ' + step;
+    }),
     '  - 限制：' + task.limits,
     (compact ? '  - 模块自动化测试：' : '  - 验收：') + task.expected,
   ];
@@ -188,7 +196,7 @@ export function bootstrapRevision(
     instructions:
       'Repair only the affected task rows. Return JSON revisions using the exact existing numeric id for each row. Keep each assigned req and all obligations. The host preserves dependencies, inputs, IDs, checkpoints and all other rows and renders Markdown. Specify only actual source files and the exact test file in scope (max ' +
       maxFiles +
-      '). Use no directory, generated build output, script prefix or npm alias. Build inside the scoped test if needed. For each verify value use node --test tests/<name>.test.mjs or npx playwright test tests/<name>.spec.mjs. A task needs an actual deliverable outside tests. Use plain text in steps, limits and expected. No tools. Schema: ' +
+      '). Use no directory, generated build output, script prefix or npm alias. Build inside the scoped test if needed. For each verify value use node --test tests/<name>.test.mjs or npx playwright test tests/<name>.spec.mjs. A task needs an actual deliverable outside tests. Use plain text in steps, limits and expected, except for the required backticks around an exact Node startup command. No tools. Schema: ' +
       JSON.stringify(taskRevisionSchema.json),
     render(raw: unknown) {
       const {revisions} = taskRevisionSchema.parse(raw);

@@ -6,8 +6,7 @@ import type {ProviderKey} from '../../orchestration/types.ts';
 import type {QualityTaskBinding} from '../../../shared/quality-acceptance.ts';
 import type {RequirementSpecWorkflow} from '../../../shared/spec-workflow.ts';
 import {VerificationCheckoutPending} from '../../git/task-git-candidate.ts';
-import {readAcceptancePlan} from './acceptance-plan.ts';
-import {requireTrustedTestPilot} from './executor.ts';
+import {requireTrustedTestPilot, workflowTestPlan} from './bot-verification.ts';
 import type {RunAcceptance} from './run-acceptance.ts';
 
 type PipelineInput = {
@@ -19,6 +18,7 @@ type PipelineInput = {
   acceptance: RunAcceptance;
   qaProvider: ProviderKey;
   diagnose?: import('./assertion-diagnosis.ts').DiagnoseAssertion;
+  reviewPending?: (codes: readonly string[]) => Promise<boolean>;
   signal?: AbortSignal;
 };
 
@@ -51,10 +51,7 @@ export async function executeAcceptancePipeline(input: PipelineInput) {
 
 async function runBatch(input: PipelineInput) {
   const {workflow, sessionId, orch, acceptance, signal} = input;
-  const plan = readAcceptancePlan(
-    workflow.acceptancePlan,
-    workflow.requirements.map(r => r.reqId),
-  );
+  const plan = workflowTestPlan(workflow, sessionId);
   const workflowId = workflow.id;
   let revision: string;
   try {
@@ -68,7 +65,7 @@ async function runBatch(input: PipelineInput) {
       next: error.message,
     };
   }
-  if (plan.suites.size) requireTrustedTestPilot();
+  if (plan.suites.size) requireTrustedTestPilot(plan.testPilot);
   const steps: VerificationStep[] = [];
   function stage(
     stage: QualityTaskBinding['stage'],
@@ -206,7 +203,24 @@ async function runBatch(input: PipelineInput) {
       }
     }
   }
-  const card = current ?? (await acceptance.card(sessionId, system));
+  let card = current ?? (await acceptance.card(sessionId, system));
+  const evidenceId = card.evidence?.id;
+  while (
+    input.reviewPending &&
+    evidenceId &&
+    card.evidence?.id === evidenceId &&
+    card.evidence.decision === 'PASS' &&
+    card.stages?.every(s => s.decision === 'PASS') &&
+    card.status === 'BLOCKED' &&
+    !card.failedNodes?.length &&
+    card.pendingNodes?.length
+  ) {
+    signal?.throwIfAborted();
+    const pending = card.pendingNodes;
+    if (!(await input.reviewPending(pending))) break;
+    card = await acceptance.card(sessionId, system);
+    if ((card.pendingNodes?.length ?? 0) >= pending.length) break;
+  }
 
   const stages = card.stages ?? [];
   const blocked = stages.filter(s => s.evidenceId && s.decision !== 'PASS');

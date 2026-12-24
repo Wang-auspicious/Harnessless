@@ -1,17 +1,21 @@
 /*
- * 1:1 Enobase Living Task Document styling.
- * Deliberately overrides global `body.studio select` / `body.studio input` rules
- * so property values render as pure borderless text with zero rounded boxes.
+ * Unified Living Mission Task View styling.
+ * Single borderless editorial canvas: quiet top breadcrumb, centered title,
+ * borderless Properties grid, and blur-reveal vertical Activity timeline with
+ * continuous hairline spine and sweeping live shimmer tail.
  */
 
 .eno-task-page {
   --eno-bg: #ffffff;
-  --eno-ink: #111113;
+  --eno-ink: #141416;
   --eno-ink-2: #6e6e77;
-  --eno-ink-3: #9a9aa3;
-  --eno-line: #eeeeef;
-  --eno-card-border: #f0f0f2;
-  --eno-hover: #f7f7f8;
+  --eno-ink-3: #9696a0;
+  --eno-line: #e9e9ed;
+  --eno-card-bg: #ffffff;
+  --eno-card-border: #ececf0;
+  --eno-hover: #f5f5f7;
+  --eno-shimmer-base: #7c7c86;
+  --eno-shimmer-peak: #d8d8e2;
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -24,30 +28,33 @@
     --ws-font-sans,
     var(--cds-font-sans, -apple-system, BlinkMacSystemFont, sans-serif)
   );
+  -webkit-font-smoothing: antialiased;
 }
 
 [data-theme='dark'] .eno-task-page,
 body[data-ds-dark-theme] .eno-task-page {
   --eno-bg: #0f1012;
-  --eno-ink: #f3f3f5;
+  --eno-ink: #f3f3f6;
   --eno-ink-2: #9b9ba6;
-  --eno-ink-3: #6c6c76;
-  --eno-line: rgba(255, 255, 255, 0.08);
+  --eno-ink-3: #6c6c78;
+  --eno-line: rgba(255, 255, 255, 0.09);
+  --eno-card-bg: rgba(255, 255, 255, 0.025);
   --eno-card-border: rgba(255, 255, 255, 0.09);
-  --eno-hover: rgba(255, 255, 255, 0.05);
+  --eno-hover: rgba(255, 255, 255, 0.06);
+  --eno-shimmer-base: #6f6f7c;
+  --eno-shimmer-peak: #dcdce6;
 }
 
-/* ---------------- Top Breadcrumb Bar ---------------- */
+/* ---------------- Seamless Top Breadcrumb Bar ---------------- */
 
 .eno-topbar {
-  flex: 0 0 44px;
-  height: 44px;
+  flex: 0 0 46px;
+  height: 46px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 0 20px;
-  border-bottom: 1px solid var(--eno-line);
+  padding: 0 22px;
   background: var(--eno-bg);
 }
 
@@ -64,8 +71,8 @@ body[data-ds-dark-theme] .eno-task-page {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 6px;
-  margin-left: -6px;
+  padding: 4px 7px;
+  margin-left: -7px;
   border: 0;
   border-radius: 6px;
   background: transparent;
@@ -74,6 +81,9 @@ body[data-ds-dark-theme] .eno-task-page {
   font-weight: 500;
   cursor: pointer;
   flex: 0 0 auto;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
 }
 
 .eno-crumb-trigger:hover {
@@ -115,6 +125,7 @@ body[data-ds-dark-theme] .eno-task-page {
   font: inherit;
   font-size: 12.5px;
   cursor: pointer;
+  transition: color 140ms ease;
 }
 
 .eno-quiet-link:hover,
@@ -122,29 +133,29 @@ body[data-ds-dark-theme] .eno-task-page {
   color: var(--eno-ink);
 }
 
-/* ---------------- Floating Task Switcher ---------------- */
+/* ---------------- Floating Mission / Task Switcher ---------------- */
 
 .eno-switcher-menu {
   position: absolute;
   left: -6px;
   top: calc(100% + 6px);
   z-index: 40;
-  width: 340px;
+  width: 356px;
   max-width: calc(100vw - 48px);
-  border: 1px solid var(--eno-line);
+  border: 1px solid var(--eno-card-border);
   border-radius: 10px;
   background: var(--eno-bg);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.08);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.08);
   overflow: hidden;
 }
 
 [data-theme='dark'] .eno-switcher-menu,
 body[data-ds-dark-theme] .eno-switcher-menu {
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
 }
 
 .eno-switcher-list {
-  max-height: 280px;
+  max-height: 290px;
   overflow-y: auto;
   padding: 5px;
   display: flex;
@@ -185,6 +196,7 @@ body[data-ds-dark-theme] .eno-switcher-menu {
   flex: 0 0 auto;
   font-size: 11px;
   color: var(--eno-ink-3);
+  font-variant-numeric: tabular-nums;
 }
 
 .eno-switcher-empty {
@@ -224,7 +236,7 @@ body[data-ds-dark-theme] .eno-switcher-menu {
 }
 
 .eno-switcher-action.is-danger {
-  color: #c24845;
+  color: #dc2626;
 }
 
 body.studio .eno-task-page input.eno-bare-input,
@@ -242,75 +254,79 @@ body.studio .eno-task-page input.eno-bare-input,
   box-sizing: border-box;
 }
 
-/* ---------------- Pure Document Reading Canvas ---------------- */
+/* ---------------- Centered Editorial Reading Canvas ---------------- */
 
 .eno-canvas {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding: 36px 36px 56px;
+  padding: 36px 40px 88px;
   background: var(--eno-bg);
 }
 
 .eno-doc {
-  max-width: 620px;
+  max-width: 640px;
   margin: 0 auto;
 }
 
 .eno-title {
-  margin: 0 0 22px;
-  font-size: 18px;
-  font-weight: 600;
-  line-height: 1.38;
-  letter-spacing: -0.015em;
+  margin: 0 0 26px;
+  font-size: 20px;
+  font-weight: 620;
+  line-height: 1.36;
+  letter-spacing: -0.02em;
   color: var(--eno-ink);
+  overflow-wrap: anywhere;
+}
+
+.eno-title.is-editable {
   cursor: text;
 }
 
 body.studio .eno-task-page input.eno-title-input,
 .eno-task-page input.eno-title-input {
   width: 100%;
-  margin: 0 0 24px !important;
+  margin: 0 0 26px !important;
   padding: 0 !important;
   min-height: 0 !important;
   height: auto !important;
   border: 0 !important;
   border-radius: 0 !important;
   background: transparent !important;
-  font-size: 18.5px !important;
-  font-weight: 600 !important;
-  line-height: 1.38 !important;
-  letter-spacing: -0.015em !important;
+  font-size: 20px !important;
+  font-weight: 620 !important;
+  line-height: 1.36 !important;
+  letter-spacing: -0.02em !important;
   color: var(--eno-ink) !important;
   outline: none;
 }
 
 .eno-section-title {
   margin: 0 0 14px;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--eno-ink);
 }
 
-/* ---------------- Properties (1:1 Enobase Vertical Key-Value List) ---------------- */
+/* ---------------- Borderless Vertical Properties ---------------- */
 
 .eno-props {
   margin: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 11px;
 }
 
 .eno-prop-row {
   display: grid;
-  grid-template-columns: 120px minmax(0, 1fr);
+  grid-template-columns: 124px minmax(0, 1fr);
   align-items: center;
-  min-height: 22px;
+  min-height: 24px;
 }
 
 .eno-prop-row dt {
   margin: 0;
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 400;
   color: var(--eno-ink-3);
 }
@@ -321,7 +337,7 @@ body.studio .eno-task-page input.eno-title-input,
   align-items: center;
   gap: 8px;
   min-width: 0;
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 500;
   color: var(--eno-ink);
 }
@@ -332,7 +348,6 @@ body.studio .eno-task-page input.eno-title-input,
   white-space: nowrap;
 }
 
-/* Hard-defeat global `body.studio select` border/box rules */
 body.studio .eno-task-page select.eno-bare-select,
 .eno-task-page select.eno-bare-select {
   appearance: none !important;
@@ -348,7 +363,7 @@ body.studio .eno-task-page select.eno-bare-select,
   box-shadow: none !important;
   color: var(--eno-ink) !important;
   font-family: inherit !important;
-  font-size: 13px !important;
+  font-size: 13.5px !important;
   font-weight: 500 !important;
   line-height: 1.4 !important;
   cursor: pointer;
@@ -365,18 +380,18 @@ body.studio .eno-task-page select.eno-bare-select:hover,
   color: var(--eno-ink);
 }
 
-/* ---------------- Semantic Glyphs & Avatars (Zero Box Wrappers) ---------------- */
+/* ---------------- Crisp Semantic Icons & Circular Avatars ---------------- */
 
 .eno-avatar {
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   border-radius: 50%;
   overflow: hidden;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   background: var(--eno-hover);
-  flex: 0 0 18px;
+  flex: 0 0 20px;
 }
 
 .eno-icon {
@@ -385,7 +400,7 @@ body.studio .eno-task-page select.eno-bare-select:hover,
 }
 
 .eno-icon.is-review {
-  color: #3b82f6;
+  color: #4c7cf3;
 }
 
 .eno-icon.is-progress {
@@ -413,7 +428,7 @@ body.studio .eno-task-page select.eno-bare-select:hover,
 }
 
 .eno-icon.is-prio-medium {
-  color: #3b82f6;
+  color: #4c7cf3;
 }
 
 .eno-icon.is-prio-low {
@@ -425,18 +440,56 @@ body.studio .eno-task-page select.eno-bare-select:hover,
 }
 
 .eno-icon.is-ai-muted {
-  color: #b8b8c2;
+  color: #b4b4be;
 }
 
 [data-theme='dark'] .eno-icon.is-ai-muted,
 body[data-ds-dark-theme] .eno-icon.is-ai-muted {
-  color: #5c5c66;
+  color: #5f5f6b;
 }
 
-/* ---------------- Activity Timeline (1:1 Enobase Vertical Hairline) ---------------- */
+/* ---------------- Activity Vertical Hairline Timeline + Motion ---------------- */
+
+@keyframes enoBlurReveal {
+  0% {
+    opacity: 0;
+    filter: blur(6px);
+    transform: translateY(7px);
+  }
+  65% {
+    opacity: 0.94;
+    filter: blur(0.8px);
+    transform: translateY(0.5px);
+  }
+  100% {
+    opacity: 1;
+    filter: blur(0);
+    transform: translateY(0);
+  }
+}
+
+@keyframes enoSpineGrow {
+  0% {
+    transform: scaleY(0);
+    opacity: 0;
+  }
+  100% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+@keyframes enoShimmerSweep {
+  0% {
+    background-position: 130% 0;
+  }
+  100% {
+    background-position: -130% 0;
+  }
+}
 
 .eno-activity-section {
-  margin-top: 26px;
+  margin-top: 30px;
 }
 
 .eno-timeline {
@@ -448,31 +501,37 @@ body[data-ds-dark-theme] .eno-icon.is-ai-muted {
 
 .eno-tl-item {
   display: grid;
-  grid-template-columns: 18px minmax(0, 1fr);
+  grid-template-columns: 20px minmax(0, 1fr);
   column-gap: 12px;
   align-items: start;
   position: relative;
-  padding-bottom: 15px;
+  padding-bottom: 18px;
+  will-change: opacity, transform, filter;
+  animation: enoBlurReveal 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: var(--eno-enter-delay, 0ms);
 }
 
 .eno-tl-item:last-child {
   padding-bottom: 0;
 }
 
-/* Thin hairline connector passing straight through the 18px icon center */
+/* Continuous 1px vertical hairline connector growing cleanly downward */
 .eno-tl-item:not(:last-child)::before {
   content: '';
   position: absolute;
-  left: 8.5px;
-  top: 21px;
-  bottom: 3px;
+  left: 9.5px;
+  top: 24px;
+  bottom: 2px;
   width: 1px;
   background: var(--eno-line);
+  transform-origin: top center;
+  animation: enoSpineGrow 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--eno-enter-delay, 0ms) + 120ms);
 }
 
 .eno-tl-glyph {
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -491,8 +550,8 @@ body[data-ds-dark-theme] .eno-icon.is-ai-muted {
   align-items: baseline;
   flex-wrap: wrap;
   gap: 5px;
-  font-size: 13px;
-  line-height: 1.45;
+  font-size: 13.5px;
+  line-height: 1.5;
 }
 
 .eno-tl-line strong {
@@ -507,19 +566,63 @@ body[data-ds-dark-theme] .eno-icon.is-ai-muted {
 
 .eno-tl-time {
   color: var(--eno-ink-3);
-  font-size: 12.5px;
-  margin-left: 2px;
+  font-size: 13px;
+  margin-left: 3px;
+  font-variant-numeric: tabular-nums;
 }
 
-/* Exact Enobase whisper-quiet comment card (Charlie Ross style) */
+.eno-tl-jumps {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.eno-tl-jump-link {
+  border: 0;
+  background: transparent;
+  padding: 0 2px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--eno-ink-3);
+  cursor: pointer;
+  opacity: 0.56;
+  transition:
+    opacity 140ms ease,
+    color 140ms ease;
+}
+
+.eno-tl-item:hover .eno-tl-jump-link,
+.eno-tl-jump-link:focus-visible {
+  opacity: 1;
+}
+
+.eno-tl-jump-link:hover {
+  color: var(--eno-ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.eno-tl-comment.is-clickable {
+  cursor: pointer;
+  transition: border-color 140ms ease;
+}
+
+.eno-tl-comment.is-clickable:hover {
+  border-color: color-mix(in srgb, var(--eno-ink-3) 55%, transparent);
+}
+
+/* Whisper-quiet rounded comment / milestone summary card */
 .eno-tl-comment {
-  margin-top: 8px;
-  padding: 12px 15px;
+  margin-top: 9px;
+  padding: 13px 16px;
   border: 1px solid var(--eno-card-border);
-  border-radius: 8px;
-  background: var(--eno-bg);
-  font-size: 13px;
-  line-height: 1.58;
+  border-radius: 10px;
+  background: var(--eno-card-bg);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.02);
+  font-size: 13.5px;
+  line-height: 1.62;
   color: var(--eno-ink);
   overflow-wrap: anywhere;
 }
@@ -540,269 +643,46 @@ body[data-ds-dark-theme] .eno-icon.is-ai-muted {
   background: var(--eno-hover);
 }
 
-/* Bottom muted AI shimmer line ("Suggesting tasks related to this record...") */
+/* Live luminous sweeping shimmer line at the bottom of the timeline */
 .eno-tl-ai-text {
-  font-size: 13px;
-  line-height: 1.45;
-  color: var(--eno-ink-3);
+  display: inline-block;
+  font-size: 13.5px;
+  line-height: 1.5;
+  font-weight: 450;
   background: linear-gradient(
-    90deg,
-    var(--eno-ink-2) 0%,
-    var(--eno-ink-3) 65%,
-    transparent 130%
+    110deg,
+    var(--eno-shimmer-base) 0%,
+    var(--eno-shimmer-base) 38%,
+    var(--eno-shimmer-peak) 50%,
+    var(--eno-shimmer-base) 62%,
+    var(--eno-shimmer-base) 100%
   );
+  background-size: 260% 100%;
+  background-position: 130% 0;
   -webkit-background-clip: text;
   background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  animation: enoShimmerSweep 2.2s ease-in-out infinite;
 }
 
 .eno-empty {
   max-width: 420px;
-  margin: 80px auto;
+  margin: 88px auto;
   text-align: center;
-  font-size: 13px;
-  color: var(--eno-ink-2);
-}
-
-.eno-task-sheet {
-  max-width: 760px;
-  margin: 0 auto;
-  padding: 32px 20px;
-}
-.eno-task-sheet h1 {
-  font-size: 1.65rem;
-  line-height: 1.35;
-  overflow-wrap: anywhere;
-}
-.eno-sheet-meta {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 8px 16px;
-  margin: 24px 0;
-}
-.eno-sheet-meta dt,
-.eno-sheet-member small,
-.eno-sheet-member time {
-  opacity: 0.7;
-}
-.eno-sheet-meta dd {
-  margin: 0;
-}
-.eno-task-sheet summary {
-  cursor: pointer;
-  padding: 12px 0;
-}
-.eno-sheet-member {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 10px 0;
-  text-align: left;
-  color: inherit;
-  background: transparent;
-  border: 0;
-  border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent);
-  cursor: pointer;
-}
-.eno-sheet-member span {
-  flex: 1;
-}
-.eno-sheet-member time {
-  font-size: 0.8rem;
-  white-space: nowrap;
-}
-
-/* Continuous chronological living task group document */
-.eno-chrono-stream {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-  margin-top: 24px;
-  padding-top: 20px;
-  border-top: 1px solid var(--eno-line);
-}
-
-.eno-chrono-entry {
-  display: grid;
-  grid-template-columns: 96px 1fr;
-  gap: 16px;
-  padding-bottom: 18px;
-  border-bottom: 1px solid var(--eno-line);
-}
-
-.eno-chrono-entry:last-child {
-  border-bottom: 0;
-}
-
-.eno-chrono-rail {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 6px;
-  padding-top: 2px;
-}
-
-.eno-chrono-time {
-  font-size: 11.5px;
-  color: var(--eno-ink-3);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.eno-chrono-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--eno-ink-3);
-  opacity: 0.5;
-}
-
-.eno-chrono-body {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.eno-chrono-head {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.eno-chrono-title {
-  margin: 0;
-  font-size: 14.5px;
-  font-weight: 600;
-  color: var(--eno-ink);
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex: 1 1 auto;
-}
-
-.eno-chrono-idx {
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--eno-ink-3);
-  font-variant-numeric: tabular-nums;
-}
-
-.eno-chrono-owner {
-  font-size: 12px;
-  color: var(--eno-ink-2);
-}
-
-.eno-chrono-links {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.eno-chrono-prose {
   font-size: 13.5px;
-  line-height: 1.6;
-  color: var(--eno-ink);
-}
-
-.eno-chrono-empty {
-  margin: 0;
-  font-size: 12.5px;
-  color: var(--eno-ink-3);
-}
-
-.eno-chrono-checklist {
-  margin: 2px 0 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 12.5px;
   color: var(--eno-ink-2);
 }
 
-.eno-chrono-checklist li {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-}
-
-.eno-chrono-checklist li.is-done {
-  opacity: 0.65;
-  text-decoration: line-through;
-}
-
-.eno-chrono-notes {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: var(--eno-hover);
-  font-size: 12.5px;
-}
-
-.eno-chrono-note {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  color: var(--eno-ink-2);
-}
-
-.eno-chrono-note strong {
-  color: var(--eno-ink);
-  font-weight: 600;
-}
-
-.eno-chrono-note time {
-  font-size: 11px;
-  color: var(--eno-ink-3);
-  font-variant-numeric: tabular-nums;
-}
-
-.eno-plan h1,
-.eno-plan h2 {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  overflow-wrap: anywhere;
-}
-.eno-plan h2 {
-  font-size: var(--cds-font-size-heading);
-  margin: 24px 0 4px;
-}
-.eno-plan small {
-  font-size: var(--cds-font-size-footnote);
-  color: var(--mp-text-secondary);
-  font-weight: normal;
-  white-space: nowrap;
-}
-.eno-plan .eno-sheet-member {
-  font: inherit;
-  line-height: 1.6;
-  overflow-wrap: anywhere;
-}
-.eno-plan .eno-sheet-member:hover {
-  background: var(--cds-hover);
-}
-.eno-plan .eno-sheet-member[data-child='true'] {
-  padding-inline-start: 20px;
-}
-.eno-plan .eno-sheet-member .eno-flow-link {
-  flex: none;
-  color: var(--mp-text-secondary);
-  font-size: var(--cds-font-size-footnote);
-}
-
-.eno-plan .eno-sheet-member .eno-node-reason {
-  display: block;
-  opacity: 1;
-  font-size: var(--cds-font-size-footnote);
-  color: var(--cds-ink-secondary);
-  line-height: 1.5;
-  margin-top: 4px;
-  white-space: normal;
-  overflow-wrap: anywhere;
+@media (prefers-reduced-motion: reduce) {
+  .eno-tl-item,
+  .eno-tl-item:not(:last-child)::before,
+  .eno-tl-ai-text {
+    animation: none !important;
+  }
+  .eno-tl-ai-text {
+    color: var(--eno-ink-3);
+    -webkit-text-fill-color: var(--eno-ink-3);
+    background: none;
+  }
 }

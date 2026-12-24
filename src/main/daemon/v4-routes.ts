@@ -1,7 +1,10 @@
 import {nativeUsage, resourceLimit} from '../providers/native-usage.ts';
 import {projectDirectoryIdentity} from '../session/project-operation-permission.ts';
 import {createHash} from 'node:crypto';
-import type {ArchivedProjectRun} from '../../shared/acceptance-digest.ts';
+import {
+  filterHighSignalArchivedRuns,
+  type ArchivedProjectRun,
+} from '../../shared/acceptance-digest.ts';
 import {applyWorkspaceCommentRequest} from './workspace-comment-route.ts';
 import {
   CLI_PERMISSION_MODES,
@@ -50,7 +53,9 @@ import {
 import {compactAndArchiveSpecChange} from '../spec-workflow/spec-compactor.ts';
 import {
   buildUiMockPrototype,
+  saveVisualPrototypeState,
   type MockApiScenarioId,
+  type VisualPrototypeStatus,
 } from '../spec-workflow/ui-mock-prototype.ts';
 import {
   computeIncrementalInvalidation,
@@ -58,9 +63,14 @@ import {
 } from '../spec-workflow/self-healing-consistency.ts';
 import {evaluateExternalPrTriage} from '../git/pr-issue-triage.ts';
 import {
+  captureExecutionCheckpoint,
+  getExecutionCheckpoint,
+  listExecutionCheckpoints,
   restoreSingleTaskFileScope,
+  rewindExecutionCheckpoint,
   rewindPhaseBarrierCheckpoint,
 } from '../git/checkpoint-rewind.ts';
+import {SpecWorkspaceWatcher} from '../spec-workflow/spec-file-watcher.ts';
 import type {LoopbackFaultMode} from '../verification/protocol-loopback-sinks.ts';
 import {
   gradeObjectiveChangeRisk,
@@ -136,7 +146,109 @@ import {handleWorkspaceSuiteRoute} from './workspace-suite-routes.ts';
 import {
   normalizeSessionChannelId,
   projectSessionPlan,
+  publishSessionPlanUpdate,
 } from '../session/session-plan-projection.ts';
+
+const specWatchersByMaster = new WeakMap<
+  MasterAgentEngine,
+  Map<string, {workspacePath: string; watcher: SpecWorkspaceWatcher}>
+>();
+
+function ensureSpecWorkspaceWatcher(
+  master: MasterAgentEngine,
+  sessionId: string,
+  workspacePath: string,
+): SpecWorkspaceWatcher {
+  let map = specWatchersByMaster.get(master);
+  if (!map) {
+    map = new Map();
+    specWatchersByMaster.set(master, map);
+  }
+  const existing = map.get(sessionId);
+  if (existing && existing.workspacePath === workspacePath) {
+    return existing.watcher;
+  }
+  if (existing) {
+    existing.watcher.dispose();
+    map.delete(sessionId);
+  }
+  const watcher = new SpecWorkspaceWatcher({
+    workspacePath,
+    debounceMs: 250,
+    onChange: ev => {
+      try {
+        master.publish({
+          type: 'spec_flow_updated',
+          sessionId,
+          changeId: ev.changeId,
+          changedFiles: ev.changedFiles,
+          timestamp: ev.timestamp,
+          payload: {
+            parsedTasks: ev.parsedTasks,
+            diff: ev.diff,
+          },
+        });
+        publishSessionPlanUpdate(master.getStore(), master.publish, sessionId, {
+          journalStore: master.sessionRunner.journalStore,
+          workspacePath,
+        });
+      } catch {
+        // Ignore shutdown-time watcher events.
+      }
+    },
+  });
+  map.set(sessionId, {workspacePath, watcher});
+  return watcher;
+}
+
+export function disposeSpecWatchersForMaster(master: MasterAgentEngine): void {
+  const map = specWatchersByMaster.get(master);
+  if (!map) return;
+  for (const entry of map.values()) {
+    entry.watcher.dispose();
+  }
+  map.clear();
+  specWatchersByMaster.delete(master);
+}
+
+function resetDownstreamOrchTasksAfterCheckpoint(
+  master: MasterAgentEngine,
+  sessionId: string,
+  checkpointCreatedAt?: string,
+  anchorTaskId?: string,
+): readonly string[] {
+  try {
+    const db = master.getStore().db;
+    const runs = master.orchestration.listRuns(sessionId);
+    if (runs.length === 0) return [];
+    const resetIds: string[] = [];
+    for (const run of runs) {
+      const tasks = master.orchestration.listTasks(run.id);
+      let seenAnchor = !anchorTaskId;
+      for (const task of tasks) {
+        if (
+          anchorTaskId &&
+          (task.id === anchorTaskId || task.title.includes(anchorTaskId))
+        ) {
+          seenAnchor = true;
+          continue;
+        }
+        const taskTimestamp = task.completedAt ?? task.createdAt;
+        const afterTimestamp =
+          checkpointCreatedAt && taskTimestamp >= checkpointCreatedAt;
+        if ((seenAnchor || afterTimestamp) && task.status !== 'pending') {
+          db.prepare(
+            "UPDATE orch_tasks SET status = 'pending', result_json = NULL, completed_at = NULL WHERE id = ?",
+          ).run(task.id);
+          resetIds.push(task.id);
+        }
+      }
+    }
+    return resetIds;
+  } catch {
+    return [];
+  }
+}
 import {ForgeError} from '../../shared/errors.ts';
 import {
   isQuickChatPage,
@@ -2961,7 +3073,7 @@ export async function handleV4Route(
   }
 
   const phase2Match =
-    /^\/api\/v4\/sessions\/([^/]+)\/phase2\/(tier-b-consistency|invalidation-plan|pr-triage|rewind-checkpoint|restore-scope|reset-breaker)$/.exec(
+    /^\/api\/v4\/sessions\/([^/]+)\/phase2\/(tier-b-consistency|invalidation-plan|pr-triage|rewind-checkpoint|capture-checkpoint|checkpoints|restore-scope|reset-breaker)$/.exec(
       path,
     );
   if (phase2Match) {
@@ -2997,11 +3109,75 @@ export async function handleV4Route(
       );
       return true;
     }
+    if (method === 'GET' && op === 'checkpoints') {
+      helpers.sendJson(res, 200, {
+        checkpoints: ws ? listExecutionCheckpoints(ws) : [],
+      });
+      return true;
+    }
+    if (method === 'POST' && op === 'capture-checkpoint') {
+      const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
+      const checkpointId = String(
+        body.checkpointId ?? `cp-${Date.now().toString(36)}`,
+      ).trim();
+      const record = await captureExecutionCheckpoint({
+        repoPath: ws,
+        checkpointId,
+        label: typeof body.label === 'string' ? body.label : undefined,
+        kind:
+          body.kind === 'phase_barrier' || body.kind === 'task'
+            ? body.kind
+            : 'task',
+        taskId: typeof body.taskId === 'string' ? body.taskId : undefined,
+        changeId: typeof body.changeId === 'string' ? body.changeId : undefined,
+      });
+      helpers.sendJson(res, 201, {checkpoint: record});
+      return true;
+    }
     if (method === 'POST' && op === 'rewind-checkpoint') {
       const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
+      const checkpointId =
+        typeof body.checkpointId === 'string' ? body.checkpointId.trim() : '';
+      const targetSha =
+        typeof body.targetSha === 'string' ? body.targetSha.trim() : '';
+      if (checkpointId) {
+        const existingRecord = getExecutionCheckpoint(ws, checkpointId);
+        const result = await rewindExecutionCheckpoint({
+          repoPath: ws,
+          checkpointId,
+          targetSha: targetSha || undefined,
+          filePaths: Array.isArray(body.filePaths)
+            ? body.filePaths.map(String)
+            : undefined,
+        });
+        const resetTaskIds = resetDownstreamOrchTasksAfterCheckpoint(
+          master,
+          sessionId,
+          existingRecord?.createdAt,
+          typeof body.taskId === 'string'
+            ? body.taskId
+            : existingRecord?.taskId,
+        );
+        master.publish({
+          type: 'checkpoint.rewound',
+          sessionId,
+          checkpointId: result.checkpointId,
+          backupRef: result.backupRef,
+          restoredFiles: result.restoredFiles,
+          removedFiles: result.removedFiles,
+          resetTaskIds,
+          rewoundAt: result.rewoundAt,
+        });
+        publishSessionPlanUpdate(master.getStore(), master.publish, sessionId, {
+          journalStore: master.sessionRunner.journalStore,
+          workspacePath: ws,
+        });
+        helpers.sendJson(res, 200, {...result, resetTaskIds});
+        return true;
+      }
       const result = await rewindPhaseBarrierCheckpoint({
         repoPath: ws,
-        targetSha: String(body.targetSha ?? ''),
+        targetSha,
       });
       helpers.sendJson(res, 200, result);
       return true;
@@ -3143,6 +3319,51 @@ export async function handleV4Route(
     }
   }
 
+  const execFlowMatch = /^\/api\/v4\/sessions\/([^/]+)\/execution-flow$/.exec(
+    path,
+  );
+  if (execFlowMatch && method === 'GET') {
+    const sessionId = decodeURIComponent(execFlowMatch[1]!);
+    const detail = master.getSessionDetail(sessionId);
+    const ws = detail.session.workspacePath;
+    if (!ws) {
+      helpers.sendJson(res, 200, {
+        sessionId,
+        changeId: null,
+        parsedTasksMd: null,
+        plan: null,
+        ledger: null,
+        checkpoints: [],
+      });
+      return true;
+    }
+    const watcher = ensureSpecWorkspaceWatcher(master, sessionId, ws);
+    const plan = projectSessionPlan(master.getStore(), sessionId, {
+      journalStore: master.sessionRunner.journalStore,
+      workspacePath: ws,
+    });
+    const loadedLedger = loadWorkspaceExecutionLedger(ws);
+    const changeId =
+      url.searchParams.get('changeId')?.trim() ||
+      plan.changeId ||
+      loadedLedger?.ledger.changeId ||
+      availableChanges(ws)[0] ||
+      null;
+    const parsedTasksMd = changeId
+      ? watcher.getLatestParsedTasks(changeId)
+      : null;
+    const checkpoints = listExecutionCheckpoints(ws);
+    helpers.sendJson(res, 200, {
+      sessionId,
+      changeId,
+      parsedTasksMd,
+      plan,
+      ledger: loadedLedger?.ledger ?? null,
+      checkpoints,
+    });
+    return true;
+  }
+
   const execLedgerMatch =
     /^\/api\/v4\/sessions\/([^/]+)\/execution-ledger$/.exec(path);
   if (execLedgerMatch && method === 'GET') {
@@ -3171,12 +3392,39 @@ export async function handleV4Route(
       detail.session.workspacePath,
       changeParam,
       scenarioParam,
+      {previewOnly: true},
     );
     res.writeHead(200, {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store',
     });
     res.end(artifact.html);
+    return true;
+  }
+
+  const mockProtoApproveMatch =
+    /^\/api\/v4\/sessions\/([^/]+)\/mock-prototype\/approve$/.exec(path);
+  if (mockProtoApproveMatch && method === 'POST') {
+    const sessionId = decodeURIComponent(mockProtoApproveMatch[1]!);
+    const detail = master.getSessionDetail(sessionId);
+    const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
+    const rawStatus =
+      typeof body.status === 'string' ? body.status.trim() : 'approved';
+    const status: VisualPrototypeStatus =
+      rawStatus === 'in_review' ||
+      rawStatus === 'drafting' ||
+      rawStatus === 'approved'
+        ? rawStatus
+        : 'approved';
+    const stage = saveVisualPrototypeState(
+      detail.session.workspacePath,
+      typeof body.changeId === 'string' ? body.changeId : undefined,
+      {
+        status,
+        ...(typeof body.summary === 'string' ? {summary: body.summary} : {}),
+      },
+    );
+    helpers.sendJson(res, 200, {stage});
     return true;
   }
 
@@ -3196,6 +3444,7 @@ export async function handleV4Route(
       (typeof body.scenario === 'string'
         ? body.scenario
         : 'normal') as MockApiScenarioId,
+      {previewOnly: method === 'GET'},
     );
     helpers.sendJson(res, 200, artifact);
     return true;
@@ -3266,7 +3515,11 @@ export async function handleV4Route(
         helpers.sendJson(res, 422, {error: 'Invalid run archive.'});
         return true;
       }
-      helpers.sendJson(res, 200, {runs});
+      const includeNoise = url.searchParams.get('includeNoise') === '1';
+      const filteredRuns = includeNoise
+        ? runs
+        : filterHighSignalArchivedRuns(runs);
+      helpers.sendJson(res, 200, {runs: filteredRuns});
       return true;
     }
     if (method === 'GET' && !subAction) {

@@ -1,3 +1,7 @@
+import {
+  browserLock,
+  missingBrowserLock,
+} from '../verification/sandbox/browser-lock.ts';
 import type {
   TestExtension,
   QualityHumanDecision,
@@ -39,7 +43,11 @@ export function classifyFailure(
   )
     return 'context';
   if (/原仓库基线相同|提案没有修改/.test(error)) return 'edit';
-  if (/EMPTY_PROPOSAL|INVALID_EDIT_FORMAT|OUTPUT_TRUNCATED/.test(error))
+  if (
+    /EMPTY_PROPOSAL|INVALID_EDIT_FORMAT|OUTPUT_TRUNCATED|INVALID_JSON/.test(
+      error,
+    )
+  )
     return 'protocol';
   if (/ECONNRESET|ETIMEDOUT|EAI_AGAIN|spawn .*ENOENT/.test(error))
     return 'infrastructure';
@@ -165,7 +173,115 @@ export function codingBudget(db: DatabaseSync, task: string) {
       )
       .get(task)?.n,
   );
-  return budgetState(rows, total);
+  const state = budgetState(rows, total);
+  const last = rows.at(-1)!;
+  if (
+    state.reason === 'MANUAL_DIAGNOSIS' &&
+    last.failure === 'blocked' &&
+    !last.candidate &&
+    last.status === 'failed' &&
+    state.remaining[state.lane] &&
+    rows.filter(r => r.failure === 'blocked').length === 1 &&
+    db
+      .prepare(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='chief_threads'",
+      )
+      .get() &&
+    db
+      .prepare(
+        `SELECT 1 FROM orch_dispatches d JOIN chief_threads t ON t.dispatch_id=d.id AND t.orca_task_id=d.task_id
+      JOIN orch_coding_budget b ON b.dispatch=d.id AND b.task=t.orca_task_id AND b.project=t.repo_id AND b.owner=t.bot_id
+      WHERE d.id=? AND d.capability_revoked_at IS NOT NULL AND b.tree IS NULL
+      AND json_valid(d.last_failure) AND json_extract(d.last_failure,'$.threadId')=t.id
+      AND json_extract(d.last_failure,'$.reason')=?
+      AND EXISTS (SELECT 1 FROM json_each(t.scope_json) WHERE value LIKE 'tests/%.spec.%js')`,
+      )
+      .get(
+        last.dispatch,
+        '未能应用本次修改：修改超出授权文件范围：test-results/.last-run.json。',
+      )
+  )
+    return {...state, reason: null};
+
+  if (
+    state.reason === 'MANUAL_DIAGNOSIS' &&
+    last.failure === 'blocked' &&
+    last.status === 'failed' &&
+    !last.candidate &&
+    state.remaining[state.lane] &&
+    rows.some(r => r.failure === 'verification' && r.candidate) &&
+    db
+      .prepare(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='chief_thread_events'",
+      )
+      .get()
+  ) {
+    const upstream = db
+      .prepare(
+        `SELECT u.id FROM orch_dispatches d
+       JOIN orch_coding_budget b ON b.dispatch=d.id
+       JOIN chief_threads t ON t.dispatch_id=d.id AND t.orca_task_id=b.task AND t.repo_id=b.project
+       JOIN chief_threads u ON u.session_id=t.session_id AND u.repo_id=t.repo_id AND u.id<>t.id
+       JOIN orch_coding_budget p ON p.dispatch=u.dispatch_id AND p.task=u.orca_task_id AND p.workflow=b.workflow AND p.fingerprint=b.fingerprint AND p.project=b.project
+       JOIN orch_dispatches done ON done.id=p.dispatch AND done.status='completed' AND done.capability_revoked_at IS NOT NULL
+       JOIN chief_thread_events e ON e.thread_id=u.id AND e.kind='frozen-integration' AND e.created_at>d.completed_at
+       WHERE d.id=? AND d.capability_revoked_at IS NOT NULL AND json_valid(d.last_failure)
+       AND json_extract(d.last_failure,'$.reason') LIKE '未能应用本次修改：SCOPE_CONFLICT:%'
+       AND json_extract(e.data_json,'$.systemRepair.issueId') GLOB 'qa-*'
+       AND json_extract(e.data_json,'$.taskId')=p.card AND json_extract(e.data_json,'$.tree')=p.tree
+       AND p.candidate IS NOT NULL AND p.failure IS NULL
+       AND EXISTS(SELECT 1 FROM json_each(u.scope_json) WHERE instr(json_extract(d.last_failure,'$.reason'),value)>0)
+       LIMIT 1`,
+      )
+      .get(last.dispatch);
+    if (upstream)
+      return {...state, reason: null, completedDependency: String(upstream.id)};
+  }
+  if (
+    state.reason === 'NO_PROGRESS' &&
+    last.failure === 'diagnosis' &&
+    last.candidate &&
+    state.remaining[state.lane] &&
+    process.env.HARNESSLESS_TESTPILOT_NPM_PIN
+  ) {
+    const failure = db
+      .prepare(
+        `SELECT d.worktree_path, json_extract(d.last_failure,'$.reason') fault FROM orch_dispatches d
+    WHERE d.id=? AND json_valid(d.last_failure) AND d.status='failed' AND d.capability_revoked_at IS NOT NULL`,
+      )
+      .get(last.dispatch);
+    if (
+      typeof failure?.worktree_path === 'string' &&
+      typeof failure.fault === 'string' &&
+      failure.fault.split(/\r?\n/).includes(missingBrowserLock) &&
+      browserLock(failure.worktree_path)
+    )
+      return {...state, reason: null};
+  }
+  if (
+    state.reason !== 'NO_PROGRESS' ||
+    last.failure !== 'context' ||
+    last.candidate ||
+    last.status !== 'failed' ||
+    !state.remaining[state.lane]
+  )
+    return state;
+  const dependency = db
+    .prepare(
+      `SELECT u.id FROM orch_dispatches d
+    JOIN orch_tasks t ON t.id=d.task_id AND t.run_id=d.run_id
+    JOIN json_each(t.deps_json) dep
+    JOIN orch_tasks u ON u.id=dep.value AND u.run_id=t.run_id AND u.status='completed'
+    JOIN orch_coding_budget original ON original.dispatch=d.id AND original.task=t.id
+    JOIN orch_coding_budget b ON b.task=u.id AND b.project=original.project AND b.workflow=original.workflow AND b.fingerprint=original.fingerprint
+    JOIN orch_dispatches done ON done.id=b.dispatch AND done.task_id=u.id AND done.status='completed'
+    WHERE d.id=? AND b.candidate IS NOT NULL AND b.tree IS NOT NULL AND b.failure IS NULL
+    AND done.completed_at>d.completed_at AND d.capability_revoked_at IS NOT NULL LIMIT 1`,
+    )
+    .get(last.dispatch);
+  return dependency
+    ? {...state, reason: null, completedDependency: String(dependency.id)}
+    : state;
 }
 
 // A projected frozen card and the scheduling task have distinct IDs. The
@@ -902,10 +1018,16 @@ export function verificationStarted(
       `SELECT s.candidate,s.tree FROM orch_dispatches d
       JOIN orch_dispatches p ON p.id=d.retry_of_dispatch_id AND p.task_id=d.task_id AND p.run_id=d.run_id
       JOIN orch_coding_budget b ON b.dispatch=p.id AND b.task=d.task_id AND b.grant_reason='replay'
-      JOIN orch_coding_budget s ON s.dispatch=p.retry_of_dispatch_id AND s.task=d.task_id
-      WHERE d.id=? AND d.attempt_number=? AND d.status='dispatched'`,
+      JOIN orch_coding_budget s ON s.task=d.task_id AND s.dispatch=CASE
+        WHEN d.attempt_number<=? AND json_valid(b.grant_detail) THEN json_extract(b.grant_detail,'$.source')
+        ELSE p.retry_of_dispatch_id END
+      WHERE d.id=? AND d.status='dispatched' AND
+        (d.attempt_number=? OR (d.attempt_number<=? AND json_valid(b.grant_detail)
+         AND json_extract(b.grant_detail,'$.browserTest') IS NOT NULL
+         AND json_extract(b.grant_detail,'$.source')=s.dispatch AND json_extract(b.grant_detail,'$.tree')=s.tree
+         AND s.failure='verification' AND b.failure='blocked' AND b.candidate IS NULL))`,
     )
-    .get(dispatch, taskLimit + 1);
+    .get(taskLimit, dispatch, taskLimit + 1, taskLimit);
   if (replay && (replay.tree !== tree || replay.candidate !== digest))
     throw Error('NO_PROGRESS: replay must match the saved tree and content');
   const prior = db

@@ -671,6 +671,12 @@ function parseDecisionPromptFromPayload(
   status: SessionJournalEntry['status'],
   threadId?: string,
 ): TimelineDecisionPrompt | null {
+  if (
+    status === 'resolved' &&
+    asString(payload.supersededByDispatchId) &&
+    !payload.chosenOptionId
+  )
+    return null;
   const question = asString(payload.question).trim();
   if (!question) return null;
   const rawOptions = Array.isArray(payload.options) ? payload.options : [];

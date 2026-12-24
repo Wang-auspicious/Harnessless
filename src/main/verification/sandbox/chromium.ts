@@ -9,6 +9,7 @@ import {
 import {createRequire} from 'node:module';
 import {homedir} from 'node:os';
 import {dirname, isAbsolute, join, relative, resolve, sep} from 'node:path';
+import {withStagedNodeModules} from '../../git/scoped-npm-preparation.ts';
 
 function installed(paths: readonly (string | undefined)[]) {
   return paths.find(
@@ -197,6 +198,7 @@ export function checkBackgroundTests(
       if (lstatSync(join(cwd, file), {throwIfNoEntry: false})) paths.push(file);
     }
   const root = realpathSync(cwd);
+  const sources: string[] = [];
   for (const file of paths) {
     const path = resolve(root, file);
     const part = relative(root, path);
@@ -209,14 +211,18 @@ export function checkBackgroundTests(
       relative(path, realpathSync(path))
     )
       throw Error('验收脚本必须是项目内的普通文件。' + file);
-    checkBrowserLaunch(readFileSync(path, 'utf8'), file);
+    const source = readFileSync(path, 'utf8');
+    checkBrowserLaunch(source, file);
+    sources.push(source);
   }
+  return sources.join('\n');
 }
 
-export function browserCheckRuntime(source: string) {
+export function browserCheckRuntime(source: string, playwrightSuite = false) {
   checkBrowserLaunch(source, '');
   const usesPlaywright =
-    /\b(?:from\s*|import\s*(?:\(\s*)?|require\s*\(\s*)['"]playwright(?:-core)?['"]/.test(
+    playwrightSuite ||
+    /\b(?:from\s*|import\s*(?:\(\s*)?|require\s*\(\s*)['"](?:@playwright\/test|playwright(?:-core|\/test)?)['"]/.test(
       source,
     );
   const direct =
@@ -225,7 +231,7 @@ export function browserCheckRuntime(source: string) {
   if (!usesPlaywright && !direct) return;
   const resolve = createRequire(import.meta.url).resolve;
   const packages = (
-    usesPlaywright ? ['playwright', 'playwright-core'] : []
+    usesPlaywright ? ['@playwright/test', 'playwright', 'playwright-core'] : []
   ).map(name => {
     const file = resolve(name + '/package.json');
     const {version} = JSON.parse(readFileSync(file, 'utf8')) as {
@@ -236,6 +242,7 @@ export function browserCheckRuntime(source: string) {
   const browser = findChromiumBinary();
   const info = statSync(browser);
   return {
+    browser,
     identity: [packages.map(p => p.version), browser, info.size, info.mtimeMs],
     stage(cwd: string) {
       for (const pkg of packages) {
@@ -248,4 +255,35 @@ export function browserCheckRuntime(source: string) {
       return {CHROMIUM_PATH: browser, CHROME_BIN: browser};
     },
   };
+}
+
+export function projectManagesDependencies(cwd: string) {
+  return [
+    'node_modules',
+    'package.json',
+    'package-lock.json',
+    'npm-shrinkwrap.json',
+    'pnpm-lock.yaml',
+    'yarn.lock',
+    'bun.lock',
+    'bun.lockb',
+  ].some(file => lstatSync(join(cwd, file), {throwIfNoEntry: false}));
+}
+
+export function withBrowserTestRuntime<T>(
+  cwd: string,
+  source: string,
+  playwrightSuite: boolean,
+  run: (browser?: string) => Promise<T>,
+) {
+  if (projectManagesDependencies(cwd)) return run();
+  const runtime = browserCheckRuntime(source, playwrightSuite);
+  if (!runtime) return run();
+  return withStagedNodeModules(
+    realpathSync(cwd),
+    stage => {
+      runtime.stage(stage);
+    },
+    () => run(runtime.browser),
+  );
 }

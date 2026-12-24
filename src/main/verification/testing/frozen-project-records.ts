@@ -6,6 +6,7 @@ import {
   realpathSync,
   writeFileSync,
 } from 'node:fs';
+import {renderDefaultPrototype} from '../../spec-workflow/ui-mock-prototype.ts';
 import {projectEntry} from '../../spec-workflow/spec-workflow-store.ts';
 import type {ForgeStore} from '../../persistence/database.ts';
 import type {QualityExecution} from '../../../shared/quality-acceptance.ts';
@@ -15,6 +16,10 @@ import {BASELINE_FILENAMES} from '../../spec-workflow/doc-consistency-gate.ts';
 import {buildBaselineTemplate} from '../../spec-workflow/project-docs-workspace.ts';
 import {listDocAnnotations} from '../../spec-workflow/doc-review-annotations.ts';
 import type {TaskGitCandidate} from '../../git/task-git-candidate.ts';
+import {
+  publicationCurrent,
+  type FrozenPublication,
+} from '../../spec-workflow/frozen-publication.ts';
 import {
   bootstrapIgnore,
   bootstrapReadme,
@@ -37,7 +42,10 @@ export function frozenProjectRecord(
     return false;
   const file = status.slice(3);
   const kind = BASELINE_FILENAMES.find(name => file === 'docs/' + name);
-  if (!kind && file !== 'docs/.review-annotations.json') return false;
+  const change = `docs/changes/${wf.changeId}`;
+  const preview = file === `${change}/prototype/index.html`;
+  if (!kind && !preview && file !== 'docs/.review-annotations.json')
+    return false;
   const root = realpathSync(wf.workspacePath);
   if (projectEntry(root, file, false) !== 'available') return false;
   const path = join(root, file);
@@ -49,6 +57,19 @@ export function frozenProjectRecord(
     relative(root, realpathSync(path)).replaceAll('\\', '/') !== file
   )
     return false;
+  if (preview) {
+    const prd = `${change}/prd.md`;
+    const frozen = manifest.files.find(item => item.relPath === prd);
+    if (!frozen || projectEntry(root, prd, false) !== 'available') return false;
+    const bytes = readFileSync(join(root, prd));
+    if (digest(bytes) !== frozen.sha256) return false;
+    const expected = renderDefaultPrototype(
+      basename(root),
+      wf.changeId,
+      bytes.toString('utf8'),
+    );
+    return readFileSync(path).equals(Buffer.from(expected));
+  }
   const content = readFileSync(path, 'utf8');
   if (kind) {
     const stamp = /^updated_at: (\d{4}-\d\d-\d\dT[\d:.]+Z)$/m.exec(
@@ -61,6 +82,8 @@ export function frozenProjectRecord(
       basename(root),
       root,
       new Date(stamp),
+      !projectFiles.includes('package.json') ||
+        wf.grounding.probes.structure.configFiles.includes('package.json'),
     );
     if (content === template || kind !== 'CONTEXT.md')
       return content === template;
@@ -149,27 +172,33 @@ export async function matchesFrozenProject(
   archived: readonly string[],
   projectFiles: readonly string[] = [],
   candidate?: string,
+  workspace?: FrozenPublication,
 ) {
+  if (workspace && !publicationCurrent(wf.workspacePath, workspace))
+    return false;
+  const published = Object.keys(workspace?.files ?? {});
+  const delivered = [...projectFiles, ...published];
   const allowed = new Set(
     [
       ...(wf.freezeManifest?.files.map(f => f.relPath) ?? []),
       ...archived,
-      ...projectFiles,
+      ...delivered,
     ].map(file => '?? ' + file),
   );
+  for (const file of published) allowed.add(' M ' + file);
   const extra = dirty
     .split(/\r?\n/)
     .filter(
       line =>
         line &&
         !allowed.has(line) &&
-        !frozenProjectRecord(wf, line, !!archived.length, projectFiles),
+        !frozenProjectRecord(wf, line, !!archived.length, delivered),
     );
   if (candidate && extra.length)
     await git.assertVerificationIdle(wf.workspacePath, candidate, extra);
   return (
     !extra.length ||
-    (!!projectFiles.length &&
+    (!!delivered.length &&
       extra.length === 2 &&
       extra.includes(' D .gitignore') &&
       extra.includes(' D README.md') &&

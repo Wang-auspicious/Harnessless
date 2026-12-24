@@ -4,16 +4,23 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type ReactElement,
 } from 'react';
 import {getEffectiveTaskPaths} from '../../../../main/orchestration/task-conflict-detector.ts';
-import type {UnifiedThreadProjection} from '../../../../shared/v4-types.ts';
+import type {ParsedTasksMdResult} from '../../../../main/orchestration/spec-task-graph.ts';
+import type {
+  CollabPostRecord,
+  UnifiedThreadProjection,
+} from '../../api/v4-types.ts';
 import type {
   EngineeringTaskPriority,
   EngineeringTaskProject,
   EngineeringTaskRecord,
   EngineeringTaskStatus,
 } from '../../../../shared/workspace-suite-types.ts';
+import type {SessionPlanView} from '../../../../shared/session-plan-types.ts';
+import {v4Api, v4Fetch} from '../../api/v4-client.ts';
 import {
   createTask,
   deleteTask,
@@ -22,26 +29,39 @@ import {
   updateTask,
 } from '../../api/workspace-suite-client.ts';
 import {AgentBrandIcon, normalizeVendorBrand} from './AgentAvatar.tsx';
+import {BotAvatar} from './bots/BotAvatar.tsx';
 import {MpMarkdown} from './MpMarkdown.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
+import {cleanTaskRepoName, isRoutineChatThreadTask} from './livingTaskModel.ts';
+import type {DrawerTaskItem} from './CenterEdgeTaskDrawer.tsx';
 import {
-  buildTaskLiveExecution,
-  cleanTaskRepoName,
-  isRoutineChatThreadTask,
-  parseTaskDocumentBody,
-} from './livingTaskModel.ts';
-import {
-  toDrawerTaskItem,
-  type DrawerTaskItem,
-} from './CenterEdgeTaskDrawer.tsx';
-import {nodeAcceptanceLabel} from '../../../../main/orchestration/spec-task-graph.ts';
-import {
-  displayedPlanProgress,
-  isDevelopmentComplete,
-  planTaskDotStatus,
-  type SessionPlanView,
-} from '../../../../shared/session-plan-types.ts';
+  buildMissionDocument,
+  type LiveCheckpointEventItem,
+  type MissionActivityEntry,
+  type MissionStatusKind,
+} from './missionTimelineModel.ts';
 import './engineering-tasks.css';
+
+export interface TaskViewBotProfile {
+  readonly id?: string;
+  readonly name?: string;
+  readonly avatar?: string | null;
+  readonly avatarColor?: string | null;
+  readonly avatarOutfit?: string | null;
+}
+
+export interface TaskFlowJumpTarget {
+  readonly task?: DrawerTaskItem;
+  readonly flowNodeId?: string;
+  readonly checkpointId?: string;
+}
+
+export interface TaskConversationJumpTarget {
+  readonly threadId?: string;
+  readonly postId?: string;
+  readonly channelId?: string;
+  readonly parentPostId?: string;
+}
 
 export interface EngineeringTasksViewProps {
   readonly onQuickChatRecordChange?: (
@@ -58,7 +78,25 @@ export interface EngineeringTasksViewProps {
   readonly onOpenInbox?: () => void;
   readonly sessionPlan?: SessionPlanView | null;
   readonly projectTitle?: string;
-  readonly onOpenTaskFlow?: (sessionId: string, task?: DrawerTaskItem) => void;
+  readonly workspaceName?: string;
+  readonly sessionCreatedAt?: string;
+  readonly sessionUpdatedAt?: string;
+  readonly sessionPosts?: readonly CollabPostRecord[];
+  readonly bots?: readonly TaskViewBotProfile[];
+  readonly onOpenTaskFlow?: (
+    sessionId: string,
+    target?: TaskFlowJumpTarget,
+  ) => void;
+  readonly onOpenTaskConversation?: (
+    sessionId: string,
+    target?: TaskConversationJumpTarget,
+  ) => void;
+}
+
+interface ExecutionFlowSummaryResponse {
+  readonly parsedTasksMd?: ParsedTasksMdResult | null;
+  readonly plan?: SessionPlanView | null;
+  readonly checkpoints?: readonly LiveCheckpointEventItem[] | null;
 }
 
 const STATUS_OPTIONS: readonly {
@@ -66,8 +104,8 @@ const STATUS_OPTIONS: readonly {
   readonly zh: string;
   readonly en: string;
 }[] = [
-  {value: 'open', zh: '待处理', en: 'Open'},
-  {value: 'in_review', zh: '审校中', en: 'In review'},
+  {value: 'open', zh: '待开始', en: 'Open'},
+  {value: 'in_review', zh: '验收中', en: 'In review'},
   {value: 'blocked', zh: '受阻', en: 'Blocked'},
   {value: 'done', zh: '已完成', en: 'Done'},
 ];
@@ -87,22 +125,7 @@ function isDispatchActive(task: EngineeringTaskRecord): boolean {
   return task.dispatchStatus === 'queued' || task.dispatchStatus === 'running';
 }
 
-function formatTaskTime(iso: string): string {
-  const d = new Date(iso);
-  if (!Number.isFinite(d.getTime())) return '';
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return (
-    pad(d.getMonth() + 1) +
-    '-' +
-    pad(d.getDate()) +
-    ' ' +
-    pad(d.getHours()) +
-    ':' +
-    pad(d.getMinutes())
-  );
-}
-
-/* ---------------- Pixel-crisp Enobase SVG Icons ---------------- */
+/* ---------------- Crisp Minimal Vector Glyphs ---------------- */
 
 function TaskDocGlyph(): ReactElement {
   return (
@@ -134,17 +157,15 @@ function TaskDocGlyph(): ReactElement {
 
 function StatusGlyph({
   status,
-  running,
 }: {
-  readonly status: EngineeringTaskStatus;
-  readonly running?: boolean;
+  readonly status: MissionStatusKind;
 }): ReactElement {
   if (status === 'done') {
     return (
       <svg
         className="eno-icon is-done"
-        width="15"
-        height="15"
+        width="16"
+        height="16"
         viewBox="0 0 16 16"
         fill="none"
         aria-hidden="true"
@@ -171,15 +192,15 @@ function StatusGlyph({
     return (
       <svg
         className="eno-icon is-blocked"
-        width="15"
-        height="15"
+        width="16"
+        height="16"
         viewBox="0 0 16 16"
         fill="none"
         aria-hidden="true"
       >
         <circle cx="8" cy="8" r="6.2" stroke="currentColor" strokeWidth="1.4" />
         <path
-          d="M8 5v3.5M8 10.9v.3"
+          d="M8 5v3.5M8 10.9h.01"
           stroke="currentColor"
           strokeWidth="1.5"
           strokeLinecap="round"
@@ -187,18 +208,24 @@ function StatusGlyph({
       </svg>
     );
   }
-  if (running) {
+  if (status === 'in_progress') {
     return (
       <svg
         className="eno-icon is-progress"
-        width="15"
-        height="15"
+        width="16"
+        height="16"
         viewBox="0 0 16 16"
         fill="none"
         aria-hidden="true"
       >
-        <circle cx="8" cy="8" r="6.2" stroke="currentColor" strokeWidth="1.4" />
-        <path d="M8 3.2A4.8 4.8 0 0 1 8 12.8V3.2Z" fill="currentColor" />
+        <circle
+          cx="8"
+          cy="8"
+          r="6.2"
+          stroke="currentColor"
+          strokeWidth="1.35"
+        />
+        <path d="M8 3.6a4.4 4.4 0 0 1 0 8.8V3.6Z" fill="currentColor" />
       </svg>
     );
   }
@@ -206,22 +233,28 @@ function StatusGlyph({
     return (
       <svg
         className="eno-icon is-review"
-        width="15"
-        height="15"
+        width="16"
+        height="16"
         viewBox="0 0 16 16"
         fill="none"
         aria-hidden="true"
       >
-        <circle cx="8" cy="8" r="6.2" stroke="currentColor" strokeWidth="1.4" />
-        <path d="M8 3.2A4.8 4.8 0 1 1 3.2 8H8V3.2Z" fill="currentColor" />
+        <circle
+          cx="8"
+          cy="8"
+          r="6.2"
+          stroke="currentColor"
+          strokeWidth="1.35"
+        />
+        <path d="M8 3.6a4.4 4.4 0 1 1-4.4 4.4H8V3.6Z" fill="currentColor" />
       </svg>
     );
   }
   return (
     <svg
       className="eno-icon is-open"
-      width="15"
-      height="15"
+      width="16"
+      height="16"
       viewBox="0 0 16 16"
       fill="none"
       aria-hidden="true"
@@ -229,10 +262,10 @@ function StatusGlyph({
       <circle
         cx="8"
         cy="8"
-        r="6"
+        r="6.2"
         stroke="currentColor"
         strokeWidth="1.35"
-        strokeDasharray="2.3 2.1"
+        strokeDasharray="2.6 2.1"
       />
     </svg>
   );
@@ -246,17 +279,17 @@ function PriorityGlyph({
   return (
     <svg
       className={`eno-icon is-prio-${priority}`}
-      width="14"
-      height="14"
+      width="16"
+      height="16"
       viewBox="0 0 16 16"
       fill="none"
       aria-hidden="true"
     >
-      <rect x="2" y="2" width="12" height="12" rx="3" fill="currentColor" />
+      <rect x="2" y="2" width="12" height="12" rx="3.2" fill="currentColor" />
       <path
-        d="M8 5v3.6M8 10.8v.4"
+        d="M8 4.8v4.1M8 11.1h.01"
         stroke="#ffffff"
-        strokeWidth="1.6"
+        strokeWidth="1.65"
         strokeLinecap="round"
       />
     </svg>
@@ -267,16 +300,16 @@ function FolderGlyph(): ReactElement {
   return (
     <svg
       className="eno-icon is-muted"
-      width="14"
-      height="14"
+      width="15"
+      height="15"
       viewBox="0 0 16 16"
       fill="none"
       aria-hidden="true"
     >
       <path
-        d="M2.2 4.5A1.3 1.3 0 0 1 3.5 3.2h2.7l1.3 1.5h5a1.3 1.3 0 0 1 1.3 1.3v5.5a1.3 1.3 0 0 1-1.3 1.3h-9a1.3 1.3 0 0 1-1.3-1.3v-7Z"
+        d="M2.2 4.6a1.4 1.4 0 0 1 1.4-1.4h2.7l1.3 1.5h4.8a1.4 1.4 0 0 1 1.4 1.4v5.3a1.4 1.4 0 0 1-1.4 1.4H3.6a1.4 1.4 0 0 1-1.4-1.4V4.6Z"
         stroke="currentColor"
-        strokeWidth="1.25"
+        strokeWidth="1.3"
         strokeLinejoin="round"
       />
     </svg>
@@ -287,23 +320,17 @@ function PersonOutlineGlyph(): ReactElement {
   return (
     <svg
       className="eno-icon is-muted"
-      width="14"
-      height="14"
+      width="16"
+      height="16"
       viewBox="0 0 16 16"
       fill="none"
       aria-hidden="true"
     >
-      <circle
-        cx="8"
-        cy="5.5"
-        r="2.4"
-        stroke="currentColor"
-        strokeWidth="1.25"
-      />
+      <circle cx="8" cy="5.4" r="2.4" stroke="currentColor" strokeWidth="1.3" />
       <path
-        d="M3.6 13c.6-2.1 2.2-3.2 4.4-3.2s3.8 1.1 4.4 3.2"
+        d="M3.6 13.1c.55-2.25 2.15-3.45 4.4-3.45s3.85 1.2 4.4 3.45"
         stroke="currentColor"
-        strokeWidth="1.25"
+        strokeWidth="1.3"
         strokeLinecap="round"
       />
     </svg>
@@ -314,26 +341,94 @@ function AiBotPulseGlyph(): ReactElement {
   return (
     <svg
       className="eno-icon is-ai-muted"
-      width="15"
-      height="15"
+      width="17"
+      height="17"
       viewBox="0 0 16 16"
       fill="none"
       aria-hidden="true"
     >
-      <rect x="2" y="2.5" width="12" height="11" rx="3.4" fill="currentColor" />
-      <circle cx="6.2" cy="8" r="1" fill="#ffffff" />
-      <circle cx="9.8" cy="8" r="1" fill="#ffffff" />
+      <rect
+        x="2"
+        y="2.6"
+        width="12"
+        height="10.8"
+        rx="4.2"
+        fill="currentColor"
+      />
+      <path
+        d="M6.4 6.7v2.4M9.6 6.7v2.4"
+        stroke="var(--eno-bg)"
+        strokeWidth="1.45"
+        strokeLinecap="round"
+      />
     </svg>
   );
 }
 
-interface EnoActivityRow {
-  readonly id: string;
-  readonly glyph: ReactElement;
-  readonly actor: string;
-  readonly verb: string;
-  readonly dateLabel: string;
-  readonly comment?: string;
+function resolveBotProfile(
+  bots: readonly TaskViewBotProfile[],
+  actorName: string,
+  actorBotId?: string,
+): TaskViewBotProfile | undefined {
+  if (!bots.length) return undefined;
+  const cleanId = (actorBotId ?? '').trim().toLowerCase();
+  const cleanName = actorName.trim().toLowerCase();
+  return bots.find(b => {
+    const id = (b.id ?? '').toLowerCase();
+    const name = (b.name ?? '').toLowerCase();
+    if (cleanId && id === cleanId) return true;
+    if (cleanName && (name === cleanName || cleanName.includes(name))) {
+      return true;
+    }
+    if (
+      (cleanName.includes('管家') || cleanName === 'chief') &&
+      id === 'chief'
+    ) {
+      return true;
+    }
+    return false;
+  });
+}
+
+function ActorAvatar({
+  actorName,
+  actorBotId,
+  actorVendor,
+  bots,
+  theme,
+}: {
+  readonly actorName: string;
+  readonly actorBotId?: string;
+  readonly actorVendor?: string;
+  readonly bots: readonly TaskViewBotProfile[];
+  readonly theme: 'light' | 'dark';
+}): ReactElement {
+  const matched = resolveBotProfile(bots, actorName, actorBotId);
+  if (matched) {
+    return (
+      <span className="eno-avatar">
+        <BotAvatar
+          avatar={matched.avatar}
+          avatarColor={matched.avatarColor}
+          avatarOutfit={matched.avatarOutfit}
+          name={matched.name}
+          size={20}
+          rounded="circle"
+        />
+      </span>
+    );
+  }
+  const kernelId =
+    actorVendor === 'master' || actorName === '管家' || actorName === 'Chief'
+      ? 'master'
+      : actorName === '你' || actorName === 'You'
+        ? 'human'
+        : normalizeVendorBrand(actorVendor);
+  return (
+    <span className="eno-avatar">
+      <AgentBrandIcon kernelId={kernelId} theme={theme} size={14} />
+    </span>
+  );
 }
 
 export function EngineeringTasksView({
@@ -348,47 +443,28 @@ export function EngineeringTasksView({
   onOpenTaskFlow,
   sessionPlan,
   projectTitle,
+  workspaceName,
+  sessionCreatedAt,
+  sessionUpdatedAt,
+  sessionPosts = [],
+  bots = [],
+  onOpenTaskConversation,
 }: EngineeringTasksViewProps): ReactElement {
   const [records, setTasks] = useState<EngineeringTaskRecord[]>(() =>
     initialTasks ? [...initialTasks] : [],
   );
-  const tasks = useMemo(() => {
-    const progress = new Map(
-      sessionPlan?.phases.flatMap(phase =>
-        phase.tasks
-          .filter(t => t.bindingId)
-          .map(t => [t.bindingId, t] as const),
-      ),
-    );
-    return records.map((task): EngineeringTaskRecord => {
-      const item = progress.get(task.id);
-      if (
-        !item ||
-        task.sessionId !== sessionPlan?.sessionId ||
-        task.linkedEntityType !== 'change_spec' ||
-        task.linkedEntityId !== sessionPlan?.changeId ||
-        task.dispatchRun ||
-        task.status === 'blocked' ||
-        task.status === 'done'
-      )
-        return task;
-      if (item.status === 'completed') return {...task, status: 'done'};
-      if (item.status === 'blocked' || item.status === 'in_review')
-        return {...task, status: item.status};
-      if (item.status === 'failed') return {...task, dispatchStatus: 'failed'};
-      if (item.status === 'in_progress')
-        return {...task, dispatchStatus: 'running'};
-      return task;
-    });
-  }, [records, sessionPlan]);
   const [projects, setProjects] = useState<EngineeringTaskProject[]>([]);
-  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(
+  const [selectedSheetId, setSelectedSheetId] = useState<string | null>(
     taskId ?? null,
   );
+  const [liveSessionPlan, setLiveSessionPlan] =
+    useState<SessionPlanView | null>(sessionPlan ?? null);
+  const [liveParsedTasksMd, setLiveParsedTasksMd] =
+    useState<ParsedTasksMdResult | null>(null);
+  const [liveCheckpoints, setLiveCheckpoints] = useState<
+    readonly LiveCheckpointEventItem[]
+  >([]);
   const [switcherOpen, setSwitcherOpen] = useState(false);
-  const [expandedGroupSections, setExpandedGroupSections] = useState<
-    Readonly<Record<string, boolean>>
-  >({});
   const [showRoutine, setShowRoutine] = useState(false);
   const [creating, setCreating] = useState(false);
   const [newTitle, setNewTitle] = useState('');
@@ -396,6 +472,17 @@ export function EngineeringTasksView({
   const [titleDraft, setTitleDraft] = useState('');
   const activeRequests = useRef(new Set<string>());
   const switcherRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLElement>(null);
+  const seenActivityIdsRef = useRef<{
+    missionId: string;
+    mountedAt: number;
+    ids: Set<string>;
+    hydrated: boolean;
+  }>({missionId: '', mountedAt: 0, ids: new Set(), hydrated: false});
+
+  useEffect(() => {
+    setLiveSessionPlan(sessionPlan ?? null);
+  }, [sessionPlan]);
 
   const loadTasks = useCallback(async () => {
     if (initialTasks) return;
@@ -408,12 +495,144 @@ export function EngineeringTasksView({
     }
   }, [initialTasks]);
 
+  const refreshLiveExecutionFlow = useCallback(async () => {
+    if (!activeSessionId || initialTasks) return;
+    try {
+      const res = await v4Fetch<ExecutionFlowSummaryResponse>(
+        `/api/v4/sessions/${encodeURIComponent(activeSessionId)}/execution-flow`,
+      );
+      if (res && typeof res === 'object') {
+        if (res.parsedTasksMd) {
+          setLiveParsedTasksMd(res.parsedTasksMd);
+        }
+        if (res.plan) {
+          setLiveSessionPlan(res.plan);
+        }
+        if (Array.isArray(res.checkpoints)) {
+          setLiveCheckpoints(res.checkpoints);
+        }
+      }
+    } catch {
+      /* execution-flow endpoint optional in isolated test shells */
+    }
+  }, [activeSessionId, initialTasks]);
+
   useEffect(() => {
     void loadTasks();
   }, [loadTasks]);
 
   useEffect(() => {
-    if (taskId) setSelectedTaskId(taskId);
+    setLiveParsedTasksMd(null);
+    setLiveCheckpoints([]);
+    void refreshLiveExecutionFlow();
+  }, [activeSessionId, refreshLiveExecutionFlow]);
+
+  // Real-time SSE live stream subscription so activity rows blur-reveal live as work happens
+  useEffect(() => {
+    if (initialTasks) return;
+    let unsubscribe: (() => void) | null = null;
+    try {
+      unsubscribe = v4Api.subscribeEvents(ev => {
+        if (
+          activeSessionId &&
+          ev.sessionId &&
+          ev.sessionId !== activeSessionId
+        ) {
+          return;
+        }
+        if (ev.type === 'session.plan.updated' && ev.plan) {
+          setLiveSessionPlan(ev.plan);
+          void loadTasks();
+          return;
+        }
+        if (
+          ev.type === 'spec_flow_updated' ||
+          ev.type === 'spec.flow.updated'
+        ) {
+          const payload =
+            ev.payload && typeof ev.payload === 'object'
+              ? (ev.payload as {
+                  readonly parsedTasks?: ParsedTasksMdResult;
+                  readonly parsedTasksMd?: ParsedTasksMdResult;
+                })
+              : null;
+          const directParsed = payload?.parsedTasks ?? payload?.parsedTasksMd;
+          if (directParsed && Array.isArray(directParsed.tasks)) {
+            setLiveParsedTasksMd(directParsed);
+          }
+          void refreshLiveExecutionFlow();
+          return;
+        }
+        if (ev.type === 'checkpoint.rewound') {
+          const cpEvent = ev as unknown as {
+            readonly checkpointId?: string;
+            readonly rewoundAt?: string;
+          };
+          const cpId =
+            typeof cpEvent.checkpointId === 'string'
+              ? cpEvent.checkpointId
+              : '';
+          if (cpId) {
+            setLiveCheckpoints(prev => [
+              ...prev,
+              {
+                checkpointId: cpId,
+                rewoundAt:
+                  typeof cpEvent.rewoundAt === 'string'
+                    ? cpEvent.rewoundAt
+                    : new Date().toISOString(),
+              },
+            ]);
+          }
+          void refreshLiveExecutionFlow();
+          void loadTasks();
+          return;
+        }
+        if (
+          ev.type === 'thread.updated' ||
+          ev.type === 'post.created' ||
+          ev.type === 'execution_ledger_updated'
+        ) {
+          void loadTasks();
+        }
+      });
+    } catch {
+      /* SSE unavailable in unit shell */
+    }
+
+    const onCustomSpecFlow = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{
+          readonly sessionId?: string;
+          readonly parsedTasks?: ParsedTasksMdResult;
+        }>
+      ).detail;
+      if (
+        activeSessionId &&
+        detail?.sessionId &&
+        detail.sessionId !== activeSessionId
+      ) {
+        return;
+      }
+      if (detail?.parsedTasks && Array.isArray(detail.parsedTasks.tasks)) {
+        setLiveParsedTasksMd(detail.parsedTasks);
+      }
+      void refreshLiveExecutionFlow();
+      void loadTasks();
+    };
+    window.addEventListener('harnessless:spec-flow-updated', onCustomSpecFlow);
+
+    return () => {
+      unsubscribe?.();
+      window.removeEventListener(
+        'harnessless:spec-flow-updated',
+        onCustomSpecFlow,
+      );
+    };
+  }, [activeSessionId, initialTasks, loadTasks, refreshLiveExecutionFlow]);
+
+  useEffect(() => {
+    if (taskId) setSelectedSheetId(taskId);
   }, [taskId]);
 
   useEffect(() => {
@@ -430,12 +649,67 @@ export function EngineeringTasksView({
     return () => window.removeEventListener('mousedown', onDown);
   }, [switcherOpen]);
 
-  const hasActiveDispatch = tasks.some(isDispatchActive);
+  const effectivePlan = useMemo(() => {
+    const candidate = liveSessionPlan ?? sessionPlan ?? null;
+    if (
+      candidate &&
+      (!activeSessionId || candidate.sessionId === activeSessionId) &&
+      (candidate.totalCount > 0 || candidate.phases.length > 0)
+    ) {
+      return candidate;
+    }
+    return null;
+  }, [liveSessionPlan, sessionPlan, activeSessionId]);
+
+  const tasks = useMemo(() => {
+    const progress = new Map(
+      effectivePlan?.phases.flatMap(phase =>
+        phase.tasks
+          .filter(tk => tk.bindingId)
+          .map(tk => [tk.bindingId, tk] as const),
+      ),
+    );
+    return records.map((task): EngineeringTaskRecord => {
+      const item = progress.get(task.id);
+      if (
+        !item ||
+        task.sessionId !== effectivePlan?.sessionId ||
+        task.linkedEntityType !== 'change_spec' ||
+        task.linkedEntityId !== effectivePlan?.changeId ||
+        task.dispatchRun ||
+        task.status === 'blocked' ||
+        task.status === 'done'
+      ) {
+        return task;
+      }
+      if (item.status === 'completed') return {...task, status: 'done'};
+      if (item.status === 'blocked' || item.status === 'in_review') {
+        return {...task, status: item.status};
+      }
+      if (item.status === 'failed') return {...task, dispatchStatus: 'failed'};
+      if (item.status === 'in_progress') {
+        return {...task, dispatchStatus: 'running'};
+      }
+      return task;
+    });
+  }, [records, effectivePlan]);
+
+  const hasActiveDispatch =
+    tasks.some(isDispatchActive) ||
+    liveThreads.some(
+      th =>
+        (!activeSessionId || th.sessionId === activeSessionId) &&
+        (th.status === 'running' || th.status === 'starting'),
+    );
+
   useEffect(() => {
     if (!hasActiveDispatch || initialTasks) return;
-    const timer = window.setInterval(() => void loadTasks(), 2000);
+    const timer = window.setInterval(() => {
+      void loadTasks();
+      void refreshLiveExecutionFlow();
+    }, 2500);
     return () => window.clearInterval(timer);
-  }, [hasActiveDispatch, loadTasks, initialTasks]);
+  }, [hasActiveDispatch, loadTasks, refreshLiveExecutionFlow, initialTasks]);
 
   const {visibleTasks, routineCount} = useMemo(() => {
     const routine = tasks.filter(
@@ -451,6 +725,7 @@ export function EngineeringTasksView({
     };
   }, [tasks, showRoutine]);
 
+  // Group records into complete mission sheets (never fragmenting a large mission into tiny subtask pages)
   const sheets = useMemo(() => {
     const byId = new Map<
       string,
@@ -483,39 +758,162 @@ export function EngineeringTasksView({
     }
     return byId;
   }, [visibleTasks]);
-  const plan =
-    sessionPlan?.sessionId === activeSessionId && sessionPlan?.totalCount
-      ? sessionPlan
-      : null;
-  const showingPlan = Boolean(plan && !selectedTaskId);
-  const progress = plan && displayedPlanProgress(plan);
-  const effectiveSelectedId = showingPlan
-    ? undefined
-    : selectedTaskId &&
-        (sheets.has(selectedTaskId) ||
-          tasks.some(task => task.id === selectedTaskId))
-      ? selectedTaskId
-      : sheets.keys().next().value;
-  const activeSheet = sheets.get(effectiveSelectedId ?? '');
-  const selectedGroup = activeSheet?.isGroup ? activeSheet : undefined;
-  const owner = (task: EngineeringTaskRecord) =>
-    liveThreads.find(th => th.threadId === task.linkedEntityId)?.botName ??
-    task.group?.owner ??
-    task.assigneeName;
 
-  const selectedTask = useMemo(
-    () => tasks.find(tk => tk.id === effectiveSelectedId) ?? null,
-    [tasks, effectiveSelectedId],
+  const hasLiveMission = Boolean(
+    effectivePlan || (liveParsedTasksMd && liveParsedTasksMd.tasks.length > 0),
   );
+  const showingActiveMission = Boolean(hasLiveMission && !selectedSheetId);
+  const effectiveSelectedId = showingActiveMission
+    ? undefined
+    : selectedSheetId &&
+        (sheets.has(selectedSheetId) ||
+          tasks.some(tk => tk.id === selectedSheetId))
+      ? selectedSheetId
+      : sheets.keys().next().value;
+  const activeSheet = effectiveSelectedId
+    ? sheets.get(effectiveSelectedId)
+    : undefined;
+  const standaloneTask =
+    !showingActiveMission && !activeSheet?.isGroup
+      ? (tasks.find(tk => tk.id === effectiveSelectedId) ?? null)
+      : null;
+
+  const langShort: 'zh' | 'en' = language.startsWith('en') ? 'en' : 'zh';
+
+  const mission = useMemo(() => {
+    if (showingActiveMission) {
+      const matchingMembers = activeSessionId
+        ? visibleTasks.filter(tk => tk.sessionId === activeSessionId)
+        : visibleTasks;
+      return buildMissionDocument({
+        language: langShort,
+        sessionId: activeSessionId,
+        projectTitle,
+        workspaceName,
+        sessionCreatedAt,
+        sessionUpdatedAt,
+        sessionPlan: effectivePlan,
+        parsedTasksMd: liveParsedTasksMd,
+        groupMembers: matchingMembers,
+        liveThreads,
+        sessionPosts,
+        checkpoints: liveCheckpoints,
+      });
+    }
+    if (activeSheet?.isGroup) {
+      const groupSessionId =
+        activeSheet.members[0]?.sessionId ?? activeSessionId ?? null;
+      return buildMissionDocument({
+        language: langShort,
+        sessionId: groupSessionId,
+        projectTitle: activeSheet.title,
+        workspaceName,
+        sessionCreatedAt,
+        sessionUpdatedAt,
+        sessionPlan:
+          effectivePlan && effectivePlan.sessionId === groupSessionId
+            ? effectivePlan
+            : null,
+        parsedTasksMd:
+          groupSessionId === activeSessionId ? liveParsedTasksMd : null,
+        groupTitle: activeSheet.title,
+        groupMembers: activeSheet.members,
+        liveThreads,
+        sessionPosts: groupSessionId === activeSessionId ? sessionPosts : [],
+        checkpoints: groupSessionId === activeSessionId ? liveCheckpoints : [],
+      });
+    }
+    if (standaloneTask) {
+      return buildMissionDocument({
+        language: langShort,
+        sessionId: standaloneTask.sessionId,
+        workspaceName,
+        standaloneTask,
+        liveThreads,
+      });
+    }
+    return null;
+  }, [
+    showingActiveMission,
+    activeSheet,
+    standaloneTask,
+    langShort,
+    activeSessionId,
+    projectTitle,
+    workspaceName,
+    sessionCreatedAt,
+    sessionUpdatedAt,
+    effectivePlan,
+    liveParsedTasksMd,
+    visibleTasks,
+    liveThreads,
+    sessionPosts,
+    liveCheckpoints,
+  ]);
 
   useEffect(() => {
     setEditingTitle(false);
-  }, [effectiveSelectedId]);
+  }, [mission?.id]);
 
   useEffect(() => {
-    onQuickChatRecordChange?.(selectedTask);
+    onQuickChatRecordChange?.(
+      mission ? {id: mission.id, title: mission.title} : null,
+    );
     return () => onQuickChatRecordChange?.(null);
-  }, [onQuickChatRecordChange, selectedTask]);
+  }, [onQuickChatRecordChange, mission]);
+
+  // Compute smooth entrance stagger on initial mount/switch, and instant 0ms live blur-in for newly arriving SSE events
+  const rowDelays = useMemo(() => {
+    const delays = new Map<string, number>();
+    if (!mission) return delays;
+    const tracker = seenActivityIdsRef.current;
+    const isNewMission = tracker.missionId !== mission.id;
+    let freshCount = 0;
+    mission.activities.forEach((row, idx) => {
+      if (isNewMission || !tracker.hydrated) {
+        const delayMs =
+          idx < 8 ? idx * 150 : Math.min(1200 + (idx - 8) * 50, 1750);
+        delays.set(row.id, delayMs);
+      } else if (!tracker.ids.has(row.id)) {
+        delays.set(row.id, freshCount * 130);
+        freshCount += 1;
+      } else {
+        delays.set(row.id, 0);
+      }
+    });
+    return delays;
+  }, [mission]);
+
+  useEffect(() => {
+    if (!mission) return;
+    const tracker = seenActivityIdsRef.current;
+    const isNewMission = tracker.missionId !== mission.id;
+    const now = Date.now();
+    const settledAfterHydration =
+      !isNewMission && tracker.hydrated && now - tracker.mountedAt > 1200;
+    const hadNewLiveItem =
+      settledAfterHydration &&
+      mission.activities.some(row => !tracker.ids.has(row.id));
+
+    if (isNewMission) {
+      tracker.mountedAt = now;
+      if (canvasRef.current) {
+        canvasRef.current.scrollTop = 0;
+      }
+    }
+    tracker.missionId = mission.id;
+    tracker.hydrated = true;
+    tracker.ids = new Set(mission.activities.map(r => r.id));
+
+    if (hadNewLiveItem && canvasRef.current) {
+      const el = canvasRef.current;
+      const overflowing = el.scrollHeight > el.clientHeight + 24;
+      const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 180;
+      if (overflowing && nearBottom) {
+        el.scrollTo({top: el.scrollHeight, behavior: 'smooth'});
+      }
+    }
+  }, [mission]);
 
   const persistPatch = async (
     task: EngineeringTaskRecord,
@@ -567,7 +965,7 @@ export function EngineeringTasksView({
         updatedAt: now,
       };
       setTasks(prev => [created, ...prev]);
-      setSelectedTaskId(created.id);
+      setSelectedSheetId(created.id);
       setNewTitle('');
       setCreating(false);
       setSwitcherOpen(false);
@@ -578,7 +976,7 @@ export function EngineeringTasksView({
       sessionId: activeSessionId ?? projects[0]?.sessionId ?? null,
     });
     setTasks(prev => [res.task, ...prev]);
-    setSelectedTaskId(res.task.id);
+    setSelectedSheetId(res.task.id);
     setNewTitle('');
     setCreating(false);
     setSwitcherOpen(false);
@@ -611,222 +1009,40 @@ export function EngineeringTasksView({
   const handleDelete = async (task: EngineeringTaskRecord) => {
     if (!initialTasks) await deleteTask(task.id);
     setTasks(prev => prev.filter(tk => tk.id !== task.id));
-    if (selectedTaskId === task.id) setSelectedTaskId(null);
+    if (selectedSheetId === task.id) setSelectedSheetId(null);
     setSwitcherOpen(false);
   };
 
-  const langShort: 'zh' | 'en' = language.startsWith('en') ? 'en' : 'zh';
-  const liveExec = useMemo(
-    () =>
-      selectedTask
-        ? buildTaskLiveExecution(selectedTask, liveThreads, langShort)
-        : null,
-    [selectedTask, liveThreads, langShort],
-  );
-
-  const parsedDoc = useMemo(
-    () =>
-      selectedTask
-        ? parseTaskDocumentBody(selectedTask.description)
-        : {prose: '', subtasks: [], notes: []},
-    [selectedTask],
-  );
-
-  const cleanRepo = selectedTask
-    ? cleanTaskRepoName(selectedTask.repoLabel)
-    : '';
-  const scopePaths = selectedTask ? getEffectiveTaskPaths(selectedTask) : [];
-  const running = selectedTask ? isDispatchActive(selectedTask) : false;
-
-  const statusText = useMemo(() => {
-    if (!selectedTask) return '';
-    const opt = STATUS_OPTIONS.find(o => o.value === selectedTask.status);
-    return opt ? t(language, opt.zh, opt.en) : selectedTask.status;
-  }, [selectedTask, language]);
-
-  const priorityText = useMemo(() => {
-    if (!selectedTask) return '';
-    const opt = PRIORITY_OPTIONS.find(o => o.value === selectedTask.priority);
-    return opt ? t(language, opt.zh, opt.en) : selectedTask.priority;
-  }, [selectedTask, language]);
-
-  // Build pure Enobase Activity timeline directly from real task/thread state
-  const activityRows = useMemo((): readonly EnoActivityRow[] => {
-    if (!selectedTask || !liveExec) return [];
-    const rows: EnoActivityRow[] = [];
-    const createdDate = formatTaskTime(selectedTask.createdAt);
-    const updatedDate = formatTaskTime(selectedTask.updatedAt);
-    const reporter = '管家';
-    const assignee = liveExec.agentName;
-
-    rows.push({
-      id: 'ev-created',
-      glyph: (
-        <span className="eno-avatar">
-          <AgentBrandIcon kernelId="master" theme={theme} size={14} />
-        </span>
-      ),
-      actor: reporter,
-      verb:
-        selectedTask.linkedEntityType === 'thread'
-          ? t(
-              language,
-              '从编排线程创建了此任务',
-              'created the task from an active thread',
-            )
-          : t(language, '创建了此任务', 'created this task'),
-      dateLabel: createdDate,
-    });
-
-    if (
-      selectedTask.priority === 'urgent' ||
-      selectedTask.priority === 'high'
-    ) {
-      rows.push({
-        id: 'ev-prio',
-        glyph: <PriorityGlyph priority={selectedTask.priority} />,
-        actor: reporter,
-        verb: t(
-          language,
-          `将优先级设为 ${priorityText}`,
-          `set the priority to ${priorityText}`,
-        ),
-        dateLabel: createdDate,
-      });
+  const renderActivityGlyph = (row: MissionActivityEntry): ReactElement => {
+    if (row.kind === 'priority') {
+      return <PriorityGlyph priority={row.priority ?? 'high'} />;
     }
-
-    if (assignee && assignee !== 'Unassigned') {
-      rows.push({
-        id: 'ev-assign',
-        glyph: <PersonOutlineGlyph />,
-        actor: reporter,
-        verb: t(
-          language,
-          `将任务分配给 ${assignee}`,
-          `assigned the task to ${assignee}`,
-        ),
-        dateLabel: createdDate,
-      });
+    if (row.kind === 'assigned') {
+      return <PersonOutlineGlyph />;
     }
-
-    const primaryComment = parsedDoc.notes[0]
-      ? {
-          author: parsedDoc.notes[0].author,
-          date: formatTaskTime(parsedDoc.notes[0].timestamp) || updatedDate,
-          text: parsedDoc.notes[0].text,
-          vendor: 'claude-code' as const,
-        }
-      : parsedDoc.prose
-        ? {
-            author: assignee,
-            date: createdDate,
-            text: parsedDoc.prose,
-            vendor: liveExec.vendor,
-          }
-        : null;
-
-    if (primaryComment) {
-      rows.push({
-        id: 'ev-comment-primary',
-        glyph: (
-          <span className="eno-avatar">
-            <AgentBrandIcon
-              kernelId={normalizeVendorBrand(primaryComment.vendor)}
-              theme={theme}
-              size={13}
-            />
-          </span>
-        ),
-        actor: primaryComment.author,
-        verb: t(language, '评论了', 'commented'),
-        dateLabel: primaryComment.date,
-        comment: primaryComment.text,
-      });
+    if (row.kind === 'status' || row.kind === 'checkpoint') {
+      return <StatusGlyph status={row.statusKind ?? 'in_progress'} />;
     }
-
-    for (const note of parsedDoc.notes.slice(1)) {
-      rows.push({
-        id: `ev-${note.id}`,
-        glyph: (
-          <span className="eno-avatar">
-            <AgentBrandIcon kernelId="claude-code" theme={theme} size={13} />
-          </span>
-        ),
-        actor: note.author,
-        verb: t(language, '评论了', 'commented'),
-        dateLabel: formatTaskTime(note.timestamp) || updatedDate,
-        comment: note.text,
-      });
-    }
-
-    const latestOutput = (
-      liveExec.linkedThread?.error ||
-      (selectedTask.status === 'blocked' ? selectedTask.dispatchOutput : '') ||
-      ''
-    ).trim();
-
-    if (running || selectedTask.status !== 'open') {
-      const movedLabel = running
-        ? t(language, '进行中', 'In progress')
-        : statusText;
-      rows.push({
-        id: 'ev-status',
-        glyph: <StatusGlyph status={selectedTask.status} running={running} />,
-        actor: assignee,
-        verb: t(
-          language,
-          `将状态更新为 ${movedLabel}`,
-          `moved the status to ${movedLabel}`,
-        ),
-        dateLabel: updatedDate,
-        comment:
-          latestOutput && latestOutput !== primaryComment?.text
-            ? latestOutput
-            : undefined,
-      });
-    }
-
-    return rows;
-  }, [
-    selectedTask,
-    liveExec,
-    parsedDoc,
-    language,
-    theme,
-    priorityText,
-    statusText,
-    running,
-  ]);
-
-  const liveFooterText = useMemo(() => {
-    if (!liveExec) return '';
-    if (liveExec.state === 'working') {
-      return (
-        liveExec.linkedThread?.activeOperation ||
-        t(
-          language,
-          `${liveExec.agentName} 正在实时执行并更新记录…`,
-          `${liveExec.agentName} is working and updating this record…`,
-        )
-      );
-    }
-    if (liveExec.state === 'failed') {
-      return t(
-        language,
-        '正在等待主对话调整或重新触发验证…',
-        'Waiting for next update or verification retry…',
-      );
-    }
-    return t(
-      language,
-      '正在关联此记录的上下文与后续任务…',
-      'Suggesting tasks related to this record…',
+    return (
+      <ActorAvatar
+        actorName={row.actor}
+        actorBotId={row.actorBotId}
+        actorVendor={row.actorVendor}
+        bots={bots}
+        theme={theme}
+      />
     );
-  }, [liveExec, language]);
+  };
+
+  const editableTask = mission?.editableTask ?? null;
+  const tailDelayMs = mission
+    ? Math.min((mission.activities.length || 1) * 150, 1400)
+    : 150;
+  const switcherTotalCount = sheets.size + (hasLiveMission ? 1 : 0);
 
   return (
     <section className="eno-task-page" data-testid="engineering-tasks-view">
-      {/* Enobase-exact Top Breadcrumb Header */}
+      {/* Seamless Top Breadcrumb Bar */}
       <header className="eno-topbar">
         <div className="eno-breadcrumb" ref={switcherRef}>
           <button
@@ -836,63 +1052,69 @@ export function EngineeringTasksView({
             onClick={() => setSwitcherOpen(v => !v)}
           >
             <TaskDocGlyph />
-            <span>Tasks</span>
-            {sheets.size > 1 && !showingPlan && (
-              <span className="eno-crumb-count">{sheets.size}</span>
+            <span>{t(language, '任务', 'Tasks')}</span>
+            {switcherTotalCount > 1 && (
+              <span className="eno-crumb-count">{switcherTotalCount}</span>
             )}
           </button>
 
-          {showingPlan && (
-            <span className="eno-crumb-title">
-              {projectTitle || plan?.changeId}
-            </span>
-          )}
-          {selectedTask?.group && (
-            <button
-              type="button"
-              className="eno-quiet-link"
-              onClick={() => setSelectedTaskId(selectedTask.group!.id)}
-            >
-              {selectedTask.group.title}
-            </button>
-          )}
-          {selectedTask && (
+          {mission && (
             <>
               <span className="eno-crumb-sep">/</span>
-              <span className="eno-crumb-title">{selectedTask.title}</span>
+              <span className="eno-crumb-title" title={mission.title}>
+                {mission.title}
+              </span>
             </>
           )}
 
           {switcherOpen && (
             <div className="eno-switcher-menu" role="menu">
               <div className="eno-switcher-list">
-                {plan && progress && (
+                {hasLiveMission && (
                   <button
                     type="button"
                     role="menuitem"
-                    className={
-                      showingPlan
-                        ? 'eno-switcher-item is-active'
-                        : 'eno-switcher-item'
-                    }
+                    className={`eno-switcher-item${showingActiveMission ? ' is-active' : ''}`}
                     onClick={() => {
-                      setSelectedTaskId(null);
+                      setSelectedSheetId(null);
                       setSwitcherOpen(false);
                     }}
                   >
+                    <StatusGlyph
+                      status={
+                        mission && showingActiveMission
+                          ? mission.properties.status
+                          : 'in_progress'
+                      }
+                    />
                     <span className="eno-switcher-title">
-                      {projectTitle || plan.changeId} ·{' '}
-                      {t(language, '执行计划', 'Execution plan')}
+                      {projectTitle ||
+                        effectivePlan?.changeId ||
+                        t(language, '当前研发大任务', 'Active Mission')}
                     </span>
-                    <span className="eno-switcher-repo">
-                      {progress.doneCount}/{progress.totalCount}
-                    </span>
+                    {effectivePlan && effectivePlan.totalCount > 0 && (
+                      <span className="eno-switcher-repo">
+                        {effectivePlan.completedCount}/
+                        {effectivePlan.totalCount}
+                      </span>
+                    )}
                   </button>
                 )}
+
                 {Array.from(sheets.values()).map(sheet => {
                   const tk = sheet.members[0]!;
-                  const active = sheet.id === effectiveSelectedId;
+                  const active =
+                    !showingActiveMission && sheet.id === effectiveSelectedId;
                   const repo = cleanTaskRepoName(tk.repoLabel);
+                  const statusKind: MissionStatusKind = isDispatchActive(tk)
+                    ? 'in_progress'
+                    : tk.status === 'done'
+                      ? 'done'
+                      : tk.status === 'in_review'
+                        ? 'in_review'
+                        : tk.status === 'blocked'
+                          ? 'blocked'
+                          : 'open';
                   return (
                     <button
                       key={sheet.id}
@@ -900,14 +1122,11 @@ export function EngineeringTasksView({
                       role="menuitem"
                       className={`eno-switcher-item${active ? ' is-active' : ''}`}
                       onClick={() => {
-                        setSelectedTaskId(sheet.id);
+                        setSelectedSheetId(sheet.id);
                         setSwitcherOpen(false);
                       }}
                     >
-                      <StatusGlyph
-                        status={tk.status}
-                        running={isDispatchActive(tk)}
-                      />
+                      <StatusGlyph status={statusKind} />
                       <span className="eno-switcher-title">{sheet.title}</span>
                       {repo && (
                         <span className="eno-switcher-repo">{repo}</span>
@@ -915,9 +1134,10 @@ export function EngineeringTasksView({
                     </button>
                   );
                 })}
-                {!plan && visibleTasks.length === 0 && (
+
+                {!hasLiveMission && visibleTasks.length === 0 && (
                   <div className="eno-switcher-empty">
-                    {t(language, '暂无任务文档', 'No tasks yet')}
+                    {t(language, '暂无工程任务', 'No tasks yet')}
                   </div>
                 )}
               </div>
@@ -939,8 +1159,8 @@ export function EngineeringTasksView({
                       onChange={e => setNewTitle(e.currentTarget.value)}
                       placeholder={t(
                         language,
-                        '输入标题并回车…',
-                        'Task title…',
+                        '输入大任务标题并回车…',
+                        'Mission title…',
                       )}
                     />
                   </form>
@@ -950,7 +1170,7 @@ export function EngineeringTasksView({
                     className="eno-switcher-action"
                     onClick={() => setCreating(true)}
                   >
-                    + {t(language, '新建任务文档', 'New task')}
+                    + {t(language, '新建任务', 'New task')}
                   </button>
                 )}
 
@@ -963,22 +1183,22 @@ export function EngineeringTasksView({
                     {showRoutine
                       ? t(
                           language,
-                          `隐藏 ${routineCount} 条纯对话回执`,
+                          `隐藏 ${routineCount} 条常规回执`,
                           `Hide ${routineCount} routine threads`,
                         )
                       : t(
                           language,
-                          `显示 ${routineCount} 条纯对话回执`,
+                          `显示 ${routineCount} 条常规回执`,
                           `Show ${routineCount} routine threads`,
                         )}
                   </button>
                 )}
 
-                {selectedTask && (
+                {editableTask && (
                   <button
                     type="button"
                     className="eno-switcher-action is-danger"
-                    onClick={() => void handleDelete(selectedTask)}
+                    onClick={() => void handleDelete(editableTask)}
                   >
                     {t(language, '删除当前任务', 'Delete current task')}
                   </button>
@@ -988,24 +1208,23 @@ export function EngineeringTasksView({
           )}
         </div>
 
-        {/* Quiet borderless right text links — zero chunky button pills */}
         <div className="eno-topbar-quiet">
-          {selectedTask && !running && !initialTasks && (
+          {editableTask && !isDispatchActive(editableTask) && !initialTasks && (
             <button
               type="button"
               className="eno-quiet-link"
-              onClick={() => void handleDispatch(selectedTask)}
+              onClick={() => void handleDispatch(editableTask)}
             >
               {t(language, '运行', 'Run')}
             </button>
           )}
-          {selectedTask?.sessionId && onOpenTaskFlow && (
+          {mission?.sessionId && onOpenTaskFlow && (
             <button
               type="button"
               className="eno-quiet-link"
-              onClick={() => onOpenTaskFlow(selectedTask.sessionId!)}
+              onClick={() => onOpenTaskFlow(mission.sessionId!)}
             >
-              {t(language, 'Flow', 'Flow')}
+              Flow
             </button>
           )}
           <button
@@ -1018,287 +1237,13 @@ export function EngineeringTasksView({
         </div>
       </header>
 
-      {/* Pure Enobase Living Document Canvas */}
-      <main className="eno-canvas" data-testid="living-task-document">
-        {showingPlan && plan && progress ? (
-          <article
-            className="eno-task-sheet eno-plan"
-            data-testid="session-task-sheet"
-          >
-            <h1>
-              {t(language, '执行计划', 'Execution plan')}{' '}
-              <small>
-                {progress.drafting
-                  ? t(language, '规格编写 ', 'Drafts ')
-                  : plan.source !== 'threads' &&
-                    t(language, '开发完成 ', 'Developed ')}
-                {progress.doneCount} / {progress.totalCount}
-                {progress.drafting
-                  ? t(
-                      language,
-                      ` · 开发计划 ${plan.totalCount} 项`,
-                      ` · ${plan.totalCount} planned`,
-                    )
-                  : plan.source !== 'threads' &&
-                    t(
-                      language,
-                      ` · 验证通过 ${plan.completedCount}/${plan.totalCount}`,
-                      ` · Verified ${plan.completedCount}/${plan.totalCount}`,
-                    )}
-                {plan.historicalSignoffs && (
-                  <span>
-                    {' '}
-                    ·{' '}
-                    {t(
-                      language,
-                      `历史签收 ${plan.historicalSignoffs.passed.length}/${plan.totalCount}，执行身份缺失 ${plan.historicalSignoffs.missingExecutionIdentity.join('、')}`,
-                      `Historical approvals ${plan.historicalSignoffs.passed.length}/${plan.totalCount}, missing execution identity ${plan.historicalSignoffs.missingExecutionIdentity.join(', ')}`,
-                    )}
-                  </span>
-                )}
-              </small>
-            </h1>
-            {progress.phases.map(phase => (
-              <section key={phase.id}>
-                <h2>
-                  {phase === plan.authoringPhase
-                    ? t(language, '规格编写', 'Specification')
-                    : phase.title}
-                  <small>
-                    {phase.developmentCount ?? phase.completedCount} /{' '}
-                    {phase.totalCount}
-                  </small>
-                </h2>
-                {phase.tasks.map(task => (
-                  <button
-                    key={task.id}
-                    type="button"
-                    className="eno-sheet-member"
-                    data-plan-task={task.id}
-                    data-child={Boolean(task.parentId)}
-                    onClick={() =>
-                      onOpenTaskFlow?.(
-                        plan.sessionId,
-                        toDrawerTaskItem(phase, task),
-                      )
-                    }
-                  >
-                    <i
-                      className={'ced-task-dot is-' + planTaskDotStatus(task)}
-                      aria-hidden
-                    />
-                    <small>{task.code}</small>
-                    <span>
-                      {task.title}
-                      {task.acceptance && task.acceptance.state !== 'ready' && (
-                        <small className="eno-node-reason">
-                          {task.acceptance.reason}
-                        </small>
-                      )}
-                    </span>
-                    <small>
-                      {isDevelopmentComplete(task) &&
-                        task.status !== 'completed' &&
-                        t(language, '已开发 · ', 'Built · ')}
-                      {task.acceptance && task.acceptance.state !== 'ready'
-                        ? nodeAcceptanceLabel(task, language)
-                        : task.status === 'completed'
-                          ? t(language, '已完成', 'Done')
-                          : task.status === 'in_progress'
-                            ? t(language, '进行中', 'Active')
-                            : task.status === 'in_review'
-                              ? t(language, '待复核', 'In review')
-                              : task.status === 'failed'
-                                ? t(language, '失败', 'Failed')
-                                : task.status === 'blocked'
-                                  ? t(language, '受阻', 'Blocked')
-                                  : t(language, '待处理', 'Pending')}
-                    </small>
-                    <span className="eno-flow-link">Flow</span>
-                  </button>
-                ))}
-              </section>
-            ))}
-          </article>
-        ) : selectedGroup ? (
-          <article
-            className="eno-task-sheet"
-            data-testid="living-task-group-document"
-          >
-            <h1>{selectedGroup.title}</h1>
-            <dl className="eno-sheet-meta">
-              {cleanTaskRepoName(selectedGroup.members[0]?.repoLabel) ? (
-                <>
-                  <dt>{t(language, '目标项目', 'Project')}</dt>
-                  <dd>
-                    {cleanTaskRepoName(selectedGroup.members[0]?.repoLabel)}
-                  </dd>
-                </>
-              ) : null}
-              <dt>{t(language, '协作负责人', 'Collaborators')}</dt>
-              <dd>
-                {Array.from(new Set(selectedGroup.members.map(owner))).join(
-                  ' · ',
-                )}
-              </dd>
-              <dt>{t(language, '进度', 'Progress')}</dt>
-              <dd>
-                {t(
-                  language,
-                  `${selectedGroup.members.filter(m => m.status === 'done').length} / ${selectedGroup.members.length} 已完成`,
-                  `${selectedGroup.members.filter(m => m.status === 'done').length} / ${selectedGroup.members.length} done`,
-                )}
-              </dd>
-              <dt>{t(language, '更新时间', 'Updated')}</dt>
-              <dd>
-                {formatTaskTime(
-                  [...selectedGroup.members].sort((a, b) =>
-                    b.updatedAt.localeCompare(a.updatedAt),
-                  )[0]?.updatedAt ?? '',
-                )}
-              </dd>
-            </dl>
-
-            <div className="eno-chrono-stream">
-              {[...selectedGroup.members]
-                .sort(
-                  (a, b) =>
-                    a.createdAt.localeCompare(b.createdAt) ||
-                    a.updatedAt.localeCompare(b.updatedAt) ||
-                    a.id.localeCompare(b.id),
-                )
-                .map((task, idx) => {
-                  const doc = parseTaskDocumentBody(task.description);
-                  const proseText = (
-                    doc.prose ||
-                    task.dispatchOutput ||
-                    ''
-                  ).trim();
-                  const proseLines = proseText ? proseText.split('\n') : [];
-                  const isLong =
-                    proseLines.length > 8 || proseText.length > 520;
-                  const expanded = Boolean(expandedGroupSections[task.id]);
-                  const shownProse =
-                    isLong && !expanded
-                      ? proseLines.slice(0, 8).join('\n').slice(0, 480) + '…'
-                      : proseText;
-
-                  return (
-                    <section
-                      key={task.id}
-                      className="eno-chrono-entry"
-                      data-testid={`living-task-chrono-${task.id}`}
-                    >
-                      <div className="eno-chrono-rail" aria-hidden="true">
-                        <span className="eno-chrono-time">
-                          {formatTaskTime(task.createdAt)}
-                        </span>
-                        <span className="eno-chrono-dot" />
-                      </div>
-                      <div className="eno-chrono-body">
-                        <header className="eno-chrono-head">
-                          <StatusGlyph
-                            status={task.status}
-                            running={isDispatchActive(task)}
-                          />
-                          <h2 className="eno-chrono-title">
-                            <span className="eno-chrono-idx">
-                              {String(idx + 1).padStart(2, '0')}
-                            </span>
-                            {task.title}
-                          </h2>
-                          <span className="eno-chrono-owner">
-                            {owner(task)}
-                          </span>
-                          <div className="eno-chrono-links">
-                            {task.sessionId && onOpenTaskFlow ? (
-                              <button
-                                type="button"
-                                className="eno-quiet-link"
-                                onClick={() => onOpenTaskFlow(task.sessionId!)}
-                              >
-                                Flow
-                              </button>
-                            ) : null}
-                            <button
-                              type="button"
-                              className="eno-quiet-link"
-                              onClick={() => setSelectedTaskId(task.id)}
-                            >
-                              {t(language, '编辑单项', 'Edit')}
-                            </button>
-                          </div>
-                        </header>
-
-                        {shownProse ? (
-                          <div className="eno-chrono-prose">
-                            <MpMarkdown text={shownProse} />
-                            {isLong ? (
-                              <button
-                                type="button"
-                                className="eno-quiet-link"
-                                onClick={() =>
-                                  setExpandedGroupSections(prev => ({
-                                    ...prev,
-                                    [task.id]: !expanded,
-                                  }))
-                                }
-                              >
-                                {expanded
-                                  ? t(language, '收起', 'Show less')
-                                  : t(language, '展开全文', 'Show full entry')}
-                              </button>
-                            ) : null}
-                          </div>
-                        ) : (
-                          <p className="eno-chrono-empty">
-                            {t(
-                              language,
-                              '暂无正文摘要，等待执行回执。',
-                              'No summary yet; waiting for execution output.',
-                            )}
-                          </p>
-                        )}
-
-                        {doc.subtasks.length > 0 ? (
-                          <ul className="eno-chrono-checklist">
-                            {doc.subtasks.map(sub => (
-                              <li
-                                key={sub.id}
-                                className={sub.done ? 'is-done' : ''}
-                              >
-                                <span aria-hidden="true">
-                                  {sub.done ? '☑' : '☐'}
-                                </span>
-                                <span>{sub.title}</span>
-                              </li>
-                            ))}
-                          </ul>
-                        ) : null}
-
-                        {doc.notes.length > 0 ? (
-                          <div className="eno-chrono-notes">
-                            {doc.notes.map(note => (
-                              <div key={note.id} className="eno-chrono-note">
-                                <strong>{note.author}</strong>
-                                {note.timestamp ? (
-                                  <time>
-                                    {formatTaskTime(note.timestamp) ||
-                                      note.timestamp}
-                                  </time>
-                                ) : null}
-                                <span>{note.text}</span>
-                              </div>
-                            ))}
-                          </div>
-                        ) : null}
-                      </div>
-                    </section>
-                  );
-                })}
-            </div>
-          </article>
-        ) : !selectedTask ? (
+      {/* Single Unified Living Mission Document Canvas */}
+      <main
+        className="eno-canvas"
+        ref={canvasRef}
+        data-testid="living-task-document"
+      >
+        {!mission ? (
           <div className="eno-empty">
             <p>
               {t(language, '暂无工程任务记录。', 'No engineering tasks yet.')}
@@ -1311,13 +1256,13 @@ export function EngineeringTasksView({
                 setCreating(true);
               }}
             >
-              + {t(language, '新建任务文档', 'New task')}
+              + {t(language, '新建任务', 'New task')}
             </button>
           </div>
         ) : (
-          <article className="eno-doc">
-            {/* Document H1 Title */}
-            {editingTitle ? (
+          <article className="eno-doc" key={mission.id}>
+            {/* H1 Large Task Title */}
+            {editableTask && editingTitle ? (
               <input
                 type="text"
                 className="eno-title-input"
@@ -1327,8 +1272,8 @@ export function EngineeringTasksView({
                 onBlur={() => {
                   const next = titleDraft.trim();
                   setEditingTitle(false);
-                  if (next && next !== selectedTask.title) {
-                    void persistPatch(selectedTask, {title: next});
+                  if (next && next !== editableTask.title) {
+                    void persistPatch(editableTask, {title: next});
                   }
                 }}
                 onKeyDown={e => {
@@ -1338,17 +1283,18 @@ export function EngineeringTasksView({
               />
             ) : (
               <h1
-                className="eno-title"
+                className={`eno-title${editableTask ? ' is-editable' : ''}`}
                 onClick={() => {
-                  setTitleDraft(selectedTask.title);
+                  if (!editableTask) return;
+                  setTitleDraft(editableTask.title);
                   setEditingTitle(true);
                 }}
               >
-                {selectedTask.title}
+                {mission.title}
               </h1>
             )}
 
-            {/* Properties — Single Vertical Column, Zero Boxes/Borders */}
+            {/* Properties — Clean Borderless Vertical Key-Value Table */}
             <section
               className="eno-section"
               aria-label={t(language, '属性', 'Properties')}
@@ -1361,94 +1307,93 @@ export function EngineeringTasksView({
                 <div className="eno-prop-row">
                   <dt>{t(language, '状态', 'Status')}</dt>
                   <dd>
-                    <StatusGlyph status={selectedTask.status} />
-                    <select
-                      className="eno-bare-select"
-                      aria-label={t(language, '状态', 'Status')}
-                      value={selectedTask.status}
-                      onChange={e =>
-                        void persistPatch(selectedTask, {
-                          status: e.currentTarget
-                            .value as EngineeringTaskStatus,
-                        })
-                      }
-                    >
-                      {STATUS_OPTIONS.map(opt => (
-                        <option key={opt.value} value={opt.value}>
-                          {t(language, opt.zh, opt.en)}
-                        </option>
-                      ))}
-                    </select>
+                    <StatusGlyph status={mission.properties.status} />
+                    {editableTask ? (
+                      <select
+                        className="eno-bare-select"
+                        aria-label={t(language, '状态', 'Status')}
+                        value={editableTask.status}
+                        onChange={e =>
+                          void persistPatch(editableTask, {
+                            status: e.currentTarget
+                              .value as EngineeringTaskStatus,
+                          })
+                        }
+                      >
+                        {STATUS_OPTIONS.map(opt => (
+                          <option key={opt.value} value={opt.value}>
+                            {t(language, opt.zh, opt.en)}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <span>{mission.properties.statusLabel}</span>
+                    )}
                   </dd>
                 </div>
 
                 <div className="eno-prop-row">
                   <dt>{t(language, '优先级', 'Priority')}</dt>
                   <dd>
-                    <PriorityGlyph priority={selectedTask.priority} />
-                    <select
-                      className="eno-bare-select"
-                      aria-label={t(language, '优先级', 'Priority')}
-                      value={selectedTask.priority}
-                      onChange={e =>
-                        void persistPatch(selectedTask, {
-                          priority: e.currentTarget
-                            .value as EngineeringTaskPriority,
-                        })
-                      }
-                    >
-                      {PRIORITY_OPTIONS.map(opt => (
-                        <option key={opt.value} value={opt.value}>
-                          {t(language, opt.zh, opt.en)}
-                        </option>
-                      ))}
-                    </select>
+                    <PriorityGlyph priority={mission.properties.priority} />
+                    {editableTask ? (
+                      <select
+                        className="eno-bare-select"
+                        aria-label={t(language, '优先级', 'Priority')}
+                        value={editableTask.priority}
+                        onChange={e =>
+                          void persistPatch(editableTask, {
+                            priority: e.currentTarget
+                              .value as EngineeringTaskPriority,
+                          })
+                        }
+                      >
+                        {PRIORITY_OPTIONS.map(opt => (
+                          <option key={opt.value} value={opt.value}>
+                            {t(language, opt.zh, opt.en)}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <span>{mission.properties.priorityLabel}</span>
+                    )}
                   </dd>
                 </div>
 
                 <div className="eno-prop-row">
                   <dt>{t(language, '负责人', 'Assignee')}</dt>
                   <dd>
-                    {liveExec && (
-                      <>
-                        <span className="eno-avatar">
-                          <AgentBrandIcon
-                            kernelId={normalizeVendorBrand(liveExec.vendor)}
-                            theme={theme}
-                            size={14}
-                          />
-                        </span>
-                        <span>{liveExec.agentName}</span>
-                      </>
-                    )}
+                    <ActorAvatar
+                      actorName={mission.properties.assignee}
+                      actorVendor={mission.properties.assigneeVendor}
+                      bots={bots}
+                      theme={theme}
+                    />
+                    <span className="eno-prop-plain">
+                      {mission.properties.assignee}
+                    </span>
                   </dd>
                 </div>
 
                 <div className="eno-prop-row">
                   <dt>{t(language, '发起人', 'Reporter')}</dt>
                   <dd>
-                    <span className="eno-avatar">
-                      <AgentBrandIcon
-                        kernelId="master"
-                        theme={theme}
-                        size={14}
-                      />
-                    </span>
-                    <span>管家</span>
+                    <ActorAvatar
+                      actorName={mission.properties.reporter}
+                      actorBotId="chief"
+                      actorVendor="master"
+                      bots={bots}
+                      theme={theme}
+                    />
+                    <span>{mission.properties.reporter}</span>
                   </dd>
                 </div>
 
                 <div className="eno-prop-row">
-                  <dt>
-                    {scopePaths.length > 0
-                      ? t(language, '写域文件', 'Scope')
-                      : t(language, '更新时间', 'Updated')}
-                  </dt>
+                  <dt>{t(language, '最近更新', 'Updated')}</dt>
                   <dd>
                     <span className="eno-prop-plain">
-                      {scopePaths.length > 0
-                        ? scopePaths.join(', ')
-                        : formatTaskTime(selectedTask.updatedAt)}
+                      {mission.properties.dateLabel || '—'}
                     </span>
                   </dd>
                 </div>
@@ -1457,15 +1402,15 @@ export function EngineeringTasksView({
                   <dt>{t(language, '所属项目', 'Project')}</dt>
                   <dd>
                     <FolderGlyph />
-                    <span>
-                      {cleanRepo || t(language, '当前工作区', 'Workspace')}
+                    <span className="eno-prop-plain">
+                      {mission.properties.projectLabel}
                     </span>
                   </dd>
                 </div>
               </dl>
             </section>
 
-            {/* Activity — Exact Enobase Hairline Timeline + Quiet Quote Box + Live AI Footer */}
+            {/* Activity — Complete Large Task Living Vertical Timeline */}
             <section
               className="eno-section eno-activity-section"
               data-testid="living-task-activity"
@@ -1476,35 +1421,135 @@ export function EngineeringTasksView({
               </h2>
 
               <ol className="eno-timeline">
-                {activityRows.map(row => (
-                  <li key={row.id} className="eno-tl-item">
-                    <span className="eno-tl-glyph" aria-hidden="true">
-                      {row.glyph}
-                    </span>
-                    <div className="eno-tl-content">
-                      <div className="eno-tl-line">
-                        <strong>{row.actor}</strong>
-                        <span className="eno-tl-verb">{row.verb}</span>
-                        {row.dateLabel && (
-                          <time className="eno-tl-time">{row.dateLabel}</time>
+                {mission.activities.map(row => {
+                  const delayMs = rowDelays.get(row.id) ?? 0;
+                  const itemStyle = {
+                    '--eno-enter-delay': `${delayMs}ms`,
+                  } as CSSProperties;
+                  const targetSid = row.sessionId ?? mission.sessionId ?? null;
+                  const canJumpFlow = Boolean(
+                    targetSid &&
+                    onOpenTaskFlow &&
+                    (row.flowTask || row.flowNodeId || row.checkpointId),
+                  );
+                  const canJumpChat = Boolean(
+                    targetSid &&
+                    onOpenTaskConversation &&
+                    (row.threadId ||
+                      row.postId ||
+                      row.flowTask ||
+                      row.flowNodeId ||
+                      row.kind === 'comment' ||
+                      row.kind === 'created'),
+                  );
+                  const handleJumpFlow = () => {
+                    if (!targetSid || !onOpenTaskFlow) return;
+                    onOpenTaskFlow(targetSid, {
+                      task: row.flowTask,
+                      flowNodeId: row.flowNodeId,
+                      checkpointId: row.checkpointId,
+                    });
+                  };
+                  const handleJumpChat = () => {
+                    if (!targetSid || !onOpenTaskConversation) return;
+                    onOpenTaskConversation(targetSid, {
+                      threadId: row.threadId,
+                      postId: row.postId,
+                      channelId: row.channelId,
+                      parentPostId: row.parentPostId,
+                    });
+                  };
+                  return (
+                    <li
+                      key={row.id}
+                      className="eno-tl-item"
+                      style={itemStyle}
+                      data-testid={`mission-activity-${row.id}`}
+                    >
+                      <span className="eno-tl-glyph" aria-hidden="true">
+                        {renderActivityGlyph(row)}
+                      </span>
+                      <div className="eno-tl-content">
+                        <div className="eno-tl-line">
+                          <strong>{row.actor}</strong>
+                          <span className="eno-tl-verb">{row.verb}</span>
+                          {row.dateLabel && (
+                            <time className="eno-tl-time">{row.dateLabel}</time>
+                          )}
+                          {canJumpChat || canJumpFlow ? (
+                            <span className="eno-tl-jumps">
+                              {canJumpChat ? (
+                                <button
+                                  type="button"
+                                  className="eno-tl-jump-link"
+                                  data-testid={`mission-jump-chat-${row.id}`}
+                                  onClick={handleJumpChat}
+                                >
+                                  {t(language, '对话', 'Chat')}
+                                </button>
+                              ) : null}
+                              {canJumpFlow ? (
+                                <button
+                                  type="button"
+                                  className="eno-tl-jump-link"
+                                  data-testid={`mission-jump-flow-${row.id}`}
+                                  onClick={handleJumpFlow}
+                                >
+                                  Flow
+                                </button>
+                              ) : null}
+                            </span>
+                          ) : null}
+                        </div>
+                        {row.comment && (
+                          <div
+                            className={`eno-tl-comment${canJumpChat ? ' is-clickable' : ''}`}
+                            role={canJumpChat ? 'button' : undefined}
+                            tabIndex={canJumpChat ? 0 : undefined}
+                            title={
+                              canJumpChat
+                                ? t(
+                                    language,
+                                    '点击跳转到对应对话消息',
+                                    'Open corresponding conversation',
+                                  )
+                                : undefined
+                            }
+                            onClick={canJumpChat ? handleJumpChat : undefined}
+                            onKeyDown={
+                              canJumpChat
+                                ? e => {
+                                    if (e.key === 'Enter' || e.key === ' ') {
+                                      e.preventDefault();
+                                      handleJumpChat();
+                                    }
+                                  }
+                                : undefined
+                            }
+                          >
+                            <MpMarkdown text={row.comment} />
+                          </div>
                         )}
                       </div>
-                      {row.comment && (
-                        <div className="eno-tl-comment">
-                          <MpMarkdown text={row.comment} />
-                        </div>
-                      )}
-                    </div>
-                  </li>
-                ))}
+                    </li>
+                  );
+                })}
 
-                {/* Whisper-quiet live footer matching Enobase "Suggesting tasks related to this record..." */}
-                <li className="eno-tl-item is-ai-footer">
+                {/* Sweeping Luminous Live Status Tail */}
+                <li
+                  className="eno-tl-item is-ai-footer"
+                  style={
+                    {'--eno-enter-delay': `${tailDelayMs}ms`} as CSSProperties
+                  }
+                  data-testid="mission-live-shimmer"
+                >
                   <span className="eno-tl-glyph" aria-hidden="true">
                     <AiBotPulseGlyph />
                   </span>
                   <div className="eno-tl-content">
-                    <div className="eno-tl-ai-text">{liveFooterText}</div>
+                    <div className="eno-tl-ai-text">
+                      {mission.liveFooterText}
+                    </div>
                   </div>
                 </li>
               </ol>

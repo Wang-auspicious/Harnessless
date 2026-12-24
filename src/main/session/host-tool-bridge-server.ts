@@ -194,7 +194,7 @@ export const EXTRA_HOST_TOOLS: readonly HostControlToolDefinition[] = [
   {
     name: 'spec_workflow_run',
     description:
-      'Drive the staged OpenSpec workflow and fixed Multi-Bot Spec Review Group in the active workspace. Use status or start with a current workflowId to resume without creating a workflow. Follow draftDispatch directly from the last receipt. Phased lifecycle: (1) action="ground" initializes baseline docs and change directories (docs/changes/<change-id>/specs/ & tasks/) WITHOUT dumping stub templates; (2) follow draftDispatch one document per call in dependency order: proposal, PRD, required design, then modular specs; use the next draftDispatch from the verified publication receipt; (3) action="review" with reviewStage="spec" runs evidence-based HAMA-Loop review in the fixed council group; (4) action="revise" records genuine finding resolutions after specialists patch files on disk (also supports living mid-flight spec/task version bumps); (5) only for requested implementation after spec approval, publish tasks.md, use action=compile_cards with the returned digest to synchronize structured fields and fill missing cards, then author only remaining content, then QA writes test.md with automated checks for required behavior and UI state, then reviewStage="tasks_and_test" verifies them; (6) action="freeze" validates consistency & zero open BLOCKING findings, promotes frontmatter to frozen without overwriting specialist Markdown, writes SHA-256 evidence.md, and hands off tasks.',
+      'Drive the staged OpenSpec workflow and fixed Multi-Bot Spec Review Group in the active workspace. Use status or start with a current workflowId to resume without creating a workflow. Follow draftDispatch directly from the last receipt. Phased lifecycle: (1) action="ground" initializes baseline docs and change directories (docs/changes/<change-id>/specs/ & tasks/) WITHOUT dumping stub templates; (2) follow draftDispatch one document per call in dependency order: proposal, PRD, required design, then modular specs; use the next draftDispatch from the verified publication receipt; (3) action="review" with reviewStage="spec" runs evidence-based HAMA-Loop review in the fixed council group. When draftDispatch requests adjudicate, the chief must resolve the current technical dispute with the offered verdict and cited evidence before further editing or review; (4) action="revise" records genuine finding resolutions after specialists patch files on disk (also supports living mid-flight spec/task version bumps); (5) only for requested implementation after spec approval, publish tasks.md, use action=compile_cards with the returned digest to synchronize structured fields and fill missing cards, then author only remaining content, then QA writes test.md with automated checks for required behavior and UI state, then reviewStage="tasks_and_test" verifies them; (6) action="freeze" validates consistency & zero open BLOCKING findings, promotes frontmatter to frozen without overwriting specialist Markdown, writes SHA-256 evidence.md, and hands off tasks.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -204,6 +204,7 @@ export const EXTRA_HOST_TOOLS: readonly HostControlToolDefinition[] = [
             'ground',
             'start',
             'review',
+            'adjudicate',
             'revise',
             'freeze',
             'status',
@@ -214,6 +215,31 @@ export const EXTRA_HOST_TOOLS: readonly HostControlToolDefinition[] = [
           type: 'string',
           description:
             'Exact digest returned in draftDispatch for compile_cards.',
+        },
+        reviewDigest: {
+          type: 'string',
+          description:
+            'On adjudicate, copy the digest from the current chief decision request.',
+        },
+        verdict: {
+          type: 'string',
+          enum: ['accept', 'repair'],
+          description:
+            'Offered technical ruling only. Accept the verified snapshot or direct one final repair and independent review.',
+        },
+        findings: {
+          type: 'array',
+          description:
+            'On adjudicate, cover each listed ID once with a literal single-line quote from its file and a specific reason.',
+          items: {
+            type: 'object',
+            required: ['id', 'quote', 'reason'],
+            properties: {
+              id: {type: 'string'},
+              quote: {type: 'string'},
+              reason: {type: 'string'},
+            },
+          },
         },
         workflowId: {type: 'string'},
         changeId: {type: 'string'},
@@ -279,7 +305,7 @@ export const EXTRA_HOST_TOOLS: readonly HostControlToolDefinition[] = [
         acceptancePlan: {
           type: 'object',
           description:
-            'For revise use only workflowId and acceptancePlan: {"fromTest":true} to register the QA acceptance-plan JSON block in test.md. UI uses framework playwright with files ["tests/visual.spec.mjs"] and acceptanceCases keyed by concrete AC-01 etc. For ground: optional QA acceptance plan. When provided, MUST include both `criteria` ([{id, requirementId, required: true, kind: "functional"|"nonfunctional"|"integration"|"ui", condition, tableCheck?}]) AND `policy` ({schemaVersion: 2, tasks: {"Suite/Name": {framework: "node", level: "unit"|"system"|"acceptance", files: ["tests/..."], acceptanceCases: {"AC-01": "exact test name"}}}, integrationGroups: [...]}).',
+            'Only after QA publishes test.md, call revise with workflowId and acceptancePlan: {"fromTest":true}. Omit acceptancePlan on ground, start, review and freeze. The host reads the QA block.',
         },
       },
       required: ['action'],
