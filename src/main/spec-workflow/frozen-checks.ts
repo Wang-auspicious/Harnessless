@@ -233,10 +233,18 @@ export async function verifyFrozenData(
   timeoutMs: number,
   signal?: AbortSignal,
 ) {
-  const generated = await buildFrozenData(runner, cwd, build, timeoutMs, signal);
+  const generated = await buildFrozenData(
+    runner,
+    cwd,
+    build,
+    timeoutMs,
+    signal,
+  );
   const saved = readLocalSource(cwd, build.output, MAX_FROZEN_FILE_BYTES);
   if (saved?.replace(/\r\n/g, '\n') !== generated.replace(/\r\n/g, '\n'))
-    throw Error('Generated file differs from the frozen candidate: ' + build.output);
+    throw Error(
+      'Generated file differs from the frozen candidate: ' + build.output,
+    );
 }
 
 export async function runFrozenChecks(

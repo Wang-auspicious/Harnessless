@@ -7,7 +7,14 @@ import {join} from 'node:path';
 import test from 'node:test';
 import type {RequirementSpecWorkflow} from '../../src/shared/spec-workflow.ts';
 import {buildUiMockPrototype} from '../../src/main/spec-workflow/ui-mock-prototype.ts';
-import {frozenProjectRecord} from '../../src/main/verification/testing/frozen-project-records.ts';
+import {
+  frozenProjectRecord,
+  matchesFrozenProject,
+} from '../../src/main/verification/testing/frozen-project-records.ts';
+import {TaskGitCandidate} from '../../src/main/git/task-git-candidate.ts';
+import {bootstrapIgnore} from '../../src/main/git/bootstrap-templates.ts';
+import {SandboxProcessRunner} from '../../src/main/verification/sandbox/process-runner.ts';
+import {runParallelCodebaseGrounding} from '../../src/main/spec-workflow/codebase-grounding.ts';
 import {
   healConsistencyGate,
   parseDocFrontmatter,
@@ -22,6 +29,76 @@ import {
   readProjectDoc,
   writeProjectDoc,
 } from '../../src/main/spec-workflow/project-docs-workspace.ts';
+
+test('a published bootstrap accepts the original untracked brief only with the exact initial differences', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'bootstrap-brief-'));
+  try {
+    const git = new TaskGitCandidate(new SandboxProcessRunner());
+    const run = (...args: string[]) => git.git(root, args);
+    await run('init', '-b', 'harnessless/bootstrap');
+    const ignore = join(root, '.gitignore');
+    const brief = join(root, 'README.md');
+    writeFileSync(ignore, bootstrapIgnore);
+    await run('add', '--', '.gitignore');
+    await run(
+      '-c',
+      'user.name=Fixture',
+      '-c',
+      'user.email=test@example.invalid',
+      '-c',
+      'commit.gpgsign=false',
+      'commit',
+      '-m',
+      'initial',
+    );
+    const origin = (await run('rev-parse', 'HEAD')).trim();
+    await rm(ignore);
+    writeFileSync(brief, 'original brief\n');
+    const grounding = await runParallelCodebaseGrounding(root);
+    const workflow = {
+      workspacePath: root,
+      grounding,
+      status: 'handed_off',
+      humanConfirmed: true,
+      integrity: {ok: true},
+      userInput: {digest: 'frozen'},
+      freezeManifest: {
+        sourceDigest: 'frozen',
+        files: [],
+        frozenAt: new Date().toISOString(),
+      },
+    } as unknown as RequirementSpecWorkflow;
+    writeFileSync(join(root, 'index.js'), 'export default 42;\n');
+    const publication = {
+      complete: true,
+      files: {
+        'index.js':
+          'a44b832f74de68ff8c9af937829abd2298fa89faec27c3792e633904c2587e2c',
+      },
+    };
+    const accepted = async () =>
+      matchesFrozenProject(
+        git,
+        workflow,
+        origin,
+        await run('status', '--porcelain=v1', '--untracked-files=all'),
+        [],
+        [],
+        origin,
+        publication,
+      );
+    assert.equal(await accepted(), true);
+    writeFileSync(brief, 'modified brief\n');
+    assert.equal(await accepted(), false);
+    writeFileSync(brief, 'original brief\n');
+    writeFileSync(ignore, bootstrapIgnore);
+    assert.equal(await accepted(), false);
+    await rm(brief);
+    assert.equal(await accepted(), false);
+  } finally {
+    await rm(root, {recursive: true, force: true});
+  }
+});
 
 test('preview leaves the candidate untouched and only exact legacy output matches the frozen PRD', async () => {
   const root = mkdtempSync(join(tmpdir(), 'frozen-preview-'));

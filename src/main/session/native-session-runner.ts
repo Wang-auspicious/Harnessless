@@ -25,6 +25,7 @@ import {
   beginWorkflowScope,
   bindWorkflowScope,
   inWorkflowScope,
+  nativeWorkspaceKey,
   sessionWorkflowScope,
 } from './workflow-scope.ts';
 import {
@@ -6477,19 +6478,13 @@ export class NativeSessionRunner {
           throw new SessionTransportUnavailable('模型传输当前处于离线模式。');
         }
 
-        const workspaceKey = createHash('sha256')
-          .update(
-            JSON.stringify([
-              session.repoId,
-              ...(scope ? [scope.postId] : []),
-              workspacePathKey(session.workspacePath),
-              workspacePathKey(cwd),
-              ...(hostToolsOnly ? ['chief-host-tools-v1'] : []),
-              session.id,
-              post.channelId,
-            ]),
-          )
-          .digest('hex');
+        const workspaceKey = nativeWorkspaceKey(
+          session,
+          post.channelId,
+          cwd,
+          scope,
+          !!hostToolsOnly,
+        );
         const owned = this.ownedBinding(
           session.id,
           post.channelId,

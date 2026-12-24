@@ -17,7 +17,10 @@ import {
 } from 'node:fs';
 import {withVerificationDirectory} from '../sandbox/verification-directory.ts';
 import {basename, isAbsolute, join, relative, resolve, sep} from 'node:path';
-import {nodeScreenshotPaths, nodeTestFiles} from '../../spec-workflow/initial-verification.ts';
+import {
+  nodeScreenshotPaths,
+  nodeTestFiles,
+} from '../../spec-workflow/initial-verification.ts';
 import {pathToFileURL} from 'node:url';
 import {stripVTControlCharacters} from 'node:util';
 import {nodeExecutable} from '../sandbox/node-host.ts';
@@ -39,7 +42,7 @@ const nodeReporter = `export default async function* (events) {
   let browserLaunched = false;
   for await (const {type, data} of events) {
     if (type === 'test:coverage') coverage = data.summary.totals;
-    if (type === 'test:stderr' && data.message.includes('pw:browser')) {
+    if (type === 'test:stderr' && process.env.DEBUG === 'pw:browser' && String(data.message).includes('pw:browser')) {
       if (/<launched> pid=[1-9]/.test(data.message)) browserLaunched = true;
       continue;
     }
@@ -464,8 +467,11 @@ export async function executeTestSuite(
   const nodeBrowser = input.frozenBrowserTest;
   if (
     nodeBrowser !== undefined &&
-    (!browser || target || plan.framework !== 'playwright' ||
-      plan.files.length !== 1 || !input.testPilot?.(plan) ||
+    (!browser ||
+      target ||
+      plan.framework !== 'playwright' ||
+      plan.files.length !== 1 ||
+      !input.testPilot?.(plan) ||
       nodeTestFiles(nodeBrowser).length !== 1 ||
       nodeBrowser !== 'node --test ' + plan.files[0])
   )
@@ -547,8 +553,12 @@ export async function executeTestSuite(
     };
     try {
       const json = readJson(command.report);
-      if (nodeBrowser && (json as {browserLaunched?: boolean}).browserLaunched !== true)
-        reportError = 'No Playwright browser launch was observed in the Node test.';
+      if (
+        nodeBrowser &&
+        (json as {browserLaunched?: boolean}).browserLaunched !== true
+      )
+        reportError =
+          'No Playwright browser launch was observed in the Node test.';
       const nodeErrors =
         entry.framework === 'node'
           ? (json as {errors?: unknown})?.errors

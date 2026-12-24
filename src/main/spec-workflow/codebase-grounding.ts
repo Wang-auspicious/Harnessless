@@ -367,11 +367,12 @@ async function probeTestsAndVcs(root: string): Promise<TestsVcsProbeResult> {
     git('rev-parse', '--verify', '--short', 'HEAD'),
     git('status', '--porcelain=v1', '--untracked-files=all'),
   ]);
-  let bootstrapReadmeSha256: string | undefined;
+  let bootstrapReadmeSha256: string | null | undefined;
   if (
     branch?.trim() === 'harnessless/bootstrap' &&
-    status?.replaceAll('\r\n','\n').trimEnd() === ' D .gitignore\n?? README.md'
+    status?.replaceAll('\r\n', '\n').trimEnd() === ' D .gitignore\n?? README.md'
   ) {
+    bootstrapReadmeSha256 = null;
     try {
       const text = readLocalSource(root, 'README.md');
       if (text) bootstrapReadmeSha256 = sha256Text(text);
@@ -381,7 +382,7 @@ async function probeTestsAndVcs(root: string): Promise<TestsVcsProbeResult> {
   }
   return {
     ...result,
-    ...(bootstrapReadmeSha256 ? {bootstrapReadmeSha256} : {}),
+    ...(bootstrapReadmeSha256 !== undefined ? {bootstrapReadmeSha256} : {}),
     isGitRepo: true,
     branch: branch?.trim() || null,
     headSha: head?.trim() || null,
