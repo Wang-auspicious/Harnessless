@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {test} from 'node:test';
 import {promisify} from 'node:util';
 import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
+import type {BotItem} from '../../src/shared/bot-system.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -21,6 +22,47 @@ async function runCliJson(argv: readonly string[]): Promise<unknown> {
   );
   return JSON.parse(stdout.trim()) as unknown;
 }
+
+test('bot item set persists a pending question across direct SQLite updates', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'harnessless-item-ask-'));
+  try {
+    const db = join(root, 'items.sqlite');
+    const item = async (...args: string[]) => {
+      const result = (await runCliJson([
+        'bot',
+        'item',
+        ...args,
+        '--db',
+        db,
+        '--json',
+      ])) as {item: BotItem};
+      return result.item;
+    };
+    const {uid} = await item('add', '--title', 'Schedule delivery');
+    await item(
+      'set',
+      uid,
+      '--status',
+      'needs_you',
+      '--ask',
+      'Which day?',
+      '--options',
+      'Monday, Friday',
+      '--recommended',
+      'Friday',
+    );
+    await item('set', uid, '--status', 'needs_you', '--note', 'Follow up');
+    const saved = await item('show', uid);
+    assert.equal(saved.status, 'needs_you');
+    assert.deepEqual(saved.ask, {
+      question: 'Which day?',
+      options: ['Monday', 'Friday'],
+      recommended: 'Friday',
+    });
+  } finally {
+    rmSync(root, {recursive: true, force: true});
+  }
+});
 
 test('harnessless CLI executes repo list, worktree ps, bot item lifecycle, and worker-start over live HTTP runtime', async () => {
   const root = mkdtempSync(join(tmpdir(), 'harnessless-bot-cli-orch-'));

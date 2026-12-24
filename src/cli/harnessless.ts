@@ -7,6 +7,7 @@ import {
 } from '../main/persistence/sqlite-hardening.ts';
 import {BotBridgeStore} from '../main/bots/bot-bridge.ts';
 import {BotGroupStore} from '../main/bots/bot-group-store.ts';
+import type {BotItemAsk} from '../shared/bot-system.ts';
 import {runParallelCodebaseGrounding} from '../main/spec-workflow/codebase-grounding.ts';
 import {runConsistencyGate} from '../main/spec-workflow/doc-consistency-gate.ts';
 import {initProjectBaselineDocs} from '../main/spec-workflow/project-docs-workspace.ts';
@@ -94,6 +95,17 @@ function parseList(raw: string | undefined): string[] {
     .split(',')
     .map(s => s.trim())
     .filter(Boolean);
+}
+
+function parseItemAsk(flags: ParsedArgs['flags']): BotItemAsk | undefined {
+  const question = strFlag(flags, 'ask');
+  if (!question) return undefined;
+  const options = parseList(strFlag(flags, 'options'));
+  return {
+    question,
+    options: options.length ? options : undefined,
+    recommended: strFlag(flags, 'recommended'),
+  };
 }
 
 function parseKeyValueMap(
@@ -328,8 +340,6 @@ async function dispatchOverHttp(
           : action === 'cancel'
             ? 'canceled'
             : (strFlag(flags, 'status') ?? 'working');
-      const askQuestion = strFlag(flags, 'ask');
-      const options = parseList(strFlag(flags, 'options'));
       return callApi(
         apiUrl,
         token,
@@ -341,13 +351,7 @@ async function dispatchOverHttp(
             strFlag(flags, 'note') ??
             strFlag(flags, 'reason') ??
             strFlag(flags, 'comment'),
-          ask: askQuestion
-            ? {
-                question: askQuestion,
-                options: options.length ? options : undefined,
-                recommended: strFlag(flags, 'recommended'),
-              }
-            : undefined,
+          ask: parseItemAsk(flags),
           actorKind: 'bot',
           actorId: botId,
           actorName: strFlag(flags, 'actor-name') ?? botId,
@@ -950,6 +954,7 @@ async function dispatchDirect(
           botId,
           uid: itemRef,
           status,
+          ask: parseItemAsk(flags),
           note:
             strFlag(flags, 'note') ??
             strFlag(flags, 'reason') ??
