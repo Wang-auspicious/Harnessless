@@ -106,12 +106,10 @@ test('sidebar folds superseded earlier failed retries into history when a newer 
     language: 'zh-CN',
   });
   const node = tree.projects[0]!.sessions[0]!;
-  assert.deepEqual(
-    node.workerNodes.map(n => n.thread.threadId),
-    ['attempt-3'],
-  );
+  assert.deepEqual(node.workerNodes, []);
   assert.deepEqual(node.historyNodes.map(n => n.thread.threadId).sort(), [
     'attempt-1',
     'attempt-2',
+    'attempt-3',
   ]);
 });

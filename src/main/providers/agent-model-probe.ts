@@ -4,8 +4,11 @@
 
 import {spawnSync} from 'node:child_process';
 import {existsSync, readFileSync} from 'node:fs';
-import {homedir} from 'node:os';
 import {join} from 'node:path';
+import {
+  resolveCodexMetadataPaths,
+  resolveIsolatedCodexHome,
+} from '../codex/codex-home-isolation.ts';
 import {nodeExecutable} from '../verification/sandbox/node-host.ts';
 import {
   getAgentModelProbeSpec,
@@ -78,9 +81,8 @@ export function formatAgentFailureOutputForDisplay(
 }
 
 function readCodexModelsCacheFile(): ProbedModelCapability[] {
-  const codexHome = process.env.CODEX_HOME?.trim() || join(homedir(), '.codex');
-  const cachePath = join(codexHome, 'models_cache.json');
-  if (!existsSync(cachePath)) return [];
+  const cachePath = resolveCodexMetadataPaths().modelsCachePath;
+  if (!cachePath || !existsSync(cachePath)) return [];
   try {
     return parseCodexModels(readFileSync(cachePath, 'utf8'));
   } catch {
@@ -202,6 +204,9 @@ export function probeAgentModelsSync(
     timeout: options?.timeoutMs ?? 20_000,
     windowsHide: true,
     shell: !directNode && process.platform === 'win32',
+    ...(cliId === 'codex'
+      ? {env: {...process.env, CODEX_HOME: resolveIsolatedCodexHome()}}
+      : {}),
   });
 
   const stdout = typeof execRes.stdout === 'string' ? execRes.stdout : '';

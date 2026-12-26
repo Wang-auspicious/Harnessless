@@ -155,6 +155,85 @@ export function cleanSidebarDisplayTitle(raw: string): string {
   return stripped || trimmed;
 }
 
+function isSettledSuccessStatus(status: UnifiedThreadStatus): boolean {
+  return status === 'done' || status === 'ready';
+}
+
+function parseThreadTimestampMs(iso: string | undefined): number {
+  if (!iso) return Number.NaN;
+  const parsed = Date.parse(iso);
+  return Number.isFinite(parsed) ? parsed : Number.NaN;
+}
+
+function compareThreadTimestamps(
+  aIso: string | undefined,
+  bIso: string | undefined,
+): number {
+  const aMs = parseThreadTimestampMs(aIso);
+  const bMs = parseThreadTimestampMs(bIso);
+  if (Number.isFinite(aMs) && Number.isFinite(bMs)) {
+    return aMs - bMs;
+  }
+  return (aIso ?? '').localeCompare(bIso ?? '');
+}
+
+function isThreadNewerThan(
+  a: Pick<UnifiedThreadProjection, 'createdAt' | 'updatedAt'>,
+  b: Pick<UnifiedThreadProjection, 'createdAt' | 'updatedAt'>,
+): boolean {
+  const updatedCmp = compareThreadTimestamps(
+    a.updatedAt || a.createdAt,
+    b.updatedAt || b.createdAt,
+  );
+  if (updatedCmp !== 0) return updatedCmp > 0;
+  return compareThreadTimestamps(a.createdAt, b.createdAt) > 0;
+}
+
+function buildSupersededFailureChecker(
+  threads: readonly UnifiedThreadProjection[],
+): (th: UnifiedThreadProjection) => boolean {
+  const latestSucceededByTitle = new Map<string, UnifiedThreadProjection>();
+  for (const th of threads) {
+    if (th.archived || !isSettledSuccessStatus(th.status)) {
+      continue;
+    }
+    const key = th.title.trim().toLowerCase();
+    if (!key) continue;
+    const prev = latestSucceededByTitle.get(key);
+    if (!prev || isThreadNewerThan(th, prev)) {
+      latestSucceededByTitle.set(key, th);
+    }
+  }
+  return (th: UnifiedThreadProjection): boolean => {
+    if (th.status !== 'failed' && th.status !== 'interrupted') return false;
+    const key = th.title.trim().toLowerCase();
+    if (!key) return false;
+    const newerSuccess = latestSucceededByTitle.get(key);
+    return Boolean(newerSuccess && isThreadNewerThan(newerSuccess, th));
+  };
+}
+
+function collectAncestorsOfCurrentThreads(
+  threads: readonly UnifiedThreadProjection[],
+  isDirectlyCurrent: (th: UnifiedThreadProjection) => boolean,
+): Set<string> {
+  const byId = new Map(threads.map(th => [th.threadId, th]));
+  const keep = new Set<string>();
+  for (const th of threads) {
+    if (!isDirectlyCurrent(th)) continue;
+    let cursor = th.parentThreadId;
+    const seen = new Set<string>([th.threadId]);
+    while (cursor && !seen.has(cursor)) {
+      seen.add(cursor);
+      const parent = byId.get(cursor);
+      if (!parent || parent.archived) break;
+      keep.add(parent.threadId);
+      cursor = parent.parentThreadId;
+    }
+  }
+  return keep;
+}
+
 export function isWorkerThreadActive(status: UnifiedThreadStatus): boolean {
   return (
     status === 'running' ||
@@ -682,31 +761,24 @@ export function buildSidebarProjectTree(
         (s.id === BOT_INBOX_SESSION_ID
           ? inboxByProject.get(bucket.key)
           : workersBySessionId.get(s.id)) ?? [];
-      const latestSucceededByTitle = new Map<string, string>();
-      for (const th of workers) {
+      const isSupersededFailure = buildSupersededFailureChecker(workers);
+      const isDirectlyCurrent = (th: UnifiedThreadProjection): boolean => {
+        if (normalizedQuery) return true;
+        if (th.archived || isSupersededFailure(th)) return false;
         if (
-          th.archived ||
-          (th.status !== 'done' &&
-            th.status !== 'ready' &&
-            !isWorkerThreadActive(th.status))
+          isSettledSuccessStatus(th.status) &&
+          th.threadId !== input.activeLiveThreadId
         ) {
-          continue;
+          return false;
         }
-        const key = th.title.trim().toLowerCase();
-        const prevTs = latestSucceededByTitle.get(key);
-        if (!prevTs || th.createdAt > prevTs) {
-          latestSucceededByTitle.set(key, th.createdAt);
-        }
-      }
-      const isSupersededFailure = (th: UnifiedThreadProjection): boolean => {
-        if (th.status !== 'failed' && th.status !== 'interrupted') return false;
-        const newerSuccess = latestSucceededByTitle.get(
-          th.title.trim().toLowerCase(),
-        );
-        return Boolean(newerSuccess && newerSuccess > th.createdAt);
+        return true;
       };
+      const ancestorKeepIds = collectAncestorsOfCurrentThreads(
+        workers,
+        isDirectlyCurrent,
+      );
       const isCurrent = (th: UnifiedThreadProjection) =>
-        Boolean(normalizedQuery) || (!th.archived && !isSupersededFailure(th));
+        isDirectlyCurrent(th) || ancestorKeepIds.has(th.threadId);
       const workerNodes = buildWorkerTree(workers.filter(isCurrent));
       const historyNodes = buildWorkerTree(
         workers.filter(th => !isCurrent(th)),
@@ -765,8 +837,7 @@ export function buildSidebarProjectTree(
         workerNodes,
         historyNodes,
         forkChildren,
-        totalWorkerCount:
-          ownCounts.total + countWorkerSubtree(historyNodes).total + forkTotal,
+        totalWorkerCount: ownCounts.total + forkTotal,
         activeWorkerCount: ownCounts.active + forkActive,
         attentionWorkerCount: ownCounts.attention + forkAttention,
       };
@@ -786,9 +857,29 @@ export function buildSidebarProjectTree(
         );
       });
 
-    const rawDirectWorkers = (
-      directWorkersByProject.get(bucket.key) ?? []
-    ).filter(th => Boolean(normalizedQuery) || !th.archived);
+    const projectDirectCandidates =
+      directWorkersByProject.get(bucket.key) ?? [];
+    const isDirectSupersededFailure = buildSupersededFailureChecker(
+      projectDirectCandidates,
+    );
+    const isDirectWorkerCurrent = (th: UnifiedThreadProjection): boolean => {
+      if (normalizedQuery) return true;
+      if (th.archived || isDirectSupersededFailure(th)) return false;
+      if (
+        isSettledSuccessStatus(th.status) &&
+        th.threadId !== input.activeLiveThreadId
+      ) {
+        return false;
+      }
+      return true;
+    };
+    const directAncestorKeepIds = collectAncestorsOfCurrentThreads(
+      projectDirectCandidates,
+      isDirectWorkerCurrent,
+    );
+    const rawDirectWorkers = projectDirectCandidates.filter(
+      th => isDirectWorkerCurrent(th) || directAncestorKeepIds.has(th.threadId),
+    );
     const directWorkers = buildWorkerTree(rawDirectWorkers);
     const directCounts = countWorkerSubtree(directWorkers);
 

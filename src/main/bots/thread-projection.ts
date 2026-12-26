@@ -34,6 +34,7 @@ import {
   getCachedWorktreePullRequest,
 } from '../git/thread-pr-tracker.ts';
 import {readThreadUserMetaMap} from '../daemon/runtime-media-and-thread-routes.ts';
+import {archiveSupersededFailedThreads} from '../session/superseded-thread-cleanup.ts';
 import type {ThreadPullRequestMeta} from '../../shared/swarm-types.ts';
 
 const TINTS: readonly UnifiedThreadProjection['colorToken'][] = [
@@ -249,6 +250,7 @@ function projectChiefRow(
   row: Record<string, unknown>,
   nowMs = Date.now(),
   metaMap?: ReturnType<typeof readThreadUserMetaMap>,
+  supersededThreadIds?: ReadonlySet<string>,
 ): UnifiedThreadProjection {
   const id = String(row.id);
   const sessionId = String(row.session_id);
@@ -351,7 +353,9 @@ function projectChiefRow(
   return {
     threadId: id,
     source: 'chief',
-    archived: userMeta?.archived ?? threadIsArchived(store, id),
+    archived:
+      userMeta?.archived ??
+      (supersededThreadIds?.has(id) || threadIsArchived(store, id)),
     pinned: userMeta?.pinned ?? false,
     completed: userMeta?.completed ?? false,
     section: userMeta?.section,
@@ -465,9 +469,16 @@ export function listUnifiedThreads(
             .all()
     ) as Record<string, unknown>[];
 
+    const cleanup = archiveSupersededFailedThreads(
+      store.db,
+      sessionId ? {sessionId} : undefined,
+    );
+    const supersededIds = new Set(cleanup.matches.map(m => m.threadId));
     const meta = readThreadUserMetaMap(store.db);
     for (const row of rows) {
-      results.push(projectChiefRow(store, master, row, nowMs, meta));
+      results.push(
+        projectChiefRow(store, master, row, nowMs, meta, supersededIds),
+      );
     }
   }
 
