@@ -50,7 +50,7 @@ export function classifyFailure(
   )
     return 'protocol';
   if (
-    /ECONNRESET|ETIMEDOUT|EAI_AGAIN|spawn .*ENOENT|PROVIDER_FAILURE:|workspace routing discovery failed|socket hang up|\b(?:429|502|503|504)\b|rate limit|overloaded/i.test(
+    /ECONNRESET|ETIMEDOUT|EAI_AGAIN|ECONNREFUSED|connection error|fetch failed|network error|spawn .*ENOENT|PROVIDER_FAILURE:|workspace routing discovery failed|socket hang up|\b(?:429|502|503|504)\b|rate limit|overloaded/i.test(
       error,
     )
   )
@@ -91,11 +91,52 @@ function workflowDispatchLimit(db: DatabaseSync, workflow: string) {
   }
 }
 
+function operatorReopenCount(db: DatabaseSync, task: string) {
+  try {
+    const row = db
+      .prepare(
+        `SELECT COUNT(*) AS n
+         FROM chief_thread_events e
+         JOIN chief_threads t ON t.id = e.thread_id
+         WHERE t.orca_task_id = ? AND t.bot_id = 'core-builder' AND e.kind = 'operator-reopen'`,
+      )
+      .get(task);
+    return Number(row?.n ?? 0);
+  } catch {
+    return 0;
+  }
+}
+
+function workflowOperatorReopenCount(
+  db: DatabaseSync,
+  project: string,
+  workflow: string,
+) {
+  try {
+    const row = db
+      .prepare(
+        `SELECT COUNT(*) AS n
+         FROM chief_thread_events e
+         JOIN chief_threads t ON t.id = e.thread_id
+         WHERE t.repo_id = ? AND t.bot_id = 'core-builder' AND e.kind = 'operator-reopen'
+           AND EXISTS (
+             SELECT 1 FROM orch_coding_budget b
+             WHERE b.task = t.orca_task_id AND b.project = ? AND b.workflow = ?
+           )`,
+      )
+      .get(project, project, workflow);
+    return Number(row?.n ?? 0);
+  } catch {
+    return 0;
+  }
+}
+
 export const taskLimit = 10;
 export function budgetState(
   rows: Attempt[],
   total: number,
   workflowLimit = 80,
+  operatorReopens = 0,
 ) {
   const last = rows.at(-1);
   const revisions = rows.filter(
@@ -112,14 +153,16 @@ export function budgetState(
   const lane = last?.lane ?? 'business';
   const failures = (kind: FailureClass) =>
     rows.filter(r => r.failure === kind).length;
-  const extra = rows.filter(r => r.grant_reason === 'revision').length;
+  const extra =
+    rows.filter(r => r.grant_reason === 'revision').length + operatorReopens;
+  const effectiveTaskLimit = taskLimit + operatorReopens * 2;
   const remaining = {
     initial: Number(!candidates),
     business: 3,
     acceptance: 2,
     context: Math.max(0, 2 - failures('context')),
     infrastructure: Math.max(0, 2 - failures('infrastructure')),
-    task: Math.max(0, taskLimit - rows.length),
+    task: Math.max(0, effectiveTaskLimit - rows.length),
     workflow: Math.max(0, workflowLimit - total),
   };
   const additions = revisions.filter(
@@ -130,7 +173,7 @@ export function budgetState(
     remaining[lane] + extra - Math.max(0, candidates - additions - 1),
   );
   if (
-    rows.length === taskLimit &&
+    rows.length === effectiveTaskLimit &&
     last?.status === 'failed' &&
     ((last.grant_reason === 'task_limit' &&
       ((last.failure === 'verification' && last.candidate) ||
@@ -203,7 +246,15 @@ export function codingBudget(db: DatabaseSync, task: string) {
       )
       .get(meta?.project ?? '', workflow)?.n,
   );
-  const state = budgetState(rows, total, workflowDispatchLimit(db, workflow));
+  const project = typeof meta?.project === 'string' ? meta.project : '';
+  const reopens = operatorReopenCount(db, task);
+  const wfReopens = workflowOperatorReopenCount(db, project, workflow);
+  const state = budgetState(
+    rows,
+    total,
+    workflowDispatchLimit(db, workflow) + wfReopens * 2,
+    reopens,
+  );
   const last = rows.at(-1)!;
   if (
     state.reason === 'MANUAL_DIAGNOSIS' &&
@@ -966,11 +1017,12 @@ export function reserveCoding(
     )
       throw Error('Review-bound authorization changed');
   } else if (limit?.reason) throw Error(JSON.stringify(limit));
+  const effectiveTaskLimit = taskLimit + operatorReopenCount(db, task) * 2;
   if (
     !scoped &&
     !append?.scope.paired &&
-    attempt > taskLimit &&
-    (attempt !== taskLimit + 1 ||
+    attempt > effectiveTaskLimit &&
+    (attempt !== effectiveTaskLimit + 1 ||
       !db
         .prepare(
           `SELECT 1 FROM orch_dispatches d
@@ -987,9 +1039,12 @@ export function reserveCoding(
                 AND s.failure='verification' AND s.dispatch=json_extract(b.grant_detail,'$.source')
                 AND s.tree=json_extract(b.grant_detail,'$.tree'))))`,
         )
-        .get(dispatch, task, taskLimit))
+        .get(dispatch, task, effectiveTaskLimit))
   )
     throw Error('RESOURCE_LIMIT');
+  const effectiveWorkflowLimit =
+    workflowDispatchLimit(db, key.workflow) +
+    workflowOperatorReopenCount(db, key.repo, key.workflow) * 2;
   if (
     Number(
       db
@@ -997,7 +1052,7 @@ export function reserveCoding(
           'SELECT count(*) n FROM orch_coding_budget WHERE project=? AND workflow=?',
         )
         .get(key.repo, key.workflow)?.n,
-    ) >= workflowDispatchLimit(db, key.workflow)
+    ) >= effectiveWorkflowLimit
   )
     throw Error('RESOURCE_LIMIT');
   db.prepare(

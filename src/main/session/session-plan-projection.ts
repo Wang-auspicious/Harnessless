@@ -2102,6 +2102,15 @@ export function failedIntegratedNode(
       );
     if (op.evidenceId && op.previousCommit === String(cp.commit) && latestRow) {
       const latestCp = JSON.parse(String(latestRow.data_json));
+      const opCount = Number(
+        (
+          store.db
+            .prepare(
+              "SELECT COUNT(*) AS n FROM chief_thread_events WHERE thread_id=? AND kind='operator-reopen'",
+            )
+            .get(threadId) as {n?: number} | undefined
+        )?.n ?? 1,
+      );
       return {
         commit: String(latestCp.commit),
         previousCommit: String(cp.commit),
@@ -2116,7 +2125,7 @@ export function failedIntegratedNode(
           issueId: 'operator-reopen',
           lane: 'business' as const,
           reason: op.reason || 'Operator authorized reopen',
-          extraNodeRepairs: 2,
+          extraNodeRepairs: opCount + 2,
           operatorReopen: true,
         },
       };
