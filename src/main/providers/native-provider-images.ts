@@ -113,6 +113,7 @@ export function nativeProviderImages(
   frame: unknown,
   cwd: string,
   sessionId?: string,
+  codexHome?: string,
 ): readonly NativeProviderImage[] {
   const event = providerRecord(frame);
   if (
@@ -138,7 +139,9 @@ export function nativeProviderImages(
     const generatedDir =
       sessionId && /^[a-f0-9-]{36}$/i.test(sessionId)
         ? join(
-            process.env['CODEX_HOME'] || join(homedir(), '.codex'),
+            codexHome?.trim() ||
+              process.env['CODEX_HOME']?.trim() ||
+              join(homedir(), '.codex'),
             'generated_images',
             sessionId,
           )

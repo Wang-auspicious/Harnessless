@@ -279,6 +279,14 @@ test('Sidebar project tree preserves real child threads under their project with
   const proj = result.projects[0]!;
   assert.equal(proj.folderName, 'alpha');
   assert.equal(proj.activeWorkerCount, 1);
-  assert.equal(proj.totalWorkerCount, 2);
+  assert.equal(proj.totalWorkerCount, 1);
+  assert.deepEqual(
+    proj.sessions[0]!.workerNodes.map(w => w.thread.threadId),
+    ['th-running-1'],
+  );
+  assert.deepEqual(
+    proj.sessions[0]!.historyNodes.map(w => w.thread.threadId),
+    ['th-done-2'],
+  );
   assert.equal(result.allMergedThreads.length, 2);
 });

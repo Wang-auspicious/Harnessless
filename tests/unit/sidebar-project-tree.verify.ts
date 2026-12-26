@@ -157,13 +157,17 @@ test('merges Projects, forked Sessions, and Bot worker Threads into one 3+ level
   const sf = tree.projects[0]!;
   assert.equal(sf.folderName, 'Software-factory');
   assert.equal(sf.totalSessionCount, 3); // main + fork + inbox
-  assert.equal(sf.totalWorkerCount, 4); // 3 Level-3 + 1 Level-4
+  assert.equal(sf.totalWorkerCount, 3); // 2 active/paused Level-3 (th-jsoncrack w/ running child + th-audit) + 1 Level-4; settled th-slash folds into history
   assert.equal(sf.activeWorkerCount, 1);
 
-  // Level 2: inbox session sits right inside Software-factory with its 3 Level-3 worker threads
+  // Level 2: inbox session sits right inside Software-factory with active/non-settled workers in workerNodes and settled done work in historyNodes
   const inboxNode = sf.sessions.find(s => s.isOrchestrationInbox);
   assert.ok(inboxNode);
-  assert.equal(inboxNode.workerNodes.length, 3);
+  assert.equal(inboxNode.workerNodes.length, 2);
+  assert.deepEqual(
+    inboxNode.historyNodes.map(w => w.thread.threadId),
+    ['th-slash'],
+  );
   const jcNode = inboxNode.workerNodes.find(
     w => w.thread.threadId === 'th-jsoncrack',
   );
@@ -271,10 +275,10 @@ test('session sidebar keeps concurrent work and latest siblings visible and arch
   const group = tree.projects[0]!.sessions[0]!;
   assert.deepEqual(group.workerNodes.map(n => n.thread.threadId).sort(), [
     'concurrent',
-    'latest',
     'sibling',
   ]);
   assert.deepEqual(group.historyNodes.map(n => n.thread.threadId).sort(), [
+    'latest',
     'previous',
     'rewound',
   ]);
@@ -302,7 +306,9 @@ test('inbox workers with distinct repository ids stay in their own project even 
   ]) {
     const project = tree.projects.find(p => p.folderPath === path);
     assert.deepEqual(
-      project?.sessions.flatMap(s => s.workerNodes.map(w => w.thread.threadId)),
+      project?.sessions.flatMap(s =>
+        [...s.workerNodes, ...s.historyNodes].map(w => w.thread.threadId),
+      ),
       [id],
     );
   }

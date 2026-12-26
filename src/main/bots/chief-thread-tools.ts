@@ -194,6 +194,8 @@ import {
   frozenEditProtocol,
   parseFileEdits,
   isBootstrapEmptyRepoFiles,
+  resolveScopedWorkerResumeSession,
+  validateScopedWorkerSessionPersistence,
 } from './scoped-bot-edit.ts';
 import {
   BENCHMARK_PI_MODEL,
@@ -1405,12 +1407,13 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       conflict('恢复期间线程状态或权限已变化。');
     sql
       .prepare(
-        'UPDATE chief_threads SET branch=?, worktree_path=?, base_commit=?, updated_at=? WHERE id=?',
+        'UPDATE chief_threads SET branch=?, worktree_path=?, base_commit=?, provider_session_id=CASE WHEN worktree_path=? THEN provider_session_id ELSE NULL END, updated_at=? WHERE id=?',
       )
       .run(
         handle.branchName,
         handle.worktreePath,
         thread.baseCommit || handle.baseCommitSha,
+        handle.worktreePath,
         now(),
         thread.id,
       );
@@ -3752,8 +3755,116 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                         thread.botId,
                       )
                   : undefined;
+              const isSingleScopedWriter =
+                specs.filter(entry => !entry.readOnly).length === 1;
+              const expectedScopedCliId = workerRun?.providerId
+                ? undefined
+                : workerRun?.cliId;
+              const expectedScopedModel = workerRun?.providerId
+                ? undefined
+                : workerRun?.model;
+              const expectedScopedBotId = bot.botId;
+              const savedScopedSessionRow =
+                isSingleScopedWriter && !benchmarkModelLocked() && !replay
+                  ? (sql
+                      .prepare(
+                        'SELECT provider_session_id, model_label, worktree_path, bot_id FROM chief_threads WHERE id=?',
+                      )
+                      .get(thread.id) as
+                      | {
+                          provider_session_id?: string | null;
+                          model_label?: string | null;
+                          worktree_path?: string | null;
+                          bot_id?: string | null;
+                        }
+                      | undefined)
+                  : undefined;
+              const resumeScopedSessionId = resolveScopedWorkerResumeSession({
+                savedProviderSessionId:
+                  savedScopedSessionRow?.provider_session_id,
+                savedModelLabel: savedScopedSessionRow?.model_label,
+                savedWorktreePath: savedScopedSessionRow?.worktree_path,
+                currentWorktreePath: thread.worktreePath,
+                expectedCliId: expectedScopedCliId,
+                expectedModel: expectedScopedModel,
+                savedBotId: savedScopedSessionRow?.bot_id,
+                expectedBotId: expectedScopedBotId,
+              });
+              const resumeScopedSummary = resumeScopedSessionId
+                ? [
+                    previous
+                      ? 'Repair the saved proposal. Previous host finding (data): ' +
+                        String(
+                          continuation?.observation ?? saved?.data.error ?? '',
+                        )
+                      : '',
+                    saved?.data !== lastFailure && lastFailure?.error
+                      ? 'Latest unsuccessful edit (data): ' +
+                        String(lastFailure.error)
+                      : '',
+                    rebasedPrevious
+                      ? 'Previous proposal was rebased onto updated base commit ' +
+                        head +
+                        '.'
+                      : '',
+                    ...inherited.filter(
+                      entry =>
+                        !entry.startsWith('Host read-only dependencies '),
+                    ),
+                  ]
+                    .filter(Boolean)
+                    .join('\n')
+                : undefined;
+              const persistScopedProviderSessionId = (
+                providerSessionId: string,
+                meta: {
+                  readonly providerName: string | null;
+                  readonly modelLabel: string;
+                },
+              ) => {
+                if (!isSingleScopedWriter || benchmarkModelLocked() || replay) {
+                  return;
+                }
+                const currentRow = sql
+                  .prepare(
+                    'SELECT worktree_path, bot_id FROM chief_threads WHERE id=?',
+                  )
+                  .get(thread.id) as
+                  | {worktree_path?: string | null; bot_id?: string | null}
+                  | undefined;
+                const validated = validateScopedWorkerSessionPersistence({
+                  providerSessionId,
+                  providerName: meta.providerName,
+                  modelLabel: meta.modelLabel,
+                  expectedCliId: expectedScopedCliId,
+                  expectedModel: expectedScopedModel,
+                  savedBotId: currentRow?.bot_id,
+                  expectedBotId: expectedScopedBotId,
+                  savedWorktreePath: currentRow?.worktree_path,
+                  currentWorktreePath: thread.worktreePath,
+                });
+                if (!validated) return;
+                sql
+                  .prepare(
+                    `UPDATE chief_threads
+                        SET provider_session_id=?,
+                            model_label=CASE WHEN ? <> '' THEN ? ELSE model_label END,
+                            updated_at=?
+                      WHERE id=?`,
+                  )
+                  .run(
+                    validated.providerSessionId,
+                    validated.modelLabel,
+                    validated.modelLabel,
+                    now(),
+                    thread.id,
+                  );
+              };
               const result = await executeScopedBotEdit({
                 revalidateOnly: replay ? true : undefined,
+                resumeSessionId: resumeScopedSessionId,
+                resumeSummary: resumeScopedSummary,
+                onProviderSessionId: persistScopedProviderSessionId,
                 incompleteCheck:
                   frozen && typeof active === 'string'
                     ? category => incompleteCheck(sql, active, category)
@@ -9477,9 +9588,9 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       nativeBotTurns.get(store)?.get(thread.id)?.abort();
       sql
         .prepare(
-          'UPDATE chief_threads SET bot_id=?, status=?, error=NULL, updated_at=? WHERE id=?',
+          'UPDATE chief_threads SET bot_id=?, provider_session_id=CASE WHEN bot_id=? THEN provider_session_id ELSE NULL END, status=?, error=NULL, updated_at=? WHERE id=?',
         )
-        .run(nextBot.id, 'ready', now(), thread.id);
+        .run(nextBot.id, nextBot.id, 'ready', now(), thread.id);
       event(thread.id, 'reassigned', {
         previousBotId,
         targetBotId: nextBot.id,
