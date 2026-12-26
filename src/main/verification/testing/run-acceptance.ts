@@ -4033,6 +4033,29 @@ export class RunAcceptance {
               )
             : authorizeVerificationRetry(...args);
       if (!applied) return conflict('本次授权已失效。');
+      if (
+        request.threadId &&
+        this.store.db
+          .prepare(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='chief_thread_events'",
+          )
+          .get()
+      ) {
+        this.store.db
+          .prepare(
+            'INSERT INTO chief_thread_events(thread_id,kind,data_json,created_at) VALUES (?,?,?,?)',
+          )
+          .run(
+            request.threadId,
+            'budget-authorized',
+            JSON.stringify({
+              dispatch: input.dispatchId,
+              reason: (input.note?.trim() || 'operator-grant').slice(0, 240),
+              via: 'ui-grant',
+            }),
+            new Date().toISOString(),
+          );
+      }
       return request;
     });
   }

@@ -809,3 +809,95 @@ test('only a newer completed dependency with matching frozen identity reopens a 
     db.close();
   }
 });
+
+test('explicit operator-reopen events replenish business and task coding budget for iterative rounds', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    const orch = new OrchestrationStore(db);
+    orch.qualityAdmission = () => {};
+    const run = orch.createRun({sessionId: 's', objective: 'prototype polish'});
+    const task = orch.createTask({
+      runId: run.id,
+      title: 'prototype',
+      spec: 'five-screen prototype',
+      quality: {workflowId: 'w', stage: 'coding'},
+    });
+    db.exec(`
+      CREATE TABLE chief_threads (
+        id TEXT PRIMARY KEY,
+        orca_task_id TEXT,
+        repo_id TEXT,
+        bot_id TEXT
+      );
+      CREATE TABLE chief_thread_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        thread_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        data_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+    `);
+    db.prepare(
+      "INSERT INTO chief_threads (id, orca_task_id, repo_id, bot_id) VALUES ('chief-op-1', ?, 'r', 'core-builder')",
+    ).run(task.id);
+    const dispatch = () =>
+      orch.dispatchTask({
+        taskId: task.id,
+        runId: run.id,
+        providerKey: 'pi',
+        assigneeHandle: 'core-builder',
+        immediateStart: true,
+        retryFailed: true,
+        frozenCard: {
+          repo: 'r',
+          workflow: 'w',
+          fingerprint: 'f',
+          card: '1.6.2',
+          owner: 'core-builder',
+          lane: 'business',
+        },
+      });
+    const completeOne = (tag: string) => {
+      const {dispatch: d, dispatchCapability} = dispatch();
+      verificationStarted(db, d.id, 'tree-' + tag, 'content-' + tag);
+      orch.settleWorkerReport({
+        dispatchCapability,
+        taskId: task.id,
+        dispatchId: d.id,
+        outcome: 'succeeded',
+        result: {tag},
+      });
+      db.prepare("UPDATE orch_tasks SET status='ready' WHERE id=?").run(
+        task.id,
+      );
+    };
+    for (const tag of ['r0', 'r1', 'r2', 'r3']) completeOne(tag);
+    assert.equal(codingBudget(db, task.id)?.reason, 'REVISION_LIMIT');
+    assert.equal(codingBudget(db, task.id)?.remaining.business, 0);
+    assert.throws(() => dispatch(), /REVISION_LIMIT/);
+
+    // Human authorizes an operator-reopen round -> business +1 and task +2
+    db.prepare(
+      "INSERT INTO chief_thread_events (thread_id, kind, data_json, created_at) VALUES ('chief-op-1', 'operator-reopen', '{}', '2026-12-24T07:00:00Z')",
+    ).run();
+    const after = codingBudget(db, task.id);
+    assert.equal(after?.reason, null);
+    assert.equal(after?.remaining.business, 1);
+    assert.equal(after?.remaining.task, 8);
+    completeOne('r4');
+    assert.equal(codingBudget(db, task.id)?.reason, 'REVISION_LIMIT');
+  } finally {
+    db.close();
+  }
+});
+
+test('transient CLI connection errors classify as infrastructure instead of manual blocked diagnosis', () => {
+  assert.equal(
+    classifyFailure('pi: Connection error.', false),
+    'infrastructure',
+  );
+  assert.equal(
+    classifyFailure('fetch failed: ECONNREFUSED', false),
+    'infrastructure',
+  );
+});

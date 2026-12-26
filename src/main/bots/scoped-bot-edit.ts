@@ -916,8 +916,9 @@ export function semanticEdits(
     ? JSON.stringify(entries.sort(([a], [b]) => a!.localeCompare(b!)))
     : '';
 }
-const MAX_FILE_BYTES = 128_000;
-const MAX_SOURCE_BYTES = 192_000;
+const MAX_FILE_BYTES = 512_000;
+const MAX_SOURCE_BYTES = 768_000;
+const MAX_PRIOR_PROPOSAL_PREVIEW_BYTES = 128_000;
 const hashContent = (content: string) =>
   createHash('sha256').update(content, 'utf8').digest('hex');
 
@@ -1950,8 +1951,8 @@ async function runScopedEdit(
               : MAX_FILE_BYTES)))
     ) {
       return failure(
-        'The authorized files must be ordinary text files of at most 128,000 bytes.',
-        '授权范围须为单文件不超过 128,000 字节 的普通文本文件。',
+        `The authorized files must be ordinary text files of at most ${MAX_FILE_BYTES.toLocaleString('en-US')} bytes.`,
+        `授权范围须为单文件不超过 ${MAX_FILE_BYTES.toLocaleString('en-US')} 字节 的普通文本文件。`,
       );
     }
     const content = info ? readFileSync(abs, 'utf8') : null;
@@ -2306,7 +2307,8 @@ async function runScopedEdit(
                   ? {cwd: worktree.worktreePath}
                   : {}),
               }),
-          cliTimeoutMs: 900_000,
+          cliTimeoutMs: 420_000,
+          cliHardCeilingMs: 900_000,
           ...(input.draftSources && !useNativeWorktreeTools
             ? {
                 outputSchema: revision
@@ -2432,6 +2434,14 @@ async function runScopedEdit(
       | {readonly status: 'invalid'; readonly reason: string}
       | {readonly status: 'ok'; readonly edits: Map<string, string>}
     > => {
+      const currentHead = (
+        await git.git(worktree.worktreePath, ['rev-parse', 'HEAD'])
+      ).trim();
+      if (currentHead && currentHead !== baseCommit) {
+        // Worker ran `git commit` inside the isolated worktree; soft-reset to
+        // baseCommit so all committed edits flow through scope and host checks.
+        await git.git(worktree.worktreePath, ['reset', '--soft', baseCommit]);
+      }
       const changed = (
         await worktrees.snapshotWorkingTree(worktree.worktreePath)
       ).filter(file => !isEphemeralCacheFile(file));
@@ -2464,7 +2474,10 @@ async function runScopedEdit(
           };
         }
         if (info.size > MAX_FILE_BYTES) {
-          return {status: 'invalid', reason: `文件超过体积限制：${file}`};
+          return {
+            status: 'invalid',
+            reason: `文件超过体积限制：${file}（当前 ${info.size} 字节，上限 ${MAX_FILE_BYTES} 字节）`,
+          };
         }
         const bytes = readFileSync(target);
         if (bytes.includes(0)) {
@@ -2824,6 +2837,7 @@ async function runScopedEdit(
             .join('\n')
         : undefined;
     const isTransientProposalGlitch = (reason: string): boolean =>
+      !/hard ceiling exceeded/i.test(reason) &&
       /(empty response|timed out|timeout|econnreset|etimedout|502|503|504|429|rate limit|overloaded|socket hang up)/i.test(
         reason,
       );
@@ -3319,7 +3333,10 @@ async function runScopedEdit(
                 ? 'Rejected rewrite omitted. Use the original saved file above as the only baseline.'
                 : input.checkTestPlan && 'edits' in candidate
                   ? JSON.stringify(Object.fromEntries(candidate.edits))
-                  : (proposal.text ?? '').slice(0, MAX_FILE_BYTES))
+                  : (proposal.text ?? '').slice(
+                      0,
+                      MAX_PRIOR_PROPOSAL_PREVIEW_BYTES,
+                    ))
             : '') +
         (useNativeWorktreeTools
           ? '\nHost validation failed. Fix ONLY these issues in place:\n'
@@ -3918,7 +3935,15 @@ async function runScopedEdit(
       };
     }
     if (!checked && input.beforeVerification) {
-      const fingerprint = semanticEdits(edits, sources);
+      const fingerprint =
+        semanticEdits(edits, sources) ||
+        (allowRematerialize
+          ? 'rematerialize:' +
+            materializedOutputs
+              .filter(file => !trackedMaterialized.has(file))
+              .sort()
+              .join(',')
+          : '');
       if (!fingerprint) throw Error('NO_PROGRESS: no substantive change');
       input.beforeVerification(verifiedTree, fingerprint);
       checked = true;

@@ -70,6 +70,11 @@ test('classifies TimeoutError as retryable transient failure and AbortError/hard
         cause: Object.assign(new Error('denied'), {code: 'EACCES'}),
       }),
     },
+    {
+      rawBody: 'CLI hard ceiling exceeded after 900000ms',
+      error: new DOMException('Request timed out', 'TimeoutError'),
+      providerName: 'pi',
+    },
   ]) {
     const notice = classifyModelFailure(hardInput);
     assert.equal(notice.retryable, false, JSON.stringify(notice));

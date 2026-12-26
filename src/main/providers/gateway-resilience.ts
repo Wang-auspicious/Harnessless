@@ -341,6 +341,19 @@ export function classifyModelFailure(input: {
     };
   }
 
+  if (/\bhard ceiling exceeded\b/i.test(combined)) {
+    return {
+      kind: 'error',
+      label: isEn ? 'Model turn exceeded time limit' : '模型单轮执行超过时限',
+      details: formattedDetails,
+      statusCode: status,
+      errorType: parsed.errorType ?? 'hard_ceiling_timeout',
+      providerName: input.providerName,
+      modelId: input.modelId,
+      retryable: false,
+    };
+  }
+
   if (isTimeoutLikeError(input.error)) {
     return {
       kind: 'error',
