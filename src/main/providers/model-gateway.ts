@@ -39,6 +39,7 @@ import {
   benchmarkTimeoutMs,
   blockBenchmarkModelRoute,
 } from './benchmark-model-lock.ts';
+import type {HostBridgeLaunchConfig} from './host-control-plane-bridge.ts';
 import {
   invokeLocalCli,
   pickBestCallableCliModel,
@@ -2070,6 +2071,7 @@ export class ModelGatewayEngine {
     readonly persistSession?: boolean;
     readonly ephemeral?: boolean;
     readonly extraEnv?: Readonly<Record<string, string>>;
+    readonly hostBridge?: HostBridgeLaunchConfig;
     readonly inputImages?: readonly ResolvedInputImage[];
   }): Promise<ModelInvocationResult> {
     const locked = benchmarkModelLocked();
@@ -2261,6 +2263,7 @@ export class ModelGatewayEngine {
         persistSession: input.persistSession,
         ephemeral: input.ephemeral,
         extraEnv: input.extraEnv,
+        hostBridge: input.hostBridge,
         thinkingLevel,
         idleTimeoutMs,
         hardCeilingMs,

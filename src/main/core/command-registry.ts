@@ -599,6 +599,7 @@ export class CommandRegistry {
   }
 
   private mapApprovalRow(row: SqlRow): PendingApprovalRecord {
+    const parsedArgs = parseJsonObject(str(row, 'input_json', '{}')) ?? {};
     return {
       approvalId: str(row, 'approval_id'),
       revision: row.status === 'pending' ? 1 : 2,
@@ -615,6 +616,8 @@ export class CommandRegistry {
       coordinatorMayAllow: Boolean(
         row.worker_scope === 1 &&
         this.commands.get(str(row, 'command_id'))?.coordinatorMayAllow &&
+        parsedArgs.coordinatorMayAllow !== false &&
+        parsedArgs.redactionCrossedNewline !== true &&
         this.approvalWorker(
           str(row, 'session_id'),
           optRowStr(row, 'thread_id'),
@@ -629,7 +632,7 @@ export class CommandRegistry {
       targetLockKey: str(row, 'target_lock_key'),
       expectedRevision: optRowNum(row, 'expected_revision') ?? 0,
       payloadHash: str(row, 'payload_hash'),
-      args: parseJsonObject(str(row, 'input_json', '{}')) ?? {},
+      args: parsedArgs,
       summary: str(row, 'summary'),
       riskTier: str(row, 'risk_tier') as CommandRiskTier,
       status: str(row, 'status') as ApprovalStatus,
@@ -1127,7 +1130,10 @@ export class CommandRegistry {
         !(approval.riskTier === 'R2_MILESTONE_CONFIRM') ||
         (input.action === 'approve' &&
           !(
-            approval.coordinatorMayAllow && this.coordinatorApprovalsEnabled()
+            approval.coordinatorMayAllow &&
+            approval.args.coordinatorMayAllow !== false &&
+            approval.args.redactionCrossedNewline !== true &&
+            this.coordinatorApprovalsEnabled()
           )))
     ) {
       throw new ForgeError(
@@ -1522,7 +1528,7 @@ export class CommandRegistry {
       this.db
         .prepare(
           `SELECT 1 FROM chief_threads
-      WHERE id=? AND session_id=? AND bot_id=? AND status='running'`,
+      WHERE id=? AND session_id=? AND bot_id=? AND status IN ('running','awaiting_human')`,
         )
         .get(threadId, sessionId, actorId),
     );
@@ -1568,7 +1574,7 @@ export class CommandRegistry {
       WHERE a.status='pending' AND a.worker_scope=1 AND (
         a.expires_at <= ? OR NOT EXISTS (
           SELECT 1 FROM chief_threads t WHERE t.id=a.thread_id AND t.session_id=a.session_id
-            AND t.bot_id=a.actor_id AND t.status='running'
+            AND t.bot_id=a.actor_id AND t.status IN ('running','awaiting_human')
             AND (a.worker_dispatch_id IS NULL OR (t.dispatch_id=a.worker_dispatch_id AND EXISTS (
               SELECT 1 FROM orch_dispatches d WHERE d.id=a.worker_dispatch_id AND d.status='dispatched' AND d.capability_revoked_at IS NULL
             )))

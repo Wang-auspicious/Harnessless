@@ -26,6 +26,12 @@ import type {
 import type {ForgeStore} from '../persistence/database.ts';
 import type {ModelGatewayEngine} from '../providers/model-gateway.ts';
 import type {RequirementsCollabEngine} from '../spec-workflow/requirements-collab.ts';
+import {
+  EscalationBridgeService,
+  WORKER_PERMISSION_ESCALATION_COMMAND_ID,
+  type EscalationBridgeServiceOptions,
+  type EscalationResolutionResumeEvent,
+} from './escalation-bridge-service.ts';
 
 type SqlRow = Record<string, unknown>;
 
@@ -77,6 +83,10 @@ export interface UpstreamCommandHubOptions {
   readonly collab: RequirementsCollabEngine;
   readonly gateway: ModelGatewayEngine;
   readonly publish: (event: V4SseEvent) => void;
+  readonly onEscalationSubmitted?: EscalationBridgeServiceOptions['onEscalationSubmitted'];
+  readonly onEscalationResolved?: (
+    event: EscalationResolutionResumeEvent,
+  ) => void;
 }
 
 /**
@@ -91,6 +101,7 @@ export class UpstreamCommandHub {
   private readonly gateway: ModelGatewayEngine;
   private readonly publish: (event: V4SseEvent) => void;
   readonly registry: CommandRegistry;
+  readonly escalations: EscalationBridgeService;
 
   constructor(options: UpstreamCommandHubOptions) {
     this.store = options.store;
@@ -98,12 +109,19 @@ export class UpstreamCommandHub {
     this.collab = options.collab;
     this.gateway = options.gateway;
     this.publish = options.publish;
+    this.escalations = new EscalationBridgeService(this.db, {
+      onEscalationSubmitted: options.onEscalationSubmitted,
+      onEscalationResolved: options.onEscalationResolved,
+      afterCommit: cb => this.store.afterCommit(cb),
+    });
 
     this.registry = new CommandRegistry({
       db: this.db,
       onPendingApprovalCreated: approval => this.postInlineApproval(approval),
-      onApprovalChanged: (sessionId, commandId) =>
-        this.publish({type: 'v4.command.updated', sessionId, commandId}),
+      onApprovalChanged: (sessionId, commandId) => {
+        this.syncResolvedApprovalEscalations(sessionId);
+        this.publish({type: 'v4.command.updated', sessionId, commandId});
+      },
       onCommandExecuted: audit => {
         this.publish({
           type: 'v4.command.updated',
@@ -114,6 +132,53 @@ export class UpstreamCommandHub {
     });
 
     this.registerPhaseOneCommands();
+  }
+
+  private syncResolvedApprovalEscalations(sessionId: string): void {
+    const hasQuestions = this.db
+      .prepare(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'orch_questions' LIMIT 1",
+      )
+      .get();
+    if (!hasQuestions) return;
+    const rows = this.db
+      .prepare(
+        `SELECT q.linked_approval_id, a.status, a.decided_by, a.decision_note, a.response_kind
+         FROM orch_questions q
+         JOIN v4_command_approvals a ON a.approval_id = q.linked_approval_id
+         WHERE q.status = 'pending'
+           AND a.session_id = ?
+           AND a.status IN ('approved', 'rejected', 'expired', 'stale')`,
+      )
+      .all(sessionId) as SqlRow[];
+    for (const row of rows) {
+      const approvalId = optStr(row, 'linked_approval_id');
+      if (!approvalId) continue;
+      const status = str(row, 'status', 'approved');
+      const note = optStr(row, 'decision_note');
+      const responseKind = optStr(row, 'response_kind');
+      const decidedBy = optStr(row, 'decided_by');
+      if (
+        status === 'expired' ||
+        status === 'stale' ||
+        responseKind === 'auto' ||
+        responseKind === 'worker-ended'
+      ) {
+        this.escalations.closeEscalationSilently({
+          approvalId,
+          reason: note || `Approval ${status}`,
+          approvalStatus: status === 'expired' ? 'expired' : 'stale',
+        });
+        continue;
+      }
+      this.escalations.resolveEscalationIfLinked({
+        approvalId,
+        chosenOption: status,
+        answerText: note || `Approval ${status}`,
+        resolvedBy: responseKind === 'coordinator' ? 'coordinator' : 'human',
+        actorId: decidedBy,
+      });
+    }
   }
 
   private postInlineApproval(
@@ -947,6 +1012,22 @@ export class UpstreamCommandHub {
             {commandErrorCode: 'FORBIDDEN_ACTOR_SCOPE'},
           );
         }
+        if (
+          (nextStatus === 'decided' || nextStatus === 'deferred') &&
+          ctx.actor.kind !== 'human'
+        ) {
+          const linked = this.escalations.findLinkedEscalation({
+            decisionId: item.id,
+          });
+          if (linked && !linked.coordinatorMayAllow) {
+            throw new ForgeError(
+              'POLICY_DENIED',
+              `Escalation "${linked.questionId}" linked to decision "${item.id}" requires human resolution.`,
+              403,
+              {commandErrorCode: 'FORBIDDEN_ACTOR_SCOPE'},
+            );
+          }
+        }
         if (nextStatus === 'decided') {
           if (item.source && item.status !== 'open') {
             throw new ForgeError(
@@ -993,52 +1074,74 @@ export class UpstreamCommandHub {
         const rationale =
           typeof args['rationale'] === 'string' ? args['rationale'] : null;
         const nextRev = item.revision + 1;
-        this.db
-          .prepare(
-            `UPDATE v4_decision_items
-             SET status = ?, chosen_option_id = ?, rationale = ?, decided_by = ?,
-                 revision = ?, updated_at = ?
-             WHERE session_id = ? AND id = ?`,
-          )
-          .run(
-            nextStatus,
-            chosen,
-            rationale,
-            nextStatus === 'open' ? null : ctx.actor.id,
-            nextRev,
-            nowIso(),
-            ctx.sessionId,
-            item.id,
-          );
-        try {
-          if (nextStatus === 'decided' || nextStatus === 'deferred') {
-            const chosenLabel =
-              item.options.find(o => o.id === chosen)?.label ??
-              (nextStatus === 'deferred' ? '已延后' : '已决定');
-            const note = rationale
-              ? `已在 Bot 主对话处理 · ${chosenLabel}（${rationale.slice(0, 120)}）`
-              : `已在 Bot 主对话处理 · ${chosenLabel}`;
-            this.db
-              .prepare(
-                `UPDATE v4_inbox_items
-                 SET read = 1, resolved = 1, resolution_note = ?
-                 WHERE entity_type = 'decision' AND entity_id = ? AND resolved = 0`,
-              )
-              .run(note, item.id);
-          } else if (nextStatus === 'open') {
-            this.db
-              .prepare(
-                `UPDATE v4_inbox_items
-                 SET resolved = 0, resolution_note = NULL
-                 WHERE entity_type = 'decision' AND entity_id = ?`,
-              )
-              .run(item.id);
+        const updatedDecision = this.store.atomic(() => {
+          this.db
+            .prepare(
+              `UPDATE v4_decision_items
+               SET status = ?, chosen_option_id = ?, rationale = ?, decided_by = ?,
+                   revision = ?, updated_at = ?
+               WHERE session_id = ? AND id = ?`,
+            )
+            .run(
+              nextStatus,
+              chosen,
+              rationale,
+              nextStatus === 'open' ? null : ctx.actor.id,
+              nextRev,
+              nowIso(),
+              ctx.sessionId,
+              item.id,
+            );
+          try {
+            if (nextStatus === 'decided' || nextStatus === 'deferred') {
+              const chosenLabel =
+                item.options.find(o => o.id === chosen)?.label ??
+                (nextStatus === 'deferred' ? '已延后' : '已决定');
+              const note = rationale
+                ? `已在 Bot 主对话处理 · ${chosenLabel}（${rationale.slice(0, 120)}）`
+                : `已在 Bot 主对话处理 · ${chosenLabel}`;
+              this.db
+                .prepare(
+                  `UPDATE v4_inbox_items
+                   SET read = 1, resolved = 1, resolution_note = ?
+                   WHERE entity_type = 'decision' AND entity_id = ? AND resolved = 0`,
+                )
+                .run(note, item.id);
+            } else if (nextStatus === 'open') {
+              this.db
+                .prepare(
+                  `UPDATE v4_inbox_items
+                   SET resolved = 0, resolution_note = NULL
+                   WHERE entity_type = 'decision' AND entity_id = ?`,
+                )
+                .run(item.id);
+            }
+          } catch {
+            // Minimal test databases may not initialize v4_inbox_items.
           }
-        } catch {
-          // Minimal test databases may not initialize v4_inbox_items.
-        }
+          if (nextStatus === 'decided' || nextStatus === 'deferred') {
+            const chosenOption =
+              chosen ??
+              (nextStatus === 'deferred'
+                ? 'deferred'
+                : item.recommendedOptionId);
+            const chosenLabel =
+              item.options.find(o => o.id === chosen)?.label ?? chosenOption;
+            const answerText = rationale?.trim()
+              ? `${chosenLabel}: ${rationale.trim()}`
+              : chosenLabel;
+            this.escalations.resolveEscalationIfLinked({
+              decisionId: item.id,
+              chosenOption,
+              answerText,
+              resolvedBy: ctx.actor.kind === 'human' ? 'human' : 'coordinator',
+              actorId: ctx.actor.id,
+            });
+          }
+          return this.getDecisionOrThrow(ctx.sessionId, item.id);
+        });
         return {
-          output: this.getDecisionOrThrow(ctx.sessionId, item.id),
+          output: updatedDecision,
           newRevision: nextRev,
           inverseCommand: {
             commandId: 'decision.item.resolve',
@@ -1316,31 +1419,61 @@ export class UpstreamCommandHub {
       },
       resolveTargetLockKey: (_s, args) =>
         `decision:defaults:${String(args['packetId'])}`,
-      execute: (args, ctx) => {
+      precheck: (args, ctx) => {
+        if (ctx.actor.kind === 'human') return;
         const packetId = String(args['packetId']);
         const openTwoWay = this.listDecisions(ctx.sessionId, packetId).filter(
           d => d.status === 'open' && d.reversibility === 'two_way_door',
         );
-        const now = nowIso();
-        const acceptedIds: string[] = [];
         for (const item of openTwoWay) {
-          this.db
-            .prepare(
-              `UPDATE v4_decision_items
-               SET status = 'decided', chosen_option_id = ?, rationale = ?,
-                   decided_by = ?, revision = revision + 1, updated_at = ?
-               WHERE session_id = ? AND id = ?`,
-            )
-            .run(
-              item.recommendedOptionId,
-              'Accepted low-risk default',
-              ctx.actor.id,
-              now,
-              ctx.sessionId,
-              item.id,
+          const linked = this.escalations.findLinkedEscalation({
+            decisionId: item.id,
+          });
+          if (linked && !linked.coordinatorMayAllow) {
+            throw new ForgeError(
+              'POLICY_DENIED',
+              `Escalation "${linked.questionId}" linked to decision "${item.id}" requires human resolution.`,
+              403,
+              {commandErrorCode: 'FORBIDDEN_ACTOR_SCOPE'},
             );
-          acceptedIds.push(item.id);
+          }
         }
+      },
+      execute: (args, ctx) => {
+        const packetId = String(args['packetId']);
+        const acceptedIds = this.store.atomic(() => {
+          const openTwoWay = this.listDecisions(ctx.sessionId, packetId).filter(
+            d => d.status === 'open' && d.reversibility === 'two_way_door',
+          );
+          const now = nowIso();
+          const ids: string[] = [];
+          for (const item of openTwoWay) {
+            this.db
+              .prepare(
+                `UPDATE v4_decision_items
+                 SET status = 'decided', chosen_option_id = ?, rationale = ?,
+                     decided_by = ?, revision = revision + 1, updated_at = ?
+                 WHERE session_id = ? AND id = ?`,
+              )
+              .run(
+                item.recommendedOptionId,
+                'Accepted low-risk default',
+                ctx.actor.id,
+                now,
+                ctx.sessionId,
+                item.id,
+              );
+            this.escalations.resolveEscalationIfLinked({
+              decisionId: item.id,
+              chosenOption: item.recommendedOptionId,
+              answerText: 'Accepted low-risk default',
+              resolvedBy: ctx.actor.kind === 'human' ? 'human' : 'coordinator',
+              actorId: ctx.actor.id,
+            });
+            ids.push(item.id);
+          }
+          return ids;
+        });
         return {
           output: {packetId, acceptedCount: acceptedIds.length, acceptedIds},
         };
@@ -1536,6 +1669,69 @@ export class UpstreamCommandHub {
         });
         return {output: out};
       },
+    });
+
+    this.registry.register({
+      entry: {
+        id: WORKER_PERMISSION_ESCALATION_COMMAND_ID,
+        domain: 'policy',
+        summary: 'Approve or reject a worker permission escalation request.',
+        keywords: ['worker', 'permission', 'escalation', 'approval'],
+        actorScope: 'human_and_agent',
+        riskTier: 'R2_MILESTONE_CONFIRM',
+        exposure: 'catalog',
+        timelineProjection: 'inline_approval',
+        argSchema: {
+          questionId: {
+            type: 'string',
+            description: 'Linked escalation question ID.',
+            required: true,
+          },
+          runId: {
+            type: 'string',
+            description: 'Orchestration run ID.',
+          },
+          dispatchId: {
+            type: 'string',
+            description: 'Worker dispatch ID.',
+          },
+          threadId: {
+            type: 'string',
+            description: 'Worker thread ID.',
+          },
+          requestedScope: {
+            type: 'array',
+            description: 'Requested additional file paths.',
+          },
+          requestedCommand: {
+            type: 'string',
+            description: 'Requested shell command.',
+          },
+          detail: {
+            type: 'string',
+            description: 'Sanitized escalation detail.',
+          },
+          coordinatorMayAllow: {
+            type: 'boolean',
+            description: 'Whether coordinator auto-approval is permitted.',
+          },
+          redactionCrossedNewline: {
+            type: 'boolean',
+            description: 'Whether secret masking crossed a newline boundary.',
+          },
+        },
+      },
+      coordinatorMayAllow: true,
+      resolveTargetLockKey: (_s, args) =>
+        `worker:permission:${String(args['dispatchId'] ?? '')}:${String(args['questionId'] ?? '')}`,
+      readRevision: () => 1,
+      execute: args => ({
+        output: {
+          questionId: String(args['questionId'] ?? ''),
+          approved: true,
+        },
+        newRevision: 2,
+      }),
     });
 
     // ------------------------------------------------------------------------

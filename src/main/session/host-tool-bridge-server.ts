@@ -16,6 +16,16 @@ import {
 import type {AddressInfo} from 'node:net';
 import {join} from 'node:path';
 import type {ChiefTools} from '../bots/chief-tools.ts';
+import type {
+  EscalationBridgeService,
+  SubmitWorkerEscalationResult,
+} from '../orchestration/escalation-bridge-service.ts';
+import type {
+  WorkerEscalationKind,
+  WorkerEscalationOption,
+  WorkerEscalationRequest,
+} from '../orchestration/types.ts';
+import {ForgeError} from '../../shared/errors.ts';
 import {
   handleHostControlRpc,
   type HostBridgeLaunchConfig,
@@ -358,15 +368,102 @@ export const EXTRA_HOST_TOOLS: readonly HostControlToolDefinition[] = [
   },
 ];
 
+export const WORKER_ESCALATE_TOOL_DEFINITION: HostControlToolDefinition = {
+  name: 'worker_escalate',
+  description:
+    'Escalate a genuine question, out-of-scope permission need, specification-vs-fact conflict, or environment blocker to the host control plane. Calling worker_escalate cleanly suspends the current worker turn without failing or consuming retry budget. Never use it for host-managed ledger files (tasks.md checkboxes, evidence.md) or to request modification of protected test policy or host auth config.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      kind: {
+        type: 'string',
+        enum: ['question', 'permission', 'spec_conflict', 'env_blocker'],
+        description:
+          'Escalation category: question (local ambiguity), permission (additional scope or command), spec_conflict (observed fact conflicts with frozen spec), env_blocker (missing dependency/port/service).',
+      },
+      title: {
+        type: 'string',
+        minLength: 1,
+        maxLength: 240,
+        description: 'Short factual title describing the blocker or conflict.',
+      },
+      detail: {
+        type: 'string',
+        minLength: 1,
+        maxLength: 8000,
+        description:
+          'Self-contained factual background, observed evidence, and exact impact.',
+      },
+      runId: {type: 'string'},
+      dispatchId: {type: 'string'},
+      threadId: {type: 'string'},
+      dispatchCapability: {type: 'string'},
+      inspectedFiles: {
+        type: 'array',
+        items: {type: 'string'},
+        maxItems: 32,
+      },
+      conflictingReqIds: {
+        type: 'array',
+        items: {type: 'string'},
+        maxItems: 32,
+      },
+      requestedScope: {
+        type: 'array',
+        items: {type: 'string'},
+        maxItems: 32,
+      },
+      requestedCommand: {
+        type: 'string',
+        maxLength: 2000,
+      },
+      options: {
+        type: 'array',
+        maxItems: 6,
+        items: {
+          type: 'object',
+          properties: {
+            id: {type: 'string'},
+            label: {type: 'string'},
+            tradeoff: {type: 'string'},
+            specPatch: {},
+          },
+          required: ['id', 'label', 'tradeoff'],
+        },
+      },
+      recommendedOption: {type: 'string'},
+      safeDefaultAction: {type: 'string', maxLength: 1000},
+    },
+    required: ['kind', 'title', 'detail'],
+  },
+};
+
+export function buildWorkerEscalationToolDefinitions(): readonly HostControlToolDefinition[] {
+  return [
+    {
+      ...WORKER_ESCALATE_TOOL_DEFINITION,
+      inputSchema: withToolDescriptionSchema(
+        WORKER_ESCALATE_TOOL_DEFINITION.inputSchema,
+      ),
+    },
+  ];
+}
+
 export function buildHostToolDefinitions(
   chiefTools: ChiefTools,
-  options: {readonly readOnly?: boolean} = {},
+  options: {
+    readonly readOnly?: boolean;
+    readonly includeWorkerTools?: boolean;
+  } = {},
 ): readonly HostControlToolDefinition[] {
   const all: HostControlToolDefinition[] = [
     ...EXTRA_HOST_TOOLS.map(tool => ({
       ...tool,
       inputSchema: withToolDescriptionSchema(tool.inputSchema),
     })),
+    ...(options.includeWorkerTools && !options.readOnly
+      ? buildWorkerEscalationToolDefinitions()
+      : []),
     ...chiefTools.definitions.map(def => ({
       name: def.name,
       description: def.description,
@@ -375,6 +472,148 @@ export function buildHostToolDefinitions(
   ];
   if (!options.readOnly) return all;
   return all.filter(tool => READ_ONLY_HOST_TOOLS.has(tool.name));
+}
+
+export interface WorkerEscalationBridgeContext {
+  readonly bridge: EscalationBridgeService;
+  readonly runId: string;
+  readonly dispatchId: string;
+  readonly threadId: string;
+  readonly dispatchCapability: string;
+}
+
+const WORKER_ESCALATION_KINDS = new Set<WorkerEscalationKind>([
+  'question',
+  'permission',
+  'spec_conflict',
+  'env_blocker',
+]);
+
+function readStringArray(raw: unknown): readonly string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const items = raw
+    .filter((item): item is string => typeof item === 'string')
+    .map(item => item.trim())
+    .filter(Boolean);
+  return items.length ? items : undefined;
+}
+
+function readEscalationOptions(
+  raw: unknown,
+): readonly WorkerEscalationOption[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: WorkerEscalationOption[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const rec = item as Record<string, unknown>;
+    const id = typeof rec.id === 'string' ? rec.id.trim() : '';
+    const label = typeof rec.label === 'string' ? rec.label.trim() : '';
+    const tradeoff =
+      typeof rec.tradeoff === 'string' ? rec.tradeoff.trim() : '';
+    if (!id || !label) continue;
+    out.push({
+      id,
+      label,
+      tradeoff,
+      ...(rec.specPatch !== undefined ? {specPatch: rec.specPatch} : {}),
+    });
+  }
+  return out.length ? out : undefined;
+}
+
+function resolveBoundField(
+  fieldName: 'runId' | 'dispatchId' | 'threadId' | 'dispatchCapability',
+  provided: unknown,
+  bound: string,
+): string {
+  const fromBound = bound.trim();
+  if (!fromBound) {
+    throw new ForgeError(
+      'POLICY_DENIED',
+      `worker_escalate channel is missing host-bound ${fieldName}.`,
+      403,
+    );
+  }
+  const fromArgs = typeof provided === 'string' ? provided.trim() : '';
+  if (fromArgs && fromArgs !== fromBound) {
+    throw new ForgeError(
+      'POLICY_DENIED',
+      `worker_escalate ${fieldName} does not match the authorized worker bridge channel.`,
+      403,
+    );
+  }
+  return fromBound;
+}
+
+export function parseWorkerEscalationToolArgs(
+  args: Record<string, unknown>,
+  boundContext: Omit<WorkerEscalationBridgeContext, 'bridge'>,
+): WorkerEscalationRequest {
+  const rawKind = typeof args.kind === 'string' ? args.kind.trim() : '';
+  if (!WORKER_ESCALATION_KINDS.has(rawKind as WorkerEscalationKind)) {
+    throw new ForgeError(
+      'VALIDATION_ERROR',
+      'worker_escalate requires kind in question | permission | spec_conflict | env_blocker.',
+      400,
+    );
+  }
+  const title = typeof args.title === 'string' ? args.title.trim() : '';
+  const detail = typeof args.detail === 'string' ? args.detail.trim() : '';
+  if (!title || !detail) {
+    throw new ForgeError(
+      'VALIDATION_ERROR',
+      'worker_escalate requires non-empty title and detail.',
+      400,
+    );
+  }
+  return {
+    runId: resolveBoundField('runId', args.runId, boundContext.runId),
+    dispatchId: resolveBoundField(
+      'dispatchId',
+      args.dispatchId,
+      boundContext.dispatchId,
+    ),
+    threadId: resolveBoundField(
+      'threadId',
+      args.threadId,
+      boundContext.threadId,
+    ),
+    dispatchCapability: resolveBoundField(
+      'dispatchCapability',
+      args.dispatchCapability,
+      boundContext.dispatchCapability,
+    ),
+    kind: rawKind as WorkerEscalationKind,
+    title,
+    detail,
+    inspectedFiles: readStringArray(args.inspectedFiles),
+    conflictingReqIds: readStringArray(args.conflictingReqIds),
+    requestedScope: readStringArray(args.requestedScope),
+    requestedCommand:
+      typeof args.requestedCommand === 'string' && args.requestedCommand.trim()
+        ? args.requestedCommand.trim()
+        : undefined,
+    options: readEscalationOptions(args.options),
+    recommendedOption:
+      typeof args.recommendedOption === 'string' &&
+      args.recommendedOption.trim()
+        ? args.recommendedOption.trim()
+        : undefined,
+    safeDefaultAction:
+      typeof args.safeDefaultAction === 'string' &&
+      args.safeDefaultAction.trim()
+        ? args.safeDefaultAction.trim()
+        : undefined,
+  };
+}
+
+export function dispatchWorkerEscalateTool(
+  bridge: EscalationBridgeService,
+  args: Record<string, unknown>,
+  boundContext: Omit<WorkerEscalationBridgeContext, 'bridge'>,
+): SubmitWorkerEscalationResult {
+  const req = parseWorkerEscalationToolArgs(args, boundContext);
+  return bridge.submitWorkerEscalation(req);
 }
 
 export function normalizePlanUpdateItems(
@@ -751,6 +990,7 @@ export interface StartHostToolBridgeOptions {
   readonly sessionId: string;
   readonly cliId: LocalCliId;
   readonly tools: readonly HostControlToolDefinition[];
+  readonly workerEscalation?: WorkerEscalationBridgeContext;
   readonly onToolCall: (
     toolName: string,
     args: Record<string, unknown>,
@@ -766,13 +1006,34 @@ export interface StartHostToolBridgeOptions {
 export async function startHostToolBridgeServer(
   options: StartHostToolBridgeOptions,
 ): Promise<HostToolBridgeHandle> {
+  if (options.workerEscalation) {
+    const {runId, dispatchId, threadId, dispatchCapability} =
+      options.workerEscalation;
+    if (
+      !runId?.trim() ||
+      !dispatchId?.trim() ||
+      !threadId?.trim() ||
+      !dispatchCapability?.trim()
+    ) {
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'workerEscalation bridge context must bind non-empty runId, dispatchId, threadId, and dispatchCapability.',
+        400,
+      );
+    }
+  }
   const token = randomBytes(24).toString('hex');
   const nonce = randomBytes(8).toString('hex');
   const {piExtensionPath, mcpStdioPath, bridgeDir} = ensureBridgeScripts(
     options.dataDir,
   );
+  const effectiveTools: readonly HostControlToolDefinition[] =
+    options.workerEscalation &&
+    !options.tools.some(tool => tool.name === 'worker_escalate')
+      ? [...options.tools, ...buildWorkerEscalationToolDefinitions()]
+      : options.tools;
   const toolsFilePath = join(bridgeDir, `tools-${nonce}.json`);
-  writeFileSync(toolsFilePath, JSON.stringify(options.tools), {
+  writeFileSync(toolsFilePath, JSON.stringify(effectiveTools), {
     encoding: 'utf8',
     mode: 0o600,
   });
@@ -782,14 +1043,21 @@ export async function startHostToolBridgeServer(
     {hash: string; rpc: Promise<Record<string, unknown>>}
   >();
   let activeOnToolCall = options.onToolCall;
-  const names = new Set(options.tools.map(tool => tool.name));
-  const dispatch = (
+  const names = new Set(effectiveTools.map(tool => tool.name));
+  const dispatch = async (
     name: string,
     args: Record<string, unknown>,
     callId?: string,
   ) => {
     if (!names.has(name))
       throw new Error('Tool is unavailable in this session: ' + name);
+    if (name === 'worker_escalate' && options.workerEscalation) {
+      return dispatchWorkerEscalateTool(
+        options.workerEscalation.bridge,
+        args,
+        options.workerEscalation,
+      );
+    }
     return activeOnToolCall(name, args, callId);
   };
 
@@ -881,7 +1149,7 @@ export async function startHostToolBridgeServer(
           return;
         }
         const rpc = handleHostControlRpc(body, {
-          tools: options.tools,
+          tools: effectiveTools,
           onToolCall: (name, args) => dispatch(name, args, id),
         });
         if (id && body.method === 'tools/call') {
