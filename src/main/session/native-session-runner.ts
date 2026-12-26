@@ -77,6 +77,9 @@ import {taskOwnership} from '../spec-workflow/task-plan.ts';
 import {staleTaskBindings} from '../spec-workflow/frozen-execution.ts';
 import {draftReviewFindings} from '../spec-workflow/doc-review-annotations.ts';
 import {createHash, randomUUID} from 'node:crypto';
+import type {DatabaseSync} from 'node:sqlite';
+import {sha256Canonical} from '../core/canonical-json.ts';
+import {scopesOverlap} from '../core/glob-scope.ts';
 import {
   activeFeedbackAuthor,
   checkThreadOperation,
@@ -218,6 +221,460 @@ import {
 } from './turn-state-machine.ts';
 
 const COORDINATOR_BOT_ID = 'chief-supervisor';
+export const MAX_COORDINATOR_STEPS = 6;
+export const MAX_DIRECT_CODING_STEPS = 24;
+export const COORDINATOR_ZERO_PROGRESS_LIMIT = 2;
+
+const LEDGER_TABLES = [
+  'orch_runs',
+  'orch_tasks',
+  'orch_dispatches',
+  'orch_questions',
+  'orch_messages',
+  'orch_dispatch_outbox',
+  'orch_task_quality',
+  'chief_threads',
+  'chief_thread_events',
+] as const;
+
+function existingTables(db: DatabaseSync): ReadonlySet<string> {
+  const rows = db
+    .prepare(
+      `SELECT name FROM sqlite_master WHERE type='table' AND name IN (${LEDGER_TABLES.map(() => '?').join(',')})`,
+    )
+    .all(...LEDGER_TABLES) as Array<{name?: unknown}>;
+  return new Set(rows.map(row => String(row.name ?? '')));
+}
+
+/**
+ * Computes a deterministic ledger digest for a coordinator turn. Read-only
+ * inspection tools do not mutate these tables, so repeated polling produces
+ * an identical digest.
+ */
+export function computeCoordinatorStateDigest(
+  db: DatabaseSync,
+  sessionId: string,
+  runId?: string | null,
+): string {
+  const tables = existingTables(db);
+  const normalizedRunId =
+    typeof runId === 'string' && runId.trim() ? runId.trim() : null;
+
+  let orchTasks: Array<[string, number]> = [];
+  if (tables.has('orch_tasks')) {
+    const rows = normalizedRunId
+      ? (db
+          .prepare(
+            'SELECT status, COUNT(*) AS cnt FROM orch_tasks WHERE run_id=? GROUP BY status ORDER BY status ASC',
+          )
+          .all(normalizedRunId) as Array<{status?: unknown; cnt?: unknown}>)
+      : tables.has('orch_runs')
+        ? (db
+            .prepare(
+              'SELECT t.status, COUNT(*) AS cnt FROM orch_tasks t JOIN orch_runs r ON r.id=t.run_id WHERE r.session_id=? GROUP BY t.status ORDER BY t.status ASC',
+            )
+            .all(sessionId) as Array<{status?: unknown; cnt?: unknown}>)
+        : [];
+    orchTasks = rows.map(r => [String(r.status ?? ''), Number(r.cnt ?? 0)]);
+  }
+
+  let orchDispatches: {
+    readonly total: number;
+    readonly byStatus: Array<[string, number]>;
+    readonly latest: {
+      readonly id: string;
+      readonly taskId: string;
+      readonly status: string;
+      readonly attemptNumber: number;
+      readonly failureCount: number;
+    } | null;
+  } = {total: 0, byStatus: [], latest: null};
+  if (tables.has('orch_dispatches')) {
+    const statusRows = normalizedRunId
+      ? (db
+          .prepare(
+            'SELECT status, COUNT(*) AS cnt FROM orch_dispatches WHERE run_id=? GROUP BY status ORDER BY status ASC',
+          )
+          .all(normalizedRunId) as Array<{status?: unknown; cnt?: unknown}>)
+      : tables.has('orch_runs')
+        ? (db
+            .prepare(
+              'SELECT d.status, COUNT(*) AS cnt FROM orch_dispatches d JOIN orch_runs r ON r.id=d.run_id WHERE r.session_id=? GROUP BY d.status ORDER BY d.status ASC',
+            )
+            .all(sessionId) as Array<{status?: unknown; cnt?: unknown}>)
+        : [];
+    const byStatus: Array<[string, number]> = statusRows.map(r => [
+      String(r.status ?? ''),
+      Number(r.cnt ?? 0),
+    ]);
+    const total = byStatus.reduce((acc, [, cnt]) => acc + cnt, 0);
+    const latestRow = normalizedRunId
+      ? (db
+          .prepare(
+            'SELECT id, task_id, status, attempt_number, failure_count FROM orch_dispatches WHERE run_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1',
+          )
+          .get(normalizedRunId) as Record<string, unknown> | undefined)
+      : tables.has('orch_runs')
+        ? (db
+            .prepare(
+              'SELECT d.id, d.task_id, d.status, d.attempt_number, d.failure_count FROM orch_dispatches d JOIN orch_runs r ON r.id=d.run_id WHERE r.session_id=? ORDER BY d.created_at DESC, d.rowid DESC LIMIT 1',
+            )
+            .get(sessionId) as Record<string, unknown> | undefined)
+        : undefined;
+    orchDispatches = {
+      total,
+      byStatus,
+      latest: latestRow
+        ? {
+            id: String(latestRow.id ?? ''),
+            taskId: String(latestRow.task_id ?? ''),
+            status: String(latestRow.status ?? ''),
+            attemptNumber: Number(latestRow.attempt_number ?? 0),
+            failureCount: Number(latestRow.failure_count ?? 0),
+          }
+        : null,
+    };
+  }
+
+  let orchQuestions: {
+    readonly pending: number;
+    readonly byStatus: Array<[string, number]>;
+    readonly latestPendingId: string | null;
+  } = {pending: 0, byStatus: [], latestPendingId: null};
+  if (tables.has('orch_questions')) {
+    const qRows = normalizedRunId
+      ? (db
+          .prepare(
+            'SELECT status, COUNT(*) AS cnt FROM orch_questions WHERE run_id=? GROUP BY status ORDER BY status ASC',
+          )
+          .all(normalizedRunId) as Array<{status?: unknown; cnt?: unknown}>)
+      : tables.has('orch_runs')
+        ? (db
+            .prepare(
+              'SELECT q.status, COUNT(*) AS cnt FROM orch_questions q JOIN orch_runs r ON r.id=q.run_id WHERE r.session_id=? GROUP BY q.status ORDER BY q.status ASC',
+            )
+            .all(sessionId) as Array<{status?: unknown; cnt?: unknown}>)
+        : [];
+    const byStatus: Array<[string, number]> = qRows.map(r => [
+      String(r.status ?? ''),
+      Number(r.cnt ?? 0),
+    ]);
+    const pending = byStatus.find(([status]) => status === 'pending')?.[1] ?? 0;
+    const latestPendingRow = normalizedRunId
+      ? (db
+          .prepare(
+            "SELECT message_id FROM orch_questions WHERE run_id=? AND status='pending' ORDER BY created_at DESC, rowid DESC LIMIT 1",
+          )
+          .get(normalizedRunId) as {message_id?: unknown} | undefined)
+      : tables.has('orch_runs')
+        ? (db
+            .prepare(
+              "SELECT q.message_id FROM orch_questions q JOIN orch_runs r ON r.id=q.run_id WHERE r.session_id=? AND q.status='pending' ORDER BY q.created_at DESC, q.rowid DESC LIMIT 1",
+            )
+            .get(sessionId) as {message_id?: unknown} | undefined)
+        : undefined;
+    orchQuestions = {
+      pending,
+      byStatus,
+      latestPendingId:
+        typeof latestPendingRow?.message_id === 'string'
+          ? latestPendingRow.message_id
+          : null,
+    };
+  }
+
+  let chiefThreads: {
+    readonly activeCount: number;
+    readonly failedCount: number;
+    readonly byStatus: Array<[string, number]>;
+  } = {activeCount: 0, failedCount: 0, byStatus: []};
+  if (tables.has('chief_threads')) {
+    const tRows = db
+      .prepare(
+        'SELECT status, COUNT(*) AS cnt FROM chief_threads WHERE session_id=? GROUP BY status ORDER BY status ASC',
+      )
+      .all(sessionId) as Array<{status?: unknown; cnt?: unknown}>;
+    const byStatus: Array<[string, number]> = tRows.map(r => [
+      String(r.status ?? ''),
+      Number(r.cnt ?? 0),
+    ]);
+    let activeCount = 0;
+    let failedCount = 0;
+    for (const [status, cnt] of byStatus) {
+      if (status === 'starting' || status === 'running' || status === 'ready') {
+        activeCount += cnt;
+      } else if (status === 'failed') {
+        failedCount += cnt;
+      }
+    }
+    chiefThreads = {activeCount, failedCount, byStatus};
+  }
+
+  let latestFrozenIntegrationEventId = 0;
+  if (tables.has('chief_thread_events') && tables.has('chief_threads')) {
+    const row = db
+      .prepare(
+        "SELECT MAX(e.id) AS latest_id FROM chief_thread_events e JOIN chief_threads t ON t.id=e.thread_id WHERE t.session_id=? AND e.kind='frozen-integration'",
+      )
+      .get(sessionId) as {latest_id?: unknown} | undefined;
+    latestFrozenIntegrationEventId = Number(row?.latest_id ?? 0);
+  }
+
+  let unreadLedgerMessages: {
+    readonly count: number;
+    readonly maxSequence: number;
+  } = {count: 0, maxSequence: 0};
+  if (tables.has('orch_messages')) {
+    const msgRow = normalizedRunId
+      ? (db
+          .prepare(
+            "SELECT COUNT(*) AS cnt, COALESCE(MAX(sequence), 0) AS max_seq FROM orch_messages WHERE run_id=? AND delivered_at IS NULL AND type IN ('worker_done','escalation','decision_gate','question','handoff')",
+          )
+          .get(normalizedRunId) as
+          {cnt?: unknown; max_seq?: unknown} | undefined)
+      : tables.has('orch_runs')
+        ? (db
+            .prepare(
+              "SELECT COUNT(*) AS cnt, COALESCE(MAX(m.sequence), 0) AS max_seq FROM orch_messages m JOIN orch_runs r ON r.id=m.run_id WHERE r.session_id=? AND m.delivered_at IS NULL AND m.type IN ('worker_done','escalation','decision_gate','question','handoff')",
+            )
+            .get(sessionId) as {cnt?: unknown; max_seq?: unknown} | undefined)
+        : undefined;
+    unreadLedgerMessages = {
+      count: Number(msgRow?.cnt ?? 0),
+      maxSequence: Number(msgRow?.max_seq ?? 0),
+    };
+  }
+
+  return sha256Canonical({
+    sessionId,
+    runId: normalizedRunId,
+    orchTasks,
+    orchDispatches,
+    orchQuestions,
+    chiefThreads,
+    latestFrozenIntegrationEventId,
+    unreadLedgerMessages,
+  });
+}
+
+function parseJsonStringArray(raw: unknown): readonly string[] {
+  if (typeof raw !== 'string' || !raw.trim()) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed)
+      ? parsed.filter(
+          (v): v is string => typeof v === 'string' && v.trim().length > 0,
+        )
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function extractTaskScope(bindingJson: unknown): readonly string[] {
+  if (typeof bindingJson !== 'string' || !bindingJson.trim()) return [];
+  try {
+    const parsed = JSON.parse(bindingJson) as {
+      targetFiles?: unknown;
+      fileScope?: unknown;
+    };
+    const raw = Array.isArray(parsed.fileScope)
+      ? parsed.fileScope
+      : Array.isArray(parsed.targetFiles)
+        ? parsed.targetFiles
+        : [];
+    return raw.filter(
+      (v): v is string => typeof v === 'string' && v.trim().length > 0,
+    );
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Dispatch-and-Yield check: once the coordinator has enqueued an async child
+ * worker in this step, immediately yield to waiting_children if no conflict-free
+ * ready tasks and no pending human/worker questions remain.
+ */
+export function shouldCoordinatorYieldAfterDispatch(input: {
+  readonly db: DatabaseSync;
+  readonly sessionId: string;
+  readonly runId: string | null;
+  readonly dispatchedThisStep: boolean;
+  readonly hasActiveAsyncChildren?: boolean;
+  readonly hasImmediateConflictFreeReadyTask?: boolean;
+  readonly readyFrozenTaskCount?: number;
+  readonly hasPendingPlanningDispatch?: boolean;
+  readonly hasPendingHumanOrWorkerQuestion?: boolean;
+}): boolean {
+  if (!input.dispatchedThisStep) return false;
+  if (input.hasPendingHumanOrWorkerQuestion) return false;
+  if (input.hasImmediateConflictFreeReadyTask) return false;
+  if ((input.readyFrozenTaskCount ?? 0) > 0) return false;
+  if (input.hasPendingPlanningDispatch) return false;
+
+  const tables = existingTables(input.db);
+  const runId =
+    typeof input.runId === 'string' && input.runId.trim()
+      ? input.runId.trim()
+      : null;
+
+  if (tables.has('orch_questions')) {
+    const pendingQuestions = runId
+      ? Number(
+          (
+            input.db
+              .prepare(
+                "SELECT COUNT(*) AS cnt FROM orch_questions WHERE run_id=? AND status='pending'",
+              )
+              .get(runId) as {cnt?: unknown} | undefined
+          )?.cnt ?? 0,
+        )
+      : tables.has('orch_runs')
+        ? Number(
+            (
+              input.db
+                .prepare(
+                  "SELECT COUNT(*) AS cnt FROM orch_questions q JOIN orch_runs r ON r.id=q.run_id WHERE r.session_id=? AND q.status='pending'",
+                )
+                .get(input.sessionId) as {cnt?: unknown} | undefined
+            )?.cnt ?? 0,
+          )
+        : 0;
+    if (pendingQuestions > 0) return false;
+  }
+
+  if (tables.has('orch_messages')) {
+    const pendingBlockers = runId
+      ? Number(
+          (
+            input.db
+              .prepare(
+                "SELECT COUNT(*) AS cnt FROM orch_messages WHERE run_id=? AND delivered_at IS NULL AND type IN ('question','escalation','decision_gate')",
+              )
+              .get(runId) as {cnt?: unknown} | undefined
+          )?.cnt ?? 0,
+        )
+      : tables.has('orch_runs')
+        ? Number(
+            (
+              input.db
+                .prepare(
+                  "SELECT COUNT(*) AS cnt FROM orch_messages m JOIN orch_runs r ON r.id=m.run_id WHERE r.session_id=? AND m.delivered_at IS NULL AND m.type IN ('question','escalation','decision_gate')",
+                )
+                .get(input.sessionId) as {cnt?: unknown} | undefined
+            )?.cnt ?? 0,
+          )
+        : 0;
+    if (pendingBlockers > 0) return false;
+  }
+
+  let hasActiveChildren = Boolean(input.hasActiveAsyncChildren);
+  if (!hasActiveChildren && tables.has('orch_dispatches')) {
+    const activeDispatches = runId
+      ? Number(
+          (
+            input.db
+              .prepare(
+                "SELECT COUNT(*) AS cnt FROM orch_dispatches WHERE run_id=? AND status IN ('pending','dispatched')",
+              )
+              .get(runId) as {cnt?: unknown} | undefined
+          )?.cnt ?? 0,
+        )
+      : tables.has('orch_runs')
+        ? Number(
+            (
+              input.db
+                .prepare(
+                  "SELECT COUNT(*) AS cnt FROM orch_dispatches d JOIN orch_runs r ON r.id=d.run_id WHERE r.session_id=? AND d.status IN ('pending','dispatched')",
+                )
+                .get(input.sessionId) as {cnt?: unknown} | undefined
+            )?.cnt ?? 0,
+          )
+        : 0;
+    if (activeDispatches > 0) hasActiveChildren = true;
+  }
+  if (!hasActiveChildren && tables.has('chief_threads')) {
+    const activeThreads = Number(
+      (
+        input.db
+          .prepare(
+            "SELECT COUNT(*) AS cnt FROM chief_threads WHERE session_id=? AND status IN ('starting','running')",
+          )
+          .get(input.sessionId) as {cnt?: unknown} | undefined
+      )?.cnt ?? 0,
+    );
+    if (activeThreads > 0) hasActiveChildren = true;
+  }
+  if (!hasActiveChildren) return false;
+
+  if (runId && tables.has('orch_tasks')) {
+    const tasks = input.db
+      .prepare('SELECT id, status, deps_json FROM orch_tasks WHERE run_id=?')
+      .all(runId) as Array<{
+      id?: unknown;
+      status?: unknown;
+      deps_json?: unknown;
+    }>;
+    const completedIds = new Set(
+      tasks
+        .filter(t => String(t.status ?? '') === 'completed')
+        .map(t => String(t.id ?? '')),
+    );
+    const activeDispatchTaskIds = new Set(
+      tables.has('orch_dispatches')
+        ? (
+            input.db
+              .prepare(
+                "SELECT task_id FROM orch_dispatches WHERE run_id=? AND status IN ('pending','dispatched')",
+              )
+              .all(runId) as Array<{task_id?: unknown}>
+          ).map(r => String(r.task_id ?? ''))
+        : [],
+    );
+    const activeScopes: Array<readonly string[]> = tables.has(
+      'orch_dispatch_outbox',
+    )
+      ? (
+          input.db
+            .prepare(
+              `SELECT o.file_scope_json
+               FROM orch_dispatch_outbox o
+               JOIN orch_tasks t ON t.id = o.task_id
+               WHERE t.run_id = ?
+                 AND o.outbox_state IN ('queued','running','unverifiable')`,
+            )
+            .all(runId) as Array<{file_scope_json?: unknown}>
+        )
+          .map(r => parseJsonStringArray(r.file_scope_json))
+          .filter(scope => scope.length > 0)
+      : [];
+    const hasQualityTable = tables.has('orch_task_quality');
+
+    for (const task of tasks) {
+      const taskId = String(task.id ?? '');
+      if (String(task.status ?? '') !== 'ready') continue;
+      if (activeDispatchTaskIds.has(taskId)) continue;
+      const deps = parseJsonStringArray(task.deps_json);
+      if (deps.some(depId => !completedIds.has(depId))) continue;
+      if (activeScopes.length > 0 && hasQualityTable) {
+        const q = input.db
+          .prepare('SELECT binding_json FROM orch_task_quality WHERE task_id=?')
+          .get(taskId) as {binding_json?: unknown} | undefined;
+        const scope = extractTaskScope(q?.binding_json);
+        if (
+          scope.length > 0 &&
+          activeScopes.some(active => scopesOverlap(scope, active))
+        ) {
+          continue;
+        }
+      }
+      return false;
+    }
+  }
+
+  return true;
+}
 
 function reviewReceipt(workflow: RequirementSpecWorkflow) {
   const round = workflow.reviewRounds.at(-1);
@@ -6960,6 +7417,51 @@ export class NativeSessionRunner {
         const criteria = checkedWorkflow
           ? captureAcceptanceCriteria(checkedWorkflow)
           : undefined;
+        const resolveActiveRunId = (): string | null => {
+          const liveBatch = this.batchState(post.id);
+          if (liveBatch?.runId) return liveBatch.runId;
+          const row = this.store.db
+            .prepare(
+              "SELECT id FROM orch_runs WHERE session_id=? AND status='active' ORDER BY updated_at DESC LIMIT 1",
+            )
+            .get(session.id) as {id?: unknown} | undefined;
+          return typeof row?.id === 'string' ? row.id : null;
+        };
+        const planningGuideOf = (wf: RequirementSpecWorkflow | undefined) =>
+          wf
+            ? {
+                workflowId: wf.id,
+                status: wf.status,
+                latestReview: wf.reviewRounds.at(-1)?.round,
+                draftDispatch:
+                  wf.status === 'drafting' ? draftDispatch(wf) : undefined,
+                ...repairDispatch(wf),
+              }
+            : undefined;
+        const initialManagedWorkflow =
+          initialPlan.changeId && initialPlan.source !== 'threads'
+            ? this.getSpecWorkflows?.()?.store.findByChangeId(
+                cwd,
+                initialPlan.changeId,
+              )
+            : undefined;
+        const initialPlanningWorkflow =
+          initialManagedWorkflow?.userInput &&
+          !initialManagedWorkflow.freezeManifest &&
+          scoped()(initialManagedWorkflow) &&
+          (!activeWorkflowId || activeWorkflowId === initialManagedWorkflow.id)
+            ? initialManagedWorkflow
+            : undefined;
+        let lastCoordinatorDigest = computeCoordinatorStateDigest(
+          this.store.db,
+          session.id,
+          resolveActiveRunId(),
+        );
+        let lastPlanningDigest = initialPlanningWorkflow
+          ? JSON.stringify(planningGuideOf(initialPlanningWorkflow))
+          : '';
+        let zeroDigestSteps = 0;
+
         let reply = await invokeNativeTurn(
           instruction,
           resumeSessionId,
@@ -7097,19 +7599,71 @@ export class NativeSessionRunner {
             needsHuman()
           )
             break;
+          const activeRunId = resolveActiveRunId();
+          const hasCoordinatorWriteTool = notes.some(n =>
+            /^(?:thread_spawn|thread_steer|thread_resume|thread_reassign|bot_message|spec_workflow_run)$/.test(
+              n.tool,
+            ),
+          );
+          const hasRepeatedThreadPolling =
+            notes.filter(n =>
+              /^(?:thread_list_status|thread_inspect_trace|project_supervision_pulse)$/.test(
+                n.tool,
+              ),
+            ).length >= 2;
+          const isCoordinatorMode =
+            !!batch ||
+            frozenTasks.length > 0 ||
+            !!planning ||
+            liveAssignments().length > 0 ||
+            Boolean(turn.workerReports?.length) ||
+            Boolean(turn.workerEscalations?.length) ||
+            hasCoordinatorWriteTool ||
+            hasRepeatedThreadPolling;
+          const dispatchedAsyncThisStep = observations.some(
+            n =>
+              n.ok &&
+              /^(?:bot_message|thread_spawn|thread_steer|thread_resume|thread_reassign)$/.test(
+                n.tool,
+              ),
+          );
+          const currentFrozenTasks = view ? frozenBindings(view) : [];
+          const liveTaskIds = new Set(liveAssignments().map(a => a.taskId));
+          const completedFrozenIds = new Set(
+            currentFrozenTasks
+              .filter(
+                t => t.status === 'completed' || Boolean(t.integratedTree),
+              )
+              .map(t => t.id),
+          );
+          const readyFrozenTaskCount = currentFrozenTasks.filter(
+            t =>
+              t.status === 'pending' &&
+              !t.integratedTree &&
+              (!t.bindingId || !liveTaskIds.has(t.bindingId)) &&
+              (!t.deps?.length ||
+                t.deps.every(dep => completedFrozenIds.has(dep))),
+          ).length;
+          const hasPendingPlanningDispatch = Boolean(
+            planning &&
+            planning.status === 'drafting' &&
+            draftDispatch(planning),
+          );
           if (
             redirected ||
-            (deferred &&
-              observations.some(
-                n =>
-                  n.ok &&
-                  /^(?:bot_message|thread_spawn|thread_steer|thread_resume|thread_reassign)$/.test(
-                    n.tool,
-                  ),
-              ))
+            (deferred && dispatchedAsyncThisStep) ||
+            (isCoordinatorMode &&
+              shouldCoordinatorYieldAfterDispatch({
+                db: this.store.db,
+                sessionId: session.id,
+                runId: activeRunId,
+                dispatchedThisStep: dispatchedAsyncThisStep,
+                readyFrozenTaskCount,
+                hasPendingPlanningDispatch,
+                hasPendingHumanOrWorkerQuestion: needsHuman(),
+              }))
           )
             break;
-          const before = progress.size;
           const guide = planning
             ? {
                 workflowId: planning.id,
@@ -7136,59 +7690,110 @@ export class NativeSessionRunner {
             followUpPaused = true;
             break;
           }
-          if (guide) progress.add(JSON.stringify(guide));
-          if (node)
-            progress.add(
-              [node.id, node.acceptance?.state, node.acceptance?.basis].join(
-                ' ',
-              ),
-            );
-          for (const n of observations) {
+          const currentDigest = computeCoordinatorStateDigest(
+            this.store.db,
+            session.id,
+            activeRunId,
+          );
+          const currentPlanningDigest = guide ? JSON.stringify(guide) : '';
+          const ledgerTransitioned =
+            currentDigest !== lastCoordinatorDigest ||
+            (currentPlanningDigest !== '' &&
+              currentPlanningDigest !== lastPlanningDigest);
+          lastCoordinatorDigest = currentDigest;
+          lastPlanningDigest = currentPlanningDigest;
+          zeroDigestSteps = ledgerTransitioned ? 0 : zeroDigestSteps + 1;
+          if (isCoordinatorMode) {
             if (
-              n.ok &&
-              (!planning ||
-                /^(?:thread_spawn|thread_steer|thread_resume)$/.test(n.tool)) &&
-              !/^(?:plan_update|qa_acceptance_run|project_supervision_pulse|review_read_file|review_list_directory|repo_inspect|bot_list|memory_(?:record|recall|search)|workspace_probe_repo|worker_approval_review|thread_(?:inspect_.*|audit_turn|read_report|list(?:_status)?|mailbox_check|search_history)|workspace_list_projects)$/.test(
-                n.tool,
-              ) &&
-              !(
-                node?.acceptance?.state === 'failed' &&
-                /^(?:review_read_file|review_list_directory|thread_inspect_trace|thread_inspect_diff|thread_mailbox_check|thread_list_status|repo_inspect|spec_workflow_run)$/.test(
+              (!redirect &&
+                zeroDigestSteps >= COORDINATOR_ZERO_PROGRESS_LIMIT) ||
+              modelStep >= MAX_COORDINATOR_STEPS
+            ) {
+              followUpPaused = true;
+              const notice =
+                zeroDigestSteps >= COORDINATOR_ZERO_PROGRESS_LIMIT
+                  ? language === 'en'
+                    ? 'Paused after two consecutive steps with no orchestration ledger transition.'
+                    : '连续两步账本状态无跃迁，已暂停自动跟进。以下工作还需核实。'
+                  : language === 'en'
+                    ? `Reached the coordinator step limit (${MAX_COORDINATOR_STEPS}). Work remains unverified.`
+                    : `本轮已达到管家步数上限（${MAX_COORDINATOR_STEPS} 步），以下工作还需核实。`;
+              activeAssistantSegment = [
+                activeAssistantSegment || reply.text,
+                notice,
+                node
+                  ? node.code +
+                    ' · ' +
+                    node.title +
+                    ' — ' +
+                    node.acceptance?.reason
+                  : open[0]?.content,
+              ]
+                .filter(Boolean)
+                .join('\n\n');
+              break;
+            }
+          } else {
+            const before = progress.size;
+            if (guide) progress.add(JSON.stringify(guide));
+            if (node)
+              progress.add(
+                [node.id, node.acceptance?.state, node.acceptance?.basis].join(
+                  ' ',
+                ),
+              );
+            for (const n of observations) {
+              if (
+                n.ok &&
+                (!planning ||
+                  /^(?:thread_spawn|thread_steer|thread_resume)$/.test(
+                    n.tool,
+                  )) &&
+                !/^(?:plan_update|qa_acceptance_run|project_supervision_pulse|review_read_file|review_list_directory|repo_inspect|bot_list|memory_(?:record|recall|search)|workspace_probe_repo|worker_approval_review|thread_(?:inspect_.*|audit_turn|read_report|list(?:_status)?|mailbox_check|search_history)|workspace_list_projects)$/.test(
                   n.tool,
+                ) &&
+                !(
+                  node?.acceptance?.state === 'failed' &&
+                  /^(?:review_read_file|review_list_directory|thread_inspect_trace|thread_inspect_diff|thread_mailbox_check|thread_list_status|repo_inspect|spec_workflow_run)$/.test(
+                    n.tool,
+                  )
                 )
               )
-            )
-              progress.add(
-                JSON.stringify([n.tool, n.target, n.result.slice(0, 320)]),
-              );
-          }
-          for (const item of planItems ?? [])
-            if (item.status === 'completed') progress.add(item.content);
-          idle = progress.size === before ? idle + 1 : 0;
-          if ((!redirect && idle >= 2) || modelStep >= 24) {
-            followUpPaused = true;
-            const notice =
-              idle >= 2
-                ? language === 'en'
-                  ? 'Paused after two rounds without new evidence. Work remains unverified.'
-                  : '连续两轮没有新证据，已暂停自动跟进。以下工作还需核实。'
-                : language === 'en'
-                  ? 'Reached the continuation limit. Work remains unverified.'
-                  : '本轮已达到自动跟进上限，以下工作还需核实。';
-            activeAssistantSegment = [
-              activeAssistantSegment || reply.text,
-              notice,
-              node
-                ? node.code +
-                  ' · ' +
-                  node.title +
-                  ' — ' +
-                  node.acceptance?.reason
-                : open[0]?.content,
-            ]
-              .filter(Boolean)
-              .join('\n\n');
-            break;
+                progress.add(
+                  JSON.stringify([n.tool, n.target, n.result.slice(0, 320)]),
+                );
+            }
+            for (const item of planItems ?? [])
+              if (item.status === 'completed') progress.add(item.content);
+            idle = progress.size === before ? idle + 1 : 0;
+            if (
+              (!redirect && idle >= 2) ||
+              modelStep >= MAX_DIRECT_CODING_STEPS
+            ) {
+              followUpPaused = true;
+              const notice =
+                idle >= 2
+                  ? language === 'en'
+                    ? 'Paused after two rounds without new evidence. Work remains unverified.'
+                    : '连续两轮没有新证据，已暂停自动跟进。以下工作还需核实。'
+                  : language === 'en'
+                    ? 'Reached the continuation limit. Work remains unverified.'
+                    : '本轮已达到自动跟进上限，以下工作还需核实。';
+              activeAssistantSegment = [
+                activeAssistantSegment || reply.text,
+                notice,
+                node
+                  ? node.code +
+                    ' · ' +
+                    node.title +
+                    ' — ' +
+                    node.acceptance?.reason
+                  : open[0]?.content,
+              ]
+                .filter(Boolean)
+                .join('\n\n');
+              break;
+            }
           }
           if (recheck) {
             if (!activeAssistantSegment.trim() && assistantSegmentIndex === 0)

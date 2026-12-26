@@ -815,6 +815,20 @@ export class MasterAgentEngine {
       collab: this.collab,
       gateway: this.gateway,
       publish: this.publish,
+      onEscalationSubmitted: event => {
+        this.collab.onChiefBatchReady?.(event.runId);
+      },
+      onEscalationResolved: event => {
+        if (event.threadId) {
+          this.chiefHeartbeat.observe({
+            threadId: event.threadId,
+            kind: 'progress',
+            detail: 'escalation_resolved:' + event.questionId,
+          });
+        }
+        this.collab.onChiefBatchReady?.(event.runId);
+        void this.chiefHeartbeat.trigger().catch(() => undefined);
+      },
     });
     this.bot = new CoordinatorBot({
       dataDir: this.dataDir,
