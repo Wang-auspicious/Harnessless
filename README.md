@@ -18,6 +18,29 @@
   Bring your own native CLI agents (Pi, Codex, Claude Code, and more). Persistent bots coordinate requirements, cross-model reviews, specifications, isolated worktrees, and verification in one calm desktop workspace.
 </p>
 
+<p align="center">
+  <a href="#product-film">Product Film</a> &middot;
+  <a href="#features">Features</a> &middot;
+  <a href="#workspace-in-action">Workspace in Action</a> &middot;
+  <a href="#supported-agents">Supported Agents</a> &middot;
+  <a href="#quick-start">Quick Start</a> &middot;
+  <a href="#documentation">Documentation</a>
+</p>
+
+---
+
+## Product Film
+
+<p align="center">
+  <a href="./docs/readme/showcase/harnessless-showcase.mp4">
+    <img src="./docs/readme/showcase/harnessless-film-poster.jpg" width="960" alt="Harnessless Product Film — click to watch (02:16)" />
+  </a>
+</p>
+
+<p align="center">
+  点击封面观看完整 2 分 16 秒宣传片（<a href="./docs/readme/showcase/harnessless-showcase.mp4"><code>harnessless-showcase.mp4</code></a>）：全部画面取自 Harnessless 真实运行界面，完整演示从需求对话、OpenSpec 规格评审与冻结，到 74 项任务 DAG 推进、检查点回退与独立验收。
+</p>
+
 ---
 
 ## Features
@@ -111,6 +134,37 @@
 - **[Automations (Loops)](./skill-guides/harnessless-cli/references/automations.md)**：定时或条件触发的巡检与回归循环，支持前置检查门禁与静默心跳。
 - **[Error-Isolated Workspace](./docs/STYLEGUIDE.md)**：动态面板全部运行在可恢复错误边界内，局部异常只降级当前区域，绝不整页白屏。
 - **[Cross-Platform Local-First](./docs/agents-md-refs/cross-platform-support.md)**：原生面向 Windows、macOS 与 Linux，所有数据留在本地 SQLite 与工作区文件。
+
+---
+
+## Workspace in Action
+
+<table>
+<tr>
+<td width="50%" valign="top">
+  <img src="./docs/readme/showcase/showcase-decision-flow.png" alt="Multi-bot spec review, decision card, and parallel dispatch DAG" />
+  <br />
+  <strong>多 Bot 规格评审与人工拍板</strong> — 架构、产品、审校与 QA 并行核验 OpenSpec 草案，遇分歧时在对话内弹出结构化决策卡，右侧同步展示派发拓扑。
+</td>
+<td width="50%" valign="top">
+  <img src="./docs/readme/showcase/showcase-flow-dag.png" alt="Main chat timeline paired with Flow DAG checkpoints and spec preview" />
+  <br />
+  <strong>主对话与 Flow DAG 联动</strong> — 原生 CLI 子线程按阶段推进 74 项冻结任务，右侧画布实时呈现阶段检查点、可回退节点与规格文档元数据。
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+  <img src="./docs/readme/showcase/showcase-living-tasks.png" alt="Living task document view tracking 10 phases and 296 subtasks" />
+  <br />
+  <strong>连续活文档任务流</strong> — 多阶段子任务收敛在同一份按时间推进的活文档中，每条状态变化均可一键直达对应对话与 Flow 节点。
+</td>
+<td width="50%" valign="top">
+  <img src="./docs/readme/showcase/showcase-acceptance-matrix.png" alt="Acceptance workspace showing 222 of 222 verified steps across 10 phases" />
+  <br />
+  <strong>可追溯验收矩阵</strong> — 验收面板按阶段汇总全部实测与独立复验结果（10 阶段 222/222 步通过），未通过的检查不会被口头总结覆盖。
+</td>
+</tr>
+</table>
 
 ---
 
@@ -257,6 +311,7 @@ npm run verify:gates
 
 ## Documentation
 
+- [产品实机宣传片（02:16 MP4）](./docs/readme/showcase/harnessless-showcase.mp4)
 - [工程交付现场与离线回放](./evidence/交付现场.md)
 - **Engineering Rules**: [`AGENTS.md`](./AGENTS.md)
 - **Local Development**: [`docs/development.md`](./docs/development.md)
