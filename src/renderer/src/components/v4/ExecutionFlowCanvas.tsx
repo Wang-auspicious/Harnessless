@@ -13,6 +13,7 @@ import {
   sessionPlanToParsedTasksMd,
   buildTaskDrilldownFlow,
   type FlowCardNode,
+  type FlowExecutionGroupLike,
   type FlowNodeRunLogEntry,
   type FlowNodeStatus,
   type FlowPlanLike,
@@ -177,6 +178,7 @@ interface SpecFlowEndpointResponse {
   readonly plan?: SessionPlanView | null;
   readonly ledger?: ChangeExecutionLedger | null;
   readonly checkpoints?: readonly LiveCheckpointSummary[] | null;
+  readonly executionGroups?: readonly FlowExecutionGroupLike[] | null;
 }
 
 type IoRefKind = 'task' | 'req' | 'file' | 'checkpoint' | 'dep';
@@ -202,6 +204,9 @@ function classifyIoTokens(
     return [];
   }
   const lowerKey = key.toLowerCase();
+  if (/执行组|execution\s*group/i.test(lowerKey)) {
+    return [];
+  }
   const parts = raw
     .split(/[,，]\s*/)
     .map(p => p.trim())
@@ -407,6 +412,7 @@ function renderFlowNodeIcon(
 ): ReactElement {
   if (
     node.id.startsWith('cp:') ||
+    (node.id.startsWith('grp:') && node.id.endsWith(':cp')) ||
     (node.stageTone === 'schedule' && Boolean(node.checkpointId))
   ) {
     return (
@@ -526,6 +532,10 @@ function buildNodeMarkdownSummary(
     ...(node.subtitle
       ? [`executor: "${node.subtitle.replace(/"/g, '\\"')}"`]
       : []),
+    ...(node.executionGroupId
+      ? [`execution_group: "${node.executionGroupId.replace(/"/g, '\\"')}"`]
+      : []),
+    ...(node.isDrilldownEntry ? ['drilldown_entry: "true"'] : []),
     ...(node.checkpointId
       ? [`checkpoint: "${node.checkpointId.replace(/"/g, '\\"')}"`]
       : []),
@@ -603,7 +613,12 @@ export function ExecutionFlowCanvas({
     return 0.36;
   });
   const rootRef = useRef<HTMLDivElement>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const lastFocusedDrillEntryKeyRef = useRef<string | null>(null);
+  const skipNearestScrollNodeIdRef = useRef<string | null>(null);
   const [zoom, setZoom] = useState(0.88);
+  const latestZoomRef = useRef(zoom);
+  latestZoomRef.current = zoom;
   const [rollbackFeedback, setRollbackFeedback] = useState<{
     readonly ok: boolean;
     readonly text: string;
@@ -655,6 +670,9 @@ export function ExecutionFlowCanvas({
   const [liveCheckpoints, setLiveCheckpoints] = useState<
     readonly LiveCheckpointSummary[]
   >([]);
+  const [liveExecutionGroups, setLiveExecutionGroups] = useState<
+    readonly FlowExecutionGroupLike[]
+  >([]);
   const [checkpointsLoaded, setCheckpointsLoaded] = useState(false);
 
   useEffect(() => {
@@ -665,6 +683,7 @@ export function ExecutionFlowCanvas({
     setLiveParsedTasksMd(null);
     setLiveChangeId(null);
     setLiveCheckpoints([]);
+    setLiveExecutionGroups([]);
     setCheckpointsLoaded(false);
     setPendingRollbackNode(null);
     setRollbackFeedback(null);
@@ -725,6 +744,9 @@ export function ExecutionFlowCanvas({
             if (Array.isArray(flowRes.checkpoints)) {
               setLiveCheckpoints(flowRes.checkpoints);
               setCheckpointsLoaded(true);
+            }
+            if (Array.isArray(flowRes.executionGroups)) {
+              setLiveExecutionGroups(flowRes.executionGroups);
             }
           }
         } catch {
@@ -882,6 +904,7 @@ export function ExecutionFlowCanvas({
       twinGraph,
       parsedTasksMd: effectiveParsedTasksMd,
       executionLedger,
+      executionGroups: liveExecutionGroups,
       language,
     }),
     [
@@ -891,6 +914,7 @@ export function ExecutionFlowCanvas({
       twinGraph,
       effectiveParsedTasksMd,
       executionLedger,
+      liveExecutionGroups,
       language,
     ],
   );
@@ -957,6 +981,7 @@ export function ExecutionFlowCanvas({
       }
     }
     const enrichedNodes = rawLevel.nodes.map(node => {
+      if (node.id.startsWith('grp:') && node.id.endsWith(':impl')) return node;
       if (node.checkpointId && byId.has(node.checkpointId)) return node;
       const matchedByTask = node.linkedTaskId
         ? byTaskId.get(node.linkedTaskId)
@@ -1162,7 +1187,10 @@ export function ExecutionFlowCanvas({
     ? null
     : ((selectedNodeId && activeLevel.nodes.some(n => n.id === selectedNodeId)
         ? selectedNodeId
-        : activeLevel.nodes[0]?.id) ?? null);
+        : activeLevel.entryNodeId &&
+            activeLevel.nodes.some(n => n.id === activeLevel.entryNodeId)
+          ? activeLevel.entryNodeId
+          : activeLevel.nodes[0]?.id) ?? null);
 
   const selectedNode =
     activeLevel.nodes.find(n => n.id === effectiveSelectedId) ?? null;
@@ -1203,8 +1231,59 @@ export function ExecutionFlowCanvas({
       language,
     );
 
+  const activeLevelNodesRef = useRef(activeLevel.nodes);
+  activeLevelNodesRef.current = activeLevel.nodes;
+
+  const drillEntryKey =
+    activeLevel.level === 'drilldown' && activeLevel.entryNodeId
+      ? `${activeLevel.parentNodeId ?? ''}:${activeLevel.entryNodeId}`
+      : null;
+
+  useEffect(() => {
+    if (!drillEntryKey || !activeLevel.entryNodeId) {
+      lastFocusedDrillEntryKeyRef.current = null;
+      return;
+    }
+    if (lastFocusedDrillEntryKeyRef.current === drillEntryKey) return;
+    const entryNode = activeLevelNodesRef.current.find(
+      n => n.id === activeLevel.entryNodeId,
+    );
+    if (!entryNode) return;
+    lastFocusedDrillEntryKeyRef.current = drillEntryKey;
+    skipNearestScrollNodeIdRef.current = entryNode.id;
+    setSelectedNodeId(entryNode.id);
+    setInspectorCollapsed(false);
+
+    const frameId = window.requestAnimationFrame(() => {
+      const viewport = viewportRef.current;
+      if (!viewport) return;
+      const currentZoom = latestZoomRef.current;
+      const pos = nodePos(entryNode);
+      const centerX = (pos.x + CARD_W / 2) * currentZoom;
+      const centerY = (pos.y + CARD_H / 2) * currentZoom;
+      const maxLeft = Math.max(0, viewport.scrollWidth - viewport.clientWidth);
+      const maxTop = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+      viewport.scrollTo({
+        left: Math.min(
+          maxLeft,
+          Math.max(0, Math.round(centerX - viewport.clientWidth / 2)),
+        ),
+        top: Math.min(
+          maxTop,
+          Math.max(0, Math.round(centerY - viewport.clientHeight / 2)),
+        ),
+        behavior: 'auto',
+      });
+    });
+    return () => window.cancelAnimationFrame(frameId);
+  }, [drillEntryKey, activeLevel.entryNodeId]);
+
   useEffect(() => {
     if (!effectiveSelectedId) return;
+    if (skipNearestScrollNodeIdRef.current === effectiveSelectedId) {
+      skipNearestScrollNodeIdRef.current = null;
+      return;
+    }
     const node = Array.from(
       rootRef.current?.querySelectorAll<HTMLElement>('.eflow-card') ?? [],
     ).find(el => el.dataset.testid === 'flow-node-' + effectiveSelectedId);
@@ -1404,8 +1483,9 @@ export function ExecutionFlowCanvas({
             <>
               <span className="eflow-crumb-sep">/</span>
               <span
-                className="eflow-crumb-item is-current"
+                className={`eflow-crumb-item is-current ${activeLevel.executionGroupId ? 'is-group-drill' : ''}`}
                 data-testid="flow-breadcrumb-drill"
+                data-execution-group={activeLevel.executionGroupId ?? undefined}
                 title={activeLevel.breadcrumbCurrent}
               >
                 {activeLevel.breadcrumbCurrent}
@@ -1534,6 +1614,7 @@ export function ExecutionFlowCanvas({
 
       {/* Main Clean Flat Horizontal Multi-Level DAG Canvas */}
       <div
+        ref={viewportRef}
         className={`eflow-viewport ${inspectorMaximized ? 'is-minimized' : ''}`}
         style={
           inspectorCollapsed
@@ -1630,9 +1711,13 @@ export function ExecutionFlowCanvas({
                 return (
                   <div
                     key={node.id}
-                    className={`eflow-card ${isSelected ? 'is-selected' : ''} is-status-${node.status}`}
+                    className={`eflow-card ${isSelected ? 'is-selected' : ''} ${node.isDrilldownEntry ? 'is-drilldown-entry' : ''} is-status-${node.status}`}
                     data-testid={`flow-node-${node.id}`}
                     data-status={node.status}
+                    data-execution-group={node.executionGroupId ?? undefined}
+                    data-drilldown-entry={
+                      node.isDrilldownEntry ? 'true' : undefined
+                    }
                     style={{left: pos.x, top: pos.y, width: CARD_W}}
                     onClick={() => {
                       onClearFocusedTask?.();
@@ -1644,13 +1729,36 @@ export function ExecutionFlowCanvas({
                         node.drilldownCount > 0 &&
                         node.id !== 'orch-root'
                       ) {
+                        onClearFocusedTask?.();
                         setDrillNodeId(node.id);
+                        setSelectedNodeId(null);
                       }
                     }}
                   >
                     <span className={`eflow-stage-pill tone-${node.stageTone}`}>
                       {node.stageLabel}
                     </span>
+                    {node.isDrilldownEntry ? (
+                      <span
+                        className="eflow-entry-badge"
+                        data-testid={`flow-entry-badge-${node.id}`}
+                      >
+                        {t(language, '当前入口', 'Entry')}
+                      </span>
+                    ) : activeLevel.level === 'overview' &&
+                      node.executionGroupId ? (
+                      <span
+                        className="eflow-group-pill"
+                        data-testid={`flow-group-badge-${node.id}`}
+                        title={t(
+                          language,
+                          `执行组 ${node.executionGroupId}`,
+                          `Execution group ${node.executionGroupId}`,
+                        )}
+                      >
+                        {node.executionGroupId}
+                      </span>
+                    ) : null}
 
                     <div className="eflow-card-head">
                       <span className="eflow-card-icon">

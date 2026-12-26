@@ -151,6 +151,28 @@ import {
   unreadVerificationScripts,
 } from './change-package-documents.ts';
 import {sha256Canonical} from '../core/canonical-json.ts';
+import {
+  applyRuntimeSpecAmendmentCore,
+  rollbackRuntimeSpecAmendmentCore,
+  type DocAnchorReplacement,
+  type RollbackRuntimeSpecAmendmentInput,
+  type RollbackRuntimeSpecAmendmentResult,
+  type RuntimeSpecAmendmentInput,
+  type RuntimeSpecAmendmentResult,
+} from './runtime-spec-amendment.ts';
+import {
+  listSpecHistorySnapshots,
+  type SpecHistorySnapshotEntry,
+} from './spec-history-snapshot.ts';
+
+export type {
+  DocAnchorReplacement,
+  RollbackRuntimeSpecAmendmentInput,
+  RollbackRuntimeSpecAmendmentResult,
+  RuntimeSpecAmendmentInput,
+  RuntimeSpecAmendmentResult,
+  SpecHistorySnapshotEntry,
+};
 
 const DEFAULT_REVIEW_BOT_PRIORITY = [
   'independent-critic',
@@ -3439,6 +3461,53 @@ export class SpecWorkflowService {
     this.store.save(updated);
     this.emit('v4.spec_workflow.updated', {workflow: updated});
     return updated;
+  }
+
+  applyRuntimeSpecAmendment(
+    input: RuntimeSpecAmendmentInput,
+  ): RuntimeSpecAmendmentResult {
+    const {result, workflow} = applyRuntimeSpecAmendmentCore(
+      {
+        db: this.store.db,
+        getWorkflow: id => this.getWorkflow(id),
+        saveWorkflow: next => this.store.save(next),
+      },
+      input,
+    );
+    this.emit('v4.spec_workflow.updated', {workflow});
+    this.emit('v4.spec_workflow.amended', {
+      workflowId: workflow.id,
+      changeId: workflow.changeId,
+      result,
+    });
+    return result;
+  }
+
+  listSpecHistory(workflowId: string): readonly SpecHistorySnapshotEntry[] {
+    const workflow = this.getWorkflow(workflowId);
+    return listSpecHistorySnapshots(this.store.db, workflow.changeId, {
+      workflowId: workflow.id,
+    });
+  }
+
+  rollbackRuntimeSpecAmendment(
+    input: RollbackRuntimeSpecAmendmentInput,
+  ): RollbackRuntimeSpecAmendmentResult {
+    const {result, workflow} = rollbackRuntimeSpecAmendmentCore(
+      {
+        db: this.store.db,
+        getWorkflow: id => this.getWorkflow(id),
+        saveWorkflow: next => this.store.save(next),
+      },
+      input,
+    );
+    this.emit('v4.spec_workflow.updated', {workflow});
+    this.emit('v4.spec_workflow.rolled_back', {
+      workflowId: workflow.id,
+      changeId: workflow.changeId,
+      result,
+    });
+    return result;
   }
 
   private promoteFrontmatterStatus(

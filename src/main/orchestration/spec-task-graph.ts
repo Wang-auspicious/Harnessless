@@ -62,6 +62,9 @@ export function sessionPlanToParsedTasksMd(
         depsDeclared: task.deps !== undefined,
         linkedThreadId: task.linkedThreadId,
         owner: task.ownerLabel ?? '',
+        ...(task.executionGroupId
+          ? {executionGroupId: task.executionGroupId}
+          : {}),
         checkpointId: task.checkpointId ?? null,
         reqIds: task.reqIds ?? [],
         scope: task.fileScope,
@@ -183,6 +186,7 @@ export interface ParsedTaskMdItem {
   readonly depsDeclared?: boolean;
   readonly owner: string;
   readonly verifier?: string;
+  readonly executionGroupId?: string | null;
   readonly checkpointId: string | null;
   readonly reqIds: readonly string[];
   readonly scope?: readonly string[];
@@ -218,6 +222,24 @@ export interface FlowLogEntry {
 
 export type FlowNodeRunLogEntry = ExecutionRunLogEntry;
 
+export interface FlowExecutionGroupCardStateLike {
+  readonly taskId: string;
+  readonly checkpointId?: string | null;
+  readonly commitSha?: string | null;
+  readonly status?: string;
+  readonly error?: string | null;
+}
+
+export interface FlowExecutionGroupLike {
+  readonly id: string;
+  readonly taskIds: readonly string[];
+  readonly ownerBotId?: string;
+  readonly threadId?: string | null;
+  readonly worktreePath?: string | null;
+  readonly status?: string;
+  readonly cardStates?: readonly FlowExecutionGroupCardStateLike[];
+}
+
 export interface FlowCardNode {
   readonly id: string;
   readonly title: string;
@@ -235,6 +257,8 @@ export interface FlowCardNode {
   readonly linkedThreadId: string | null;
   readonly linkedTaskId: string | null;
   readonly drilldownCount: number;
+  readonly executionGroupId?: string | null;
+  readonly isDrilldownEntry?: boolean;
   readonly inputRows: readonly FlowInspectorRow[];
   readonly outputRows: readonly FlowInspectorRow[];
   readonly diffSummary: string | null;
@@ -253,6 +277,8 @@ export interface FlowCardEdge {
 export interface FlowCanvasLevel {
   readonly level: 'overview' | 'drilldown';
   readonly parentNodeId: string | null;
+  readonly entryNodeId?: string | null;
+  readonly executionGroupId?: string | null;
   readonly breadcrumbRoot: string;
   readonly breadcrumbCurrent: string | null;
   readonly nodes: readonly FlowCardNode[];
@@ -269,6 +295,7 @@ export interface BuildExecutionFlowInput {
   readonly twinGraph?: TwinWorkflowGraph | null;
   readonly parsedTasksMd?: ParsedTasksMdResult | null;
   readonly executionLedger?: ChangeExecutionLedger | null;
+  readonly executionGroups?: readonly FlowExecutionGroupLike[] | null;
   readonly language?: 'zh-CN' | 'en';
 }
 
@@ -294,6 +321,23 @@ function findLedgerTask(
   return matching.length === 1 ? matching[0]! : null;
 }
 
+const META_KEY_SET = new Set([
+  'id',
+  'parent',
+  'deps',
+  'owner',
+  'verifier',
+  'group',
+  'scope',
+  'inputs',
+  'generated',
+  'req',
+  'cp',
+  'checkpoint',
+  'spec',
+  'verify',
+]);
+
 function parseMetaPairs(
   raw: string,
   errors: string[],
@@ -306,7 +350,7 @@ function parseMetaPairs(
     const key = match[1]!.toLowerCase();
     if (
       (key === 'inputs' || key === 'generated') &&
-      /^(?:id|parent|deps|owner|verifier|scope|inputs|generated|req|cp|checkpoint|spec|verify):/i.test(
+      /^(?:id|parent|deps|owner|verifier|group|scope|inputs|generated|req|cp|checkpoint|spec|verify):/i.test(
         match[2]!,
       ) &&
       /:\s+$/.test(match[0].slice(0, -match[2]!.length))
@@ -316,6 +360,10 @@ function parseMetaPairs(
     }
     if ((key === 'owner' || key === 'verifier') && out[key] !== undefined)
       errors.push('Duplicate ' + key + ' at line ' + line);
+    if ((key === 'id' || key === 'group') && out[key] !== undefined) {
+      errors.push('Duplicate ' + key + ' at line ' + line);
+      continue;
+    }
     if (key !== 'verify') {
       out[key] = match[2]!;
       continue;
@@ -326,9 +374,30 @@ function parseMetaPairs(
       /"(?:\\.|[^"\\])*(?:"|$)|'[^']*(?:'|$)/g,
       value => '_'.repeat(value.length),
     );
-    const next = unquoted.search(
-      /(?:\s|\|\s*)(?:id|parent|deps|owner|verifier|scope|inputs|generated|req|cp|checkpoint|spec)\s*:/i,
-    );
+    let next = -1;
+    const sepKeyRe = /(\|\s*|\s+)([a-zA-Z0-9_-]+)\s*:/g;
+    let sepMatch: RegExpExecArray | null;
+    while ((sepMatch = sepKeyRe.exec(unquoted)) !== null) {
+      const candidateKey = sepMatch[2]!.toLowerCase();
+      if (!META_KEY_SET.has(candidateKey) || candidateKey === 'verify') {
+        continue;
+      }
+      const hasPipe = sepMatch[1]!.includes('|');
+      // Only split verify on an already-parsed key (e.g. `group:` inside `echo group: fake`)
+      // when separated by an explicit pipe delimiter AND the key is not already fixed (`id`/`group`).
+      if (!hasPipe && out[candidateKey] !== undefined) {
+        continue;
+      }
+      if (
+        hasPipe &&
+        (candidateKey === 'id' || candidateKey === 'group') &&
+        out[candidateKey] !== undefined
+      ) {
+        continue;
+      }
+      next = sepMatch.index;
+      break;
+    }
     const end = next < 0 ? raw.length : start + next;
     out.verify = raw.slice(start, end).trim();
     tokenRe.lastIndex = end;
@@ -374,7 +443,7 @@ export function parseTasksMarkdown(
 
     // Stage directive comment: <!-- stage: S1 | name: ... | gate: ... -->
     const stageMatch = line.match(/<!--\s*(?:stage|phase)\s*:\s*([^>]+)-->/i);
-    if (stageMatch && !/^\s*-\s*\[/.test(line)) {
+    if (stageMatch && !/^\s*[-*+]\s*\[/.test(line)) {
       const segments = stageMatch[1]!.split('|').map(s => s.trim());
       const firstVal = segments[0] ?? 'S1';
       let name = firstVal;
@@ -396,7 +465,7 @@ export function parseTasksMarkdown(
       continue;
     }
 
-    const taskMatch = line.match(/^(\s*)-\s*\[([ xX])\]\s*(.+)$/);
+    const taskMatch = line.match(/^(\s*)[-*+]\s*\[([ xX])\]\s*(.+)$/);
     if (!taskMatch) continue;
 
     const indent = taskMatch[1]!.length;
@@ -462,6 +531,11 @@ export function parseTasksMarkdown(
       meta.spec && meta.spec !== '-' && meta.spec !== 'none'
         ? meta.spec.trim()
         : null;
+    const rawGroup = meta.group?.trim();
+    const executionGroupId =
+      rawGroup && rawGroup !== '-' && rawGroup.toLowerCase() !== 'none'
+        ? rawGroup
+        : null;
 
     if (!stageSeen.has(currentStage.stageId)) {
       stages.push(currentStage);
@@ -479,6 +553,7 @@ export function parseTasksMarkdown(
       ...(meta.deps ? {depsDeclared: true} : {}),
       owner: meta.owner || '',
       ...(meta.verifier ? {verifier: meta.verifier} : {}),
+      ...(executionGroupId ? {executionGroupId} : {}),
       checkpointId:
         meta.cp && meta.cp !== '-' && meta.cp !== 'none'
           ? meta.cp
@@ -701,6 +776,249 @@ function inferStageFromText(
     return {label: lang === 'en' ? 'Follow-up' : '待拍板', tone: 'followup'};
   }
   return {label: lang === 'en' ? 'Implement' : '工程实现', tone: 'generate'};
+}
+
+function formatCanonicalTaskCode(rawId: string): string {
+  if (/^Task\s+/i.test(rawId)) return rawId;
+  if (/^T\d/i.test(rawId)) return `Task ${rawId.slice(1)}`;
+  return /^\d+(?:\.\d+)*$/.test(rawId) ? `Task ${rawId}` : rawId;
+}
+
+function matchLiveThreadForTask(
+  item: ParsedTaskMdItem,
+  liveThreads: readonly UnifiedThreadProjection[],
+): UnifiedThreadProjection | undefined {
+  if (item.status) {
+    return liveThreads.find(th => th.threadId === item.linkedThreadId);
+  }
+  const token = item.id.toLowerCase();
+  return liveThreads.find(th =>
+    (th.title + ' ' + (th.goal ?? ''))
+      .toLowerCase()
+      .split(/[^a-z0-9_.-]+/)
+      .includes(token),
+  );
+}
+
+function mapExecutionGroupCardStatus(
+  raw: string | null | undefined,
+): FlowNodeStatus | null {
+  switch ((raw ?? '').trim().toLowerCase()) {
+    case 'completed':
+    case 'done':
+      return 'done';
+    case 'running':
+    case 'in_progress':
+      return 'running';
+    case 'failed':
+      return 'failed';
+    case 'suspended':
+    case 'paused':
+      return 'paused';
+    case 'skipped':
+      return 'skipped';
+    case 'pending':
+      return 'pending';
+    default:
+      return null;
+  }
+}
+
+function resolveTaskItemStatus(
+  item: ParsedTaskMdItem,
+  matchedThread: UnifiedThreadProjection | undefined,
+  cardState?: FlowExecutionGroupCardStateLike,
+): FlowNodeStatus {
+  if (item.status) return item.status;
+  if (matchedThread) return mapThreadStatus(matchedThread);
+  const groupCardStatus = mapExecutionGroupCardStatus(cardState?.status);
+  if (groupCardStatus) return groupCardStatus;
+  return item.checked ? 'done' : 'pending';
+}
+
+function formatTaskMetric(
+  item: ParsedTaskMdItem,
+  status: FlowNodeStatus,
+  thread: UnifiedThreadProjection | undefined,
+  duration: string,
+  lang: 'zh-CN' | 'en',
+): string {
+  const en = lang === 'en';
+  if (status === 'running') return en ? 'Running' : '进行中';
+  if (item.localCheck === 'failed') return en ? 'Check failed' : '实测失败';
+  if (
+    item.acceptance &&
+    !['group', 'ready', 'review', 'waiting'].includes(item.acceptance.state)
+  )
+    return nodeAcceptanceLabel(item, lang);
+  if (item.localCheck === 'passed')
+    return en ? 'Checked · Awaiting review' : '已实测 · 待独验';
+  if (item.localCheck === 'pending')
+    return en ? 'Awaiting check' : '已提交 · 待实测';
+  if (item.reportedComplete && !item.checked)
+    return en ? 'Built · Awaiting review' : '已开发 · 待独验';
+  if (item.acceptance && item.acceptance.state !== 'ready')
+    return nodeAcceptanceLabel(item, lang);
+  if (status === 'in_review') return en ? 'In review' : '待复核';
+  if (status === 'blocked' || status === 'awaiting_human')
+    return en ? 'Blocked' : '受阻';
+  if (status === 'paused') return en ? 'On hold' : '暂缓';
+  if (status === 'failed') return en ? 'Failed' : '失败';
+  if (thread)
+    return `${Math.max(1, thread.eventCount)} ${en ? 'events' : '步'} · ${duration}`;
+  if (status === 'done') return en ? 'Completed' : '已完成';
+  return en ? 'Ready' : '待执行';
+}
+
+function orderExecutionGroupMembers(
+  members: readonly ParsedTaskMdItem[],
+  orderHint?: readonly string[],
+): ParsedTaskMdItem[] {
+  if (members.length <= 1) return [...members];
+  const hintIndex = new Map<string, number>();
+  orderHint?.forEach((id, idx) => {
+    if (!hintIndex.has(id)) hintIndex.set(id, idx);
+  });
+  const compareOrder = (a: ParsedTaskMdItem, b: ParsedTaskMdItem): number => {
+    if (a.lineNumber !== b.lineNumber) return a.lineNumber - b.lineNumber;
+    const ha = hintIndex.get(a.id);
+    const hb = hintIndex.get(b.id);
+    if (ha !== undefined && hb !== undefined && ha !== hb) return ha - hb;
+    if (ha !== undefined && hb === undefined) return -1;
+    if (ha === undefined && hb !== undefined) return 1;
+    return a.id.localeCompare(b.id);
+  };
+
+  const memberById = new Map<string, ParsedTaskMdItem>();
+  for (const m of members) {
+    if (!memberById.has(m.id)) memberById.set(m.id, m);
+  }
+  const uniqueMembers = Array.from(memberById.values());
+  const inDegree = new Map<string, number>();
+  const dependents = new Map<string, string[]>();
+  for (const m of uniqueMembers) {
+    inDegree.set(m.id, 0);
+    dependents.set(m.id, []);
+  }
+
+  for (const m of uniqueMembers) {
+    const seenDeps = new Set<string>();
+    for (const dep of m.deps) {
+      if (dep === m.id || seenDeps.has(dep) || !memberById.has(dep)) continue;
+      seenDeps.add(dep);
+      inDegree.set(m.id, (inDegree.get(m.id) ?? 0) + 1);
+      dependents.get(dep)!.push(m.id);
+    }
+  }
+
+  const ready: ParsedTaskMdItem[] = uniqueMembers
+    .filter(m => (inDegree.get(m.id) ?? 0) === 0)
+    .sort(compareOrder);
+  const ordered: ParsedTaskMdItem[] = [];
+  const emitted = new Set<string>();
+
+  while (ready.length > 0) {
+    ready.sort(compareOrder);
+    const current = ready.shift()!;
+    if (emitted.has(current.id)) continue;
+    emitted.add(current.id);
+    ordered.push(current);
+    for (const nextId of dependents.get(current.id) ?? []) {
+      const nextDeg = (inDegree.get(nextId) ?? 0) - 1;
+      inDegree.set(nextId, nextDeg);
+      if (nextDeg === 0) {
+        const nextItem = memberById.get(nextId);
+        if (nextItem) ready.push(nextItem);
+      }
+    }
+  }
+
+  // Fallback when the group contains a cycle: append remaining items in source line order.
+  if (ordered.length < uniqueMembers.length) {
+    const remaining = uniqueMembers
+      .filter(m => !emitted.has(m.id))
+      .sort(compareOrder);
+    ordered.push(...remaining);
+  }
+  return ordered;
+}
+
+function groupTaskCardKey(groupId: string, taskId: string): string {
+  return `${groupId}\0${taskId}`;
+}
+
+interface ExecutionGroupIndex {
+  readonly taskToGroupId: ReadonlyMap<string, string>;
+  readonly membersByGroupId: ReadonlyMap<string, readonly ParsedTaskMdItem[]>;
+  readonly groupRecordById: ReadonlyMap<string, FlowExecutionGroupLike>;
+  readonly cardStateByGroupTask: ReadonlyMap<
+    string,
+    FlowExecutionGroupCardStateLike
+  >;
+}
+
+function buildExecutionGroupIndex(
+  tasks: readonly ParsedTaskMdItem[],
+  executionGroups?: readonly FlowExecutionGroupLike[] | null,
+): ExecutionGroupIndex {
+  const groupRecordById = new Map<string, FlowExecutionGroupLike>();
+  const persistedTaskGroup = new Map<string, string>();
+  const cardStateByGroupTask = new Map<
+    string,
+    FlowExecutionGroupCardStateLike
+  >();
+
+  for (const grp of executionGroups ?? []) {
+    const gid = grp.id.trim();
+    if (!gid) continue;
+    // First-write wins to align with latest-run-first ordering from listRuns().
+    if (!groupRecordById.has(gid)) {
+      groupRecordById.set(gid, grp);
+    }
+    for (const taskId of grp.taskIds) {
+      const cleanTaskId = taskId.trim();
+      if (cleanTaskId && !persistedTaskGroup.has(cleanTaskId)) {
+        persistedTaskGroup.set(cleanTaskId, gid);
+      }
+    }
+    for (const card of grp.cardStates ?? []) {
+      const cleanTaskId = card.taskId.trim();
+      if (cleanTaskId) {
+        const key = groupTaskCardKey(gid, cleanTaskId);
+        if (!cardStateByGroupTask.has(key)) {
+          cardStateByGroupTask.set(key, card);
+        }
+      }
+    }
+  }
+
+  const taskToGroupId = new Map<string, string>();
+  const rawByGroup = new Map<string, ParsedTaskMdItem[]>();
+  for (const task of tasks) {
+    const gid =
+      task.executionGroupId?.trim() || persistedTaskGroup.get(task.id) || '';
+    if (!gid) continue;
+    taskToGroupId.set(task.id, gid);
+    const bucket = rawByGroup.get(gid) ?? [];
+    bucket.push(task);
+    rawByGroup.set(gid, bucket);
+  }
+
+  const membersByGroupId = new Map<string, readonly ParsedTaskMdItem[]>();
+  for (const [gid, rawMembers] of rawByGroup.entries()) {
+    const record = groupRecordById.get(gid);
+    membersByGroupId.set(
+      gid,
+      orderExecutionGroupMembers(rawMembers, record?.taskIds),
+    );
+  }
+
+  return {
+    taskToGroupId,
+    membersByGroupId,
+    groupRecordById,
+    cardStateByGroupTask,
+  };
 }
 
 /**
@@ -1096,58 +1414,35 @@ export function buildOverviewExecutionFlow(
       'schedule',
     ];
 
-    const matchLiveThread = (item: ParsedTaskMdItem) => {
-      if (item.status)
-        return input.liveThreads.find(
-          th => th.threadId === item.linkedThreadId,
+    const groupIndex = buildExecutionGroupIndex(
+      input.parsedTasksMd.tasks,
+      input.executionGroups,
+    );
+    const groupDoneCountById = new Map<string, number>();
+    const groupOwnChildrenCountById = new Map<string, number>();
+    for (const [gid, members] of groupIndex.membersByGroupId.entries()) {
+      if (members.length < 2) continue;
+      const memberIdSet = new Set(members.map(m => m.id));
+      let doneCount = 0;
+      let ownChildrenCount = 0;
+      for (const member of members) {
+        const memberThread = matchLiveThreadForTask(member, input.liveThreads);
+        const memberCardState = groupIndex.cardStateByGroupTask.get(
+          groupTaskCardKey(gid, member.id),
         );
-      const token = item.id.toLowerCase();
-      return input.liveThreads.find(th =>
-        (th.title + ' ' + (th.goal ?? ''))
-          .toLowerCase()
-          .split(/[^a-z0-9_.-]+/)
-          .includes(token),
-      );
-    };
-
-    const taskMetric = (
-      item: ParsedTaskMdItem,
-      status: FlowNodeStatus,
-      thread: UnifiedThreadProjection | undefined,
-      duration: string,
-    ): string => {
-      const en = lang === 'en';
-      if (status === 'running') return en ? 'Running' : '进行中';
-      if (item.localCheck === 'failed') return en ? 'Check failed' : '实测失败';
-      if (
-        item.acceptance &&
-        !['group', 'ready', 'review', 'waiting'].includes(item.acceptance.state)
-      )
-        return nodeAcceptanceLabel(item, lang);
-      if (item.localCheck === 'passed')
-        return en ? 'Checked · Awaiting review' : '已实测 · 待独验';
-      if (item.localCheck === 'pending')
-        return en ? 'Awaiting check' : '已提交 · 待实测';
-      if (item.reportedComplete && !item.checked)
-        return en ? 'Built · Awaiting review' : '已开发 · 待独验';
-      if (item.acceptance && item.acceptance.state !== 'ready')
-        return nodeAcceptanceLabel(item, lang);
-      if (status === 'in_review') return en ? 'In review' : '待复核';
-      if (status === 'blocked' || status === 'awaiting_human')
-        return en ? 'Blocked' : '受阻';
-      if (status === 'paused') return en ? 'On hold' : '暂缓';
-      if (status === 'failed') return en ? 'Failed' : '失败';
-      if (thread)
-        return `${Math.max(1, thread.eventCount)} ${en ? 'events' : '步'} · ${duration}`;
-      if (status === 'done') return en ? 'Completed' : '已完成';
-      return en ? 'Ready' : '待执行';
-    };
-
-    const formatCanonicalTaskCode = (rawId: string): string => {
-      if (/^Task\s+/i.test(rawId)) return rawId;
-      if (/^T\d/i.test(rawId)) return `Task ${rawId.slice(1)}`;
-      return /^\d+(?:\.\d+)*$/.test(rawId) ? `Task ${rawId}` : rawId;
-    };
+        if (
+          resolveTaskItemStatus(member, memberThread, memberCardState) ===
+          'done'
+        ) {
+          doneCount += 1;
+        }
+        ownChildrenCount += input.parsedTasksMd.tasks.filter(
+          c => c.parentId === member.id && !memberIdSet.has(c.id),
+        ).length;
+      }
+      groupDoneCountById.set(gid, doneCount);
+      groupOwnChildrenCountById.set(gid, ownChildrenCount);
+    }
 
     const taskNodesByStage = new Map<number, FlowCardNode[]>();
 
@@ -1159,17 +1454,31 @@ export function buildOverviewExecutionFlow(
       const children = input.parsedTasksMd.tasks.filter(
         c => c.parentId === item.id,
       );
-      const matchedThread = matchLiveThread(item);
+      const groupId = groupIndex.taskToGroupId.get(item.id) ?? null;
+      const groupMembers = groupId
+        ? (groupIndex.membersByGroupId.get(groupId) ?? [])
+        : [];
+      const isMultiCardGroup = Boolean(groupId && groupMembers.length >= 2);
+      const groupDoneCount =
+        isMultiCardGroup && groupId
+          ? (groupDoneCountById.get(groupId) ?? 0)
+          : 0;
+      const groupOwnChildrenCount =
+        isMultiCardGroup && groupId
+          ? (groupOwnChildrenCountById.get(groupId) ?? 0)
+          : 0;
+      const cardState = groupId
+        ? groupIndex.cardStateByGroupTask.get(
+            groupTaskCardKey(groupId, item.id),
+          )
+        : undefined;
+      const effectiveCheckpointId =
+        cardState?.checkpointId || item.checkpointId;
+      const matchedThread = matchLiveThreadForTask(item, input.liveThreads);
       const brand = normalizeBrand(
         matchedThread?.modelLabel || matchedThread?.vendorBrand || item.owner,
       );
-      const status: FlowNodeStatus =
-        item.status ??
-        (matchedThread
-          ? mapThreadStatus(matchedThread)
-          : item.checked
-            ? 'done'
-            : 'pending');
+      const status = resolveTaskItemStatus(item, matchedThread, cardState);
       const durMs = matchedThread ? computeThreadDurationMs(matchedThread) : 0;
       totalMs += durMs;
       const durLabel =
@@ -1198,21 +1507,44 @@ export function buildOverviewExecutionFlow(
         stageLabel: item.stageName,
         stageTone: tones[stageIdx % tones.length]!,
         status,
-        metricLabel: taskMetric(item, status, matchedThread, durLabel),
+        metricLabel: formatTaskMetric(
+          item,
+          status,
+          matchedThread,
+          durLabel,
+          lang,
+        ),
         durationLabel: durLabel,
         brand,
         col,
         row,
-        checkpointId: item.checkpointId,
+        checkpointId: effectiveCheckpointId,
         linkedThreadId: item.linkedThreadId ?? matchedThread?.threadId ?? null,
         linkedTaskId: item.id,
-        drilldownCount: children.length,
+        drilldownCount: isMultiCardGroup
+          ? groupMembers.length * 2 + groupOwnChildrenCount
+          : children.length,
+        ...(isMultiCardGroup && groupId ? {executionGroupId: groupId} : {}),
         inputRows: [
           {
             key: lang === 'en' ? 'Task' : '任务编号',
             value: canonicalCode,
             status: 'ok',
           },
+          ...(isMultiCardGroup && groupId
+            ? [
+                {
+                  key: lang === 'en' ? 'Execution Group' : '执行组',
+                  value: `${groupId} (${groupDoneCount}/${groupMembers.length})`,
+                  status:
+                    groupDoneCount === groupMembers.length
+                      ? ('ok' as const)
+                      : groupDoneCount > 0
+                        ? ('warn' as const)
+                        : ('muted' as const),
+                },
+              ]
+            : []),
           ...(item.reqIds.length > 0
             ? [
                 {
@@ -1238,11 +1570,11 @@ export function buildOverviewExecutionFlow(
           },
         ],
         outputRows: [
-          ...(item.checkpointId
+          ...(effectiveCheckpointId
             ? [
                 {
                   key: 'Checkpoint',
-                  value: item.checkpointId,
+                  value: effectiveCheckpointId,
                   status:
                     status === 'done' ? ('ok' as const) : ('muted' as const),
                 },
@@ -1652,8 +1984,503 @@ export function buildTaskDrilldownFlow(
   input: BuildExecutionFlowInput,
 ): FlowCanvasLevel {
   const lang = input.language ?? 'zh-CN';
-  const parent = overview.nodes.find(n => n.id === parentNodeId);
+  const cleanParentId = parentNodeId.replace(/^(?:md:|plan:|task:)/, '').trim();
+  const parent =
+    overview.nodes.find(n => n.id === parentNodeId) ??
+    overview.nodes.find(
+      n =>
+        n.id === `md:${cleanParentId}` ||
+        n.linkedTaskId === parentNodeId ||
+        n.linkedTaskId === cleanParentId,
+    );
   const title = parent?.title ?? parentNodeId;
+
+  const allMdTasks = input.parsedTasksMd?.tasks ?? [];
+  const parentTask =
+    (parent?.linkedTaskId
+      ? allMdTasks.find(t => t.id === parent.linkedTaskId)
+      : undefined) ??
+    allMdTasks.find(t => t.id === parentNodeId || t.id === cleanParentId);
+
+  if (parentTask && allMdTasks.length > 0) {
+    const groupIndex = buildExecutionGroupIndex(
+      allMdTasks,
+      input.executionGroups,
+    );
+    const groupId = groupIndex.taskToGroupId.get(parentTask.id) ?? null;
+    const orderedMembers = groupId
+      ? (groupIndex.membersByGroupId.get(groupId) ?? [])
+      : [];
+
+    if (groupId && orderedMembers.length >= 2) {
+      const groupRecord = groupIndex.groupRecordById.get(groupId);
+      const groupMemberIds = new Set(orderedMembers.map(m => m.id));
+      const nodes: FlowCardNode[] = [];
+      const edges: FlowCardEdge[] = [];
+      const logs: FlowLogEntry[] = [];
+      let totalGroupMs = 0;
+
+      const entryNodeId = `grp:${parentTask.id}:impl`;
+      const parentCanonicalCode =
+        parentTask.code ?? formatCanonicalTaskCode(parentTask.id);
+      const parentCleanTitle = parentTask.title.startsWith(
+        parentCanonicalCode + ' ',
+      )
+        ? parentTask.title.slice(parentCanonicalCode.length).trim()
+        : parentTask.title;
+      const entryTitle =
+        parent?.title ??
+        `${parentCanonicalCode} ${parentCleanTitle || parentTask.title}`.trim();
+
+      orderedMembers.forEach((member, idx) => {
+        const implId = `grp:${member.id}:impl`;
+        const cpId = `grp:${member.id}:cp`;
+        const overviewNode = overview.nodes.find(
+          n => n.linkedTaskId === member.id || n.id === `md:${member.id}`,
+        );
+        const cardState = groupIndex.cardStateByGroupTask.get(
+          groupTaskCardKey(groupId, member.id),
+        );
+        const effectiveCheckpointId =
+          cardState?.checkpointId || member.checkpointId || null;
+        const matchedThread = matchLiveThreadForTask(member, input.liveThreads);
+        const memberBrand = normalizeBrand(
+          matchedThread?.modelLabel ||
+            matchedThread?.vendorBrand ||
+            member.owner ||
+            groupRecord?.ownerBotId,
+        );
+        const memberStatus = resolveTaskItemStatus(
+          member,
+          matchedThread,
+          cardState,
+        );
+        const implStatus: FlowNodeStatus =
+          member.reportedComplete &&
+          !member.checked &&
+          memberStatus !== 'failed' &&
+          memberStatus !== 'running'
+            ? 'done'
+            : memberStatus;
+        const cpStatus: FlowNodeStatus =
+          memberStatus === 'done'
+            ? 'done'
+            : member.localCheck === 'failed' || memberStatus === 'failed'
+              ? 'failed'
+              : memberStatus === 'in_review' ||
+                  member.localCheck === 'passed' ||
+                  (member.reportedComplete && !member.checked)
+                ? 'in_review'
+                : memberStatus === 'blocked' ||
+                    memberStatus === 'awaiting_human' ||
+                    memberStatus === 'paused'
+                  ? memberStatus
+                  : 'pending';
+
+        const durMs = matchedThread
+          ? computeThreadDurationMs(matchedThread)
+          : 0;
+        totalGroupMs += durMs;
+        const ledgerTask = findLedgerTask(
+          input.executionLedger,
+          `md:${member.id}`,
+          member.id,
+          member.title,
+        );
+        const durLabel =
+          durMs > 0
+            ? formatMs(durMs)
+            : ledgerTask?.durationLabel ||
+              (implStatus === 'running' ? '...' : '—');
+        const canonicalCode = member.code ?? formatCanonicalTaskCode(member.id);
+        const cleanMemberTitle = member.title.startsWith(canonicalCode + ' ')
+          ? member.title.slice(canonicalCode.length).trim()
+          : member.title;
+        const implStageLabel = lang === 'en' ? 'Implement' : '编码实现';
+        const cpStageLabel = lang === 'en' ? 'Verify & CP' : '验证封存';
+        const isEntry = member.id === parentTask.id;
+        const memberRunLogs =
+          overviewNode?.runLogs ??
+          ledgerTask?.subNodes.flatMap(sn => sn.runLogs);
+
+        const implNode: FlowCardNode = {
+          id: implId,
+          title: `${canonicalCode} · ${cleanMemberTitle || member.title}`,
+          subtitle: matchedThread
+            ? brandSubtitle(memberBrand, matchedThread.modelLabel)
+            : member.owner ||
+              groupRecord?.ownerBotId ||
+              (lang === 'en' ? 'Implementer' : '编码实现'),
+          description:
+            member.acceptance?.reason ||
+            matchedThread?.lastSummary ||
+            member.description ||
+            (member.scope?.length ? member.scope.join(', ') : member.title),
+          stageLabel: implStageLabel,
+          stageTone: 'generate',
+          status: implStatus,
+          metricLabel: formatTaskMetric(
+            member,
+            implStatus,
+            matchedThread,
+            durLabel,
+            lang,
+          ),
+          durationLabel: durLabel,
+          brand: memberBrand,
+          col: idx * 2,
+          row: 0,
+          checkpointId: null,
+          linkedThreadId:
+            member.linkedThreadId ??
+            matchedThread?.threadId ??
+            groupRecord?.threadId ??
+            null,
+          linkedTaskId: member.id,
+          drilldownCount: 0,
+          executionGroupId: groupId,
+          ...(isEntry ? {isDrilldownEntry: true} : {}),
+          inputRows: [
+            {
+              key: lang === 'en' ? 'Execution Group' : '执行组',
+              value: `${groupId} (${idx + 1}/${orderedMembers.length})`,
+              status: 'ok',
+            },
+            {
+              key: lang === 'en' ? 'Task' : '任务编号',
+              value: canonicalCode,
+              status: 'ok',
+            },
+            ...(member.reqIds.length > 0
+              ? [
+                  {
+                    key: 'REQ',
+                    value: member.reqIds.join(', '),
+                    status: 'ok' as const,
+                  },
+                ]
+              : []),
+            ...(member.scope && member.scope.length > 0
+              ? [
+                  {
+                    key: lang === 'en' ? 'Files' : '目标文件',
+                    value: member.scope.join(', '),
+                  },
+                ]
+              : []),
+            {
+              key: lang === 'en' ? 'Depends On' : '前置依赖',
+              value:
+                member.deps.map(formatCanonicalTaskCode).join(', ') ||
+                (lang === 'en' ? 'None' : '无'),
+            },
+          ],
+          outputRows: [
+            {
+              key: lang === 'en' ? 'Status' : '当前状态',
+              value: implStatus,
+              status:
+                implStatus === 'done'
+                  ? 'ok'
+                  : implStatus === 'failed'
+                    ? 'error'
+                    : 'muted',
+            },
+            ...(effectiveCheckpointId
+              ? [
+                  {
+                    key: 'Checkpoint',
+                    value: effectiveCheckpointId,
+                    status:
+                      cpStatus === 'done'
+                        ? ('ok' as const)
+                        : ('muted' as const),
+                  },
+                ]
+              : []),
+            ...(matchedThread
+              ? [
+                  {
+                    key: lang === 'en' ? 'Thread' : '绑定线程',
+                    value: `${matchedThread.botName || matchedThread.botId} · ${matchedThread.status}`,
+                    status:
+                      implStatus === 'done'
+                        ? ('ok' as const)
+                        : ('warn' as const),
+                  },
+                ]
+              : []),
+          ],
+          diffSummary:
+            overviewNode?.diffSummary ??
+            (matchedThread?.worktreePath || groupRecord?.worktreePath
+              ? `${lang === 'en' ? 'Worktree' : '工作树'}: ${matchedThread?.worktreePath ?? groupRecord?.worktreePath}`
+              : null),
+          ...(memberRunLogs?.length ? {runLogs: memberRunLogs} : {}),
+        };
+
+        const cpBrand = member.verifier
+          ? normalizeBrand(member.verifier)
+          : 'master';
+        const cpMetric =
+          cpStatus === 'done'
+            ? lang === 'en'
+              ? 'Sealed'
+              : '已封存'
+            : cpStatus === 'failed'
+              ? lang === 'en'
+                ? 'Verify failed'
+                : '验证失败'
+              : cpStatus === 'in_review'
+                ? lang === 'en'
+                  ? 'Awaiting verify'
+                  : '待验证'
+                : cpStatus === 'blocked' || cpStatus === 'awaiting_human'
+                  ? lang === 'en'
+                    ? 'Blocked'
+                    : '受阻'
+                  : lang === 'en'
+                    ? 'Pending'
+                    : '待封存';
+
+        const cpNode: FlowCardNode = {
+          id: cpId,
+          title: effectiveCheckpointId
+            ? `${effectiveCheckpointId} · ${canonicalCode}`
+            : `${canonicalCode} · ${lang === 'en' ? 'Verify & Checkpoint' : '验证与封存'}`,
+          subtitle: member.verifyCommand
+            ? lang === 'en'
+              ? 'Verify & Checkpoint'
+              : '独立验证 · 检查点封存'
+            : lang === 'en'
+              ? 'Checkpoint Seal'
+              : '检查点封存',
+          description:
+            cardState?.error ||
+            member.verifyCommand ||
+            (lang === 'en'
+              ? `Verify and seal rollback checkpoint for ${canonicalCode}`
+              : `独立验证并封存 ${canonicalCode} 可回退检查点`),
+          stageLabel: cpStageLabel,
+          stageTone: 'schedule',
+          status: cpStatus,
+          metricLabel: cpMetric,
+          durationLabel: '—',
+          brand: cpBrand,
+          col: idx * 2 + 1,
+          row: 0,
+          checkpointId: effectiveCheckpointId,
+          linkedThreadId: null,
+          linkedTaskId: member.id,
+          drilldownCount: 0,
+          executionGroupId: groupId,
+          inputRows: [
+            {
+              key: lang === 'en' ? 'Execution Group' : '执行组',
+              value: `${groupId} (${idx + 1}/${orderedMembers.length})`,
+              status: 'ok',
+            },
+            {
+              key: lang === 'en' ? 'Verify' : '验收命令',
+              value:
+                member.verifyCommand ||
+                (lang === 'en' ? 'Task verification suite' : '任务独立验收'),
+            },
+            ...(member.verifier
+              ? [
+                  {
+                    key: lang === 'en' ? 'Verifier' : '验证者',
+                    value: member.verifier,
+                  },
+                ]
+              : []),
+          ],
+          outputRows: [
+            {
+              key: 'Checkpoint',
+              value:
+                effectiveCheckpointId ||
+                (lang === 'en' ? 'Pending seal' : '待生成'),
+              status:
+                cpStatus === 'done'
+                  ? 'ok'
+                  : cpStatus === 'failed'
+                    ? 'error'
+                    : 'muted',
+            },
+            {
+              key: lang === 'en' ? 'Rollback Anchor' : '回退锚点',
+              value: effectiveCheckpointId || '—',
+              status: cpStatus === 'done' ? 'ok' : 'muted',
+            },
+            ...(cardState?.commitSha
+              ? [
+                  {
+                    key: 'Commit',
+                    value: cardState.commitSha,
+                    status: 'ok' as const,
+                  },
+                ]
+              : []),
+          ],
+          diffSummary: null,
+          ...(effectiveCheckpointId
+            ? {
+                rollbackReasonHint:
+                  lang === 'en'
+                    ? `Rewind worktree to ${effectiveCheckpointId} (${canonicalCode})`
+                    : `将工作树回退至 ${canonicalCode} 检查点 ${effectiveCheckpointId}`,
+              }
+            : {}),
+        };
+
+        nodes.push(implNode, cpNode);
+        logs.push(
+          {
+            id: `log-${implId}`,
+            stageLabel: implStageLabel,
+            stageTone: 'generate',
+            nodeId: implId,
+            title: implNode.title,
+            brand: memberBrand,
+            durationLabel: durLabel,
+            status: implStatus,
+          },
+          {
+            id: `log-${cpId}`,
+            stageLabel: cpStageLabel,
+            stageTone: 'schedule',
+            nodeId: cpId,
+            title: cpNode.title,
+            brand: cpBrand,
+            durationLabel: '—',
+            status: cpStatus,
+          },
+        );
+
+        edges.push({
+          id: `e-${implId}-${cpId}`,
+          source: implId,
+          target: cpId,
+          label: lang === 'en' ? 'verify' : '验收',
+          active: implStatus === 'done',
+        });
+
+        if (idx < orderedMembers.length - 1) {
+          const nextMember = orderedMembers[idx + 1]!;
+          const nextImplId = `grp:${nextMember.id}:impl`;
+          edges.push({
+            id: `e-${cpId}-${nextImplId}`,
+            source: cpId,
+            target: nextImplId,
+            label: effectiveCheckpointId || (lang === 'en' ? 'next' : '续作'),
+            active: cpStatus === 'done',
+          });
+        }
+
+        const ownSubtasks = allMdTasks.filter(
+          c => c.parentId === member.id && !groupMemberIds.has(c.id),
+        );
+        ownSubtasks.forEach((child, subIdx) => {
+          const subBrand = normalizeBrand(child.owner);
+          const subStatus: FlowNodeStatus =
+            child.status ?? (child.checked ? 'done' : 'pending');
+          const subNodeId = `sub:${child.id}`;
+          nodes.push({
+            id: subNodeId,
+            title: `${child.code ?? child.id} · ${child.title}`,
+            subtitle:
+              child.owner ||
+              child.reqIds.join(', ') ||
+              (lang === 'en' ? 'Unassigned' : '未分派'),
+            description:
+              child.description ||
+              child.scope?.join(', ') ||
+              (child.checkpointId
+                ? `Checkpoint ${child.checkpointId}`
+                : child.title),
+            stageLabel:
+              lang === 'en' ? `Step ${subIdx + 1}` : `子项 ${subIdx + 1}`,
+            stageTone: 'verify',
+            status: subStatus,
+            metricLabel:
+              nodeAcceptanceLabel(child, lang) ||
+              (child.checked
+                ? lang === 'en'
+                  ? 'Passed'
+                  : '已通过'
+                : lang === 'en'
+                  ? 'Not run yet'
+                  : '待执行'),
+            durationLabel: '—',
+            brand: subBrand,
+            col: idx * 2,
+            row: subIdx + 1,
+            checkpointId: child.checkpointId,
+            linkedThreadId: child.linkedThreadId ?? null,
+            linkedTaskId: child.id,
+            drilldownCount: 0,
+            executionGroupId: groupId,
+            inputRows: [
+              {
+                key: lang === 'en' ? 'Subtask' : '子任务',
+                value: child.code ?? child.id,
+                status: 'ok',
+              },
+              {key: 'Deps', value: child.deps.join(', ') || 'None'},
+            ],
+            outputRows: [
+              {
+                key: 'Status',
+                value: subStatus,
+                status: child.checked ? 'ok' : 'muted',
+              },
+            ],
+            diffSummary: null,
+          });
+          edges.push({
+            id: `e-${implId}-${subNodeId}`,
+            source: implId,
+            target: subNodeId,
+            label: child.code ?? child.id,
+            active: subStatus === 'done',
+          });
+          logs.push({
+            id: `log-${subNodeId}`,
+            stageLabel:
+              lang === 'en' ? `Step ${subIdx + 1}` : `子项 ${subIdx + 1}`,
+            stageTone: 'verify',
+            nodeId: subNodeId,
+            title: `${child.code ?? child.id} · ${child.title}`,
+            brand: subBrand,
+            durationLabel: '—',
+            status: subStatus,
+          });
+        });
+      });
+
+      return {
+        level: 'drilldown',
+        parentNodeId,
+        entryNodeId,
+        executionGroupId: groupId,
+        breadcrumbRoot: overview.breadcrumbRoot,
+        breadcrumbCurrent:
+          lang === 'en'
+            ? `${groupId} · Entry ${entryTitle}`
+            : `${groupId} · 入口 ${entryTitle}`,
+        nodes,
+        edges,
+        logs,
+        totalDurationLabel:
+          totalGroupMs > 0
+            ? formatMs(totalGroupMs)
+            : (parent?.durationLabel ?? '—'),
+        needsHumanCount: nodes.filter(n => n.status === 'awaiting_human')
+          .length,
+      };
+    }
+  }
 
   const children = parent?.linkedTaskId
     ? input.parsedTasksMd?.tasks.filter(t => t.parentId === parent.linkedTaskId)

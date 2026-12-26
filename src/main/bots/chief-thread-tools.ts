@@ -5,7 +5,21 @@ import {
 } from '../verification/testing/return-observation.ts';
 import {formalBootstrap} from '../spec-workflow/initial-verification.ts';
 import {browserDependencyReplay} from '../verification/testing/candidate-return.ts';
-import type {OrchTaskRecord} from '../orchestration/types.ts';
+import type {DatabaseSync} from 'node:sqlite';
+import type {
+  ExecutionGroupStatus,
+  OrchExecutionGroupRecord,
+  OrchTaskRecord,
+} from '../orchestration/types.ts';
+import {DispatchOutboxFencing} from '../orchestration/dispatch-outbox-fencing.ts';
+import {
+  DEFAULT_CONTEXT_ROLLOVER_THRESHOLD,
+  ExecutionGroupStateMachine,
+  planCohesiveExecutionGroups,
+  shouldRolloverExecutionGroupSession,
+  validateExecutionGroupAdmission,
+} from '../orchestration/execution-group-planner.ts';
+import {parseTasksMarkdown} from '../orchestration/spec-task-graph.ts';
 import {nativeScope} from '../providers/native-usage.ts';
 import {extractAtoms} from '../spec-workflow/requirement-trace.ts';
 import {
@@ -164,8 +178,9 @@ import {
   mkdirSync,
   readFileSync,
   realpathSync,
+  writeFileSync,
 } from 'node:fs';
-import {isAbsolute, join, relative, sep} from 'node:path';
+import {isAbsolute, join, relative, resolve, sep} from 'node:path';
 import type {
   TwinWorkflowGraph,
   TwinCheckpointNode,
@@ -243,10 +258,166 @@ export interface ChiefThreadToolContext {
   readonly invocationSource: ChiefToolContext;
 }
 
+export interface ExecutionGroupCardSpec {
+  readonly taskId: string;
+  readonly orchTaskId?: string;
+  readonly taskCode?: string;
+  readonly title: string;
+  readonly goal: string;
+  readonly owner: string;
+  readonly deps?: readonly string[];
+  readonly fileScope: readonly string[];
+  readonly verifyCommand: string;
+  readonly checkpointId?: string | null;
+  readonly executionGroupId?: string | null;
+  readonly verifier?: string;
+  readonly qualityStage?: 'coding' | 'review' | 'system' | 'acceptance' | 'qa';
+}
+
+export interface RunExecutionGroupInput {
+  readonly repoId: string;
+  readonly sessionId?: string;
+  readonly runId?: string;
+  readonly workflowId?: string | null;
+  readonly changeId?: string | null;
+  readonly tasksMdPath?: string | null;
+  readonly botId: string;
+  readonly executionGroupId?: string | null;
+  readonly taskIds?: readonly string[];
+  readonly cards?: readonly ExecutionGroupCardSpec[];
+  readonly title?: string;
+  readonly goal?: string;
+  readonly priority?: 'urgent' | 'high' | 'medium' | 'low';
+  readonly specVersion?: string;
+  readonly contextRolloverThreshold?: number;
+  readonly allowInPlaceRepair?: boolean;
+  readonly outboxFencing?: DispatchOutboxFencing;
+  readonly gatewayOverride?: Pick<ModelGatewayEngine, 'invokeAgentModel'>;
+  readonly contextRatioProvider?: (info: {
+    readonly threadId: string;
+    readonly cardIndex: number;
+    readonly taskId: string;
+    readonly dispatchId: string;
+    readonly observedRatio: number | null;
+  }) => number | null | undefined;
+}
+
+export interface ExecutionGroupCardRunRecord {
+  readonly taskId: string;
+  readonly orchTaskId: string;
+  readonly taskCode: string;
+  readonly groupSeq: number;
+  readonly dispatchId: string;
+  readonly followUpOfDispatchId: string | null;
+  readonly status: 'completed' | 'suspended' | 'failed';
+  readonly checkpointId: string | null;
+  readonly commitSha: string | null;
+  readonly providerSessionId: string | null;
+  readonly contextRatio: number | null;
+  readonly verifyCommand: string;
+  readonly tasksMdChecked: boolean;
+  readonly error?: string | null;
+  readonly suspendedQuestionId?: string | null;
+}
+
+export interface ExecutionGroupSessionRolloverRecord {
+  readonly afterTaskId: string;
+  readonly afterGroupSeq: number;
+  readonly afterCheckpointId: string;
+  readonly baselineCommitSha: string;
+  readonly previousProviderSessionId: string | null;
+  readonly contextRatio: number;
+  readonly threshold: number;
+}
+
+export interface RunExecutionGroupResult {
+  readonly executionGroupId: string;
+  readonly runId: string;
+  readonly threadId: string;
+  readonly worktreePath: string;
+  readonly branch: string;
+  readonly baselineCommitSha: string;
+  readonly status: ExecutionGroupStatus;
+  readonly groupRecord: OrchExecutionGroupRecord;
+  readonly cards: readonly ExecutionGroupCardRunRecord[];
+  readonly sessionRollovers: readonly ExecutionGroupSessionRolloverRecord[];
+  readonly rollbackCommitSha: string | null;
+  readonly rollbackCheckpointId: string | null;
+  readonly skippedTaskIds: readonly string[];
+  readonly suspendedEscalation?: {
+    readonly taskId: string;
+    readonly dispatchId: string;
+    readonly questionId: string;
+    readonly kind: string;
+    readonly content: string;
+  };
+}
+
+export function ensureChiefThreadExecutionGroupSchema(db: DatabaseSync): void {
+  const cols = new Set(
+    (
+      db.prepare('PRAGMA table_info(chief_threads)').all() as Array<{
+        name: string;
+      }>
+    ).map(row => row.name),
+  );
+  if (!cols.has('execution_group_id')) {
+    db.exec('ALTER TABLE chief_threads ADD COLUMN execution_group_id TEXT');
+  }
+  if (!cols.has('bound_task_ids_json')) {
+    db.exec('ALTER TABLE chief_threads ADD COLUMN bound_task_ids_json TEXT');
+  }
+}
+
+export function syncTasksMarkdownCheckbox(input: {
+  readonly tasksMdPath: string;
+  readonly taskCode: string;
+  readonly changeId?: string;
+  readonly checked?: boolean;
+}): {readonly updated: boolean; readonly lineNumber: number | null} {
+  if (!existsSync(input.tasksMdPath)) {
+    return {updated: false, lineNumber: null};
+  }
+  const raw = readFileSync(input.tasksMdPath, 'utf8');
+  const parsed = parseTasksMarkdown(raw, input.changeId);
+  const targetCode = input.taskCode.trim();
+  const matched =
+    parsed.tasks.find(t => t.id === targetCode) ??
+    (() => {
+      const ci = parsed.tasks.filter(
+        t => t.id.toLowerCase() === targetCode.toLowerCase(),
+      );
+      return ci.length === 1 ? ci[0] : undefined;
+    })();
+  if (!matched) {
+    return {updated: false, lineNumber: null};
+  }
+  const checked = input.checked ?? true;
+  if (matched.checked === checked) {
+    return {updated: false, lineNumber: matched.lineNumber};
+  }
+  const segments = raw.split(/(\r?\n)/);
+  const lineIdx = (matched.lineNumber - 1) * 2;
+  const line = segments[lineIdx];
+  if (line === undefined) {
+    return {updated: false, lineNumber: null};
+  }
+  const nextLine = checked
+    ? line.replace(/^(\s*[-*+]\s*)\[ \]/, '$1[x]')
+    : line.replace(/^(\s*[-*+]\s*)\[[xX]\]/, '$1[ ]');
+  if (nextLine === line) {
+    return {updated: false, lineNumber: matched.lineNumber};
+  }
+  segments[lineIdx] = nextLine;
+  writeFileSync(input.tasksMdPath, segments.join(''), 'utf8');
+  return {updated: true, lineNumber: matched.lineNumber};
+}
+
 const initialized = new WeakSet<ForgeStore>();
 const integrationLocks = new WorktreeLockManager();
 function schema(store: ForgeStore) {
   if (initialized.has(store)) return;
+  ensureChiefThreadExecutionGroupSchema(store.db);
   store.db.exec(`
     UPDATE chief_threads SET status='paused', operation=NULL, terminal_id=NULL,
       error='运行时中断，需重新核对工作树'
@@ -286,6 +457,26 @@ function loadRow(r: Row) {
     terminalId: typeof r.terminal_id === 'string' ? r.terminal_id : null,
     targetFiles: JSON.parse(String(r.scope_json)) as string[],
     baseCommit: String(r.base_commit ?? ''),
+    executionGroupId:
+      typeof r.execution_group_id === 'string' && r.execution_group_id
+        ? r.execution_group_id
+        : null,
+    boundTaskIds: (() => {
+      if (
+        typeof r.bound_task_ids_json !== 'string' ||
+        !r.bound_task_ids_json.trim()
+      ) {
+        return [] as string[];
+      }
+      try {
+        const parsed: unknown = JSON.parse(r.bound_task_ids_json);
+        return Array.isArray(parsed)
+          ? parsed.filter((item): item is string => typeof item === 'string')
+          : [];
+      } catch {
+        return [] as string[];
+      }
+    })(),
     operation: typeof r.operation === 'string' ? r.operation : null,
     error: typeof r.error === 'string' ? r.error : null,
     createdAt: String(r.created_at || r.updated_at),
@@ -1011,7 +1202,7 @@ export function resumeChiefThreadQueue(
 export async function waitForChiefThreadQueue(store: ForgeStore) {
   await queueRuns.get(store);
 }
-export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
+function createChiefThreadScope(ctx: ChiefThreadToolContext) {
   const {store, master, runner, worktrees, invocationSource} = ctx;
   const shutdown = executionBudget(store).shutdownSignal;
   const source = {
@@ -6074,6 +6265,136 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     return candidates[0]!;
   }
 
+  function matchHandoffGroup(
+    workspacePath: string,
+    sessionId: string,
+    botId: string,
+    options: {
+      readonly taskIds?: readonly string[];
+      readonly executionGroupId?: string | null;
+      readonly scope?: readonly string[];
+    },
+  ) {
+    const allFrozen = master.specWorkflows.frozenThreadTasks(
+      workspacePath,
+      sessionId,
+    );
+    const ownerMatches = (owner: string) =>
+      owner === botId ||
+      (botId === 'chief-supervisor' && owner === 'core-builder');
+
+    let requestedIds = options.taskIds?.filter(Boolean) ?? [];
+    if (requestedIds.length === 0 && options.executionGroupId?.trim()) {
+      const targetGroupId = options.executionGroupId.trim();
+      for (const wf of master.specWorkflows.listWorkflows(workspacePath)) {
+        if (!wf.freezeManifest) continue;
+        const tasksFile = join(
+          workspacePath,
+          'docs',
+          'changes',
+          wf.changeId,
+          'tasks.md',
+        );
+        if (!existsSync(tasksFile)) continue;
+        const parsed = parseTasksMarkdown(
+          readFileSync(tasksFile, 'utf8'),
+          wf.changeId,
+        );
+        const planned = planCohesiveExecutionGroups(parsed.tasks, {
+          autoGroup: true,
+        });
+        const matchedGroup = planned.groups.find(g => g.id === targetGroupId);
+        if (!matchedGroup) continue;
+        const codeToTaskId = new Map<string, string>();
+        for (const t of allFrozen) {
+          if (t.workflowId === wf.id) {
+            codeToTaskId.set(t.code, t.taskId);
+          }
+        }
+        requestedIds = matchedGroup.taskIds
+          .map(code => codeToTaskId.get(code))
+          .filter((id): id is string => Boolean(id));
+        if (requestedIds.length === matchedGroup.taskIds.length) break;
+      }
+    }
+
+    if (requestedIds.length === 0) {
+      deny('无法匹配执行组内的冻结任务，请核实 taskIds 或 executionGroupId。');
+    }
+
+    const matched = requestedIds.map(id => {
+      const found = allFrozen.find(t => t.taskId === id || t.code === id);
+      if (!found) {
+        deny(`冻结交接列表中未找到任务 ${id}。`);
+      }
+      if (!ownerMatches(found.owner)) {
+        deny(
+          `执行组禁止跨负责角色合并：任务 ${found.code} 归属 ${found.owner}，与 ${botId} 不一致。`,
+        );
+      }
+      return found;
+    });
+
+    const first = matched[0]!;
+    if (
+      matched.some(
+        m => m.workflowId !== first.workflowId || m.frozenAt !== first.frozenAt,
+      )
+    ) {
+      deny('执行组内所有子卡必须属于同一冻结工作流版本。');
+    }
+
+    if (options.scope?.length) {
+      const unionScope = new Set(matched.flatMap(m => m.scope));
+      if (!options.scope.every(path => unionScope.has(path))) {
+        deny('执行组授权文件范围超出所选子卡冻结范围。');
+      }
+    }
+
+    const wf = master.specWorkflows.getWorkflow(first.workflowId);
+    const frozenTasksFile = join(
+      workspacePath,
+      'docs',
+      'changes',
+      wf.changeId,
+      'tasks.md',
+    );
+    const parsedFrozen = existsSync(frozenTasksFile)
+      ? parseTasksMarkdown(readFileSync(frozenTasksFile, 'utf8'), wf.changeId)
+      : {tasks: []};
+    const parsedByCode = new Map(parsedFrozen.tasks.map(t => [t.id, t]));
+    const completedCodes = new Set(
+      parsedFrozen.tasks.filter(t => t.checked).map(t => t.id),
+    );
+    const admission = validateExecutionGroupAdmission(
+      matched.map((item, idx) => {
+        const mdRow = parsedByCode.get(item.code);
+        return {
+          id: item.code,
+          title: mdRow?.title ?? item.code,
+          owner: item.owner,
+          deps: mdRow?.deps ?? [],
+          scope: item.scope,
+          executionGroupId: mdRow?.executionGroupId,
+          checkpointId: mdRow?.checkpointId,
+          verifyCommand: mdRow?.verifyCommand,
+          lineNumber: mdRow?.lineNumber ?? idx + 1,
+          verifier: mdRow?.verifier,
+        };
+      }),
+      {
+        expectedOwnerBotId: first.owner,
+        completedTaskIds: completedCodes,
+      },
+    );
+    if (!admission.ok) {
+      deny(admission.reason ?? '执行组冻结交接准入校验未通过。');
+    }
+
+    const matchedByCode = new Map(matched.map(m => [m.code, m]));
+    return admission.orderedTasks.map(t => matchedByCode.get(t.id)!);
+  }
+
   function resolveHandoff(
     workspacePath: string,
     sessionId: string,
@@ -6158,15 +6479,63 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     return {binding, frozen};
   }
 
-  async function runBoundCoding<T>(thread: Thread, run: () => Promise<T>) {
+  async function runBoundCoding<T>(
+    thread: Thread,
+    run: () => Promise<T>,
+    groupBinding?: {
+      readonly executionGroupId?: string | null;
+      readonly groupSeq?: number | null;
+      readonly followUpOfDispatchId?: string | null;
+      readonly taskId?: string;
+      readonly taskCode?: string | null;
+      readonly checkpointId?: string | null;
+      readonly hasMoreGroupCards?: boolean;
+    },
+  ) {
     const row = sql
-      .prepare('SELECT orca_task_id,dispatch_id FROM chief_threads WHERE id=?')
+      .prepare(
+        'SELECT orca_task_id,dispatch_id,execution_group_id FROM chief_threads WHERE id=?',
+      )
       .get(thread.id);
-    let task =
-      typeof row?.orca_task_id === 'string'
-        ? master.orchestration.getTask(row.orca_task_id)
+    const activeTaskId =
+      groupBinding?.taskId ??
+      (typeof row?.orca_task_id === 'string' ? row.orca_task_id : null);
+    let task = activeTaskId ? master.orchestration.getTask(activeTaskId) : null;
+    if (activeTaskId && !task) deny('原编排任务不存在。');
+    const activeExecutionGroupId =
+      groupBinding?.executionGroupId ??
+      (typeof row?.execution_group_id === 'string' && row.execution_group_id
+        ? row.execution_group_id
+        : null);
+    const hydratedGroup =
+      !groupBinding && activeExecutionGroupId
+        ? master.orchestration.getExecutionGroup(activeExecutionGroupId)
         : null;
-    if (row?.orca_task_id && !task) deny('原编排任务不存在。');
+    const effectiveGroupSeq =
+      groupBinding?.groupSeq ??
+      (hydratedGroup ? hydratedGroup.currentIndex + 1 : null);
+    const effectiveFollowUpOfDispatchId =
+      groupBinding?.followUpOfDispatchId ??
+      (hydratedGroup && hydratedGroup.currentIndex > 0
+        ? (hydratedGroup.cardStates[hydratedGroup.currentIndex - 1]
+            ?.dispatchId ?? null)
+        : null);
+    const effectiveHasMoreGroupCards =
+      groupBinding?.hasMoreGroupCards ??
+      (hydratedGroup
+        ? hydratedGroup.currentIndex + 1 < hydratedGroup.taskIds.length
+        : undefined);
+    const effectiveCheckpointId =
+      groupBinding?.checkpointId ??
+      (hydratedGroup
+        ? (hydratedGroup.cardStates[hydratedGroup.currentIndex]?.checkpointId ??
+          null)
+        : null);
+    const effectiveTaskCode =
+      groupBinding?.taskCode ??
+      (hydratedGroup
+        ? (hydratedGroup.taskIds[hydratedGroup.currentIndex] ?? null)
+        : null);
     const repo = store.getRepository(thread.repoId);
     if (
       repo &&
@@ -6288,6 +6657,9 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       assigneeHandle: workerHandle,
       appThreadId: thread.id,
       worktreePath: thread.worktreePath,
+      executionGroupId: activeExecutionGroupId,
+      groupSeq: effectiveGroupSeq,
+      followUpOfDispatchId: effectiveFollowUpOfDispatchId,
       immediateStart: true,
       enqueueOutbox: false,
       retryFailed: task.status === 'failed',
@@ -6306,8 +6678,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         dispatchId: dispatch.id,
       });
     sql
-      .prepare('UPDATE chief_threads SET dispatch_id=? WHERE id=?')
-      .run(dispatch.id, thread.id);
+      .prepare(
+        'UPDATE chief_threads SET dispatch_id=?, orca_task_id=?, execution_group_id=COALESCE(?, execution_group_id) WHERE id=?',
+      )
+      .run(dispatch.id, task.id, activeExecutionGroupId, thread.id);
     const boundary = Number(
       sql
         .prepare(
@@ -6371,7 +6745,13 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         const compactReceipt = buildCompactDispatchReceipt({
           dispatchId: dispatch.id,
           taskId: task.id,
-          taskCode: frozen?.taskId ?? extractTaskCodeFromText(task.title),
+          taskCode:
+            effectiveTaskCode ??
+            frozen?.taskId ??
+            extractTaskCodeFromText(task.title),
+          executionGroupId: activeExecutionGroupId,
+          checkpointId: effectiveCheckpointId,
+          hasMoreGroupCards: effectiveHasMoreGroupCards,
           threadId: thread.id,
           assigneeBotId: bot.botId,
           outcome: 'succeeded',
@@ -6421,6 +6801,9 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         payload: {
           taskId: task.id,
           dispatchId: dispatch.id,
+          executionGroupId: activeExecutionGroupId,
+          groupSeq: effectiveGroupSeq,
+          checkpointId: effectiveCheckpointId,
           outcome: 'succeeded',
           commitSha: candidate.commitSha,
           verifiedCommands: candidate.verification.command
@@ -6507,7 +6890,12 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         const failedReceipt = buildCompactDispatchReceipt({
           dispatchId: dispatch.id,
           taskId: task.id,
-          taskCode: frozen?.taskId ?? extractTaskCodeFromText(task.title),
+          taskCode:
+            effectiveTaskCode ??
+            frozen?.taskId ??
+            extractTaskCodeFromText(task.title),
+          executionGroupId: activeExecutionGroupId,
+          checkpointId: effectiveCheckpointId,
           threadId: thread.id,
           assigneeBotId: bot.botId,
           outcome: failOutcome,
@@ -8096,9 +8484,1279 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     return false;
   }
 
-  return {
+  function deriveChangeIdFromTasksMdPath(
+    repoLocalPath: string,
+    tasksMdPath: string | null,
+  ): string | null {
+    if (!tasksMdPath) return null;
+    const rel = normalizeRepoPath(relative(repoLocalPath, tasksMdPath));
+    const m = /^docs\/changes\/([^/]+)\/tasks\.md$/i.exec(rel);
+    return m?.[1]?.trim() || null;
+  }
+
+  async function resetWorktreeCleanly(
+    targetWorktreePath: string,
+    mainRepoPath: string,
+    commitSha: string,
+  ): Promise<void> {
+    const cleanSha = commitSha.trim();
+    if (!/^[a-f0-9]{40,64}$/i.test(cleanSha)) {
+      conflict(`回退目标提交 SHA 非法：${commitSha}`);
+    }
+    const wtReal = realpathSync(targetWorktreePath);
+    const mainReal = realpathSync(mainRepoPath);
+    const sameReal = (a: string, b: string) =>
+      process.platform === 'win32'
+        ? a.toLowerCase() === b.toLowerCase()
+        : a === b;
+    if (sameReal(wtReal, mainReal)) {
+      conflict(
+        '拒绝在主仓库根目录直接执行 git reset --hard；仅允许在隔离工作树内回退。',
+      );
+    }
+    const topLevel = realpathSync(
+      (await git.git(wtReal, ['rev-parse', '--show-toplevel'])).trim(),
+    );
+    if (sameReal(topLevel, mainReal)) {
+      conflict('目标工作树解析为主仓库根路径，已中止重置操作。');
+    }
+    await git.git(wtReal, ['reset', '--hard', cleanSha]);
+    await git.git(wtReal, ['clean', '-fd']);
+    const verifiedHead = (await git.git(wtReal, ['rev-parse', 'HEAD'])).trim();
+    if (verifiedHead !== cleanSha) {
+      conflict(
+        `工作树回退后 HEAD (${verifiedHead}) 与目标检查点 (${cleanSha}) 不一致。`,
+      );
+    }
+  }
+
+  async function runExecutionGroup(
+    input: RunExecutionGroupInput,
+  ): Promise<RunExecutionGroupResult> {
+    const repoId = normalizeAuthorizedRepoId(input.repoId) ?? input.repoId;
+    access(repoId);
+    const repo = store.getRepository(repoId);
+    if (!repo) deny('仅允许已登记的真实工程。');
+    const sessions = benchmarkModelLocked()
+      ? store.v4.listSessions('benchmark')
+      : store.v4.listWorkspaceSessions();
+    const sess =
+      (input.sessionId
+        ? store.v4.getSession(input.sessionId)
+        : store.v4.getSession(source.sourceSessionId)) ??
+      sessions.find(s => s.repoId === repoId);
+    if (!sess) deny('找不到执行组所属项目会话。');
+
+    const bot = resolveBotIdentity(input.botId);
+    const effectiveTasksMdPath =
+      input.tasksMdPath?.trim() ||
+      (input.changeId
+        ? join(repo.localPath, 'docs', 'changes', input.changeId, 'tasks.md')
+        : existsSync(join(repo.localPath, 'tasks.md'))
+          ? join(repo.localPath, 'tasks.md')
+          : null);
+    const effectiveChangeId =
+      input.changeId?.trim() ||
+      deriveChangeIdFromTasksMdPath(repo.localPath, effectiveTasksMdPath);
+
+    let resolvedCards: ExecutionGroupCardSpec[] = input.cards
+      ? [...input.cards]
+      : [];
+    const preCompletedCodes = new Set<string>();
+    if (effectiveTasksMdPath && existsSync(effectiveTasksMdPath)) {
+      const parsedMd = parseTasksMarkdown(
+        readFileSync(effectiveTasksMdPath, 'utf8'),
+        effectiveChangeId ?? undefined,
+      );
+      for (const t of parsedMd.tasks) {
+        if (t.checked) preCompletedCodes.add(t.id);
+      }
+      if (resolvedCards.length === 0) {
+        const planned = planCohesiveExecutionGroups(parsedMd.tasks, {
+          autoGroup: true,
+        });
+        let selectedTasks = parsedMd.tasks;
+        if (input.taskIds?.length) {
+          const wanted = new Set(input.taskIds);
+          selectedTasks = parsedMd.tasks.filter(t => wanted.has(t.id));
+        } else if (input.executionGroupId?.trim()) {
+          const target = planned.groups.find(
+            g => g.id === input.executionGroupId?.trim(),
+          );
+          if (target) {
+            selectedTasks = target.tasks;
+          } else {
+            selectedTasks = parsedMd.tasks.filter(
+              t => t.executionGroupId === input.executionGroupId?.trim(),
+            );
+          }
+        }
+        resolvedCards = selectedTasks.map(item => ({
+          taskId: item.id,
+          taskCode: item.id,
+          title: item.title,
+          goal: `Implement task ${item.id}: ${item.title}`,
+          owner: item.owner.trim(),
+          deps: item.deps,
+          fileScope: item.scope ?? [],
+          verifyCommand: item.verifyCommand || repo.verifyCommand,
+          checkpointId: item.checkpointId,
+          executionGroupId: item.executionGroupId,
+          verifier: item.verifier,
+        }));
+      }
+    }
+
+    if (resolvedCards.length === 0) {
+      conflict('执行组至少需要 1 张有效任务卡。');
+    }
+
+    const preliminaryGroupId =
+      input.executionGroupId?.trim() ||
+      resolvedCards[0]!.executionGroupId?.trim() ||
+      null;
+    const preExistingGroup = preliminaryGroupId
+      ? master.orchestration.getExecutionGroup(preliminaryGroupId)
+      : null;
+    const runId =
+      input.runId?.trim() ||
+      (preExistingGroup?.status === 'suspended'
+        ? preExistingGroup.runId
+        : null) ||
+      ensureSessionOrchRun({
+        id: sess.id,
+        title: input.title || sess.title || 'ExecutionGroup Run',
+      }).id;
+    for (const existingTask of master.orchestration.listTasks(runId)) {
+      if (existingTask.status === 'completed') {
+        preCompletedCodes.add(existingTask.id);
+      }
+    }
+
+    const admission = validateExecutionGroupAdmission(
+      resolvedCards.map((c, idx) => ({
+        id: c.taskId,
+        title: c.title,
+        owner: c.owner,
+        deps: c.deps ?? [],
+        scope: c.fileScope,
+        executionGroupId: c.executionGroupId,
+        checkpointId: c.checkpointId,
+        verifyCommand: c.verifyCommand,
+        lineNumber: idx + 1,
+        verifier: c.verifier,
+        qualityStage: c.qualityStage,
+      })),
+      {
+        expectedOwnerBotId: bot.botId,
+        completedTaskIds: preCompletedCodes,
+      },
+    );
+    if (!admission.ok) {
+      conflict(admission.reason ?? '执行组准入校验未通过。');
+    }
+
+    const cardById = new Map(resolvedCards.map(c => [c.taskId, c]));
+    const orderedCards = admission.orderedTasks.map(t => cardById.get(t.id)!);
+    for (const card of orderedCards) {
+      validatePaths(card.fileScope);
+      if (card.fileScope.length === 0) {
+        conflict(`任务卡 ${card.taskId} 缺少有效授权文件范围 fileScope。`);
+      }
+    }
+
+    const groupId =
+      input.executionGroupId?.trim() ||
+      orderedCards[0]!.executionGroupId?.trim() ||
+      (orderedCards.length === 1
+        ? `SG-${orderedCards[0]!.taskId}`
+        : `EG-${randomUUID().slice(0, 8)}`);
+
+    const existingGroup = master.orchestration.getExecutionGroup(groupId);
+    const resumingSuspended =
+      existingGroup !== null &&
+      existingGroup.status === 'suspended' &&
+      Boolean(existingGroup.threadId) &&
+      Boolean(existingGroup.worktreePath);
+
+    const cardToOrchTaskId = new Map<string, string>();
+    if (resumingSuspended && existingGroup?.threadId) {
+      const existingThread = get(existingGroup.threadId);
+      // Reuse the original orch_tasks mapping persisted on chief_threads / cardStates
+      // so resumption never creates orphan tasks or breaks DAG dependency chains.
+      for (let k = 0; k < existingGroup.taskIds.length; k += 1) {
+        const gidTaskCode = existingGroup.taskIds[k]!;
+        const fromBound = existingThread.boundTaskIds[k];
+        if (fromBound && master.orchestration.getTask(fromBound)) {
+          cardToOrchTaskId.set(gidTaskCode, fromBound);
+          continue;
+        }
+        const fromDispatchId = existingGroup.cardStates[k]?.dispatchId;
+        const fromDispatch = fromDispatchId
+          ? master.orchestration.getDispatch(fromDispatchId)
+          : null;
+        if (fromDispatch && master.orchestration.getTask(fromDispatch.taskId)) {
+          cardToOrchTaskId.set(gidTaskCode, fromDispatch.taskId);
+        }
+      }
+    }
+    for (const card of orderedCards) {
+      if (card.orchTaskId && !cardToOrchTaskId.has(card.taskId)) {
+        const existing = master.orchestration.getTask(card.orchTaskId);
+        if (!existing || existing.runId !== runId) {
+          conflict(
+            `任务卡 ${card.taskId} 绑定的 orchTaskId ${card.orchTaskId} 不属于当前 Run。`,
+          );
+        }
+        cardToOrchTaskId.set(card.taskId, existing.id);
+      }
+    }
+    for (let i = 0; i < orderedCards.length; i += 1) {
+      const card = orderedCards[i]!;
+      if (cardToOrchTaskId.has(card.taskId)) continue;
+      const mappedDeps = (card.deps ?? [])
+        .map(dep => cardToOrchTaskId.get(dep) ?? dep)
+        .filter(dep => Boolean(master.orchestration.getTask(dep)));
+      if (mappedDeps.length === 0 && i > 0) {
+        const prevOrchId = cardToOrchTaskId.get(orderedCards[i - 1]!.taskId);
+        if (prevOrchId) mappedDeps.push(prevOrchId);
+      }
+      const createdTask = master.orchestration.createTask({
+        runId,
+        title: `[${card.taskCode ?? card.taskId}] ${card.title}`,
+        spec: card.goal,
+        deps: mappedDeps,
+      });
+      cardToOrchTaskId.set(card.taskId, createdTask.id);
+    }
+
+    const orderedOrchTaskIds = orderedCards.map(c =>
+      cardToOrchTaskId.get(c.taskId)!,
+    );
+    const unionScope = [...new Set(orderedCards.flatMap(c => c.fileScope))];
+
+    let threadId: string;
+    let worktreePath: string;
+    let branchName: string;
+    let baselineCommitSha: string;
+    let stateMachine: ExecutionGroupStateMachine;
+    let resumeSuspendedDispatchId: string | null = null;
+
+    if (resumingSuspended && existingGroup) {
+      threadId = existingGroup.threadId!;
+      const existingThread = get(threadId);
+      worktreePath = existingThread.worktreePath;
+      branchName = existingThread.branch;
+      baselineCommitSha =
+        existingGroup.baselineCommitSha ?? existingThread.baseCommit;
+      stateMachine = ExecutionGroupStateMachine.fromRecord(existingGroup);
+      const currentCard = stateMachine.currentCard();
+      if (currentCard) {
+        resumeSuspendedDispatchId = currentCard.dispatchId;
+        if (resumeSuspendedDispatchId) {
+          const unresolved =
+            master.commands.escalations.findPendingEscalationForDispatch(
+              resumeSuspendedDispatchId,
+            );
+          if (unresolved) {
+            conflict(
+              `执行组 ${groupId} 在任务 ${currentCard.taskId} 上的升级请求 (${unresolved.questionId}) 尚未决议，暂不可恢复执行。`,
+            );
+          }
+        }
+        stateMachine.resumeSuspendedCard(currentCard.taskId);
+      }
+    } else {
+      if (!existsSync(join(repo.localPath, '.git'))) {
+        await worktrees.ensureGitRepoInitialized(
+          repo.localPath,
+          'harnessless/bootstrap',
+        );
+      } else {
+        try {
+          await git.git(repo.localPath, ['rev-parse', '--verify', 'HEAD']);
+        } catch {
+          await worktrees.ensureGitRepoInitialized(
+            repo.localPath,
+            'harnessless/bootstrap',
+          );
+        }
+      }
+      mkdirSync(root, {recursive: true});
+      threadId = `chief-eg-${createHash('sha256')
+        .update(
+          JSON.stringify([runId, groupId, orderedOrchTaskIds, Date.now()]),
+        )
+        .digest('hex')
+        .slice(0, 16)}`;
+
+      const handle = await worktrees.provisionWorktree({
+        checkout: 'full',
+        repoPath: repo.localPath,
+        repoId: repo.id,
+        worktreesRoot: root,
+        changeCode: threadId,
+        changeId: threadId,
+      });
+      worktreePath = handle.worktreePath;
+      branchName = handle.branchName;
+      baselineCommitSha = handle.baseCommitSha;
+
+      const createdAt = now();
+      sql
+        .prepare(
+          `INSERT INTO chief_threads(
+            id, session_id, repo_id, source_session_id, source_post_id, channel_id,
+            bot_id, thread_kind, slot, title, goal, mode, priority, status,
+            branch, worktree_path, scope_json, base_commit, orca_task_id,
+            execution_group_id, bound_task_ids_json, operation, created_at, updated_at
+          ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        )
+        .run(
+          threadId,
+          sess.id,
+          repo.id,
+          source.sourceSessionId,
+          source.sourcePostId,
+          source.channelId,
+          bot.botId,
+          'engineering',
+          '',
+          input.title?.trim() || `${groupId} (${orderedCards.length} cards)`,
+          input.goal?.trim() || orderedCards.map(c => c.goal).join('\n'),
+          'single_worker',
+          input.priority ?? 'medium',
+          'running',
+          branchName,
+          worktreePath,
+          JSON.stringify(unionScope),
+          baselineCommitSha,
+          orderedOrchTaskIds[0]!,
+          groupId,
+          JSON.stringify(orderedOrchTaskIds),
+          null,
+          createdAt,
+          createdAt,
+        );
+      await serverCheckpoint(
+        get(threadId),
+        'base',
+        `执行组 ${groupId} 初始基线`,
+        baselineCommitSha,
+      );
+      const groupRec =
+        existingGroup ??
+        master.orchestration.createExecutionGroup({
+          id: groupId,
+          runId,
+          workflowId: input.workflowId ?? null,
+          ownerBotId: bot.botId,
+          threadId,
+          worktreePath,
+          taskIds: orderedCards.map(c => c.taskId),
+          currentIndex: 0,
+          status: 'running',
+          baselineCommitSha,
+        });
+      master.orchestration.updateExecutionGroup(groupRec.id, {
+        threadId,
+        worktreePath,
+        baselineCommitSha,
+        status: 'running',
+      });
+      stateMachine = ExecutionGroupStateMachine.fromRecord(
+        master.orchestration.getExecutionGroup(groupRec.id)!,
+      );
+    }
+
+    const outboxFencing = input.outboxFencing ?? new DispatchOutboxFencing(sql);
+    const rolloverThreshold =
+      input.contextRolloverThreshold ?? DEFAULT_CONTEXT_ROLLOVER_THRESHOLD;
+    const allowInPlaceRepair = input.allowInPlaceRepair ?? true;
+    const specVersion = input.specVersion?.trim() || '1.0.0';
+    const providerKey = cliToProviderKey(bot.primaryCli);
+    const workerHandle = `bot:${bot.botId}:${threadId.slice(-6)}`;
+    const cardRuns: ExecutionGroupCardRunRecord[] = [];
+    const sessionRollovers: ExecutionGroupSessionRolloverRecord[] = [];
+    let rollbackCommitSha: string | null = null;
+    let rollbackCheckpointId: string | null = null;
+    let skippedTaskIds: readonly string[] = [];
+    let suspendedEscalation: RunExecutionGroupResult['suspendedEscalation'];
+    let rolledOverBeforeCurrentCard = false;
+
+    const persistStateMachine = () => {
+      master.orchestration.updateExecutionGroup(groupId, {
+        threadId,
+        worktreePath,
+        currentIndex: stateMachine.currentIndex,
+        status: stateMachine.status,
+        baselineCommitSha: stateMachine.baselineCommitSha,
+        cardStates: stateMachine.getCardStates(),
+      });
+    };
+
+    const readPersistedProviderSession = (): {
+      readonly providerSessionId: string | null;
+      readonly modelLabel: string | null;
+      readonly worktreePath: string | null;
+      readonly botId: string | null;
+    } => {
+      const row = sql
+        .prepare(
+          'SELECT provider_session_id, model_label, worktree_path, bot_id FROM chief_threads WHERE id=?',
+        )
+        .get(threadId) as
+        | {
+            provider_session_id?: string | null;
+            model_label?: string | null;
+            worktree_path?: string | null;
+            bot_id?: string | null;
+          }
+        | undefined;
+      return {
+        providerSessionId: row?.provider_session_id?.trim() || null,
+        modelLabel: row?.model_label?.trim() || null,
+        worktreePath: row?.worktree_path?.trim() || null,
+        botId: row?.bot_id?.trim() || null,
+      };
+    };
+
+    const readHeartbeatRatio = (): number | null => {
+      try {
+        const hb = sql
+          .prepare(
+            'SELECT context_ratio FROM chief_heartbeat_threads WHERE id=?',
+          )
+          .get(threadId) as {context_ratio?: unknown} | undefined;
+        return typeof hb?.context_ratio === 'number' &&
+          Number.isFinite(hb.context_ratio)
+          ? hb.context_ratio
+          : null;
+      } catch {
+        return null;
+      }
+    };
+
+    const samePathCheck = (left: string | null, right: string | null) => {
+      if (!left || !right) return false;
+      const a = resolve(left);
+      const b = resolve(right);
+      return process.platform === 'win32'
+        ? a.toLowerCase() === b.toLowerCase()
+        : a === b;
+    };
+
+    const startIndex = stateMachine.currentIndex;
+    try {
+      for (let idx = startIndex; idx < orderedCards.length; idx += 1) {
+        const card = orderedCards[idx]!;
+        const orchTaskId = cardToOrchTaskId.get(card.taskId)!;
+        const taskCode = card.taskCode ?? card.taskId;
+        const groupSeq = idx + 1;
+        const isLastCard = idx === orderedCards.length - 1;
+        const prevDispatchId = stateMachine.previousDispatchId();
+        const lastPassingCommitSha =
+          stateMachine.rollbackTargetCommitSha() ?? baselineCommitSha;
+        const lastPassingCheckpointId =
+          stateMachine.lastPassingCard()?.checkpointId ?? 'base';
+        const isResumingThisCard =
+          resumingSuspended &&
+          idx === startIndex &&
+          Boolean(resumeSuspendedDispatchId);
+
+        if (isResumingThisCard && resumeSuspendedDispatchId) {
+          master.orchestration.reopenSuspendedTaskForResume(
+            orchTaskId,
+            resumeSuspendedDispatchId,
+          );
+          await resetWorktreeCleanly(
+            worktreePath,
+            repo.localPath,
+            lastPassingCommitSha,
+          );
+        }
+
+        const orchTask = master.orchestration.getTask(orchTaskId);
+        if (!orchTask) {
+          conflict(
+            `找不到任务卡 ${card.taskId} 对应的编排任务 ${orchTaskId}。`,
+          );
+        }
+
+        const {dispatch, dispatchCapability} =
+          master.orchestration.dispatchTask({
+            runId,
+            taskId: orchTaskId,
+            providerKey,
+            assigneeHandle: workerHandle,
+            appThreadId: threadId,
+            worktreePath,
+            executionGroupId: groupId,
+            groupSeq,
+            followUpOfDispatchId: prevDispatchId,
+            immediateStart: true,
+            enqueueOutbox: false,
+            retryFailed: orchTask.status === 'failed',
+          });
+
+        let fenced;
+        try {
+          fenced = outboxFencing.enqueueDispatch({
+            dispatchId: dispatch.id,
+            runId,
+            taskId: orchTaskId,
+            fileScope: card.fileScope,
+            specVersion,
+            worktreePath,
+            executionGroupId: groupId,
+            groupSeq,
+            followUpOfDispatchId: prevDispatchId,
+            retryOfDispatchId: isResumingThisCard
+              ? resumeSuspendedDispatchId
+              : null,
+          });
+          outboxFencing.markRunning(fenced.dispatchId);
+        } catch (fenceError) {
+          const msg =
+            fenceError instanceof Error
+              ? fenceError.message
+              : String(fenceError);
+          master.orchestration.failDispatch(dispatch.id, msg, 'launch');
+          persistStateMachine();
+          throw fenceError;
+        }
+
+        let fencedSettled = false;
+        let cardFailedReason: string | null = null;
+        try {
+          sql
+            .prepare(
+              `UPDATE chief_threads
+                  SET orca_task_id=?,
+                      dispatch_id=?,
+                      scope_json=?,
+                      status='running',
+                      error=NULL,
+                      updated_at=?
+                WHERE id=?`,
+            )
+            .run(
+              orchTaskId,
+              dispatch.id,
+              JSON.stringify(card.fileScope),
+              now(),
+              threadId,
+            );
+
+          stateMachine.startCard(card.taskId, dispatch.id, {
+            threadId,
+            worktreePath,
+            baselineCommitSha,
+          });
+          persistStateMachine();
+
+          const persistedSession = readPersistedProviderSession();
+          const validatedResume = resolveScopedWorkerResumeSession({
+            savedProviderSessionId: persistedSession.providerSessionId,
+            savedModelLabel: persistedSession.modelLabel,
+            savedWorktreePath: persistedSession.worktreePath,
+            currentWorktreePath: worktreePath,
+            expectedCliId: bot.primaryCli,
+            expectedModel: bot.model,
+            savedBotId: persistedSession.botId,
+            expectedBotId: bot.botId,
+          });
+          const fallbackGroupResume =
+            !validatedResume &&
+            persistedSession.providerSessionId &&
+            samePathCheck(persistedSession.worktreePath, worktreePath) &&
+            persistedSession.botId === bot.botId
+              ? persistedSession.providerSessionId
+              : undefined;
+          const activeResumeSessionId =
+            rolledOverBeforeCurrentCard || (idx === 0 && !resumingSuspended)
+              ? undefined
+              : (validatedResume ?? fallbackGroupResume);
+
+          const persistCardProviderSession = (
+            providerSessionId: string,
+            meta: {
+              readonly providerName: string | null;
+              readonly modelLabel: string;
+            },
+          ) => {
+            const currentRow = readPersistedProviderSession();
+            if (
+              !samePathCheck(currentRow.worktreePath, worktreePath) ||
+              currentRow.botId !== bot.botId
+            ) {
+              return;
+            }
+            const validated = validateScopedWorkerSessionPersistence({
+              providerSessionId,
+              providerName: meta.providerName,
+              modelLabel: meta.modelLabel,
+              expectedCliId: bot.primaryCli,
+              expectedModel: bot.model,
+              savedBotId: currentRow.botId,
+              expectedBotId: bot.botId,
+              savedWorktreePath: currentRow.worktreePath,
+              currentWorktreePath: worktreePath,
+            });
+            const cleanId =
+              validated?.providerSessionId ?? providerSessionId.trim();
+            const cleanModelLabel =
+              validated?.modelLabel ??
+              (meta.modelLabel.trim() || bot.primaryCli);
+            if (!cleanId) return;
+            sql
+              .prepare(
+                `UPDATE chief_threads
+                    SET provider_session_id=?,
+                        model_label=CASE WHEN ? <> '' THEN ? ELSE model_label END,
+                        updated_at=?
+                  WHERE id=?`,
+              )
+              .run(cleanId, cleanModelLabel, cleanModelLabel, now(), threadId);
+          };
+
+          const workerRun = workerRuntime(get(threadId), bot, true, false);
+          const effectiveGateway: Pick<ModelGatewayEngine, 'invokeAgentModel'> =
+            input.gatewayOverride ?? {
+              invokeAgentModel: async gwInput =>
+                master.gateway.invokeAgentModel({
+                  ...gwInput,
+                  signal: gwInput.signal
+                    ? AbortSignal.any([gwInput.signal, source.signal])
+                    : source.signal,
+                  composerRun: workerRun,
+                  permissionMode: workerPermission,
+                }),
+            };
+
+          let workerBridge: HostToolBridgeHandle | null = null;
+          let retainedCap = false;
+          let observedRatioForCard: number | null = null;
+          let editResult;
+
+          const runSingleCardAttempt = async (attemptOpts?: {
+            readonly repairLog?: string;
+            readonly resumeId?: string;
+          }) =>
+            executeScopedBotEdit({
+              ...(workerBridge
+                ? {hostBridge: workerBridge.config, extraEnv: workerBridge.env}
+                : {}),
+              checkPendingEscalation: () => {
+                const pending =
+                  master.commands.escalations.findPendingEscalationForDispatch(
+                    dispatch.id,
+                  );
+                return pending
+                  ? {
+                      questionId: pending.questionId,
+                      kind: pending.kind,
+                      title: pending.title,
+                    }
+                  : null;
+              },
+              existingWorktree: {
+                worktreePath,
+                branchName,
+              },
+              verifyCommandOverride: card.verifyCommand,
+              executionGroupContext: {
+                executionGroupId: groupId,
+                groupSeq,
+                totalCards: orderedCards.length,
+                taskCode,
+                dispatchId: dispatch.id,
+                previousTaskId: idx > 0 ? orderedCards[idx - 1]!.taskId : null,
+                previousCheckpointId: idx > 0 ? lastPassingCheckpointId : null,
+                sessionRolledOver: rolledOverBeforeCurrentCard,
+              },
+              resumeSessionId: attemptOpts?.resumeId,
+              resumeSummary: attemptOpts?.repairLog
+                ? `In-place single repair for ${taskCode}: ${attemptOpts.repairLog.slice(-1_200)}`
+                : undefined,
+              failedProposalLog: attemptOpts?.repairLog,
+              repair: Boolean(attemptOpts?.repairLog),
+              onProviderSessionId: persistCardProviderSession,
+              onContextRatio: ratio => {
+                observedRatioForCard = ratio;
+              },
+              gateway: effectiveGateway,
+              runner,
+              worktrees,
+              worktreesRoot: root,
+              // Pass the real main repository root alongside linked existingWorktree.
+              repo: store.getRepository(repo.id) ?? repo,
+              currentRepository: () => store.getRepository(repo.id),
+              agentId: bot.gatewayAgentId,
+              builderBotId: bot.botId,
+              threadId: `${threadId}-g${groupSeq}`,
+              goal: card.goal,
+              paths: card.fileScope,
+              context: [
+                `ExecutionGroup ${groupId} card ${groupSeq}/${orderedCards.length} (${taskCode}).`,
+                `Verification command: ${card.verifyCommand}`,
+                card.goal,
+              ].join('\n'),
+              isEn: source.language === 'en',
+              allowCli: true,
+              record: (_en, zh) =>
+                event(threadId, 'worker-progress', {
+                  dispatchId: dispatch.id,
+                  executionGroupId: groupId,
+                  groupSeq,
+                  summary: zh,
+                }),
+            });
+
+          try {
+            if (retainDispatchCapability(dispatch.id, dispatchCapability)) {
+              retainedCap = true;
+              workerBridge = await startHostToolBridgeServer({
+                dataDir: master.dataDir,
+                sessionId: sess.id,
+                cliId: bot.primaryCli,
+                tools: [],
+                workerEscalation: {
+                  bridge: master.commands.escalations,
+                  runId,
+                  dispatchId: dispatch.id,
+                  threadId,
+                  dispatchCapability,
+                },
+                onToolCall: async () => ({error: 'unsupported_worker_tool'}),
+              });
+            }
+            editResult = await runSingleCardAttempt({
+              resumeId: activeResumeSessionId,
+            });
+            if (editResult.status === 'failed' && allowInPlaceRepair) {
+              await resetWorktreeCleanly(
+                worktreePath,
+                repo.localPath,
+                lastPassingCommitSha,
+              );
+              const repairResume =
+                editResult.providerSessionId ??
+                readPersistedProviderSession().providerSessionId ??
+                activeResumeSessionId;
+              editResult = await runSingleCardAttempt({
+                repairLog: editResult.content,
+                resumeId: repairResume,
+              });
+            }
+          } finally {
+            await workerBridge?.close();
+            if (retainedCap) {
+              releaseDispatchCapability(dispatch.id);
+            }
+          }
+
+          const finalProviderSessionId =
+            editResult.providerSessionId ??
+            readPersistedProviderSession().providerSessionId ??
+            null;
+          const effectiveContextRatio =
+            input.contextRatioProvider?.({
+              threadId,
+              cardIndex: idx,
+              taskId: card.taskId,
+              dispatchId: dispatch.id,
+              observedRatio: editResult.contextRatio ?? observedRatioForCard,
+            }) ??
+            editResult.contextRatio ??
+            observedRatioForCard ??
+            readHeartbeatRatio();
+
+          if (editResult.status === 'suspended_escalation') {
+            // Release outbox lock cleanly so suspended dispatch never decays to unverifiable
+            // and can be legally resumed after escalation resolution.
+            outboxFencing.cancelSuspendedDispatch(fenced.dispatchId);
+            fencedSettled = true;
+            const suspendedStatus =
+              editResult.kind === 'permission' ||
+              editResult.kind === 'spec_conflict'
+                ? 'awaiting_human'
+                : 'paused';
+            status(threadId, suspendedStatus, null);
+            try {
+              updateDispatchProgressNote(
+                sql,
+                dispatch.id,
+                `suspended:${editResult.kind}:${editResult.questionId}`,
+              );
+              const blockedOutcome =
+                editResult.kind === 'permission'
+                  ? 'blocked_permission'
+                  : editResult.kind === 'spec_conflict'
+                    ? 'blocked_spec_conflict'
+                    : 'blocked_question';
+              const suspendedReceipt = buildCompactDispatchReceipt({
+                dispatchId: dispatch.id,
+                taskId: orchTaskId,
+                taskCode,
+                executionGroupId: groupId,
+                threadId,
+                assigneeBotId: bot.botId,
+                outcome: blockedOutcome,
+                diagnosticHead: editResult.content,
+                transcriptRef: {
+                  providerSessionId: finalProviderSessionId,
+                  totalChars: editResult.content.length,
+                },
+              });
+              persistCompactDispatchReceipt(sql, dispatch.id, suspendedReceipt);
+            } catch {
+              // Best-effort receipt and progress persistence.
+            }
+            master.chiefHeartbeat.observe({
+              threadId,
+              dispatchId: dispatch.id,
+              kind: 'blocked',
+              detail: `suspended_escalation:${editResult.kind}:${editResult.questionId}`,
+            });
+            master.collab.onChiefBatchReady?.(runId);
+
+            stateMachine.suspendCard(card.taskId, {
+              dispatchId: dispatch.id,
+              reason: editResult.content,
+            });
+            persistStateMachine();
+            suspendedEscalation = {
+              taskId: card.taskId,
+              dispatchId: dispatch.id,
+              questionId: editResult.questionId,
+              kind: editResult.kind,
+              content: editResult.content,
+            };
+            cardRuns.push({
+              taskId: card.taskId,
+              orchTaskId,
+              taskCode,
+              groupSeq,
+              dispatchId: dispatch.id,
+              followUpOfDispatchId: prevDispatchId,
+              status: 'suspended',
+              checkpointId: null,
+              commitSha: null,
+              providerSessionId: finalProviderSessionId,
+              contextRatio: effectiveContextRatio,
+              verifyCommand: card.verifyCommand,
+              tasksMdChecked: false,
+              suspendedQuestionId: editResult.questionId,
+            });
+            publishThreadSnapshot(store, master, threadId);
+            break;
+          }
+
+          if (editResult.status === 'failed') {
+            cardFailedReason = editResult.content;
+          } else {
+            const cardCommitSha = editResult.artifact.commitSha;
+            const cardCheckpointId =
+              card.checkpointId?.trim() || `CP-${taskCode}`;
+            await serverCheckpoint(
+              get(threadId),
+              cardCheckpointId,
+              `${groupId} #${groupSeq} ${card.title}`,
+              cardCommitSha,
+            );
+
+            const outOfScopeCount = editResult.artifact.changedFiles.filter(
+              file => !isFileInsideScope(file, card.fileScope),
+            ).length;
+            const bodySummary = `Verified ${groupId}#${groupSeq} (${taskCode}) commit ${cardCommitSha} · ${cardCheckpointId}`;
+            try {
+              const compactReceipt = buildCompactDispatchReceipt({
+                dispatchId: dispatch.id,
+                taskId: orchTaskId,
+                taskCode,
+                executionGroupId: groupId,
+                checkpointId: cardCheckpointId,
+                hasMoreGroupCards: !isLastCard,
+                threadId,
+                assigneeBotId: bot.botId,
+                outcome: 'succeeded',
+                commitSha: cardCommitSha,
+                changedFiles: editResult.artifact.changedFiles,
+                outOfScopeCount,
+                verifyCommand: card.verifyCommand,
+                verifyExitCode: editResult.artifact.verification.exitCode,
+                verifyOutput: editResult.artifact.verification.output,
+                transcriptRef: {
+                  providerSessionId: finalProviderSessionId,
+                  totalChars: Math.max(
+                    bodySummary.length,
+                    editResult.artifact.verification.output.length,
+                  ),
+                },
+              });
+              persistCompactDispatchReceipt(sql, dispatch.id, compactReceipt);
+              appendDomainEvent(sql, {
+                sessionId: sess.id,
+                changeId: effectiveChangeId ?? null,
+                taskCode,
+                files: editResult.artifact.changedFiles,
+                eventKind: 'dispatch_succeeded',
+                summary: `${taskCode} verified (${compactReceipt.diffStat})`,
+                commitSha: cardCommitSha,
+              });
+            } catch {
+              // Compact receipt logging must never abort verified card settlement.
+            }
+
+            const sent = master.orchestration.sendMessage({
+              runId,
+              fromHandle: workerHandle,
+              type: 'worker_done',
+              threadId,
+              dispatchCapability,
+              subject: `[${taskCode}] ${card.title}`,
+              body: bodySummary,
+              payload: {
+                taskId: orchTaskId,
+                dispatchId: dispatch.id,
+                executionGroupId: groupId,
+                groupSeq,
+                checkpointId: cardCheckpointId,
+                outcome: 'succeeded',
+                commitSha: cardCommitSha,
+                verifiedCommands: [card.verifyCommand],
+                filesModified: editResult.artifact.changedFiles,
+              },
+            });
+
+            if (sent.settlement?.action !== 'settled') {
+              const rejectionDetail =
+                sent.settlement?.action === 'rejected'
+                  ? `${sent.settlement.code}: ${sent.settlement.reason}`
+                  : 'worker_done message did not produce a settled ledger receipt';
+              cardFailedReason = `Worker settlement rejected: ${rejectionDetail}`;
+            } else {
+              // Frozen workflows MUST update tasks.md exclusively through SpecWorkflowService.markTaskChecked
+              // (fail-closed on any integrity drift; never raw-write over a frozen manifest).
+              let tasksMdChecked = false;
+              const frozenWorkflow = effectiveChangeId
+                ? master.specWorkflows.store.findByChangeId(
+                    repo.localPath,
+                    effectiveChangeId,
+                  )
+                : null;
+              if (frozenWorkflow?.freezeManifest && effectiveChangeId) {
+                const marked = master.specWorkflows.markTaskChecked({
+                  workspacePath: repo.localPath,
+                  changeId: effectiveChangeId,
+                  taskCode,
+                  checked: true,
+                });
+                tasksMdChecked = marked.updated;
+              } else if (effectiveTasksMdPath) {
+                tasksMdChecked = syncTasksMarkdownCheckbox({
+                  tasksMdPath: effectiveTasksMdPath,
+                  taskCode,
+                  changeId: effectiveChangeId ?? undefined,
+                  checked: true,
+                }).updated;
+              }
+
+              sql
+                .prepare(
+                  `UPDATE chief_threads
+                      SET base_commit=?,
+                          model_label=?,
+                          last_summary=?,
+                          updated_at=?
+                    WHERE id=?`,
+                )
+                .run(
+                  cardCommitSha,
+                  editResult.modelLabel,
+                  `${taskCode} verified @ ${cardCheckpointId}`,
+                  now(),
+                  threadId,
+                );
+
+              outboxFencing.settleDispatch(
+                fenced.dispatchId,
+                fenced.dispatchEpoch,
+                'succeeded',
+              );
+              fencedSettled = true;
+              if (isLastCard) {
+                outboxFencing.markProcessDestroyed(fenced.dispatchId, true);
+              }
+
+              stateMachine.completeCard(card.taskId, {
+                dispatchId: dispatch.id,
+                checkpointId: cardCheckpointId,
+                commitSha: cardCommitSha,
+              });
+              persistStateMachine();
+
+              master.chiefHeartbeat.observe({
+                threadId,
+                dispatchId: dispatch.id,
+                kind: isLastCard ? 'verified' : 'progress',
+                detail: `${groupId}#${groupSeq} ${cardCheckpointId} verified`,
+                checkpointId: cardCheckpointId,
+                contextRatio: effectiveContextRatio ?? undefined,
+              });
+
+              cardRuns.push({
+                taskId: card.taskId,
+                orchTaskId,
+                taskCode,
+                groupSeq,
+                dispatchId: dispatch.id,
+                followUpOfDispatchId: prevDispatchId,
+                status: 'completed',
+                checkpointId: cardCheckpointId,
+                commitSha: cardCommitSha,
+                providerSessionId: finalProviderSessionId,
+                contextRatio: effectiveContextRatio,
+                verifyCommand: card.verifyCommand,
+                tasksMdChecked,
+              });
+
+              if (
+                !isLastCard &&
+                shouldRolloverExecutionGroupSession(
+                  effectiveContextRatio,
+                  rolloverThreshold,
+                )
+              ) {
+                const previousSessionId =
+                  readPersistedProviderSession().providerSessionId;
+                await serverCheckpoint(
+                  get(threadId),
+                  `${cardCheckpointId}-session-rollover`,
+                  `会话平滑切换基准 (${Math.round((effectiveContextRatio ?? 0) * 100)}%)`,
+                  cardCommitSha,
+                );
+                sql
+                  .prepare(
+                    'UPDATE chief_threads SET provider_session_id=NULL, base_commit=?, updated_at=? WHERE id=?',
+                  )
+                  .run(cardCommitSha, now(), threadId);
+                outboxFencing.markProcessDestroyed(fenced.dispatchId, true);
+                const rolloverRec: ExecutionGroupSessionRolloverRecord = {
+                  afterTaskId: card.taskId,
+                  afterGroupSeq: groupSeq,
+                  afterCheckpointId: cardCheckpointId,
+                  baselineCommitSha: cardCommitSha,
+                  previousProviderSessionId: previousSessionId,
+                  contextRatio: effectiveContextRatio!,
+                  threshold: rolloverThreshold,
+                };
+                sessionRollovers.push(rolloverRec);
+                event(threadId, 'execution-group-session-rollover', {
+                  executionGroupId: groupId,
+                  ...rolloverRec,
+                });
+                rolledOverBeforeCurrentCard = true;
+              } else {
+                rolledOverBeforeCurrentCard = false;
+              }
+            }
+          }
+
+          if (cardFailedReason !== null) {
+            await resetWorktreeCleanly(
+              worktreePath,
+              repo.localPath,
+              lastPassingCommitSha,
+            );
+            if (!fencedSettled) {
+              outboxFencing.settleDispatch(
+                fenced.dispatchId,
+                fenced.dispatchEpoch,
+                'failed',
+              );
+              outboxFencing.markProcessDestroyed(fenced.dispatchId, true);
+              fencedSettled = true;
+            }
+            master.orchestration.settleWorkerReport({
+              taskId: orchTaskId,
+              dispatchId: dispatch.id,
+              dispatchCapability,
+              outcome: 'failed',
+              result: {
+                reason: cardFailedReason,
+                threadId,
+                executionGroupId: groupId,
+                groupSeq,
+                rollbackCommitSha: lastPassingCommitSha,
+                rollbackCheckpointId: lastPassingCheckpointId,
+              },
+            });
+            try {
+              const failedReceipt = buildCompactDispatchReceipt({
+                dispatchId: dispatch.id,
+                taskId: orchTaskId,
+                taskCode,
+                executionGroupId: groupId,
+                checkpointId: lastPassingCheckpointId,
+                threadId,
+                assigneeBotId: bot.botId,
+                outcome: 'failed_verifiable',
+                verifyCommand: card.verifyCommand,
+                verifyExitCode: 1,
+                diagnosticHead: cardFailedReason,
+                transcriptRef: {
+                  providerSessionId: finalProviderSessionId,
+                  totalChars: cardFailedReason.length,
+                },
+              });
+              persistCompactDispatchReceipt(sql, dispatch.id, failedReceipt);
+              appendDomainEvent(sql, {
+                sessionId: sess.id,
+                changeId: effectiveChangeId ?? null,
+                taskCode,
+                files: card.fileScope,
+                eventKind: 'dispatch_failed',
+                summary: `${taskCode} failed; worktree reset to ${lastPassingCheckpointId} (${lastPassingCommitSha.slice(0, 8)})`,
+                commitSha: lastPassingCommitSha,
+              });
+            } catch {
+              // Best-effort compact receipt logging.
+            }
+            const failureOutcome = stateMachine.failCard(card.taskId, {
+              dispatchId: dispatch.id,
+              error: cardFailedReason,
+            });
+            rollbackCommitSha = failureOutcome.rollbackCommitSha;
+            rollbackCheckpointId =
+              failureOutcome.rollbackCheckpointId ?? lastPassingCheckpointId;
+            skippedTaskIds = failureOutcome.skippedTaskIds;
+            persistStateMachine();
+            sql
+              .prepare(
+                'UPDATE chief_threads SET base_commit=?, updated_at=? WHERE id=?',
+              )
+              .run(lastPassingCommitSha, now(), threadId);
+            status(threadId, 'failed', cardFailedReason);
+            event(threadId, 'execution-group-rollback', {
+              executionGroupId: groupId,
+              failedTaskId: card.taskId,
+              failedDispatchId: dispatch.id,
+              rollbackCommitSha: lastPassingCommitSha,
+              rollbackCheckpointId: lastPassingCheckpointId,
+              preservedCompletedTaskIds:
+                failureOutcome.preservedCompletedTaskIds,
+              skippedTaskIds: failureOutcome.skippedTaskIds,
+            });
+            cardRuns.push({
+              taskId: card.taskId,
+              orchTaskId,
+              taskCode,
+              groupSeq,
+              dispatchId: dispatch.id,
+              followUpOfDispatchId: prevDispatchId,
+              status: 'failed',
+              checkpointId: null,
+              commitSha: null,
+              providerSessionId: finalProviderSessionId,
+              contextRatio: effectiveContextRatio,
+              verifyCommand: card.verifyCommand,
+              tasksMdChecked: false,
+              error: cardFailedReason,
+            });
+            publishThreadSnapshot(store, master, threadId);
+            break;
+          }
+        } catch (cardError) {
+          const reason =
+            cardError instanceof Error ? cardError.message : String(cardError);
+          if (!fencedSettled) {
+            try {
+              outboxFencing.settleDispatch(
+                fenced.dispatchId,
+                fenced.dispatchEpoch,
+                'failed',
+              );
+            } catch {
+              // Ignore if already settled/cancelled.
+            }
+            outboxFencing.markProcessDestroyed(fenced.dispatchId, true);
+            fencedSettled = true;
+          }
+          await resetWorktreeCleanly(
+            worktreePath,
+            repo.localPath,
+            lastPassingCommitSha,
+          ).catch(() => undefined);
+          try {
+            master.orchestration.settleWorkerReport({
+              taskId: orchTaskId,
+              dispatchId: dispatch.id,
+              dispatchCapability,
+              outcome: 'failed',
+              result: {
+                reason,
+                threadId,
+                executionGroupId: groupId,
+                groupSeq,
+                rollbackCommitSha: lastPassingCommitSha,
+              },
+            });
+          } catch {
+            // Best-effort settlement on unexpected exception.
+          }
+          try {
+            stateMachine.failCard(card.taskId, {
+              dispatchId: dispatch.id,
+              error: reason,
+            });
+            persistStateMachine();
+          } catch {
+            // Best-effort state machine transition.
+          }
+          status(threadId, 'failed', reason);
+          publishThreadSnapshot(store, master, threadId);
+          throw cardError;
+        }
+      }
+    } finally {
+      outboxFencing.releaseExecutionGroupLock(groupId);
+    }
+
+    if (stateMachine.status === 'completed') {
+      status(threadId, 'done', null);
+      publishThreadSnapshot(store, master, threadId);
+    }
+
+    const finalGroupRecord = master.orchestration.getExecutionGroup(groupId)!;
+    return {
+      executionGroupId: groupId,
+      runId,
+      threadId,
+      worktreePath,
+      branch: branchName,
+      baselineCommitSha,
+      status: finalGroupRecord.status,
+      groupRecord: finalGroupRecord,
+      cards: cardRuns,
+      sessionRollovers,
+      rollbackCommitSha,
+      rollbackCheckpointId,
+      skippedTaskIds,
+      ...(suspendedEscalation ? {suspendedEscalation} : {}),
+    };
+  }
+
+  const handlers = {
     async thread_spawn(
-      rawInput: ChiefToolInput<'thread_spawn'>,
+      rawInput: ChiefToolInput<'thread_spawn'> & {
+        readonly taskIds?: readonly string[];
+        readonly executionGroupId?: string;
+        readonly tasksMdPath?: string;
+        readonly gatewayOverride?: Pick<ModelGatewayEngine, 'invokeAgentModel'>;
+        readonly contextRatioProvider?: RunExecutionGroupInput['contextRatioProvider'];
+      },
       local?: LocalTaskBinding,
     ) {
       const normalizedRepoId = normalizeAuthorizedRepoId(rawInput.repoId);
@@ -8106,6 +9764,12 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         normalizedRepoId !== rawInput.repoId
           ? {...rawInput, repoId: normalizedRepoId}
           : rawInput;
+      const requestedGroupTaskIds = rawInput.taskIds?.filter(Boolean) ?? [];
+      const requestedExecutionGroupId =
+        rawInput.executionGroupId?.trim() || undefined;
+      const hasExplicitGroupRequest = Boolean(
+        requestedExecutionGroupId || requestedGroupTaskIds.length >= 2,
+      );
       let origin: unknown = sql
         .prepare(
           "SELECT 1 FROM v4_collab_posts WHERE id=? AND session_id=? AND channel_id=? AND author_kind='human'",
@@ -8122,6 +9786,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       if (
         input.threadKind === 'engineering' &&
         !input.orchTaskId &&
+        !hasExplicitGroupRequest &&
         !scope.length &&
         input.autoStart !== false
       )
@@ -8187,11 +9852,12 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             : undefined);
       const lightweight =
         !input.repoId ||
-        readOnlyReviewIntent ||
-        ((requestedKind === 'bot_task' ||
-          requestedKind === 'conversation' ||
-          requestedKind === 'research') &&
-          scope.length === 0);
+        (!hasExplicitGroupRequest &&
+          (readOnlyReviewIntent ||
+            ((requestedKind === 'bot_task' ||
+              requestedKind === 'conversation' ||
+              requestedKind === 'research') &&
+              scope.length === 0)));
 
       if (lightweight) {
         access(input.repoId ?? '', true);
@@ -8450,6 +10116,105 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           conflict('Source task changed before admission.');
         local = localTaskBinding(current);
       }
+      if (
+        !local &&
+        !codingTask &&
+        hasExplicitGroupRequest &&
+        input.autoStart !== false
+      ) {
+        const hasFrozenHandoffs = master.specWorkflows.store
+          .list(repo.localPath)
+          .some(w => w.handedOffTaskIds.length);
+        if (hasFrozenHandoffs) {
+          const matchedGroup = matchHandoffGroup(
+            repo.localPath,
+            sess.id,
+            botId,
+            {
+              taskIds: requestedGroupTaskIds.length
+                ? requestedGroupTaskIds
+                : undefined,
+              executionGroupId: requestedExecutionGroupId,
+              scope: scope.length ? scope : undefined,
+            },
+          );
+          const wf = master.specWorkflows.getWorkflow(
+            matchedGroup[0]!.workflowId,
+          );
+          const frozenTasksPath = join(
+            repo.localPath,
+            'docs',
+            'changes',
+            wf.changeId,
+            'tasks.md',
+          );
+          const parsedFrozen = existsSync(frozenTasksPath)
+            ? parseTasksMarkdown(
+                readFileSync(frozenTasksPath, 'utf8'),
+                wf.changeId,
+              )
+            : {tasks: []};
+          const rowByCode = new Map(parsedFrozen.tasks.map(t => [t.id, t]));
+          const groupCards: ExecutionGroupCardSpec[] = matchedGroup.map(m => {
+            const mdRow = rowByCode.get(m.code);
+            return {
+              taskId: m.code,
+              taskCode: m.code,
+              title: mdRow?.title ?? m.code,
+              goal: `Implement task ${m.code}: ${mdRow?.title ?? m.code}`,
+              owner: m.owner,
+              deps: mdRow?.deps ?? [],
+              fileScope: m.scope,
+              verifyCommand: mdRow?.verifyCommand || repo.verifyCommand,
+              checkpointId: mdRow?.checkpointId,
+              executionGroupId:
+                requestedExecutionGroupId ?? mdRow?.executionGroupId,
+              verifier: mdRow?.verifier,
+            };
+          });
+          const groupResult = await runExecutionGroup({
+            repoId,
+            sessionId: sess.id,
+            workflowId: wf.id,
+            changeId: wf.changeId,
+            tasksMdPath: frozenTasksPath,
+            botId,
+            executionGroupId:
+              requestedExecutionGroupId ??
+              groupCards[0]?.executionGroupId ??
+              undefined,
+            cards: groupCards,
+            title: input.title,
+            goal: input.goal,
+            priority: input.priority,
+            gatewayOverride: rawInput.gatewayOverride,
+            contextRatioProvider: rawInput.contextRatioProvider,
+          });
+          return {
+            ...get(groupResult.threadId),
+            executionGroup: groupResult,
+          };
+        }
+        const groupResult = await runExecutionGroup({
+          repoId,
+          sessionId: sess.id,
+          botId,
+          executionGroupId: requestedExecutionGroupId,
+          taskIds: requestedGroupTaskIds.length
+            ? requestedGroupTaskIds
+            : undefined,
+          tasksMdPath: rawInput.tasksMdPath,
+          title: input.title,
+          goal: input.goal,
+          priority: input.priority,
+          gatewayOverride: rawInput.gatewayOverride,
+          contextRatioProvider: rawInput.contextRatioProvider,
+        });
+        return {
+          ...get(groupResult.threadId),
+          executionGroup: groupResult,
+        };
+      }
       const handoff =
         !local &&
         !codingTask &&
@@ -8469,6 +10234,103 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
               input.orchTaskId,
             )
           : undefined;
+      if (
+        handoff &&
+        !local &&
+        !codingTask &&
+        input.autoStart !== false &&
+        !hasExplicitGroupRequest
+      ) {
+        const wf = master.specWorkflows.getWorkflow(handoff.workflowId);
+        const frozenTasksPath = join(
+          repo.localPath,
+          'docs',
+          'changes',
+          wf.changeId,
+          'tasks.md',
+        );
+        if (existsSync(frozenTasksPath)) {
+          const parsedFrozen = parseTasksMarkdown(
+            readFileSync(frozenTasksPath, 'utf8'),
+            wf.changeId,
+          );
+          const handoffRow = parsedFrozen.tasks.find(
+            t => t.id === handoff.code,
+          );
+          const explicitGroupId = handoffRow?.executionGroupId?.trim();
+          if (explicitGroupId) {
+            const plannedExplicit = planCohesiveExecutionGroups(
+              parsedFrozen.tasks,
+              {autoGroup: false},
+            );
+            const grp = plannedExplicit.groups.find(
+              g => g.id === explicitGroupId,
+            );
+            const pendingMembers = grp?.tasks.filter(t => !t.checked) ?? [];
+            if (
+              grp &&
+              grp.taskIds.length >= 2 &&
+              pendingMembers[0]?.id === handoff.code
+            ) {
+              const allFrozen = master.specWorkflows.frozenThreadTasks(
+                repo.localPath,
+                sess.id,
+              );
+              const allMembersHandedOff = grp.taskIds.every(code =>
+                allFrozen.some(f => f.workflowId === wf.id && f.code === code),
+              );
+              if (allMembersHandedOff) {
+                const matchedGroup = matchHandoffGroup(
+                  repo.localPath,
+                  sess.id,
+                  botId,
+                  {executionGroupId: grp.id},
+                );
+                const rowByCode = new Map(
+                  parsedFrozen.tasks.map(t => [t.id, t]),
+                );
+                const groupCards: ExecutionGroupCardSpec[] = matchedGroup.map(
+                  m => {
+                    const mdRow = rowByCode.get(m.code);
+                    return {
+                      taskId: m.code,
+                      taskCode: m.code,
+                      title: mdRow?.title ?? m.code,
+                      goal: `Implement task ${m.code}: ${mdRow?.title ?? m.code}`,
+                      owner: m.owner,
+                      deps: mdRow?.deps ?? [],
+                      fileScope: m.scope,
+                      verifyCommand: mdRow?.verifyCommand || repo.verifyCommand,
+                      checkpointId: mdRow?.checkpointId,
+                      executionGroupId: grp.id,
+                      verifier: mdRow?.verifier,
+                    };
+                  },
+                );
+                const groupResult = await runExecutionGroup({
+                  repoId,
+                  sessionId: sess.id,
+                  workflowId: wf.id,
+                  changeId: wf.changeId,
+                  tasksMdPath: frozenTasksPath,
+                  botId,
+                  executionGroupId: grp.id,
+                  cards: groupCards,
+                  title: input.title,
+                  goal: input.goal,
+                  priority: input.priority,
+                  gatewayOverride: rawInput.gatewayOverride,
+                  contextRatioProvider: rawInput.contextRatioProvider,
+                });
+                return {
+                  ...get(groupResult.threadId),
+                  executionGroup: groupResult,
+                };
+              }
+            }
+          }
+        }
+      }
       if (handoff && !scope.length) {
         scope = handoff.scope;
         validatePaths(scope);
@@ -10277,4 +12139,45 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       });
     },
   };
+
+  return {
+    handlers,
+    runExecutionGroup,
+    matchHandoffGroup,
+    runBoundCoding,
+  };
+}
+
+export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
+  return createChiefThreadScope(ctx).handlers;
+}
+
+export async function runExecutionGroupSequential(
+  ctx: ChiefThreadToolContext,
+  input: RunExecutionGroupInput,
+): Promise<RunExecutionGroupResult> {
+  return createChiefThreadScope(ctx).runExecutionGroup(input);
+}
+
+export function matchExecutionGroupHandoff(
+  ctx: ChiefThreadToolContext,
+  input: {
+    readonly workspacePath: string;
+    readonly sessionId: string;
+    readonly botId: string;
+    readonly taskIds?: readonly string[];
+    readonly executionGroupId?: string | null;
+    readonly scope?: readonly string[];
+  },
+) {
+  return createChiefThreadScope(ctx).matchHandoffGroup(
+    input.workspacePath,
+    input.sessionId,
+    input.botId,
+    {
+      taskIds: input.taskIds,
+      executionGroupId: input.executionGroupId,
+      scope: input.scope,
+    },
+  );
 }
