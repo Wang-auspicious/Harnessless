@@ -663,7 +663,7 @@ export class RunAcceptance {
     scope: readonly string[],
     bootstrap?: {
       frozen: FrozenExecution;
-      threadId: string;
+      threadId?: string;
       worktree: string;
       prior: ReadonlySet<string>;
     },
@@ -673,7 +673,8 @@ export class RunAcceptance {
     const frozen = bootstrap?.frozen;
     const isGrantedCopy = (file: string) => {
       const failed = this.orch.getLatestDispatchForTask(task.id);
-      if (!bootstrap || !frozen || failed?.status !== 'failed') return false;
+      if (!bootstrap?.threadId || !frozen || failed?.status !== 'failed')
+        return false;
       const replay = browserDependencyReplay(
         this.store,
         bootstrap.threadId,
@@ -682,23 +683,46 @@ export class RunAcceptance {
       )?.attestation;
       return replay?.browserTest === file;
     };
-    const taskTests =
-      frozen?.taskTest &&
+    const validFrozen =
+      !!frozen &&
       frozen.workflowId === workflow.id &&
       frozen.frozenAt === workflow.freezeManifest?.frozenAt &&
-      frozen.task.owner === 'core-builder' &&
+      frozen.task.owner === 'core-builder';
+    const taskTests =
+      validFrozen &&
+      frozen.taskTest &&
       frozen.taskTest === (frozen.initial?.command ?? frozen.task.verifyCommand)
         ? frozenTestFiles(frozen.dataBuild?.test ?? frozen.taskTest)
         : [];
+    const testConfigFile =
+      /(?:^|\/)(?:(?:vitest|vite|jest|playwright)\.config\.[^/]+|pytest\.ini|conftest\.py|setup\.cfg|\.coveragerc)$/i;
+    const depsReady =
+      !!bootstrap &&
+      validFrozen &&
+      (!!frozen.initial ||
+        !frozen.task.deps.length ||
+        frozen.task.deps.every(id => bootstrap.prior.has(id)));
     const production = scope.filter(file => {
       if (
         !bootstrap ||
-        !taskTests.includes(file) ||
-        !tests.includes(file) ||
-        !frozen?.task.scope?.includes(file) ||
-        !bootstrapTestFile(file)
+        !validFrozen ||
+        !frozen.task.scope?.includes(file) ||
+        !inTestDirectory(file) ||
+        testConfigFile.test(file) ||
+        !depsReady
       )
         return true;
+      if (!tests.includes(file)) {
+        if (!taskTests.length) return true;
+        return [workflow.workspacePath, bootstrap.worktree].some(
+          root =>
+            !root ||
+            lstatSync(dirname(join(root, file)), {
+              throwIfNoEntry: false,
+            })?.isSymbolicLink(),
+        );
+      }
+      if (!taskTests.includes(file) || !bootstrapTestFile(file)) return true;
       const owners = frozen.rows.filter(
         row => bootstrap.prior.has(row.id) && row.scope?.includes(file),
       );
@@ -708,11 +732,6 @@ export class RunAcceptance {
         !owners.every(row =>
           frozenTestFiles(row.verifyCommand ?? '').includes(file),
         )
-      )
-        return true;
-      if (
-        !frozen.initial &&
-        !frozen.task.deps.every(id => bootstrap.prior.has(id))
       )
         return true;
       return [workflow.workspacePath, bootstrap.worktree].some(
@@ -728,16 +747,25 @@ export class RunAcceptance {
               (root !== workflow.workspacePath || !isGrantedCopy(file))),
       );
     });
+    const greenfieldSuiteAuthoring =
+      validFrozen &&
+      depsReady &&
+      scope.length > 0 &&
+      taskTests.length > 0 &&
+      scope.every(f => frozen.task.scope?.includes(f)) &&
+      (taskTests.some(f => tests.includes(f)) ||
+        taskTests.every(f => bootstrapTestFile(f)));
     if (
       binding.stage !== 'coding' ||
       (!production.length &&
+        !greenfieldSuiteAuthoring &&
         !(
           frozen?.migration &&
           scope.length === 1 &&
           scope[0] === frozen.migration &&
           frozen.testCases.some(s => s.files.includes(frozen.migration!))
         )) ||
-      scopesOverlap(production, tests) ||
+      (production.length > 0 && scopesOverlap(production, tests)) ||
       production.some(protectedTestPath)
     )
       throw new ForgeError('CONFLICT', codingScopeConflict, 409, {

@@ -1384,7 +1384,7 @@ async function runScopedEdit(
       ? 'OpenSpec document validation'
       : isConfiguredVerifyCommand(repo.verifyCommand)
         ? repo.verifyCommand.trim()
-        : (initialization?.command ?? '');
+        : (initialization?.command ?? input.frozen?.taskTest ?? '');
   const verifyCommandRevision = repo.verifyCommandRevision ?? 0;
   const verificationStillCurrent = () => {
     if (input.localStillCurrent) return input.localStillCurrent();
@@ -3012,9 +3012,16 @@ async function runScopedEdit(
     verifiedTree,
   ]);
   const testPolicy = await candidateTestPolicy(git, path, baseCommit);
+  const generatedOutputs = (input.frozen?.task.generated ?? []).filter(file =>
+    paths.includes(file),
+  );
+  const generatedSet = new Set(generatedOutputs);
   const missing = paths.filter(
     p =>
-      p !== dataBuild?.output && sources.get(p) === null && !staged.includes(p),
+      p !== dataBuild?.output &&
+      !generatedSet.has(p) &&
+      sources.get(p) === null &&
+      !staged.includes(p),
   );
   if (input.frozen && !input.repair && missing.length)
     return failure(
@@ -3103,7 +3110,7 @@ async function runScopedEdit(
   reportStage(1);
   const timeoutMs = benchmarkModelLocked()
     ? benchmarkTimeoutMs('verify')
-    : 120_000;
+    : 360_000;
   if (dataBuild && sources.get(dataBuild.output) === null) {
     if (
       input.repair ||
@@ -3164,6 +3171,10 @@ async function runScopedEdit(
   }
   let checked = false;
   let verifyTouchedFiles = false;
+  let finalVerifiedTree = verifiedTree;
+  const observedPaths = generatedOutputs.length
+    ? paths.filter(file => !generatedSet.has(file))
+    : paths;
   const runCommand = async (checkout: string) => {
     if (!verificationStillCurrent()) {
       throw new Error('The registered verification command changed');
@@ -3202,7 +3213,7 @@ async function runScopedEdit(
       checked = true;
     }
     const observed = {
-      ...(await observeScopedFiles(checkout, paths, () =>
+      ...(await observeScopedFiles(checkout, observedPaths, () =>
         runFrozenChecks(
           runner,
           checkout,
@@ -3333,8 +3344,16 @@ async function runScopedEdit(
           },
         });
       },
+      undefined,
+      generatedOutputs.length
+        ? result =>
+            result.exitCode === 0 && !result.timedOut
+              ? generatedOutputs
+              : undefined
+        : undefined,
     );
     verifyTouchedFiles ||= checked.inputsChanged;
+    if (checked.tree) finalVerifiedTree = checked.tree;
     return checked.result;
   };
   const verifyLog = (result: ProcessRunResult) =>
@@ -3424,7 +3443,7 @@ async function runScopedEdit(
   reportStage(2);
   const commitSha = await git.commitTask({
     repositoryRoot,
-    tree: verifiedTree,
+    tree: finalVerifiedTree,
     parent: baseCommit,
     ref: branchRef,
     expectedPrevious: baseCommit,
@@ -3434,7 +3453,8 @@ async function runScopedEdit(
   });
   if (!verificationStillCurrent()) return staleVerification();
   track(worktree, commitSha);
-  const files = staged.join(', ');
+  const committedFiles = [...new Set([...staged, ...generatedOutputs])];
+  const files = committedFiles.join(', ');
   reportStage(stages.length);
   return {
     status: 'done',
@@ -3445,8 +3465,8 @@ async function runScopedEdit(
       builderBotId: input.builderBotId,
       branch: worktree.branchName,
       commitSha,
-      treeSha: verifiedTree,
-      changedFiles: staged,
+      treeSha: finalVerifiedTree,
+      changedFiles: committedFiles,
       verification: {
         command: verifyCommand,
         exitCode: verification.exitCode,
