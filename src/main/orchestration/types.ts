@@ -26,6 +26,38 @@ export type OrchQuestionStatus = 'pending' | 'answered' | 'closed';
 
 export type OrchRunStatus = 'active' | 'completed' | 'failed' | 'paused';
 
+export type ExecutionGroupStatus =
+  'pending' | 'running' | 'suspended' | 'failed' | 'completed';
+
+export type ExecutionGroupCardStatus =
+  'pending' | 'running' | 'completed' | 'suspended' | 'failed' | 'skipped';
+
+export interface ExecutionGroupCardState {
+  readonly taskId: string;
+  readonly groupSeq: number;
+  readonly dispatchId: string | null;
+  readonly checkpointId: string | null;
+  readonly commitSha: string | null;
+  readonly status: ExecutionGroupCardStatus;
+  readonly error?: string | null;
+}
+
+export interface OrchExecutionGroupRecord {
+  readonly id: string;
+  readonly runId: string;
+  readonly workflowId: string | null;
+  readonly ownerBotId: string;
+  readonly threadId: string | null;
+  readonly worktreePath: string | null;
+  readonly taskIds: readonly string[];
+  readonly currentIndex: number;
+  readonly status: ExecutionGroupStatus;
+  readonly baselineCommitSha: string | null;
+  readonly cardStates: readonly ExecutionGroupCardState[];
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
 export type WorkerReportOutcome = 'succeeded' | 'failed';
 
 export type ProviderKey =
@@ -102,6 +134,9 @@ export interface OrchDispatchRecord {
   readonly runId: string;
   readonly taskId: string;
   readonly creatorDispatchId?: string | null;
+  readonly executionGroupId?: string | null;
+  readonly groupSeq?: number | null;
+  readonly followUpOfDispatchId?: string | null;
   readonly attemptNumber: number;
   readonly providerKey: ProviderKey;
   readonly assigneeHandle: string;
@@ -268,6 +303,9 @@ export interface OrchDispatchOutboxPayload {
   readonly worktreePath: string | null;
   readonly preamble: string;
   readonly appThreadId: string | null;
+  readonly executionGroupId?: string | null;
+  readonly groupSeq?: number | null;
+  readonly followUpOfDispatchId?: string | null;
 }
 
 export interface OrchRunSnapshot {

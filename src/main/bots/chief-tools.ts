@@ -138,6 +138,12 @@ const description: Record<ChiefToolName, string> = {
   worker_approval_answer:
     '答复当前项目工作线程的审批请求。必须有理由。本人审批、权限开关与请求版本由运行时校验。',
   human_escalate: '为不可逆的工程选择创建正式决策和收件箱项。',
+  spec_amend_runtime:
+    '对已冻结规格包执行运行时单点增量修订：锚点替换多文档、递增版本并刷新 depends_on 与派生卡、写入不可变快照并仅失效受影响任务子图。',
+  spec_history_list:
+    '查询指定规格工作流的轻量版本历史快照（含基线、历次运行时修订与回退审计轨迹）。',
+  spec_amend_rollback:
+    '将已冻结规格包一键原子回退至指定历史快照版本，同时追加新的 revert 审计记录且不删除历史轨迹。',
 };
 
 export interface ChiefToolsOptions {
@@ -288,6 +294,7 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
       'thread_audit_turn',
       'project_supervision_pulse',
       'worker_approval_review',
+      'spec_history_list',
     ]);
     if (ctx.readOnly && !readonlyTools.has(tool))
       throw new ForgeError('POLICY_DENIED', '该来源只允许读取工程状态', 403);
@@ -1392,6 +1399,84 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
               a.options.map(o => o.label + ' — ' + o.tradeoff).join('\n'),
           });
           return {decisionId: id, inboxId: item.id};
+        });
+      },
+      spec_amend_runtime: a => {
+        const wf = master.specWorkflows.getWorkflow(a.workflowId);
+        check(
+          permitted.some(repo =>
+            sameWorkspacePath(repo.localPath, wf.workspacePath),
+          ),
+          '该规格工作流不属于当前会话授权的项目目录',
+        );
+        const actorId = ctx.botId ?? 'chief-supervisor';
+        let actorName = '管家';
+        if (ctx.botId) {
+          try {
+            actorName = bot(ctx.botId).name || ctx.botId;
+          } catch {
+            actorName = ctx.botId;
+          }
+        }
+        return master.specWorkflows.applyRuntimeSpecAmendment({
+          workflowId: wf.id,
+          sessionId: ctx.sourceSessionId,
+          summary: a.summary,
+          modifiedReqIds: a.modifiedReqIds,
+          addedReqIds: a.addedReqIds,
+          removedReqIds: a.removedReqIds,
+          patches: a.patches,
+          approvedBy: {
+            id: actorId,
+            name: actorName,
+            kind: 'agent',
+          },
+          triggerQuestionId: a.triggerQuestionId,
+        });
+      },
+      spec_history_list: a => {
+        const wf = master.specWorkflows.getWorkflow(a.workflowId);
+        check(
+          permitted.some(repo =>
+            sameWorkspacePath(repo.localPath, wf.workspacePath),
+          ),
+          '该规格工作流不属于当前会话授权的项目目录',
+        );
+        return {
+          workflowId: wf.id,
+          changeId: wf.changeId,
+          history: master.specWorkflows.listSpecHistory(wf.id),
+        };
+      },
+      spec_amend_rollback: a => {
+        const wf = master.specWorkflows.getWorkflow(a.workflowId);
+        check(
+          permitted.some(repo =>
+            sameWorkspacePath(repo.localPath, wf.workspacePath),
+          ),
+          '该规格工作流不属于当前会话授权的项目目录',
+        );
+        const actorId = ctx.botId ?? 'chief-supervisor';
+        let actorName = '管家';
+        if (ctx.botId) {
+          try {
+            actorName = bot(ctx.botId).name || ctx.botId;
+          } catch {
+            actorName = ctx.botId;
+          }
+        }
+        return master.specWorkflows.rollbackRuntimeSpecAmendment({
+          workflowId: wf.id,
+          targetAmendmentId: a.targetAmendmentId,
+          targetRevision: a.targetRevision,
+          targetSpecRefSha: a.targetSpecRefSha,
+          sessionId: ctx.sourceSessionId,
+          reason: a.reason,
+          approvedBy: {
+            id: actorId,
+            name: actorName,
+            kind: 'agent',
+          },
         });
       },
     };
