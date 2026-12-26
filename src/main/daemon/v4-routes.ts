@@ -1,6 +1,6 @@
 import {nativeUsage, resourceLimit} from '../providers/native-usage.ts';
 import {projectDirectoryIdentity} from '../session/project-operation-permission.ts';
-import {createHash} from 'node:crypto';
+import {createHash, randomUUID} from 'node:crypto';
 import {
   filterHighSignalArchivedRuns,
   type ArchivedProjectRun,
@@ -3611,6 +3611,87 @@ export async function handleV4Route(
         base64: Buffer.from(bytes).toString('base64'),
       });
     }
+    return true;
+  }
+
+  const operatorReopenMatch =
+    /^\/api\/v4\/sessions\/([^/]+)\/swarm\/threads\/([^/]+)\/operator-reopen$/.exec(
+      path,
+    );
+  if (method === 'POST' && operatorReopenMatch) {
+    const sessionId = decodeURIComponent(operatorReopenMatch[1]!);
+    const threadId = decodeURIComponent(operatorReopenMatch[2]!);
+    const body = asRecord(await helpers.readJsonBody(req));
+    const reason =
+      typeof body.reason === 'string' && body.reason.trim()
+        ? body.reason.trim().slice(0, 400)
+        : 'Operator authorized reopen of integrated frozen task';
+    const store = master.getStore();
+    const row = store.db
+      .prepare(
+        `SELECT t.id, t.status, t.operation, t.bot_id, c.id AS cp_event_id, c.data_json
+         FROM chief_threads t
+         JOIN chief_thread_events c ON c.thread_id = t.id
+         WHERE t.session_id=? AND t.source_session_id=? AND t.id=? AND t.bot_id='core-builder' AND c.kind='frozen-integration'
+         ORDER BY c.id DESC LIMIT 1`,
+      )
+      .get(sessionId, sessionId, threadId) as
+      | {
+          id: string;
+          status: string;
+          operation: string | null;
+          bot_id: string;
+          cp_event_id: number;
+          data_json: string;
+        }
+      | undefined;
+    if (!row) {
+      throw new ForgeError(
+        'NOT_FOUND',
+        '未找到可重开的已集成冻结任务线程。',
+        404,
+      );
+    }
+    if (
+      row.operation ||
+      row.status === 'running' ||
+      row.status === 'starting'
+    ) {
+      throw new ForgeError('CONFLICT', '线程正在运行中，无法重开。', 409);
+    }
+    const cp = JSON.parse(String(row.data_json)) as {
+      commit: string;
+      code: string;
+      taskId: string;
+    };
+    const evidenceId = 'op-reopen-' + randomUUID().slice(0, 12);
+    const createdAt = new Date().toISOString();
+    store.db
+      .prepare(
+        `INSERT INTO chief_thread_events (thread_id, kind, data_json, created_at)
+         VALUES (?, 'operator-reopen', ?, ?)`,
+      )
+      .run(
+        threadId,
+        JSON.stringify({
+          evidenceId,
+          previousCommit: cp.commit,
+          taskId: cp.taskId,
+          code: cp.code,
+          reason,
+          approvedBy: 'operator',
+          createdAt,
+        }),
+        createdAt,
+      );
+    helpers.sendJson(res, 200, {
+      ok: true,
+      threadId,
+      code: cp.code,
+      previousCommit: cp.commit,
+      evidenceId,
+      reason,
+    });
     return true;
   }
 

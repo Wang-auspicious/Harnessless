@@ -97,6 +97,7 @@ export function decideTopology(f: TopologyFacts): TopologyDecision {
     workers = 1;
   const reasons: string[] = [];
   const rescue =
+    f.writeIntent &&
     f.workerMode === 'single' &&
     stalledWorker(
       f.identicalErrorFingerprints,
