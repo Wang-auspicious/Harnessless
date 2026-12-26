@@ -286,7 +286,48 @@ export function browserArtifacts(
   return artifacts.files;
 }
 
-function frameworkCommand(plan: TestPlan, cwd: string, dir: string) {
+const pytestReporter = `import json, os
+
+_results = {}
+
+def pytest_runtest_logreport(report):
+    nodeid = report.nodeid
+    if report.when == 'setup':
+        if report.failed:
+            _results[nodeid] = 'error'
+        elif report.skipped:
+            _results[nodeid] = 'xfailed' if hasattr(report, 'wasxfail') else 'skipped'
+    elif report.when == 'call':
+        if report.failed:
+            _results[nodeid] = 'failed'
+        elif report.skipped:
+            _results[nodeid] = 'xfailed' if hasattr(report, 'wasxfail') else 'skipped'
+        elif hasattr(report, 'wasxfail'):
+            _results[nodeid] = 'xpassed'
+        else:
+            _results[nodeid] = 'passed'
+    elif report.when == 'teardown' and report.failed and _results.get(nodeid) in (None, 'passed'):
+        _results[nodeid] = 'error'
+
+def pytest_sessionfinish(session, exitstatus):
+    target = os.environ.get('HARNESSLESS_PYTEST_REPORT_FILE')
+    if not target:
+        return
+    with open(target, 'w', encoding='utf-8') as f:
+        json.dump({'tests': [{'nodeid': k, 'outcome': v} for k, v in _results.items()]}, f)
+`;
+
+function frameworkCommand(
+  plan: TestPlan,
+  cwd: string,
+  dir: string,
+): {
+  readonly executable: string;
+  readonly args: readonly string[];
+  readonly report: string;
+  readonly coverage?: string;
+  readonly extraEnv?: Readonly<Record<string, string>>;
+} {
   const report = join(dir, 'report.json');
   const coverageEnabled =
     plan.minLineCoverage !== undefined || plan.minBranchCoverage !== undefined;
@@ -314,22 +355,41 @@ function frameworkCommand(plan: TestPlan, cwd: string, dir: string) {
         report,
       };
     }
-    case 'pytest':
+    case 'pytest': {
+      const pluginPath = join(dir, 'harnessless_pytest_reporter.py');
+      writeFileSync(pluginPath, pytestReporter);
+      const sep = process.platform === 'win32' ? ';' : ':';
+      const existingPythonPath = process.env['PYTHONPATH'];
+      const pythonPath = [dir, cwd, existingPythonPath]
+        .filter(Boolean)
+        .join(sep);
       return {
         executable: process.env['HARNESSLESS_TESTPILOT_PYTHON'] || 'python',
         args: [
           '-m',
           'pytest',
-          '--json-report',
-          `--json-report-file=${report}`,
+          '-p',
+          'harnessless_pytest_reporter',
           ...(coverageEnabled
-            ? ['--cov=.', '--cov-branch', `--cov-report=json:${coverage}`]
+            ? [
+                '-p',
+                'pytest_cov',
+                '--cov=.',
+                '--cov-branch',
+                `--cov-report=json:${coverage}`,
+              ]
             : []),
           ...files,
         ],
         report,
         coverage,
+        extraEnv: {
+          PYTHONPATH: pythonPath,
+          HARNESSLESS_PYTEST_REPORT_FILE: report,
+          PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1',
+        },
       };
+    }
     case 'jest':
       return {
         executable: node,

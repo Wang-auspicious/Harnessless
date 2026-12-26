@@ -549,6 +549,9 @@ function unwrapWindowsDirectExeShim(candidate: string): string {
 let installedCodexPath: string | null | undefined;
 function windowsCodexDesktopPaths(): string[] {
   if (process.platform !== 'win32') return [];
+  if (installedCodexPath && !existsSync(installedCodexPath)) {
+    installedCodexPath = undefined;
+  }
   if (installedCodexPath === undefined) {
     installedCodexPath = null;
     const packages =
@@ -1473,6 +1476,12 @@ let cachedHasAsyncProbes = false;
 let inFlightAsyncDiscovery: Promise<LocalCliRegistrySnapshot> | null = null;
 const CACHE_TTL_MS = 60_000;
 
+function snapshotBinariesExist(snapshot: LocalCliRegistrySnapshot): boolean {
+  return snapshot.clis.every(
+    cli => !cli.resolvedPath || existsSync(cli.resolvedPath),
+  );
+}
+
 function buildSnapshotFromProbes(
   piListStdout: string,
   agyModels: readonly DiscoveredCliModel[],
@@ -1630,7 +1639,8 @@ export async function discoverLocalClisAsync(
     !forceRefresh &&
     cachedSnapshot &&
     cachedHasAsyncProbes &&
-    now - cachedAtMs < CACHE_TTL_MS
+    now - cachedAtMs < CACHE_TTL_MS &&
+    snapshotBinariesExist(cachedSnapshot)
   ) {
     return cachedSnapshot;
   }
@@ -1789,7 +1799,12 @@ export function discoverLocalClis(
     };
   }
   const now = Date.now();
-  if (!forceRefresh && cachedSnapshot && now - cachedAtMs < CACHE_TTL_MS) {
+  if (
+    !forceRefresh &&
+    cachedSnapshot &&
+    now - cachedAtMs < CACHE_TTL_MS &&
+    snapshotBinariesExist(cachedSnapshot)
+  ) {
     return cachedSnapshot;
   }
 

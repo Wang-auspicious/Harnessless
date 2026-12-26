@@ -99,6 +99,14 @@ test('measured conflicts and failed compaction cause targeted fallback', () => {
     decide({workerMode: 'single', identicalErrorFingerprints: 2}).effect,
     'freeze_and_consult_critic',
   );
+  assert.notEqual(
+    decide({
+      workerMode: 'single',
+      writeIntent: false,
+      identicalErrorFingerprints: 2,
+    }).effect,
+    'freeze_and_consult_critic',
+  );
   assert.equal(
     decide({
       workerMode: 'single',
