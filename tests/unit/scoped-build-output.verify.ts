@@ -171,3 +171,69 @@ test('包内构建输出可改变目录时间戳，授权源码写回仍会被�
     rmSync(root, {recursive: true, force: true});
   }
 });
+
+test('verifyTree 可捕获声明的生成产物并继续拦截对非生成源码的写回', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'forge-generated-outputs-'));
+  const repo = join(root, 'project');
+  const checkouts = join(root, 'worktrees');
+  const runner = new SandboxProcessRunner();
+  const git = new TaskGitCandidate(runner);
+  try {
+    mkdirSync(repo);
+    mkdirSync(checkouts);
+    await git.git(repo, ['init', '-b', 'main']);
+    writeFileSync(join(repo, 'source.txt'), 'v1');
+    await git.git(repo, ['add', '.']);
+    await git.git(repo, [
+      '-c',
+      'user.name=Fixture',
+      '-c',
+      'user.email=fixture@local',
+      'commit',
+      '-m',
+      'init',
+    ]);
+    const base = (await git.git(repo, ['rev-parse', 'HEAD'])).trim();
+    const tree = (await git.git(repo, ['write-tree'])).trim();
+    const captured = await git.verifyTree(
+      repo,
+      checkouts,
+      base,
+      tree,
+      async checkout => {
+        mkdirSync(join(checkout, 'data'), {recursive: true});
+        writeFileSync(join(checkout, 'data', 'out.json'), '{"ok":true}\n');
+        return 0;
+      },
+      undefined,
+      code => (code === 0 ? ['data/out.json'] : undefined),
+    );
+    assert.equal(captured.inputsChanged, false);
+    assert.ok(captured.tree && captured.tree !== tree);
+    const blob = await git.readTreeFile(
+      repo,
+      captured.tree!,
+      'data/out.json',
+      1024,
+    );
+    assert.equal(blob.toString('utf8'), '{"ok":true}\n');
+
+    const tampered = await git.verifyTree(
+      repo,
+      checkouts,
+      base,
+      tree,
+      async checkout => {
+        mkdirSync(join(checkout, 'data'), {recursive: true});
+        writeFileSync(join(checkout, 'data', 'out.json'), '{"ok":true}\n');
+        writeFileSync(join(checkout, 'source.txt'), 'tampered');
+        return 0;
+      },
+      undefined,
+      code => (code === 0 ? ['data/out.json'] : undefined),
+    );
+    assert.equal(tampered.inputsChanged, true);
+  } finally {
+    rmSync(root, {recursive: true, force: true});
+  }
+});

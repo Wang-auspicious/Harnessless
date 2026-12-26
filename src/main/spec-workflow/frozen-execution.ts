@@ -124,7 +124,9 @@ export function scopedTestCases(
 ) {
   const files = frozenTestFiles(command);
   return [...suites].flatMap(([key, suite]) =>
-    (suite.framework === 'node' || suite.framework === 'playwright') &&
+    (suite.framework === 'node' ||
+      suite.framework === 'playwright' ||
+      suite.framework === 'pytest') &&
     suite.files.length &&
     suite.files.every(file => scope.includes(file) && files.includes(file)) &&
     Object.keys(suite.acceptanceCases).length

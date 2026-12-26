@@ -9,6 +9,7 @@ import {rm, rmdir} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {
   basename,
+  dirname,
   isAbsolute,
   join,
   parse,
@@ -213,6 +214,7 @@ export class TaskGitCandidate {
     inputTree: string | {ancestor: string; candidate: string},
     run: (checkout: string) => Promise<T>,
     integrationCommit?: (result: T) => string | null,
+    captureGeneratedOutputs?: (result: T) => readonly string[] | undefined,
   ): Promise<{result: T; inputsChanged: boolean; tree?: string}> {
     let storage = realpathSync(worktreesRoot);
     const inProject = !relative(realpathSync(repo), storage);
@@ -278,6 +280,66 @@ export class TaskGitCandidate {
         if (parent !== base || !savedTree)
           throw Error('Integration base changed.');
         preparedTree = savedTree;
+      }
+      const generated =
+        captureGeneratedOutputs?.(result)?.filter(Boolean) ?? [];
+      if (generated.length) {
+        const generatedSet = new Set(generated);
+        const headUnchanged =
+          (await this.git(checkout, ['rev-parse', 'HEAD'])).trim() === base;
+        const indexUnchanged =
+          (await this.git(checkout, ['write-tree'])).trim() === preparedTree;
+        const modifiedTracked = (
+          await this.git(checkout, ['diff', '--name-only', '-z'])
+        )
+          .split('\0')
+          .filter(Boolean);
+        const onlyGeneratedModified = modifiedTracked.every(file =>
+          generatedSet.has(file),
+        );
+        const outputsValid = generated.every(file => {
+          if (!isSafeRelativeFilePath(file)) return false;
+          let dir = dirname(file);
+          while (dir && dir !== '.') {
+            if (
+              lstatSync(join(checkout, dir), {
+                throwIfNoEntry: false,
+              })?.isSymbolicLink()
+            )
+              return false;
+            const next = dirname(dir);
+            if (next === dir) break;
+            dir = next;
+          }
+          const stat = lstatSync(join(checkout, file), {
+            throwIfNoEntry: false,
+          });
+          return !!stat && !stat.isSymbolicLink() && stat.isFile();
+        });
+        if (
+          headUnchanged &&
+          indexUnchanged &&
+          onlyGeneratedModified &&
+          outputsValid
+        ) {
+          await this.git(checkout, [
+            '--literal-pathspecs',
+            'add',
+            '--',
+            ...generated,
+          ]);
+          const capturedTree = (
+            await this.git(checkout, ['write-tree'])
+          ).trim();
+          const remainingDiff = (
+            await this.git(checkout, ['diff', '--name-only', '-z'])
+          ).length;
+          if (remainingDiff === 0 && capturedTree) {
+            preparedTree = capturedTree;
+            return {result, inputsChanged: false, tree: capturedTree};
+          }
+        }
+        return {result, inputsChanged: true};
       }
       const inputsChanged =
         (await this.git(checkout, ['rev-parse', 'HEAD'])).trim() !== base ||

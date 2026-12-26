@@ -421,6 +421,20 @@ test('frozen suites admit only exact test files and never forward shell fragment
     unit,
   ])
     assert.deepEqual(frozenTestFiles(unit + ' && ' + bad), []);
+  assert.deepEqual(frozenTestFiles('python tests/test_word_pages.py'), [
+    'tests/test_word_pages.py',
+  ]);
+  assert.deepEqual(
+    frozenTestFiles(
+      'python scripts/build_pages.py && python tests/check_pages.py',
+    ),
+    ['tests/check_pages.py'],
+  );
+  assert.deepEqual(frozenTestFiles('python scripts/build_pages.py'), []);
+  assert.deepEqual(
+    frozenTestFiles('python tests/test_word_pages.py;whoami'),
+    [],
+  );
 });
 
 test('a signed data build must reproduce its exclusive output before the scoped integration assertions run', async () => {

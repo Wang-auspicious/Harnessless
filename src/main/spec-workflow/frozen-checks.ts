@@ -276,11 +276,18 @@ export async function runFrozenChecks(
   const build = plan?.dataBuild;
   if (build && plan.taskTest !== build.command)
     throw Error('Frozen build command changed.');
-  const commands = [
-    plan?.entry?.http ? undefined : plan?.entry?.command,
-    build?.test ?? plan?.taskTest,
-    ...priorTests,
-  ].filter((s): s is string => !!s);
+  const taskCommand = build?.test ?? plan?.taskTest;
+  const entryBaseline =
+    plan?.entry?.http ||
+    (plan?.entry?.command &&
+      taskCommand &&
+      taskCommand !== plan.entry.command &&
+      !nodeTestFiles(plan.entry.command).length)
+      ? undefined
+      : plan?.entry?.command;
+  const commands = [entryBaseline, taskCommand, ...priorTests].filter(
+    (s): s is string => !!s,
+  );
   if (plan && commands.some(cmd => !frozenTestFiles(cmd).length))
     throw Error('Invalid frozen test command');
   const checks = new Set(commands.flatMap(cmd => cmd.split(' && ')));
@@ -356,7 +363,9 @@ export async function runFrozenChecks(
       ? build.test
       : commands.includes(command)
         ? command.split(' && ')[0]!
-        : command;
+        : entryBaseline === undefined && taskCommand
+          ? taskCommand.split(' && ')[0]!
+          : command;
   let result = await check(primary);
   const first = result;
   if (!plan || result.exitCode !== 0 || result.timedOut) return result;
