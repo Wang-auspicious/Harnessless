@@ -54,6 +54,7 @@ export function normalizeScopePath(raw: string): string {
   const cleaned = raw
     .trim()
     .replace(/\\/g, '/')
+    .replace(/\/{2,}/g, '/')
     .replace(/^\.\/+/, '')
     .replace(/\/+$/, '');
   return cleaned;
