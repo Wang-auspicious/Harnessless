@@ -75,11 +75,13 @@ export function pathsOverlap(rawA: string, rawB: string): boolean {
   }
   if (a.endsWith('/*')) {
     const prefix = a.slice(0, -1);
-    return b.startsWith(prefix);
+    const remainder = b.startsWith(prefix) ? b.slice(prefix.length) : '';
+    return Boolean(remainder) && !remainder.includes('/');
   }
   if (b.endsWith('/*')) {
     const prefix = b.slice(0, -1);
-    return a.startsWith(prefix);
+    const remainder = a.startsWith(prefix) ? a.slice(prefix.length) : '';
+    return Boolean(remainder) && !remainder.includes('/');
   }
   return b.startsWith(`${a}/`) || a.startsWith(`${b}/`);
 }
@@ -141,13 +143,16 @@ export function detectActiveTaskConflicts(
   let seq = 1;
 
   for (const [projectKey, list] of byProject.entries()) {
-    for (let i = 0; i < list.length; i += 1) {
-      const a = list[i]!;
+    const ordered = [...list].sort((left, right) =>
+      left.id.localeCompare(right.id),
+    );
+    for (let i = 0; i < ordered.length; i += 1) {
+      const a = ordered[i]!;
       const pathsA = getEffectiveTaskPaths(a);
       if (pathsA.length === 0) continue;
 
-      for (let j = i + 1; j < list.length; j += 1) {
-        const b = list[j]!;
+      for (let j = i + 1; j < ordered.length; j += 1) {
+        const b = ordered[j]!;
         // Planned idle backlog tasks never hold live write locks against each other;
         // only flag when at least one task is actively executing or queued.
         if (!isExecuting(a) && !isExecuting(b)) continue;
@@ -167,6 +172,7 @@ export function detectActiveTaskConflicts(
         }
 
         if (overlapping.length === 0) continue;
+        overlapping.sort((left, right) => left.localeCompare(right));
         const pairIds = [a.id, b.id].sort();
         const conflictId = `scope-overlap:${pairIds[0]}:${pairIds[1]}`;
         if (ignoredConflictIds.has(conflictId)) continue;

@@ -5,6 +5,7 @@ import {
   buildTaskHandoffAudit,
   computeNarrowedScope,
   detectActiveTaskConflicts,
+  getEffectiveTaskPaths,
   pathsOverlap,
 } from '../../src/main/orchestration/task-conflict-detector.ts';
 import type {EngineeringTaskRecord} from '../../src/shared/workspace-suite-types.ts';
@@ -46,6 +47,10 @@ test('pathsOverlap detects exact matches, directory containment, and globs', () 
   assert.equal(pathsOverlap('src/server/', 'src/server/runtime.ts'), true);
   assert.equal(pathsOverlap('src/server/*', 'src/server/routes.ts'), true);
   assert.equal(
+    pathsOverlap('src/server/*', 'src/server/deep/routes.ts'),
+    false,
+  );
+  assert.equal(
     pathsOverlap('src//server//runtime.ts', 'src/server/runtime.ts'),
     true,
   );
@@ -72,6 +77,33 @@ test('pathsOverlap detects exact matches, directory containment, and globs', () 
     pathsOverlap('src/server/runtime.ts', 'src/server/runtime-test.ts'),
     false,
   );
+});
+
+test('getEffectiveTaskPaths normalizes and deduplicates declared scopes', () => {
+  const task = makeTask({
+    id: 'W0-normalize',
+    title: 'Normalize scope declarations',
+    authorizedPaths: ['src//server/runtime.ts', 'src/server/runtime.ts', '  '],
+  });
+  assert.deepEqual(getEffectiveTaskPaths(task), ['src/server/runtime.ts']);
+});
+
+test('detectActiveTaskConflicts is deterministic regardless of input order', () => {
+  const first = makeTask({
+    id: 'T-01',
+    title: 'First task',
+    authorizedPaths: ['src/a.ts'],
+    dispatchStatus: 'running',
+  });
+  const second = makeTask({
+    id: 'T-02',
+    title: 'Second task',
+    authorizedPaths: ['src/a.ts', 'src/b.ts'],
+    dispatchStatus: 'queued',
+  });
+  const forward = detectActiveTaskConflicts([second, first]);
+  const reverse = detectActiveTaskConflicts([first, second]);
+  assert.deepEqual(forward, reverse);
 });
 
 test('detectActiveTaskConflicts flags overlapping active tasks and ignores landed tasks', () => {
