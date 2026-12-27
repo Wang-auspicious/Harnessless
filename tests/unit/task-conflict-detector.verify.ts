@@ -46,6 +46,25 @@ test('pathsOverlap detects exact matches, directory containment, and globs', () 
   assert.equal(pathsOverlap('src/server/', 'src/server/runtime.ts'), true);
   assert.equal(pathsOverlap('src/server/*', 'src/server/routes.ts'), true);
   assert.equal(
+    pathsOverlap('src/server/**', 'src/server/deep/routes.ts'),
+    true,
+  );
+  assert.equal(
+    pathsOverlap('src/server/deep/routes.ts', 'src/server/**'),
+    true,
+  );
+
+  assert.equal(
+    pathsOverlap('src/server/**', 'src/server/deep/routes.ts'),
+    true,
+  );
+  assert.equal(
+    pathsOverlap('src/server/deep/routes.ts', 'src/server/**'),
+    true,
+  );
+  assert.equal(pathsOverlap('src/server/**', 'src/server'), true);
+  assert.equal(pathsOverlap('src/server/**', 'src/server'), true);
+  assert.equal(
     pathsOverlap('src/server/runtime.ts', 'src/server/runtime-test.ts'),
     false,
   );
