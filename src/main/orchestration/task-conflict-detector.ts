@@ -64,6 +64,14 @@ export function pathsOverlap(rawA: string, rawB: string): boolean {
   const b = normalizeScopePath(rawB).toLowerCase();
   if (!a || !b) return false;
   if (a === b) return true;
+  if (a.endsWith('/**')) {
+    const prefix = a.slice(0, -3);
+    return b === prefix || b.startsWith(prefix + '/');
+  }
+  if (b.endsWith('/**')) {
+    const prefix = b.slice(0, -3);
+    return a === prefix || a.startsWith(prefix + '/');
+  }
   if (a.endsWith('/*')) {
     const prefix = a.slice(0, -1);
     return b.startsWith(prefix);
