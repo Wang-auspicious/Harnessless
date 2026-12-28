@@ -189,6 +189,18 @@ test('source decisions, atomic coverage and evidence are bound to the original p
       normalizeSourceLabels(labels, marked),
       marked.replace('S1.1 REQ-01 context', 'S1.1 context'),
     );
+    const categories = {
+      ...labels,
+      rawRequest:
+        '一、界面与交互\n\n1. 按钮需要可用。\n二、禁止清空\n1. 保留原记录\n三、清空数据',
+    };
+    const index = prd(
+      'S1.1 REQ-01 context heading\nS1.3 REQ-01 must 按钮可用\nS1.4 REQ-01 context restriction\nS1.6 REQ-01 context label',
+    );
+    assert.equal(
+      normalizeSourceLabels(categories, index),
+      index.replace('S1.1 REQ-01 context', 'S1.1 context'),
+    );
     const codes = (raw: string) =>
       extractAtoms(next, prd(raw)).issues.map(i => i.code);
     assert.ok(codes(lines.replace('20%', '30%')).includes('SOURCE_NUMBER'));

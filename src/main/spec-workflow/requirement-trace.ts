@@ -92,7 +92,26 @@ export function sourceMapRepair(w: Workflow, prd: string) {
 }
 
 export function normalizeSourceLabels(w: Workflow, prd: string) {
-  const lines = new Map(sourceLines(w).map(l => [l.id, l.text.trim()]));
+  const rows = sourceLines(w).filter(l => l.text.trim());
+  const lines = new Map(rows.map(l => [l.id, l.text.trim()]));
+  const headings = new Set(
+    rows
+      .filter((line, i) => {
+        const next = rows[i + 1];
+        return (
+          next &&
+          version(next) === version(line) &&
+          /^[一二三四五六七八九十百]+[、.]\s*[\p{Script=Han}、]{2,20}$/u.test(
+            line.text.trim(),
+          ) &&
+          !/清空|删除|移除|取消|关闭|强制|须|不准|不应|不支持|仅限|不再/.test(
+            line.text,
+          ) &&
+          /^1[.、)]\s*\S/u.test(next.text.trim())
+        );
+      })
+      .map(l => l.id),
+  );
   const registered = new Set(w.requirements.map(r => r.reqId));
   const labeled = prd.replace(block, (whole, body: string) =>
     whole.replace(body, () =>
@@ -102,7 +121,8 @@ export function normalizeSourceLabels(w: Workflow, prd: string) {
           const text = lines.get(id) ?? '';
           if (
             !registered.has(req) ||
-            !/^(?:#{1,6}\s+.{1,48}|.{1,12}[:：])$/u.test(text) ||
+            (!headings.has(id) &&
+              !/^(?:#{1,6}\s+.{1,48}|.{1,12}[:：])$/u.test(text)) ||
             /\d|[。；！!?]|必须|不得|禁止|不允许|至少|最多|默认|无需|需要|支持|可以|应当|允许|不能|不可|\b(?:must|shall|required|default|never|should|can)\b/i.test(
               text,
             )
