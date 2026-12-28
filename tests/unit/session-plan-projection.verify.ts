@@ -527,6 +527,13 @@ test('an unanswered repair decision holds only the matching draft and review rou
     );
     assert.ok(nodeDispatchBlock(held, '1.1.1'));
     assert.deepEqual(conversationPlanItems(held, true), []);
+    assert.throws(() =>
+      journal.resolveDecisionEntry(session.id, pending.entryId, {
+        optionId: 'repair-once',
+        decidedBy: 'bot',
+      }),
+    );
+    assert.equal(repair(3), 'pending');
     journal.resolveDecisionEntry(session.id, pending.entryId, {
       optionId: 'repair-once',
     });

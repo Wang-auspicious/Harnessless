@@ -107,6 +107,18 @@ test('a delegated convention goes back to the team while contradictory product o
           '保留',
           '删除',
         ]);
+        const journal = master.sessionRunner.journalStore;
+        const open = journal.pendingDecisions(session.id, channelId);
+        assert.deepEqual(
+          open.map(e => [e.payload.workflowId, e.payload.question]),
+          [[wf.id, conflict]],
+        );
+        master.collab.queueDecision(
+          session.id,
+          open[0]!.entryId,
+          {optionId: 'choice-0'},
+          {mode: 'local'},
+        );
         await ask(conflict, '两个明确要求冲突，删除后无法找回。', [
           '保留',
           '删除',
@@ -136,10 +148,12 @@ test('a delegated convention goes back to the team while contradictory product o
     const journal = master.sessionRunner.journalStore;
     assert.deepEqual(
       journal
-        .pendingDecisions(session.id, channelId)
-        .map(e => [e.payload.workflowId, e.payload.question]),
-      [[wf.id, conflict]],
+        .listTurnEntries(post.id)
+        .filter(e => e.kind === 'decision_prompt')
+        .map(e => [e.status, e.payload.decidedBy, e.payload.chosenOptionId]),
+      [['resolved', 'user', 'choice-0']],
     );
+    assert.deepEqual(journal.pendingDecisions(session.id, channelId), []);
     assert.equal(
       journal
         .listTurnEntries(post.id)

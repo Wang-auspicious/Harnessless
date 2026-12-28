@@ -261,6 +261,11 @@ export interface TaskProjectionAdapter {
 }
 
 export interface SpecWorkflowServiceOptions {
+  readonly repairDecision?: (
+    source: NonNullable<RequirementSpecWorkflow['userInput']>,
+    id: string,
+    round: number,
+  ) => 'pending' | 'pause' | 'repair-once' | undefined;
   readonly getEngineeringTask?: (id: string) => EngineeringTaskRecord | null;
   readonly db: DatabaseSync;
   readonly botWorkspaces: BotWorkspaceStore;
@@ -662,15 +667,6 @@ function ensureTargetWorkspaceExists(workspacePath: string): string {
   return root;
 }
 
-function assertRevisionBudget(workflow: RequirementSpecWorkflow) {
-  if (reviewHold(workflow) === 'explicit_limit')
-    throw new ForgeError(
-      'CONFLICT',
-      'Explicit revision limit reached. Preserve the current review.',
-      409,
-    );
-}
-
 function mergeReviewFindings(
   changeId: string,
   findings: SpecCritiqueFinding[],
@@ -761,6 +757,7 @@ export class SpecWorkflowService {
   private readonly activeReviews = new Set<string>();
   readonly store: SpecWorkflowStore;
   private readonly getEngineeringTask?: SpecWorkflowServiceOptions['getEngineeringTask'];
+  private readonly repairDecision?: SpecWorkflowServiceOptions['repairDecision'];
   private readonly botWorkspaces: BotWorkspaceStore;
   private readonly botGroups: BotGroupRuntime;
   private readonly publish?: (event: Record<string, unknown>) => void;
@@ -768,6 +765,7 @@ export class SpecWorkflowService {
   constructor(options: SpecWorkflowServiceOptions) {
     this.store = new SpecWorkflowStore(options.db);
     this.getEngineeringTask = options.getEngineeringTask;
+    this.repairDecision = options.repairDecision;
     this.botWorkspaces = options.botWorkspaces;
     this.botGroups = options.botGroups;
     this.publish = options.publish;
@@ -816,8 +814,31 @@ export class SpecWorkflowService {
     return wf.freezeManifest ? this.refreshIntegrity(wf) : wf;
   }
 
+  private assertRevisionAllowed(
+    wf: RequirementSpecWorkflow,
+    completingReceipt = false,
+  ) {
+    const last = wf.reviewRounds.at(-1);
+    if (!last || wf.freezeManifest || last.outcome === 'approved') return;
+    const choice =
+      wf.userInput && this.repairDecision?.(wf.userInput, wf.id, last.round);
+    if (choice === 'pending' || choice === 'pause')
+      throw new ForgeError(
+        'CONFLICT',
+        'Review held: ' + choice + '. Preserve the original decision.',
+        409,
+      );
+    if (!completingReceipt && reviewHold(wf) === 'explicit_limit')
+      throw new ForgeError(
+        'CONFLICT',
+        'Explicit revision limit reached. Preserve the current review.',
+        409,
+      );
+  }
+
   compileTaskCards(workflowId: string, digest: string) {
     const wf = this.getWorkflow(workflowId);
+    this.assertRevisionAllowed(wf);
     const batch = cardCompilation(wf);
     if (this.activeReviews.has(workflowId) || !batch || batch.digest !== digest)
       throw new ForgeError(
@@ -917,7 +938,7 @@ export class SpecWorkflowService {
     const wf = this.getWorkflow(workflowId);
     if (wf.freezeManifest)
       throw new ForgeError('CONFLICT', 'The draft is already frozen.', 409);
-    assertRevisionBudget(wf);
+    this.assertRevisionAllowed(wf);
     if (
       published.length !== 1 ||
       !listChangePackageFiles(wf.workspacePath, wf.changeId).includes(
@@ -1440,6 +1461,10 @@ export class SpecWorkflowService {
           ? 'tasks_and_test'
           : 'spec';
     options = {...options, reviewStage};
+    this.assertRevisionAllowed(
+      existing,
+      this.canCompleteReceipt(existing, reviewStage, documents),
+    );
     if (reviewStage === 'tasks_and_test') {
       if (!currentSpec)
         throw new ForgeError(
@@ -1523,22 +1548,39 @@ export class SpecWorkflowService {
       requiredAcceptance(existing, documents);
     }
     const last = existing.reviewRounds.at(-1);
-    if (!this.canCompleteReceipt(existing, reviewStage, documents))
-      assertRevisionBudget(existing);
-    if (
+    const sameSnapshot =
       options.skipUnchangedRejection &&
       !options.botIds?.length &&
       !existing.revisionDigest &&
       !existing.pendingReview &&
-      last?.acceptanceDigest ===
+      !scripts.length &&
+      last?.reviewStage === reviewStage &&
+      last.requirementDigest === requestHash &&
+      last.documentDigest === documentDigest &&
+      last.acceptanceDigest ===
         (existing.acceptancePlan
           ? acceptanceReviewDigest(existing)
-          : undefined) &&
-      !scripts.length &&
+          : undefined);
+    if (
+      sameSnapshot &&
+      !options.extraGuidance?.trim() &&
+      !existing.pendingAnnotationFreeze &&
+      !existing.lastReviewError &&
+      !ballotItems.length &&
+      currentSpec &&
+      last.outcome === 'approved' &&
+      last.panelComplete &&
+      (!sourceTrace ||
+        (last.effectiveDigest === sourceTrace.digest &&
+          approvedSource(last))) &&
+      (reviewStage === 'spec' ||
+        (hasFinalReview(existing) && existing.consistencyReport?.ok))
+    )
+      return existing;
+    if (
+      sameSnapshot &&
       existing.status === 'changes_requested' &&
-      last?.reviewStage === reviewStage &&
       last.outcome === 'changes_requested' &&
-      last.documentDigest === documentDigest &&
       ballotItems.length &&
       ballotItems.every(
         item =>
@@ -2780,6 +2822,7 @@ export class SpecWorkflowService {
 
   adjudicateTechnicalReview(workflowId: string, args: Record<string, unknown>) {
     const wf = this.getWorkflow(workflowId);
+    this.assertRevisionAllowed(wf);
     if (this.activeReviews.has(workflowId))
       throw new ForgeError('CONFLICT', 'Review still running.', 409);
     const {decision, annotations} = readChiefDecision(wf, args);
@@ -2863,6 +2906,8 @@ export class SpecWorkflowService {
     input: SubmitWorkflowDecisionInput,
   ): RequirementSpecWorkflow {
     const existing = this.getWorkflow(workflowId);
+    if (input.resolveFindings || input.acceptancePlan !== undefined)
+      this.assertRevisionAllowed(existing);
     if (input.acceptancePlan !== undefined)
       readAcceptancePlan(
         input.acceptancePlan,
@@ -3612,7 +3657,7 @@ export class SpecWorkflowService {
         'Wait for the active review receipt before revising.',
         409,
       );
-    assertRevisionBudget(existing);
+    this.assertRevisionAllowed(existing);
     if (input.acceptancePlan !== undefined) {
       if (
         !draftScope(existing) ||

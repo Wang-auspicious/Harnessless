@@ -8,6 +8,7 @@ import {
   reviewRepairCount,
 } from '../../src/main/spec-workflow/draft-document-gate.ts';
 import {existingChange} from './existing-change.ts';
+import {settledWorkflowResult} from '../../src/main/bots/chief-tool-display.ts';
 import {chiefReviewRequest} from '../../src/main/spec-workflow/chief-review-decision.ts';
 import assert from 'node:assert/strict';
 import {
@@ -517,6 +518,42 @@ test('Requirement-to-Spec closed loop enforces BotGroup blocking review, freeze 
     assert.equal(firstHandoff.createdCount, 2);
     assert.equal(firstHandoff.reusedCount, 0);
     assert.equal(firstHandoff.workflow.status, 'handed_off');
+    const handoffReceipt = {
+      ok: true,
+      status: firstHandoff.workflow.status,
+      workflowId: started.id,
+      changeId: started.changeId,
+      handedOffTaskCount: firstHandoff.tasks.length,
+      taskIds: firstHandoff.tasks.map(task => task.id),
+      taskBindings: firstHandoff.workflow.taskBindings,
+    };
+    const lateHandoff = (
+      changes: object,
+      current = service.store.get(started.id)!,
+    ) =>
+      settledWorkflowResult(
+        {status: 'fulfilled', value: {...handoffReceipt, ...changes}},
+        'spec_workflow_run',
+        true,
+        current,
+      );
+    assert.equal(lateHandoff({})?.workflowId, started.id);
+    assert.equal(lateHandoff({workflowId: 'another'}), undefined);
+    assert.equal(lateHandoff({taskIds: ['task-1', 'task-1']}), undefined);
+    assert.equal(lateHandoff({ok: false}), undefined);
+    assert.equal(
+      lateHandoff({}, {...firstHandoff.workflow, humanConfirmed: false}),
+      undefined,
+    );
+    assert.equal(
+      lateHandoff({
+        taskBindings: firstHandoff.workflow.taskBindings!.map(b => ({
+          ...b,
+          frozenAt: 'older',
+        })),
+      }),
+      undefined,
+    );
     assert.equal(taskAdapter.listTasks().length, 3);
     assert.equal(firstHandoff.tasks[0]!.linkedEntityType, 'change_spec');
     assert.equal(firstHandoff.tasks[0]!.linkedEntityId, 'chg-scan-timeout');
@@ -2324,7 +2361,7 @@ test('staged workflow skips stub dump, preserves specialist modular specs/tasks 
   }
 });
 
-test('Both review stages retain earlier chief repairs while closing independently verified regressions', async () => {
+test('Both review stages retain earlier chief repairs while closing independently verified regressions', async t => {
   const root = mkdtempSync(join(tmpdir(), 'hl-chief-review-'));
   const workspacePath = join(root, 'project');
   const host = new ForgeRuntime({
@@ -2577,6 +2614,13 @@ test('Both review stages retain earlier chief repairs while closing independentl
         );
         if (issue === steps.length - 1) {
           assert.equal(last.outcome, 'approved');
+          const duplicate = await service.runBotGroupReview(wf.id, {
+            reviewStage,
+            skipUnchangedRejection: true,
+          });
+          assert.equal(duplicate.reviewRounds.length, wf.reviewRounds.length);
+          assert.equal(duplicate.updatedAt, wf.updatedAt);
+          assert.equal(duplicate.freezeManifest, null);
           turnMachine.reconcileInterruptedOnStartup();
           const entries = journalStore.listTurnEntries(sourcePostId, 1);
           const interrupted = entries.find(e => e.kind === 'tool_call')!;
@@ -2787,6 +2831,85 @@ test('Both review stages retain earlier chief repairs while closing independentl
       assert.equal(listDocAnnotations(workspacePath).gate.openBlockingCount, 0);
     }
     assert.equal(wf.reviewRounds.length, 10);
+    service.store.save({
+      ...wf,
+      humanConfirmed: false,
+      status: 'awaiting_human',
+    });
+    assert.ok(service.freezeApprovalRevision(wf.id));
+    const {master} = host;
+    const channelId = master.collab.getPrimaryChannelId(session.id);
+    const {post} = await master.collab.postToChannel(session.id, {
+      channelId,
+      content: '请完成冻结',
+      allowCli: false,
+    });
+    const stop = new AbortController();
+    let pending: unknown;
+    t.mock.method(
+      master.sessionRunner,
+      'runCli',
+      async (input: Parameters<typeof master.sessionRunner.runCli>[0]) => {
+        const {daemonUrl, token} = input.hostBridge!;
+        try {
+          const reply = await fetch(daemonUrl + '/mcp', {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              'x-harnessless-bridge-token': token!,
+            },
+            signal: AbortSignal.timeout(3500),
+            body: JSON.stringify({
+              jsonrpc: '2.0',
+              id: 1,
+              method: 'tools/call',
+              params: {
+                name: 'spec_workflow_run',
+                arguments: {action: 'freeze', workflowId: wf.id},
+              },
+            }),
+          });
+          const payload = (await reply.json()) as {
+            result?: {content?: {text?: string}[]};
+          };
+          pending = JSON.parse(payload.result?.content?.[0]?.text ?? 'null');
+        } finally {
+          stop.abort();
+        }
+        return {
+          ok: true,
+          cliId: input.cliId,
+          model: input.model,
+          text: 'Waiting',
+          stderr: '',
+          durationMs: 1,
+          exitCode: 0,
+          timedOut: false,
+        };
+      },
+    );
+    await master.sessionRunner
+      .respond({
+        session,
+        post,
+        language: 'zh-CN',
+        signal: stop.signal,
+        binding: {kind: 'cli', cliId: 'codex', model: 'gpt-6-luna'},
+      })
+      .catch(e => {
+        if (!stop.signal.aborted) throw e;
+      });
+    const prompts = master.sessionRunner.journalStore
+      .listTurnEntries(post.id)
+      .filter(e => e.kind === 'native_prompt');
+    assert.deepEqual(
+      prompts.map(e => (e.payload.prompt as {toolName: string}).toolName),
+      ['spec_signoff'],
+    );
+    assert.equal((pending as {status?: string})?.status, 'awaiting_human');
+    assert.equal((pending as {ok?: boolean})?.ok, false);
+    assert.equal(service.store.get(wf.id)?.humanConfirmed, false);
+    assert.equal(service.store.get(wf.id)?.freezeManifest, null);
     const changed = join(workspacePath, 'docs/changes/timer/test.md');
     writeFileSync(
       changed,

@@ -2321,8 +2321,10 @@ export class NativeSessionRunner {
                   post.content.trim(),
                 ))))));
     let deliveryBaseline = frozenTasks;
+    let handedOffDelivery: string | undefined;
     // Project answers stay private until the same frozen checklist is re-read after tool calls.
-    const guardOutput = () => projectExecution && deliveryBaseline.length > 0;
+    const guardOutput = () =>
+      (projectExecution || !!handedOffDelivery) && deliveryBaseline.length > 0;
     const eligibleBots = () =>
       new Set(
         this.bots
@@ -2760,7 +2762,6 @@ export class NativeSessionRunner {
           post.channelId,
           workflow.id,
           latest.round,
-          scope?.startedAt,
         );
       };
       const confirmation = repairConfirmation(
@@ -3363,10 +3364,7 @@ export class NativeSessionRunner {
         this.journalStore
           .pendingDecisions(session.id, post.channelId)
           .filter(row => !scope || row.createdAt >= scope.startedAt);
-      const recordDecision = (
-        args: Record<string, unknown>,
-        repairRound?: number,
-      ) => {
+      const recordDecision = (args: Record<string, unknown>) => {
         const question =
           typeof args.question === 'string' ? args.question.trim() : '';
         if (!question) {
@@ -3376,9 +3374,9 @@ export class NativeSessionRunner {
         const decisionKey = buildJournalItemKey(
           'decision_prompt',
           turnId,
+          activeWorkflowId ?? '',
           createHash('sha256')
             .update(question.trim().normalize('NFKC'))
-            .update(repairRound ? ':' + repairRound : '')
             .digest('hex'),
         );
         const summary =
@@ -3387,9 +3385,7 @@ export class NativeSessionRunner {
           e =>
             e.itemKey === decisionKey ||
             (e.payload.workflowId === activeWorkflowId &&
-              (repairRound
-                ? e.payload.repairRound === repairRound
-                : e.payload.repairRound || e.payload.question === question)),
+              (e.payload.repairRound || e.payload.question === question)),
         );
         if (isCurrent() && !previous) {
           const decEntry = this.journalStore.upsertStreamItem({
@@ -3405,9 +3401,16 @@ export class NativeSessionRunner {
               summary,
               options,
               workflowId: activeWorkflowId,
-              ...(repairRound ? {repairRound} : {}),
             },
           });
+          if (decEntry.status === 'resolved')
+            return {
+              ok: true,
+              recorded: false,
+              alreadyResolved: true,
+              nextStep:
+                'This question was already answered. Leave delivery to its queued message. Do not ask again or treat this receipt as permission.',
+            };
           emitEntry(decEntry);
         }
         return {
@@ -3533,12 +3536,29 @@ export class NativeSessionRunner {
             interrupted,
           ]);
           settled?.forEach((result, i) => {
+            pendingHostCalls.delete(calls[i]![0]);
+            const handoff =
+              result.status === 'fulfilled' &&
+              result.value &&
+              typeof result.value === 'object' &&
+              'status' in result.value &&
+              result.value.status === 'handed_off' &&
+              'workflowId' in result.value &&
+              typeof result.value.workflowId === 'string'
+                ? signedHandoff(result.value.workflowId)
+                : undefined;
             const receipt = settledWorkflowResult(
               result,
               calls[i]![1],
               language === 'en',
+              handoff,
             );
-            if (receipt) lateResults.push(receipt);
+            if (receipt)
+              lateResults.push(
+                handoff && handoff.id !== handedOffDelivery
+                  ? {...receipt, stop: true}
+                  : receipt,
+              );
           });
         } finally {
           signal?.removeEventListener('abort', stop!);
@@ -4032,6 +4052,7 @@ export class NativeSessionRunner {
         args: Record<string, unknown>,
         callId?: string,
         readOnlyReview?: {evidenceId?: string},
+        onSignoffWait?: (workflowId: string) => void,
       ) => {
         const resume =
           name === 'thread_resume' ||
@@ -4046,7 +4067,13 @@ export class NativeSessionRunner {
               (name === 'thread_spawn' && Array.isArray(args.assignments)));
           let result: unknown;
           try {
-            result = await runHostTool(name, args, callId, readOnlyReview);
+            result = await runHostTool(
+              name,
+              args,
+              callId,
+              readOnlyReview,
+              onSignoffWait,
+            );
           } catch (error) {
             if (!follow || !resume || !(error instanceof LocalTaskChanged))
               throw error;
@@ -4224,6 +4251,7 @@ export class NativeSessionRunner {
         args: Record<string, unknown>,
         callId?: string,
         readOnlyReview?: {evidenceId?: string},
+        onSignoffWait?: (workflowId: string) => void,
       ): Promise<unknown> => {
         signal?.throwIfAborted();
         if (
@@ -5668,6 +5696,8 @@ export class NativeSessionRunner {
                               signoffRevision: revision,
                             });
                           handleNativePrompt(prompt);
+                          if (prompt.status === 'pending' && isCurrent())
+                            onSignoffWait?.(wfId);
                         },
                         signal,
                       );
@@ -5707,8 +5737,35 @@ export class NativeSessionRunner {
                     },
                   );
                 }
-                if (handedOff && projectExecution)
-                  deliveryBaseline = frozenBindings(currentPlan());
+                if (handedOff) {
+                  const tasks = frozenBindings(currentPlan());
+                  if (projectExecution) deliveryBaseline = tasks;
+                  if (
+                    progressLocalWork &&
+                    !requestedTask &&
+                    currentWf.userInput?.sessionId === session.id &&
+                    currentWf.userInput.channelId === post.channelId &&
+                    currentWf.repoId === session.repoId &&
+                    requestedDelivery(this.store.db, currentWf, post.id) &&
+                    tasks.length === handedOff.tasks.length &&
+                    tasks.length > 0 &&
+                    tasks.every(
+                      t =>
+                        t.workflowId === wfId &&
+                        handedOff.workflow.taskBindings?.some(
+                          b =>
+                            b.taskId === t.bindingId &&
+                            b.code === t.id &&
+                            b.frozenAt ===
+                              handedOff.workflow.freezeManifest?.frozenAt,
+                        ),
+                    ) &&
+                    specWorkflows.verifyFreezeIntegrity(wfId).ok
+                  ) {
+                    handedOffDelivery = wfId;
+                    deliveryBaseline = tasks;
+                  }
+                }
                 result = {
                   ok: true,
                   workflowId: (handedOff?.workflow ?? frozen).id,
@@ -7320,12 +7377,32 @@ export class NativeSessionRunner {
           args: Record<string, unknown>,
           callId?: string,
         ) => {
-          const call = executeHostTool(name, args, callId);
+          // The MCP request has a deadline. The original host sign-off does not.
+          let parked = false;
+          let onWait: ((workflowId: string) => void) | undefined;
+          const waiting =
+            cliId === 'codex' &&
+            name === 'spec_workflow_run' &&
+            args.action === 'freeze'
+              ? new Promise<unknown>(resolve => {
+                  onWait = workflowId => {
+                    parked = true;
+                    resolve({
+                      ok: false,
+                      workflowId,
+                      status: 'awaiting_human',
+                      nextStep:
+                        'The personal sign-off card is pending. End this response now. Do not poll, retry or infer approval. The host will await the decision.',
+                    });
+                  };
+                })
+              : undefined;
+          const call = executeHostTool(name, args, callId, undefined, onWait);
           pendingHostCalls.set(call, name);
           try {
-            return await call;
+            return await (waiting ? Promise.race([call, waiting]) : call);
           } finally {
-            pendingHostCalls.delete(call);
+            if (!parked) pendingHostCalls.delete(call);
           }
         };
         const canResume = () =>
@@ -7779,7 +7856,9 @@ export class NativeSessionRunner {
           const supervising =
             !!outstandingRepair ||
             !!resumePlanning ||
-            (guardOutput() && !turn.readOnly && canAdvance) ||
+            (guardOutput() &&
+              !turn.readOnly &&
+              (canAdvance || !!handedOffDelivery)) ||
             ownsPlan ||
             turn.verificationTaskId ||
             checkingProject ||

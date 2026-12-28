@@ -311,6 +311,11 @@ export class SessionJournalStore {
       const ts = nowIso();
       const payloadJson = JSON.stringify(input.payload);
       if (existing) {
+        if (
+          existing.kind === 'decision_prompt' &&
+          existing.status === 'resolved'
+        )
+          return mapEntryRow(existing);
         this.db
           .prepare(
             `UPDATE session_journal_entries
@@ -809,17 +814,16 @@ export class SessionJournalStore {
     channelId: string,
     workflowId: string,
     round: number,
-    since = '',
   ): 'pending' | 'pause' | 'repair-once' | undefined {
     const [entry] = this.decisionEntries(sessionId, channelId, {
       workflowId,
       round,
-      since,
     });
     if (!entry) return undefined;
     if (entry.status === 'pending') return 'pending';
     const {chosenOptionId, options} = entry.payload;
     if (
+      entry.payload.decidedBy === 'user' &&
       (chosenOptionId === 'repair-once' || chosenOptionId === 'pause') &&
       Array.isArray(options) &&
       options.some(option => option?.id === chosenOptionId)
@@ -831,26 +835,29 @@ export class SessionJournalStore {
   private decisionEntries(
     sessionId: string,
     channelId: string,
-    repair?: {workflowId: string; round: number; since: string},
+    repair?: {workflowId: string; round: number},
   ): readonly SessionJournalEntry[] {
     const filter = repair
-      ? `j.status IN ('pending','resolved') AND j.created_at >= ?
+      ? `j.status IN ('pending','resolved')
          AND json_extract(j.payload_json,'$.workflowId')=?
          AND json_extract(j.payload_json,'$.repairRound')=?`
       : "j.status='pending'";
+    const preservedPause = repair
+      ? `OR (j.status='resolved' AND json_extract(j.payload_json,'$.decidedBy')='user'
+           AND json_extract(j.payload_json,'$.chosenOptionId')='pause')`
+      : '';
     return (
       this.db
         .prepare(
           `SELECT j.* FROM session_journal_entries j
       WHERE j.session_id=? AND j.channel_id=? AND j.kind='decision_prompt' AND ${filter}
-      AND j.superseded_by_attempt_id IS NULL
-      AND ${currentDecisionTurn}
+      AND ((j.superseded_by_attempt_id IS NULL AND ${currentDecisionTurn}) ${preservedPause})
       ORDER BY j.seq DESC${repair ? ' LIMIT 1' : ''}`,
         )
         .all(
           sessionId,
           channelId,
-          ...(repair ? [repair.since, repair.workflowId, repair.round] : []),
+          ...(repair ? [repair.workflowId, repair.round] : []),
         ) as SqlRow[]
     ).map(mapEntryRow);
   }
@@ -981,6 +988,17 @@ export class SessionJournalStore {
         resolution.rationale?.trim();
       if (existing.status === 'resolved' && !supplement)
         return {...existing, alreadyResolved: true};
+      if (
+        existing.payload.repairRound &&
+        (resolution.decidedBy === 'bot'
+          ? resolution.optionId !== undefined
+          : !selected || !['repair-once', 'pause'].includes(selected.id))
+      )
+        throw new ForgeError(
+          'VALIDATION_ERROR',
+          '请本人从原修订卡选择处理方式。',
+          400,
+        );
       if (
         options.some(
           o => o && typeof o === 'object' && needsReviewerSignature(o),

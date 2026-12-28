@@ -28,6 +28,7 @@ import {mkdirSync, mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
+import {existingChange} from './existing-change.ts';
 import {pendingHumanCount} from '../../src/main/session/pending-human-count.ts';
 import {beginWorkflowScope} from '../../src/main/session/workflow-scope.ts';
 import {
@@ -831,8 +832,43 @@ test('restart keeps unanswered decisions and a real pause, never a stopped or fa
     const sessionId = session.id;
     const channelId = host.master.collab.getPrimaryChannelId(sessionId);
     const {turnMachine, journalStore} = host.master.sessionRunner;
+    const {post} = await host.master.collab.postToChannel(sessionId, {
+      channelId,
+      content: 'Develop and test the timer.',
+      allowCli: false,
+    });
+    const wf = await host.master.specWorkflows.startWorkflow({
+      workspacePath,
+      repoId: session.repoId,
+      changeId: 'timer',
+      rawRequest: post.content,
+      sourcePost: {sessionId, channelId, messageId: post.id},
+    });
+    existingChange(workspacePath, wf.changeId, ['Develop and test the timer.']);
+    host.master.specWorkflows.store.save({
+      ...wf,
+      status: 'changes_requested',
+      generatedFiles: ['docs/changes/timer/spec.md'],
+      reviewRounds: [
+        {
+          round: 3,
+          reviewStage: 'spec',
+          outcome: 'changes_requested',
+          startedAt: wf.createdAt,
+          completedAt: wf.createdAt,
+          groupId: 'group',
+          threadId: 'review',
+          participants: [],
+          replies: [],
+          crossVendor: false,
+          blockingCount: 1,
+          advisoryCount: 0,
+        },
+      ],
+    });
     const ask = async (
       kind: 'user_stopped' | 'transient_error' | 'restart',
+      choosePause = false,
     ) => {
       const {post} = await host.master.collab.postToChannel(sessionId, {
         channelId,
@@ -854,11 +890,16 @@ test('restart keeps unanswered decisions and a real pause, never a stopped or fa
         status: 'pending',
         payload: {
           question: 'Which option?',
-          workflowId: 'wf',
+          workflowId: wf.id,
           repairRound: 3,
           options: [{id: 'pause', label: '暂停'}],
         },
       });
+      if (choosePause)
+        journalStore.resolveDecisionEntry(sessionId, entry.entryId, {
+          optionId: 'pause',
+          decidedBy: 'user',
+        });
       if (kind !== 'restart')
         turnMachine.failTurn(turn.turnId, turn.attemptId, {
           kind,
@@ -869,13 +910,31 @@ test('restart keeps unanswered decisions and a real pause, never a stopped or fa
     };
     const stopped = await ask('user_stopped');
     const failed = await ask('transient_error');
+    const paused = await ask('transient_error', true);
+    const prior = () =>
+      journalStore.repairDecision(sessionId, channelId, wf.id, 3);
+    assert.equal(prior(), 'pause');
+    journalStore.markAttemptSuperseded(paused.turnId, 1, 2);
+    assert.equal(prior(), 'pause');
     const waiting = await ask('restart');
     await host.stop();
     host = new ForgeRuntime(config);
     host.master.sessionRunner.turnMachine.reconcileInterruptedOnStartup();
     const journal = host.master.sessionRunner.journalStore;
-    const repair = () => journal.repairDecision(sessionId, channelId, 'wf', 3);
+    const repair = () => journal.repairDecision(sessionId, channelId, wf.id, 3);
     assert.equal(repair(), 'pending');
+    const service = host.master.specWorkflows;
+    assert.throws(() => service.reviseWorkflow(wf.id), /Review held: pending/);
+    await assert.rejects(
+      service.runBotGroupReview(wf.id, {skipUnchangedRejection: true}),
+      /Review held: pending/,
+    );
+    assert.throws(() =>
+      journal.resolveDecisionEntry(sessionId, waiting.entryId, {
+        decidedBy: 'user',
+        label: '暂时继续',
+      }),
+    );
     assert.deepEqual(
       journal.pendingDecisions(sessionId, channelId).map(e => e.entryId),
       [waiting.entryId],
@@ -904,6 +963,23 @@ test('restart keeps unanswered decisions and a real pause, never a stopped or fa
       false,
     );
     assert.equal(repair(), 'pause');
+    assert.throws(
+      () => service.recordDraftDocuments(wf.id, []),
+      /Review held: pause/,
+    );
+    assert.throws(
+      () => service.compileTaskCards(wf.id, 'stale'),
+      /Review held: pause/,
+    );
+    assert.throws(
+      () => service.adjudicateTechnicalReview(wf.id, {}),
+      /Review held: pause/,
+    );
+    assert.throws(
+      () => service.submitDecision(wf.id, {resolveFindings: {fake: 'claim'}}),
+      /Review held: pause/,
+    );
+    assert.equal(service.getWorkflow(wf.id).reviewRounds.length, 1);
     assert.equal(pendingHumanCount(host.store.db), 0);
     assert.throws(
       () =>

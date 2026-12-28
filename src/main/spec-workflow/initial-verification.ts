@@ -5,7 +5,10 @@ import {
   type ParsedTaskMdItem,
 } from '../orchestration/spec-task-graph.ts';
 import {posix} from 'node:path';
-import {pathsOverlap} from '../orchestration/task-conflict-detector.ts';
+import {
+  normalizeScopePath,
+  pathsOverlap,
+} from '../orchestration/task-conflict-detector.ts';
 import {isSafeRelativeFilePath} from './scoped-file-path.ts';
 import {permittedFrozenPath} from './local-task-files.ts';
 
@@ -312,6 +315,34 @@ export function frozenPathIssues(task: ParsedTaskMdItem) {
     : [];
 }
 
+function plannedReferences(lines: string[], task: ParsedTaskMdItem) {
+  const files = (task.scope ?? []).map(normalizeScopePath);
+  const pages = files.filter(p => /\.html$/i.test(p));
+  const modules = files.filter(
+    p => /\.[cm]?js$/i.test(p) && !protectedTestPath(p),
+  );
+  const paths = new Set<string>();
+  const add = (file: string, url: string) =>
+    paths.add(
+      url.startsWith('/') ? url.slice(1) : posix.join(posix.dirname(file), url),
+    );
+  for (const step of plannedTaskSteps(lines, task)) {
+    if (pages.length === 1)
+      for (const [, url] of step.matchAll(
+        /<(?:link|script)\b[^>]*?\s(?:href|src)\s*=\s*["']((?!\/\/)[\w./-]+\.(?:css|[cm]?js))(?:[?#][^"'<>]*)?["']/gi,
+      ))
+        add(pages[0]!, url!);
+    if (modules.length === 1) {
+      const url =
+        /^`?(?:import\s+|(?:import|export)\s+[^"'`]+?\s+from\s+)["'](\.{1,2}\/[\w./-]+\.[cm]?js)["'];?`?\s*$/.exec(
+          step,
+        )?.[1];
+      if (url) add(modules[0]!, url);
+    }
+  }
+  return paths;
+}
+
 export function bootstrapTaskIssues(
   markdown: string,
   items: readonly ParsedTaskMdItem[],
@@ -348,34 +379,53 @@ export function bootstrapTaskIssues(
     );
   }
   const lines = markdown.split(/\r?\n/);
+  const dependencies = new Map(rows.map(t => [t, taskDependencies(t, rows)]));
   for (const t of rows) {
     const scope = t.scope ?? [];
-    const pages = scope.filter(p => p.endsWith('.html'));
-    if (pages.length === 1) {
-      for (const step of plannedTaskSteps(lines, t)) {
-        for (const [, url] of step.matchAll(
-          /<(?:link|script)\b[^>]*?\b(?:href|src)=["']((?!\/\/)[\w./-]+\.(?:css|m?js))["']/gi,
-        )) {
-          const path = url!.startsWith('/')
-            ? url!.slice(1)
-            : posix.join(posix.dirname(pages[0]!), url!);
-          if (
-            !isSafeRelativeFilePath(path) ||
-            !rows.some(
-              row => row.scope?.includes(path) || row.inputs?.includes(path),
-            )
-          )
-            errors.push(
-              t.id +
-                ' references ' +
-                path +
-                ' without a planned owner or declared input. Check the page link and assign its integration test.',
-            );
-        }
+    const upstream = dependencies.get(t)!;
+    for (const path of plannedReferences(lines, t)) {
+      const owners = rows.filter(r =>
+        r.scope?.some(file => normalizeScopePath(file) === path),
+      );
+      if (
+        !isSafeRelativeFilePath(path) ||
+        (!owners.length && !t.inputs?.includes(path))
+      ) {
+        errors.push(
+          t.id +
+            ' references ' +
+            path +
+            ' without a planned owner or declared input. Check the relative path and assign its integration test.',
+        );
+        continue;
+      }
+      for (const owner of owners) {
+        if (
+          owner === t ||
+          upstream.has(owner.id) ||
+          dependencies.get(owner)!.has(t.id)
+        )
+          continue;
+        const integrated = rows.some(r => {
+          const deps = dependencies.get(r)!;
+          return (
+            deps.has(t.id) &&
+            deps.has(owner.id) &&
+            r.scope?.some(f => !protectedTestPath(f) && !f.endsWith('.md'))
+          );
+        });
+        if (!integrated)
+          errors.push(
+            t.id +
+              ' references ' +
+              path +
+              ' from unordered task ' +
+              owner.id +
+              '. Order these tasks or assign a downstream integration check depending on both.',
+          );
       }
     }
     errors.push(...frozenPathIssues(t));
-    const upstream = taskDependencies(t, rows);
     if (upstream.has(t.id))
       errors.push(
         t.id + ' dependency cycle. Order producers before consumers.',
@@ -390,7 +440,7 @@ export function bootstrapTaskIssues(
       const shared = scope.filter(ownedByOther);
       if (
         shared.length &&
-        !taskDependencies(other, rows).has(t.id) &&
+        !dependencies.get(other)!.has(t.id) &&
         other.lineNumber < t.lineNumber
       )
         errors.push(
@@ -402,7 +452,7 @@ export function bootstrapTaskIssues(
             '. Assign one owner or order the writers with deps.',
         );
       const reads = t.inputs?.filter(ownedByOther);
-      if (reads?.length && !taskDependencies(other, rows).has(t.id))
+      if (reads?.length && !dependencies.get(other)!.has(t.id))
         errors.push(
           t.id +
             ' reads ' +
