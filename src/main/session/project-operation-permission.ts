@@ -158,6 +158,24 @@ export function checkThreadOperation(
   acceptance?: AutoScope['acceptance'],
 ) {
   if (
+    toolName === 'thread_reassign' &&
+    typeof args.threadId === 'string' &&
+    typeof args.targetBotId === 'string'
+  ) {
+    const pause = store.db
+      .prepare(
+        `SELECT json_extract(e.data_json,'$.pausedDraft') AS file
+      FROM v4_visible_chief_threads t JOIN chief_thread_events e ON e.thread_id=t.id
+      WHERE t.id=? AND t.repo_id=? AND t.source_session_id=? AND t.bot_id=? AND t.status='paused'
+      AND e.kind='route-blocked' ORDER BY e.id DESC LIMIT 1`,
+      )
+      .get(args.threadId, session.repoId, session.id, args.targetBotId);
+    if (pause?.file)
+      throw Error(
+        'repeated_error_fingerprint: Reassigning the paused draft to its current author would repeat the same request. Preserve the pause and use the independent diagnosis.',
+      );
+  }
+  if (
     typeof args.threadId === 'string' &&
     (toolName === 'verify_run_gates' ||
       toolName === 'thread_verify_claim' ||

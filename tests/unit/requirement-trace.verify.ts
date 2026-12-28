@@ -484,6 +484,30 @@ test('source decisions, atomic coverage and evidence are bound to the original p
     };
     assert.deepEqual([...disputedChecks(reviewed).keys()], ['AC-01']);
     const finding = reviewed.critiqueFindings[0]!;
+    const crossReference = {
+      ...finding,
+      id: 'CRIT-R2-2',
+      authorBotId: reviewer,
+      contract: {
+        ...finding.contract,
+        requirement: 'REQ-02',
+        evidence: 'Compare AC-01 with AC-02.',
+      },
+    };
+    const mixed = {...reviewed, critiqueFindings: [finding, crossReference]};
+    assert.deepEqual([...disputedChecks(mixed)], [['AC-01', 'REQ-01']]);
+    assert.throws(
+      () =>
+        acceptanceRevision(mixed, content)!.render({
+          ...patch,
+          conditions: [
+            {id: 'AC-02', condition: 'Other assertion'},
+            {id: 'AC-01', condition: 'Block external output'},
+            {id: 'AC-01', condition: 'Block email'},
+          ],
+        }),
+      /conditions\[0\].*AC-02[\s\S]*conditions\[2\].*AC-01/,
+    );
     const boundary = {
       ...reviewed,
       critiqueFindings: [

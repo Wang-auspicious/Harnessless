@@ -169,6 +169,11 @@ function conditionReview(w: RequirementSpecWorkflow) {
     )
   )
     return {ids, corrections};
+  const criteria = record(w.acceptancePlan).criteria;
+  if (!Array.isArray(criteria)) return {ids, corrections};
+  const bindings = new Map(
+    criteria.map(c => [record(c).id, record(c).requirementId]),
+  );
   // Earlier records lack panelComplete. Reconstruct draft edit eligibility only, never approval.
   const legacyPanel =
     last.panelComplete === undefined &&
@@ -217,7 +222,7 @@ function conditionReview(w: RequirementSpecWorkflow) {
       continue;
     const references = citedChecks(
       [f.contract.evidence, f.contract.closure].join(' '),
-    );
+    ).filter(ac => bindings.get(ac) === f.contract?.requirement);
     const originalReview =
       f.contract.category === 'test' &&
       ['independent-critic', 'pm-analyst'].includes(f.authorBotId);
@@ -645,17 +650,28 @@ export function acceptanceRevision(w: RequirementSpecWorkflow, text: string) {
           'Return only the narrative in narrative. The host renders the acceptance plan.',
         );
       const issues: string[] = [];
-      const corrections = new Map(conditions.map(c => [c.id, c.condition]));
-      if (
-        corrections.size !== conditions.length ||
-        conditions.some(
-          c =>
-            !criteria.some(
-              old =>
-                old.id === c.id && disputed.get(c.id) === old.requirementId,
-            ),
-        )
-      )
+      const corrections = new Map<string, string>();
+      for (const [index, c] of conditions.entries()) {
+        const field = 'conditions[' + index + '].id ' + c.id;
+        if (corrections.has(c.id))
+          issues.push(
+            field +
+              ' duplicates an earlier condition. Supply one complete assertion per ID.',
+          );
+        if (!disputed.has(c.id)) {
+          const original = criteria.find(old => old.id === c.id);
+          issues.push(
+            field +
+              (original
+                ? ' is bound to ' +
+                  original.requirementId +
+                  ' and is not disputed. Preserve it.'
+                : ' is not registered. Use additions for a new criterion.'),
+          );
+        }
+        corrections.set(c.id, c.condition);
+      }
+      if (issues.length)
         issues.push(
           'Only explicitly disputed draft conditions can be corrected: ' +
             JSON.stringify([...disputed.keys()]) +
