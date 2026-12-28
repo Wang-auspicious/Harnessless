@@ -3408,6 +3408,7 @@ export class NativeSessionRunner {
                       .map(f => ({
                         id: f.id,
                         counterexample: f.contract?.counterexample ?? f.summary,
+                        correction: f.contract?.fix,
                         closure: f.contract?.closure,
                       })),
                     affected: job.affected,

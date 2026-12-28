@@ -2141,6 +2141,12 @@ test('Both review stages retain earlier chief repairs while closing independentl
       });
     }
 
+    const design = 'docs/changes/timer/design.md';
+    const designPath = join(workspacePath, design);
+    writeFileSync(
+      designPath,
+      readFileSync(designPath, 'utf8') + '\nREQ-01 readTime(): number',
+    );
     const steps = [
       'Clamp negative input',
       'Keep zero steady',
@@ -2176,6 +2182,7 @@ test('Both review stages retain earlier chief repairs while closing independentl
               ' | ' +
               steps[issue] +
               ' | Incorrect display | Observable regression | ' +
+              (issue === 0 ? 'Update design.md and the spec together. ' : '') +
               steps[issue] +
               ' | ' +
               steps[issue] +
@@ -2279,6 +2286,24 @@ test('Both review stages retain earlier chief repairs while closing independentl
         }
         quote = steps[issue] + ' on the current clock.';
         writeFileSync(path, readFileSync(path, 'utf8') + '\n' + quote);
+        if (issue === 0 && reviewStage === 'spec') {
+          const spec = 'docs/changes/timer/spec.md';
+          service.recordDraftDocuments(wf.id, [spec]);
+          const jobs = () =>
+            service
+              .reviewAssignments(service.getWorkflow(wf.id))
+              .filter(j => j.file === design);
+          assert.deepEqual(
+            jobs().map(j => [j.author, j.action, j.findingIds]),
+            [['architect-lead', 'revise', [finding.id]]],
+          );
+          writeFileSync(
+            designPath,
+            readFileSync(designPath, 'utf8') + '\n' + quote,
+          );
+          service.recordDraftDocuments(wf.id, [design]);
+          assert.deepEqual(jobs(), []);
+        }
         service.reviseWorkflow(wf.id, {resolveFindings: {[finding.id]: quote}});
       }
       assert.equal(

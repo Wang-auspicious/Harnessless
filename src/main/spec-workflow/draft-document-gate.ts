@@ -248,7 +248,8 @@ export function draftInputs(workflow: RequirementSpecWorkflow, target: string) {
     if (rel === 'prd.md') return name === 'proposal.md';
     if (rel === 'design.md')
       return (
-        ['proposal.md', 'prd.md'].includes(name) || name.startsWith('specs/')
+        ['proposal.md', 'prd.md', 'spec.md'].includes(name) ||
+        name.startsWith('specs/')
       );
     return true;
   });

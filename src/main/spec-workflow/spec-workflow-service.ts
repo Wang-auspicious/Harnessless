@@ -2636,6 +2636,7 @@ export class SpecWorkflowService {
         affected: [],
         remainingObjections: [],
       };
+      const related: string[] = [];
       if (findingId) {
         entry.findingIds.push(findingId);
         const contract = wf.critiqueFindings.find(
@@ -2651,11 +2652,11 @@ export class SpecWorkflowService {
           for (const d of last?.baseline ?? []) {
             if (
               d.file === file ||
-              entry.affected.includes(d.file) ||
-              !tokens.some(k => d.content.includes(k))
+              !tokens.some(k => k && d.content.includes(k))
             )
               continue;
-            entry.affected.push(d.file);
+            related.push(d.file);
+            if (!entry.affected.includes(d.file)) entry.affected.push(d.file);
           }
         }
       }
@@ -2665,18 +2666,50 @@ export class SpecWorkflowService {
           entry.remainingObjections.push({annotationId, role, note});
       }
       work.set(key, entry);
+      return {related, objections};
     };
     const referenced = new Set<string>();
     for (const finding of wf.critiqueFindings) {
       if (finding.status !== 'open' || finding.severity !== 'blocking')
         continue;
       if (finding.annotationId) referenced.add(finding.annotationId);
-      assign(
-        findingFile(wf.changeId, finding),
+      const file = findingFile(wf.changeId, finding);
+      const job = assign(
+        file,
         finding.id,
         finding.annotationId,
         !!finding.resolution,
       );
+      const round = wf.reviewRounds.at(-1);
+      const contract = finding.contract;
+      if (
+        !contract ||
+        wf.freezeManifest ||
+        wf.pendingAnnotationFreeze ||
+        wf.status !== 'changes_requested' ||
+        !round?.authorEdits?.[file] ||
+        !finding.annotationId ||
+        !pending.has(finding.annotationId)
+      )
+        continue;
+      const evidence = [
+        contract.fix,
+        contract.closure,
+        ...(job?.objections ?? []).map(v => v.note),
+      ].join('\n');
+      for (const target of job?.related ?? []) {
+        if (round.authorEdits[target]) continue;
+        const relative = target.slice(prefix.length);
+        const downstream =
+          round.reviewStage === 'spec'
+            ? (relative === 'design.md' && /设计|\bdesign\b/i.test(evidence)) ||
+              (/^specs\/[\w-]+\/spec\.md$/.test(relative) &&
+                /规格|\bspec(?:ification)?s?\b/i.test(evidence))
+            : round.reviewStage === 'tasks_and_test' &&
+              relative === 'test.md' &&
+              /测试|验收|\b(?:test|acceptance)\b/i.test(evidence);
+        if (downstream) assign(target, finding.id, finding.annotationId);
+      }
     }
     for (const b of blockers)
       if (!referenced.has(b.id)) assign(b.filePath, undefined, b.id);
