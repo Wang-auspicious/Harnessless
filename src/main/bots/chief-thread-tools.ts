@@ -108,6 +108,7 @@ import {
 } from '../spec-workflow/local-task-source.ts';
 import {writeSpecDocumentWithCas} from '../spec-workflow/openspec-write-guard.ts';
 import {draftReviewFindings} from '../spec-workflow/doc-review-annotations.ts';
+import {reviewDocuments} from '../spec-workflow/change-package-documents.ts';
 import {
   checkDraftDocument,
   draftCorrection,
@@ -2697,7 +2698,18 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     let browserRegression: BrowserRegression | undefined;
     if (repair && repair.commit !== head) conflict('修订未继承最新集成树。');
     const initialize =
-      !!frozen?.initial && canInitializeVerification(files, repo, writeScope);
+      !!frozen?.initial &&
+      (canInitializeVerification(files, repo, writeScope) ||
+        (!isConfiguredVerifyCommand(repo.verifyCommand) &&
+          !files.some(
+            file =>
+              !file.startsWith('docs/') &&
+              !file.startsWith('raw_data/') &&
+              !frozen.task.scope?.includes(file) &&
+              /\.(?:[cm]?[jt]sx?|py|go|rs|java|rb|php|sh|ps1|json|toml|ya?ml)$/i.test(
+                file,
+              ),
+          )));
     let originalTests: Awaited<
       ReturnType<typeof frozenSources>
     >['originalTestsForMigration'] = [];
@@ -3523,7 +3535,11 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                   draft?.userInput && writeScope[0]?.endsWith('/test.md')
                     ? (content: string) =>
                         draftDiagnostic(draft, [
-                          ...inputs,
+                          ...reviewDocuments(
+                            draft,
+                            file => file !== writeScope[0],
+                            {splitStageBudget: true},
+                          ),
                           {file: writeScope[0]!, content},
                         ])
                     : undefined,
@@ -7238,7 +7254,34 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         const binding = master.orchestration.getTaskQuality(codingTask.id);
         if (!binding)
           deny('The implementation task has no frozen acceptance binding.');
-        master.runAcceptance.admitCodingScope(codingTask, binding, scope);
+        const wf = master.specWorkflows.getWorkflow(binding.workflowId);
+        const boundCard = wf.taskBindings?.find(
+          b =>
+            b.taskId === codingTask.id &&
+            b.frozenAt === wf.freezeManifest?.frozenAt,
+        );
+        const frozenForSpawn = boundCard
+          ? frozenExecution(wf, codingTask.id, scope, repo.verifyCommand)
+          : undefined;
+        master.runAcceptance.admitCodingScope(
+          codingTask,
+          binding,
+          scope,
+          frozenForSpawn?.taskTest
+            ? {
+                frozen: frozenForSpawn,
+                worktree: repo.localPath,
+                prior: integrationState(
+                  store,
+                  repo.id,
+                  sess.id,
+                  frozenForSpawn,
+                  repo.verifyCommandRevision ?? 0,
+                  repo.verifyCommand,
+                ).done,
+              }
+            : undefined,
+        );
       }
       const bot = input.botId ? resolveBotIdentity(input.botId) : null;
       if (
@@ -8217,7 +8260,9 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         );
         if (violations.length)
           conflict('候选完整性检查拒绝：' + violations.join(' / '));
-        let command = repo.verifyCommand;
+        let command = isConfiguredVerifyCommand(repo.verifyCommand)
+          ? repo.verifyCommand
+          : (plan?.taskTest ?? repo.verifyCommand);
         const registration = input.registerDiscovered
           ? await master.getProjectVerification(thread.sessionId)
           : undefined;

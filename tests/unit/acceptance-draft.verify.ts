@@ -16,9 +16,11 @@ import {
 } from '../../src/main/spec-workflow/draft-document-gate.ts';
 import {
   reviewDocuments,
+  taskReviewDocuments,
   requirementDigest,
   currentSpecificationApproved,
 } from '../../src/main/spec-workflow/change-package-documents.ts';
+import {taskCardUpdates} from '../../src/main/spec-workflow/task-plan.ts';
 import {sha256Canonical} from '../../src/main/core/canonical-json.ts';
 
 test('draft rejection survives restart and only corrected QA coverage can advance without sign-off', async () => {
@@ -375,6 +377,66 @@ test('draft rejection survives restart and only corrected QA coverage can advanc
     );
   } finally {
     await host.stop();
+    rmSync(root, {force: true, recursive: true});
+  }
+});
+
+test('derived task cards do not double-count against the 192,000 byte task/test stage budget', () => {
+  const root = mkdtempSync(join(tmpdir(), 'derived-cards-budget-'));
+  try {
+    const dir = join(root, 'docs/changes/big');
+    mkdirSync(join(dir, 'tasks'), {recursive: true});
+    const pad = '史'.repeat(25_000); // 75,000 UTF-8 bytes
+    writeFileSync(join(dir, 'proposal.md'), '提案\n');
+    writeFileSync(join(dir, 'prd.md'), '需求'.repeat(4_000));
+    writeFileSync(join(dir, 'design.md'), pad);
+    writeFileSync(join(dir, 'spec.md'), pad);
+    const taskLines = [
+      '---',
+      'id: big-tasks',
+      'project: demo',
+      'type: tasks',
+      'version: 1.0.0',
+      'status: draft',
+      '---',
+      '',
+      '<!-- stage: S1 | name: 阶段一 | gate: C1 -->',
+      '## CP-1 阶段一',
+      '',
+    ];
+    for (let i = 1; i <= 60; i++) {
+      const id = `1.1.${i}`;
+      taskLines.push(
+        `- [ ] **Task ${id}** 构建模块 ${i} <!-- id:${id} parent:- deps:- owner:core-builder verifier:qa-visual-verifier scope:src/m${i}.ts,tests/m${i}.test.ts req:REQ-01 spec:tasks/Task-${id}.md cp:cp-${id} verify:node --test tests/m${i}.test.ts -->`,
+        `  - 实现模块 ${i} 核心逻辑并输出结果。`,
+        `  - 验收：断言模块 ${i} 输出与预期一致。`,
+      );
+    }
+    const tasksMd = taskLines.join('\n') + '\n';
+    writeFileSync(join(dir, 'tasks.md'), tasksMd);
+    const updates = taskCardUpdates(tasksMd, 'big');
+    assert.ok(updates.length >= 60);
+    for (const u of updates) {
+      writeFileSync(join(dir, u.file), u.content);
+    }
+    const wf = {workspacePath: root, changeId: 'big'} as Parameters<
+      typeof draftInputs
+    >[0];
+    const allDocs = reviewDocuments(wf);
+    const trimmed = taskReviewDocuments(allDocs, 'docs/changes/big/');
+    assert.ok(trimmed.some(d => d.file === 'docs/changes/big/tasks.md'));
+    assert.ok(
+      !trimmed.some(d => d.file.startsWith('docs/changes/big/tasks/Task-')),
+    );
+    const inputsForTest = draftInputs(wf, 'docs/changes/big/test.md');
+    assert.ok(inputsForTest.some(d => d.file === 'docs/changes/big/prd.md'));
+    assert.ok(inputsForTest.some(d => d.file === 'docs/changes/big/tasks.md'));
+    assert.ok(
+      !inputsForTest.some(d =>
+        d.file.startsWith('docs/changes/big/tasks/Task-'),
+      ),
+    );
+  } finally {
     rmSync(root, {force: true, recursive: true});
   }
 });

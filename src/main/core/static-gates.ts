@@ -39,7 +39,7 @@ export interface ImportCycleCheckResult {
 const CODE_EXT_RE = /\.(?:ts|tsx|js|jsx|mjs|cjs|go|py)$/i;
 const TS_JS_EXT_RE = /\.(?:ts|tsx|js|jsx|mjs|cjs)$/i;
 const TEST_FILE_RE =
-  /(?:\.|_)(?:test|spec)\.(?:ts|tsx|js|jsx|mjs|cjs)$|_test\.go$|test_[^/]+\.py$/i;
+  /(?:\.|_)(?:test|spec)\.(?:ts|tsx|js|jsx|mjs|cjs)$|_test\.go$|(?:^|\/)tests?\/(?:test|check)_[^/]+\.py$|test_[^/]+\.py$/i;
 
 const PROTECTED_CONFIG_RE =
   /(?:^|\/)(?:tsconfig(?:\.[^/]+)?\.json|eslint\.config\.(?:m|c)?(?:j|t)s|\.eslintrc(?:\.[^/]+)?|biome\.json|\.golangci\.(?:yml|yaml)|pyproject\.toml)$/i;
@@ -507,15 +507,24 @@ export function analyzeTestQualityInDiff(
   let assertionCount = 0;
 
   const testCaseRe =
-    /(?:^|\s)(?:it|test)\s*\(|^\s*func\s+Test[A-Z]\w*\(|^\s*(?:async\s+)?def\s+test_\w+\(/gm;
+    /(?:^|\s)(?:it|test)\s*\(|^\s*func\s+Test[A-Z]\w*\(|^\s*(?:async\s+)?def\s+(?:test|check)_\w+\(/gm;
   for (const _ of joined.matchAll(testCaseRe)) {
     testCaseCount += 1;
   }
 
   const assertRe =
-    /\b(?:assert\.[a-zA-Z]+|expect\s*\(|t\.(?:Error|Errorf|Fatal|Fatalf|Fail|FailNow)\(|require\.[a-zA-Z]+|assert_[a-z_]+\()|^\s*assert\s+\S/gm;
+    /\b(?:assert\.[a-zA-Z]+|expect\s*\(|t\.(?:Error|Errorf|Fatal|Fatalf|Fail|FailNow)\(|require\.[a-zA-Z]+|assert_[a-z_]+\(|self\.assert[A-Z]\w*\()|^\s*assert\s+\S/gm;
   for (const _ of joined.matchAll(assertRe)) {
     assertionCount += 1;
+  }
+  if (
+    testCaseCount === 0 &&
+    assertionCount > 0 &&
+    [...touchedTestFiles].some(file =>
+      /(?:^|\/)tests?\/check_[^/]+\.py$/i.test(file),
+    )
+  ) {
+    testCaseCount = 1;
   }
 
   const hasNegativePathCheck =

@@ -73,8 +73,26 @@ type Attempt = {
   grant_reason: string | null;
   status: string;
 };
+function workflowDispatchLimit(db: DatabaseSync, workflow: string) {
+  try {
+    const row = db
+      .prepare(
+        "SELECT json_array_length(json_extract(record_json,'$.taskBindings')) AS n FROM req_spec_workflows WHERE id=?",
+      )
+      .get(workflow);
+    const cards = Number(row?.n ?? 0);
+    return Math.max(80, cards * 3);
+  } catch {
+    return 80;
+  }
+}
+
 export const taskLimit = 10;
-export function budgetState(rows: Attempt[], total: number) {
+export function budgetState(
+  rows: Attempt[],
+  total: number,
+  workflowLimit = 80,
+) {
   const last = rows.at(-1);
   const revisions = rows.filter(
     (r, i) =>
@@ -98,7 +116,7 @@ export function budgetState(rows: Attempt[], total: number) {
     context: Math.max(0, 2 - failures('context')),
     infrastructure: Math.max(0, 2 - failures('infrastructure')),
     task: Math.max(0, taskLimit - rows.length),
-    workflow: Math.max(0, 80 - total),
+    workflow: Math.max(0, workflowLimit - total),
   };
   const additions = revisions.filter(
     r => r.grant_reason === 'test_append',
@@ -166,14 +184,20 @@ function attempts(db: DatabaseSync, task: string) {
 export function codingBudget(db: DatabaseSync, task: string) {
   const rows = attempts(db, task);
   if (!rows.length) return;
+  const meta = db
+    .prepare(
+      'SELECT project, workflow FROM orch_coding_budget WHERE task=? LIMIT 1',
+    )
+    .get(task);
+  const workflow = typeof meta?.workflow === 'string' ? meta.workflow : '';
   const total = Number(
     db
       .prepare(
-        'SELECT count(*) n FROM orch_coding_budget WHERE (project,workflow)=(SELECT project,workflow FROM orch_coding_budget WHERE task=? LIMIT 1)',
+        'SELECT count(*) n FROM orch_coding_budget WHERE project=? AND workflow=?',
       )
-      .get(task)?.n,
+      .get(meta?.project ?? '', workflow)?.n,
   );
-  const state = budgetState(rows, total);
+  const state = budgetState(rows, total, workflowDispatchLimit(db, workflow));
   const last = rows.at(-1)!;
   if (
     state.reason === 'MANUAL_DIAGNOSIS' &&
@@ -967,7 +991,7 @@ export function reserveCoding(
           'SELECT count(*) n FROM orch_coding_budget WHERE project=? AND workflow=?',
         )
         .get(key.repo, key.workflow)?.n,
-    ) >= 80
+    ) >= workflowDispatchLimit(db, key.workflow)
   )
     throw Error('RESOURCE_LIMIT');
   db.prepare(

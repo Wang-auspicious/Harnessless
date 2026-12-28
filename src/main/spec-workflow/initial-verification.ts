@@ -36,6 +36,23 @@ export function nodeScreenshotPaths(output: string) {
   ].map(match => match[1]!);
 }
 
+export function pythonTestFile(step: string) {
+  const match =
+    /^(?:python3?(?: -m (?:pytest|unittest))?|pytest) (tests?\/(?:(?:test|check)_[\w-]+|[\w-]+_test)\.py)$/.exec(
+      step,
+    ) ??
+    /^python3? (tests\/run_acceptance\.py)(?: --(?:candidate|registry|select|background)(?: [\w./,-]+)?)*$/.exec(
+      step,
+    );
+  const file = match?.[1];
+  return file && isSafeRelativeFilePath(file) ? file : undefined;
+}
+
+export function pythonBuildScript(step: string) {
+  const file = /^python3? (scripts\/[\w-]+\.py)$/.exec(step)?.[1];
+  return file && isSafeRelativeFilePath(file) ? file : undefined;
+}
+
 export function frozenTestFiles(command: string) {
   const files: string[] = [];
   for (const step of command.split(' && ')) {
@@ -45,11 +62,20 @@ export function frozenTestFiles(command: string) {
       const spec = /^npx playwright test (tests\/[\w-]+\.spec\.[cm]?js)$/.exec(
         step,
       )?.[1];
-      if (!spec || !isSafeRelativeFilePath(spec)) return [];
-      files.push(spec);
+      if (spec && isSafeRelativeFilePath(spec)) {
+        files.push(spec);
+        continue;
+      }
+      const pyTest = pythonTestFile(step);
+      if (pyTest) {
+        files.push(pyTest);
+        continue;
+      }
+      if (pythonBuildScript(step)) continue;
+      return [];
     }
   }
-  return new Set(files).size === files.length ? files : [];
+  return files.length && new Set(files).size === files.length ? files : [];
 }
 
 export function frozenPythonModule(card: string) {
@@ -95,10 +121,14 @@ export function initialTask(rows: readonly ParsedTaskMdItem[]) {
 
 function testCommands(text: string) {
   const commands = new Set<string>();
+  const addIfTest = (candidate: string) => {
+    const trimmed = candidate.trim();
+    if (trimmed.startsWith('node --test ') || pythonTestFile(trimmed))
+      commands.add(trimmed);
+  };
   for (const line of text.split(/\r?\n/)) {
-    if (line.trim().startsWith('node --test ')) commands.add(line.trim());
-    for (const match of line.matchAll(/`(node --test [^`]+)`/g))
-      commands.add(match[1]!);
+    addIfTest(line);
+    for (const match of line.matchAll(/`([^`\r\n]+)`/g)) addIfTest(match[1]!);
   }
   return commands;
 }
@@ -129,7 +159,9 @@ function initialPlan(markdown: string, scope: readonly string[]) {
   const command = scope.includes('package.json')
     ? task.verifyCommand
     : standaloneCommand(markdown, task);
-  const tests = nodeTestFiles(command ?? '');
+  const tests = scope.includes('package.json')
+    ? nodeTestFiles(command ?? '')
+    : frozenTestFiles(command ?? '');
   const test =
     command &&
     command.length <= 512 &&
@@ -172,7 +204,12 @@ export function inTestDirectory(file: string) {
 }
 
 export function bootstrapTestFile(file: string) {
-  return /^(?:tests?\/[\w-]+\.test|tests\/[\w-]+\.spec)\.[cm]?js$/.test(file);
+  return (
+    /^(?:tests?\/[\w-]+\.test|tests\/[\w-]+\.spec)\.[cm]?js$/.test(file) ||
+    /^tests?\/(?:(?:test|check)_[\w-]+|[\w-]+_test|run_acceptance)\.py$/.test(
+      file,
+    )
+  );
 }
 
 export function protectedTestPath(path: string) {

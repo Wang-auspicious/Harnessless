@@ -13,7 +13,7 @@ import {basename, isAbsolute, join, relative, resolve} from 'node:path';
 import type {BotGroupToolTrace} from '../../shared/bot-group.ts';
 import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
 import {ForgeError} from '../../shared/errors.ts';
-import {activeTaskCards} from './task-plan.ts';
+import {activeTaskCards, taskCardDigest, taskCardUpdates} from './task-plan.ts';
 import {sha256Canonical} from '../core/canonical-json.ts';
 
 export function listChangePackageFiles(
@@ -77,17 +77,76 @@ function reviewSize(docs: readonly Document[]) {
   return docs.reduce((n, d) => n + Buffer.byteLength(d.content), 0);
 }
 
+function isHostGeneratedTaskCard(content: string) {
+  const normalized = content.replace(/\r\n/g, '\n');
+  return (
+    /^---\n[\s\S]*?^type:\s*tasks\s*$[\s\S]*?^depends_on:\s*\[tasks@\d+\.\d+\.\d+\]\s*$[\s\S]*?\n---\n/m.test(
+      normalized,
+    ) &&
+    normalized.includes('## 完成校验命令') &&
+    normalized.includes(
+      '仅修改目标文件，遵守已审规格及其 Non-Goals。禁止修改验收契约。',
+    )
+  );
+}
+
+function derivedTaskCardFiles(docs: readonly Document[], prefix: string) {
+  const plan = docs.find(d => d.file === prefix + 'tasks.md');
+  if (!plan) return new Set<string>();
+  const changeId = prefix.replace(/^docs\/changes\/|\/$/g, '');
+  const generated = new Map(
+    taskCardUpdates(plan.content, changeId).map(u => [
+      prefix + u.file,
+      taskCardDigest(u.content),
+    ]),
+  );
+  const derived = new Set<string>();
+  for (const doc of docs) {
+    if (!doc.file.startsWith(prefix + 'tasks/')) continue;
+    const expected = generated.get(doc.file);
+    if (
+      (expected && taskCardDigest(doc.content) === expected) ||
+      isHostGeneratedTaskCard(doc.content)
+    ) {
+      derived.add(doc.file);
+    }
+  }
+  return derived;
+}
+
 export function taskReviewDocuments(
   docs: Document[],
   prefix: string,
   required: ReadonlySet<string> = new Set(),
 ) {
   if (reviewSize(docs) <= MAX_REVIEW_BYTES) return docs;
-  const selected = docs.filter(
+  let selected = docs.filter(
     d =>
       required.has(d.file) ||
       !['proposal.md', 'prd.md'].includes(d.file.slice(prefix.length)),
   );
+  if (reviewSize(selected) > MAX_REVIEW_BYTES) {
+    const derived = derivedTaskCardFiles(selected, prefix);
+    selected = selected.filter(
+      d => required.has(d.file) || !derived.has(d.file),
+    );
+  }
+  checkReviewSize(reviewSize(selected));
+  return selected;
+}
+
+export function testDraftDocuments(docs: Document[], prefix: string) {
+  if (reviewSize(docs) <= MAX_REVIEW_BYTES) return docs;
+  const derived = derivedTaskCardFiles(docs, prefix);
+  let selected = docs.filter(
+    d => d.file !== prefix + 'proposal.md' && !derived.has(d.file),
+  );
+  if (reviewSize(selected) > MAX_REVIEW_BYTES) {
+    selected = selected.filter(d => d.file !== prefix + 'design.md');
+  }
+  if (reviewSize(selected) > MAX_REVIEW_BYTES) {
+    selected = selected.filter(d => d.file !== prefix + 'prd.md');
+  }
   checkReviewSize(reviewSize(selected));
   return selected;
 }
@@ -98,6 +157,7 @@ export function reviewDocuments(
       Pick<RequirementSpecWorkflow, 'critiqueFindings' | 'freezeManifest'>
     >,
   include?: (file: string) => boolean,
+  options?: {trimForTaskStage?: boolean; splitStageBudget?: boolean},
 ) {
   const prefix = `docs/changes/${workflow.changeId}/`;
   const files = listChangePackageFiles(
@@ -144,9 +204,16 @@ export function reviewDocuments(
     const size = statSync(path).size;
     bytes += size;
     checkReviewSize(size);
-    if (include || bytes > MAX_REVIEW_BYTES * 2) checkReviewSize(bytes);
+    if (
+      (include && !options?.trimForTaskStage && !options?.splitStageBudget) ||
+      bytes > MAX_REVIEW_BYTES * 3
+    )
+      checkReviewSize(bytes);
     return {file, content: readFileSync(path, 'utf8')};
   });
+  if (options?.trimForTaskStage) {
+    return testDraftDocuments(documents, prefix);
+  }
   if (bytes > MAX_REVIEW_BYTES) {
     checkReviewSize(
       reviewSize(documents.filter(d => isSpecificationFile(d.file, prefix))),
