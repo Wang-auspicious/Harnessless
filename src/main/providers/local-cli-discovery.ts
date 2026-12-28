@@ -1,4 +1,4 @@
-import {nativeAttempt} from './native-usage.ts';
+import {nativeAttempt, recordNativeInput} from './native-usage.ts';
 import {
   isRetiredPiModel,
   isModelDeprecatedError,
@@ -277,6 +277,7 @@ export interface LocalCliInvokeResult {
   readonly durationMs: number;
   readonly exitCode: number | null;
   readonly timedOut: boolean;
+  readonly timeoutKind?: 'idle_timeout' | 'hard_timeout';
   readonly aborted?: boolean;
   readonly providerSessionId?: string;
   readonly transcriptPath?: string;
@@ -2502,6 +2503,7 @@ async function invokeLocalCliUnchecked(
   const effectiveUserPrompt = imageArgs.promptPrefix
     ? `${imageArgs.promptPrefix}\n\n${req.userPrompt.trim()}`
     : req.userPrompt.trim();
+  recordNativeInput(req.systemPrompt, effectiveUserPrompt);
   const combinedPrompt = req.systemPrompt?.trim()
     ? `${req.systemPrompt.trim()}\n\n${effectiveUserPrompt}`
     : effectiveUserPrompt;

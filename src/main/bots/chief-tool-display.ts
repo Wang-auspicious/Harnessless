@@ -1,6 +1,7 @@
 import {isSafeRelativeFilePath} from '../spec-workflow/scoped-file-path.ts';
 import {isPublicTool} from '../../shared/tool-identifier.ts';
 import type {PostAttachment} from '../../shared/v4-types.ts';
+import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
 import type {TurnToolObservation} from '../session/native-session-runner.ts';
 
 export function chiefToolReceipt(
@@ -158,6 +159,7 @@ export function settledWorkflowResult(
   result: PromiseSettledResult<unknown>,
   tool: string,
   en: boolean,
+  currentHandoff?: RequirementSpecWorkflow,
 ):
   | {summary: string; workflowId?: string; reply?: string; stop?: boolean}
   | undefined {
@@ -196,6 +198,59 @@ export function settledWorkflowResult(
   }
   const value = result.value;
   if (!value || typeof value !== 'object') return;
+  if (
+    tool === 'spec_workflow_run' &&
+    'status' in value &&
+    value.status === 'handed_off'
+  ) {
+    const wf = currentHandoff;
+    if (
+      !wf?.freezeManifest ||
+      !wf.humanConfirmed ||
+      wf.status !== 'handed_off' ||
+      !('ok' in value) ||
+      value.ok !== true ||
+      !('workflowId' in value) ||
+      value.workflowId !== wf.id ||
+      !('changeId' in value) ||
+      value.changeId !== wf.changeId ||
+      !('taskIds' in value) ||
+      !Array.isArray(value.taskIds) ||
+      !('taskBindings' in value) ||
+      !Array.isArray(value.taskBindings) ||
+      !('handedOffTaskCount' in value) ||
+      value.handedOffTaskCount !== wf.handedOffTaskIds.length
+    )
+      return;
+    const ids = value.taskIds;
+    const bindings = value.taskBindings;
+    const {frozenAt} = wf.freezeManifest;
+    if (
+      !ids.length ||
+      ids.length !== wf.handedOffTaskIds.length ||
+      new Set(ids).size !== ids.length ||
+      bindings.length !== ids.length ||
+      wf.taskBindings?.length !== ids.length ||
+      !wf.taskBindings.every(
+        (b, i) =>
+          b.frozenAt === frozenAt &&
+          wf.handedOffTaskIds[i] === b.taskId &&
+          ids[i] === b.taskId &&
+          bindings[i]?.taskId === b.taskId &&
+          bindings[i]?.code === b.code &&
+          bindings[i]?.frozenAt === frozenAt,
+      )
+    )
+      return;
+    return {
+      workflowId: wf.id,
+      summary:
+        (en
+          ? 'Frozen tasks handed off. Use these existing bindings. '
+          : '已完成冻结任务交接，请使用现有绑定。') +
+        JSON.stringify(wf.taskBindings.map(b => [b.code, b.taskId])),
+    };
+  }
   if (tool === 'bot_message') {
     if (!('status' in value) || !('mode' in value) || value.mode !== 'sync')
       return;

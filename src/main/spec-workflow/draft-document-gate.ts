@@ -6,6 +6,9 @@ import {
   compactPlanIssues,
 } from './compact-acceptance.ts';
 import {draftScope} from './acceptance-draft.ts';
+import type {SessionJournalEntry} from '../../shared/session-journal-types.ts';
+import type {DatabaseSync} from 'node:sqlite';
+import {sourceMessages} from './user-input.ts';
 import {findingFile} from './review-scope.ts';
 import {
   parseDocFrontmatter,
@@ -20,6 +23,8 @@ import {
 } from './task-plan.ts';
 import {sha256Canonical, sha256Text} from '../core/canonical-json.ts';
 import {
+  acceptanceReviewDigest,
+  requirementDigest,
   reviewDocuments,
   currentSpecificationApproved,
   listChangePackageFiles,
@@ -60,7 +65,7 @@ export function draftDocumentWorkflow<
   );
 }
 
-type ReviewHistory = readonly Pick<
+type ReviewHistory = readonly (Pick<
   RequirementSpecWorkflow['reviewRounds'][number],
   | 'reviewStage'
   | 'outcome'
@@ -69,9 +74,44 @@ type ReviewHistory = readonly Pick<
   | 'round'
   | 'requirementDigest'
   | 'panelComplete'
->[];
+> & {
+  baseline?: readonly {file: string; content: string}[];
+  diagnostics?: {
+    closed: number;
+    resolvedBlockers?: readonly string[];
+    changed: readonly string[];
+    stalled: boolean;
+  };
+})[];
 
-const REVIEW_REPAIR_LIMIT = 2;
+const REVIEW_DIAGNOSTIC_THRESHOLD = 2;
+const MAX_RECOVERY_SNAPSHOTS = 8;
+
+function revisionCount(value: string): number {
+  if (value.length > 1 && value.includes('十')) {
+    const [tens, ones] = value.split('十');
+    return (
+      (tens ? revisionCount(tens) : 1) * 10 + (ones ? revisionCount(ones) : 0)
+    );
+  }
+  if (value === '两') return 2;
+  const digit = '零一二三四五六七八九十'.indexOf(value);
+  return digit < 0 ? Number(value) : digit;
+}
+
+export function reviewContent(baseline: ReviewHistory[number]['baseline']) {
+  if (!baseline?.length) return;
+  return sha256Canonical(
+    baseline.map(({file, content}) => [
+      file,
+      content
+        .replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '')
+        .replace(/\b(?:CRIT-R\d+-\d+|ANN-[\da-f]+)\b/gi, '')
+        .replace(/[。，；、！？]/gu, '')
+        .replace(/[.!?]+(?=\s|$)|\s/gu, ''),
+    ]),
+  );
+}
 
 function rejectionHistory(rounds: ReviewHistory) {
   const last = rounds.at(-1);
@@ -104,13 +144,256 @@ export function reviewRepairCount(rounds: ReviewHistory) {
   return rejectionHistory(rounds).repairs;
 }
 
-export function reviewBudgetExhausted(rounds: ReviewHistory) {
-  return reviewRepairCount(rounds) >= REVIEW_REPAIR_LIMIT;
+export function reviewNeedsDiagnosis(rounds: ReviewHistory) {
+  return reviewRepairCount(rounds) >= REVIEW_DIAGNOSTIC_THRESHOLD;
+}
+
+export function verifiedReviewProgress(
+  diagnostics: ReviewHistory[number]['diagnostics'],
+) {
+  return (
+    (diagnostics?.resolvedBlockers?.length ?? diagnostics?.closed ?? 0) > 0
+  );
 }
 
 export function newDraftRejection(rounds: ReviewHistory) {
   const {fresh, repairs} = rejectionHistory(rounds);
-  return fresh && repairs < REVIEW_REPAIR_LIMIT;
+  if (!fresh) return false;
+  const last = rounds.at(-1)!;
+  const history = rounds.filter(
+    r =>
+      r.reviewStage === last.reviewStage && r.outcome === 'changes_requested',
+  );
+  const key = reviewContent(last.baseline);
+  if (key && history.slice(0, -1).some(r => reviewContent(r.baseline) === key))
+    return false;
+  if (repairs < REVIEW_DIAGNOSTIC_THRESHOLD) return true;
+  const evidence = last.diagnostics;
+  if (
+    !key ||
+    !evidence ||
+    !last.panelComplete ||
+    !evidence.changed.length ||
+    evidence.stalled
+  )
+    return false;
+  // One changed approach after a failed fix. Further work needs an independent closure.
+  return (
+    verifiedReviewProgress(evidence) ||
+    verifiedReviewProgress(history.at(-2)?.diagnostics)
+  );
+}
+
+const revisionNumber = String.raw`(\d+|[一二两三四五六七八九]?十[一二三四五六七八九]?|[零一二两三四五六七八九])`;
+const atMost = String.raw`(?:最多|至多|只|仅)(?:允许|准许|能|可|准)?\s*`;
+const revisionCaps = new RegExp(
+  [
+    String.raw`修订(?:次数|轮数)?\s*(?:最多|至多|不(?:得)?(?:超过|多于)|(?:硬)?(?:上限|限制)(?:为|是)?|限于|≤|<=)\s*[:=]?\s*` +
+      revisionNumber,
+    atMost +
+      String.raw`(?:自动)?修订\s*` +
+      revisionNumber +
+      String.raw`\s*(?:次|轮)`,
+    atMost + revisionNumber + String.raw`\s*(?:次|轮)(?:自动)?修订`,
+    String.raw`\b(?:at most|no more than|max(?:imum)?(?: of)?)\s*(\d+)\s+(?:review )?revisions?\b`,
+    String.raw`\b(?:limit (?:review )?revisions? to|revisions? (?:must not exceed|limit(?: of)?))\s*(\d+)\b`,
+  ].join('|'),
+  'gi',
+);
+
+function requestedRevisionLimits(
+  workflow: RequirementSpecWorkflow,
+  stage: ReviewHistory[number]['reviewStage'],
+) {
+  return sourceMessages(workflow).flatMap(message => {
+    const text = message.text.normalize('NFKC');
+    return [...text.matchAll(revisionCaps)].flatMap(m => {
+      const before = text.slice(Math.max(0, m.index - 50), m.index);
+      const after = text.slice(
+        m.index + m[0].length,
+        m.index + m[0].length + 40,
+      );
+      if (
+        /(?:系统|内部|产品|内置|平台)(?:设置的)?默认(?:值|限制|设置)?(?:为|是|的)?\s*[:“"「]?\s*(?:自动)?$|\binternal default(?: is| of)?\s*$/i.test(
+          before,
+        ) ||
+        /^\s*(?:轮|次)?\s*[,。:"”]?\s*(?:不是|不算|不属于|并非|不作为)(?:用户|明确|资源|的|指定)*(?:硬上限|硬限制)/.test(
+          after,
+        )
+      )
+        return [];
+      const scoped =
+        /(?:规格|spec)\s*(?:评审|审查)?阶段\s*[:，,]?\s*(?:自动)?$/i.test(
+          before,
+        )
+          ? 'spec'
+          : /(?:任务(?:与|和|及|\+)?测试|联合评审|tasks?\s*\+\s*test)\s*(?:评审)?阶段\s*[:,]?\s*(?:自动)?$/i.test(
+                before,
+              )
+            ? 'tasks_and_test'
+            : undefined;
+      if (scoped && stage && stage !== 'full' && scoped !== stage) return [];
+      return [
+        {
+          limit: revisionCount(m.slice(1).find(v => v !== undefined)!),
+          perStage:
+            !!scoped ||
+            /(?:每(?:个)?阶段|各阶段|per stage)\s*(?:自动)?$/i.test(before) ||
+            /^\s*per stage\b/i.test(after),
+        },
+      ];
+    });
+  });
+}
+
+export function reviewHold(workflow: RequirementSpecWorkflow) {
+  const last = workflow.reviewRounds.at(-1);
+  if (!last || last.outcome === 'approved' || workflow.freezeManifest) return;
+  const history = workflow.reviewRounds.filter(
+    r =>
+      r.reviewStage === last.reviewStage && r.outcome === 'changes_requested',
+  );
+  const limits = requestedRevisionLimits(workflow, last.reviewStage);
+  if (limits.length) {
+    const previous = new Map<
+      RequirementSpecWorkflow['reviewRounds'][number]['reviewStage'],
+      RequirementSpecWorkflow['reviewRounds'][number]
+    >();
+    let total = 0,
+      stage = 0;
+    for (const round of workflow.reviewRounds) {
+      const prior = previous.get(round.reviewStage);
+      if (
+        prior &&
+        prior.outcome !== 'approved' &&
+        (prior.documentDigest !== round.documentDigest ||
+          prior.acceptanceDigest !== round.acceptanceDigest ||
+          !prior.documentDigest)
+      ) {
+        total++;
+        if (round.reviewStage === last.reviewStage) stage++;
+      }
+      previous.set(round.reviewStage, round);
+    }
+    if (limits.some(({perStage, limit}) => (perStage ? stage : total) >= limit))
+      return 'explicit_limit';
+  }
+  if (last.outcome !== 'changes_requested') return;
+  if (history.length >= MAX_RECOVERY_SNAPSHOTS) return 'recovery_window';
+  if (!reviewNeedsDiagnosis(workflow.reviewRounds)) return;
+  if (!newDraftRejection(workflow.reviewRounds)) return 'no_progress';
+  const open = workflow.critiqueFindings.filter(
+    f => f.status === 'open' && f.severity === 'blocking',
+  );
+  if (
+    !open.length ||
+    open.some(
+      f =>
+        !f.annotationId ||
+        /\bVETO\b/i.test(f.summary) ||
+        (!f.contract &&
+          !last.diagnostics?.invalid.includes(
+            f.authorBotId + ':contract:' + f.id,
+          )),
+    )
+  )
+    return 'missing_evidence';
+
+  return;
+}
+
+function resumableReview(workflow: RequirementSpecWorkflow) {
+  const round = workflow.reviewRounds.at(-1);
+  if (
+    !round?.panelComplete ||
+    !round.documentDigest ||
+    workflow.freezeManifest ||
+    workflow.pendingReview ||
+    workflow.pendingAnnotationFreeze ||
+    workflow.handedOffTaskIds.length ||
+    workflow.openQuestions.some(q => q.status === 'open' && q.requiresHuman) ||
+    (round.outcome !== 'approved' && round.outcome !== 'changes_requested') ||
+    round.requirementDigest !== requirementDigest(workflow) ||
+    round.acceptanceDigest !==
+      (workflow.acceptancePlan === undefined
+        ? undefined
+        : acceptanceReviewDigest(workflow)) ||
+    workflow.critiqueFindings.some(
+      f => f.status === 'open' && /\bVETO\b/i.test(f.summary),
+    ) ||
+    reviewHold(workflow)
+  )
+    return;
+  return round;
+}
+
+export function draftRestartDigest(workflow: RequirementSpecWorkflow) {
+  try {
+    const round = resumableReview(workflow);
+    if (!round || !workflow.userInput) return;
+    return sha256Canonical([
+      workflow.id,
+      workflow.status,
+      round,
+      workflow.critiqueFindings,
+      reviewDocuments(workflow),
+    ]);
+  } catch {
+    // An incomplete or oversized package disables restart, not its author's repair.
+    return;
+  }
+}
+
+export function reviewResumePoint(
+  workflow: RequirementSpecWorkflow,
+  entries: readonly Pick<
+    SessionJournalEntry,
+    'kind' | 'status' | 'payload' | 'createdAt' | 'updatedAt'
+  >[],
+) {
+  const round = resumableReview(workflow);
+  if (!round) return;
+  let restarted = false;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const item = entries[i]!;
+    if (item.kind === 'turn_interrupted') {
+      if (item.payload.errorKind !== 'runtime_restarted') return;
+      restarted = true;
+      continue;
+    }
+    if (
+      item.kind === 'native_prompt' ||
+      item.kind === 'decision_prompt' ||
+      item.kind === 'turn_error'
+    )
+      return;
+    if (item.kind !== 'tool_call') continue;
+    const input = item.payload.input as
+      {action?: string; workflowId?: string; reviewStage?: string} | undefined;
+    if (
+      item.status === 'completed' &&
+      item.payload.ok !== false &&
+      (item.payload.tool === 'review_read_file' ||
+        (item.payload.tool === 'spec_workflow_run' &&
+          input?.action === 'status' &&
+          input.workflowId === workflow.id))
+    )
+      continue;
+    if (
+      (item.status !== 'completed' &&
+        !(restarted && item.status === 'interrupted')) ||
+      item.payload.ok === false ||
+      item.payload.tool !== 'spec_workflow_run' ||
+      input?.action !== 'review' ||
+      input.workflowId !== workflow.id ||
+      (input.reviewStage && input.reviewStage !== round.reviewStage) ||
+      round.startedAt < item.createdAt ||
+      round.completedAt > item.updatedAt ||
+      sha256Canonical(reviewDocuments(workflow)) !== round.documentDigest
+    )
+      return;
+    return round;
+  }
 }
 
 export function draftInputs(workflow: RequirementSpecWorkflow, target: string) {
@@ -130,12 +413,91 @@ export function draftInputs(workflow: RequirementSpecWorkflow, target: string) {
       if (rel === 'test.md') return true;
       if (name.startsWith('tasks/')) return false;
       if (name === 'tasks.md') return rel.startsWith('tasks/');
-      if (rel === 'prd.md') return name === 'proposal.md';
-      if (rel === 'design.md') return ['proposal.md', 'prd.md'].includes(name);
+      if (rel === 'prd.md')
+        return (
+          name === 'proposal.md' ||
+          (workflow.status === 'changes_requested' &&
+            (name === 'design.md' ||
+              name === 'spec.md' ||
+              name.startsWith('specs/')))
+        );
+      if (rel === 'design.md')
+        return (
+          ['proposal.md', 'prd.md', 'spec.md'].includes(name) ||
+          name.startsWith('specs/')
+        );
       return true;
     },
     {trimForTaskStage: rel === 'test.md'},
   );
+}
+
+export function draftWriterDigest(
+  workflow: RequirementSpecWorkflow,
+  file: string,
+  current: string | null,
+  dependencies: ReadonlyArray<{file: string; content: string}>,
+) {
+  return sha256Canonical([
+    workflow.id,
+    workflow.userInput?.digest ?? sha256Text(workflow.rawRequest),
+    file,
+    reviewContent(
+      current === null
+        ? dependencies
+        : [...dependencies, {file, content: current}],
+    ) ?? null,
+  ]);
+}
+
+export function draftWriterCeiling(
+  db: DatabaseSync,
+  workflow: RequirementSpecWorkflow,
+  file: string,
+  digest?: string,
+) {
+  if (
+    !workflow.repoId ||
+    workflow.freezeManifest ||
+    !isDraftDocumentPath(workflow.changeId, file)
+  )
+    return;
+  const failed = db
+    .prepare(
+      `
+    SELECT t.id, json_extract(e.data_json,'$.draftCeiling') AS digest
+    FROM chief_threads t JOIN chief_thread_events e ON t.id=e.thread_id
+    WHERE t.repo_id=? AND t.scope_json=? AND e.kind='worker-failed'
+      AND json_extract(e.data_json,'$.draftCeiling') IS NOT NULL
+  `,
+    )
+    .all(workflow.repoId, JSON.stringify([file]));
+  if (!failed.length) return;
+  if (!digest) {
+    const current = listChangePackageFiles(
+      workflow.workspacePath,
+      workflow.changeId,
+    ).includes(file)
+      ? (reviewDocuments(workflow, f => f === file)[0]?.content ?? null)
+      : null;
+    digest = draftWriterDigest(
+      workflow,
+      file,
+      current,
+      draftInputs(workflow, file),
+    );
+  }
+  const match = failed.find(f => f.digest === digest);
+  if (match)
+    return {
+      workflowId: workflow.id,
+      file,
+      threadId: String(match.id),
+      action: 'paused',
+      reason: 'DRAFT_HARD_CEILING',
+      instruction:
+        'The native request reached its hard limit. Do not repeat this assignment on unchanged documents. Inspect published work read-only, resolve independent dependencies or recheck available evidence. A new thread or rewording provides no new basis.',
+    };
 }
 
 function reviewedTemplates(workflow: RequirementSpecWorkflow, prefix: string) {
@@ -200,7 +562,8 @@ export function currentCardCompilation(
     !/^[a-f0-9]{64}$/.test(digest) ||
     decision === 'pending' ||
     decision === 'pause' ||
-    (reviewBudgetExhausted(workflow.reviewRounds) &&
+    reviewHold(workflow) === 'explicit_limit' ||
+    (reviewHold(workflow) &&
       workflow.reviewRounds.at(-1)?.chiefDecision?.verdict !== 'repair' &&
       decision !== 'repair-once')
   )
@@ -366,6 +729,7 @@ export function draftAuthorScope(
   if (files.length !== 1 || !draftDocumentWorkflow([workflow], files))
     return false;
   const last = workflow.reviewRounds?.at(-1);
+  if (last && reviewHold(workflow) === 'explicit_limit') return false;
   if (
     workflow.status === 'changes_requested' &&
     last?.chiefDecision?.verdict === 'repair' &&
@@ -406,6 +770,35 @@ export function draftAuthorScope(
       has('tasks.md') &&
       !draftTaskPlan(workflow).issues.length)
   );
+}
+
+export function checkDraftReassignment(
+  db: DatabaseSync,
+  workflow: RequirementSpecWorkflow,
+  files: readonly string[],
+  author: string,
+  paused: boolean,
+) {
+  if (paused)
+    throw Error(
+      'DRAFT_PAUSED: Preserve the pause. Reassignment cannot resume this draft.',
+    );
+  const file = files[0]!;
+  const ceiling = draftWriterCeiling(db, workflow, file);
+  if (ceiling) throw Error(JSON.stringify(ceiling));
+  if (!draftAuthorScope(workflow, author, files))
+    throw Error(
+      JSON.stringify({
+        errorCode: 'DRAFT_AUTHOR_REQUIRED',
+        workflowId: workflow.id,
+        file,
+        author: draftDocumentAuthor(
+          file.slice(('docs/changes/' + workflow.changeId + '/').length),
+        ),
+        instruction:
+          'Check the current document prerequisites and return the finding to the responsible author. Reassignment cannot change the required role or override a review hold.',
+      }),
+    );
 }
 
 export function normalizeDraftHeader(

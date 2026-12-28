@@ -26,6 +26,7 @@ import {join} from 'node:path';
 import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
 import {
   turnHostPermission,
+  checkThreadOperation,
   projectPermission,
 } from '../../src/main/session/project-operation-permission.ts';
 
@@ -350,6 +351,37 @@ test('project authority survives reopening and each dispatch observes revocation
       ],
     };
     assert.ok(auto.consume('spec_workflow_run', ground));
+    const owned = {
+      action: 'ground',
+      repoId: repo.id,
+      changeId: 'demo',
+      description: 'create',
+      rawRequest: 'display only',
+    };
+    assert.ok(
+      auto.consume(
+        'spec_workflow_run',
+        auto.normalizeDispatch('spec_workflow_run', owned),
+      ),
+    );
+    assert.throws(
+      () =>
+        auto.normalizeDispatch('spec_workflow_run', {
+          ...owned,
+          repoId: 'other',
+        }),
+      /repoId/,
+    );
+    assert.equal(
+      auto.consume(
+        'spec_workflow_run',
+        auto.normalizeDispatch('spec_workflow_run', {
+          ...owned,
+          runtimeEnvSetup: 'npm install',
+        }),
+      ),
+      false,
+    );
     const invalidAssignment = {
       repoId: repo.id,
       botId: 'pm-analyst',
@@ -362,6 +394,16 @@ test('project authority survives reopening and each dispatch observes revocation
         repoId: 'outside',
       }),
     );
+    for (const changeId of ['中文标题', '../outside', 'x', 'a..b']) {
+      assert.throws(
+        () =>
+          auto.normalizeDispatch('spec_workflow_run', {
+            action: 'ground',
+            changeId,
+          }),
+        /changeId/,
+      );
+    }
     const premature = {...ground, acceptancePlan: {criteria: [], policy: {}}};
     assert.throws(
       () => auto.normalizeDispatch('spec_workflow_run', premature),
@@ -497,6 +539,32 @@ test('managed MCP reads and independent requests cannot revive a displaced chang
     };
     const original = await service.startWorkflow(request);
     const path = 'docs/changes/practice/proposal.md';
+    store.db
+      .prepare(
+        "INSERT INTO chief_threads(id,session_id,repo_id,bot_id,title,goal,mode,status,scope_json,updated_at,source_session_id) VALUES('paused',?,?,'pm-analyst','draft','update','single_worker','paused',?,'now',?)",
+      )
+      .run(session.id, session.repoId, JSON.stringify([path]), session.id);
+    const reassign = () =>
+      checkThreadOperation(
+        store,
+        session,
+        'thread_reassign',
+        {threadId: 'paused', targetBotId: 'pm-analyst'},
+        id => service.store.get(id),
+      );
+    assert.equal(reassign(), undefined);
+    store.db
+      .prepare(
+        "INSERT INTO chief_thread_events(thread_id,kind,data_json,created_at) VALUES('paused','route-blocked',?,'now')",
+      )
+      .run(
+        JSON.stringify({
+          workflowId: original.id,
+          pausedDraft: path,
+          reasonCodes: ['repeated_error_fingerprint'],
+        }),
+      );
+    assert.throws(reassign, /repeated_error_fingerprint/);
     writeFileSync(join(project, path), 'Only this proposal');
     const grant = projectPermission(store, session, 'grant');
     assert.ok(grant);

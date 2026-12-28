@@ -642,20 +642,71 @@ it('Group B (#007,#010,#012,#013,#014): HTTP route hardening, decision/retry for
     assert.equal(projectedPlan.source, 'journal_plan');
     assert.equal(projectedPlan.channelId, primaryChannelId);
 
-    // #010 & #012: resolve decision with optionId only + composerRun/thinkingLevel forwarding + idempotency.
-    const postCalls: Array<Record<string, unknown>> = [];
-    t.mock.method(
-      runtime.master.collab,
-      'postToChannel',
-      async (_sid: string, input: Record<string, unknown>) => {
-        postCalls.push(input);
-        return {
-          post: {id: 'mock-post'},
-          triggeredCommand: null,
-          spawnedCount: 1,
-        };
+    const held = journal.upsertStreamItem({
+      sessionId: session.id,
+      channelId: primaryChannelId,
+      turnId: 't-held',
+      attemptId: 1,
+      kind: 'decision_prompt',
+      itemKey: 'lost-ack',
+      status: 'pending',
+      payload: {
+        question: 'Keep current scope?',
+        options: [{id: 'yes', label: 'Keep scope'}],
       },
+    });
+    const route =
+      baseUrl +
+      '/api/sessions/' +
+      session.id +
+      '/decisions/' +
+      held.entryId +
+      '/resolve';
+    const submit = (body: unknown) =>
+      fetch(route, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(body),
+      });
+    assert.equal(
+      (await submit({optionId: 'unknown', continueSession: false})).status,
+      400,
     );
+    assert.equal(journal.getEntryById(held.entryId)?.status, 'pending');
+    runtime.master.collab.queueDecision(
+      session.id,
+      held.entryId,
+      {optionId: 'yes'},
+      {mode: 'local'},
+    );
+    const delivery = () =>
+      runtime.master.collab
+        .listUnreadQueue(session.id)
+        .filter(q => q.summary.includes('Keep scope'))
+        .map(q => q.status);
+    assert.deepEqual(delivery(), ['queued']);
+    const duplicate = await submit({optionId: 'yes'});
+    assert.equal(
+      ((await duplicate.json()) as {alreadyResolved: boolean}).alreadyResolved,
+      true,
+    );
+    assert.deepEqual(delivery(), ['done']);
+    assert.equal((await submit({optionId: 'yes'})).status, 200);
+    assert.deepEqual(delivery(), ['done']);
+
+    // #010 & #012: resolve decision with optionId only + composerRun/thinkingLevel forwarding + idempotency.
+    const continuations = () =>
+      runtime.store.db
+        .prepare(
+          `SELECT p.id, p.content, r.options_json, q.target_agent_id
+           FROM session_journal_entries j
+           JOIN v4_collab_posts p ON p.id=j.turn_id AND p.session_id=j.session_id AND p.channel_id=j.channel_id
+           JOIN v4_post_run_options r ON r.post_id=p.id
+           JOIN v4_collab_unread_queue q ON q.post_id=p.id AND q.session_id=p.session_id AND q.channel_id=p.channel_id
+           WHERE j.session_id=? AND j.channel_id=? AND j.kind='user_message'
+             AND json_extract(j.payload_json,'$.decisionEntryId')=?`,
+        )
+        .all(session.id, primaryChannelId, decision.entryId);
     const decRes1 = await fetch(
       `${baseUrl}/api/sessions/${encodeURIComponent(session.id)}/decisions/${encodeURIComponent(decision.entryId)}/resolve`,
       {
@@ -678,14 +729,16 @@ it('Group B (#007,#010,#012,#013,#014): HTTP route hardening, decision/retry for
     assert.equal(decBody1.alreadyResolved, false);
     assert.equal(decBody1.continued, true);
     assert.equal(decBody1.entry.payload['chosenLabel'], 'Use Pi CLI');
-    assert.equal(postCalls.length, 1);
-    assert.equal(
-      (postCalls[0]?.composerRun as Record<string, unknown>)?.model,
-      'opencode-go/glm-5.3-flash',
-    );
-    assert.equal(postCalls[0]?.thinkingLevel, 'high');
+    const delivered = continuations();
+    assert.equal(delivered.length, 1);
+    assert.equal(delivered[0]?.target_agent_id, 'chief-supervisor');
+    assert.match(String(delivered[0]?.content), /Use Pi CLI/);
+    const options = JSON.parse(String(delivered[0]?.options_json));
+    assert.equal(options.cliId, 'pi');
+    assert.equal(options.model, 'opencode-go/glm-5.3-flash');
+    assert.equal(options.thinkingLevel, 'high');
 
-    // Second click on same decision is idempotent and does NOT re-trigger postToChannel.
+    // A second click must preserve the original post, queue item and run options.
     const decRes2 = await fetch(
       `${baseUrl}/api/sessions/${encodeURIComponent(session.id)}/decisions/${encodeURIComponent(decision.entryId)}/resolve`,
       {
@@ -701,7 +754,7 @@ it('Group B (#007,#010,#012,#013,#014): HTTP route hardening, decision/retry for
     };
     assert.equal(decBody2.alreadyResolved, true);
     assert.equal(decBody2.continued, false);
-    assert.equal(postCalls.length, 1);
+    assert.deepEqual(continuations(), delivered);
 
     // #012: Bot room decision resolve catches sendMessage rejections cleanly and forwards composerRun.
     const homeGroupId = botHomeRoomId('core-builder');

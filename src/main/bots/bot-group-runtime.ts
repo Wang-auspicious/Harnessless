@@ -1,4 +1,5 @@
 import {nativeScope} from '../providers/native-usage.ts';
+import {engineeringSkill} from './engineering-brief.ts';
 import {
   cloneNativeSessionAtTail,
   executeNativeRewind,
@@ -1956,6 +1957,7 @@ export class BotGroupRuntime {
           ? this.getBotActiveWorkSummary?.(bot.id)?.trim()
           : '';
       const systemPrompt = [
+        coldReview ? engineeringSkill('review') : '',
         baseSystemPrompt,
         liveWorkSection,
         seeded.fallbackHomeDigest ?? '',

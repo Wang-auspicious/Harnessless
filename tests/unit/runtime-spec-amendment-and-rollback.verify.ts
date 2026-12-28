@@ -31,6 +31,7 @@ import {runConsistencyGate} from '../../src/main/spec-workflow/doc-consistency-g
 import {applyRuntimeSpecAmendmentCore} from '../../src/main/spec-workflow/runtime-spec-amendment.ts';
 import {
   captureSpecHistorySnapshot,
+  detectGitRepository,
   normalizeLfUtf8,
   sha256NormalizedUtf8,
   specHistoryRefName,
@@ -901,6 +902,19 @@ test('Git workspace: runtime spec amendment updates docs, versions, derived card
     assert.equal(gitExec(fx.workspacePath, ['rev-parse', 'HEAD']), headBefore);
   } finally {
     fx.cleanup();
+  }
+});
+
+test('a nested folder without its own Git metadata never writes snapshot refs to its parent', () => {
+  const parent = mkdtempSync(join(tmpdir(), 'hl-history-boundary-'));
+  try {
+    gitExec(parent, ['init', '-q']);
+    const folder = join(parent, 'ordinary-folder');
+    mkdirSync(folder);
+    assert.equal(detectGitRepository(parent).isGitRepo, true);
+    assert.equal(detectGitRepository(folder).isGitRepo, false);
+  } finally {
+    rmSync(parent, {recursive: true, force: true});
   }
 });
 

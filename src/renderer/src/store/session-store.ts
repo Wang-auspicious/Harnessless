@@ -848,17 +848,28 @@ export class SessionStore {
     }
   }
 
+  private readonly resolvingDecisions = new Map<string, Promise<void>>();
+
   async resolveDecision(
     input: ResolveChannelDecisionInput,
     resolveApi: typeof v4Api.resolveSessionDecision = v4Api.resolveSessionDecision,
   ): Promise<void> {
-    await resolveApi(input.sessionId, input.entryId, {
+    const key = JSON.stringify([input.sessionId, input.entryId]);
+    const pending = this.resolvingDecisions.get(key);
+    if (pending) return pending;
+    const call = resolveApi(input.sessionId, input.entryId, {
       optionId: input.optionId,
       rationale: input.rationale,
       label: input.label,
       composerRun: input.composerRun,
       thinkingLevel: input.thinkingLevel,
-    });
+    }).then(() => undefined);
+    this.resolvingDecisions.set(key, call);
+    try {
+      await call;
+    } finally {
+      this.resolvingDecisions.delete(key);
+    }
   }
 
   resetForTest(): void {

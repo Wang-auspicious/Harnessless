@@ -17,12 +17,13 @@ test('a retrying Codex writer remains leased until native interruption is confir
     `
     import {createInterface} from 'node:readline';
     const send=frame=>console.log(JSON.stringify(frame));
-    const threadId='chief', turnId='first';
+    const threadId='chief'; let turnId=0;
     for await (const line of createInterface({input:process.stdin})) {
       const {id,method}=JSON.parse(line);
       if(method==='initialize'||method==='config/read') send({id,result:{config:{}}});
       if(method==='thread/start') send({id,result:{model:'chosen',thread:{id:threadId}}});
       if(method==='turn/start'){
+        turnId=String(Number(turnId)+1);
         send({id,result:{turn:{id:turnId}}});
         for(const target of ['foreign','chief'])
           send({method:'error',params:{threadId:target,turnId,willRetry:true,error:{codexErrorInfo:'serverOverloaded'}}});
@@ -53,6 +54,18 @@ test('a retrying Codex writer remains leased until native interruption is confir
     assert.equal(result.providerInterruption, 'server_overloaded');
     assert.equal(result.providerSessionId, 'chief');
     assert.equal(result.timedOut, true);
+    assert.equal(result.timeoutKind, 'idle_timeout');
+    const ceiling = await session.runTurn({
+      prompt: 'check',
+      model: 'chosen',
+      idleTimeoutMs: 5000,
+      hardCeilingMs: 300,
+      signal: AbortSignal.timeout(8000),
+    });
+    assert.equal(ceiling.timedOut, true);
+    assert.equal(ceiling.timeoutKind, 'hard_timeout');
+    assert.match(ceiling.stderr, /hard ceiling exceeded/);
+    assert.equal(ceiling.providerInterruption, undefined);
     assert.equal(result.aborted, undefined);
     assert.equal(session.isAlive, true);
     assert.equal(session.isRunning, false);

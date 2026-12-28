@@ -1,6 +1,7 @@
 import type {ForgeRuntime} from '../daemon/runtime.ts';
 import type {DatabaseSync} from 'node:sqlite';
 import {liveNativePromptIds} from '../providers/native-provider-prompts.ts';
+import {currentDecisionTurn} from './session-journal-store.ts';
 
 export async function pendingAcceptanceCount(runtime: ForgeRuntime) {
   const candidates = runtime.store.db
@@ -36,7 +37,7 @@ export function pendingHumanCount(db: DatabaseSync) {
       WHERE j.kind='decision_prompt' AND j.status='pending'
       AND j.superseded_by_attempt_id IS NULL
       AND NOT EXISTS(SELECT 1 FROM v4_removed_conversations c WHERE c.session_id=j.session_id)
-      AND NOT EXISTS(SELECT 1 FROM session_turns t WHERE t.turn_id=j.turn_id AND t.state IN ('interrupted','failed'))
+      AND ${currentDecisionTurn}
       AND EXISTS (SELECT 1 FROM v4_master_sessions s WHERE s.id=j.session_id))
     + (SELECT count(DISTINCT entity_id) FROM v4_visible_inbox_items i
       WHERE entity_type='decision' AND resolved=0

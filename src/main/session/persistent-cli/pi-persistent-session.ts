@@ -1,4 +1,7 @@
-import {nativeAttempt} from '../../providers/native-usage.ts';
+import {
+  nativeAttempt,
+  recordNativeInput,
+} from '../../providers/native-usage.ts';
 import {spawn, type ChildProcessWithoutNullStreams} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {
@@ -535,6 +538,7 @@ export class PiPersistentSession implements PersistentCliHandle {
         },
       });
 
+      recordNativeInput(this.spec.systemPrompt, req.prompt);
       void this.sendCommand(
         'prompt',
         {

@@ -121,7 +121,7 @@ test('Bot coordinates concurrent repos, linked checkout overlaps, three slots, a
           await mockGate(input.agentId);
           return response('Independent inspection');
         }
-        const kind = /^Goal: (\S+)/.exec(input.userPrompt)?.[1];
+        const kind = /^Goal: (\S+)/m.exec(input.userPrompt)?.[1];
         assert.ok(kind);
         await mockGate(kind);
         return response(

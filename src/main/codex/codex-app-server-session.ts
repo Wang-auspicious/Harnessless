@@ -1,4 +1,8 @@
-import {nativeAttempt, CodexUsage} from '../providers/native-usage.ts';
+import {
+  nativeAttempt,
+  CodexUsage,
+  recordNativeInput,
+} from '../providers/native-usage.ts';
 import {spawn, type ChildProcessWithoutNullStreams} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {sha256Text} from '../core/canonical-json.ts';
@@ -1097,6 +1101,10 @@ export class CodexAppServerSession implements PersistentCliHandle {
       };
 
       const promptText = (warm ? req.decisionDelta : undefined) ?? req.prompt;
+      recordNativeInput(this.spec.systemPrompt, promptText, {
+        pid: this.child.pid,
+        toolFree: !!this.spec.strictToolFree,
+      });
       const effectiveMode = req.permissionMode ?? this.currentPermissionMode;
       this.currentPermissionMode = effectiveMode;
       const livePolicy = codexStructuredPermissionPolicy(effectiveMode);
@@ -1831,7 +1839,9 @@ export class CodexAppServerSession implements PersistentCliHandle {
           providerInterruption === 'server_overloaded'
             ? 'Codex server overloaded'
             : timedOut
-              ? 'Codex app-server timed out'
+              ? done.watchdog.stopReason === 'hard_timeout'
+                ? 'Codex app-server hard ceiling exceeded'
+                : 'Codex app-server idle timeout'
               : interrupted
                 ? 'Aborted'
                 : failed
@@ -1840,6 +1850,11 @@ export class CodexAppServerSession implements PersistentCliHandle {
         durationMs: Date.now() - done.startedAt,
         exitCode: failed || interrupted ? null : 0,
         timedOut,
+        ...(timedOut &&
+        (done.watchdog.stopReason === 'idle_timeout' ||
+          done.watchdog.stopReason === 'hard_timeout')
+          ? {timeoutKind: done.watchdog.stopReason}
+          : {}),
         ...(providerInterruption && !done.toolStarts.size
           ? {providerInterruption}
           : {}),

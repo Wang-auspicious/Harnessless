@@ -235,7 +235,7 @@ export const EXTRA_HOST_TOOLS: readonly HostControlToolDefinition[] = [
           type: 'string',
           enum: ['accept', 'repair'],
           description:
-            'Offered technical ruling only. Accept the verified snapshot or direct one final repair and independent review.',
+            'Offered technical ruling only. Accept the verified snapshot or direct a targeted repair and independent review.',
         },
         findings: {
           type: 'array',
@@ -252,7 +252,11 @@ export const EXTRA_HOST_TOOLS: readonly HostControlToolDefinition[] = [
           },
         },
         workflowId: {type: 'string'},
-        changeId: {type: 'string'},
+        changeId: {
+          type: 'string',
+          description:
+            'Use an ASCII slug starting with a letter or digit, 2-81 characters, no paths.',
+        },
         rawRequest: {
           type: 'string',
           description: 'Legacy display hint only. Ground binds the human post.',

@@ -9,7 +9,10 @@ import {
   createDocAnnotation,
   recordAnnotationReview,
 } from '../../src/main/spec-workflow/doc-review-annotations.ts';
-import {repairConfirmation} from '../../src/main/spec-workflow/user-input.ts';
+import {
+  requestedDelivery,
+  repairConfirmation,
+} from '../../src/main/spec-workflow/user-input.ts';
 import {
   checkDraftDocument,
   draftCorrection,
@@ -25,6 +28,9 @@ import {mkdirSync, mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
+import {existingChange} from './existing-change.ts';
+import {pendingHumanCount} from '../../src/main/session/pending-human-count.ts';
+import {beginWorkflowScope} from '../../src/main/session/workflow-scope.ts';
 import {
   extractAtoms,
   normalizeSourceLabels,
@@ -185,6 +191,18 @@ test('source decisions, atomic coverage and evidence are bound to the original p
     assert.equal(
       normalizeSourceLabels(labels, marked),
       marked.replace('S1.1 REQ-01 context', 'S1.1 context'),
+    );
+    const categories = {
+      ...labels,
+      rawRequest:
+        '一、界面与交互\n\n1. 按钮需要可用。\n二、禁止清空\n1. 保留原记录\n三、清空数据',
+    };
+    const index = prd(
+      'S1.1 REQ-01 context heading\nS1.3 REQ-01 must 按钮可用\nS1.4 REQ-01 context restriction\nS1.6 REQ-01 context label',
+    );
+    assert.equal(
+      normalizeSourceLabels(categories, index),
+      index.replace('S1.1 REQ-01 context', 'S1.1 context'),
     );
     const codes = (raw: string) =>
       extractAtoms(next, prd(raw)).issues.map(i => i.code);
@@ -372,6 +390,34 @@ test('source decisions, atomic coverage and evidence are bound to the original p
       acceptancePlanBlock(revision.render({...patch, suites: []})),
       w.acceptancePlan,
     );
+    const supplemental = revision.render({
+      ...patch,
+      suites: [
+        {
+          ...suite,
+          name: 'Queue/Browser',
+          framework: 'playwright',
+          level: 'acceptance',
+          files: ['tests/queue.spec.mjs'],
+          cases: [{id: 'AC-01', title: 'retains slots on reload'}],
+        },
+      ],
+    });
+    assert.deepEqual(acceptancePlanBlock(supplemental), {
+      ...w.acceptancePlan,
+      policy: {
+        ...w.acceptancePlan.policy,
+        tasks: {
+          ...w.acceptancePlan.policy.tasks,
+          'Queue/Browser': {
+            framework: 'playwright',
+            level: 'acceptance',
+            files: ['tests/queue.spec.mjs'],
+            acceptanceCases: {'AC-01': 'retains slots on reload'},
+          },
+        },
+      },
+    });
     const updated = revision.render(patch);
     assert.ok(updated.startsWith(header + 'Updated checks\n'));
     assert.deepEqual(acceptancePlanBlock(updated), w.acceptancePlan);
@@ -481,6 +527,38 @@ test('source decisions, atomic coverage and evidence are bound to the original p
     };
     assert.deepEqual([...disputedChecks(reviewed).keys()], ['AC-01']);
     const finding = reviewed.critiqueFindings[0]!;
+    const crossReference = {
+      ...finding,
+      id: 'CRIT-R2-2',
+      authorBotId: reviewer,
+      contract: {
+        ...finding.contract,
+        requirement: 'REQ-02',
+        evidence: 'Compare AC-01 with AC-02.',
+      },
+    };
+    const mixed = {...reviewed, critiqueFindings: [finding, crossReference]};
+    assert.deepEqual([...disputedChecks(mixed)], [['AC-01', 'REQ-01']]);
+    const allowed = (schema: Record<string, unknown>) =>
+      JSON.parse(JSON.stringify(schema)).properties.conditions;
+    assert.equal(allowed(revision.schema).maxItems, 0);
+    assert.deepEqual(
+      allowed(acceptanceRevision(mixed, content)!.schema).items.properties.id
+        .enum,
+      ['AC-01'],
+    );
+    assert.throws(
+      () =>
+        acceptanceRevision(mixed, content)!.render({
+          ...patch,
+          conditions: [
+            {id: 'AC-02', condition: 'Other assertion'},
+            {id: 'AC-01', condition: 'Block external output'},
+            {id: 'AC-01', condition: 'Block email'},
+          ],
+        }),
+      /conditions\[0\].*AC-02[\s\S]*conditions\[2\].*AC-01/,
+    );
     const boundary = {
       ...reviewed,
       critiqueFindings: [
@@ -739,4 +817,393 @@ test('a partial QA correction inherits omitted criteria and exact executable tit
   const broken = patch.replace('}}}}}', '}}}');
   assert.equal(inheritDraftCoverage(base, broken), broken);
   assert.throws(() => acceptancePlanBlock(broken), /INVALID_JSON/);
+});
+
+test('restart keeps unanswered decisions and a real pause, never a stopped or failed prompt', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'decision-restart-'));
+  const workspacePath = join(root, 'project');
+  mkdirSync(workspacePath);
+  const config = {dataDir: join(root, 'state'), seedDemoOnEmpty: false};
+  let host = new ForgeRuntime(config);
+  try {
+    const {session} = await host.master.onboardFolder({
+      folderPath: workspacePath,
+    });
+    const sessionId = session.id;
+    const channelId = host.master.collab.getPrimaryChannelId(sessionId);
+    const {turnMachine, journalStore} = host.master.sessionRunner;
+    const {post} = await host.master.collab.postToChannel(sessionId, {
+      channelId,
+      content: 'Develop and test the timer.',
+      allowCli: false,
+    });
+    const wf = await host.master.specWorkflows.startWorkflow({
+      workspacePath,
+      repoId: session.repoId,
+      changeId: 'timer',
+      rawRequest: post.content,
+      sourcePost: {sessionId, channelId, messageId: post.id},
+    });
+    existingChange(workspacePath, wf.changeId, ['Develop and test the timer.']);
+    host.master.specWorkflows.store.save({
+      ...wf,
+      status: 'changes_requested',
+      generatedFiles: ['docs/changes/timer/spec.md'],
+      reviewRounds: [
+        {
+          round: 3,
+          reviewStage: 'spec',
+          outcome: 'changes_requested',
+          startedAt: wf.createdAt,
+          completedAt: wf.createdAt,
+          groupId: 'group',
+          threadId: 'review',
+          participants: [],
+          replies: [],
+          crossVendor: false,
+          blockingCount: 1,
+          advisoryCount: 0,
+        },
+      ],
+    });
+    const ask = async (
+      kind: 'user_stopped' | 'transient_error' | 'restart',
+      choosePause = false,
+    ) => {
+      const {post} = await host.master.collab.postToChannel(sessionId, {
+        channelId,
+        content: kind,
+        composerRun: {mode: 'local'},
+      });
+      const {turn} = turnMachine.startTurn({
+        sessionId,
+        channelId,
+        sourcePostId: post.id,
+      });
+      const entry = journalStore.appendEntry({
+        sessionId,
+        channelId,
+        turnId: turn.turnId,
+        attemptId: turn.attemptId,
+        kind: 'decision_prompt',
+        itemKey: 'choice-' + kind,
+        status: 'pending',
+        payload: {
+          question: 'Which option?',
+          workflowId: wf.id,
+          repairRound: 3,
+          options: [{id: 'pause', label: '暂停'}],
+        },
+      });
+      if (choosePause)
+        journalStore.resolveDecisionEntry(sessionId, entry.entryId, {
+          optionId: 'pause',
+          decidedBy: 'user',
+        });
+      if (kind !== 'restart')
+        turnMachine.failTurn(turn.turnId, turn.attemptId, {
+          kind,
+          reason: kind,
+          retryable: false,
+        });
+      return entry;
+    };
+    const stopped = await ask('user_stopped');
+    const failed = await ask('transient_error');
+    const paused = await ask('transient_error', true);
+    const prior = () =>
+      journalStore.repairDecision(sessionId, channelId, wf.id, 3);
+    assert.equal(prior(), 'pause');
+    journalStore.markAttemptSuperseded(paused.turnId, 1, 2);
+    assert.equal(prior(), 'pause');
+    const waiting = await ask('restart');
+    await host.stop();
+    host = new ForgeRuntime(config);
+    host.master.sessionRunner.turnMachine.reconcileInterruptedOnStartup();
+    const journal = host.master.sessionRunner.journalStore;
+    const repair = () => journal.repairDecision(sessionId, channelId, wf.id, 3);
+    assert.equal(repair(), 'pending');
+    const service = host.master.specWorkflows;
+    assert.throws(() => service.reviseWorkflow(wf.id), /Review held: pending/);
+    await assert.rejects(
+      service.runBotGroupReview(wf.id, {skipUnchangedRejection: true}),
+      /Review held: pending/,
+    );
+    assert.throws(() =>
+      journal.resolveDecisionEntry(sessionId, waiting.entryId, {
+        decidedBy: 'user',
+        label: '暂时继续',
+      }),
+    );
+    assert.deepEqual(
+      journal.pendingDecisions(sessionId, channelId).map(e => e.entryId),
+      [waiting.entryId],
+    );
+    assert.equal(pendingHumanCount(host.store.db), 1);
+    assert.throws(
+      () =>
+        host.master.collab.retrySessionTurn(sessionId, {
+          noticePostId: waiting.turnId,
+        }),
+      /decision/i,
+    );
+    for (const obsolete of [stopped, failed])
+      assert.throws(
+        () =>
+          host.master.collab.queueDecision(sessionId, obsolete.entryId, {
+            optionId: 'pause',
+          }),
+        /decision/i,
+      );
+    assert.equal(
+      journal.resolveDecisionEntry(sessionId, waiting.entryId, {
+        optionId: 'pause',
+        decidedBy: 'user',
+      })?.alreadyResolved,
+      false,
+    );
+    assert.equal(repair(), 'pause');
+    assert.throws(
+      () => service.recordDraftDocuments(wf.id, []),
+      /Review held: pause/,
+    );
+    assert.throws(
+      () => service.compileTaskCards(wf.id, 'stale'),
+      /Review held: pause/,
+    );
+    assert.throws(
+      () => service.adjudicateTechnicalReview(wf.id, {}),
+      /Review held: pause/,
+    );
+    assert.throws(
+      () => service.submitDecision(wf.id, {resolveFindings: {fake: 'claim'}}),
+      /Review held: pause/,
+    );
+    assert.equal(service.getWorkflow(wf.id).reviewRounds.length, 1);
+    assert.equal(pendingHumanCount(host.store.db), 0);
+    assert.throws(
+      () =>
+        host.master.collab.retrySessionTurn(sessionId, {
+          noticePostId: waiting.turnId,
+        }),
+      /decision/i,
+    );
+    assert.equal(journal.getTurn(waiting.turnId)?.attemptId, 1);
+  } finally {
+    await host.stop();
+    rmSync(root, {recursive: true, force: true});
+  }
+});
+
+test('a workspace decision commits one durable chief queue item with the vote, including across restart', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'decision-queue-'));
+  const workspacePath = join(root, 'project');
+  mkdirSync(workspacePath);
+  const config = {dataDir: join(root, 'state'), seedDemoOnEmpty: false};
+  let host = new ForgeRuntime(config);
+  try {
+    const {session} = await host.master.onboardFolder({
+      folderPath: workspacePath,
+    });
+    const channelId = host.master.collab.getPrimaryChannelId(session.id);
+    const journal = host.master.sessionRunner.journalStore;
+    const message = await host.master.collab.postToChannel(session.id, {
+      channelId,
+      content: '请从零开始开发并完成测试和最终交付',
+      allowCli: false,
+    });
+    const wf = await host.master.specWorkflows.startWorkflow({
+      workspacePath,
+      changeId: 'goal',
+      repoId: session.repoId,
+      rawRequest: 'goal',
+      sourcePost: {
+        sessionId: session.id,
+        channelId,
+        messageId: message.post.id,
+      },
+    });
+    const duplicate = await host.master.specWorkflows.startWorkflow({
+      workspacePath,
+      changeId: 'renamed-goal',
+      repoId: session.repoId,
+      rawRequest: 'goal',
+      sourcePost: {
+        sessionId: session.id,
+        channelId,
+        messageId: message.post.id,
+      },
+    });
+    assert.equal(duplicate.id, wf.id);
+    const scope = beginWorkflowScope(
+      host.store,
+      session.id,
+      message.post.id,
+      message.post.content,
+      wf,
+    );
+    const item = journal.upsertStreamItem({
+      sessionId: session.id,
+      channelId,
+      turnId: 'choice',
+      attemptId: 1,
+      kind: 'decision_prompt',
+      itemKey: 'choice',
+      status: 'pending',
+      payload: {
+        workflowId: wf.id,
+        question: 'Keep the original goal to start from scratch?',
+        options: [{id: 'keep', label: 'Keep'}],
+      },
+    });
+    const answer = () =>
+      host.master.collab.queueDecision(
+        session.id,
+        item.entryId,
+        {
+          optionId: 'keep',
+        },
+        {mode: 'local'},
+      );
+    assert.equal(answer()?.alreadyResolved, false);
+    const decisionPost = host.master.collab
+      .listUnreadQueue(session.id)
+      .find(q => q.summary.startsWith('决策确认：'))!;
+    const progress = await host.master.collab.postToChannel(session.id, {
+      channelId,
+      content: '现在进展如何？',
+      composerRun: {mode: 'local'},
+    });
+    assert.equal(
+      host.master.specWorkflows.recordUserInput(wf.id, {
+        sessionId: session.id,
+        channelId,
+        messageId: progress.post.id,
+      }).userInput?.digest,
+      wf.userInput?.digest,
+    );
+    host.master.sessionRunner.turnMachine.startTurn({
+      sessionId: session.id,
+      channelId,
+      sourcePostId: decisionPost.postId,
+    });
+    await host.stop();
+    host = new ForgeRuntime(config);
+    host.master.sessionRunner.turnMachine.reconcileInterruptedOnStartup();
+    assert.equal(
+      host.master.sessionRunner.journalStore.getTurn(decisionPost.postId)
+        ?.errorKind,
+      'runtime_restarted',
+    );
+    assert.equal(answer()?.alreadyResolved, true);
+    const rows = host.store.db
+      .prepare(
+        "SELECT p.id,p.content,q.channel_id FROM v4_collab_unread_queue q JOIN v4_collab_posts p ON p.id=q.post_id WHERE q.session_id=? AND q.target_agent_id='chief-supervisor' AND q.status='queued' AND p.content LIKE '决策确认：%'",
+      )
+      .all(session.id);
+    assert.deepEqual(
+      rows.map(r => [r.content, r.channel_id]),
+      [
+        [
+          '决策确认：Keep\n问题：Keep the original goal to start from scratch?',
+          channelId,
+        ],
+      ],
+    );
+    assert.deepEqual(
+      beginWorkflowScope(
+        host.store,
+        session.id,
+        String(rows[0]?.id),
+        String(rows[0]?.content),
+      ),
+      scope,
+    );
+    assert.equal(
+      requestedDelivery(host.store.db, wf, String(rows[0]?.id)),
+      true,
+    );
+    const key = 'workflow-scope:' + session.id;
+    const originalScope = host.store.getMeta(key);
+    host.store.setMeta(key, {postId: 'different', workflowId: 'other'});
+    host.master.collab.resumeQueuedDecisions();
+    const held = host.store.db
+      .prepare('SELECT status FROM v4_collab_unread_queue WHERE post_id=?')
+      .get(String(rows[0]?.id))?.status;
+    host.store.setMeta(key, originalScope ?? null);
+    host.master.collab.resumeQueuedDecisions();
+    host.master.collab.resumeQueuedDecisions();
+    assert.equal(
+      host.store.db
+        .prepare('SELECT status FROM v4_collab_unread_queue WHERE post_id=?')
+        .get(String(rows[0]?.id))?.status,
+      'done',
+    );
+    assert.equal(
+      host.store.db
+        .prepare(
+          "SELECT count(*) n FROM v4_collab_posts WHERE session_id=? AND author_kind='human'",
+        )
+        .get(session.id)?.n,
+      3,
+    );
+    const legacy = host.master.sessionRunner.journalStore.upsertStreamItem({
+      sessionId: session.id,
+      channelId,
+      turnId: 'legacy',
+      attemptId: 1,
+      kind: 'decision_prompt',
+      itemKey: 'legacy',
+      status: 'resolved',
+      payload: {
+        workflowId: wf.id,
+        repairRound: 3,
+        decidedBy: 'user',
+        chosenLabel: '暂停',
+        chosenOptionId: 'pause',
+        question: '追加？',
+      },
+    });
+    assert.equal(legacy.status, 'resolved');
+    const pause = await host.master.collab.postToChannel(session.id, {
+      channelId,
+      content: '决策确认：暂停\n问题：追加？',
+      allowCli: false,
+    });
+    assert.deepEqual(
+      [held, requestedDelivery(host.store.db, wf, pause.post.id)],
+      ['queued', false],
+    );
+    const stop = await host.master.collab.postToChannel(session.id, {
+      channelId,
+      content: '暂停开发，只做评审',
+      allowCli: false,
+    });
+    assert.equal(requestedDelivery(host.store.db, wf, stop.post.id), false);
+    assert.equal(
+      requestedDelivery(host.store.db, wf, String(rows[0]?.id)),
+      false,
+    );
+    host.store.db
+      .prepare(
+        "UPDATE v4_collab_unread_queue SET status='queued' WHERE post_id=?",
+      )
+      .run(decisionPost.postId);
+    assert.equal(
+      await host.master.collab.drainUnreadQueue(
+        session.id,
+        decisionPost.postId,
+      ),
+      0,
+    );
+    assert.equal(
+      host.master.collab
+        .listUnreadQueue(session.id)
+        .find(q => q.postId === decisionPost.postId)?.status,
+      'queued',
+    );
+  } finally {
+    await host.stop();
+    rmSync(root, {recursive: true, force: true});
+  }
 });

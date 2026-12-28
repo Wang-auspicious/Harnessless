@@ -140,6 +140,10 @@ export interface SpecReviewRound {
     readonly botId: string;
     readonly messageId: string;
     readonly annotationIds: readonly string[];
+    readonly additional?: readonly {
+      botId: string;
+      annotationIds: readonly string[];
+    }[];
   };
   readonly round: number;
   readonly reviewStage?: 'spec' | 'tasks_and_test' | 'full';
@@ -167,6 +171,7 @@ export interface SpecReviewRound {
     changed: string[];
     added: number;
     closed: number;
+    resolvedBlockers?: string[];
     duplicates: number;
     missing: string[];
     invalid: string[];
@@ -361,6 +366,29 @@ const FINDING_LINE_RE =
 const CITATION_RE =
   /`([^`\s]+(?:\.[a-z0-9]+(?::\d+(?:-\d+)?)?))`|\b((?:src|docs|tests|app|packages)\/[^\s,;)]+)/i;
 
+export function critiqueFields(text: string) {
+  const fields: string[] = [];
+  let start = 0;
+  let ticks = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (!ticks && text[i] === '\\') {
+      i++;
+    } else if (text[i] === '`') {
+      const first = i;
+      while (text[i + 1] === '`') i++;
+      const width = i - first + 1;
+      if (!ticks) ticks = width;
+      else if (ticks === width) ticks = 0;
+    } else if (!ticks && text[i] === '|') {
+      fields.push(text.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  if (ticks) return [];
+  fields.push(text.slice(start).trim());
+  return fields;
+}
+
 export function parseBotCritiqueReply(input: {
   readonly round: number;
   readonly authorBotId: string;
@@ -398,6 +426,7 @@ export function parseBotCritiqueReply(input: {
       )?.[0] ??
         'spec.md');
 
+    const fields = critiqueFields(rawSummary);
     const [
       category,
       requirement,
@@ -408,8 +437,9 @@ export function parseBotCritiqueReply(input: {
       fix,
       closure,
       owner,
-    ] = rawSummary.split('|').map(v => v.trim());
+    ] = fields;
     const contract =
+      fields.length === 9 &&
       category &&
       requirement &&
       evidence &&

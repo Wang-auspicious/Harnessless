@@ -1,4 +1,8 @@
-import {turnHostPermission} from '../../src/main/session/project-operation-permission.ts';
+import {
+  checkThreadOperation,
+  turnHostPermission,
+} from '../../src/main/session/project-operation-permission.ts';
+import {draftWriterCeiling} from '../../src/main/spec-workflow/draft-document-gate.ts';
 import {recordCheckpointMemory} from '../../src/main/memory/checkpoint-memory.ts';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
@@ -310,7 +314,7 @@ test('chief threads use real worktrees and PTYs, restrict writes, and advance on
       }).thread_list_status({}),
       [],
     );
-    await runtime.master.specWorkflows.startWorkflow({
+    const workflow = await runtime.master.specWorkflows.startWorkflow({
       workspacePath: root,
       repoId: detail.session.repoId,
       changeId: 'search',
@@ -385,8 +389,32 @@ test('chief threads use real worktrees and PTYs, restrict writes, and advance on
       instruction: 'Clarify the proposal.',
       senderKind: 'bot',
       senderName: 'Coordinator',
-    };
+    } as const;
     assert.ok(permission.consume('thread_steer', request));
+    const claimedHuman = {...request, senderKind: 'human'};
+    const normalized = permission.normalizeDispatch(
+      'thread_steer',
+      claimedHuman,
+    );
+    assert.deepEqual(normalized, request);
+    assert.ok(permission.consume('thread_steer', normalized));
+    assert.equal(claimedHuman.senderKind, 'human');
+    assert.throws(
+      () =>
+        permission.normalizeDispatch('thread_steer', {
+          ...claimedHuman,
+          senderName: 'Other',
+        }),
+      /sender/,
+    );
+    assert.throws(
+      () =>
+        permission.normalizeDispatch('thread_steer', {
+          ...claimedHuman,
+          model: 'other',
+        }),
+      /sender/,
+    );
     for (const change of [
       {senderKind: 'human'},
       {senderName: 'Other'},
@@ -395,6 +423,70 @@ test('chief threads use real worktrees and PTYs, restrict writes, and advance on
       {model: 'other'},
     ])
       assert.ok(!permission.consume('thread_steer', {...request, ...change}));
+    t.mock.method(runtime.master.gateway, 'invokeAgentModel', async () => {
+      throw Error('Codex app-server hard ceiling exceeded');
+    });
+    await assert.rejects(
+      actions.thread_steer(request),
+      /hard ceiling exceeded/,
+    );
+    const failed = runtime.store.db.prepare(
+      "SELECT count(*) n FROM chief_thread_events WHERE kind='worker-failed' AND thread_id=?",
+    );
+    assert.equal(failed.get(initial.id)?.n, 1);
+    const held = () =>
+      draftWriterCeiling(runtime.store.db, workflow, draft.targetFiles[0]!);
+    assert.equal(held()?.threadId, initial.id);
+    const handoff = {
+      threadId: initial.id,
+      targetBotId: 'architect-lead',
+      reason: 'Have another writer try the same assignment.',
+    };
+    const gate = () =>
+      checkThreadOperation(
+        runtime.store,
+        detail.session,
+        'thread_reassign',
+        handoff,
+        id => runtime.master.specWorkflows.store.get(id),
+        undefined,
+        () => runtime.master.specWorkflows.store.list(root),
+      );
+    assert.throws(gate, /DRAFT_HARD_CEILING/);
+    await assert.rejects(
+      actions.thread_reassign(handoff),
+      /DRAFT_HARD_CEILING/,
+    );
+    assert.equal(getChiefThread(runtime.store, initial.id)?.botId, draft.botId);
+    await assert.rejects(
+      actions.thread_resume({
+        threadId: initial.id,
+        instruction: 'Reword the same assignment and try it again.',
+      }),
+      /DRAFT_HARD_CEILING/,
+    );
+    assert.equal(failed.get(initial.id)?.n, 1);
+    assert.equal(
+      draftWriterCeiling(
+        runtime.store.db,
+        {...workflow, id: 'unrelated'},
+        draft.targetFiles[0]!,
+      ),
+      undefined,
+    );
+    mkdirSync(join(root, 'docs/changes/search'), {recursive: true});
+    writeFileSync(
+      join(root, draft.targetFiles[0]!),
+      'Actual new scope and content.',
+    );
+    assert.equal(held(), undefined);
+    assert.throws(gate, /DRAFT_AUTHOR_REQUIRED/);
+    await assert.rejects(
+      actions.thread_reassign(handoff),
+      /DRAFT_AUTHOR_REQUIRED/,
+    );
+    assert.equal(getChiefThread(runtime.store, initial.id)?.botId, draft.botId);
+    assert.equal(failed.get(initial.id)?.n, 1);
     if (process.env.CHIEF_VERIFY_EVIDENCE) {
       proof.mainHeadAfter = git(root, 'rev-parse', 'HEAD');
       proof.trackedMainChanges = git(root, 'status', '--porcelain');

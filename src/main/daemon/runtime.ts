@@ -253,9 +253,10 @@ export class ForgeRuntime {
       )
       .run(new Date().toISOString());
     this.store.suite.recoverInterruptedTaskDispatches();
-    this.master.sessionRunner.turnMachine.reconcileInterruptedOnStartup(
-      'Process restarted before turn completed',
-    );
+    const interrupted =
+      this.master.sessionRunner.turnMachine.reconcileInterruptedOnStartup(
+        'Process restarted before turn completed',
+      );
     this.master.sessionRunner.journalStore.retireVerifiedBlockers();
     this.master.botGroups.recoverOnStartup();
     this.master.sessionRunner.restoreHostPrompts(
@@ -377,6 +378,13 @@ export class ForgeRuntime {
         .run();
     }
     this.wakeChief(undefined, true);
+    if (!benchmarkModelLocked()) {
+      await this.master.collab.resumeInterruptedReviews(
+        interrupted.reconciledTurns,
+        this,
+      );
+      this.master.collab.resumeQueuedDecisions();
+    }
     this.master.chiefHeartbeat.start();
     if (benchmarkModelLocked()) return;
     this.outboxWorker.start();

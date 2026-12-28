@@ -1795,7 +1795,6 @@ export function projectSessionPlan(
           : channelId,
         draft.id,
         reviewRound,
-        scope?.startedAt,
       ) === 'pending';
     phases = nodeAcceptancePlan(
       store,

@@ -252,7 +252,7 @@ function extractReqIds(text: string, specification = false): string[] {
     text = lines
       .map((line, i) => {
         if (
-          /^\s*#{1,6}\s+REQ-ID\s+(?:追踪|追溯|映射|对照|traceability|mapping)\s*$/i.test(
+          /^\s*#{1,6}\s+REQ-ID\s+(?:(?:追踪|追溯|映射|对照)(?:索引|表)?|(?:traceability|mapping)(?:\s+index)?)\s*$/i.test(
             line,
           )
         )

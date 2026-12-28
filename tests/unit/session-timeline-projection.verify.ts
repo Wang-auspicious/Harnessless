@@ -9,6 +9,7 @@ import {
   createOptimisticRetryState,
   isActiveTurnState,
   projectSessionTimeline,
+  projectTurnWait,
   resolveThinkingCardExpanded,
   shouldAcceptJournalEntry,
   shouldAcceptTurnStateUpdate,
@@ -72,6 +73,60 @@ function makeTurn(
     ...overrides,
   };
 }
+
+test('host waits belong to one live attempt and overlapping receipts count only once', () => {
+  const active = makeTurn({attemptId: 2});
+  const host = (
+    seq: number,
+    end?: number,
+    override: Partial<SessionJournalEntry> = {},
+  ) =>
+    makeEntry({
+      kind: 'native_prompt',
+      seq,
+      attemptId: 2,
+      status: end === undefined ? 'running' : 'completed',
+      updatedAt: makeEntry({
+        seq: end ?? seq,
+        kind: 'native_prompt',
+        payload: {},
+      }).createdAt,
+      payload: {
+        prompt: {
+          id: String(seq),
+          sessionId: active.sessionId,
+          source: 'host',
+          toolName: 'thread_reassign',
+          status: end === undefined ? 'pending' : 'answered',
+        },
+      },
+      ...override,
+    });
+  const receipts = [
+    host(6, 10),
+    host(4, 8),
+    host(11, 12),
+    host(13, undefined, {turnId: 'older'}),
+    host(14, undefined, {attemptId: 1}),
+    host(15, undefined, {channelId: 'another'}),
+    host(16, undefined, {sessionId: 'another'}),
+    host(17, undefined, {supersededByAttemptId: 3}),
+    host(18, undefined, {status: 'interrupted'}),
+    host(19, undefined, {kind: 'decision_prompt', status: 'pending'}),
+  ];
+  const previous = projectTurnWait(active, receipts);
+  assert.equal(previous.elapsedMs, 7000);
+  assert.equal(previous.since, null);
+  const waiting = host(20);
+  assert.equal(
+    projectTurnWait(active, [...receipts, waiting, host(21)]).since,
+    Date.parse(waiting.createdAt),
+  );
+  assert.equal(
+    projectTurnWait({...active, state: 'completed'}, [waiting]).since,
+    null,
+  );
+});
 
 test('strict monotonic seq order: tools after dispatch_notice never insert above it', () => {
   const entries: SessionJournalEntry[] = [
@@ -244,6 +299,48 @@ test('pre-tool assistant_text in same turn is marked intermediate, post-tool thi
     blocks[4]?.kind === 'assistant_text' && Boolean(blocks[4].intermediate),
     false,
   );
+});
+
+test('an interrupted decision survives a runtime restart without exposing a second attempt', () => {
+  const question = makeEntry({
+    seq: 1,
+    kind: 'decision_prompt',
+    status: 'pending',
+    payload: {
+      question: 'Select scope',
+      options: [{id: 'pause', label: 'Pause'}],
+    },
+  });
+  for (const errorKind of [
+    'runtime_restarted',
+    'user_stopped',
+    'transient_error',
+  ] as const) {
+    const failed = errorKind === 'transient_error';
+    const state = failed ? 'failed' : 'interrupted';
+    const blocks = projectSessionTimeline({
+      activeTurn: null,
+      latestTurn: makeTurn({state, errorKind}),
+      language: 'zh-CN',
+      entries: [
+        question,
+        makeEntry({
+          seq: 2,
+          kind: failed ? 'turn_error' : 'turn_interrupted',
+          status: state,
+          payload: {reason: errorKind, errorKind, retryable: true},
+        }),
+      ],
+    });
+    assert.equal(
+      blocks.some(b => b.kind === 'decision_prompt'),
+      errorKind === 'runtime_restarted',
+    );
+    assert.equal(
+      blocks.find(b => b.kind === 'turn_notice')?.canRetry,
+      errorKind !== 'runtime_restarted',
+    );
+  }
 });
 
 test('superseded attempts and optimistic retry hide old error card and activate stop state', () => {

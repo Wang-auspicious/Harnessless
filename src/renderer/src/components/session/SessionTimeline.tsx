@@ -4,6 +4,7 @@ import {ClaudeLiveTurnFooter} from '../v4/ClaudeStreamCards.tsx';
 import {t, type StudioLang} from '../v4/studioLocale.ts';
 import {
   isActiveTurnState,
+  type projectTurnWait,
   type SessionTimelineBlock,
 } from './session-timeline-projection.ts';
 import {
@@ -19,6 +20,7 @@ export interface SessionTimelineProps extends Omit<
 > {
   readonly blocks: readonly SessionTimelineBlock[];
   readonly activeTurn?: SessionTurnSnapshot | null;
+  readonly hostWait?: ReturnType<typeof projectTurnWait>;
   readonly liveFooterLabel?: string;
   readonly liveFooterActivity?: 'default' | 'think';
   readonly liveFooterElapsedSec?: number;
@@ -29,6 +31,7 @@ export interface SessionTimelineProps extends Omit<
 export function computeTurnElapsedSeconds(
   activeTurn: SessionTurnSnapshot | null,
   nowMs: number,
+  waitMs = 0,
 ): number {
   if (!activeTurn || !isActiveTurnState(activeTurn.state)) return 0;
   const baseElapsedMs = Math.max(0, activeTurn.elapsedMs || 0);
@@ -37,22 +40,23 @@ export function computeTurnElapsedSeconds(
     const deltaMs = Number.isFinite(updatedMs)
       ? Math.max(0, nowMs - updatedMs)
       : 0;
-    return Math.max(0, Math.floor((baseElapsedMs + deltaMs) / 1000));
+    return Math.max(0, Math.floor((baseElapsedMs + deltaMs - waitMs) / 1000));
   }
   const startedMs = Date.parse(activeTurn.startedAt);
   if (Number.isFinite(startedMs)) {
     return Math.max(
-      Math.floor(baseElapsedMs / 1000),
-      Math.floor((nowMs - startedMs) / 1000),
+      0,
+      Math.floor((Math.max(baseElapsedMs, nowMs - startedMs) - waitMs) / 1000),
     );
   }
-  return Math.max(0, Math.floor(baseElapsedMs / 1000));
+  return Math.max(0, Math.floor((baseElapsedMs - waitMs) / 1000));
 }
 
 function useLiveFooterElapsedSeconds(
   activeTurn: SessionTurnSnapshot | null,
   showFooter: boolean,
   liveFooterElapsedSec?: number,
+  wait?: SessionTimelineProps['hostWait'],
 ): number {
   const [tickAnchor, setTickAnchor] = useState(() => ({
     baseSec: liveFooterElapsedSec ?? 0,
@@ -83,6 +87,8 @@ function useLiveFooterElapsedSeconds(
   }, [showFooter]);
 
   if (!showFooter) return 0;
+  if (typeof wait?.since === 'number')
+    return Math.max(0, Math.floor((tickAnchor.nowMs - wait.since) / 1000));
   if (typeof liveFooterElapsedSec === 'number') {
     const deltaSec = Math.max(
       0,
@@ -90,7 +96,11 @@ function useLiveFooterElapsedSeconds(
     );
     return Math.max(0, Math.floor(tickAnchor.baseSec) + deltaSec);
   }
-  return computeTurnElapsedSeconds(activeTurn, tickAnchor.nowMs);
+  return computeTurnElapsedSeconds(
+    activeTurn,
+    tickAnchor.nowMs,
+    wait?.elapsedMs,
+  );
 }
 
 function buildActiveTurnLabel(
@@ -133,6 +143,7 @@ function buildActiveTurnLabel(
 export function SessionTimeline({
   blocks,
   activeTurn = null,
+  hostWait,
   liveFooterLabel,
   liveFooterActivity,
   liveFooterElapsedSec,
@@ -147,17 +158,27 @@ export function SessionTimeline({
     activeTurn,
     shouldRenderFooter,
     liveFooterElapsedSec,
+    hostWait,
   );
-  const footerLabel =
-    liveFooterLabel ??
-    (activeTurn
-      ? buildActiveTurnLabel(activeTurn, language)
-      : t(language, '正在处理中…', 'Working…'));
-  const footerActivity =
-    liveFooterActivity ??
-    (activeTurn?.waitingForChannel || activeTurn?.activeToolName
-      ? 'default'
-      : 'think');
+  const waiting = typeof hostWait?.since === 'number';
+  const footerLabel = waiting
+    ? hostWait.signoff
+      ? t(
+          language,
+          '等待你签批规格冻结',
+          'Waiting for your specification sign-off',
+        )
+      : t(language, '等待你确认操作', 'Waiting for your approval')
+    : (liveFooterLabel ??
+      (activeTurn
+        ? buildActiveTurnLabel(activeTurn, language)
+        : t(language, '正在处理中…', 'Working…')));
+  const footerActivity = waiting
+    ? 'blocked'
+    : (liveFooterActivity ??
+      (activeTurn?.waitingForChannel || activeTurn?.activeToolName
+        ? 'default'
+        : 'think'));
 
   return (
     <div className="session-timeline-stack" data-testid={testId}>

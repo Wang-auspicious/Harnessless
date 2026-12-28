@@ -53,10 +53,14 @@ import {readChiefDecision} from '../spec-workflow/chief-review-decision.ts';
 import {
   isDraftDocumentPath,
   currentCardCompilation,
+  checkDraftReassignment,
   draftAuthorScope,
   draftDocumentWorkflow,
 } from '../spec-workflow/draft-document-gate.ts';
-import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
+import {
+  validateChangeId,
+  type RequirementSpecWorkflow,
+} from '../../shared/spec-workflow.ts';
 import type {ForgeStore} from '../persistence/database.ts';
 import type {MasterSession} from '../../shared/v4-types.ts';
 
@@ -153,7 +157,43 @@ export function checkThreadOperation(
   args: Args,
   workflow: (id: string) => RequirementSpecWorkflow | null | undefined,
   acceptance?: AutoScope['acceptance'],
+  workflows?: AutoScope['workflows'],
 ) {
+  if (
+    toolName === 'thread_reassign' &&
+    typeof args.threadId === 'string' &&
+    typeof args.targetBotId === 'string'
+  ) {
+    const prior = store.db
+      .prepare(
+        `SELECT t.status, t.scope_json, t.bot_id,
+      (SELECT json_extract(e.data_json,'$.pausedDraft') FROM chief_thread_events e
+       WHERE e.thread_id=t.id AND e.kind='route-blocked' ORDER BY e.id DESC LIMIT 1) AS file
+      FROM v4_visible_chief_threads t
+      WHERE t.id=? AND t.repo_id=? AND t.source_session_id=?`,
+      )
+      .get(args.threadId, session.repoId, session.id);
+    if (
+      prior?.file &&
+      prior.status === 'paused' &&
+      prior.bot_id === args.targetBotId
+    )
+      throw Error(
+        'repeated_error_fingerprint: Reassigning the paused draft to its current author would repeat the same request. Preserve the pause and use the independent diagnosis.',
+      );
+    if (prior && workflows) {
+      const paths = JSON.parse(String(prior.scope_json)) as string[];
+      const draft = draftDocumentWorkflow(workflows(), paths);
+      if (draft)
+        checkDraftReassignment(
+          store.db,
+          draft,
+          paths,
+          args.targetBotId,
+          prior.status === 'paused',
+        );
+    }
+  }
   if (
     typeof args.threadId === 'string' &&
     (toolName === 'verify_run_gates' ||
@@ -1884,6 +1924,56 @@ export function turnHostPermission(
     },
     autonomous,
     normalizeDispatch(tool: string, args: Args) {
+      if (
+        tool === 'thread_steer' &&
+        args.action === 'continue' &&
+        args.senderKind === 'human'
+      ) {
+        const senderName = auto?.coordinatorName?.();
+        const coordinator = {...args, senderKind: 'bot', senderName};
+        if (
+          !senderName ||
+          args.senderName !== senderName ||
+          !autonomous(tool, coordinator)
+        )
+          throw Error(
+            'Invalid sender. A coordinator cannot act as a human. Use the registered author thread with action, threadId and instruction only.',
+          );
+        return coordinator;
+      }
+      if (tool === 'spec_workflow_run' && 'repoId' in args) {
+        if (!session.repoId || args.repoId !== session.repoId)
+          throw Error('Mismatched repoId. Use the current project only.');
+        args = {...args};
+        delete args.repoId;
+      }
+      if (
+        tool === 'spec_workflow_run' &&
+        args.action === 'adjudicate' &&
+        auto &&
+        canUseAuto()
+      ) {
+        const wf = auto.workflows().find(w => w.id === args.workflowId);
+        if (
+          wf &&
+          wf.repoId === session.repoId &&
+          !relative(session.workspacePath, wf.workspacePath) &&
+          (!wf.userInput || wf.userInput.sessionId === session.id) &&
+          inWorkflowScope(store, session.id, session.repoId)(wf) &&
+          availableWorkflow(wf)
+        )
+          readChiefDecision(wf, args);
+      }
+      if (tool === 'spec_workflow_run' && args.action === 'ground') {
+        if (
+          typeof args.changeId !== 'string' ||
+          !/^[a-z0-9][a-z0-9_-]{1,80}$/i.test(args.changeId)
+        )
+          throw Error(
+            'INVALID_CHANGE_ID: No workflow started. Use a short ASCII changeId (2-81 letters, digits, hyphens or underscores starting with a letter or digit). Keep the original request unchanged.',
+          );
+        validateChangeId(args.changeId);
+      }
       if (
         tool === 'spec_workflow_run' &&
         args.action === 'ground' &&

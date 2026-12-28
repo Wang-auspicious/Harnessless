@@ -314,6 +314,22 @@ interface BrowserPreview {
 
 export {readNodeScreenshots} from './executor.ts';
 
+function failedTestSet(evidence: QualityExecution) {
+  if (evidence.verificationMethod !== 'tests') return;
+  const failed = evidence.reports.flatMap(({key, testDigest, report}) =>
+    report.cases
+      .filter(c => c.status === 'failed')
+      .map(c => JSON.stringify([key, testDigest, c.file, c.name])),
+  );
+  if (!failed.length) return;
+  return sha256Canonical([
+    evidence.tree,
+    evidence.specDigest,
+    evidence.environment,
+    failed.sort(),
+  ]);
+}
+
 export class RunAcceptance {
   private readonly git: TaskGitCandidate;
   private readonly store: ForgeStore;
@@ -4339,8 +4355,31 @@ export class RunAcceptance {
         evidence.verificationMethod === 'tests' &&
         evidence.reports.some(r => !r.report.passed) &&
         !verificationBudget(this.store.db, taskId)?.reason
-      )
+      ) {
+        const failure = failedTestSet(evidence);
+        if (
+          failure &&
+          this.attempts(taskId).some(
+            prior =>
+              prior.id !== evidence.id && failedTestSet(prior) === failure,
+          ) &&
+          !this.store.db
+            .prepare(
+              `SELECT 1 FROM orch_verification_budget
+             WHERE session=? AND workflow=? AND task=? AND dispatch=? AND evidence=?
+             AND granted_at IS NOT NULL AND grant_reason IN ('formal','recheck','recovery')`,
+            )
+            .get(
+              sessionId,
+              workflow.id,
+              taskId,
+              evidence.dispatchId,
+              evidence.id,
+            )
+        )
+          return evidence;
         return;
+      }
       if (
         evidence.verificationMethod !== 'tests' &&
         binding.stage === 'review' &&

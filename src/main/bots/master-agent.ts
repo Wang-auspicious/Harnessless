@@ -750,6 +750,7 @@ export class MasterAgentEngine {
             workflowId,
             {
               extraGuidance,
+              skipUnchangedRejection: true,
             },
           );
           return {
@@ -787,6 +788,13 @@ export class MasterAgentEngine {
       },
     });
     this.specWorkflows = new SpecWorkflowService({
+      repairDecision: (source, id, round) =>
+        this.sessionRunner.journalStore.repairDecision(
+          source.sessionId,
+          source.channelId,
+          id,
+          round,
+        ),
       getEngineeringTask: id => this.store.suite.getTask(id),
       db: this.store.db,
       botWorkspaces: this.botWorkspaces,

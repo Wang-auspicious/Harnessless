@@ -1562,16 +1562,31 @@ export async function handleV4Route(
               : {}),
           }
         : undefined;
-    const resolved = master.sessionRunner.journalStore.resolveDecisionEntry(
-      sessionId,
-      entryId,
-      {optionId, label: rawLabel, rationale, decidedBy: 'user'},
-    );
+    const botRoomGroupId = parseBotRoomSessionId(sessionId);
+    const continueSession = body['continueSession'] !== false;
+    const workspaceDecision =
+      !botRoomGroupId &&
+      master.getStore().v4.getSession(sessionId)?.sessionKind === 'workspace';
+    const resolved = workspaceDecision
+      ? master.collab.queueDecision(
+          sessionId,
+          entryId,
+          {optionId, label: rawLabel, rationale},
+          composerRun,
+          continueSession,
+        )
+      : master.sessionRunner.journalStore.resolveDecisionEntry(
+          sessionId,
+          entryId,
+          {optionId, label: rawLabel, rationale, decidedBy: 'user'},
+        );
     if (!resolved) {
       throw new ForgeError('NOT_FOUND', 'Decision prompt not found', 404);
     }
     const {alreadyResolved, ...resolvedEntry} = resolved;
     if (alreadyResolved) {
+      if (workspaceDecision && continueSession)
+        master.collab.resumeQueuedDecisions(sessionId, entryId);
       helpers.sendJson(res, 200, {
         ok: true,
         entry: resolvedEntry,
@@ -1590,7 +1605,6 @@ export async function handleV4Route(
       resolvedEntry.payload['chosenLabel'].trim()
         ? resolvedEntry.payload['chosenLabel'].trim()
         : (rawLabel ?? optionId ?? '');
-    const continueSession = body['continueSession'] !== false;
     const question =
       typeof resolvedEntry.payload['question'] === 'string'
         ? resolvedEntry.payload['question']
@@ -1606,8 +1620,9 @@ export async function handleV4Route(
     ]
       .filter(Boolean)
       .join('\n');
-    const botRoomGroupId = parseBotRoomSessionId(sessionId);
-    if (continueSession) {
+    if (workspaceDecision && continueSession)
+      master.collab.resumeQueuedDecisions(sessionId);
+    else if (continueSession) {
       if (botRoomGroupId) {
         const botComposerRun =
           composerRun && !composerRun.providerId && composerRun.mode !== 'local'

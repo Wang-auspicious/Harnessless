@@ -498,6 +498,7 @@ export class BotWorkspaceStore {
         '48200d7c9c67a6c1bbfd26026c9bc78f0599100d4f52df74043948696cc6cc55',
       ],
       'chief-supervisor/AGENTS.md': [
+        'b895d97d04a1a4aec25b6c2648c4626209b049dfb428496cbdab9a98c7c759e2',
         'b2d7ecb611256bb69e7e1431a3bec6e0e2ad3c7473a4b41384480380f128014f',
         'd72b6e1b7ec30aa18892fc952682b92ed511b88808f533a8090e0a865b8fbda2',
         'e3d0c4e4bb89d13dc36d28fd6bd96abacdd65717a00c90732273c77134dc722f',
@@ -532,6 +533,7 @@ export class BotWorkspaceStore {
         '80eb7304161fb0ea244ea9052c4e15bd6c1faf4b5832577bb3c9f2213502cfc5',
       ],
       '_playbooks/openspec-writing-playbook.md': [
+        'cfd12d83787d59c29975559fd0590715c64ed425dd5a102ebbe0eb7965a23caa',
         '5615564c3ebdf1dcdd507e1e81b1befe0311c14bb9707a40a13fcda957ba2ba4',
         'd1b0edbbb4bb6bd27a235e74aad9b07eee73df69cd7b5f936d04048a5a25e462',
       ],

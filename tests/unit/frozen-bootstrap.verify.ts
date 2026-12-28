@@ -508,6 +508,54 @@ test('a formal bootstrap cannot publish local-only builds or detach test owners 
   const check = (md: string, formal = true) =>
     bootstrapTaskIssues(md, parseTasksMarkdown(md).tasks, formal);
   assert.deepEqual(check(plan), []);
+  const missing = plan.replace(
+    'tests/b.spec.mjs -->',
+    'tests/b.spec.mjs -->\n  - Connect <link rel="stylesheet" href="./theme.css">',
+  );
+  assert.match(check(missing).join(' '), /1\.1\.2.*theme\.css.*owner/);
+  assert.deepEqual(
+    check(missing.replace('scope:index.html,', 'scope:index.html,theme.css,')),
+    [],
+  );
+  const asset = missing.replace(
+    'href="./theme.css"',
+    'href = "./assets/../theme.css?v=2#light"',
+  );
+  assert.match(
+    check(
+      asset.replace('scope:README.md', 'scope:README.md inputs:theme.css'),
+    ).join(' '),
+    /1\.1\.2.*theme\.css.*owner/,
+  );
+  const parallel = asset.replace(
+    '- [ ] **Task 1.1.3** Guide',
+    '- [ ] **Task 1.2.1** Styles <!-- id:1.2.1 deps:1.1.1 scope:theme.css,tests/theme.test.mjs verify:node --test tests/theme.test.mjs -->\n- [ ] **Task 1.1.3** Guide',
+  );
+  assert.match(check(parallel).join(' '), /1\.1\.2.*theme\.css.*1\.2\.1/);
+  assert.deepEqual(
+    check(parallel.replace('deps:1.1.1 scope:index', 'deps:1.2.1 scope:index')),
+    [],
+  );
+  assert.deepEqual(
+    check(
+      parallel +
+        '\n- [ ] **Task 2.1.1** Integrate <!-- id:2.1.1 deps:1.1.2,1.2.1 scope:src/app.mjs,tests/all.spec.mjs verify:npx playwright test tests/all.spec.mjs -->',
+    ),
+    [],
+  );
+  const server = plan.replace(
+    'scope:index.html,tests/b.spec.mjs verify:npx playwright test tests/b.spec.mjs -->',
+    'scope:src/worker.mjs,tests/b.test.mjs verify:node --test tests/b.test.mjs -->\n  - import {read} from "./storage.mjs";',
+  );
+  assert.match(check(server).join(' '), /1\.1\.2.*src\/storage\.mjs.*owner/);
+  assert.deepEqual(check(server.replace('src/a.mjs,', 'src/storage.mjs,')), []);
+  assert.deepEqual(check(server.replace('./storage.mjs', 'node:fs')), []);
+  assert.deepEqual(
+    check(
+      asset.replace('./assets/../theme.css', 'https://example.org/theme.css'),
+    ),
+    [],
+  );
   const lock = plan.replace('package.json,', 'package.json,package-lock.json,');
   assert.match(
     check(lock).join(' '),
@@ -523,6 +571,15 @@ test('a formal bootstrap cannot publish local-only builds or detach test owners 
       plan.replace('deps:1.1.2 scope:README.md', 'deps:1.1.3 scope:README.md'),
     ).join(' '),
     /dependency cycle/,
+  );
+  assert.match(
+    check(
+      concurrent.replace(
+        'scope:index.html verify:',
+        'scope:INDEX.html verify:',
+      ),
+    ).join(' '),
+    /unordered writes/,
   );
   const singular = plan.replaceAll('tests/a.test.mjs', 'test/a.test.mjs');
   assert.deepEqual(check(singular), []);

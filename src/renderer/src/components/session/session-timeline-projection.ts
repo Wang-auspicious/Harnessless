@@ -1,4 +1,7 @@
-import {needsReviewerSignature} from '../../../../shared/session-journal-types.ts';
+import {
+  needsReviewerSignature,
+  ownsDecisionContinuation,
+} from '../../../../shared/session-journal-types.ts';
 import type {
   SessionJournalEntry,
   SessionJournalSupersededEvent,
@@ -13,6 +16,7 @@ import type {
 import type {NativeProviderPrompt} from '../../../../shared/native-provider-prompt.ts';
 import {
   classifyTurnFailureText,
+  isHardCeilingFailure,
   codexThreadHasActiveWriter,
   isProviderUsageLimit,
   isTruncatedOrProtocolFailureText,
@@ -253,6 +257,49 @@ export function isActiveTurnState(
   state: TurnState | null | undefined,
 ): boolean {
   return state === 'running' || state === 'waiting_children';
+}
+
+export function projectTurnWait(
+  turn: SessionTurnSnapshot | null,
+  entries: readonly SessionJournalEntry[],
+) {
+  const wait = {elapsedMs: 0, since: null as number | null, signoff: false};
+  if (turn?.state !== 'running' || turn.waitingForChannel) return wait;
+  const windows: [number, number][] = [];
+  for (const e of entries) {
+    if (
+      e.kind !== 'native_prompt' ||
+      e.sessionId !== turn.sessionId ||
+      e.channelId !== turn.channelId ||
+      e.turnId !== turn.turnId ||
+      e.attemptId !== turn.attemptId ||
+      e.supersededByAttemptId !== null
+    )
+      continue;
+    const prompt = e.payload.prompt as NativeProviderPrompt | undefined;
+    if (
+      prompt?.source !== 'host' ||
+      prompt.sessionId !== turn.sessionId ||
+      prompt.answeredBy === 'coordinator'
+    )
+      continue;
+    const start = Date.parse(e.createdAt);
+    if (!Number.isFinite(start)) continue;
+    if (e.status === 'running' && prompt.status === 'pending') {
+      wait.since = Math.min(wait.since ?? start, start);
+      wait.signoff ||=
+        prompt.toolName === 'spec_signoff' && !!prompt.personOnly;
+    } else if (e.status === 'completed' && prompt.status !== 'pending') {
+      const end = Date.parse(e.updatedAt);
+      if (end > start) windows.push([start, end]);
+    }
+  }
+  let until = 0;
+  for (const [start, end] of windows.sort((a, b) => a[0] - b[0])) {
+    wait.elapsedMs += Math.max(0, end - Math.max(until, start));
+    until = Math.max(until, end);
+  }
+  return wait;
 }
 
 export function isTerminalTurnState(
@@ -608,6 +655,21 @@ function mapNoticeEntry(
         ? 'Turn failed'
         : '本次响应失败');
   const errorKind = asString(payload.errorKind);
+  if (isHardCeilingFailure(errorKind, reason)) {
+    return {
+      kind: 'error',
+      errorType: 'hard_ceiling_timeout',
+      label: isEn
+        ? 'Native request time limit reached'
+        : '原生请求已达到硬时限',
+      details: reason,
+      retryable: false,
+      modelId: modelLabel ?? undefined,
+      hint: isEn
+        ? 'Completed work is preserved. This request will not restart automatically.'
+        : '已保留完成的工作，本次请求不会自动重启。',
+    };
+  }
   if (isLegacyCodexTimeout(entry)) {
     return {
       kind: 'error',
@@ -884,11 +946,20 @@ export function projectSessionTimeline(input: {
   // Track highest active/present attempt per turnId so older error attempts stay hidden.
   const maxAttemptByTurn = new Map<string, number>();
   const failedAttempts = new Set<string>();
+  const closedDecisions = new Set<string>();
+  const decisionAttempts = new Set<string>();
   for (const entry of entries) {
     if (entry.supersededByAttemptId !== null) continue;
     if (entry.kind === 'user_message') continue;
+    const key = `${entry.turnId}:${entry.attemptId}`;
+    if (ownsDecisionContinuation(entry)) decisionAttempts.add(key);
     if (entry.kind === 'turn_error' || entry.kind === 'turn_interrupted') {
-      failedAttempts.add(`${entry.turnId}:${entry.attemptId}`);
+      failedAttempts.add(key);
+      if (
+        entry.kind === 'turn_error' ||
+        entry.payload.errorKind !== 'runtime_restarted'
+      )
+        closedDecisions.add(key);
     }
     const prev = maxAttemptByTurn.get(entry.turnId) ?? 0;
     if (entry.attemptId > prev)
@@ -1139,6 +1210,7 @@ export function projectSessionTimeline(input: {
     }
 
     if (entry.kind === 'dispatch_notice') {
+      if (payload.event === 'review-recovery') continue;
       const postId = asString(payload.postId);
       if (postId) representedPostIds.add(postId);
       const threadId = asString(payload.threadId) || undefined;
@@ -1277,6 +1349,11 @@ export function projectSessionTimeline(input: {
     }
 
     if (entry.kind === 'decision_prompt') {
+      if (
+        entry.status === 'pending' &&
+        closedDecisions.has(`${entry.turnId}:${entry.attemptId}`)
+      )
+        continue;
       const prompt = parseDecisionPromptFromPayload(
         entry.entryId,
         payload,
@@ -1340,6 +1417,11 @@ export function projectSessionTimeline(input: {
         isLegacyCodexTimeout(entry) ||
         notice.errorType === 'active_writer';
       const canRetry =
+        !(
+          payload.errorKind === 'runtime_restarted' &&
+          decisionAttempts.has(`${entry.turnId}:${entry.attemptId}`)
+        ) &&
+        !isHardCeilingFailure(payload.errorKind, payload.reason) &&
         !isTurnRunning &&
         !isTurnCompleted &&
         retryable &&

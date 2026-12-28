@@ -5,6 +5,63 @@ import {join} from 'node:path';
 import {it} from 'node:test';
 import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
 
+it('settles a native hard ceiling without replaying the request through the unread queue', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'forge-ceiling-'));
+  const workspace = join(root, 'project');
+  mkdirSync(workspace);
+  const runtime = new ForgeRuntime({
+    dataDir: join(root, 'data'),
+    seedDemoOnEmpty: false,
+  });
+  try {
+    const {session} = await runtime.master.onboardFolder({
+      folderPath: workspace,
+      mode: 'team',
+      title: 'Ceiling check',
+      language: 'en',
+    });
+    const {collab, sessionRunner} = runtime.master;
+    t.mock.method(sessionRunner, 'runCli', async () => {
+      throw new Error('达到原生请求硬时限 (hard ceiling exceeded)');
+    });
+    const {post} = await collab.postToChannel(session.id, {
+      content: '@coordinator Review the current draft',
+      language: 'en',
+      allowCli: true,
+    });
+    const turn = sessionRunner.journalStore.getTurn(post.id);
+    assert.ok(turn);
+    const status = () =>
+      collab.listUnreadQueue(session.id).find(q => q.postId === post.id)
+        ?.status;
+    assert.deepEqual(
+      [turn?.errorKind, status()],
+      ['hard_ceiling_timeout', 'done'],
+    );
+    assert.throws(
+      () => collab.retrySessionTurn(session.id, {noticePostId: post.id}),
+      /hard ceiling/i,
+    );
+    runtime.store.db
+      .prepare(
+        "UPDATE v4_collab_unread_queue SET status='queued' WHERE post_id=?",
+      )
+      .run(post.id);
+    assert.equal(
+      await collab.drainUnreadQueue(session.id, post.id, true, true),
+      0,
+    );
+    assert.equal(status(), 'done');
+    assert.equal(
+      sessionRunner.journalStore.getTurn(post.id)?.attemptId,
+      turn.attemptId,
+    );
+  } finally {
+    await runtime.stop();
+    rmSync(root, {recursive: true, force: true});
+  }
+});
+
 it('keeps a failed reply pending and retries only its original thread and prompt', async t => {
   const root = mkdtempSync(join(tmpdir(), 'forge-reply-retry-'));
   const workspace = join(root, 'project');

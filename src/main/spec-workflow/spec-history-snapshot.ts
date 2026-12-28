@@ -246,100 +246,26 @@ function supportsFastSha1FilesBackend(commonDir: string): boolean {
   }
 }
 
-function findAncestorDotGit(startDir: string): string | null {
-  let current = resolve(startDir);
-  for (let depth = 0; depth < 64; depth += 1) {
-    const candidate = join(current, '.git');
-    if (existsSync(candidate)) return candidate;
-    const parent = dirname(current);
-    if (parent === current) break;
-    current = parent;
-  }
-  return null;
-}
-
 export function detectGitRepository(workspacePath: string): GitRepositoryProbe {
-  const root = resolve(workspacePath);
-  const directDotGit = join(root, '.git');
-  if (!process.env.GIT_DIR && existsSync(directDotGit)) {
-    const dirs = resolveGitDirsFromDotGit(directDotGit);
-    if (dirs) {
-      return {
-        isGitRepo: true,
-        gitDir: dirs.gitDir,
-        commonDir: dirs.commonDir,
-        fastObjectStore: supportsFastSha1FilesBackend(dirs.commonDir),
-      };
-    }
-  }
-
-  const ancestorDotGit = !process.env.GIT_DIR ? findAncestorDotGit(root) : null;
-  if (!process.env.GIT_DIR && !ancestorDotGit) {
+  // Snapshot refs belong only to the selected project or its registered Git worktree.
+  const dirs =
+    !process.env.GIT_DIR &&
+    !process.env.GIT_COMMON_DIR &&
+    !process.env.GIT_WORK_TREE
+      ? resolveGitDirsFromDotGit(join(resolve(workspacePath), '.git'))
+      : null;
+  if (!dirs)
     return {
       isGitRepo: false,
       gitDir: null,
       commonDir: null,
       fastObjectStore: false,
     };
-  }
-
-  if (ancestorDotGit) {
-    const dirs = resolveGitDirsFromDotGit(ancestorDotGit);
-    if (dirs) {
-      return {
-        isGitRepo: true,
-        gitDir: dirs.gitDir,
-        commonDir: dirs.commonDir,
-        fastObjectStore: supportsFastSha1FilesBackend(dirs.commonDir),
-      };
-    }
-  }
-
-  try {
-    const rawGitDir = execFileSync(
-      'git',
-      ['-C', root, 'rev-parse', '--git-dir'],
-      {
-        encoding: 'utf8',
-        windowsHide: true,
-        stdio: ['ignore', 'pipe', 'pipe'],
-      },
-    ).trim();
-    if (!rawGitDir) {
-      return {
-        isGitRepo: false,
-        gitDir: null,
-        commonDir: null,
-        fastObjectStore: false,
-      };
-    }
-    const gitDir = isAbsolute(rawGitDir)
-      ? resolve(rawGitDir)
-      : resolve(root, rawGitDir);
-    let commonDir = gitDir;
-    const commonDirFile = join(gitDir, 'commondir');
-    if (existsSync(commonDirFile)) {
-      const relCommon = readFileSync(commonDirFile, 'utf8').trim();
-      if (relCommon) {
-        commonDir = isAbsolute(relCommon)
-          ? resolve(relCommon)
-          : resolve(gitDir, relCommon);
-      }
-    }
-    return {
-      isGitRepo: true,
-      gitDir,
-      commonDir,
-      fastObjectStore: supportsFastSha1FilesBackend(commonDir),
-    };
-  } catch {
-    return {
-      isGitRepo: false,
-      gitDir: null,
-      commonDir: null,
-      fastObjectStore: false,
-    };
-  }
+  return {
+    isGitRepo: true,
+    ...dirs,
+    fastObjectStore: supportsFastSha1FilesBackend(dirs.commonDir),
+  };
 }
 
 interface TreeDirectoryNode {

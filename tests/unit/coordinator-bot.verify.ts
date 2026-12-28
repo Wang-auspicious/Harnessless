@@ -530,7 +530,7 @@ test('Bot inbox, live role routing, and verified scoped edits use the normal cha
       content.startsWith('Preparing dependencies from the local npm cache'),
     );
     const retry = timeline.findIndex(content =>
-      content.startsWith('Retrying unchanged verification command: npm test'),
+      content.startsWith('Retrying unchanged verification checks: npm test'),
     );
     assert.ok(first >= 0 && offline > first && retry > offline);
     assert.match(timeline[offline] ?? '', /package\.json SHA-256 [a-f0-9]{64}/);

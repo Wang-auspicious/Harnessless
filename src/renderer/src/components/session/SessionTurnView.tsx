@@ -222,7 +222,10 @@ function InlineDecisionPromptCard({
     ? prompt.options.filter(o => o.id === prompt.chosenOptionId)
     : prompt.options;
   const needsSignature = options.some(o => o.requiresSignature);
-  const locked = busy || resolvingOptionId !== null;
+  const locked =
+    resolvingOptionId !== null ||
+    !onResolveDecision ||
+    (busy && needsSignature);
   const summary = prompt.summary && (
     <div className="session-decision-inline-summary">
       {decisionText(prompt.summary, language)}

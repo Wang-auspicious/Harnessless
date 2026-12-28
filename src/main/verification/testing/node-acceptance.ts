@@ -2961,6 +2961,9 @@ export async function verifyPlanNode(input: {
         screenshotNames = citations.flat();
         packet = JSON.stringify({
           ...JSON.parse(packet),
+          screenshotCitationRequiredFor: currentSystem
+            ? visualSteps.map(step => step.id)
+            : undefined,
           browser: {
             ...(currentSystem
               ? {
@@ -3341,7 +3344,7 @@ export async function verifyPlanNode(input: {
         executor,
         binding,
         images,
-        revision || returnedChecks
+        revision
           ? undefined
           : text => {
               let reports;
@@ -3350,7 +3353,17 @@ export async function verifyPlanNode(input: {
               } catch {
                 return;
               }
-              if (pending.some(step => reports.get(step.id)?.pass !== true))
+              if (
+                pending.some(step => {
+                  const report = reports.get(step.id);
+                  return (
+                    report?.pass !== true ||
+                    report.failureKind !== undefined ||
+                    typeof report.reason !== 'string' ||
+                    !report.reason.trim()
+                  );
+                })
+              )
                 return;
               const invalid = pending.filter(step => {
                 const {sourceOk, outputOk} = citations(
@@ -3359,12 +3372,33 @@ export async function verifyPlanNode(input: {
                 );
                 return !sourceOk || !outputOk;
               });
-              if (invalid.length)
-                return (
-                  'One correction for invalid citations in ' +
-                  invalid.map(s => s.id).join(', ') +
-                  '. Recheck the supplied evidence. Cite exact numbered S lines from sources and O lines from delivered files in outputs. Never cite a host checkpoint for test or behavior claims. Return the complete requested JSON. Reject any unproven claim.'
-                );
+              if (returnedChecks && invalid.length) return;
+              const missing =
+                currentSystem && screenshotNames.length
+                  ? visualSteps.filter(
+                      step =>
+                        !citedScreenshot(
+                          reports.get(step.id).reason,
+                          screenshotNames,
+                        ),
+                    )
+                  : [];
+              if (!invalid.length && !missing.length) return;
+              return [
+                invalid.length
+                  ? 'Invalid source or output citations for ' +
+                    invalid.map(s => s.id).join(', ') +
+                    '. Cite exact numbered S lines from sources and O lines from delivered files in outputs. Never cite a host checkpoint for test or behavior claims.'
+                  : '',
+                missing.length
+                  ? 'Missing a unique screenshot filename for ' +
+                    missing.map(s => s.id).join(', ') +
+                    '. Inspect the attached images. Start each affected reason with a relevant exact citeAs filename from browser.screenshots and describe the observed evidence.'
+                  : '',
+                'One citation correction. Recheck the same evidence independently. Return the complete requested JSON. Reject any unproven claim.',
+              ]
+                .filter(Boolean)
+                .join(' ');
             },
       );
     };

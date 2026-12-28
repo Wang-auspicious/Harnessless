@@ -799,18 +799,18 @@ test('engineering scoped edit persists providerSessionId to chief_threads and re
           promptLength: Buffer.byteLength(input.userPrompt),
           prompt: input.userPrompt,
         });
-        writeFileSync(
-          join(input.cwd!, 'app.mjs'),
-          'export const value = 3;\n',
-          'utf8',
-        );
         return {
           mode: 'live-cli',
           providerName: 'codex',
           modelLabel: 'codex · gpt-6-luna',
           attestedModel: 'gpt-6-luna',
           providerSessionId: 'codex-thread-001',
-          text: 'Updated value to 3.',
+          text: JSON.stringify([
+            {
+              path: 'app.mjs',
+              replacements: [{before: 'value = 1', after: 'value = 3'}],
+            },
+          ]),
         };
       },
     };
@@ -843,6 +843,21 @@ test('engineering scoped edit persists providerSessionId to chief_threads and re
     assert.match(
       recordedCalls[1]!.prompt,
       /Fix review defect: value should be 3/,
+    );
+    assert.match(recordedCalls[1]!.prompt, /\[skill implementation@\d+\]/);
+    assert.match(recordedCalls[1]!.prompt, /"path":"app.mjs","exists":true/);
+    assert.match(recordedCalls[1]!.prompt, /export const value = 1;/);
+    assert.equal(
+      execFileSync(
+        'git',
+        ['-C', repoDir, 'show', secondResult.artifact.commitSha + ':app.mjs'],
+        {
+          encoding: 'utf8',
+          windowsHide: true,
+          timeout: 10000,
+        },
+      ).trim(),
+      'export const value = 3;',
     );
 
     // Attempt 3: if resume fails with missing rollout error, falls back to fresh thread with full prompt.
@@ -988,6 +1003,97 @@ test('engineering scoped edit persists providerSessionId to chief_threads and re
       {cwd: repoDir, encoding: 'utf8', windowsHide: true},
     );
     assert.equal(committedBlob, 'export const value = 42;\n');
+    for (const type of ['design', 'prd']) {
+      const document = 'docs/changes/demo/' + type + '.md';
+      const draft = [
+        '---',
+        'id: demo',
+        'project: demo',
+        'description: Result storage',
+        'type: ' + type,
+        'version: 1.0.0',
+        'status: draft',
+        'depends_on: []',
+        'updated_at: 2026-12-08',
+        '---',
+        '# Storage',
+        'REQ-01 WHEN a write fails THE SYSTEM SHALL report the failure.',
+        'GIVEN an existing record WHEN save fails THEN it remains readable.',
+        'save(value) returns the record.',
+        'Other verified behavior.\n'.repeat(type === 'design' ? 900 : 1),
+        'Example: read the return value.',
+        '',
+      ].join('\n');
+      const patch = await executeScopedBotEdit({
+        gateway: {
+          invokeAgentModel: async input => {
+            assert.equal(input.toolFree, true);
+            assert.ok(input.outputSchema);
+            assert.ok(
+              input.userPrompt.includes('Example: read the return value.'),
+            );
+            return {
+              mode: 'live-cli',
+              providerName: 'codex',
+              modelLabel: 'codex · gpt-6-luna',
+              attestedModel: 'gpt-6-luna',
+              text: JSON.stringify({
+                edits: [
+                  {
+                    path: document,
+                    replacements: [
+                      {
+                        before: 'save(value) returns the record.',
+                        after:
+                          'save(value) returns void and throws on failure.',
+                      },
+                      {
+                        before: 'Example: read the return value.',
+                        after:
+                          'Example: catch the failure and leave the prior record intact.',
+                      },
+                    ],
+                  },
+                ],
+              }),
+            };
+          },
+        },
+        worktrees,
+        runner,
+        worktreesRoot,
+        repo,
+        currentRepository: () => repo,
+        agentId: type === 'design' ? 'architect-lead' : 'pm-analyst',
+        threadId: 'wk-draft-' + type,
+        goal: 'Synchronize API and example.',
+        paths: [document],
+        context: bigSpecContext,
+        isEn: true,
+        allowCli: true,
+        draftSources: new Map([[document, draft]]),
+        draftStillCurrent: () => true,
+        record: () => {},
+      });
+      assert.equal(patch.status, 'done');
+      const published = execFileSync(
+        'git',
+        ['show', patch.artifact.commitSha + ':' + document],
+        {cwd: repoDir, encoding: 'utf8', windowsHide: true},
+      );
+      assert.equal(
+        published,
+        draft
+          .replace(
+            'save(value) returns the record.',
+            'save(value) returns void and throws on failure.',
+          )
+          .replace(
+            'Example: read the return value.',
+            'Example: catch the failure and leave the prior record intact.',
+          ),
+      );
+    }
   } finally {
     db.close();
     rmSync(root, {recursive: true, force: true, maxRetries: 4});
