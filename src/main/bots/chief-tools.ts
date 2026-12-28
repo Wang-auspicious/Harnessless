@@ -64,6 +64,17 @@ import {
   botRouteFingerprint,
   confirmBotModelChange,
 } from './bot-model-approval.ts';
+import type {
+  WorkerEscalationKind,
+  WorkerEscalationOption,
+  WorkerEscalationRequest,
+} from '../orchestration/types.ts';
+import {WORKER_ESCALATE_TOOL_DEFINITION} from '../session/host-tool-bridge-server.ts';
+
+export const WORKER_ESCALATE_TOOL_SCHEMA = WORKER_ESCALATE_TOOL_DEFINITION;
+
+export type WorkerEscalationToolInput = WorkerEscalationRequest;
+export type {WorkerEscalationKind, WorkerEscalationOption};
 
 function deliveryTimes(turn?: BotGroupTurn) {
   return {
@@ -385,6 +396,45 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
       [K in ChiefToolName]: (input: ChiefToolInput<K>) => unknown;
     } = {
       ...th,
+      thread_reply(input) {
+        const linked = master.commands.escalations.findLinkedEscalation({
+          questionId: input.messageId,
+        });
+        if (linked) {
+          const pending = master.orchestration.getQuestion(input.messageId);
+          if (
+            !pending ||
+            master.orchestration.getRun(pending.runId)?.sessionId !==
+              ctx.sourceSessionId
+          ) {
+            throw new ForgeError(
+              'NOT_FOUND',
+              '找不到当前对话的待回复问题',
+              404,
+            );
+          }
+          if (input.ackDeliveryId) {
+            const delivery = db
+              .prepare('SELECT run_id FROM orch_deliveries WHERE id=?')
+              .get(input.ackDeliveryId) as {run_id?: string} | undefined;
+            if (delivery?.run_id !== pending.runId) {
+              throw new ForgeError(
+                'NOT_FOUND',
+                '找不到当前问题对应的投递记录',
+                404,
+              );
+            }
+          }
+          master.commands.escalations.resolveEscalation({
+            questionId: input.messageId,
+            chosenOption: 'coordinator_reply',
+            answerText: input.replyBody,
+            resolvedBy: 'coordinator',
+            actorId: `bot:${ctx.botId ?? 'chief-supervisor'}`,
+          });
+        }
+        return th.thread_reply(input);
+      },
       async thread_spawn(input) {
         const assignments = input.assignments;
         if (!assignments) return th.thread_spawn(input);
@@ -1229,11 +1279,16 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
         const approval = registry.getApproval(worker.sessionId, a.approvalId);
         if (!approval || approval.threadId !== worker.id)
           throw new ForgeError('NOT_FOUND', '此工作线程没有该审批请求', 404);
+        const coordinatorAllowedByPayload =
+          approval.args.coordinatorMayAllow !== false &&
+          approval.args.redactionCrossedNewline !== true;
         return {
           approval,
           mayAllow:
             approval.status === 'pending' &&
+            approval.riskTier === 'R2_MILESTONE_CONFIRM' &&
             approval.coordinatorMayAllow &&
+            coordinatorAllowedByPayload &&
             registry.coordinatorApprovalsEnabled(),
         };
       },

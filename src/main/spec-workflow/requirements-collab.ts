@@ -2636,7 +2636,7 @@ export class RequirementsCollabEngine {
             AND NOT EXISTS (SELECT 1 FROM orch_dispatches d WHERE d.run_id=b.run_id
               AND d.status IN ('pending','dispatched'))
             AND NOT EXISTS (SELECT 1 FROM orch_messages m WHERE m.run_id=b.run_id
-              AND m.delivered_at IS NULL AND m.type IN ('report','escalation','blocker','question'))
+              AND m.delivered_at IS NULL AND m.type IN ('worker_done','escalation','decision_gate','question','handoff'))
             AND NOT EXISTS (SELECT 1 FROM v4_decision_items i WHERE i.source_post_id=b.post_id AND i.status='open')
         `,
           )
@@ -2668,7 +2668,8 @@ export class RequirementsCollabEngine {
             SELECT 1 FROM orch_dispatches d WHERE d.run_id=b.run_id AND d.status IN ('pending','dispatched')
           ) OR ${hasNewWorkerReport} OR EXISTS (
             SELECT 1 FROM orch_messages m
-            WHERE m.run_id=b.run_id AND m.type='escalation' AND m.priority='high' AND m.delivered_at IS NULL
+            WHERE m.run_id=b.run_id AND m.delivered_at IS NULL
+              AND m.type IN ('question','escalation','decision_gate')
           )
         )) OR (? AND b.phase IN ('collecting','resuming') AND q.status='queued')
       )`,
@@ -2863,6 +2864,17 @@ export class RequirementsCollabEngine {
       const escalationBatch = resuming
         ? loadChiefWorkerEscalations(this.db, String(resuming.run_id))
         : undefined;
+      const resumingBlockerMaxSeq = resuming
+        ? Number(
+            (
+              this.db
+                .prepare(
+                  "SELECT COALESCE(MAX(sequence), 0) AS max_seq FROM orch_messages WHERE run_id=? AND delivered_at IS NULL AND type IN ('question','escalation','decision_gate')",
+                )
+                .get(String(resuming.run_id)) as {max_seq?: number} | undefined
+            )?.max_seq ?? 0,
+          )
+        : 0;
       const chiefInputImages = this.resolveImageAttachments(post.attachments);
       const reply = await this.chief.respond({
         turnId,
@@ -3022,7 +3034,7 @@ export class RequirementsCollabEngine {
                 (
                   this.db
                     .prepare(
-                      "SELECT COUNT(*) AS cnt FROM orch_messages WHERE run_id=? AND delivered_at IS NULL AND type IN ('report','escalation','blocker','question')",
+                      "SELECT COUNT(*) AS cnt FROM orch_messages WHERE run_id=? AND delivered_at IS NULL AND type IN ('worker_done','escalation','decision_gate','question','handoff')",
                     )
                     .get(collectingRunId) as {cnt?: number} | undefined
                 )?.cnt ?? 0,
@@ -3076,6 +3088,18 @@ export class RequirementsCollabEngine {
               .get(effectiveWaitingRun) as {cnt?: number} | undefined
           )?.cnt ?? 0,
         );
+        const pendingHighPriorityBlockers = Number(
+          (
+            this.db
+              .prepare(
+                "SELECT COUNT(*) AS cnt FROM orch_messages WHERE run_id=? AND delivered_at IS NULL AND sequence>? AND type IN ('question','escalation','decision_gate')",
+              )
+              .get(
+                effectiveWaitingRun,
+                resuming ? resumingBlockerMaxSeq : 0,
+              ) as {cnt?: number} | undefined
+          )?.cnt ?? 0,
+        );
         this.chief.turnMachine.markWaitingChildren(
           turnId,
           attemptId,
@@ -3083,7 +3107,8 @@ export class RequirementsCollabEngine {
           Math.max(1, waitingWorkers),
         );
         // Trigger wakeup strictly AFTER markWaitingChildren so turn state is waiting_children.
-        if (waitingWorkers === 0) {
+        // High-priority blockers (question/escalation/decision_gate) preempt even while sibling workers run.
+        if (waitingWorkers === 0 || pendingHighPriorityBlockers > 0) {
           this.onChiefBatchReady?.(effectiveWaitingRun);
         }
       } else if (resuming && stillRunningAfterResume > 0) {

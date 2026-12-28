@@ -278,3 +278,116 @@ export interface OrchRunSnapshot {
   readonly unreadMessageCount: number;
   readonly delegationSpans: readonly BotDelegationSpan[];
 }
+
+export type CompactReceiptOutcome =
+  | 'succeeded'
+  | 'failed_verifiable'
+  | 'blocked_question'
+  | 'blocked_permission'
+  | 'blocked_spec_conflict'
+  | 'stalled_recovered'
+  | 'circuit_broken';
+
+export interface WorkerTranscriptPointer {
+  readonly sessionFile: string | null;
+  readonly providerSessionId: string | null;
+  readonly startByteOffset?: number;
+  readonly totalChars: number;
+}
+
+export type CompactReceiptNextAction =
+  | 'promote_downstream'
+  | 'advance_group_next_card'
+  | 'steer_retry_once'
+  | 'answer_question'
+  | 'review_permission_card'
+  | 'open_spec_amendment_card'
+  | 'await_human_breaker_reset';
+
+export interface CompactDispatchReceipt {
+  readonly dispatchId: string;
+  readonly taskId: string;
+  readonly taskCode: string | null;
+  readonly executionGroupId: string | null;
+  readonly threadId: string | null;
+  readonly assigneeBotId: string;
+  readonly outcome: CompactReceiptOutcome;
+  readonly commitSha: string | null;
+  readonly checkpointId: string | null;
+  readonly changedFilesCount: number;
+  readonly outOfScopeCount: number;
+  readonly diffStat: string;
+  readonly verifyCommand: string | null;
+  readonly verifyExitCode: number | null;
+  readonly diagnosticHead: string | null;
+  readonly remainingBudget: {
+    readonly business: number;
+    readonly acceptance: number;
+    readonly task: number;
+  } | null;
+  readonly nextAction: CompactReceiptNextAction;
+  readonly transcriptRef: WorkerTranscriptPointer;
+}
+
+export type WorkerEscalationKind =
+  'question' | 'permission' | 'spec_conflict' | 'env_blocker';
+
+export interface WorkerEscalationOption {
+  readonly id: string;
+  readonly label: string;
+  readonly tradeoff: string;
+  readonly specPatch?: unknown;
+}
+
+export interface WorkerEscalationRequest {
+  readonly runId: string;
+  readonly dispatchId: string;
+  readonly threadId: string;
+  readonly dispatchCapability: string;
+  readonly kind: WorkerEscalationKind;
+  readonly title: string;
+  readonly detail: string;
+  readonly inspectedFiles?: readonly string[];
+  readonly conflictingReqIds?: readonly string[];
+  readonly requestedScope?: readonly string[];
+  readonly requestedCommand?: string;
+  readonly options?: readonly WorkerEscalationOption[];
+  readonly recommendedOption?: string;
+  readonly safeDefaultAction?: string;
+}
+
+export type SupervisedWorkerPhase =
+  | 'queued'
+  | 'starting'
+  | 'working_model'
+  | 'working_tool'
+  | 'waiting_approval'
+  | 'waiting_answer'
+  | 'deliberate_rest'
+  | 'settled'
+  | 'stalled_or_lost';
+
+export type ProcessLivenessVerdict = 'live' | 'exited' | 'unverifiable';
+
+export interface SupervisorTransitionEvent {
+  readonly threadId: string;
+  readonly dispatchId: string | null;
+  readonly edge:
+    | 'spawn_queued'
+    | 'session_ready'
+    | 'model_stream_delta'
+    | 'root_tool_start'
+    | 'root_tool_end'
+    | 'approval_opened'
+    | 'approval_closed'
+    | 'question_opened'
+    | 'question_answered'
+    | 'turn_stopped'
+    | 'worker_settled'
+    | 'process_exited'
+    | 'gate_failed';
+  readonly toolCallId?: string;
+  readonly errorHead?: string;
+  readonly treeSha?: string;
+  readonly atMs?: number;
+}

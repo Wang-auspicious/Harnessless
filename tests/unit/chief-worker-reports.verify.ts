@@ -110,8 +110,9 @@ test('the resumed chief receives complete reports or an explicit, source-scoped 
     const normal = '审查结果🪨'.repeat(1200) + '结尾的验收标准';
     const previous = settle(normal);
     const first = loadChiefWorkerReports(store.db, 'source')[0]!;
-    assert.equal(first.result, normal);
-    assert.equal(first.nextOffset, null);
+    assert.equal(first.result, [...normal].slice(0, 300).join(''));
+    assert.equal(first.nextOffset, 300);
+    assert.equal(first.totalChars, [...normal].length);
     const large = '完整🪨'.repeat(20000) + '验收结束';
     const id = settle(large, true);
     const failed = loadChiefWorkerReports(store.db, 'source').find(
