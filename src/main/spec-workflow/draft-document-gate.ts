@@ -9,7 +9,7 @@ import {draftScope} from './acceptance-draft.ts';
 import type {SessionJournalEntry} from '../../shared/session-journal-types.ts';
 import type {DatabaseSync} from 'node:sqlite';
 import {sourceMessages} from './user-input.ts';
-import {findingFile} from './review-scope.ts';
+import {findingFile, staleContracts} from './review-scope.ts';
 import {
   parseDocFrontmatter,
   testEnvironmentIssue,
@@ -27,6 +27,7 @@ import {
   requirementDigest,
   reviewDocuments,
   currentSpecificationApproved,
+  isSpecificationFile,
   listChangePackageFiles,
 } from './change-package-documents.ts';
 import {readFileSync} from 'node:fs';
@@ -399,7 +400,23 @@ export function reviewResumePoint(
 export function draftInputs(workflow: RequirementSpecWorkflow, target: string) {
   const prefix = 'docs/changes/' + workflow.changeId + '/';
   const rel = target.slice(prefix.length);
-  if (rel === 'proposal.md') return [];
+  if (rel === 'proposal.md') {
+    const round = workflow.reviewRounds.at(-1);
+    const edits = round?.authorEdits;
+    if (
+      workflow.status !== 'changes_requested' ||
+      round?.reviewStage !== 'spec' ||
+      !edits
+    )
+      return [];
+    return reviewDocuments(
+      workflow,
+      file =>
+        file !== target &&
+        isSpecificationFile(file, prefix) &&
+        Object.hasOwn(edits, file),
+    ).filter(d => edits[d.file]?.digest === sha256Text(d.content));
+  }
   return reviewDocuments(
     workflow,
     file => {
@@ -645,11 +662,23 @@ export function nextDraftDocument(workflow: RequirementSpecWorkflow) {
       file: 'specs/' + (needSpec || workflow.changeId) + '/spec.md',
     };
   }
-  if (!currentSpecificationApproved(workflow))
+  const approved = currentSpecificationApproved(workflow);
+  const stale = staleContracts(workflow);
+  const issuesFor = (file: string) =>
+    stale.filter(c => c.file === prefix + file).map(c => c.issue);
+  if (!approved) {
+    const target = stale.find(c => isSpecificationFile(c.file, prefix));
+    if (target) {
+      const file = target.file.slice(prefix.length);
+      const botId = draftDocumentAuthor(file);
+      if (botId) return {botId, file, issues: issuesFor(file)};
+    }
     return {reviewStage: 'spec'} as const;
+  }
   if (!files.includes('tasks.md'))
     return {botId: 'architect-lead', file: 'tasks.md'};
   const {tasks, issues, markdown} = draftTaskPlan(workflow);
+  issues.push(...issuesFor('tasks.md'));
   if (issues.length)
     return {
       botId: 'architect-lead',
@@ -660,6 +689,9 @@ export function nextDraftDocument(workflow: RequirementSpecWorkflow) {
     if (task.checked || (task.parentId && !task.specFile)) continue;
     const file = taskCardFile(task.id, task.specFile);
     if (!files.includes(file)) return {botId: 'architect-lead', file};
+    const contractErrors = issuesFor(file);
+    if (contractErrors.length)
+      return {botId: 'architect-lead', file, issues: contractErrors};
     if (workflow.triage?.tier === 'T1') {
       const card = readFileSync(
         join(workflow.workspacePath, prefix, file),
@@ -672,6 +704,9 @@ export function nextDraftDocument(workflow: RequirementSpecWorkflow) {
   }
   if (!files.includes('test.md'))
     return {botId: 'qa-visual-verifier', file: 'test.md'};
+  const testErrors = issuesFor('test.md');
+  if (testErrors.length)
+    return {botId: 'qa-visual-verifier', file: 'test.md', issues: testErrors};
   const environment = workflow.consistencyReport?.issues.find(
     issue => issue.code === 'WEAK_TEST_ENV' && issue.file === 'test.md',
   );
@@ -730,14 +765,44 @@ export function draftAuthorScope(
     return false;
   const last = workflow.reviewRounds?.at(-1);
   if (last && reviewHold(workflow) === 'explicit_limit') return false;
+  const file = files[0]!;
+  const published = last?.authorEdits?.[file];
   if (
     workflow.status === 'changes_requested' &&
     last?.chiefDecision?.verdict === 'repair' &&
-    last.authorEdits?.[files[0]!]
-  )
-    return false;
+    published
+  ) {
+    if (
+      !published.inputDigests ||
+      workflow.pendingReview ||
+      workflow.pendingAnnotationFreeze ||
+      reviewHold(workflow) === 'recovery_window'
+    )
+      return false;
+    const documents = reviewDocuments(workflow);
+    const target = documents.find(d => d.file === file);
+    if (!target || sha256Text(target.content) !== published.digest)
+      return false;
+    const inputs = draftInputs(workflow, file);
+    const changed = staleContracts(workflow, inputs, target).some(
+      ({source}) => {
+        const previous = published.inputDigests?.[source];
+        const registered = last.authorEdits?.[source]?.digest;
+        const current = inputs.find(d => d.file === source);
+        const baseline = last.baseline?.find(d => d.file === source);
+        return (
+          current &&
+          baseline &&
+          previous !== registered &&
+          previous === sha256Text(baseline.content) &&
+          registered === sha256Text(current.content)
+        );
+      },
+    );
+    if (!changed) return false;
+  }
   const prefix = 'docs/changes/' + workflow.changeId + '/';
-  const path = files[0]!.slice(prefix.length);
+  const path = file.slice(prefix.length);
   const existing = listChangePackageFiles(
     workflow.workspacePath,
     workflow.changeId,
@@ -806,7 +871,9 @@ export function normalizeDraftHeader(
   file?: string,
   newDocument = false,
 ): string {
-  const match = /^(---\r?\n)([\s\S]*?)(\r?\n---(?:\r?\n|$))/.exec(text);
+  const marked = newDocument && file && /^\+---\r?\n/.test(text);
+  const candidate = marked ? text.slice(1) : text;
+  const match = /^(---\r?\n)([\s\S]*?)(\r?\n---(?:\r?\n|$))/.exec(candidate);
   if (!match) return text;
   const keys = new Set<string>();
   let dependencyList = false;
@@ -848,7 +915,15 @@ export function normalizeDraftHeader(
       ),
     );
   }
-  return match[1] + header + match[3] + text.slice(match[0].length);
+  const normalized =
+    match[1] + header + match[3] + candidate.slice(match[0].length);
+  if (
+    marked &&
+    (extractFrontmatterMap(normalized)?.fields.status !== 'draft' ||
+      !validateOpenSpecDocumentContent(normalized, draftDocumentType(file)).ok)
+  )
+    return text;
+  return normalized;
 }
 
 export function draftCorrection(
@@ -915,6 +990,15 @@ export function checkDraftDocument(
   const type = draftDocumentType(path);
   const errors = [...validateOpenSpecDocumentContent(text, type).errors];
   const status = extractFrontmatterMap(text)?.fields.status;
+  if (
+    workflow?.reviewRounds?.length &&
+    (text.includes('`') || /\[assumption\]/i.test(text))
+  )
+    errors.push(
+      ...staleContracts(workflow, undefined, {file: path, content: text}).map(
+        c => c.issue,
+      ),
+    );
   if (
     !workflow?.freezeManifest &&
     (type === 'test' || path.endsWith('/tasks.md') || path.includes('/tasks/'))

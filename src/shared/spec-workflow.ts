@@ -133,7 +133,14 @@ export interface SpecReviewRound {
   readonly chiefDecision?: ChiefReviewDecision;
   readonly panelComplete?: boolean;
   readonly authorEdits?: Readonly<
-    Record<string, {digest: string; count: number}>
+    Record<
+      string,
+      {
+        digest: string;
+        count: number;
+        inputDigests?: Readonly<Record<string, string>>;
+      }
+    >
   >;
   readonly annotationMessageId?: string;
   readonly citationRecheck?: {

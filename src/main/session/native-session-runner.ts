@@ -3860,9 +3860,12 @@ export class NativeSessionRunner {
         );
         const next = nextDraftDocument(workflow);
         if (
-          next.file?.startsWith('tasks/') ||
-          ((next.file === 'prd.md' || next.file === 'tasks.md') &&
-            next.issues?.length) ||
+          (next.file &&
+            (next.file.startsWith('tasks/') || next.issues?.length) &&
+            !pendingTaskRevision(
+              workflow,
+              'docs/changes/' + workflow.changeId + '/' + next.file,
+            )) ||
           (next.reviewStage === 'tasks_and_test' && cardCompilation(workflow))
         )
           return {...decision, draftDispatch: draftDispatch(workflow, next)};

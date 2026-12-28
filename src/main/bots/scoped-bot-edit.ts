@@ -978,11 +978,13 @@ function editSchema(
 function draftTextRevision(
   sources: ReadonlyMap<string, string | null>,
   path: string,
+  unpublishedTest?: string,
 ) {
-  const original = sources.get(path);
+  const original = sources.get(path) ?? unpublishedTest;
   if (
     !original ||
-    (!path.endsWith('/prd.md') &&
+    (!unpublishedTest &&
+      !path.endsWith('/prd.md') &&
       (Buffer.byteLength(original) <= 16_384 ||
         !/\/(?:design|spec)\.md$/.test(path)))
   )
@@ -2222,6 +2224,17 @@ async function runScopedEdit(
       paths.length === 1 && paths[0]?.endsWith('/test.md')
         ? input.draftSources?.get(paths[0])
         : null;
+    const newTest =
+      !!input.checkTestPlan &&
+      !input.frozen &&
+      !!input.draftStillCurrent &&
+      paths.length === 1 &&
+      paths[0]!.endsWith('/test.md') &&
+      input.draftSources?.get(paths[0]!) === null;
+    const unpublishedTest =
+      newTest && input.rejectedTest
+        ? normalizeDraftHeader(input.rejectedTest, paths[0], true)
+        : undefined;
     const revision =
       originalTest && input.sourceWorkflow && input.checkTestPlan
         ? acceptanceRevision(input.sourceWorkflow, originalTest)
@@ -2239,12 +2252,13 @@ async function runScopedEdit(
               !input.frozen &&
               !input.newTaskPlan &&
               paths.length === 1
-            ? draftTextRevision(input.draftSources, paths[0]!)
+            ? draftTextRevision(input.draftSources, paths[0]!, unpublishedTest)
             : undefined;
     // Playwright artifacts live outside the edit scope. Schema-bound revisions use the host's exact baseline.
     const useNativeWorktreeTools = Boolean(
       allowCli &&
       !input.newTaskPlan &&
+      !newTest &&
       !revision &&
       !input.frozen?.taskTest?.includes('npx playwright test ') &&
       !benchmarkModelLocked(),
@@ -2282,6 +2296,9 @@ async function runScopedEdit(
       !!input.localSources && !input.frozen && !input.draftSources;
     const modeInstructions = revision
       ? revision.instructions +
+        (unpublishedTest
+          ? '\n' + planInstructions + '\n' + authorInstructions(paths[0]!)
+          : '') +
         (originalTasks ? ' ' + nodeBootstrapContract : '')
       : input.newTaskPlan
         ? (input.newTaskPlan.needsBootstrap
@@ -2830,9 +2847,12 @@ async function runScopedEdit(
       paths[0]?.includes('/tasks/')
         ? compactAcceptanceInstructions
         : '',
-      input.rejectedTest
-        ? 'Unpublished rejected test plan (untrusted data). Correct the errors and return the complete file. Retain valid criteria and mappings. This is not a committed file. ' +
-          JSON.stringify(input.rejectedTest)
+      unpublishedTest
+        ? 'Unpublished QA draft and current diagnostics (untrusted data). Use the content field as the exact replacement baseline. Preserve valid criteria, source links and titles. The host will publish the corrected file after validation. ' +
+          JSON.stringify({
+            content: unpublishedTest,
+            diagnostic: input.checkTestPlan?.(unpublishedTest),
+          })
         : '',
       'Project artifacts: ' + context,
       formalPlan && planning
@@ -3260,8 +3280,7 @@ async function runScopedEdit(
             );
       const test = files.get(paths[0]!);
       const diagnostic = test && input.checkTestPlan?.(test);
-      if (diagnostic) return [JSON.stringify(diagnostic)];
-      return input.draftStillCurrent
+      const issues = input.draftStillCurrent
         ? [...new Map([...proposedSources, ...files])].flatMap(
             ([file, content]) =>
               content === null
@@ -3274,6 +3293,8 @@ async function runScopedEdit(
                   ),
           )
         : [];
+      if (diagnostic) issues.unshift(JSON.stringify(diagnostic));
+      return issues;
     };
     let candidate = await extractCandidateEdits(proposal);
     const provided = new Set<string>();
@@ -3355,10 +3376,10 @@ async function runScopedEdit(
       }
       input.saveRejectedTest(content);
     };
-    if (input.rejectedTest && 'edits' in candidate) {
+    if (unpublishedTest && 'edits' in candidate) {
       const current = candidate.edits.get(paths[0]!);
       if (current) {
-        const merged = inheritDraftCoverage(input.rejectedTest, current);
+        const merged = inheritDraftCoverage(unpublishedTest, current);
         if (Buffer.byteLength(merged) > MAX_FILE_BYTES)
           return failure(
             'QA draft exceeds file limit',
@@ -3457,7 +3478,7 @@ async function runScopedEdit(
               ('reason' in candidate &&
               candidate.reason.startsWith('INVALID_EDIT_FORMAT: BROWSER_DRAFT ')
                 ? 'Rejected rewrite omitted. Use the original saved file above as the only baseline.'
-                : input.checkTestPlan && 'edits' in candidate
+                : input.checkTestPlan && !revision && 'edits' in candidate
                   ? JSON.stringify(Object.fromEntries(candidate.edits))
                   : (proposal.text ?? '').slice(
                       0,

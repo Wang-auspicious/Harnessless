@@ -5,7 +5,11 @@ import type {
 } from '../../shared/spec-workflow.ts';
 import {basename} from 'node:path';
 import {ForgeError} from '../../shared/errors.ts';
-import {existingVerificationScripts} from './change-package-documents.ts';
+import {
+  existingVerificationScripts,
+  isSpecificationFile,
+  reviewDocuments,
+} from './change-package-documents.ts';
 import {extractLineRangeFromAnchor} from './doc-review-annotations.ts';
 import {mentionsFile} from './local-task-files.ts';
 import {
@@ -65,6 +69,256 @@ export function taskFindingScope(
 }
 
 type Snapshot = NonNullable<SpecReviewRound['baseline']>;
+
+// Only a unique inline declaration can prove that another copy is stale.
+function declarations(text: string) {
+  const result = new Map<string, string | null>();
+  for (const m of text.matchAll(
+    /`(([a-zA-Z_$][\w.$]{0,100})[ \t]*\((?![ \t]*[\d'"])[^()`\r\n]{0,200}\)(?:[ \t]*(?:->|=>|:)[ \t]*[^`\r\n]{1,160})?)`/g,
+  )) {
+    const prefix = text.slice(Math.max(0, m.index - 64), m.index);
+    if (
+      /(?:反例|旧(?:版|签名|接口|写法)|弃用|不得(?:调用|使用)?|\b(?:deprecated(?: example)?|legacy|counterexample|do not (?:call|use)))[:： \t]*$/i.test(
+        prefix,
+      )
+    )
+      continue;
+    const name = m[2]!;
+    const value = m[1]!
+      .replace(/[ \t]*([(){},:=])[ \t]*/g, '$1')
+      .replace(/[ \t]*->\s*/g, '->');
+    if (result.has(name) && result.get(name) !== value) result.set(name, null);
+    else result.set(name, value);
+  }
+  return result;
+}
+
+// A new isolation rule and a retained singleton assumption must refer to the same reviewed risk.
+function rejectedSingleton(impact: string, previous: string, current: string) {
+  const resource = /(?:单一|\bsingle\b)\s*([A-Z][A-Z0-9_]+ [a-z][\w-]*)\b/.exec(
+    impact,
+  )?.[1];
+  if (!resource) return;
+  const noun = resource.split(' ')[1]!;
+  const isolation = current.split(/[。\n]/).find(line => {
+    const [use, ban] = line.split(/不得|禁止|\bmust not\b/i);
+    return (
+      use &&
+      ban &&
+      /\bper-[a-z]+\b/i.test(use) &&
+      /\bshared\b|共享/i.test(ban) &&
+      [use, ban].every(part => part.match(/[\w-]+/g)?.includes(noun))
+    );
+  });
+  if (!isolation || previous.includes(isolation)) return;
+  return (content: string) =>
+    content.split(/\r?\n/).findIndex(line =>
+      line.split(/[。；;]/).some(clause => {
+        const idx = clause.indexOf(resource);
+        if (idx < 0 || !/\[assumption\]/i.test(clause)) return false;
+        return (
+          /(?:单一|\bsingle\b)[^，,。]{0,32}$/i.test(clause.slice(0, idx)) &&
+          !/不|未|弃用|旧版|反例|每|各|\b(?:per|not|never|deprecated|legacy|each)\b/i.test(
+            clause,
+          )
+        );
+      }),
+    );
+}
+
+function retiredDeclarations(
+  rounds: RequirementSpecWorkflow['reviewRounds'],
+  signatures: typeof declarations,
+) {
+  const approved = rounds.filter(r => r.reviewStage === 'spec').at(-1);
+  if (approved?.outcome !== 'approved' || !approved.baseline) return [];
+  const latest = new Map(
+    approved.baseline.map(d => [d.file, signatures(d.content)]),
+  );
+  const retired = new Map<
+    string,
+    {
+      before: Snapshot[number];
+      evidence: Map<string, string>;
+      replacement: string;
+      findingId: undefined;
+    }
+  >();
+  for (const r of rounds) {
+    if (
+      r.round >= approved.round ||
+      r.reviewStage !== 'spec' ||
+      r.requirementDigest !== approved.requirementDigest
+    )
+      continue;
+    const pairs = new Map<string, string>();
+    for (const before of r.baseline ?? []) {
+      const current = latest.get(before.file);
+      if (!current || !/(?:\/design|\/spec)\.md$/.test(before.file)) continue;
+      for (const [name, old] of signatures(before.content)) {
+        const replacement = current.get(name);
+        if (!old || !replacement || replacement === old) continue;
+        // The two upstream documents must agree both before and after approval.
+        if (pairs.get(old) === replacement)
+          retired.set(old, {
+            before,
+            evidence: new Map([[name, old]]),
+            replacement,
+            findingId: undefined,
+          });
+        pairs.set(old, replacement);
+      }
+    }
+  }
+  return [...retired.values()];
+}
+
+export function staleContracts(
+  wf: RequirementSpecWorkflow,
+  documents?: Snapshot,
+  candidate?: Snapshot[number],
+) {
+  if (wf.freezeManifest) return [];
+  const prefix = 'docs/changes/' + wf.changeId + '/';
+  const cache = new Map<string, ReturnType<typeof declarations>>();
+  const signatures = (content: string) => {
+    if (!cache.has(content)) cache.set(content, declarations(content));
+    return cache.get(content)!;
+  };
+  const cited = wf.critiqueFindings.flatMap(f => {
+    if (f.severity !== 'blocking' || !f.contract) return [];
+    const source = findingFile(wf.changeId, f);
+    const before = wf.reviewRounds
+      .find(r => r.round === f.round)
+      ?.baseline?.find(d => d.file === source);
+    const evidence = signatures(f.contract.evidence);
+    return before && evidence.size ? [{before, evidence, findingId: f.id}] : [];
+  });
+  const shared = wf.reviewRounds.at(-1)?.baseline ?? [];
+  const declarationsBefore = [
+    ...cited,
+    ...(!candidate || !isSpecificationFile(candidate.file, prefix)
+      ? retiredDeclarations(wf.reviewRounds, signatures)
+      : []),
+    ...shared.map(before => ({
+      before,
+      evidence: undefined,
+      findingId: undefined,
+    })),
+  ];
+  const eligible = (file: string) =>
+    file.startsWith(prefix) &&
+    /^(?:design|spec|specs\/[\w-]+\/spec|tasks|tasks\/[\w.-]+|test)\.md$/.test(
+      file.slice(prefix.length),
+    );
+  const changed = (before: string, after: string) => {
+    const parts = (s: string) =>
+      s.replace(/\([a-zA-Z_$]\w*\)/, '(_)').split(/\)(?:->|=>|:)/);
+    const [args, result] = parts(before);
+    const [newArgs, newResult] = parts(after);
+    return (
+      args!.replace(/\)$/, '') !== newArgs!.replace(/\)$/, '') ||
+      !!(result && newResult && result !== newResult)
+    );
+  };
+  const stale = [];
+  const seen = new Set<string>();
+  for (const f of wf.critiqueFindings) {
+    if (f.severity !== 'blocking' || f.contract?.category !== 'risk') continue;
+    const source = findingFile(wf.changeId, f);
+    const baseline = wf.reviewRounds.find(r => r.round === f.round)?.baseline;
+    const before = baseline?.find(d => d.file === source);
+    if (!before || !eligible(source) || !isSpecificationFile(source, prefix))
+      continue;
+    documents ??= reviewDocuments(wf);
+    const now =
+      candidate?.file === source
+        ? candidate
+        : documents.find(d => d.file === source);
+    if (!now || before.content === now.content) continue;
+    const locate = rejectedSingleton(
+      f.contract.impact,
+      before.content,
+      now.content,
+    );
+    if (!locate) continue;
+    for (const target of candidate ? [candidate] : documents) {
+      if (!eligible(target.file) || !isSpecificationFile(target.file, prefix))
+        continue;
+      const prior = baseline?.find(d => d.file === target.file);
+      const line = locate(target.content);
+      if (line < 0 || !prior || locate(prior.content) < 0) continue;
+      const key = target.file + ':' + line;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      stale.push({
+        file: target.file,
+        source,
+        findingId: f.id,
+        issue:
+          'STALE_CONTRACT ' +
+          target.file +
+          '#L' +
+          (line + 1) +
+          ' retains a single resource in [assumption] despite the isolation requirement in ' +
+          source +
+          '. Clarify its scope or reconcile it with the current contract. Reviewed impact: ' +
+          f.contract.impact.slice(0, 240),
+      });
+    }
+  }
+  for (const item of declarationsBefore) {
+    const {before, evidence, findingId} = item;
+    const replacement = 'replacement' in item ? item.replacement : undefined;
+    const source = before.file;
+    if (
+      candidate?.file === source ||
+      !eligible(source) ||
+      !before.content.includes('`')
+    )
+      continue;
+    documents ??= reviewDocuments(wf);
+    const current = documents.find(d => d.file === source);
+    if (!current || before.content === current.content) continue;
+    for (const [name, old] of signatures(before.content)) {
+      if (!old || (evidence && evidence.get(name) !== old)) continue;
+      const after = signatures(current.content).get(name);
+      if (
+        !after ||
+        (replacement && replacement !== after) ||
+        !changed(old, after)
+      )
+        continue;
+      for (const d of candidate ? [candidate] : documents) {
+        if (
+          d.file === source ||
+          !eligible(d.file) ||
+          (isSpecificationFile(d.file, prefix) &&
+            (replacement || !isSpecificationFile(source, prefix))) ||
+          signatures(d.content).get(name) !== old
+        )
+          continue;
+        // Without a cited declaration the previous snapshot must prove both copies agreed.
+        if (!evidence) {
+          const partner = shared.find(p => p.file === d.file);
+          if (!partner || signatures(partner.content).get(name) !== old)
+            continue;
+        }
+        const key = d.file + ':' + old;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        stale.push({
+          file: d.file,
+          source,
+          findingId,
+          issue: `STALE_CONTRACT ${d.file} still declares ${old}. ${source} now declares ${after}. Have the responsible author reconcile the declaration, callers, failure cases and tests before independent review.`,
+        });
+      }
+    }
+  }
+  return stale;
+}
+
 export function reviewScope(
   last: SpecReviewRound | undefined,
   stage: SpecReviewRound['reviewStage'],
@@ -73,6 +327,7 @@ export function reviewScope(
   acceptance?: string,
 ) {
   const before = last?.baseline ?? [];
+  const references = new Map(docs.map(d => [d.file, declarations(d.content)]));
   const lines = (content: string | undefined) =>
     content
       ?.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, header =>
@@ -108,6 +363,7 @@ export function reviewScope(
           .match(/\b(?:REQ-[\w.-]+|T\d[\w.-]*)/g) ?? [],
       ),
     ];
+    const symbols = [...declarations([...removed, ...added].join('\n')).keys()];
     changes.push({
       file,
       line: i + 1,
@@ -115,7 +371,11 @@ export function reviewScope(
       added,
       ids,
       affected: docs
-        .filter(d => ids.some(id => d.content.includes(id)))
+        .filter(
+          d =>
+            ids.some(id => d.content.includes(id)) ||
+            symbols.some(symbol => references.get(d.file)?.has(symbol)),
+        )
         .map(d => d.file),
     });
   }

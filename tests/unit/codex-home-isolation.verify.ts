@@ -1003,6 +1003,77 @@ test('engineering scoped edit persists providerSessionId to chief_threads and re
       {cwd: repoDir, encoding: 'utf8', windowsHide: true},
     );
     assert.equal(committedBlob, 'export const value = 42;\n');
+    const qaFile = 'docs/changes/demo/test.md';
+    const draftTest = [
+      '---',
+      'id: demo-test',
+      'project: demo',
+      'description: Save',
+      'type: test',
+      'version: 1.0.0',
+      'status: draft',
+      'depends_on: []',
+      'updated_at: 2026-12-28',
+      '---',
+      '## Runtime environment',
+      'Run node --test tests/save.mjs in the project.',
+      '```acceptance-plan',
+      '{"criteria":[{"id":"AC-01","taskId":"T1","requirementId":"REQ-01","required":true,"kind":"integration","condition":"saves","sourceIds":["S1.1"]}],"policy":{"tasks":{"Store/File":{"framework":"node","level":"integration","files":["tests/save.mjs"],"acceptanceCases":{"AC-01":"saves"}}},"integrationGroups":[]}}',
+      '```',
+      '',
+    ].join('\n');
+    const before = '"S1.1"';
+    const after = '"S1.1","S1.2"';
+    const complete = draftTest.replace(before, after);
+    for (const rejectedTest of [undefined, '+' + draftTest]) {
+      const proposed = await executeScopedBotEdit({
+        gateway: {
+          invokeAgentModel: async input => {
+            if (!input.toolFree || !input.outputSchema)
+              throw Error('No file tools available');
+            const text = rejectedTest
+              ? {edits: [{path: qaFile, replacements: [{before, after}]}]}
+              : {[qaFile]: complete};
+            return {
+              mode: 'live-cli',
+              providerName: 'codex',
+              modelLabel: 'codex · gpt-6-luna',
+              attestedModel: 'gpt-6-luna',
+              text: JSON.stringify(text),
+            };
+          },
+        },
+        worktrees,
+        runner,
+        worktreesRoot,
+        repo,
+        currentRepository: () => repo,
+        agentId: 'qa-visual-verifier',
+        threadId: rejectedTest ? 'wk-qa-repair' : 'wk-qa-new',
+        goal: 'Verify the save contract.',
+        paths: [qaFile],
+        context: bigSpecContext,
+        isEn: true,
+        allowCli: true,
+        draftSources: new Map([[qaFile, null]]),
+        rejectedTest,
+        draftStillCurrent: () => true,
+        checkTestPlan: text =>
+          text === complete
+            ? undefined
+            : {errorCode: 'REQUIREMENT_TRACE', recoverable: true},
+        record: () => {},
+      });
+      assert.equal(proposed.status, 'done');
+      assert.equal(
+        execFileSync(
+          'git',
+          ['show', proposed.artifact.commitSha + ':' + qaFile],
+          {cwd: repoDir, encoding: 'utf8', windowsHide: true},
+        ),
+        complete,
+      );
+    }
     for (const type of ['design', 'prd']) {
       const document = 'docs/changes/demo/' + type + '.md';
       const draft = [
