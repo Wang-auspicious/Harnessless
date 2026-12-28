@@ -594,6 +594,9 @@ export class SpecWorkflowService {
         current,
         card.path,
         card.generated ? taskCardDigest(card.content) : undefined,
+        !!card.generated &&
+          card.previous !== undefined &&
+          taskCardDigest(card.previous) !== taskCardDigest(card.content),
       );
     }
     return cards.map(c => c.path);
@@ -603,12 +606,41 @@ export class SpecWorkflowService {
     wf: RequirementSpecWorkflow,
     file: string,
     generatedHash?: string,
+    trackCorrection = true,
   ) {
+    let publication = wf;
+    const round = wf.reviewRounds.at(-1);
+    if (
+      trackCorrection &&
+      wf.status === 'changes_requested' &&
+      round?.outcome === 'changes_requested'
+    ) {
+      const content = readFileSync(join(wf.workspacePath, file), 'utf8');
+      const digest = sha256Utf8(content);
+      const previous = round.authorEdits?.[file];
+      if (
+        previous
+          ? previous.digest !== digest
+          : round.baseline?.find(d => d.file === file)?.content !== content
+      ) {
+        const authorEdits = {
+          ...round.authorEdits,
+          [file]: {digest, count: (previous?.count ?? 0) + 1},
+        };
+        publication = {
+          ...wf,
+          reviewRounds: [
+            ...wf.reviewRounds.slice(0, -1),
+            {...round, authorEdits},
+          ],
+        };
+      }
+    }
     const derivedTaskCards = {...wf.derivedTaskCards};
     if (generatedHash) derivedTaskCards[file] = generatedHash;
     else delete derivedTaskCards[file];
     const updated: RequirementSpecWorkflow = {
-      ...wf,
+      ...publication,
       generatedFiles: [...new Set([...wf.generatedFiles, file])].sort(),
       derivedTaskCards,
       revisionDigest: undefined,
@@ -640,34 +672,7 @@ export class SpecWorkflowService {
       );
     }
     const file = published[0]!;
-    let publication = wf;
-    const round = wf.reviewRounds.at(-1);
-    if (
-      wf.status === 'changes_requested' &&
-      round?.outcome === 'changes_requested'
-    ) {
-      const content = readFileSync(join(wf.workspacePath, file), 'utf8');
-      const digest = sha256Utf8(content);
-      const previous = round.authorEdits?.[file];
-      if (
-        previous
-          ? previous.digest !== digest
-          : round.baseline?.find(d => d.file === file)?.content !== content
-      ) {
-        const authorEdits = {
-          ...round.authorEdits,
-          [file]: {digest, count: (previous?.count ?? 0) + 1},
-        };
-        publication = {
-          ...wf,
-          reviewRounds: [
-            ...wf.reviewRounds.slice(0, -1),
-            {...round, authorEdits},
-          ],
-        };
-      }
-    }
-    const current = this.registerDraftFile(publication, file);
+    const current = this.registerDraftFile(wf, file);
     if (file !== 'docs/changes/' + wf.changeId + '/tasks.md') return [];
     const batch = cardCompilation(current);
     return batch && !this.activeReviews.has(workflowId)

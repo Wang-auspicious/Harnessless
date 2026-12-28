@@ -1818,8 +1818,38 @@ test('staged workflow skips stub dump, preserves specialist modular specs/tasks 
       'Add the two operands.',
       'Sum both numbers exactly.',
     );
+    const preRepair = service.getWorkflow(wf.id);
+    const taskFile = base + 'tasks/Task-1.1.1.md';
+    const priorRound = preRepair.reviewRounds.at(-1)!;
+    service.store.save({
+      ...preRepair,
+      status: 'changes_requested',
+      reviewRounds: [
+        ...preRepair.reviewRounds,
+        {
+          ...priorRound,
+          round: priorRound.round + 1,
+          reviewStage: 'tasks_and_test',
+          outcome: 'changes_requested',
+          baseline: [
+            {file: base + 'tasks.md', content: plan},
+            {file: taskFile, content: firstCard},
+          ],
+        },
+      ],
+    });
     writeFileSync(path, corrected);
     service.recordDraftDocuments(wf.id, [base + 'tasks.md']);
+    const published = service.getWorkflow(wf.id);
+    assert.equal(
+      published.reviewRounds.at(-1)?.authorEdits?.[taskFile]?.count,
+      1,
+    );
+    service.store.save({
+      ...published,
+      status: preRepair.status,
+      reviewRounds: preRepair.reviewRounds,
+    });
     const refreshed = readFileSync(generated, 'utf8');
     assert.match(refreshed, /Sum both numbers exactly/);
     assert.doesNotMatch(refreshed, /Add the two operands/);
