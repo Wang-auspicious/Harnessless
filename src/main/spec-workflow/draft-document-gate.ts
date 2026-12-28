@@ -234,25 +234,29 @@ export function draftInputs(workflow: RequirementSpecWorkflow, target: string) {
   const prefix = 'docs/changes/' + workflow.changeId + '/';
   const rel = target.slice(prefix.length);
   if (rel === 'proposal.md') return [];
-  return reviewDocuments(workflow, file => {
-    const name = file.slice(prefix.length);
-    if (file === target) return false;
-    if (name === 'test.md')
-      return (
-        !!workflow.acceptancePlan &&
-        (rel === 'tasks.md' || rel.startsWith('tasks/'))
-      );
-    if (rel === 'test.md') return true;
-    if (name.startsWith('tasks/')) return false;
-    if (name === 'tasks.md') return rel.startsWith('tasks/');
-    if (rel === 'prd.md') return name === 'proposal.md';
-    if (rel === 'design.md')
-      return (
-        ['proposal.md', 'prd.md', 'spec.md'].includes(name) ||
-        name.startsWith('specs/')
-      );
-    return true;
-  });
+  return reviewDocuments(
+    workflow,
+    file => {
+      const name = file.slice(prefix.length);
+      if (file === target) return false;
+      if (name === 'test.md')
+        return (
+          !!workflow.acceptancePlan &&
+          (rel === 'tasks.md' || rel.startsWith('tasks/'))
+        );
+      if (rel === 'test.md') return true;
+      if (name.startsWith('tasks/')) return false;
+      if (name === 'tasks.md') return rel.startsWith('tasks/');
+      if (rel === 'prd.md') return name === 'proposal.md';
+      if (rel === 'design.md')
+        return (
+          ['proposal.md', 'prd.md', 'spec.md'].includes(name) ||
+          name.startsWith('specs/')
+        );
+      return true;
+    },
+    {trimForTaskStage: rel === 'test.md'},
+  );
 }
 
 function reviewedTemplates(workflow: RequirementSpecWorkflow, prefix: string) {
