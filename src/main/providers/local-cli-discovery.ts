@@ -43,6 +43,11 @@ import {
   invokeCodexAppServer,
   type CodexDecisionSession,
 } from '../codex/codex-app-server-session.ts';
+import {
+  prepareIsolatedCodexHome,
+  resolveCodexMetadataPaths,
+  resolveIsolatedCodexHome,
+} from '../codex/codex-home-isolation.ts';
 import {WebFetchReceipts} from './web-fetch-receipts.ts';
 import {ShellToolCalls, type ShellCall} from './shell-tool-trace.ts';
 import {
@@ -219,6 +224,7 @@ export interface LocalCliInvokeRequest {
   readonly sessionFile?: string;
   readonly resumeSessionId?: string;
   readonly persistSession?: boolean;
+  readonly ephemeral?: boolean;
   readonly permissionMode?: CliPermissionMode;
   readonly inheritExternalMcp?: boolean;
   readonly isolateExtensions?: boolean;
@@ -281,6 +287,7 @@ export interface InteractivePtyCommandSpec {
   readonly file: string;
   readonly args: readonly string[];
   readonly displayCommand: string;
+  readonly env?: Readonly<Record<string, string>>;
 }
 
 interface CliDefinition {
@@ -549,6 +556,9 @@ function unwrapWindowsDirectExeShim(candidate: string): string {
 let installedCodexPath: string | null | undefined;
 function windowsCodexDesktopPaths(): string[] {
   if (process.platform !== 'win32') return [];
+  if (installedCodexPath && !existsSync(installedCodexPath)) {
+    installedCodexPath = undefined;
+  }
   if (installedCodexPath === undefined) {
     installedCodexPath = null;
     const packages =
@@ -1045,17 +1055,16 @@ function discoverCodexModels(live?: readonly ProbedModelCapability[]): {
   readonly fastModel: string;
   readonly nativeCatalog?: boolean;
 } {
-  const codexHome =
-    process.env['CODEX_HOME']?.trim() || join(homedir(), '.codex');
+  const codexMeta = resolveCodexMetadataPaths();
   const out: DiscoveredCliModel[] = [];
   const seen = new Set<string>();
-  const authReady = existsSync(join(codexHome, 'auth.json'));
+  const authReady = codexMeta.authReady;
 
   let configuredModel = '';
   let reviewModel = '';
   let customProvider = false;
-  const configPath = join(codexHome, 'config.toml');
-  if (existsSync(configPath)) {
+  const configPath = codexMeta.configPath;
+  if (configPath && existsSync(configPath)) {
     try {
       const toml = readFileSync(configPath, 'utf8');
       const provider = /^\s*model_provider\s*=\s*["']([^"']+)["']/m.exec(
@@ -1071,16 +1080,18 @@ function discoverCodexModels(live?: readonly ProbedModelCapability[]): {
     }
   }
 
-  const cachePath = join(codexHome, 'models_cache.json');
-  const parsed = safeReadJsonFile<{
-    models?: Array<{
-      slug?: string;
-      display_name?: string;
-      id?: string;
-      context_window?: number;
-      visibility?: string;
-    }>;
-  }>(cachePath);
+  const cachePath = codexMeta.modelsCachePath;
+  const parsed = cachePath
+    ? safeReadJsonFile<{
+        models?: Array<{
+          slug?: string;
+          display_name?: string;
+          id?: string;
+          context_window?: number;
+          visibility?: string;
+        }>;
+      }>(cachePath)
+    : null;
   const arr = Array.isArray(parsed)
     ? parsed
     : Array.isArray(parsed?.models)
@@ -1421,6 +1432,9 @@ function probeVersionAsync(
         encoding: 'utf8',
         timeout: 2_500,
         windowsHide: true,
+        ...(cliId === 'codex'
+          ? {env: {...process.env, CODEX_HOME: resolveIsolatedCodexHome()}}
+          : {}),
       },
       (_err, stdout, stderr) => {
         const line = `${stdout ?? ''}\n${stderr ?? ''}`
@@ -1472,6 +1486,12 @@ let cachedAtMs = 0;
 let cachedHasAsyncProbes = false;
 let inFlightAsyncDiscovery: Promise<LocalCliRegistrySnapshot> | null = null;
 const CACHE_TTL_MS = 60_000;
+
+function snapshotBinariesExist(snapshot: LocalCliRegistrySnapshot): boolean {
+  return snapshot.clis.every(
+    cli => !cli.resolvedPath || existsSync(cli.resolvedPath),
+  );
+}
 
 function buildSnapshotFromProbes(
   piListStdout: string,
@@ -1630,7 +1650,8 @@ export async function discoverLocalClisAsync(
     !forceRefresh &&
     cachedSnapshot &&
     cachedHasAsyncProbes &&
-    now - cachedAtMs < CACHE_TTL_MS
+    now - cachedAtMs < CACHE_TTL_MS &&
+    snapshotBinariesExist(cachedSnapshot)
   ) {
     return cachedSnapshot;
   }
@@ -1789,7 +1810,12 @@ export function discoverLocalClis(
     };
   }
   const now = Date.now();
-  if (!forceRefresh && cachedSnapshot && now - cachedAtMs < CACHE_TTL_MS) {
+  if (
+    !forceRefresh &&
+    cachedSnapshot &&
+    now - cachedAtMs < CACHE_TTL_MS &&
+    snapshotBinariesExist(cachedSnapshot)
+  ) {
     return cachedSnapshot;
   }
 
@@ -2149,6 +2175,7 @@ export function buildInteractivePtySpec(
       file,
       args,
       displayCommand: `codex ${model ? `-m ${model}` : ''}`.trim(),
+      env: {CODEX_HOME: prepareIsolatedCodexHome().isolatedHome},
     };
   }
 
@@ -2990,8 +3017,10 @@ async function invokeLocalCliUnchecked(
       if (settled) return;
       settled = true;
       watchdog.dispose();
-      if (terminationNote && !stderr.trim()) {
-        stderr = terminationNote;
+      if (terminationNote && !stderr.includes(terminationNote)) {
+        stderr = stderr.trim()
+          ? `${stderr.trim()}\n${terminationNote}`
+          : terminationNote;
       }
 
       if (partial) observeLine(partial);

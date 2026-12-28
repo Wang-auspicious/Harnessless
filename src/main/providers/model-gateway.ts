@@ -39,6 +39,7 @@ import {
   benchmarkTimeoutMs,
   blockBenchmarkModelRoute,
 } from './benchmark-model-lock.ts';
+import type {HostBridgeLaunchConfig} from './host-control-plane-bridge.ts';
 import {
   invokeLocalCli,
   pickBestCallableCliModel,
@@ -2061,6 +2062,7 @@ export class ModelGatewayEngine {
     readonly scopedWorktree?: boolean;
     readonly signal?: AbortSignal;
     readonly cliTimeoutMs?: number;
+    readonly cliHardCeilingMs?: number;
     readonly thinkingLevel?: LocalCliInvokeRequest['thinkingLevel'];
     readonly boundProviderAgent?: AgentPersonaRecord;
     readonly cliOverride?: LocalCliId;
@@ -2068,7 +2070,9 @@ export class ModelGatewayEngine {
     readonly sessionFile?: string;
     readonly resumeSessionId?: string;
     readonly persistSession?: boolean;
+    readonly ephemeral?: boolean;
     readonly extraEnv?: Readonly<Record<string, string>>;
+    readonly hostBridge?: HostBridgeLaunchConfig;
     readonly inputImages?: readonly ResolvedInputImage[];
   }): Promise<ModelInvocationResult> {
     const locked = benchmarkModelLocked();
@@ -2164,11 +2168,13 @@ export class ModelGatewayEngine {
       let nextThinkingAt = 0;
       const idleTimeoutMs =
         input.cliTimeoutMs ?? (input.enableTools ? 150_000 : 120_000);
-      const hardCeilingMs = input.cliTimeoutMs
-        ? Math.max(input.cliTimeoutMs * 3, 900_000)
-        : input.enableTools
-          ? 1_200_000
-          : 600_000;
+      const hardCeilingMs =
+        input.cliHardCeilingMs ??
+        (input.cliTimeoutMs
+          ? Math.min(Math.max(input.cliTimeoutMs * 3, 900_000), 1_200_000)
+          : input.enableTools
+            ? 1_200_000
+            : 600_000);
       const result = await invokeLocalCli({
         claudeTerminal: input.claudeTerminal,
         onNativeTerminal: input.onNativeTerminal,
@@ -2258,7 +2264,9 @@ export class ModelGatewayEngine {
         sessionFile: input.sessionFile,
         resumeSessionId: input.resumeSessionId,
         persistSession: input.persistSession,
+        ephemeral: input.ephemeral,
         extraEnv: input.extraEnv,
+        hostBridge: input.hostBridge,
         thinkingLevel,
         idleTimeoutMs,
         hardCeilingMs,

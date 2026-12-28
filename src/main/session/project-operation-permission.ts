@@ -850,10 +850,12 @@ function routineOperation(
           ? state.latest?.commit !== repair.commit ||
             repair.taskId !== binding.taskId ||
             (!repair.system && state.latest.taskId !== binding.taskId) ||
-            state.checkpoints.filter(c => c.taskId === binding.taskId).length >=
-              (repair.system?.testExtension
-                ? repair.system.testExtension.nodeRepairs + 2
-                : 3 + (repair.system?.extraNodeRepairs ?? 0))
+            (!repair.system?.operatorReopen &&
+              state.checkpoints.filter(c => c.taskId === binding.taskId)
+                .length >=
+                (repair.system?.testExtension
+                  ? repair.system.testExtension.nodeRepairs + 2
+                  : 3 + (repair.system?.extraNodeRepairs ?? 0)))
           : state.done.has(plan.task.id)) ||
         (!repair &&
           state.latest &&

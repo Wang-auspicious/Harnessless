@@ -1,7 +1,36 @@
 import {randomUUID} from 'node:crypto';
+import {resolve} from 'node:path';
 import type {DatabaseSync} from 'node:sqlite';
 import {ForgeError} from '../../shared/errors.ts';
 import {scopesOverlap} from '../core/glob-scope.ts';
+
+function ensureColumn(
+  db: DatabaseSync,
+  table: string,
+  column: string,
+  definition: string,
+): void {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{
+    name: string;
+  }>;
+  if (!cols.some(c => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+}
+
+function sameWorktreePath(
+  left?: string | null,
+  right?: string | null,
+): boolean {
+  const a = left?.trim();
+  const b = right?.trim();
+  if (!a || !b) return false;
+  const resolvedA = resolve(a);
+  const resolvedB = resolve(b);
+  return process.platform === 'win32'
+    ? resolvedA.toLowerCase() === resolvedB.toLowerCase()
+    : resolvedA === resolvedB;
+}
 
 export type OutboxDispatchState =
   'queued' | 'running' | 'interrupted' | 'unverifiable' | 'ended' | 'cancelled';
@@ -11,9 +40,14 @@ export type ProcessDestructionState = 'alive' | 'destroyed' | 'stop_unknown';
 
 export interface FencedDispatchRecord {
   readonly dispatchId: string;
+  readonly runId?: string | null;
   readonly taskId: string;
   readonly parentDispatchId: string | null;
   readonly retryOfDispatchId: string | null;
+  readonly executionGroupId?: string | null;
+  readonly groupSeq?: number | null;
+  readonly followUpOfDispatchId?: string | null;
+  readonly worktreePath?: string | null;
   readonly dispatchEpoch: number;
   readonly specVersion: string;
   readonly fileScope: readonly string[];
@@ -55,6 +89,36 @@ export class DispatchOutboxFencing {
       CREATE INDEX IF NOT EXISTS idx_orch_dispatch_outbox_task
         ON orch_dispatch_outbox (task_id, dispatch_epoch DESC);
     `);
+    ensureColumn(this.db, 'orch_dispatch_outbox', 'run_id', 'TEXT');
+    ensureColumn(this.db, 'orch_dispatch_outbox', 'execution_group_id', 'TEXT');
+    ensureColumn(this.db, 'orch_dispatch_outbox', 'group_seq', 'INTEGER');
+    ensureColumn(
+      this.db,
+      'orch_dispatch_outbox',
+      'follow_up_of_dispatch_id',
+      'TEXT',
+    );
+    ensureColumn(this.db, 'orch_dispatch_outbox', 'worktree_path', 'TEXT');
+    this.db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_orch_dispatch_outbox_group
+        ON orch_dispatch_outbox (execution_group_id, group_seq ASC);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_orch_dispatch_outbox_unique_followup
+        ON orch_dispatch_outbox (follow_up_of_dispatch_id)
+        WHERE follow_up_of_dispatch_id IS NOT NULL AND outbox_state <> 'cancelled';
+    `);
+  }
+
+  private lookupOrchDispatchRunId(dispatchId: string): string | null {
+    try {
+      const row = this.db
+        .prepare('SELECT run_id FROM orch_dispatches WHERE id = ? LIMIT 1')
+        .get(dispatchId) as {readonly run_id?: unknown} | undefined;
+      return typeof row?.run_id === 'string' && row.run_id.trim()
+        ? row.run_id.trim()
+        : null;
+    } catch {
+      return null;
+    }
   }
 
   private mapRow(row: Record<string, unknown>): FencedDispatchRecord {
@@ -66,6 +130,7 @@ export class DispatchOutboxFencing {
     }
     return {
       dispatchId: String(row.dispatch_id),
+      runId: row.run_id ? String(row.run_id) : null,
       taskId: String(row.task_id),
       parentDispatchId: row.parent_dispatch_id
         ? String(row.parent_dispatch_id)
@@ -73,6 +138,17 @@ export class DispatchOutboxFencing {
       retryOfDispatchId: row.retry_of_dispatch_id
         ? String(row.retry_of_dispatch_id)
         : null,
+      executionGroupId: row.execution_group_id
+        ? String(row.execution_group_id)
+        : null,
+      groupSeq:
+        row.group_seq === null || row.group_seq === undefined
+          ? null
+          : Number(row.group_seq),
+      followUpOfDispatchId: row.follow_up_of_dispatch_id
+        ? String(row.follow_up_of_dispatch_id)
+        : null,
+      worktreePath: row.worktree_path ? String(row.worktree_path) : null,
       dispatchEpoch: Number(row.dispatch_epoch),
       specVersion: String(row.spec_version),
       fileScope,
@@ -117,14 +193,28 @@ export class DispatchOutboxFencing {
    * - Increments monotonic dispatch_epoch
    */
   enqueueDispatch(input: {
+    readonly dispatchId?: string;
+    readonly runId?: string | null;
     readonly taskId: string;
     readonly fileScope: readonly string[];
     readonly specVersion: string;
+    readonly worktreePath?: string | null;
     readonly parentDispatchId?: string | null;
     readonly retryOfDispatchId?: string | null;
+    readonly executionGroupId?: string | null;
+    readonly groupSeq?: number | null;
+    readonly followUpOfDispatchId?: string | null;
   }): FencedDispatchRecord {
     const now = new Date().toISOString();
-    const dispatchId = `DSP-${randomUUID().slice(0, 8)}`;
+    const dispatchId =
+      input.dispatchId?.trim() || `DSP-${randomUUID().slice(0, 8)}`;
+    const executionGroupId = input.executionGroupId?.trim() || null;
+    const followUpOfDispatchId = input.followUpOfDispatchId?.trim() || null;
+    const inputRunId = input.runId?.trim() || null;
+    const groupSeq =
+      typeof input.groupSeq === 'number' && Number.isInteger(input.groupSeq)
+        ? input.groupSeq
+        : null;
 
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -141,13 +231,138 @@ export class DispatchOutboxFencing {
         );
       }
 
+      // Fail-closed validation for ExecutionGroup follow-up custody transfer.
+      let validatedPredecessor: FencedDispatchRecord | null = null;
+      let effectiveWorktreePath: string | null =
+        input.worktreePath?.trim() || null;
+
+      if (followUpOfDispatchId) {
+        if (!executionGroupId) {
+          throw new ForgeError(
+            'CONFLICT',
+            `followUpOfDispatchId (${followUpOfDispatchId}) 必须绑定有效 executionGroupId。`,
+            409,
+          );
+        }
+        const predRow = this.db
+          .prepare('SELECT * FROM orch_dispatch_outbox WHERE dispatch_id=?')
+          .get(followUpOfDispatchId) as Record<string, unknown> | undefined;
+        if (!predRow) {
+          throw new ForgeError(
+            'CONFLICT',
+            `伪造或不存在的 followUpOfDispatchId：${followUpOfDispatchId}。`,
+            409,
+          );
+        }
+        const pred = this.mapRow(predRow);
+        if (
+          !pred.executionGroupId ||
+          pred.executionGroupId !== executionGroupId
+        ) {
+          throw new ForgeError(
+            'CONFLICT',
+            `跨执行组伪造的 followUpOfDispatchId：${followUpOfDispatchId} 属于 ${pred.executionGroupId ?? 'none'}，而非 ${executionGroupId}。`,
+            409,
+          );
+        }
+        if (!inputRunId) {
+          throw new ForgeError(
+            'CONFLICT',
+            `followUpOfDispatchId (${followUpOfDispatchId}) 必须提供有效的 run_id。`,
+            409,
+          );
+        }
+        const predRunId =
+          pred.runId ?? this.lookupOrchDispatchRunId(pred.dispatchId);
+        if (!predRunId || predRunId !== inputRunId) {
+          throw new ForgeError(
+            'CONFLICT',
+            `跨 Run 或缺失 run_id 的 followUpOfDispatchId：${followUpOfDispatchId} 所属 run_id (${predRunId ?? 'none'}) 与当前 (${inputRunId}) 不一致。`,
+            409,
+          );
+        }
+        if (
+          pred.settledOutcome !== 'succeeded' ||
+          pred.outboxState !== 'ended' ||
+          pred.processState === 'stop_unknown'
+        ) {
+          throw new ForgeError(
+            'CONFLICT',
+            `前驱派发 ${followUpOfDispatchId} 尚未终态成功（state=${pred.outboxState}, outcome=${pred.settledOutcome}, process=${pred.processState}），禁止继承工作树写锁。`,
+            409,
+          );
+        }
+        if (
+          groupSeq === null ||
+          pred.groupSeq === null ||
+          pred.groupSeq === undefined ||
+          groupSeq <= pred.groupSeq
+        ) {
+          throw new ForgeError(
+            'CONFLICT',
+            `组内续接派发必须提供严格递增的 groupSeq（当前=${groupSeq ?? 'null'}，前驱=${pred.groupSeq ?? 'null'}）。`,
+            409,
+          );
+        }
+        const siblingActive = this.db
+          .prepare(
+            "SELECT dispatch_id FROM orch_dispatch_outbox WHERE execution_group_id=? AND dispatch_id<>? AND outbox_state IN ('queued','running','unverifiable') LIMIT 1",
+          )
+          .get(executionGroupId, pred.dispatchId) as
+          {readonly dispatch_id?: string} | undefined;
+        if (siblingActive?.dispatch_id) {
+          throw new ForgeError(
+            'CONFLICT',
+            `同执行组 ${executionGroupId} 内仍有未结算活跃派发 ${siblingActive.dispatch_id}，禁止并发推进后续子卡。`,
+            409,
+          );
+        }
+        const alreadyFollowed = this.db
+          .prepare(
+            "SELECT dispatch_id FROM orch_dispatch_outbox WHERE follow_up_of_dispatch_id=? AND outbox_state<>'cancelled' LIMIT 1",
+          )
+          .get(pred.dispatchId) as {readonly dispatch_id?: string} | undefined;
+        if (alreadyFollowed?.dispatch_id) {
+          throw new ForgeError(
+            'CONFLICT',
+            `前驱派发 ${pred.dispatchId} 已被后续派发 ${alreadyFollowed.dispatch_id} 续接，禁止分叉或重放复用。`,
+            409,
+          );
+        }
+        if (
+          effectiveWorktreePath &&
+          pred.worktreePath &&
+          !sameWorktreePath(effectiveWorktreePath, pred.worktreePath)
+        ) {
+          throw new ForgeError(
+            'CONFLICT',
+            `续接派发工作树路径 (${effectiveWorktreePath}) 与前驱工作树 (${pred.worktreePath}) 不一致。`,
+            409,
+          );
+        }
+        effectiveWorktreePath =
+          effectiveWorktreePath ?? pred.worktreePath ?? null;
+        validatedPredecessor = pred;
+      }
+
       const activeRows = this.db
         .prepare(
-          "SELECT * FROM orch_dispatch_outbox WHERE outbox_state IN ('queued','running','unverifiable')",
+          `SELECT * FROM orch_dispatch_outbox
+            WHERE outbox_state IN ('queued','running','unverifiable')
+               OR (execution_group_id IS NOT NULL
+                   AND outbox_state='ended'
+                   AND settled_outcome='succeeded'
+                   AND process_state='alive')`,
         )
         .all() as Record<string, unknown>[];
       for (const row of activeRows) {
         const active = this.mapRow(row);
+        if (
+          validatedPredecessor &&
+          active.dispatchId === validatedPredecessor.dispatchId
+        ) {
+          continue;
+        }
         const overlapping =
           input.fileScope.length > 0 &&
           active.fileScope.length > 0 &&
@@ -171,7 +386,9 @@ export class DispatchOutboxFencing {
         (input.retryOfDispatchId &&
           input.retryOfDispatchId !== prior?.dispatchId) ||
         (prior &&
-          (prior.processState !== 'destroyed' || prior.outboxState !== 'ended'))
+          (prior.processState !== 'destroyed' ||
+            (prior.outboxState !== 'ended' &&
+              prior.outboxState !== 'cancelled')))
       ) {
         throw new ForgeError(
           'CONFLICT',
@@ -182,20 +399,37 @@ export class DispatchOutboxFencing {
       const prevStrikes = prior?.launchStrikeCount ?? 0;
       const nextEpoch = this.currentEpoch(input.taskId) + 1;
 
+      if (
+        validatedPredecessor &&
+        validatedPredecessor.processState === 'alive'
+      ) {
+        this.db
+          .prepare(
+            "UPDATE orch_dispatch_outbox SET process_state='destroyed', updated_at=? WHERE dispatch_id=? AND process_state='alive'",
+          )
+          .run(now, validatedPredecessor.dispatchId);
+      }
+
       this.db
         .prepare(
           `INSERT INTO orch_dispatch_outbox (
-            dispatch_id, task_id, parent_dispatch_id, retry_of_dispatch_id,
+            dispatch_id, run_id, task_id, parent_dispatch_id, retry_of_dispatch_id,
+            execution_group_id, group_seq, follow_up_of_dispatch_id, worktree_path,
             dispatch_epoch, spec_version, file_scope_json, outbox_state,
             settled_outcome, process_state, launch_strike_count, circuit_broken,
             last_heartbeat_at, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', 'pending', 'alive', ?, 0, ?, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 'pending', 'alive', ?, 0, ?, ?, ?)`,
         )
         .run(
           dispatchId,
+          inputRunId,
           input.taskId,
           input.parentDispatchId ?? null,
           prior?.dispatchId ?? null,
+          executionGroupId,
+          groupSeq,
+          followUpOfDispatchId,
+          effectiveWorktreePath,
           nextEpoch,
           input.specVersion,
           JSON.stringify(input.fileScope),
@@ -386,13 +620,55 @@ export class DispatchOutboxFencing {
   }
 
   /**
+   * Releases any resident persistent-worker write locks held by a finished,
+   * failed, suspended, or aborted ExecutionGroup so external tasks are never deadlocked.
+   */
+  releaseExecutionGroupLock(executionGroupId: string): number {
+    const gid = executionGroupId.trim();
+    if (!gid) return 0;
+    const now = new Date().toISOString();
+    const res = this.db
+      .prepare(
+        `UPDATE orch_dispatch_outbox
+            SET process_state='destroyed', updated_at=?
+          WHERE execution_group_id=?
+            AND outbox_state='ended'
+            AND settled_outcome='succeeded'
+            AND process_state='alive'`,
+      )
+      .run(now, gid);
+    return Number(res.changes ?? 0);
+  }
+
+  /**
+   * Marks an active dispatch as cleanly cancelled/destroyed when suspended on an escalation,
+   * preventing stale-liveness decay to 'unverifiable' and allowing follow-up resumption.
+   */
+  cancelSuspendedDispatch(dispatchId: string): FencedDispatchRecord {
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `UPDATE orch_dispatch_outbox
+            SET outbox_state='cancelled',
+                process_state='destroyed',
+                updated_at=?
+          WHERE dispatch_id=?
+            AND outbox_state IN ('queued','running','interrupted')`,
+      )
+      .run(now, dispatchId);
+    return this.getOrThrow(dispatchId);
+  }
+
+  /**
    * Daemon restart safe recovery:
-   * flips leftover running dispatches to interrupted (never blindly replaying side effects)
+   * flips leftover running dispatches to interrupted (never blindly replaying side effects),
+   * releases stale resident ExecutionGroup locks whose worker process died across restart,
    * and returns only queued items matching each task's current epoch.
    */
   recoverOnDaemonRestart(): {
     readonly interruptedIds: readonly string[];
     readonly safeQueuedIds: readonly string[];
+    readonly releasedResidentGroupIds: readonly string[];
   } {
     const now = new Date().toISOString();
     const running = this.db
@@ -404,6 +680,22 @@ export class DispatchOutboxFencing {
       this.db
         .prepare(
           "UPDATE orch_dispatch_outbox SET outbox_state='interrupted', updated_at=? WHERE dispatch_id=?",
+        )
+        .run(now, r.dispatch_id);
+    }
+    const resident = this.db
+      .prepare(
+        `SELECT dispatch_id FROM orch_dispatch_outbox
+          WHERE execution_group_id IS NOT NULL
+            AND outbox_state='ended'
+            AND settled_outcome='succeeded'
+            AND process_state='alive'`,
+      )
+      .all() as {readonly dispatch_id: string}[];
+    for (const r of resident) {
+      this.db
+        .prepare(
+          "UPDATE orch_dispatch_outbox SET process_state='destroyed', updated_at=? WHERE dispatch_id=?",
         )
         .run(now, r.dispatch_id);
     }
@@ -422,6 +714,7 @@ export class DispatchOutboxFencing {
     return {
       interruptedIds: running.map(r => r.dispatch_id),
       safeQueuedIds,
+      releasedResidentGroupIds: resident.map(r => r.dispatch_id),
     };
   }
 }

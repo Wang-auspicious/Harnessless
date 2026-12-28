@@ -851,9 +851,9 @@ export class BotBridgeStore {
     ) {
       input
         .hostStore!.db.prepare(
-          'UPDATE chief_threads SET bot_id=?, updated_at=? WHERE id=?',
+          'UPDATE chief_threads SET bot_id=?, provider_session_id=CASE WHEN bot_id=? THEN provider_session_id ELSE NULL END, updated_at=? WHERE id=?',
         )
-        .run(targetBot.id, ts, input.externalId);
+        .run(targetBot.id, targetBot.id, ts, input.externalId);
     }
 
     this.linkItem({
@@ -936,7 +936,7 @@ export class BotBridgeStore {
         ) {
           input
             .hostStore!.db.prepare(
-              'UPDATE chief_threads SET bot_id=? WHERE id=?',
+              'UPDATE chief_threads SET bot_id=?, provider_session_id=NULL WHERE id=?',
             )
             .run(previousChiefBotId, input.externalId);
         }

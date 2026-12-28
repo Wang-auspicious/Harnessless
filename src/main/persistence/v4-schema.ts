@@ -629,6 +629,7 @@ export function initV4Schema(db: DatabaseSync): void {
   initOrchestrationSchema(db);
   initChiefThreadSchema(db);
   migrateScopedEditReceiptsFk(db);
+  ensureV4CollabDocRevisionColumns(db);
   db.exec(`DROP VIEW IF EXISTS v4_visible_inbox_items;
     DROP VIEW IF EXISTS v4_rewound_threads;
     CREATE VIEW v4_rewound_threads AS
@@ -676,6 +677,39 @@ function migrateScopedEditReceiptsFk(db: DatabaseSync): void {
   } finally {
     db.exec('PRAGMA foreign_keys = ON');
   }
+}
+
+function ensureV4CollabDocRevisionColumns(db: DatabaseSync): void {
+  const columns = db
+    .prepare('PRAGMA table_info(v4_collab_doc_revisions)')
+    .all() as Array<{name?: string}>;
+  if (!columns.length) return;
+  const existing = new Set(columns.map(col => String(col.name ?? '')));
+  const additions: ReadonlyArray<readonly [string, string]> = [
+    ['change_id', 'TEXT'],
+    ['amendment_id', 'TEXT'],
+    ['doc_rel_path', 'TEXT'],
+    ['spec_ref_sha', 'TEXT'],
+    ['freeze_manifest_json', 'TEXT'],
+    ['affected_req_ids_json', 'TEXT'],
+    ['invalidation_plan_json', 'TEXT'],
+    ['snapshot_files_json', 'TEXT'],
+    ['reverted_from_amendment_id', 'TEXT'],
+    ['derived_task_cards_json', 'TEXT'],
+  ];
+  for (const [name, definition] of additions) {
+    if (!existing.has(name)) {
+      db.exec(
+        `ALTER TABLE v4_collab_doc_revisions ADD COLUMN ${name} ${definition}`,
+      );
+    }
+  }
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_v4_doc_revisions_change
+      ON v4_collab_doc_revisions(change_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_v4_doc_revisions_amendment
+      ON v4_collab_doc_revisions(amendment_id);
+  `);
 }
 
 function migrateCommandApprovals(db: DatabaseSync): void {

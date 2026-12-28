@@ -23,12 +23,15 @@ import {
   type BotDelegationSpan,
   type ContextHandoffPlan,
   type DecisionPacketRecord,
+  type ExecutionGroupCardState,
+  type ExecutionGroupStatus,
   type MailWakeAttemptRecord,
   type OrchDeliveryRecord,
   type OrchDeliveryStatus,
   type OrchDispatchOutboxPayload,
   type OrchDispatchRecord,
   type OrchDispatchStatus,
+  type OrchExecutionGroupRecord,
   type OrchestrationHistoryHit,
   type OrchMessagePriority,
   type OrchMessageRecord,
@@ -221,6 +224,16 @@ function mapDispatch(row: Record<string, unknown>): OrchDispatchRecord {
     creatorDispatchId: row.creator_dispatch_id
       ? String(row.creator_dispatch_id)
       : null,
+    executionGroupId: row.execution_group_id
+      ? String(row.execution_group_id)
+      : null,
+    groupSeq:
+      row.group_seq === null || row.group_seq === undefined
+        ? null
+        : Number(row.group_seq),
+    followUpOfDispatchId: row.follow_up_of_dispatch_id
+      ? String(row.follow_up_of_dispatch_id)
+      : null,
     attemptNumber: Number(row.attempt_number ?? 1),
     providerKey: normalizeProviderKey(String(row.provider_key)),
     assigneeHandle: String(row.assignee_handle),
@@ -319,6 +332,67 @@ function mapProviderThread(
     lastSyncedTurnSeq: Number(row.last_synced_turn_seq ?? 0),
     promptCacheTtlMs: Number(row.prompt_cache_ttl_ms ?? 300_000),
     lastActiveAt: String(row.last_active_at),
+    updatedAt: String(row.updated_at),
+  };
+}
+
+function mapExecutionGroup(
+  row: Record<string, unknown>,
+): OrchExecutionGroupRecord {
+  const taskIds = parseJsonArray(row.task_ids_json);
+  let cardStates: ExecutionGroupCardState[] = [];
+  if (typeof row.card_states_json === 'string' && row.card_states_json.trim()) {
+    try {
+      const parsed: unknown = JSON.parse(row.card_states_json);
+      if (Array.isArray(parsed)) {
+        cardStates = parsed
+          .filter(
+            (item): item is Record<string, unknown> =>
+              Boolean(item) && typeof item === 'object',
+          )
+          .map((item, idx) => ({
+            taskId: String(item.taskId ?? taskIds[idx] ?? ''),
+            groupSeq: Number(item.groupSeq ?? idx + 1),
+            dispatchId: item.dispatchId ? String(item.dispatchId) : null,
+            checkpointId: item.checkpointId ? String(item.checkpointId) : null,
+            commitSha: item.commitSha ? String(item.commitSha) : null,
+            status: String(
+              item.status ?? 'pending',
+            ) as ExecutionGroupCardState['status'],
+            error: item.error ? String(item.error) : null,
+          }));
+      }
+    } catch {
+      cardStates = [];
+    }
+  }
+  const currentIndex = Number(row.current_index ?? 0);
+  if (cardStates.length === 0 && taskIds.length > 0) {
+    cardStates = taskIds.map((taskId, idx) => ({
+      taskId,
+      groupSeq: idx + 1,
+      dispatchId: null,
+      checkpointId: null,
+      commitSha: null,
+      status: idx < currentIndex ? 'completed' : 'pending',
+      error: null,
+    }));
+  }
+  return {
+    id: String(row.id),
+    runId: String(row.run_id),
+    workflowId: row.workflow_id ? String(row.workflow_id) : null,
+    ownerBotId: String(row.owner_bot_id),
+    threadId: row.thread_id ? String(row.thread_id) : null,
+    worktreePath: row.worktree_path ? String(row.worktree_path) : null,
+    taskIds,
+    currentIndex,
+    status: String(row.status) as ExecutionGroupStatus,
+    baselineCommitSha: row.baseline_commit_sha
+      ? String(row.baseline_commit_sha)
+      : null,
+    cardStates,
+    createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
   };
 }
@@ -799,6 +873,9 @@ export class OrchestrationStore {
     readonly providerKey: ProviderKey;
     readonly assigneeHandle: string;
     readonly creatorDispatchId?: string | null;
+    readonly executionGroupId?: string | null;
+    readonly groupSeq?: number | null;
+    readonly followUpOfDispatchId?: string | null;
     readonly worktreePath?: string | null;
     readonly appThreadId?: string | null;
     readonly immediateStart?: boolean;
@@ -916,10 +993,12 @@ export class OrchestrationStore {
       this.db
         .prepare(
           `INSERT INTO orch_dispatches
-            (id, run_id, task_id, creator_dispatch_id, retry_of_dispatch_id, attempt_number, provider_key, assignee_handle, worktree_path,
+            (id, run_id, task_id, creator_dispatch_id, retry_of_dispatch_id,
+             execution_group_id, group_seq, follow_up_of_dispatch_id,
+             attempt_number, provider_key, assignee_handle, worktree_path,
              capability_hash, capability_revoked_at, status, failure_count, last_failure,
              dispatched_at, last_heartbeat_at, completed_at, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, NULL, ?, NULL, NULL, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, NULL, ?, NULL, NULL, ?)`,
         )
         .run(
           dispatchId,
@@ -927,6 +1006,9 @@ export class OrchestrationStore {
           params.taskId,
           params.creatorDispatchId ?? null,
           previous?.id ?? null,
+          params.executionGroupId ?? null,
+          params.groupSeq ?? null,
+          params.followUpOfDispatchId ?? null,
           attemptNumber,
           params.providerKey,
           params.assigneeHandle,
@@ -983,6 +1065,9 @@ export class OrchestrationStore {
             taskId: params.taskId,
             dispatchId,
             retryOfDispatchId: previous?.id ?? null,
+            executionGroupId: params.executionGroupId ?? null,
+            groupSeq: params.groupSeq ?? null,
+            followUpOfDispatchId: params.followUpOfDispatchId ?? null,
             attemptNumber,
             providerKey: params.providerKey,
           }),
@@ -1004,6 +1089,9 @@ export class OrchestrationStore {
           worktreePath: params.worktreePath ?? null,
           preamble,
           appThreadId: params.appThreadId ?? null,
+          executionGroupId: params.executionGroupId ?? null,
+          groupSeq: params.groupSeq ?? null,
+          followUpOfDispatchId: params.followUpOfDispatchId ?? null,
         };
         this.db
           .prepare(
@@ -1086,6 +1174,243 @@ export class OrchestrationStore {
       )
       .all(runId) as Record<string, unknown>[];
     return rows.map(mapDispatch);
+  }
+
+  listDispatchesByExecutionGroup(
+    executionGroupId: string,
+  ): OrchDispatchRecord[] {
+    const rows = this.db
+      .prepare(
+        'SELECT * FROM orch_dispatches WHERE execution_group_id = ? ORDER BY COALESCE(group_seq, 2147483647) ASC, created_at ASC, rowid ASC',
+      )
+      .all(executionGroupId) as Record<string, unknown>[];
+    return rows.map(mapDispatch);
+  }
+
+  // ── Execution Groups (Decoupled Task Cards on Persistent Worker) ─────────────
+
+  createExecutionGroup(params: {
+    readonly id?: string;
+    readonly runId: string;
+    readonly workflowId?: string | null;
+    readonly ownerBotId: string;
+    readonly threadId?: string | null;
+    readonly worktreePath?: string | null;
+    readonly taskIds: readonly string[];
+    readonly currentIndex?: number;
+    readonly status?: ExecutionGroupStatus;
+    readonly baselineCommitSha?: string | null;
+    readonly cardStates?: readonly ExecutionGroupCardState[];
+  }): OrchExecutionGroupRecord {
+    const id = params.id?.trim() || makeId('eg');
+    const ts = nowIso();
+    const taskIds = [...params.taskIds];
+    const currentIndex = Math.max(
+      0,
+      Math.min(params.currentIndex ?? 0, taskIds.length),
+    );
+    const status: ExecutionGroupStatus = params.status ?? 'pending';
+    const cardStates: ExecutionGroupCardState[] =
+      params.cardStates && params.cardStates.length > 0
+        ? params.cardStates.map(c => ({...c}))
+        : taskIds.map((taskId, idx) => ({
+            taskId,
+            groupSeq: idx + 1,
+            dispatchId: null,
+            checkpointId: null,
+            commitSha: null,
+            status: idx < currentIndex ? 'completed' : 'pending',
+            error: null,
+          }));
+    this.db
+      .prepare(
+        `INSERT INTO orch_execution_groups
+          (id, run_id, workflow_id, owner_bot_id, thread_id, worktree_path,
+           task_ids_json, current_index, status, baseline_commit_sha, card_states_json,
+           created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        params.runId,
+        params.workflowId ?? null,
+        params.ownerBotId,
+        params.threadId ?? null,
+        params.worktreePath ?? null,
+        JSON.stringify(taskIds),
+        currentIndex,
+        status,
+        params.baselineCommitSha ?? null,
+        JSON.stringify(cardStates),
+        ts,
+        ts,
+      );
+    return this.getExecutionGroup(id)!;
+  }
+
+  getExecutionGroup(groupId: string): OrchExecutionGroupRecord | null {
+    const row = this.db
+      .prepare('SELECT * FROM orch_execution_groups WHERE id = ?')
+      .get(groupId) as Record<string, unknown> | undefined;
+    return row ? mapExecutionGroup(row) : null;
+  }
+
+  listExecutionGroups(runId: string): OrchExecutionGroupRecord[] {
+    const rows = this.db
+      .prepare(
+        'SELECT * FROM orch_execution_groups WHERE run_id = ? ORDER BY created_at ASC, rowid ASC',
+      )
+      .all(runId) as Record<string, unknown>[];
+    return rows.map(mapExecutionGroup);
+  }
+
+  findExecutionGroupByThread(
+    threadId: string,
+  ): OrchExecutionGroupRecord | null {
+    const row = this.db
+      .prepare(
+        'SELECT * FROM orch_execution_groups WHERE thread_id = ? ORDER BY updated_at DESC, rowid DESC LIMIT 1',
+      )
+      .get(threadId) as Record<string, unknown> | undefined;
+    return row ? mapExecutionGroup(row) : null;
+  }
+
+  updateExecutionGroup(
+    groupId: string,
+    patch: {
+      readonly threadId?: string | null;
+      readonly worktreePath?: string | null;
+      readonly currentIndex?: number;
+      readonly status?: ExecutionGroupStatus;
+      readonly baselineCommitSha?: string | null;
+      readonly cardStates?: readonly ExecutionGroupCardState[];
+    },
+  ): OrchExecutionGroupRecord | null {
+    return this.withImmediateTxn(() => {
+      const existing = this.getExecutionGroup(groupId);
+      if (!existing) return null;
+      const nextThreadId =
+        patch.threadId !== undefined ? patch.threadId : existing.threadId;
+      const nextWorktreePath =
+        patch.worktreePath !== undefined
+          ? patch.worktreePath
+          : existing.worktreePath;
+      const nextIndex =
+        patch.currentIndex !== undefined
+          ? Math.max(0, Math.min(patch.currentIndex, existing.taskIds.length))
+          : existing.currentIndex;
+      const nextStatus = patch.status ?? existing.status;
+      const nextBaseline =
+        patch.baselineCommitSha !== undefined
+          ? patch.baselineCommitSha
+          : existing.baselineCommitSha;
+      const nextCardStates = patch.cardStates ?? existing.cardStates;
+      const ts = nowIso();
+      this.db
+        .prepare(
+          `UPDATE orch_execution_groups
+             SET thread_id = ?,
+                 worktree_path = ?,
+                 current_index = ?,
+                 status = ?,
+                 baseline_commit_sha = ?,
+                 card_states_json = ?,
+                 updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(
+          nextThreadId,
+          nextWorktreePath,
+          nextIndex,
+          nextStatus,
+          nextBaseline,
+          JSON.stringify(nextCardStates),
+          ts,
+          groupId,
+        );
+      return this.getExecutionGroup(groupId);
+    });
+  }
+
+  /**
+   * Re-opens a task whose active dispatch was suspended on a worker escalation,
+   * revoking the paused dispatch without incrementing failure_count / circuit breaker
+   * so the ExecutionGroup can cleanly resume the exact same task after resolution.
+   */
+  reopenSuspendedTaskForResume(
+    taskId: string,
+    suspendedDispatchId: string,
+  ): boolean {
+    return this.withImmediateTxn(() => {
+      const task = this.getTask(taskId);
+      const dispatch = this.getDispatch(suspendedDispatchId);
+      if (
+        !task ||
+        !dispatch ||
+        dispatch.taskId !== task.id ||
+        (dispatch.status !== 'dispatched' && dispatch.status !== 'pending')
+      ) {
+        return false;
+      }
+      const ts = nowIso();
+      this.db
+        .prepare(
+          `UPDATE orch_dispatches
+              SET status='failed',
+                  completed_at=COALESCE(completed_at, ?),
+                  capability_revoked_at=COALESCE(capability_revoked_at, ?),
+                  last_failure=COALESCE(last_failure, 'suspended_escalation_resumed')
+            WHERE id=? AND status IN ('pending','dispatched')`,
+        )
+        .run(ts, ts, suspendedDispatchId);
+      this.db
+        .prepare(
+          `UPDATE orch_tasks
+              SET status='ready',
+                  completed_at=NULL
+            WHERE id=? AND status='dispatched'`,
+        )
+        .run(taskId);
+      return true;
+    });
+  }
+
+  advanceExecutionGroup(
+    groupId: string,
+    params: {
+      readonly cardState?: ExecutionGroupCardState;
+      readonly nextIndex?: number;
+      readonly status?: ExecutionGroupStatus;
+    } = {},
+  ): OrchExecutionGroupRecord | null {
+    return this.withImmediateTxn(() => {
+      const existing = this.getExecutionGroup(groupId);
+      if (!existing) return null;
+      const nextCards = existing.cardStates.map(card =>
+        params.cardState && card.taskId === params.cardState.taskId
+          ? {...params.cardState}
+          : {...card},
+      );
+      const nextIndex =
+        params.nextIndex !== undefined
+          ? Math.max(0, Math.min(params.nextIndex, existing.taskIds.length))
+          : Math.min(existing.currentIndex + 1, existing.taskIds.length);
+      const nextStatus: ExecutionGroupStatus =
+        params.status ??
+        (nextIndex >= existing.taskIds.length ? 'completed' : 'running');
+      const ts = nowIso();
+      this.db
+        .prepare(
+          `UPDATE orch_execution_groups
+             SET current_index = ?,
+                 status = ?,
+                 card_states_json = ?,
+                 updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(nextIndex, nextStatus, JSON.stringify(nextCards), ts, groupId);
+      return this.getExecutionGroup(groupId);
+    });
   }
 
   recordHeartbeat(params: {

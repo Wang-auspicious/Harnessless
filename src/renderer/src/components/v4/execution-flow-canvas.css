@@ -53,6 +53,10 @@
   font-weight: 600;
 }
 
+.eflow-crumb-item.is-group-drill {
+  max-width: 340px;
+}
+
 .eflow-crumb-sep {
   color: var(--ws-ink-muted);
   font-size: 12px;
@@ -343,6 +347,57 @@
 .eflow-card.is-selected {
   border-color: #3b82f6;
   box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.18);
+}
+
+.eflow-card.is-drilldown-entry {
+  border-color: color-mix(in srgb, var(--ws-accent) 62%, var(--ws-border-strong));
+  background: color-mix(in srgb, var(--ws-accent) 5%, var(--ws-surface-raised));
+}
+
+:root[data-theme='dark'] body.studio .eflow-card.is-drilldown-entry {
+  border-color: color-mix(in srgb, var(--ws-accent) 70%, var(--ws-border-strong));
+  background: color-mix(in srgb, var(--ws-accent) 12%, var(--ws-surface-active));
+}
+
+.eflow-card.is-drilldown-entry.is-selected,
+:root[data-theme='dark'] body.studio .eflow-card.is-drilldown-entry.is-selected {
+  border-color: var(--ws-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ws-accent) 22%, transparent);
+}
+
+.eflow-card.is-drilldown-entry .eflow-stage-pill,
+.eflow-card[data-execution-group] .eflow-stage-pill {
+  max-width: calc(100% - 108px);
+}
+
+.eflow-entry-badge,
+.eflow-group-pill {
+  position: absolute;
+  top: -11px;
+  right: 10px;
+  max-width: 82px;
+  padding: 1px 7px;
+  border-radius: var(--ws-radius-pill);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  letter-spacing: 0.01em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.eflow-entry-badge {
+  border: 1px solid color-mix(in srgb, var(--ws-accent) 36%, transparent);
+  background: color-mix(in srgb, var(--ws-accent) 12%, var(--ws-surface-raised));
+  color: var(--ws-accent);
+}
+
+.eflow-group-pill {
+  font-family: var(--ws-font-mono);
+  border: 1px solid var(--ws-border-strong);
+  background: var(--ws-surface-soft);
+  color: var(--ws-ink-secondary);
 }
 
 .eflow-card.is-status-skipped {

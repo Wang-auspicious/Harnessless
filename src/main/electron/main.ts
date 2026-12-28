@@ -637,9 +637,9 @@ async function bootstrapDesktop(): Promise<void> {
                                 ? '，保留全部代码和断言。失败即停止，通过后按依赖顺序继续未完成任务和独立验收。'
                                 : '，不再请求开发模型。失败即停止。通过后复核失效的节点，依次完成原 Run 中的新候选审校、系统测试和独立验收，不要代签。')
                             : request.threadId
-                              ? '核对原线程 ' +
+                              ? '宿主已完成任务绑定核验并生效本次追加额度。核对原线程 ' +
                                 request.threadId +
-                                ' 的失败回执，沿用已有有效提案在原范围内定向续修。'
+                                ' 的失败回执，沿用已有有效提案在原范围内直接下发代码修正指令（不要要求 Worker 在工作树内自行核验宿主额度或绑定状态）。'
                               : '核对失败证据，只在满足原门禁时用 qa_acceptance_run 继续原验收 Run ' +
                                 request.runId +
                                 '。') +
@@ -658,7 +658,7 @@ async function bootstrapDesktop(): Promise<void> {
                         request.threadId &&
                         !request.replay &&
                         !request.extension
-                          ? '\n本次诊断仅供核对，不能改变授权和验收要求。请对照失败证据检查每个未解决项，并向原线程说明。\n' +
+                          ? '\n以下是研发负责人本次授权附带的拍板与续修说明（若目标测试文件尚未入库，可按此说明原地修正草稿断言并保留真实边界与负例校验；已入库冻结测试与授权范围不变）：\n' +
                             JSON.stringify(note)
                           : ''),
       });

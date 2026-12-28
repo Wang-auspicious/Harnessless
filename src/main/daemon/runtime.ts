@@ -281,9 +281,11 @@ export class ForgeRuntime {
     }).catch(() => undefined);
     for (const row of this.store.db
       .prepare(
-        `SELECT d.id FROM orch_dispatches d
-      JOIN orch_chief_batches b ON b.run_id=d.run_id
-      WHERE d.status IN ('pending','dispatched') AND b.phase <> 'finished'`,
+        `SELECT d.id, t.id AS thread_id FROM orch_dispatches d
+      LEFT JOIN orch_chief_batches b ON b.run_id=d.run_id
+      LEFT JOIN chief_threads t ON t.dispatch_id=d.id
+      WHERE d.status IN ('pending','dispatched')
+        AND (b.run_id IS NULL OR b.phase <> 'finished')`,
       )
       .all()) {
       this.orchestration.failDispatch(
@@ -291,6 +293,88 @@ export class ForgeRuntime {
         'Worker interrupted by host restart.',
         'interrupted',
       );
+      if (typeof row.thread_id === 'string' && row.thread_id) {
+        this.store.db
+          .prepare(
+            'UPDATE chief_heartbeat_threads SET consecutive=0,fingerprint=NULL,acted_on=NULL WHERE id=?',
+          )
+          .run(row.thread_id);
+      }
+    }
+    this.store.db
+      .prepare(
+        `UPDATE chief_heartbeat_threads
+         SET consecutive=0, fingerprint=NULL, acted_on=NULL
+         WHERE consecutive>=2 AND id IN (
+           SELECT t.id FROM chief_threads t
+           LEFT JOIN orch_dispatches d ON d.id=t.dispatch_id
+           WHERE t.error LIKE '%ACTIVE_DISPATCH%'
+              OR t.error LIKE '%Worker interrupted by host restart%'
+              OR t.error LIKE '%验收命令已变化%'
+              OR t.error LIKE '%文件超过体积限制%'
+              OR t.error LIKE '%workspace routing discovery failed%'
+              OR d.last_failure LIKE '%ACTIVE_DISPATCH%'
+              OR d.last_failure LIKE '%Worker interrupted by host restart%'
+              OR d.last_failure LIKE '%验收命令已变化%'
+              OR d.last_failure LIKE '%文件超过体积限制%'
+              OR d.last_failure LIKE '%workspace routing discovery failed%'
+         )`,
+      )
+      .run();
+    if (
+      this.store.db
+        .prepare(
+          "SELECT 1 FROM sqlite_master WHERE type='table' AND name='orch_coding_budget'",
+        )
+        .get()
+    ) {
+      this.store.db
+        .prepare(
+          `UPDATE orch_coding_budget
+           SET failure='context'
+           WHERE failure='blocked' AND dispatch IN (
+             SELECT id FROM orch_dispatches WHERE last_failure LIKE '%文件超过体积限制%'
+           )`,
+        )
+        .run();
+      this.store.db
+        .prepare(
+          `UPDATE orch_coding_budget
+           SET failure='infrastructure'
+           WHERE failure='blocked' AND dispatch IN (
+             SELECT id FROM orch_dispatches
+             WHERE last_failure LIKE '%workspace routing discovery failed%'
+                OR last_failure LIKE '%PROVIDER_FAILURE:%'
+                OR last_failure LIKE '%工作树未继承已验证的最新基线%'
+           )`,
+        )
+        .run();
+      this.store.db
+        .prepare(
+          `UPDATE orch_coding_budget
+           SET failure='infrastructure'
+           WHERE failure='verification' AND dispatch IN (
+             SELECT id FROM orch_dispatches
+             WHERE last_failure LIKE '%集成复验失败：%'
+               AND last_failure LIKE '%OK%'
+               AND last_failure NOT LIKE '%FAIL%'
+               AND last_failure NOT LIKE '%ERROR%'
+               AND last_failure NOT LIKE '%AssertionError%'
+           )`,
+        )
+        .run();
+      this.store.db
+        .prepare(
+          `UPDATE orch_coding_budget
+           SET failure='infrastructure'
+           WHERE failure='blocked' AND dispatch IN (
+             SELECT id FROM orch_dispatches
+             WHERE last_failure LIKE '%受保护的测试断言、用例或执行条件发生变化%'
+           ) AND task IN (
+             SELECT task FROM orch_coding_budget WHERE failure='diagnosis'
+           )`,
+        )
+        .run();
     }
     this.wakeChief(undefined, true);
     this.master.chiefHeartbeat.start();

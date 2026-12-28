@@ -1,4 +1,5 @@
 import {
+  SchemaError,
   dslArray,
   dslInteger,
   dslBoolean,
@@ -7,8 +8,24 @@ import {
   dslObject,
   dslOptional,
   dslString,
+  type Schema,
   type Validated,
 } from '../core/schema-dsl.ts';
+
+function dslExactString(max: number, min = 0): Schema<string> {
+  return {
+    json: {type: 'string', maxLength: max, minLength: min},
+    parse(value, path = '$') {
+      if (typeof value !== 'string') {
+        throw new SchemaError(`${path}: expected string`);
+      }
+      if (value.length > max || value.length < min) {
+        throw new SchemaError(`${path}: invalid text length (${min}..${max})`);
+      }
+      return value;
+    },
+  };
+}
 
 export const MAX_LOCAL_ASSIGNMENTS = 16;
 const title = dslString(240, 1);
@@ -423,6 +440,67 @@ export const chiefToolSchemas = {
     recommendedOptionId: dslIdentifier,
     reversibility: dslChoice('one_way', 'two_way'),
   }),
+  spec_amend_runtime: dslObject(
+    {
+      workflowId: dslIdentifier,
+      summary: title,
+      modifiedReqIds: dslArray(
+        dslString(64, 1, /^REQ-[A-Za-z0-9_-]+$/i),
+        0,
+        32,
+      ),
+      addedReqIds: dslOptional(
+        dslArray(dslString(64, 1, /^REQ-[A-Za-z0-9_-]+$/i), 0, 32),
+      ),
+      removedReqIds: dslOptional(
+        dslArray(dslString(64, 1, /^REQ-[A-Za-z0-9_-]+$/i), 0, 32),
+      ),
+      patches: dslArray(
+        dslObject({
+          relPath: dslString(256, 1),
+          beforeExcerpt: dslExactString(16000, 1),
+          afterExcerpt: dslExactString(16000, 0),
+        }),
+        1,
+        24,
+      ),
+      approvedBy: dslOptional(
+        dslObject({
+          id: dslString(120, 1),
+          name: dslString(120, 1),
+          kind: dslChoice('agent'),
+        }),
+      ),
+      triggerQuestionId: dslOptional(dslIdentifier),
+    },
+    ['addedReqIds', 'removedReqIds', 'approvedBy', 'triggerQuestionId'],
+  ),
+  spec_history_list: dslObject({
+    workflowId: dslIdentifier,
+  }),
+  spec_amend_rollback: dslObject(
+    {
+      workflowId: dslIdentifier,
+      targetAmendmentId: dslOptional(dslIdentifier),
+      targetRevision: dslOptional(dslInteger(1, 100000)),
+      targetSpecRefSha: dslOptional(dslString(64, 7, /^[0-9a-f]{7,64}$/i)),
+      reason: dslOptional(dslString(500, 1)),
+      approvedBy: dslOptional(
+        dslObject({
+          id: dslString(120, 1),
+          name: dslString(120, 1),
+          kind: dslChoice('agent'),
+        }),
+      ),
+    },
+    [
+      'targetAmendmentId',
+      'targetRevision',
+      'targetSpecRefSha',
+      'reason',
+      'approvedBy',
+    ],
+  ),
 } as const;
 
 export type ChiefToolName = keyof typeof chiefToolSchemas;
