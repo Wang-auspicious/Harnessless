@@ -1,5 +1,12 @@
 import type {TurnNoticeKind, TurnNoticeRecord} from './v4-types.ts';
 
+export function isHardCeilingFailure(kind: unknown, reason: unknown): boolean {
+  return (
+    kind === 'hard_ceiling_timeout' ||
+    (typeof reason === 'string' && /\bhard ceiling exceeded\b/i.test(reason))
+  );
+}
+
 const VALID_NOTICE_KINDS = new Set<TurnNoticeKind>([
   'usage_limit',
   'rate_limit',

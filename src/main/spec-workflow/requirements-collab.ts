@@ -1,11 +1,12 @@
 import {previousNativeSelection} from '../session/previous-native-selection.ts';
 import {currentRepository} from '../persistence/project-identity.ts';
-import {requestedDelivery} from './user-input.ts';
+import {progressInquiry, requestedDelivery} from './user-input.ts';
+import {isHardCeilingFailure} from '../../shared/turn-notice-classifier.ts';
+import {currentSpecificationApproved} from './change-package-documents.ts';
+import {reviewResumePoint} from './draft-document-gate.ts';
+import {interruptedCheckout, interruptedDraftAuthor} from './draft-restart.ts';
 import {
-  currentSpecificationApproved,
-  reviewDocuments,
-} from './change-package-documents.ts';
-import {
+  beginWorkflowScope,
   inWorkflowScope,
   sessionWorkflowScope,
 } from '../session/workflow-scope.ts';
@@ -31,6 +32,7 @@ import type {
 } from '../../shared/v4-types.ts';
 import {
   buildJournalItemKey,
+  ownsDecisionContinuation,
   type SessionJournalEntry,
   type SessionTurnSnapshot,
   type TurnFailureReasonKind,
@@ -887,6 +889,25 @@ export class RequirementsCollabEngine {
       const sourcePost = this.mapPostRow(sourceRow);
       const sourcePostId = sourcePost.id;
       const turnId = existingTurn?.turnId ?? sourcePostId;
+      const prior = existingTurn ?? this.chief.journalStore.getTurn(turnId);
+      if (
+        prior?.errorKind === 'runtime_restarted' &&
+        this.chief.journalStore
+          .listTurnEntries(turnId, prior.attemptId)
+          .some(ownsDecisionContinuation)
+      )
+        throw new ForgeError(
+          'CONFLICT',
+          'The decision owns this continuation. Resolve the pending card or follow its recorded response.',
+          409,
+        );
+      if (isHardCeilingFailure(prior?.errorKind, prior?.errorReason)) {
+        throw new ForgeError(
+          'VALIDATION_ERROR',
+          'Native request hard ceiling exceeded',
+          409,
+        );
+      }
       const updatedAt = nowIso();
 
       if (noticeRow) {
@@ -2600,6 +2621,7 @@ export class RequirementsCollabEngine {
     entryId: string,
     choice: {optionId?: string; label?: string; rationale?: string},
     composerRun?: ConversationRunOptions,
+    continueSession = true,
   ) {
     return this.store.atomic(() => {
       const journal = this.chief.journalStore;
@@ -2612,6 +2634,10 @@ export class RequirementsCollabEngine {
         return null;
       if (
         prompt.supersededByAttemptId !== null ||
+        (prompt.status === 'pending' &&
+          !journal
+            .pendingDecisions(sessionId, prompt.channelId)
+            .some(d => d.entryId === entryId)) ||
         !['pending', 'resolved'].includes(prompt.status)
       )
         throw new ForgeError('CONFLICT', 'Decision no longer active', 409);
@@ -2650,6 +2676,7 @@ export class RequirementsCollabEngine {
         )
       )
         throw new ForgeError('CONFLICT', 'Decision workflow changed', 409);
+      if (!continueSession) return result;
       const content = [
         '决策确认：' + String(payload.chosenLabel),
         payload.question ? '问题：' + String(payload.question) : '',
@@ -2712,7 +2739,10 @@ export class RequirementsCollabEngine {
     });
   }
 
-  resumeInterruptedReviews(turns: readonly SessionTurnSnapshot[]) {
+  async resumeInterruptedReviews(
+    turns: readonly SessionTurnSnapshot[],
+    runtime?: Parameters<typeof interruptedDraftAuthor>[0],
+  ) {
     for (const turn of turns) {
       try {
         const {sessionId, channelId, sourcePostId, turnId, attemptId} = turn;
@@ -2720,69 +2750,231 @@ export class RequirementsCollabEngine {
         if (
           turn.errorKind !== 'runtime_restarted' ||
           attemptId !== 1 ||
-          turnId !== sourcePostId ||
-          journal.getTurn(turnId)?.state !== 'interrupted' ||
-          this.chief.turnMachine.getActiveTurn(sessionId, channelId) ||
-          journal.pendingDecisions(sessionId, channelId).length
+          turnId !== sourcePostId
         )
           continue;
         const entries = journal.listTurnEntries(turnId, attemptId);
-        const last = entries.findLast(e =>
-          ['tool_call', 'native_prompt', 'decision_prompt'].includes(e.kind),
+        if (entries.some(ownsDecisionContinuation)) continue;
+        const last = entries.findLast(
+          e =>
+            e.kind === 'tool_call' &&
+            e.payload.tool === 'spec_workflow_run' &&
+            (e.payload.input as {action?: string} | undefined)?.action ===
+              'review',
         );
         const input = last?.payload.input as
           {action?: string; workflowId?: string} | undefined;
-        if (
-          last?.kind !== 'tool_call' ||
-          last.payload.tool !== 'spec_workflow_run' ||
-          input?.action !== 'review' ||
-          !input.workflowId
-        )
-          continue;
-        const session = this.store.v4.getSessionOrThrow(sessionId);
-        const repo = this.store.getRepository(session.repoId);
-        if (
-          session.sessionKind !== 'workspace' ||
-          session.permissionMode !== 'auto' ||
-          !repo ||
-          !currentRepository(this.store, repo)
-        )
-          continue;
-        const row = this.db
-          .prepare(
-            'SELECT record_json FROM req_spec_workflows WHERE id=? AND workspace_path=?',
-          )
-          .get(input.workflowId, session.workspacePath);
+        if (input?.action !== 'review' || !input.workflowId) continue;
+        const query = this.db.prepare(
+          'SELECT record_json FROM req_spec_workflows WHERE id=?',
+        );
+        const row = query.get(input.workflowId);
         if (!row) continue;
         const wf: StoredWorkflow = JSON.parse(String(row.record_json));
-        const r = wf.reviewRounds.at(-1);
         if (
-          !r ||
-          r.outcome !== 'approved' ||
-          !r.panelComplete ||
-          r.startedAt < last.createdAt ||
-          r.completedAt > last.updatedAt ||
-          wf.repoId !== session.repoId ||
+          wf.id !== input.workflowId ||
           wf.userInput?.sessionId !== sessionId ||
           wf.userInput.channelId !== channelId ||
-          wf.pendingReview ||
-          wf.pendingAnnotationFreeze ||
-          !['drafting', 'awaiting_human'].includes(wf.status) ||
-          !inWorkflowScope(this.store, sessionId, session.repoId)(wf) ||
-          !availableWorkflow(wf) ||
-          !requestedDelivery(this.db, wf, sourcePostId) ||
-          !currentSpecificationApproved(wf) ||
-          sha256Canonical(reviewDocuments(wf)) !== r.documentDigest
+          !['drafting', 'changes_requested', 'awaiting_human'].includes(
+            wf.status,
+          )
         )
           continue;
-        this.retrySessionTurn(sessionId, {noticePostId: sourcePostId});
+        const canResume = () => {
+          const current = journal.getTurn(turnId);
+          const session = this.store.v4.getSessionOrThrow(sessionId);
+          const repo = this.store.getRepository(session.repoId);
+          return (
+            current?.state === 'interrupted' &&
+            current.errorKind === 'runtime_restarted' &&
+            current.attemptId === attemptId &&
+            current.sessionId === sessionId &&
+            current.channelId === channelId &&
+            current.sourcePostId === sourcePostId &&
+            !this.chief.turnMachine.getActiveTurn(sessionId, channelId) &&
+            !journal.pendingDecisions(sessionId, channelId).length &&
+            session.sessionKind === 'workspace' &&
+            session.permissionMode === 'auto' &&
+            wf.repoId === session.repoId &&
+            !!repo &&
+            workspacePathKey(wf.workspacePath) ===
+              workspacePathKey(session.workspacePath) &&
+            workspacePathKey(wf.workspacePath) ===
+              workspacePathKey(repo.localPath) &&
+            currentRepository(this.store, repo) &&
+            inWorkflowScope(this.store, sessionId, session.repoId)(wf) &&
+            availableWorkflow(wf) &&
+            requestedDelivery(this.db, wf, sourcePostId)
+          );
+        };
+        if (!canResume()) continue;
+        const review = reviewResumePoint(wf, entries);
+        const author =
+          !review &&
+          runtime &&
+          last?.status === 'completed' &&
+          last.payload.ok !== false
+            ? await interruptedDraftAuthor(runtime, turn, wf, entries)
+            : undefined;
+        const r = author ? wf.reviewRounds.at(-1) : review;
+        if (
+          !r ||
+          (r.outcome === 'approved' && !currentSpecificationApproved(wf))
+        )
+          continue;
+        if (
+          author &&
+          (!canResume() || query.get(wf.id)?.record_json !== row.record_json)
+        )
+          continue;
+        const choice = journal.repairDecision(
+          sessionId,
+          channelId,
+          wf.id,
+          r.round,
+        );
+        if (choice === 'pending' || choice === 'pause') continue;
+        if (
+          !sessionWorkflowScope(this.store, sessionId) &&
+          wf.userInput.versions[0]?.messageId === sourcePostId
+        )
+          beginWorkflowScope(
+            this.store,
+            sessionId,
+            sourcePostId,
+            wf.rawRequest,
+            wf,
+          );
+        this.store.atomic(() => {
+          if (author) {
+            const claimed = this.db
+              .prepare(
+                `UPDATE chief_threads SET status='ready',error=NULL,updated_at=? WHERE id=? AND status='paused'
+              AND operation IS NULL AND error=? AND (SELECT max(id) FROM chief_thread_events WHERE thread_id=?)=?`,
+              )
+              .run(
+                nowIso(),
+                author.threadId,
+                interruptedCheckout,
+                author.threadId,
+                author.event,
+              );
+            if (!claimed.changes) return;
+            this.db
+              .prepare(
+                "INSERT INTO chief_thread_events(thread_id,kind,data_json,created_at) VALUES(?,'worker-failed',?,?)",
+              )
+              .run(
+                author.threadId,
+                JSON.stringify({
+                  workerId: author.workerId,
+                  reason: 'runtime_restarted',
+                  requestEvent: author.event,
+                }),
+                nowIso(),
+              );
+          }
+          const result = this.retrySessionTurn(sessionId, {
+            noticePostId: sourcePostId,
+          });
+          const entry = journal.appendEntry({
+            sessionId,
+            channelId,
+            turnId,
+            attemptId: result.attemptId,
+            kind: 'dispatch_notice',
+            itemKey: buildJournalItemKey(
+              'dispatch_notice',
+              'workflow-restart',
+              wf.id,
+              r.round,
+            ),
+            payload: {
+              event: 'workflow-restart',
+              workflowId: wf.id,
+              round: r.round,
+              stage: r.reviewStage,
+              outcome: r.outcome,
+              ...(author
+                ? {interruptedAuthor: author}
+                : {documentDigest: r.documentDigest}),
+              content: author
+                ? '已核对文档、工作树和中断的无工具请求，管家将从原作者的未完成修订继续。'
+                : '已核对重启前的独立评审回执，管家将从当前阶段继续。',
+            },
+          });
+          this.store.afterCommit(() =>
+            this.publish({type: 'session.journal.entry', sessionId, entry}),
+          );
+        });
       } catch (error) {
         console.error('Unable to restore interrupted review', error);
       }
     }
   }
 
-  resumeQueuedDecisions(sessionId?: string) {
+  private decisionDeliveryReady(
+    sessionId: string,
+    channelId: string,
+    postId: string,
+  ) {
+    if (this.chief.turnMachine.getActiveTurn(sessionId, channelId))
+      return false;
+    const journal = this.chief.journalStore;
+    const previous = journal.getTurn(postId);
+    if (previous) {
+      if (
+        previous.state !== 'interrupted' ||
+        previous.errorKind !== 'runtime_restarted' ||
+        previous.attemptId !== 1 ||
+        previous.sessionId !== sessionId ||
+        previous.channelId !== channelId ||
+        previous.sourcePostId !== postId ||
+        previous.stepCount ||
+        journal
+          .listTurnEntries(postId, 1)
+          .some(e => e.kind !== 'turn_interrupted')
+      )
+        return false;
+      const tables = this.db
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('native_attempts','v4_chief_tool_calls')",
+        )
+        .all();
+      for (const table of tables) {
+        const statement =
+          table.name === 'native_attempts'
+            ? 'SELECT 1 FROM native_attempts WHERE operation=? LIMIT 1'
+            : 'SELECT 1 FROM v4_chief_tool_calls WHERE post_id=? LIMIT 1';
+        if (this.db.prepare(statement).get(postId)) return false;
+      }
+    }
+    const later = this.db
+      .prepare(
+        `SELECT p.content,p.attachments_json,json_extract(j.payload_json,'$.decisionEntryId') AS decision
+       FROM v4_visible_channel_posts p LEFT JOIN session_journal_entries j
+       ON j.turn_id=p.id AND j.session_id=p.session_id AND j.channel_id=p.channel_id AND j.kind='user_message' AND j.attempt_id=0
+       WHERE p.session_id=? AND p.channel_id=? AND p.author_kind='human'
+       AND p.rowid>(SELECT rowid FROM v4_visible_channel_posts WHERE id=?)`,
+      )
+      .all(sessionId, channelId, postId);
+    return later.every(row => {
+      if (!row.decision)
+        return progressInquiry(row.content, row.attachments_json);
+      const d = journal.getEntryById(String(row.decision));
+      return (
+        d?.sessionId === sessionId &&
+        d.channelId === channelId &&
+        d.kind === 'decision_prompt' &&
+        d.status === 'resolved' &&
+        d.supersededByAttemptId === null &&
+        d.payload.decidedBy === 'user' &&
+        d.payload.chosenOptionId !== 'pause'
+      );
+    });
+  }
+
+  resumeQueuedDecisions(sessionId?: string, entryId?: string) {
     const rows = this.db
       .prepare(
         `SELECT q.session_id,q.channel_id,q.post_id FROM v4_collab_unread_queue q
@@ -2790,13 +2982,16 @@ export class RequirementsCollabEngine {
       JOIN session_journal_entries j ON j.turn_id=q.post_id AND j.session_id=q.session_id AND j.channel_id=q.channel_id
       JOIN session_journal_entries d ON d.entry_id=json_extract(j.payload_json,'$.decisionEntryId') AND d.session_id=j.session_id AND d.channel_id=j.channel_id
       WHERE j.kind='user_message' AND d.kind='decision_prompt' AND d.status='resolved' AND d.superseded_by_attempt_id IS NULL
-      AND NOT EXISTS(SELECT 1 FROM v4_visible_channel_posts later WHERE later.session_id=p.session_id AND later.channel_id=p.channel_id AND later.rowid>p.rowid AND later.author_kind='human' AND NOT EXISTS(
-      SELECT 1 FROM session_journal_entries z WHERE z.turn_id=later.id AND z.kind='user_message' AND json_extract(z.payload_json,'$.decisionEntryId') IS NOT NULL))
       AND q.target_agent_id='chief-supervisor' AND q.status='queued' AND (? IS NULL OR q.session_id=?)
-      AND NOT EXISTS(SELECT 1 FROM session_turns t WHERE t.turn_id=q.post_id)
+      AND (? IS NULL OR d.entry_id=?)
       ORDER BY q.rowid`,
       )
-      .all(sessionId ?? null, sessionId ?? null);
+      .all(
+        sessionId ?? null,
+        sessionId ?? null,
+        entryId ?? null,
+        entryId ?? null,
+      );
     for (const row of rows) {
       const id = String(row.session_id);
       if (this.chief.turnMachine.getActiveTurn(id, String(row.channel_id)))
@@ -3446,19 +3641,21 @@ export class RequirementsCollabEngine {
 
       const errorKind: TurnFailureReasonKind = stoppedByUser
         ? 'user_stopped'
-        : idleTimedOut
-          ? 'idle_timeout'
-          : notice.kind === 'usage_limit'
-            ? 'usage_limit'
-            : notice.kind === 'auth'
-              ? 'auth_error'
-              : notice.kind === 'model_unavailable'
-                ? 'model_unavailable'
-                : error instanceof SessionTransportUnavailable
-                  ? 'transport_unavailable'
-                  : notice.retryable
-                    ? 'transient_error'
-                    : 'unknown_error';
+        : isHardCeilingFailure(notice.errorType, reason)
+          ? 'hard_ceiling_timeout'
+          : idleTimedOut
+            ? 'idle_timeout'
+            : notice.kind === 'usage_limit'
+              ? 'usage_limit'
+              : notice.kind === 'auth'
+                ? 'auth_error'
+                : notice.kind === 'model_unavailable'
+                  ? 'model_unavailable'
+                  : error instanceof SessionTransportUnavailable
+                    ? 'transport_unavailable'
+                    : notice.retryable
+                      ? 'transient_error'
+                      : 'unknown_error';
 
       // Preserve ONLY the current attempt's tool calls from the single journal.
       const attemptEntries = this.chief.journalStore.listTurnEntries(
@@ -3538,6 +3735,7 @@ export class RequirementsCollabEngine {
         noticePostId = noticePost.id;
         const markDone =
           stoppedByUser ||
+          errorKind === 'hard_ceiling_timeout' ||
           notice.kind === 'usage_limit' ||
           notice.kind === 'model_unavailable' ||
           notice.kind === 'auth';
@@ -3555,7 +3753,8 @@ export class RequirementsCollabEngine {
       this.chief.turnMachine.failTurn(turnId, attemptId, {
         reason: notice.details || reason,
         kind: errorKind,
-        retryable: Boolean(notice.retryable),
+        retryable:
+          errorKind !== 'hard_ceiling_timeout' && Boolean(notice.retryable),
         hint: notice.hint,
         postId: noticePostId,
       });
@@ -3638,9 +3837,11 @@ export class RequirementsCollabEngine {
           !d ||
           d.kind !== 'decision_prompt' ||
           d.status !== 'resolved' ||
+          d.payload.decidedBy !== 'user' ||
           d.supersededByAttemptId !== null ||
           d.sessionId !== sessionId ||
           d.channelId !== item.channelId ||
+          !this.decisionDeliveryReady(sessionId, item.channelId, item.postId) ||
           !this.decisionScopeMatches(
             sessionId,
             d.channelId,
@@ -3658,6 +3859,15 @@ export class RequirementsCollabEngine {
       if (!claim.changes) continue;
 
       if (item.targetAgentId === 'chief-supervisor') {
+        const prior = this.chief.journalStore.getTurn(item.postId);
+        if (isHardCeilingFailure(prior?.errorKind, prior?.errorReason)) {
+          this.db
+            .prepare(
+              "UPDATE v4_collab_unread_queue SET status='done',processed_at=? WHERE id=?",
+            )
+            .run(nowIso(), item.id);
+          continue;
+        }
         const source = this.db
           .prepare(
             'SELECT * FROM v4_collab_posts WHERE id=? AND channel_id=? AND session_id=?',
@@ -3999,6 +4209,7 @@ export class RequirementsCollabEngine {
           });
         const markDone =
           Boolean(item.quickChatSource) ||
+          isHardCeilingFailure(notice.errorType, notice.details) ||
           notice.kind === 'interrupted' ||
           notice.kind === 'usage_limit' ||
           notice.kind === 'model_unavailable' ||

@@ -793,6 +793,13 @@ test('only a newer completed dependency with matching frozen identity reopens a 
     assert.equal(state.reason, null);
     assert.equal(state.remaining.task, 8);
     assert.equal(state.remaining.workflow, 77);
+    db.exec(
+      "UPDATE orch_dispatches SET capability_revoked_at=NULL WHERE id='producer'",
+    );
+    assert.equal(codingBudget(db, b.id)?.reason, 'NO_PROGRESS');
+    db.exec(
+      "UPDATE orch_dispatches SET capability_revoked_at='2026-01-03' WHERE id='producer'",
+    );
     assert.equal(
       db
         .prepare(
@@ -807,6 +814,153 @@ test('only a newer completed dependency with matching frozen identity reopens a 
     assert.equal(codingBudget(db, b.id)?.reason, 'NO_PROGRESS');
   } finally {
     db.close();
+  }
+});
+
+test('independent runs reopen a frozen consumer only for an exact, newly verified upstream file', () => {
+  for (const [file, consumer, kind] of [
+    ['index.html', 'theme.css', 'SCOPE_CONFLICT'],
+    ['src/parse.mjs', 'src/store.mjs', 'MISSING_SOURCE_FILE'],
+  ] as const) {
+    const db = new DatabaseSync(':memory:');
+    try {
+      const orch = new OrchestrationStore(db);
+      initChiefThreadSchema(db);
+      db.exec(
+        "CREATE TABLE v4_master_sessions(id TEXT PRIMARY KEY); INSERT INTO v4_master_sessions VALUES('s')",
+      );
+      orch.qualityAdmission = () => {};
+      const card = (id: string, path: string) => {
+        const run = orch.createRun({sessionId: 's', objective: id});
+        const task = orch.createTask({
+          runId: run.id,
+          title: id,
+          spec: path,
+          quality: {workflowId: 'wf', stage: 'coding'},
+        });
+        const dispatch = () =>
+          orch.dispatchTask({
+            taskId: task.id,
+            runId: run.id,
+            providerKey: 'codex',
+            assigneeHandle: 'builder',
+            immediateStart: true,
+            retryFailed: true,
+            frozenCard: {
+              repo: 'repo',
+              workflow: 'wf',
+              fingerprint: 'freeze',
+              owner: 'builder',
+              card: id,
+              lane: 'business',
+            },
+          });
+        db.prepare(
+          "INSERT INTO chief_threads(id,session_id,repo_id,bot_id,title,goal,mode,status,scope_json,updated_at,orca_task_id) VALUES(?,'s','repo','builder','task','g','coding','ready',?,'now',?)",
+        ).run(id, JSON.stringify([path]), task.id);
+        return {task, dispatch};
+      };
+      const a = card('a', file),
+        b = card('b', consumer);
+      const reason = '未能应用本次修改：' + kind + ': ' + file + '。';
+      const fail = (reason: string, verified = false) => {
+        const {dispatch: d, dispatchCapability} = b.dispatch();
+        db.prepare("UPDATE chief_threads SET dispatch_id=? WHERE id='b'").run(
+          d.id,
+        );
+        if (verified) verificationStarted(db, d.id, 'old', 'proposal');
+        codingFailure(db, d.id, reason);
+        orch.settleWorkerReport({
+          dispatchCapability,
+          dispatchId: d.id,
+          taskId: b.task.id,
+          outcome: 'failed',
+          result: {reason, threadId: 'b'},
+        });
+        return d.id;
+      };
+      const blocked = kind === 'SCOPE_CONFLICT';
+      fail(blocked ? 'assertion failed' : reason, blocked);
+      const failed = fail(reason);
+      const held = blocked ? 'MANUAL_DIAGNOSIS' : 'NO_PROGRESS';
+      const budget = () => codingBudget(db, b.task.id)!;
+      assert.equal(budget().reason, held);
+      const {dispatch: d, dispatchCapability} = a.dispatch();
+      verificationStarted(db, d.id, 'new', 'repair');
+      orch.settleWorkerReport({
+        dispatchCapability,
+        dispatchId: d.id,
+        taskId: a.task.id,
+        outcome: 'succeeded',
+        result: {filesModified: [file]},
+      });
+      db.prepare("UPDATE chief_threads SET dispatch_id=? WHERE id='a'").run(
+        d.id,
+      );
+      db.prepare(
+        "UPDATE orch_dispatches SET completed_at='2026-01-01' WHERE id=?",
+      ).run(failed);
+      const event = db.prepare(
+        'INSERT INTO chief_thread_events(thread_id,kind,data_json,created_at) VALUES(?,?,?,?)',
+      );
+      event.run(
+        'b',
+        'worker-failed',
+        JSON.stringify({dispatchId: failed, dependencies: ['1.1.1']}),
+        '2026-01-01',
+      );
+      const integration = {
+        workflowId: 'wf',
+        taskId: 'a',
+        code: '1.1.1',
+        fingerprint: 'freeze',
+        candidateTree: 'new',
+        tree: 'integrated',
+        changedFiles: [file],
+        verification: {exitCode: 0},
+        systemRepair: {issueId: 'qa-1'},
+      };
+      event.run(
+        'a',
+        'frozen-integration',
+        JSON.stringify(integration),
+        d.createdAt,
+      );
+      const report = (text: string) =>
+        db
+          .prepare('UPDATE orch_dispatches SET last_failure=? WHERE id=?')
+          .run(JSON.stringify({reason: text, threadId: 'b'}), failed);
+      report(
+        reason.replace(file, 'obsolete-' + file) +
+          '\nFrozen owners (data): ' +
+          file,
+      );
+      assert.equal(budget().reason, held);
+      report(reason);
+      const update = (patch: object) =>
+        db
+          .prepare(
+            "UPDATE chief_thread_events SET data_json=? WHERE thread_id='a'",
+          )
+          .run(JSON.stringify({...integration, ...patch}));
+      for (const invalid of [
+        {code: '1.2.3'},
+        {changedFiles: ['elsewhere']},
+        {verification: {exitCode: 1}},
+        {fingerprint: 'other'},
+      ]) {
+        update(invalid);
+        assert.equal(budget().reason, held);
+      }
+      update({});
+      assert.equal(budget().reason, null);
+      assert.equal(budget().remaining.workflow, 77);
+      fail(reason);
+      assert.equal(budget().reason, held);
+      assert.equal(budget().remaining.workflow, 76);
+    } finally {
+      db.close();
+    }
   }
 });
 

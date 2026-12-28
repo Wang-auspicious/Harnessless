@@ -51,7 +51,7 @@ test('only exact documents of the mutable change can use the Phase 1 gate', () =
   );
 });
 
-test('two distinct rejected repairs exhaust the same stage across partial receipts and intervening spec approval', () => {
+test('two distinct rejected repairs trigger diagnosis across partial receipts and intervening spec approval', () => {
   const first = {
     reviewStage: 'tasks_and_test',
     outcome: 'changes_requested',
@@ -703,6 +703,11 @@ test('both councils can repair a new failure after a chief repair without resett
     assert.equal(next('storage fourth。', 1), false);
     assert.equal(next('storage first', 1), false);
     assert.equal(next('storage new fallback'), true);
+    const relabelled = rounds.map(r => ({
+      ...r,
+      diagnostics: {...r.diagnostics, resolvedBlockers: []},
+    }));
+    assert.equal(newDraftRejection(relabelled), false);
     assert.equal(
       newDraftRejection([
         ...rounds,

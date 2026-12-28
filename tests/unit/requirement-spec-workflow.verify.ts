@@ -968,12 +968,48 @@ test('parseBotCritiqueReply extracts backtick, bold, numbered, heading, and Chin
   assert.equal(findings[4]!.targetDoc, 'spec.md');
 });
 
+test('review contracts keep union types and shell pipes inside evidence, never shift the owner', () => {
+  let seq = 1;
+  const fields = [
+    'technical',
+    'REQ-03',
+    'Call `save(input: V1 | V2): Result` and `cat file | check`',
+    'Pass ``a`b|c`` to the old reader',
+    'Lost record',
+    'Breaks reload',
+    'Handle both versions',
+    'Reload the same record',
+    'architect-lead',
+  ];
+  const row = (evidence: string) =>
+    '[BLOCKING] [design.md#L4] ' +
+    fields.map((v, i) => (i === 2 ? evidence : v)).join(' | ');
+  const [valid, escaped, ambiguous, unfinished] = parseBotCritiqueReply({
+    round: 1,
+    authorBotId: 'independent-critic',
+    authorBotName: 'critic',
+    modelLabel: 'fixture',
+    nextIndex: () => seq++,
+    timestamp: '2026-12-28T00:00:00.000Z',
+    replyText: [fields[2]!, 'a\\|b', 'a | b', '`a|b'].map(row).join('\n'),
+  });
+  assert.deepEqual(Object.values(valid!.contract!), fields);
+  assert.equal(escaped?.contract?.owner, 'architect-lead');
+  for (const f of [ambiguous, unfinished]) {
+    assert.ok(f);
+    assert.equal(f.severity, 'blocking');
+    assert.equal(f.contract, undefined);
+    assert.ok(f.summary.endsWith('architect-lead'));
+  }
+});
+
 test('T1 merges one repair, requires fresh votes and retires an older optional QA revision on a new snapshot', async () => {
   const root = mkdtempSync(join(tmpdir(), 'hl-compact-review-'));
   const workspacePath = join(root, 'project');
   const db = new DatabaseSync(':memory:');
   try {
-    existingChange(workspacePath, 'timer', ['Show the remaining time']);
+    const request = 'Show the remaining time. 任务与测试阶段最多修订 2 次';
+    existingChange(workspacePath, 'timer', [request]);
     const path = join(workspacePath, 'docs/changes/timer/test.md');
     const botWorkspaces = new BotWorkspaceStore(root);
     for (const id of [
@@ -1027,7 +1063,7 @@ test('T1 merges one repair, requires fresh votes and retires an older optional Q
     const wf = await service.startWorkflow({
       workspacePath,
       changeId: 'timer',
-      rawRequest: 'Show the remaining time',
+      rawRequest: request,
     });
     assert.equal(wf.triage?.tier, 'T1');
     await service.runBotGroupReview(wf.id, {reviewStage: 'spec'});
@@ -1106,6 +1142,47 @@ test('T1 merges one repair, requires fresh votes and retires an older optional Q
     service.reviseWorkflow(wf.id);
     const missing = await service.runBotGroupReview(wf.id);
     assert.equal(missing.reviewRounds.at(-1)?.outcome, 'partial');
+    const limited = missing;
+    const partial = limited.reviewRounds.at(-1)!;
+    assert.equal(reviewHold(limited), 'explicit_limit');
+    const repeatedReceipt = {...partial, round: partial.round + 1};
+    assert.equal(
+      reviewHold({
+        ...limited,
+        rawRequest: '最多修订三轮',
+        reviewRounds: [...limited.reviewRounds, repeatedReceipt],
+      }),
+      undefined,
+    );
+    assert.equal(
+      reviewHold({
+        ...limited,
+        rawRequest: '最多修订三轮',
+        reviewRounds: [
+          ...limited.reviewRounds,
+          repeatedReceipt,
+          {
+            ...partial,
+            round: partial.round + 2,
+            documentDigest: 'new-draft',
+            outcome: 'changes_requested',
+          },
+        ],
+      }),
+      'explicit_limit',
+    );
+    assert.throws(
+      () => service.reviseWorkflow(wf.id),
+      /Explicit revision limit/,
+    );
+    assert.throws(
+      () => service.recordDraftDocuments(wf.id, ['docs/changes/timer/test.md']),
+      /Explicit revision limit/,
+    );
+    await assert.rejects(
+      service.runBotGroupReview(wf.id, {reviewStage: 'spec'}),
+      /Explicit revision limit/,
+    );
     assert.equal(missing.reviewRounds.at(-1)?.citationRecheck, undefined);
     assert.equal(missing.critiqueFindings[0]?.status, 'open');
     assert.deepEqual(draftReviewFindings(missing)[0]?.reviewNotes, []);
@@ -1716,6 +1793,55 @@ test('staged workflow skips stub dump, preserves specialist modular specs/tasks 
       );
     assert.equal(parse(line).votes.get(item.id)?.stance, 'agree');
     assert.equal(parse(line, 'different').votes.size, 0);
+    const literal = 'elapsed: number';
+    const body = 'Clock\n`{ start, elapsed: number, stop }`';
+    const wrapped = line.replace(quote, '`' + literal + '`');
+    const failed = parse(wrapped, body);
+    assert.deepEqual(failed.invalid, ['quote:' + item.id]);
+    assert.equal(failed.votes.size, 0);
+    assert.equal(failed.anchors.size, 0);
+    const option = failed.citationOptions.get(item.id)!;
+    assert.deepEqual(option, {file: item.filePath, line: 2, quote: literal});
+    for (const ambiguous of [
+      body + '\n' + literal,
+      'different',
+      'Clock\n`{ remaining: number }`',
+    ])
+      assert.equal(parse(wrapped, ambiguous).citationOptions.size, 0);
+    assert.equal(
+      parse(wrapped.replace(literal, 'elapsed'), body).citationOptions.size,
+      0,
+    );
+    const selection = (
+      data: Record<string, unknown>,
+      content = body,
+      id = item.id,
+      file = item.filePath,
+    ) =>
+      parseAnnotationVotes(
+        'REVIEW_VOTE ' +
+          JSON.stringify({
+            id: item.id,
+            stance: 'agree',
+            note: 'Clock line 2.',
+            ...data,
+          }),
+        [item],
+        [{file: item.filePath, content}],
+        aliases,
+        [{...option, id, file, quoteRef: 'cite-1'}],
+      );
+    const selected = selection({quoteRef: 'cite-1'});
+    assert.equal(selected.votes.get(item.id)?.quote, literal);
+    assert.equal(selected.anchors.get(item.id)?.lineStart, 2);
+    for (const unverified of [
+      selection({quoteRef: 'other'}),
+      selection({quoteRef: 'cite-1', quote: literal}),
+      selection({quoteRef: 'cite-1'}, 'Moved\n' + body),
+      selection({quoteRef: 'cite-1'}, body, 'other'),
+      selection({quoteRef: 'cite-1'}, body, item.id, 'other.md'),
+    ])
+      assert.equal(unverified.votes.size, 0);
     const pm = {...parse(line + '\nAPPROVE', 'different'), botId: 'pm-analyst'};
     const qa = {
       ...parse(line.replace('"agree"', '"revise"') + '\nAPPROVE'),
@@ -1736,6 +1862,40 @@ test('staged workflow skips stub dump, preserves specialist modular specs/tasks 
       botId: qa.botId,
     };
     assert.equal(citationRecheckTarget([blocking], [pm, human]), undefined);
+    const panel = {
+      ...blocking,
+      requiredRoles: [
+        'pm' as const,
+        'architect' as const,
+        'critic' as const,
+        'qa' as const,
+      ],
+    };
+    const architect = {...parse('APPROVE'), botId: 'architect-lead'};
+    const critic = {...parse(line + '\nAPPROVE'), botId: 'independent-critic'};
+    assert.deepEqual(
+      citationRecheckTarget([panel], [pm, architect, critic, qa]),
+      {
+        botId: pm.botId,
+        annotationIds: [item.id],
+        additional: [{botId: architect.botId, annotationIds: [item.id]}],
+      },
+    );
+    assert.equal(
+      citationRecheckTarget([panel], [pm, architect, critic, human]),
+      undefined,
+    );
+    assert.equal(
+      citationRecheckTarget([panel], [pm, architect, qa]),
+      undefined,
+    );
+    assert.equal(
+      citationRecheckTarget(
+        [panel],
+        [pm, {...architect, verdict: '[VETO]'}, critic, qa],
+      ),
+      undefined,
+    );
     assert.equal(parse('REVIEW_VOTE {').invalid[0], 'json');
     const anchored = {...item, lineStart: 2, lineEnd: 2};
     const fieldVote = (content: string, quote: string) =>
@@ -2209,16 +2369,66 @@ test('Both review stages retain earlier chief repairs while closing independentl
       annotation = '',
       quote = '',
       issue = 0;
+    const retryIds = new Set<string>();
     const botGroups = new BotGroupRuntime({
       db,
       botWorkspaces,
       gateway: {} as never,
-      invokeMember: async ({bot}) => {
+      invokeMember: async ({
+        bot,
+        messageId,
+        operationId,
+        userPrompt,
+        systemPrompt,
+      }) => {
+        assert.match(systemPrompt, /^\[skill review@\d+\]/);
+        let quoteRef: string | undefined;
+        if (
+          issue === 1 &&
+          (bot.id === 'independent-critic' ||
+            (file === 'test.md' && bot.id === 'architect-lead'))
+        ) {
+          retryIds.add(messageId);
+          if (!messageId.endsWith('-citation'))
+            return {
+              modelLabel: 'pi · opencode-go/glm-5.3-flash',
+              actualModelLabel: 'pi · opencode-go/glm-5.3-flash',
+              providerSessionId: operationId,
+              text:
+                bot.id === 'architect-lead'
+                  ? 'REVIEW_VOTE ' +
+                    JSON.stringify({
+                      id: annotation,
+                      quote: '`' + quote + '`',
+                      stance: 'agree',
+                      note: 'Review',
+                    }) +
+                    '\nAPPROVE'
+                  : 'APPROVE',
+            };
+          if (bot.id === 'architect-lead') {
+            const ref = /"quoteRef":"(cite-[0-9a-f]+)"/.exec(userPrompt);
+            assert.ok(ref);
+            quoteRef = ref[1];
+          }
+          if (file === 'spec.md')
+            assert.ok(
+              userPrompt.includes(
+                JSON.stringify({
+                  line: readFileSync(
+                    join(workspacePath, 'docs/changes/timer/spec.md'),
+                    'utf8',
+                  ).split('\n').length,
+                  text: quote,
+                }),
+              ),
+            );
+        }
         const vote = annotation
           ? 'REVIEW_VOTE ' +
             JSON.stringify({
               id: annotation,
-              quote,
+              ...(quoteRef ? {quoteRef} : {quote}),
               stance: 'agree',
               note: 'The current correction resolves the previous case.',
             }) +
@@ -2228,7 +2438,9 @@ test('Both review stages retain earlier chief repairs while closing independentl
           bot.id === 'independent-critic' && issue < steps.length - 1
             ? '[BLOCKING] [' +
               file +
-              '#L12] technical | REQ-01 | ' +
+              (issue === 0 && file === 'test.md'
+                ? '#L12] risk | REQ-01 | '
+                : '#L12] technical | REQ-01 | ') +
               (quote || 'Show remaining seconds') +
               ' | ' +
               steps[issue] +
@@ -2241,6 +2453,8 @@ test('Both review stages retain earlier chief repairs while closing independentl
             : 'APPROVE';
         return {
           modelLabel: 'pi · opencode-go/glm-5.3-flash',
+          actualModelLabel: 'pi · opencode-go/glm-5.3-flash',
+          providerSessionId: operationId,
           text: vote + report,
         };
       },
@@ -2258,6 +2472,29 @@ test('Both review stages retain earlier chief repairs while closing independentl
       annotation = '';
       quote = '';
       for (issue = 0; issue < steps.length; issue++) {
+        const {journalStore, turnMachine} = host.master.sessionRunner;
+        const sourcePostId = 'interrupted-' + reviewStage;
+        if (issue === steps.length - 1) {
+          const channelId = host.master.collab.getPrimaryChannelId(session.id);
+          const {turn} = turnMachine.startTurn({
+            sessionId: session.id,
+            channelId,
+            sourcePostId,
+          });
+          journalStore.upsertStreamItem({
+            sessionId: session.id,
+            channelId,
+            turnId: turn.turnId,
+            attemptId: turn.attemptId,
+            kind: 'tool_call',
+            itemKey: 'review',
+            status: 'running',
+            payload: {
+              tool: 'spec_workflow_run',
+              input: {action: 'review', workflowId: wf.id, reviewStage},
+            },
+          });
+        }
         wf = await service.runBotGroupReview(wf.id, {
           reviewStage,
           botIds: [
@@ -2267,6 +2504,33 @@ test('Both review stages retain earlier chief repairs while closing independentl
             'qa-visual-verifier',
           ],
         });
+        if (issue === 1) {
+          const receipt = wf.reviewRounds.at(-1)!;
+          assert.ok(receipt.citationRecheck);
+          assert.ok(retryIds.has(receipt.citationRecheck.messageId));
+          const recheck = botGroups.store.getMessage(
+            receipt.citationRecheck.messageId,
+          )!;
+          assert.deepEqual(
+            recheck.turns.map(t => t.botId).sort(),
+            file === 'spec.md'
+              ? ['independent-critic']
+              : ['architect-lead', 'independent-critic'],
+          );
+          assert.equal(receipt.diagnostics?.closed, 1);
+          if (file === 'test.md') {
+            const saved = listDocAnnotations(workspacePath).annotations.find(
+              a => a.id === annotation,
+            );
+            assert.ok(
+              saved?.votes.some(
+                v => v.role === 'architect' && v.quote === quote,
+              ),
+            );
+          }
+          assert.deepEqual(receipt.diagnostics?.resolvedBlockers, [annotation]);
+          assert.equal(receipt.outcome, 'changes_requested');
+        }
         const last = wf.reviewRounds.at(-1)!;
         assert.equal(last.reviewStage, reviewStage);
         const receipt = {
@@ -2281,6 +2545,17 @@ test('Both review stages retain earlier chief repairs while closing independentl
         } as const;
         const read = {...receipt, payload: {tool: 'review_read_file'}};
         assert.equal(reviewResumePoint(wf, [receipt, read])?.round, last.round);
+        assert.equal(
+          reviewResumePoint({...wf, nonGoals: ['New scope exclusion']}, [
+            receipt,
+            read,
+          ]),
+          undefined,
+        );
+        assert.equal(
+          reviewResumePoint(wf, [receipt, {...read, status: 'failed'}]),
+          undefined,
+        );
         assert.equal(
           reviewResumePoint(wf, [
             receipt,
@@ -2302,10 +2577,62 @@ test('Both review stages retain earlier chief repairs while closing independentl
         );
         if (issue === steps.length - 1) {
           assert.equal(last.outcome, 'approved');
+          turnMachine.reconcileInterruptedOnStartup();
+          const entries = journalStore.listTurnEntries(sourcePostId, 1);
+          const interrupted = entries.find(e => e.kind === 'tool_call')!;
+          assert.equal(interrupted.status, 'interrupted');
+          const persisted = service.getWorkflow(wf.id);
+          assert.equal(reviewResumePoint(persisted, [interrupted]), undefined);
+          assert.equal(
+            reviewResumePoint(persisted, entries)?.round,
+            last.round,
+          );
+          assert.equal(
+            reviewResumePoint(persisted, [
+              {...interrupted, createdAt: '2099-01-01T00:00:00.000Z'},
+              entries.at(-1)!,
+            ]),
+            undefined,
+          );
+          const status = {
+            ...receipt,
+            payload: {
+              tool: 'spec_workflow_run',
+              input: {action: 'status', workflowId: wf.id},
+            },
+          };
+          assert.equal(
+            reviewResumePoint(persisted, [receipt, status])?.round,
+            last.round,
+          );
+          assert.equal(
+            reviewResumePoint(persisted, [
+              receipt,
+              {
+                ...status,
+                payload: {
+                  tool: 'spec_workflow_run',
+                  input: {action: 'status', workflowId: 'foreign'},
+                },
+              },
+            ]),
+            undefined,
+          );
           break;
         }
         assert.equal(last.outcome, 'changes_requested');
         if (reviewStage === 'tasks_and_test' && issue === 0) {
+          assert.equal(
+            reviewHold({
+              ...wf,
+              rawRequest: 'Spec 阶段最多修订 4 次，联合评审按正常流程执行。',
+            }),
+            undefined,
+          );
+          assert.equal(
+            reviewHold({...wf, rawRequest: '任务与测试阶段最多修订 2 次'}),
+            undefined,
+          );
           assert.equal(
             reviewHold({...wf, rawRequest: '总共最多修订 4 次'}),
             'explicit_limit',
@@ -2318,15 +2645,57 @@ test('Both review stages retain earlier chief repairs while closing independentl
         assert.equal(reviewRepairCount(wf.reviewRounds), issue);
         assert.equal(reviewHold(wf), undefined);
         if (issue === 2) {
+          service.store.save({...wf, rawRequest: '只允许修订两次'});
+          try {
+            assert.throws(
+              () => service.reviseWorkflow(wf.id),
+              /Explicit revision limit/,
+            );
+            assert.throws(
+              () =>
+                service.recordDraftDocuments(wf.id, [
+                  'docs/changes/timer/' + file,
+                ]),
+              /Explicit revision limit/,
+            );
+            assert.equal(service.getWorkflow(wf.id).updatedAt, wf.updatedAt);
+          } finally {
+            service.store.save(wf);
+          }
           for (const rawRequest of [
             '自动修订最多两轮',
             '最多修订 2 次',
             'at most 2 revisions',
+            '最多允许自动修订两轮',
+            '仅允许自动修订两轮',
+            '自动修订不得多于 2 次',
+            '修订硬上限为两次',
+            '本次修订次数不超过 2 轮',
+            '修订次数上限为2',
+            '只允许修订一次',
+            'no more than 2 revisions',
+            'Limit revisions to 2',
           ]) {
             const limited = {...wf, rawRequest};
-            assert.equal(reviewHold(limited), 'explicit_limit');
+            assert.equal(reviewHold(limited), 'explicit_limit', rawRequest);
             assert.equal(chiefReviewRequest(limited), undefined);
           }
+          for (const rawRequest of [
+            '系统默认最多修订两轮，达到后由团队诊断并自主解决。',
+            '产品内部默认修订次数上限为两次，随后收集证据。',
+            '系统内部设置的默认修订次数限制为两轮。',
+            '内部默认的“两轮修订”是诊断阈值。',
+            '默认最多修订两次，不是资源硬上限。',
+            'The internal default is at most 2 revisions before diagnosis.',
+            '最多修订 12 次',
+            '最多修订十二次',
+            '每个阶段最多修订十一次',
+          ])
+            assert.equal(
+              reviewHold({...wf, rawRequest}),
+              undefined,
+              rawRequest,
+            );
         }
         const blockers = wf.critiqueFindings.filter(
           f => f.status === 'open' && f.severity === 'blocking',
@@ -2371,6 +2740,18 @@ test('Both review stages retain earlier chief repairs while closing independentl
         if (issue === 0 && reviewStage === 'spec') {
           const spec = 'docs/changes/timer/spec.md';
           service.recordDraftDocuments(wf.id, [spec]);
+          const edits = () => service.reviewEdits(service.getWorkflow(wf.id));
+          assert.deepEqual(
+            edits().map(e => [e.file, e.changedLines.map(l => l.text)]),
+            [[spec, [quote]]],
+          );
+          const published = readFileSync(path, 'utf8');
+          writeFileSync(
+            path,
+            published.replace(quote, 'Unregistered replacement.'),
+          );
+          assert.deepEqual(edits(), []);
+          writeFileSync(path, published);
           const jobs = () =>
             service
               .reviewAssignments(service.getWorkflow(wf.id))
@@ -2385,6 +2766,12 @@ test('Both review stages retain earlier chief repairs while closing independentl
           );
           service.recordDraftDocuments(wf.id, [design]);
           assert.deepEqual(jobs(), []);
+          assert.deepEqual(
+            edits()
+              .map(e => e.file)
+              .sort(),
+            [design, spec],
+          );
         }
         service.reviseWorkflow(wf.id, {resolveFindings: {[finding.id]: quote}});
       }

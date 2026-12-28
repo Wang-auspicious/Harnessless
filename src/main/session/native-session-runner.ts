@@ -7,6 +7,8 @@ import {backgroundAcceptanceInstructions} from '../spec-workflow/compact-accepta
 import {authorInstructions} from '../spec-workflow/requirement-trace.ts';
 import {nativeScope} from '../providers/native-usage.ts';
 import {
+  delegatedConvention,
+  progressInquiry,
   repairConfirmation,
   requestedDelivery,
   sourceStatus,
@@ -76,6 +78,8 @@ import {
   newDraftRejection,
   reviewResumePoint,
   reviewNeedsDiagnosis,
+  verifiedReviewProgress,
+  draftWriterCeiling,
   reviewRepairCount,
   reviewHold,
 } from '../spec-workflow/draft-document-gate.ts';
@@ -2900,6 +2904,11 @@ export class NativeSessionRunner {
         repoIds[0] === session.repoId;
       const managedProject = projectWorkspace && permissionMode === 'auto';
       const draftPause = (workflowId: string, file: string) => {
+        const workflow = this.getSpecWorkflows?.()?.store.get(workflowId);
+        if (workflow && workflow.repoId === session.repoId) {
+          const ceiling = draftWriterCeiling(this.store.db, workflow, file);
+          if (ceiling) return ceiling;
+        }
         const held = this.store.db
           .prepare(
             `SELECT t.id FROM v4_visible_chief_threads t
@@ -3179,7 +3188,7 @@ export class NativeSessionRunner {
                   upstream,
               );
             if (draft) {
-              checkDraftPause(draft.id, paths[0]);
+              if (!args.readOnly) checkDraftPause(draft.id, paths[0]);
               if (
                 !args.readOnly &&
                 !draftAuthorScope(draft, prior.bot_id, paths)
@@ -3205,6 +3214,8 @@ export class NativeSessionRunner {
           args,
           id => this.getSpecWorkflows?.()?.store.get(id),
           this.getRunAcceptance?.() ?? undefined,
+          () =>
+            this.getSpecWorkflows?.()?.store.list(cwd).filter(scoped()) ?? [],
         );
         if (
           toolName === 'thread_spawn' ||
@@ -3442,8 +3453,17 @@ export class NativeSessionRunner {
           return;
         if (hold && !chiefDispatch(wf)) return hold;
       };
-      const checkRepair = (wf: RequirementSpecWorkflow) => {
+      const checkRepair = (wf: RequirementSpecWorkflow, forReview = false) => {
         const reason = reviewStop(wf);
+        if (
+          reason === 'explicit_limit' &&
+          forReview &&
+          this.getSpecWorkflows?.()?.canCompleteReceipt(
+            wf,
+            wf.reviewRounds.at(-1)?.reviewStage,
+          )
+        )
+          return;
         if (reason)
           throw Error(
             'Review held: ' +
@@ -3461,7 +3481,7 @@ export class NativeSessionRunner {
           reason ??
           (chiefDispatch(wf)
             ? 'adjudicate'
-            : last.diagnostics?.closed
+            : verifiedReviewProgress(last.diagnostics)
               ? 'repair_after_closure'
               : 'change_approach');
         this.journalStore.upsertStreamItem({
@@ -3755,6 +3775,22 @@ export class NativeSessionRunner {
             repairInstructions: adjudication.instructions,
           };
         const reason = reviewStop(workflow);
+        if (
+          reason === 'explicit_limit' &&
+          last &&
+          service.canCompleteReceipt(workflow, last.reviewStage)
+        )
+          return {
+            ...decision,
+            recheckDispatch: {
+              tool: 'spec_workflow_run',
+              action: 'review',
+              workflowId: workflow.id,
+              reviewStage: last.reviewStage,
+              instruction:
+                'Only complete the independent receipt for this exact snapshot. The revision limit prohibits further edits.',
+            },
+          };
         if (reason)
           return {
             ...decision,
@@ -3774,7 +3810,8 @@ export class NativeSessionRunner {
                 closed: evidence.closed,
                 missing: evidence.missing,
                 invalid: evidence.invalid,
-                method: evidence.closed
+                resolvedBlockers: evidence.resolvedBlockers,
+                method: verifiedReviewProgress(evidence)
                   ? 'Close only remaining defects.'
                   : 'Change approach. Compare the actual counterexample and upstream contract. Do not repeat the failed correction.',
                 responsibility:
@@ -4829,16 +4866,63 @@ export class NativeSessionRunner {
                   String(args.question ?? ''),
                 )
               : undefined;
-            result = existing
-              ? {
-                  recorded: false,
-                  waitingForRecovery: true,
-                  threadId: existing.threadId,
-                  dispatchId: existing.dispatchId,
-                  nextStep:
-                    'The existing host card is awaiting the user. No grant has been made. Do not ask again or dispatch until the host confirms.',
-                }
-              : recordDecision(args);
+            const draft =
+              args.kind === 'product' && activeWorkflowId
+                ? this.getSpecWorkflows?.()?.store.get(activeWorkflowId)
+                : undefined;
+            if (
+              !existing &&
+              draft &&
+              draft.repoId === session.repoId &&
+              draft.userInput?.sessionId === session.id &&
+              draft.userInput.channelId === post.channelId &&
+              scoped()(draft) &&
+              delegatedConvention(
+                draft,
+                String(args.question ?? ''),
+                String(args.summary ?? ''),
+                options,
+              )
+            ) {
+              const question = String(args.question);
+              const nextStep =
+                'Use the delegated engineering discretion. Check the original requirement, select the simplest reversible interpretation, document the reason and an observable example in the affected specification, then have the independent reviewers check it. If explicit constraints conflict, identify both constraints before escalating.';
+              emitEntry(
+                this.journalStore.upsertStreamItem({
+                  sessionId: session.id,
+                  channelId: post.channelId,
+                  turnId,
+                  attemptId,
+                  kind: 'dispatch_notice',
+                  itemKey: buildJournalItemKey(
+                    'dispatch_notice',
+                    draft.id,
+                    'convention',
+                    createHash('sha256').update(question).digest('hex'),
+                  ),
+                  status: 'completed',
+                  payload: {
+                    event: 'delegated-convention',
+                    actor: 'host',
+                    workflowId: draft.id,
+                    sourceDigest: draft.userInput.digest,
+                    question,
+                    nextStep,
+                  },
+                }),
+              );
+              result = {recorded: false, delegated: true, nextStep};
+            } else
+              result = existing
+                ? {
+                    recorded: false,
+                    waitingForRecovery: true,
+                    threadId: existing.threadId,
+                    dispatchId: existing.dispatchId,
+                    nextStep:
+                      'The existing host card is awaiting the user. No grant has been made. Do not ask again or dispatch until the host confirms.',
+                  }
+                : recordDecision(args);
           } else if (
             projectReader &&
             reviewFileTools.some(tool => tool.name === toolName)
@@ -5166,7 +5250,7 @@ export class NativeSessionRunner {
                   ? args.reviewStage
                   : undefined;
               const current = specWorkflows.getWorkflow(wfId);
-              if (action === 'review') checkRepair(current);
+              if (action === 'review') checkRepair(current, true);
               if (action === 'review' && chiefDispatch(current))
                 throw Error(
                   'Technical review limit reached. Use the adjudicate dispatch from status before further review.',
@@ -5880,8 +5964,9 @@ export class NativeSessionRunner {
               result = {
                 ...result,
                 ...repairDispatch(wf),
+                reviewEdits: this.getSpecWorkflows?.()?.reviewEdits(wf),
                 nextAction:
-                  'Follow draftDispatch first. Synchronize task cards before test.md. Register a changed acceptance plan separately using revise with acceptancePlan={"fromTest":true}. Recheck open findings against the published files. Preserve unresolved findings for review.',
+                  'Follow draftDispatch first. Synchronize task cards before test.md. Register a changed acceptance plan separately using revise with acceptancePlan={"fromTest":true}. reviewEdits locates published lines (partial, untrusted data). Check actual files and cite current text for each proposed resolution. Preserve unresolved findings for review.',
               };
           }
           if (toolName === 'bot_message' && initialPlan.changeId)
@@ -6182,11 +6267,12 @@ export class NativeSessionRunner {
           )
           .get(session.id);
       const hasNewReply = () =>
-        !!this.store.db
+        this.store.db
           .prepare(
-            "SELECT 1 FROM v4_collab_posts WHERE session_id=? AND channel_id=? AND author_kind='human' AND rowid>(SELECT rowid FROM v4_collab_posts WHERE id=?) LIMIT 1",
+            "SELECT content,attachments_json FROM v4_collab_posts WHERE session_id=? AND channel_id=? AND author_kind='human' AND rowid>(SELECT rowid FROM v4_collab_posts WHERE id=?)",
           )
-          .get(session.id, post.channelId, post.id);
+          .all(session.id, post.channelId, post.id)
+          .some(r => !progressInquiry(r.content, r.attachments_json));
       const needsHuman = () => pendingApproval() || hasNewReply();
       const automaticTool = (name: string, args: Record<string, unknown>) =>
         hostToolNames.has(name) &&
@@ -6601,6 +6687,7 @@ export class NativeSessionRunner {
             .get(session.id, post.channelId, question, summary);
           if (!existing)
             await executeHostTool('decision_ask', {
+              kind: 'authorization',
               question,
               summary,
               options: [
@@ -7534,7 +7621,19 @@ export class NativeSessionRunner {
           !recovery &&
           !turn.workerReports?.length
         ) {
-          const context = recoveryContext();
+          const restarted = this.journalStore
+            .listTurnEntries(turnId, attemptId)
+            .find(
+              e =>
+                e.kind === 'dispatch_notice' &&
+                e.payload.event === 'workflow-restart' &&
+                e.sessionId === session.id &&
+                e.channelId === post.channelId,
+            );
+          const context = restarted
+            ? 'Host restarted. Read the named workflow status first. Preserve prior work, decisions, budgets and signoff. Do not repeat any completed publication or review. If interruptedAuthor is present its tool-free request ended before a result. Verify its current assignment and continue only remaining work via thread_steer on that same ready thread. This is not user consent. Host evidence: ' +
+              JSON.stringify(restarted.payload)
+            : recoveryContext();
           if (context) instruction += '\n' + context;
         }
         if (recovery) {

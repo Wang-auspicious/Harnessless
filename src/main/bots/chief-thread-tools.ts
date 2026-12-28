@@ -129,11 +129,17 @@ import {
 } from '../spec-workflow/local-task-source.ts';
 import {writeSpecDocumentWithCas} from '../spec-workflow/openspec-write-guard.ts';
 import {draftReviewFindings} from '../spec-workflow/doc-review-annotations.ts';
+import {interruptedCheckout} from '../spec-workflow/draft-restart.ts';
+import {isHardCeilingFailure} from '../../shared/turn-notice-classifier.ts';
 import {reviewDocuments} from '../spec-workflow/change-package-documents.ts';
 import {
   checkDraftDocument,
+  checkDraftReassignment,
   draftCorrection,
   draftInputs,
+  draftRestartDigest,
+  draftWriterDigest,
+  draftWriterCeiling,
   draftDocumentType,
   draftDocumentWorkflow,
   draftAuthorScope,
@@ -418,11 +424,15 @@ const integrationLocks = new WorktreeLockManager();
 function schema(store: ForgeStore) {
   if (initialized.has(store)) return;
   ensureChiefThreadExecutionGroupSchema(store.db);
-  store.db.exec(`
+  store.db
+    .prepare(
+      `
     UPDATE chief_threads SET status='paused', operation=NULL, terminal_id=NULL,
-      error='运行时中断，需重新核对工作树'
+      error=?
       WHERE mode<>'delegated' AND (operation IS NOT NULL OR status IN ('starting','running'));
-  `);
+  `,
+    )
+    .run(interruptedCheckout);
   initialized.add(store);
 }
 
@@ -3693,6 +3703,23 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
     };
     const constraints = draft ? readDraft('docs/CONSTRAINTS.md') : null;
     const inputs = draft ? draftInputs(draft, writeScope[0]!) : [];
+    const writerDigest =
+      draft &&
+      draftWriterDigest(
+        draft,
+        writeScope[0]!,
+        draftSources.get(writeScope[0]!) ?? null,
+        inputs,
+      );
+    if (draft && writerDigest) {
+      const pause = draftWriterCeiling(
+        sql,
+        draft,
+        writeScope[0]!,
+        writerDigest,
+      );
+      if (pause) conflict(JSON.stringify(pause));
+    }
     const sourcePaths =
       local ||
       (draft &&
@@ -4150,6 +4177,25 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
               });
               const resumeScopedSummary = resumeScopedSessionId
                 ? [
+                    ...(draft
+                      ? [
+                          'Current review obligations: ' +
+                            JSON.stringify(draftReviewFindings(draft)),
+                          'Updated read-only inputs since the reviewed snapshot: ' +
+                            JSON.stringify(
+                              inputs.filter(
+                                d =>
+                                  !draft.reviewRounds
+                                    .at(-1)
+                                    ?.baseline?.some(
+                                      old =>
+                                        old.file === d.file &&
+                                        old.content === d.content,
+                                    ),
+                              ),
+                            ),
+                        ]
+                      : []),
                     previous
                       ? 'Repair the saved proposal. Previous host finding (data): ' +
                         String(
@@ -4681,6 +4727,13 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
                   allowCli: true,
                   onExchange: (kind, text, model, receipt) =>
                     event(thread.id, kind, {
+                      ...(draft &&
+                      kind === 'worker-request' &&
+                      receipt?.toolFree &&
+                      receipt.attempt === 1 &&
+                      !previous
+                        ? {draftSnapshot: draftRestartDigest(draft)}
+                        : {}),
                       ...(prdKey && kind === 'worker-response' ? {prdKey} : {}),
                       dispatchId: active,
                       workerId,
@@ -4840,15 +4893,23 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
             event(thread.id, 'worker-end', done);
             completed.push(done);
           } catch (error) {
+            const problem =
+              error instanceof Error ? error.message : String(error);
             event(thread.id, 'worker-failed', {
               ...info,
+              ...(frozen && !spec.readOnly
+                ? {dependencies: [...frozen.dependencies]}
+                : {}),
+              ...(!spec.readOnly &&
+              writerDigest &&
+              isHardCeilingFailure(undefined, problem)
+                ? {draftCeiling: writerDigest}
+                : {}),
               dispatchId: sql
                 .prepare('SELECT dispatch_id FROM chief_threads WHERE id=?')
                 .get(thread.id)?.dispatch_id,
-              error: error instanceof Error ? error.message : String(error),
+              error: problem,
             });
-            const problem =
-              error instanceof Error ? error.message : String(error);
             errors.push(problem);
           }
         }),
@@ -5190,6 +5251,8 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
                 releaseLinkedTask(store, thread.sessionId, repair.entryLink);
               event(thread.id, 'frozen-integration', {
                 ...checkpoint,
+                candidateTree: candidate.treeSha,
+                changedFiles: candidate.changedFiles,
                 workspace,
               });
               frozenIntegrated = true;
@@ -12151,6 +12214,18 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
     },
     async thread_reassign(input: ChiefToolInput<'thread_reassign'>) {
       const thread = get(input.threadId, true);
+      const checkAuthor = (current: Thread) => {
+        const draft = currentDraft(current);
+        if (draft)
+          checkDraftReassignment(
+            sql,
+            draft,
+            current.targetFiles,
+            input.targetBotId,
+            current.status === 'paused',
+          );
+      };
+      checkAuthor(thread);
       const nextBot = master.botWorkspaces.get(input.targetBotId);
       const previousBotId = thread.botId;
       if (previousBotId !== nextBot.id && !benchmarkModelLocked()) {
@@ -12183,6 +12258,7 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
         });
         if (!stillCurrent())
           conflict('模型或线程设置已改变，请基于最新配置重试。');
+        checkAuthor(get(thread.id, true));
       }
       void master.sessionRunner.persistentPool.invalidateBySessionPrefix(
         thread.id,

@@ -10,6 +10,7 @@ import type {
 import type {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
 import {sha256Canonical} from '../core/canonical-json.ts';
+import {mentionsFile} from '../spec-workflow/local-task-files.ts';
 
 export type FrozenCard = {
   repo: string;
@@ -230,6 +231,59 @@ function attempts(db: DatabaseSync, task: string) {
     )
     .all(task) as unknown as Attempt[];
 }
+function integratedDependency(db: DatabaseSync, last: Attempt) {
+  if (
+    !db
+      .prepare(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='chief_thread_events'",
+      )
+      .get()
+  )
+    return;
+  // Frozen cards can have separate orchestration runs within the same project session.
+  const changes = db
+    .prepare(
+      `SELECT u.id,changed.value file,json_extract(d.last_failure,'$.reason') reason
+    FROM orch_dispatches d
+    JOIN orch_coding_budget b ON b.dispatch=d.id AND b.task=d.task_id
+    JOIN v4_visible_chief_threads t ON t.dispatch_id=d.id AND t.orca_task_id=b.task AND t.repo_id=b.project AND t.bot_id=b.owner
+    JOIN orch_runs r ON r.id=d.run_id AND r.session_id=t.session_id
+    JOIN chief_thread_events f ON f.thread_id=t.id AND f.kind='worker-failed' AND json_extract(f.data_json,'$.dispatchId')=d.id
+    JOIN v4_visible_chief_threads u ON u.session_id=t.session_id AND u.repo_id=t.repo_id AND u.id<>t.id
+    JOIN orch_coding_budget p ON p.dispatch=u.dispatch_id AND p.task=u.orca_task_id AND p.owner=u.bot_id
+      AND (p.workflow,p.fingerprint,p.project)=(b.workflow,b.fingerprint,b.project) AND p.card<>b.card
+    JOIN orch_dispatches done ON done.id=p.dispatch AND done.task_id=p.task AND done.status='completed'
+      AND done.capability_revoked_at IS NOT NULL AND done.completed_at>d.completed_at
+    JOIN orch_runs producer ON producer.id=done.run_id AND producer.session_id=t.session_id
+    JOIN orch_tasks a ON a.id=p.task AND a.run_id=done.run_id AND a.status='completed'
+    JOIN chief_thread_events e ON e.id=(SELECT max(id) FROM chief_thread_events WHERE thread_id=u.id AND kind='frozen-integration')
+      AND e.id>f.id AND e.created_at>d.completed_at AND e.created_at BETWEEN done.created_at AND done.completed_at
+    JOIN json_each(e.data_json,'$.changedFiles') changed
+    WHERE d.id=? AND d.status='failed' AND d.capability_revoked_at IS NOT NULL
+      AND json_valid(d.last_failure) AND json_extract(d.last_failure,'$.threadId')=t.id
+      AND json_extract(e.data_json,'$.workflowId')=p.workflow AND json_extract(e.data_json,'$.taskId')=p.card
+      AND json_extract(e.data_json,'$.fingerprint')=p.fingerprint AND json_extract(e.data_json,'$.verification.exitCode')=0
+      AND json_extract(e.data_json,'$.candidateTree')=p.tree AND p.candidate IS NOT NULL AND p.failure IS NULL
+      AND json_extract(e.data_json,'$.code') IN (SELECT value FROM json_each(f.data_json,'$.dependencies'))
+      AND changed.value IN (SELECT value FROM json_each(u.scope_json))
+      AND changed.value NOT IN (SELECT value FROM json_each(t.scope_json))
+      AND (b.failure='context' OR json_extract(e.data_json,'$.systemRepair.issueId') GLOB 'qa-*')`,
+    )
+    .all(last.dispatch);
+  return changes.find(row => {
+    const issue = String(row.reason)
+      .split(/\r?\n/, 1)[0]!
+      .replace(/[\\/]+/g, '/');
+    return (
+      /^(?:未能应用本次修改：|Could not apply the scoped edit: )(?:SCOPE_CONFLICT|MISSING_CONTEXT|MISSING_SOURCE_FILE):/.test(
+        issue,
+      ) &&
+      typeof row.file === 'string' &&
+      mentionsFile(issue, row.file)
+    );
+  });
+}
+
 export function codingBudget(db: DatabaseSync, task: string) {
   const rows = attempts(db, task);
   if (!rows.length) return;
@@ -332,36 +386,15 @@ export function codingBudget(db: DatabaseSync, task: string) {
     return {...state, reason: null};
 
   if (
-    state.reason === 'MANUAL_DIAGNOSIS' &&
-    last.failure === 'blocked' &&
+    ((state.reason === 'MANUAL_DIAGNOSIS' &&
+      last.failure === 'blocked' &&
+      rows.some(r => r.failure === 'verification' && r.candidate)) ||
+      (state.reason === 'NO_PROGRESS' && last.failure === 'context')) &&
     last.status === 'failed' &&
     !last.candidate &&
-    state.remaining[state.lane] &&
-    rows.some(r => r.failure === 'verification' && r.candidate) &&
-    db
-      .prepare(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='chief_thread_events'",
-      )
-      .get()
+    state.remaining[state.lane]
   ) {
-    const upstream = db
-      .prepare(
-        `SELECT u.id FROM orch_dispatches d
-       JOIN orch_coding_budget b ON b.dispatch=d.id
-       JOIN chief_threads t ON t.dispatch_id=d.id AND t.orca_task_id=b.task AND t.repo_id=b.project
-       JOIN chief_threads u ON u.session_id=t.session_id AND u.repo_id=t.repo_id AND u.id<>t.id
-       JOIN orch_coding_budget p ON p.dispatch=u.dispatch_id AND p.task=u.orca_task_id AND p.workflow=b.workflow AND p.fingerprint=b.fingerprint AND p.project=b.project
-       JOIN orch_dispatches done ON done.id=p.dispatch AND done.status='completed' AND done.capability_revoked_at IS NOT NULL
-       JOIN chief_thread_events e ON e.thread_id=u.id AND e.kind='frozen-integration' AND e.created_at>d.completed_at
-       WHERE d.id=? AND d.capability_revoked_at IS NOT NULL AND json_valid(d.last_failure)
-       AND json_extract(d.last_failure,'$.reason') LIKE '未能应用本次修改：SCOPE_CONFLICT:%'
-       AND json_extract(e.data_json,'$.systemRepair.issueId') GLOB 'qa-*'
-       AND json_extract(e.data_json,'$.taskId')=p.card AND json_extract(e.data_json,'$.tree')=p.tree
-       AND p.candidate IS NOT NULL AND p.failure IS NULL
-       AND EXISTS(SELECT 1 FROM json_each(u.scope_json) WHERE instr(json_extract(d.last_failure,'$.reason'),value)>0)
-       LIMIT 1`,
-      )
-      .get(last.dispatch);
+    const upstream = integratedDependency(db, last);
     if (upstream)
       return {...state, reason: null, completedDependency: String(upstream.id)};
   }
@@ -404,7 +437,8 @@ export function codingBudget(db: DatabaseSync, task: string) {
     JOIN orch_coding_budget b ON b.task=u.id AND b.project=original.project AND b.workflow=original.workflow AND b.fingerprint=original.fingerprint
     JOIN orch_dispatches done ON done.id=b.dispatch AND done.task_id=u.id AND done.status='completed'
     WHERE d.id=? AND b.candidate IS NOT NULL AND b.tree IS NOT NULL AND b.failure IS NULL
-    AND done.completed_at>d.completed_at AND d.capability_revoked_at IS NOT NULL LIMIT 1`,
+    AND done.run_id=d.run_id AND done.completed_at>d.completed_at
+    AND d.capability_revoked_at IS NOT NULL AND done.capability_revoked_at IS NOT NULL LIMIT 1`,
     )
     .get(last.dispatch);
   return dependency

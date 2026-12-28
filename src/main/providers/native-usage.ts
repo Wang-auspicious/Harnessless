@@ -5,6 +5,7 @@ import type {NativeUsageRow} from '../../shared/quality-acceptance.ts';
 import {directoryIdentity} from '../persistence/project-identity.ts';
 import {sha256Canonical, sha256Text} from '../core/canonical-json.ts';
 import type {LocalCliInvokeResult} from './local-cli-discovery.ts';
+import {suppliedEngineeringSkill} from '../bots/engineering-brief.ts';
 
 interface Source {
   role: string;
@@ -17,17 +18,62 @@ interface Meter {
   db: DatabaseSync;
   source: Source;
   project: string;
-  running?: boolean;
+  running?: string;
 }
 const scopes = new AsyncLocalStorage<Meter>();
+const liveReservations = new Set<string>();
 
 function installation(db: DatabaseSync) {
   db.exec(`CREATE TABLE IF NOT EXISTS native_attempts(
  id TEXT PRIMARY KEY,project TEXT NOT NULL,session TEXT NOT NULL,operation TEXT NOT NULL,thread TEXT,
  role TEXT NOT NULL,cli TEXT NOT NULL,model TEXT,attested TEXT,session_hash TEXT,
  started INTEGER NOT NULL,duration INTEGER,ok INTEGER,retries INTEGER,tools INTEGER,
- input INTEGER,cache INTEGER,output INTEGER,reasoning INTEGER,responses INTEGER,billing_usd REAL);
+ input INTEGER,cache INTEGER,output INTEGER,reasoning INTEGER,responses INTEGER,billing_usd REAL,prompt_audit TEXT);
  CREATE INDEX IF NOT EXISTS native_attempt_project ON native_attempts(project,started);`);
+  if (
+    !db
+      .prepare(
+        "SELECT 1 FROM pragma_table_info('native_attempts') WHERE name='prompt_audit'",
+      )
+      .get()
+  )
+    db.exec('ALTER TABLE native_attempts ADD COLUMN prompt_audit TEXT');
+}
+
+export function recordNativeInput(
+  system: string | undefined,
+  prompt: string,
+  transport?: {pid: number | undefined; toolFree: boolean},
+) {
+  const meter = scopes.getStore();
+  if (!meter?.running) return;
+  const parts = {system: system?.trim() ?? '', prompt};
+  const skills = Object.entries(parts).flatMap(([part, input]) => {
+    const skill = suppliedEngineeringSkill(input);
+    return skill
+      ? [
+          {
+            part,
+            name: skill.name,
+            bytes: Buffer.byteLength(skill.text),
+            digest: sha256Text(skill.text),
+            truncated: skill.truncated,
+          },
+        ]
+      : [];
+  });
+  const audit = {
+    skills,
+    ...transport,
+    systemBytes: Buffer.byteLength(parts.system),
+    promptBytes: Buffer.byteLength(prompt),
+    promptHash: sha256Text(prompt),
+  };
+  meter.db
+    .prepare(
+      'UPDATE native_attempts SET prompt_audit=? WHERE id=? AND ok IS NULL',
+    )
+    .run(JSON.stringify(audit), meter.running);
 }
 
 export function projectId(workspace: string) {
@@ -74,7 +120,8 @@ export async function nativeAttempt(
     .prepare(
       `INSERT INTO native_attempts (id,project,session,operation,thread,role,cli,model,started)
  SELECT ?,?,?,?,?,?,?,?,? WHERE (SELECT count(*) FROM native_attempts WHERE project=?)<?
- AND (?=0 OR (NOT EXISTS(SELECT 1 FROM native_attempts WHERE project=? AND ok IS NOT NULL AND (input IS NULL OR output IS NULL)) AND
+ AND (?=0 OR (NOT EXISTS(SELECT 1 FROM native_attempts WHERE project=? AND (input IS NULL OR output IS NULL)
+ AND (ok IS NOT NULL OR id NOT IN (SELECT value FROM json_each(?)))) AND
  (SELECT coalesce(sum(input+output),0) FROM native_attempts WHERE project=?)<?))`,
     )
     .run(
@@ -91,6 +138,7 @@ export async function nativeAttempt(
       attempts,
       tokens,
       project,
+      tokens ? JSON.stringify([...liveReservations]) : '[]',
       project,
       tokens,
     );
@@ -99,9 +147,11 @@ export async function nativeAttempt(
       'PROJECT_MODEL_LIMIT: 项目原生调用预算耗尽或用量无法核验，保留已生成的候选和回执。',
     );
   let r: LocalCliInvokeResult | undefined;
+  liveReservations.add(id);
   try {
-    return (r = await scopes.run({...current, running: true}, run));
+    return (r = await scopes.run({...current, running: id}, run));
   } finally {
+    liveReservations.delete(id);
     const pi = r?.usage;
     const values = r?.measured;
     const piInput =

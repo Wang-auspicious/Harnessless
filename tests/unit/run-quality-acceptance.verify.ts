@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {backup} from 'node:sqlite';
 import {browserArchiveTarget} from '../../src/main/verification/testing/frozen-project-records.ts';
 import {readReviewPage} from '../../src/main/codex/codex-review-files.ts';
 import {missingTestTitles} from '../../src/main/bots/scoped-bot-edit.ts';
@@ -356,8 +357,8 @@ test('combines real operations', () => assert.equal(add(add(2, 3), add(1, 4)), 1
       deps: string[],
       binding?: Parameters<typeof orch.createTask>[0]['quality'],
     ) => orch.createTask({runId, title, spec: title, deps, quality: binding});
-    const dispatch = (taskId: string) =>
-      orch.dispatchTask({
+    const dispatch = (taskId: string, graph = orch) =>
+      graph.dispatchTask({
         runId,
         taskId,
         providerKey: 'codex',
@@ -365,11 +366,11 @@ test('combines real operations', () => assert.equal(add(add(2, 3), add(1, 4)), 1
         immediateStart: true,
         retryFailed: true,
       });
-    const done = ({
-      dispatch: attempt,
-      dispatchCapability,
-    }: ReturnType<typeof dispatch>) =>
-      orch.sendMessage({
+    const done = (
+      {dispatch: attempt, dispatchCapability}: ReturnType<typeof dispatch>,
+      graph = orch,
+    ) =>
+      graph.sendMessage({
         runId,
         fromHandle: 'bot:fixture',
         type: 'worker_done',
@@ -597,6 +598,32 @@ test('combines real operations', () => assert.equal(add(add(2, 3), add(1, 4)), 1
       await quality.reusableRejection(session.id, module.id, runId),
       undefined,
     );
+    const copy = join(data, 'retest.sqlite');
+    await backup(store.db, copy);
+    const replay = new ForgeStore(copy);
+    try {
+      const graph = new OrchestrationStore(replay.db);
+      const gate = new RunAcceptance(
+        replay,
+        graph,
+        specs,
+        new SandboxProcessRunner(),
+        worktrees,
+      );
+      graph.qualityAdmission = (task, binding) => gate.admit(task, binding);
+      const retry = dispatch(module.id, graph);
+      const repeat = await gate.execute(module.id, retry.dispatch.id);
+      done(retry, graph);
+      assert.ok(
+        repeat && repeat.tree === failed.tree && repeat.decision === 'FAIL',
+      );
+      assert.equal(
+        (await gate.reusableRejection(session.id, module.id, runId))?.id,
+        repeat.id,
+      );
+    } finally {
+      replay.close();
+    }
     assert.throws(() => dispatch(integration.id), /incomplete dependencies/);
     assert.throws(() => dispatch(review.id), /incomplete dependencies/);
     await assert.rejects(
@@ -610,6 +637,10 @@ test('combines real operations', () => assert.equal(add(add(2, 3), add(1, 4)), 1
     );
     git('add', 'math.mjs');
     git('commit', '-m', 'Repair implementation');
+    assert.equal(
+      await quality.reusableRejection(session.id, module.id, runId),
+      undefined,
+    );
     const stillWrong = dispatch(module.id);
     const inconsistent = await quality.execute(
       module.id,

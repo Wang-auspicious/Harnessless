@@ -150,6 +150,7 @@ import {
 import {
   isActiveTurnState,
   projectSessionTimeline,
+  projectTurnWait,
 } from '../session/session-timeline-projection.ts';
 import {SessionTimeline} from '../session/SessionTimeline.tsx';
 import {SessionActionButton} from '../session/SessionComposer.tsx';
@@ -800,6 +801,10 @@ function MasterChatContent({
     ],
   );
 
+  const hostWait = useMemo(
+    () => projectTurnWait(scopedActiveTurn, channelJournalEntries),
+    [scopedActiveTurn, channelJournalEntries],
+  );
   const hasContent =
     Boolean(session) &&
     (timelineBlocks.length > 0 ||
@@ -2277,19 +2282,25 @@ function MasterChatContent({
                       '新消息将按顺序发送…',
                       'New messages will be queued…',
                     )
-                  : turnIsActive || busy
+                  : hostWait.since !== null
                     ? t(
                         language,
-                        '运行中：可直接输入插话纠偏…',
-                        'Running: type to steer mid-turn…',
+                        '请在上方卡片中确认操作',
+                        'Respond using the card above',
                       )
-                    : composerTokens.length > 0
-                      ? t(language, '继续输入内容…', 'Continue typing…')
-                      : t(
+                    : turnIsActive || busy
+                      ? t(
                           language,
-                          '输入 / 使用命令，或直接发消息',
-                          'Type / for commands',
-                        ),
+                          '运行中：可直接输入插话纠偏…',
+                          'Running: type to steer mid-turn…',
+                        )
+                      : composerTokens.length > 0
+                        ? t(language, '继续输入内容…', 'Continue typing…')
+                        : t(
+                            language,
+                            '输入 / 使用命令，或直接发消息',
+                            'Type / for commands',
+                          ),
                 'aria-label': 'Message input',
               }}
               submit={
@@ -2544,6 +2555,7 @@ function MasterChatContent({
               : t(language, '新建研发流程', 'New workflow')
           }
           statusTone={(() => {
+            if (hostWait.since !== null) return 'attention';
             if (busy || turnIsActive) return 'running';
             const hasPendingPrompt = timelineBlocks.some(
               block =>
@@ -2561,6 +2573,8 @@ function MasterChatContent({
             return 'idle';
           })()}
           statusLabel={(() => {
+            if (hostWait.since !== null)
+              return t(language, '等待确认', 'Needs input');
             if (scopedActiveTurn?.waitingForChannel)
               return t(language, '排队中', 'Queued');
             if (busy || turnIsActive) return t(language, '运行中', 'Running');
@@ -3220,6 +3234,7 @@ function MasterChatContent({
                         : timelineBlocks
                     }
                     activeTurn={scopedActiveTurn}
+                    hostWait={hostWait}
                     language={language}
                     busy={busy}
                     activeModelLabel={activeModelRetryLabel}

@@ -379,7 +379,10 @@ export class ForgeRuntime {
     }
     this.wakeChief(undefined, true);
     if (!benchmarkModelLocked()) {
-      this.master.collab.resumeInterruptedReviews(interrupted.reconciledTurns);
+      await this.master.collab.resumeInterruptedReviews(
+        interrupted.reconciledTurns,
+        this,
+      );
       this.master.collab.resumeQueuedDecisions();
     }
     this.master.chiefHeartbeat.start();

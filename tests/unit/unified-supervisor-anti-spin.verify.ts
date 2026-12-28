@@ -48,6 +48,116 @@ async function callHostBridgeTool(
   return response.json();
 }
 
+test('a delegated convention goes back to the team while contradictory product outcomes reach the user once', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'hl-convention-'));
+  const workspacePath = join(root, 'project');
+  mkdirSync(workspacePath);
+  const host = new ForgeRuntime({
+    dataDir: join(root, 'state'),
+    seedDemoOnEmpty: false,
+  });
+  try {
+    const {master} = host;
+    const {session} = await master.onboardFolder({
+      folderPath: workspacePath,
+      mode: 'team',
+    });
+    const channelId = master.collab.getPrimaryChannelId(session.id);
+    const {post} = await master.collab.postToChannel(session.id, {
+      channelId,
+      content:
+        '完成项目开发与最终交付。普通技术选型和测试方案由团队自主决定。只在重大业务取舍时联系我。',
+      allowCli: false,
+    });
+    const wf = await master.specWorkflows.startWorkflow({
+      workspacePath,
+      repoId: session.repoId,
+      rawRequest: post.content,
+      changeId: 'convention',
+      sourcePost: {sessionId: session.id, channelId, messageId: post.id},
+    });
+    const conflict =
+      '业务要求同时规定记录必须永久保留和必须立即删除，哪条优先？';
+    t.mock.method(
+      master.sessionRunner,
+      'runCli',
+      async (input: Parameters<typeof master.sessionRunner.runCli>[0]) => {
+        const bridge = input.hostBridge!;
+        await callHostBridgeTool(bridge, 'spec_workflow_run', {
+          action: 'status',
+          workflowId: wf.id,
+        });
+        const ask = (question: string, summary: string, labels: string[]) =>
+          callHostBridgeTool(bridge, 'decision_ask', {
+            kind: 'product',
+            question,
+            summary,
+            options: labels.map((label, n) => ({
+              id: 'choice-' + n,
+              label,
+              recommended: n === 0,
+            })),
+          });
+        await ask(
+          '统计比例应如何定义？',
+          '原文没有指定分类口径，需要在规格中明确验收方法。',
+          ['按项目数分配', '按分组数分配'],
+        );
+        await ask(conflict, '两个明确要求冲突，删除后无法找回。', [
+          '保留',
+          '删除',
+        ]);
+        await ask(conflict, '两个明确要求冲突，删除后无法找回。', [
+          '保留',
+          '删除',
+        ]);
+        return {
+          ok: true,
+          cliId: input.cliId,
+          model: input.model,
+          text: '等待业务取舍。',
+          stderr: '',
+          durationMs: 1,
+          exitCode: 0,
+          timedOut: false,
+        };
+      },
+    );
+    await master.sessionRunner.respond({
+      session,
+      post,
+      language: 'zh-CN',
+      binding: {
+        kind: 'cli',
+        cliId: 'pi',
+        model: 'opencode-go/deepseek-v4.1-flash',
+      },
+    });
+    const journal = master.sessionRunner.journalStore;
+    assert.deepEqual(
+      journal
+        .pendingDecisions(session.id, channelId)
+        .map(e => [e.payload.workflowId, e.payload.question]),
+      [[wf.id, conflict]],
+    );
+    assert.equal(
+      journal
+        .listTurnEntries(post.id)
+        .some(
+          e =>
+            e.kind === 'dispatch_notice' &&
+            e.payload.event === 'delegated-convention' &&
+            e.payload.workflowId === wf.id,
+        ),
+      true,
+    );
+    assert.equal(journal.getTurn(post.id)?.state, 'completed');
+  } finally {
+    await host.stop();
+    rmSync(root, {recursive: true, force: true});
+  }
+});
+
 test('Invariant 1: 400s root tool execution pauses model silence stopwatch with zero false stalls in supervisor and HeartbeatWatchdog', async () => {
   let clockMs = 1_000;
   const decisions: SupervisorDecision[] = [];

@@ -1,4 +1,8 @@
-import {nativeAttempt, CodexUsage} from '../providers/native-usage.ts';
+import {
+  nativeAttempt,
+  CodexUsage,
+  recordNativeInput,
+} from '../providers/native-usage.ts';
 import {spawn, type ChildProcessWithoutNullStreams} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {sha256Text} from '../core/canonical-json.ts';
@@ -1097,6 +1101,10 @@ export class CodexAppServerSession implements PersistentCliHandle {
       };
 
       const promptText = (warm ? req.decisionDelta : undefined) ?? req.prompt;
+      recordNativeInput(this.spec.systemPrompt, promptText, {
+        pid: this.child.pid,
+        toolFree: !!this.spec.strictToolFree,
+      });
       const effectiveMode = req.permissionMode ?? this.currentPermissionMode;
       this.currentPermissionMode = effectiveMode;
       const livePolicy = codexStructuredPermissionPolicy(effectiveMode);

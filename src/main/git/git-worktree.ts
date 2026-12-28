@@ -125,6 +125,15 @@ function sanitizeRefSegment(raw: string): string {
   );
 }
 
+export function worktreeDirectoryName(
+  repoId: string,
+  changeCode: string,
+  changeId?: string,
+) {
+  const suffix = changeId ? `-${sanitizeRefSegment(changeId).slice(-6)}` : '';
+  return `${sanitizeRefSegment(repoId)}-${sanitizeRefSegment(changeCode)}${suffix}`;
+}
+
 export function worktreeBranchName(
   changeCode: string,
   changeId?: string,
@@ -614,12 +623,11 @@ export class GitWorktreeManager implements IGitWorktreeManager {
     mkdirSync(input.worktreesRoot, {recursive: true});
 
     return this.locks.withRepoLock(input.repoPath, this.runner, async () => {
-      const cleanChange = sanitizeRefSegment(input.changeCode);
-      const cleanRepo = sanitizeRefSegment(input.repoId);
-      const idSuffix = input.changeId
-        ? `-${sanitizeRefSegment(input.changeId).slice(-6)}`
-        : '';
-      const dirName = `${cleanRepo}-${cleanChange}${idSuffix}`;
+      const dirName = worktreeDirectoryName(
+        input.repoId,
+        input.changeCode,
+        input.changeId,
+      );
       const worktreePath = this.resolveInside(input.worktreesRoot, dirName);
       const branchName = worktreeBranchName(input.changeCode, input.changeId);
 

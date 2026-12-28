@@ -19,6 +19,19 @@ export function engineeringSkill(name: keyof typeof methods) {
   return '[skill ' + name + '@2] ' + methods[name];
 }
 
+export function suppliedEngineeringSkill(input: string) {
+  const marker = /^\[skill ([a-z]+)@(\d+)\] /.exec(input);
+  if (!marker || !Object.hasOwn(methods, marker[1]!)) return;
+  const skill = engineeringSkill(marker[1] as keyof typeof methods);
+  const text = input.slice(0, skill.length);
+  if (!skill.startsWith(text)) return;
+  return {
+    name: marker[1] + '@' + marker[2],
+    text,
+    truncated: text.length < skill.length,
+  };
+}
+
 export function assignmentSkill(
   path: string,
   planning: boolean,

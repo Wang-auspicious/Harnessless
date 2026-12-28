@@ -53,6 +53,7 @@ import {readChiefDecision} from '../spec-workflow/chief-review-decision.ts';
 import {
   isDraftDocumentPath,
   currentCardCompilation,
+  checkDraftReassignment,
   draftAuthorScope,
   draftDocumentWorkflow,
 } from '../spec-workflow/draft-document-gate.ts';
@@ -156,24 +157,42 @@ export function checkThreadOperation(
   args: Args,
   workflow: (id: string) => RequirementSpecWorkflow | null | undefined,
   acceptance?: AutoScope['acceptance'],
+  workflows?: AutoScope['workflows'],
 ) {
   if (
     toolName === 'thread_reassign' &&
     typeof args.threadId === 'string' &&
     typeof args.targetBotId === 'string'
   ) {
-    const pause = store.db
+    const prior = store.db
       .prepare(
-        `SELECT json_extract(e.data_json,'$.pausedDraft') AS file
-      FROM v4_visible_chief_threads t JOIN chief_thread_events e ON e.thread_id=t.id
-      WHERE t.id=? AND t.repo_id=? AND t.source_session_id=? AND t.bot_id=? AND t.status='paused'
-      AND e.kind='route-blocked' ORDER BY e.id DESC LIMIT 1`,
+        `SELECT t.status, t.scope_json, t.bot_id,
+      (SELECT json_extract(e.data_json,'$.pausedDraft') FROM chief_thread_events e
+       WHERE e.thread_id=t.id AND e.kind='route-blocked' ORDER BY e.id DESC LIMIT 1) AS file
+      FROM v4_visible_chief_threads t
+      WHERE t.id=? AND t.repo_id=? AND t.source_session_id=?`,
       )
-      .get(args.threadId, session.repoId, session.id, args.targetBotId);
-    if (pause?.file)
+      .get(args.threadId, session.repoId, session.id);
+    if (
+      prior?.file &&
+      prior.status === 'paused' &&
+      prior.bot_id === args.targetBotId
+    )
       throw Error(
         'repeated_error_fingerprint: Reassigning the paused draft to its current author would repeat the same request. Preserve the pause and use the independent diagnosis.',
       );
+    if (prior && workflows) {
+      const paths = JSON.parse(String(prior.scope_json)) as string[];
+      const draft = draftDocumentWorkflow(workflows(), paths);
+      if (draft)
+        checkDraftReassignment(
+          store.db,
+          draft,
+          paths,
+          args.targetBotId,
+          prior.status === 'paused',
+        );
+    }
   }
   if (
     typeof args.threadId === 'string' &&

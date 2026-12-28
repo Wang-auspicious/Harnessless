@@ -13,6 +13,7 @@ export const TURN_FAILURE_REASON_KINDS = [
   'user_stopped',
   'runtime_restarted',
   'idle_timeout',
+  'hard_ceiling_timeout',
   'transient_error',
   'usage_limit',
   'auth_error',
@@ -158,6 +159,15 @@ export function canTransitionTurnState(
   to: TurnState,
 ): boolean {
   return ALLOWED_TURN_TRANSITIONS[from].includes(to);
+}
+
+export function ownsDecisionContinuation(entry: SessionJournalEntry) {
+  return (
+    entry.kind === 'decision_prompt' &&
+    entry.supersededByAttemptId === null &&
+    (entry.status === 'pending' ||
+      (entry.status === 'resolved' && entry.payload.decidedBy === 'user'))
+  );
 }
 
 export function needsReviewerSignature(option: Record<string, unknown>) {

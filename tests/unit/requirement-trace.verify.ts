@@ -28,6 +28,8 @@ import {mkdirSync, mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
+import {pendingHumanCount} from '../../src/main/session/pending-human-count.ts';
+import {beginWorkflowScope} from '../../src/main/session/workflow-scope.ts';
 import {
   extractAtoms,
   normalizeSourceLabels,
@@ -816,6 +818,107 @@ test('a partial QA correction inherits omitted criteria and exact executable tit
   assert.throws(() => acceptancePlanBlock(broken), /INVALID_JSON/);
 });
 
+test('restart keeps unanswered decisions and a real pause, never a stopped or failed prompt', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'decision-restart-'));
+  const workspacePath = join(root, 'project');
+  mkdirSync(workspacePath);
+  const config = {dataDir: join(root, 'state'), seedDemoOnEmpty: false};
+  let host = new ForgeRuntime(config);
+  try {
+    const {session} = await host.master.onboardFolder({
+      folderPath: workspacePath,
+    });
+    const sessionId = session.id;
+    const channelId = host.master.collab.getPrimaryChannelId(sessionId);
+    const {turnMachine, journalStore} = host.master.sessionRunner;
+    const ask = async (
+      kind: 'user_stopped' | 'transient_error' | 'restart',
+    ) => {
+      const {post} = await host.master.collab.postToChannel(sessionId, {
+        channelId,
+        content: kind,
+        composerRun: {mode: 'local'},
+      });
+      const {turn} = turnMachine.startTurn({
+        sessionId,
+        channelId,
+        sourcePostId: post.id,
+      });
+      const entry = journalStore.appendEntry({
+        sessionId,
+        channelId,
+        turnId: turn.turnId,
+        attemptId: turn.attemptId,
+        kind: 'decision_prompt',
+        itemKey: 'choice-' + kind,
+        status: 'pending',
+        payload: {
+          question: 'Which option?',
+          workflowId: 'wf',
+          repairRound: 3,
+          options: [{id: 'pause', label: '暂停'}],
+        },
+      });
+      if (kind !== 'restart')
+        turnMachine.failTurn(turn.turnId, turn.attemptId, {
+          kind,
+          reason: kind,
+          retryable: false,
+        });
+      return entry;
+    };
+    const stopped = await ask('user_stopped');
+    const failed = await ask('transient_error');
+    const waiting = await ask('restart');
+    await host.stop();
+    host = new ForgeRuntime(config);
+    host.master.sessionRunner.turnMachine.reconcileInterruptedOnStartup();
+    const journal = host.master.sessionRunner.journalStore;
+    const repair = () => journal.repairDecision(sessionId, channelId, 'wf', 3);
+    assert.equal(repair(), 'pending');
+    assert.deepEqual(
+      journal.pendingDecisions(sessionId, channelId).map(e => e.entryId),
+      [waiting.entryId],
+    );
+    assert.equal(pendingHumanCount(host.store.db), 1);
+    assert.throws(
+      () =>
+        host.master.collab.retrySessionTurn(sessionId, {
+          noticePostId: waiting.turnId,
+        }),
+      /decision/i,
+    );
+    for (const obsolete of [stopped, failed])
+      assert.throws(
+        () =>
+          host.master.collab.queueDecision(sessionId, obsolete.entryId, {
+            optionId: 'pause',
+          }),
+        /decision/i,
+      );
+    assert.equal(
+      journal.resolveDecisionEntry(sessionId, waiting.entryId, {
+        optionId: 'pause',
+        decidedBy: 'user',
+      })?.alreadyResolved,
+      false,
+    );
+    assert.equal(repair(), 'pause');
+    assert.equal(pendingHumanCount(host.store.db), 0);
+    assert.throws(
+      () =>
+        host.master.collab.retrySessionTurn(sessionId, {
+          noticePostId: waiting.turnId,
+        }),
+      /decision/i,
+    );
+    assert.equal(journal.getTurn(waiting.turnId)?.attemptId, 1);
+  } finally {
+    await host.stop();
+    rmSync(root, {recursive: true, force: true});
+  }
+});
+
 test('a workspace decision commits one durable chief queue item with the vote, including across restart', async () => {
   const root = mkdtempSync(join(tmpdir(), 'decision-queue-'));
   const workspacePath = join(root, 'project');
@@ -856,6 +959,13 @@ test('a workspace decision commits one durable chief queue item with the vote, i
       },
     });
     assert.equal(duplicate.id, wf.id);
+    const scope = beginWorkflowScope(
+      host.store,
+      session.id,
+      message.post.id,
+      message.post.content,
+      wf,
+    );
     const item = journal.upsertStreamItem({
       sessionId: session.id,
       channelId,
@@ -866,7 +976,7 @@ test('a workspace decision commits one durable chief queue item with the vote, i
       status: 'pending',
       payload: {
         workflowId: wf.id,
-        question: 'Keep?',
+        question: 'Keep the original goal to start from scratch?',
         options: [{id: 'keep', label: 'Keep'}],
       },
     });
@@ -880,8 +990,35 @@ test('a workspace decision commits one durable chief queue item with the vote, i
         {mode: 'local'},
       );
     assert.equal(answer()?.alreadyResolved, false);
+    const decisionPost = host.master.collab
+      .listUnreadQueue(session.id)
+      .find(q => q.summary.startsWith('决策确认：'))!;
+    const progress = await host.master.collab.postToChannel(session.id, {
+      channelId,
+      content: '现在进展如何？',
+      composerRun: {mode: 'local'},
+    });
+    assert.equal(
+      host.master.specWorkflows.recordUserInput(wf.id, {
+        sessionId: session.id,
+        channelId,
+        messageId: progress.post.id,
+      }).userInput?.digest,
+      wf.userInput?.digest,
+    );
+    host.master.sessionRunner.turnMachine.startTurn({
+      sessionId: session.id,
+      channelId,
+      sourcePostId: decisionPost.postId,
+    });
     await host.stop();
     host = new ForgeRuntime(config);
+    host.master.sessionRunner.turnMachine.reconcileInterruptedOnStartup();
+    assert.equal(
+      host.master.sessionRunner.journalStore.getTurn(decisionPost.postId)
+        ?.errorKind,
+      'runtime_restarted',
+    );
     assert.equal(answer()?.alreadyResolved, true);
     const rows = host.store.db
       .prepare(
@@ -890,7 +1027,21 @@ test('a workspace decision commits one durable chief queue item with the vote, i
       .all(session.id);
     assert.deepEqual(
       rows.map(r => [r.content, r.channel_id]),
-      [['决策确认：Keep\n问题：Keep?', channelId]],
+      [
+        [
+          '决策确认：Keep\n问题：Keep the original goal to start from scratch?',
+          channelId,
+        ],
+      ],
+    );
+    assert.deepEqual(
+      beginWorkflowScope(
+        host.store,
+        session.id,
+        String(rows[0]?.id),
+        String(rows[0]?.content),
+      ),
+      scope,
     );
     assert.equal(
       requestedDelivery(host.store.db, wf, String(rows[0]?.id)),
@@ -918,7 +1069,7 @@ test('a workspace decision commits one durable chief queue item with the vote, i
           "SELECT count(*) n FROM v4_collab_posts WHERE session_id=? AND author_kind='human'",
         )
         .get(session.id)?.n,
-      2,
+      3,
     );
     const legacy = host.master.sessionRunner.journalStore.upsertStreamItem({
       sessionId: session.id,
@@ -956,6 +1107,24 @@ test('a workspace decision commits one durable chief queue item with the vote, i
     assert.equal(
       requestedDelivery(host.store.db, wf, String(rows[0]?.id)),
       false,
+    );
+    host.store.db
+      .prepare(
+        "UPDATE v4_collab_unread_queue SET status='queued' WHERE post_id=?",
+      )
+      .run(decisionPost.postId);
+    assert.equal(
+      await host.master.collab.drainUnreadQueue(
+        session.id,
+        decisionPost.postId,
+      ),
+      0,
+    );
+    assert.equal(
+      host.master.collab
+        .listUnreadQueue(session.id)
+        .find(q => q.postId === decisionPost.postId)?.status,
+      'queued',
     );
   } finally {
     await host.stop();

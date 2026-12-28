@@ -3,6 +3,7 @@ import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
 import type {MasterSession} from '../../shared/v4-types.ts';
 import {sha256Text} from '../core/canonical-json.ts';
 import {workspacePathKey} from '../persistence/workspace-path.ts';
+import {repairConfirmation} from '../spec-workflow/user-input.ts';
 
 interface WorkflowScope {
   postId: string;
@@ -42,14 +43,40 @@ export function beginWorkflowScope(
 ) {
   const previous = sessionWorkflowScope(store, sessionId);
   if (previous?.postId === postId) return previous;
+  const original = restore?.userInput?.versions[0];
+  const recoveringOriginal = original?.messageId === postId;
   if (
-    !restore &&
+    (!restore || recoveringOriginal) &&
     !/从零开始|全新(?:的)?独立项目|不(?:使用|继承)(?:任何)?(?:历史|已有)(?:项目|规格|工作流)|新建独立需求|start from scratch|new independent project/i.test(
       text,
     )
   )
     return previous;
-  const scope: WorkflowScope = {postId, startedAt: new Date().toISOString()};
+  if (!restore && text.startsWith('决策确认：')) {
+    const linked = store.db
+      .prepare(
+        `SELECT channel_id,json_extract(payload_json,'$.decisionEntryId') AS decision
+       FROM session_journal_entries WHERE session_id=? AND turn_id=? AND attempt_id=0 AND kind='user_message'`,
+      )
+      .get(sessionId, postId);
+    if (
+      linked &&
+      (linked.decision ||
+        repairConfirmation(
+          store.db,
+          sessionId,
+          String(linked.channel_id),
+          text,
+        ))
+    )
+      return previous;
+  }
+  const scope: WorkflowScope = {
+    postId,
+    startedAt: recoveringOriginal
+      ? original.receivedAt
+      : new Date().toISOString(),
+  };
   if (restore) {
     scope.workflowId = restore.id;
     scope.changeId = restore.changeId;

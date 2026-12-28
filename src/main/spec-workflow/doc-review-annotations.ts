@@ -1205,17 +1205,39 @@ export function unwrapReviewReply(raw: string): string {
   return normalized;
 }
 
+interface CitationOption {
+  readonly file: string;
+  readonly line: number;
+  readonly quote: string;
+}
+
+export interface ReviewCitation extends CitationOption {
+  readonly id: string;
+  readonly quoteRef: string;
+}
+
+function locateCitation(content: string, quote: string) {
+  if (quote.trim().length < 8 || quote.length > 240 || /[\r\n]/.test(quote))
+    return;
+  const index = content.indexOf(quote);
+  if (index < 0 || content.indexOf(quote, index + 1) >= 0) return;
+  const range = lineRangeForSpan(content, index, index + quote.length);
+  return {...range, quote, exact: true};
+}
+
 export function parseAnnotationVotes(
   text: string,
   items: readonly DocReviewAnnotation[],
   documents: readonly {file: string; content: string}[],
   aliases: ReadonlyMap<string, string> = new Map(),
+  citations: readonly ReviewCitation[] = [],
 ) {
   const votes = new Map<
     string,
     Pick<DocAnnotationVote, 'stance' | 'note' | 'quote'>
   >();
   const anchors = new Map<string, ResolvedReviewQuote>();
+  const citationOptions = new Map<string, CitationOption>();
   const invalid: string[] = [];
   const seen = new Set<string>();
   const verdict: string[] = [];
@@ -1273,7 +1295,7 @@ export function parseAnnotationVotes(
         invalid.push('json');
         continue;
       }
-      const {id: raw, stance, note, quote} = parsed;
+      const {id: raw, stance, note, quote, quoteRef} = parsed;
       const rawId = typeof raw === 'string' ? raw : String(raw ?? '');
       const id = aliases.get(rawId) ?? rawId;
       const item = items.find(a => a.id === id);
@@ -1285,6 +1307,7 @@ export function parseAnnotationVotes(
         invalid.push('duplicate:' + id);
         votes.delete(id);
         anchors.delete(id);
+        citationOptions.delete(id);
         continue;
       }
       seen.add(id);
@@ -1300,13 +1323,44 @@ export function parseAnnotationVotes(
       const doc = documents.find(
         d => d.file === normalizeRelPath(item.filePath),
       );
-      const resolvedQuote =
-        typeof quote === 'string' && doc
-          ? (resolveReviewQuoteAnchor(item, doc.content, quote) ??
-            resolveDerivedTaskCardQuoteFallback(item, documents, quote))
-          : null;
+      let resolvedQuote: ResolvedReviewQuote | null | undefined;
+      if (quoteRef !== undefined) {
+        const chosen = citations.find(
+          c => c.id === id && c.file === doc?.file && c.quoteRef === quoteRef,
+        );
+        resolvedQuote =
+          doc && chosen && locateCitation(doc.content, chosen.quote);
+        if (
+          stance !== 'agree' ||
+          quote !== undefined ||
+          !resolvedQuote ||
+          resolvedQuote.lineStart !== chosen?.line
+        ) {
+          invalid.push('reference:' + id);
+          continue;
+        }
+      } else if (typeof quote === 'string' && doc) {
+        resolvedQuote =
+          resolveReviewQuoteAnchor(item, doc.content, quote) ??
+          resolveDerivedTaskCardQuoteFallback(item, documents, quote);
+      }
       if (stance === 'agree' && !resolvedQuote) {
         invalid.push('quote:' + id);
+        // A unique inner span is evidence for a fresh ballot, never a correction of this vote.
+        if (
+          doc &&
+          typeof quote === 'string' &&
+          quote.length <= 242 &&
+          /^(`[^`]+`|"[^"]+"|“[^“”]+”|「[^「」]+」)$/.test(quote)
+        ) {
+          const span = locateCitation(doc.content, quote.slice(1, -1));
+          if (span)
+            citationOptions.set(id, {
+              file: doc.file,
+              line: span.lineStart,
+              quote: span.quote,
+            });
+        }
         continue;
       }
       if (resolvedQuote) anchors.set(id, resolvedQuote);
@@ -1330,6 +1384,7 @@ export function parseAnnotationVotes(
   return {
     votes,
     anchors,
+    citationOptions,
     invalid,
     verdict: textVerdict,
     excerpt: notes.join('\n').trim(),
@@ -1343,7 +1398,8 @@ export function citationRecheckTarget(
   })[],
 ) {
   if (!items.some(item => item.severity === 'blocking')) return;
-  let target: {botId: string; annotationIds: string[]} | undefined;
+  const targets: {botId: string; annotationIds: string[]}[] = [];
+  if (new Set(receipts.map(r => r.botId)).size !== receipts.length) return;
   for (const {botId, votes, verdict, invalid} of receipts) {
     if (
       verdict !== 'APPROVE' ||
@@ -1354,8 +1410,6 @@ export function citationRecheckTarget(
       invalid.some(issue => !issue.startsWith('quote:'))
     )
       return;
-    if (!invalid.length) continue;
-    if (target) return;
     const annotationIds = invalid.map(issue => issue.slice('quote:'.length));
     const role = Object.entries(reviewBotByRole).find(
       ([, id]) => id === botId,
@@ -1372,9 +1426,22 @@ export function citationRecheckTarget(
       )
     )
       return;
-    target = {botId, annotationIds};
+    for (const item of items) {
+      if (
+        item.severity === 'blocking' &&
+        item.requiredRoles.some(r => r === role) &&
+        !votes.has(item.id) &&
+        !annotationIds.includes(item.id)
+      )
+        annotationIds.push(item.id);
+    }
+    if (!annotationIds.length) continue;
+    if ([...votes.values()].some(v => v.stance !== 'agree')) return;
+    targets.push({botId, annotationIds});
   }
-  if (!target) return;
+  const [first, ...additional] = targets;
+  if (!first || (additional.length && targets.length === receipts.length))
+    return;
   for (const item of items) {
     if (item.severity === 'veto' || requiresRepositoryRead(item)) return;
     for (const role of item.requiredRoles) {
@@ -1382,13 +1449,16 @@ export function citationRecheckTarget(
       const botId = reviewBotByRole[role];
       const receipt = receipts.find(r => r.botId === botId);
       if (
-        !receipt?.votes.has(item.id) &&
-        !receipt?.invalid.includes('quote:' + item.id)
+        !receipt ||
+        (!receipt.votes.has(item.id) &&
+          !targets.some(
+            t => t.botId === botId && t.annotationIds.includes(item.id),
+          ))
       )
         return;
     }
   }
-  return target;
+  return {...first, ...(additional.length ? {additional} : {})};
 }
 
 export function needsAnnotationDecision(item: DocReviewAnnotation): boolean {

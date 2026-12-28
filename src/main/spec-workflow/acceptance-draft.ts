@@ -38,7 +38,10 @@ import {
   parseTasksMarkdown,
   taskCardFile,
 } from '../orchestration/spec-task-graph.ts';
-import {readAcceptancePlan} from '../verification/testing/acceptance-plan.ts';
+import {
+  invalidCaseBinding,
+  readAcceptancePlan,
+} from '../verification/testing/acceptance-plan.ts';
 import {
   currentSpecificationApproved,
   reviewDocuments,
@@ -1061,7 +1064,34 @@ export function compileDraft(
         'acceptanceCases',
       ]
     : [];
+  const suiteNames = Object.keys(record(policy.tasks));
+  const invalidMappings = suites.flatMap((suite, i) => {
+    const path =
+      i < suiteNames.length
+        ? 'policy.tasks.' + suiteNames[i]
+        : 'policy.integrationGroups[' + (i - suiteNames.length) + '].suite';
+    return Object.entries(record(suite.acceptanceCases)).flatMap(
+      ([ac, title]) => {
+        const reason = invalidCaseBinding(
+          criteria.find(c => c.id === ac),
+          suite.framework,
+        );
+        return reason
+          ? [
+              {
+                field: path + '.acceptanceCases.' + ac,
+                ac,
+                framework: suite.framework,
+                title,
+                reason,
+              },
+            ]
+          : [];
+      },
+    );
+  });
   const gaps = {
+    ...(invalidMappings.length ? {invalidMappings} : {}),
     missingRequirementIds,
     ...(missingRequirementIds.length
       ? {
@@ -1156,6 +1186,13 @@ export function compileDraft(
       allowedIds: reqs,
       expectedSchema: planInstructions,
     });
+  if (invalidMappings.length)
+    reject(
+      'INVALID_MAPPING',
+      invalidMappings[0]!.field,
+      gaps,
+      'Repair each listed mapping. A UI criterion may appear only in Playwright suites. Keep its valid browser case and exact title. Preserve separate module checks with their own executable criteria. Do not remove coverage or weaken an assertion.',
+    );
   try {
     readAcceptancePlan(plan, reqs);
     requiredAcceptance({...w, acceptancePlan: plan}, docs);

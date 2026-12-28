@@ -84,6 +84,16 @@ export function readQualityBinding(value: unknown): QualityTaskBinding {
   };
 }
 
+export function invalidCaseBinding(
+  criterion: {readonly kind?: unknown} | undefined,
+  framework: unknown,
+) {
+  if (!criterion) return 'unknown_criterion';
+  if (criterion.kind === 'human_visual') return 'manual_criterion';
+  if (criterion.kind === 'ui' && framework !== 'playwright')
+    return 'ui_requires_playwright';
+}
+
 export function readAcceptancePlan(
   value: unknown,
   requirements: readonly string[],
@@ -171,11 +181,7 @@ export function readAcceptancePlan(
   for (const [key, suite] of suites) {
     for (const id of Object.keys(suite.acceptanceCases)) {
       const criterion = criteria.find(item => item.id === id);
-      if (
-        !criterion ||
-        criterion.kind === 'human_visual' ||
-        (criterion.kind === 'ui' && suite.framework !== 'playwright')
-      )
+      if (invalidCaseBinding(criterion, suite.framework))
         return fail(`${key} maps an invalid criterion: ${id}.`);
     }
   }

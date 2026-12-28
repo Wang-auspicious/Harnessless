@@ -1565,7 +1565,6 @@ export async function handleV4Route(
     const botRoomGroupId = parseBotRoomSessionId(sessionId);
     const continueSession = body['continueSession'] !== false;
     const workspaceDecision =
-      continueSession &&
       !botRoomGroupId &&
       master.getStore().v4.getSession(sessionId)?.sessionKind === 'workspace';
     const resolved = workspaceDecision
@@ -1574,6 +1573,7 @@ export async function handleV4Route(
           entryId,
           {optionId, label: rawLabel, rationale},
           composerRun,
+          continueSession,
         )
       : master.sessionRunner.journalStore.resolveDecisionEntry(
           sessionId,
@@ -1585,6 +1585,8 @@ export async function handleV4Route(
     }
     const {alreadyResolved, ...resolvedEntry} = resolved;
     if (alreadyResolved) {
+      if (workspaceDecision && continueSession)
+        master.collab.resumeQueuedDecisions(sessionId, entryId);
       helpers.sendJson(res, 200, {
         ok: true,
         entry: resolvedEntry,
@@ -1618,7 +1620,8 @@ export async function handleV4Route(
     ]
       .filter(Boolean)
       .join('\n');
-    if (workspaceDecision) master.collab.resumeQueuedDecisions(sessionId);
+    if (workspaceDecision && continueSession)
+      master.collab.resumeQueuedDecisions(sessionId);
     else if (continueSession) {
       if (botRoomGroupId) {
         const botComposerRun =

@@ -16,6 +16,13 @@ import {
 
 type SqlRow = Record<string, unknown>;
 
+export const currentDecisionTurn = `NOT EXISTS (
+  SELECT 1 FROM session_turns t WHERE t.turn_id=j.turn_id AND (
+    t.session_id<>j.session_id OR t.channel_id<>j.channel_id OR t.attempt_id<>j.attempt_id OR
+    t.state='failed' OR (t.state='interrupted' AND t.error_kind IS NOT 'runtime_restarted')
+  )
+)`;
+
 export interface AppendJournalEntryInput {
   readonly entryId?: string;
   readonly sessionId: string;
@@ -837,7 +844,7 @@ export class SessionJournalStore {
           `SELECT j.* FROM session_journal_entries j
       WHERE j.session_id=? AND j.channel_id=? AND j.kind='decision_prompt' AND ${filter}
       AND j.superseded_by_attempt_id IS NULL
-      AND NOT EXISTS(SELECT 1 FROM session_turns t WHERE t.turn_id=j.turn_id AND t.state IN ('interrupted','failed'))
+      AND ${currentDecisionTurn}
       ORDER BY j.seq DESC${repair ? ' LIMIT 1' : ''}`,
         )
         .all(

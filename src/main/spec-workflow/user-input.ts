@@ -1,6 +1,7 @@
 import type {DatabaseSync} from 'node:sqlite';
 import {relative} from 'node:path';
 import {ForgeError} from '../../shared/errors.ts';
+import {needsReviewerSignature} from '../../shared/session-journal-types.ts';
 import type {
   RequirementSpecWorkflow as Workflow,
   UserInputHistory,
@@ -55,7 +56,7 @@ export function readHumanInput(
 ) {
   const row = db
     .prepare(
-      `SELECT p.content,p.created_at,s.workspace_path,p.rowid AS position
+      `SELECT p.content,p.attachments_json,p.created_at,s.workspace_path,p.rowid AS position
  FROM v4_visible_channel_posts p JOIN v4_master_sessions s ON s.id=p.session_id
  WHERE p.id=? AND p.channel_id=? AND p.session_id=? AND s.repo_id=?
  AND p.author_kind='human' AND p.author_id='human'
@@ -76,6 +77,7 @@ export function readHumanInput(
     text: row.content,
     time: row.created_at,
     position: Number(row.position),
+    progressOnly: progressInquiry(row.content, row.attachments_json),
   };
 }
 function digest(w: Binding, h: Omit<UserInputHistory, 'digest'>) {
@@ -108,6 +110,56 @@ export function sourceMessages(w: Binding) {
     return {version: v.version, text};
   });
 }
+export function progressInquiry(content: unknown, attachments: unknown) {
+  if (attachments !== '[]' || typeof content !== 'string') return false;
+  return /^(?:(?:请问|请|麻烦)?(?:查看|查询|汇报|说说)?(?:一下)?(?:现在|目前|当前)?(?:的)?(?:进展|进度|状态)(?:怎么样了?|如何了?|到哪(?:里)?了|呢)?|(?:现在|目前)?(?:做到哪(?:里)?了|完成了吗)|(?:what(?:'s| is) (?:the )?)?(?:current )?(?:status|progress)(?: update)?)[?？。!！.]*$/i.test(
+    content.trim(),
+  );
+}
+
+export function delegatedConvention(
+  workflow: Workflow,
+  question: string,
+  summary: string,
+  options: readonly unknown[],
+) {
+  if (
+    !workflow.userInput ||
+    workflow.freezeManifest ||
+    options.some(
+      o =>
+        o &&
+        typeof o === 'object' &&
+        needsReviewerSignature(o as Record<string, unknown>),
+    ) ||
+    workflow.handedOffTaskIds.length ||
+    workflow.openQuestions.some(q => q.status === 'open' && q.requiresHuman) ||
+    !['drafting', 'changes_requested'].includes(workflow.status)
+  )
+    return false;
+  const source = sourceMessages(workflow)
+    .map(m => m.text)
+    .join('\n');
+  const issue = question + '\n' + summary;
+  return (
+    /(?:团队|管家|你们|自行|自主).{0,12}(?:自主决定|自行决定|自行选择|做主|选择|决定)|(?:you|team) (?:can |may )?(?:choose|decide)/i.test(
+      source,
+    ) &&
+    !/(?:不得|不许|不要|不可|禁止|不能).{0,16}(?:自行|自主|决定|选择)|(?:先问我|由我决定|必须问我|ask me first|do not decide)/i.test(
+      source,
+    ) &&
+    /(?:未(?:指定|明确|约定|规定|定义|说明)|没有(?:指定|明确|约定|规定|定义|说明)|缺少|可逆|unspecified|not specified|reversible)/i.test(
+      issue,
+    ) &&
+    /(?:口径|分类方式|计算方式|命名方式|取整规则|舍入规则|默认值|naming convention|rounding rule|classification rule)/i.test(
+      issue,
+    ) &&
+    !/(?:冲突|矛盾|取舍|互斥|用户指定|明确要求|不可逆|上线|发布|签批|权限|安全|数据丢失|隐私|合规|收费|成本|金额|支付|定价|计费|对外|删除|清空|覆盖|授权|conflict|incompatible|irreversible|authori[sz]|permission|cost|payment|pric(?:e|ing)|privacy|security|sensitive|publication|delete)/i.test(
+      issue + '\n' + JSON.stringify(options),
+    )
+  );
+}
+
 export function requestedDelivery(
   db: DatabaseSync,
   w: Workflow,
@@ -118,13 +170,21 @@ export function requestedDelivery(
   const messages = sourceMessages(w);
   const rows = db
     .prepare(
-      `SELECT p.id,p.content,j.payload_json FROM v4_visible_channel_posts p
+      `SELECT p.id,p.content,p.attachments_json,j.payload_json FROM v4_visible_channel_posts p
     JOIN session_journal_entries j ON j.turn_id=p.id AND j.session_id=p.session_id AND j.channel_id=p.channel_id AND j.kind='user_message'
     WHERE p.session_id=? AND p.channel_id=? AND p.author_kind='human' AND p.author_id='human'
     AND p.rowid>=(SELECT rowid FROM v4_visible_channel_posts WHERE id=?) ORDER BY p.rowid`,
     )
     .all(source.sessionId, source.channelId, source.versions[0]!.messageId);
-  if (rows[0]?.content !== messages[0]?.text || rows.at(-1)?.id !== postId)
+  const trigger = rows.findIndex(r => r.id === postId);
+  if (
+    rows[0]?.content !== messages[0]?.text ||
+    trigger < 0 ||
+    progressInquiry(rows[trigger]?.content, rows[trigger]?.attachments_json) ||
+    rows
+      .slice(trigger + 1)
+      .some(r => !progressInquiry(r.content, r.attachments_json))
+  )
     return false;
   let deliver = false;
   for (const row of rows) {
@@ -240,6 +300,7 @@ export function bindInput(
       w.workspacePath,
     );
     if (last.position >= next.position) invalid('SOURCE_ORDER');
+    if (next.progressOnly) return prior;
     // A host-posted repair choice must not restart requirements review.
     if (
       repairConfirmation(db, sessionId, channelId, next.text)?.workflowId ===

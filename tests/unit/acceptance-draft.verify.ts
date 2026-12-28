@@ -111,6 +111,23 @@ test('draft rejection survives restart and only corrected QA coverage can advanc
       ],
     );
     writeFileSync(join(dir, 'tasks/T1.md'), 'T1 CRIT-R1-2 REQ-01 REQ-02');
+    writeFileSync(join(dir, 'design.md'), 'save(record) returns void');
+    mkdirSync(join(dir, 'specs', 'history'), {recursive: true});
+    writeFileSync(
+      join(dir, 'specs/history/spec.md'),
+      'save(record) reports write failures',
+    );
+    assert.deepEqual(
+      draftInputs(
+        {...w, status: 'changes_requested'},
+        'docs/changes/demo/prd.md',
+      )
+        .map(d => d.content)
+        .sort(),
+      ['save(record) reports write failures', 'save(record) returns void'],
+    );
+    rmSync(join(dir, 'design.md'));
+    rmSync(join(dir, 'specs/history/spec.md'));
     const cases = {'AC-01': 'shows result', 'AC-02': 'stores history'};
     const suite = {
       framework: 'playwright',
@@ -186,6 +203,42 @@ test('draft rejection survives restart and only corrected QA coverage can advanc
     assert.equal(draftDiagnostic(w, [...upstream, candidate]), undefined);
     const invalidBlock = (content: string) =>
       draftDiagnostic(w, [...upstream, {...candidate, content}]);
+    const mixed = invalidBlock(
+      candidate.content.replace(
+        JSON.stringify(plan),
+        JSON.stringify({
+          ...plan,
+          policy: {
+            ...plan.policy,
+            tasks: {
+              ...plan.policy.tasks,
+              'Server/Entry': {
+                ...suite,
+                framework: 'node',
+                level: 'unit',
+                files: ['tests/server.test.mjs'],
+              },
+            },
+          },
+        }),
+      ),
+    );
+    assert.deepEqual(mixed?.invalidMappings, [
+      {
+        field: 'policy.tasks.Server/Entry.acceptanceCases.AC-01',
+        ac: 'AC-01',
+        framework: 'node',
+        title: 'shows result',
+        reason: 'ui_requires_playwright',
+      },
+      {
+        field: 'policy.tasks.Server/Entry.acceptanceCases.AC-02',
+        ac: 'AC-02',
+        framework: 'node',
+        title: 'stores history',
+        reason: 'ui_requires_playwright',
+      },
+    ]);
     const optionalOnly = candidate.content.replace(
       JSON.stringify(plan),
       JSON.stringify({

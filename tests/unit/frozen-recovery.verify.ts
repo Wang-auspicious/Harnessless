@@ -226,8 +226,13 @@ test('frozen proposal distinguishes no output, blockers and a real subset edit',
     reportedMissingDraft('MISSING_SOURCE_FILE: `tests/form.spec.mjs`', [draft]),
     draft,
   );
+  assert.equal(
+    reportedMissingDraft('MISSING_SOURCE_FILE: tests\\form.spec.mjs', [draft]),
+    draft,
+  );
   for (const reason of [
     'MISSING_CONTEXT: elsewhere/tests/form.spec.mjs',
+    'MISSING_CONTEXT: ..\\tests\\form.spec.mjs',
     'MISSING_CONTEXT: tests/form.spec.mjs.old',
     'SCOPE_CONFLICT: tests/form.spec.mjs',
   ])
