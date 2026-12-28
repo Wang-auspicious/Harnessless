@@ -1,6 +1,6 @@
 import {nativeUsage, resourceLimit} from '../providers/native-usage.ts';
 import {projectDirectoryIdentity} from '../session/project-operation-permission.ts';
-import {createHash} from 'node:crypto';
+import {createHash, randomUUID} from 'node:crypto';
 import {
   filterHighSignalArchivedRuns,
   type ArchivedProjectRun,
@@ -61,6 +61,8 @@ import {
   computeIncrementalInvalidation,
   runTierBProjectConsistency,
 } from '../spec-workflow/self-healing-consistency.ts';
+import type {DocAnchorReplacement} from '../spec-workflow/runtime-spec-amendment.ts';
+import {sameWorkspacePath} from '../persistence/workspace-path.ts';
 import {evaluateExternalPrTriage} from '../git/pr-issue-triage.ts';
 import {
   captureExecutionCheckpoint,
@@ -2692,6 +2694,186 @@ export async function handleV4Route(
     return true;
   }
 
+  const runtimeSpecAmendMatch =
+    /^\/api\/v4\/spec-workflow\/([^/]+)\/(amend|history|rollback)$/.exec(path);
+  if (runtimeSpecAmendMatch) {
+    const workflowId = decodeURIComponent(runtimeSpecAmendMatch[1]!);
+    const op = runtimeSpecAmendMatch[2]!;
+    const readHeaderSessionId = (): string => {
+      const raw =
+        req.headers['x-harnessless-session-id'] ?? req.headers['x-session-id'];
+      const val = Array.isArray(raw) ? raw[0] : raw;
+      return typeof val === 'string' ? val.trim() : '';
+    };
+    const assertSessionOwnsWorkflow = (
+      candidateSessionId: string,
+      workspacePath: string,
+    ): string => {
+      if (!candidateSessionId) {
+        throw new ForgeError(
+          'VALIDATION_ERROR',
+          'sessionId is required for spec workflow operations.',
+          400,
+        );
+      }
+      const session = master
+        .getStore()
+        .v4.getSessionOrThrow(candidateSessionId);
+      if (!sameWorkspacePath(session.workspacePath, workspacePath)) {
+        throw new ForgeError(
+          'POLICY_DENIED',
+          'Session does not belong to target spec workflow workspace.',
+          403,
+        );
+      }
+      return session.id;
+    };
+    const parseApprovedBy = (
+      raw: unknown,
+    ): {
+      readonly id: string;
+      readonly name: string;
+      readonly kind: 'human' | 'agent';
+    } => {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        throw new ForgeError(
+          'VALIDATION_ERROR',
+          'approvedBy must be an object with id, name, and kind ("human" | "agent").',
+          400,
+        );
+      }
+      const rec = raw as Record<string, unknown>;
+      const id = typeof rec.id === 'string' ? rec.id.trim() : '';
+      const name = typeof rec.name === 'string' ? rec.name.trim() : '';
+      const kind = rec.kind;
+      if (!id || !name || (kind !== 'human' && kind !== 'agent')) {
+        throw new ForgeError(
+          'VALIDATION_ERROR',
+          'approvedBy requires non-empty id, name, and kind ("human" | "agent").',
+          400,
+        );
+      }
+      return {id, name, kind};
+    };
+
+    if (method === 'GET' && op === 'history') {
+      const workflow = master.specWorkflows.getWorkflow(workflowId);
+      const rawSessionId =
+        url.searchParams.get('sessionId')?.trim() || readHeaderSessionId();
+      assertSessionOwnsWorkflow(rawSessionId, workflow.workspacePath);
+      const history = master.specWorkflows.listSpecHistory(workflowId);
+      helpers.sendJson(res, 200, {workflowId, history});
+      return true;
+    }
+    if (method === 'POST' && op === 'amend') {
+      const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
+      const workflow = master.specWorkflows.getWorkflow(workflowId);
+      const rawSessionId =
+        (typeof body.sessionId === 'string' ? body.sessionId.trim() : '') ||
+        readHeaderSessionId();
+      const sessionId = assertSessionOwnsWorkflow(
+        rawSessionId,
+        workflow.workspacePath,
+      );
+
+      const rawPatches = Array.isArray(body.patches) ? body.patches : [];
+      const patches: DocAnchorReplacement[] = rawPatches.map(entry => {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+          throw new ForgeError(
+            'VALIDATION_ERROR',
+            'Each patch must be an object with relPath, beforeExcerpt, afterExcerpt.',
+            400,
+          );
+        }
+        const rec = entry as Record<string, unknown>;
+        if (
+          typeof rec.relPath !== 'string' ||
+          typeof rec.beforeExcerpt !== 'string' ||
+          typeof rec.afterExcerpt !== 'string'
+        ) {
+          throw new ForgeError(
+            'VALIDATION_ERROR',
+            'Each patch requires string relPath, beforeExcerpt, and afterExcerpt.',
+            400,
+          );
+        }
+        return {
+          relPath: rec.relPath,
+          beforeExcerpt: rec.beforeExcerpt,
+          afterExcerpt: rec.afterExcerpt,
+        };
+      });
+
+      const approvedBy = parseApprovedBy(body.approvedBy);
+
+      const result = master.specWorkflows.applyRuntimeSpecAmendment({
+        workflowId,
+        sessionId,
+        summary: typeof body.summary === 'string' ? body.summary : '',
+        modifiedReqIds: Array.isArray(body.modifiedReqIds)
+          ? body.modifiedReqIds.map(String)
+          : [],
+        addedReqIds: Array.isArray(body.addedReqIds)
+          ? body.addedReqIds.map(String)
+          : undefined,
+        removedReqIds: Array.isArray(body.removedReqIds)
+          ? body.removedReqIds.map(String)
+          : undefined,
+        patches,
+        approvedBy,
+        triggerQuestionId:
+          typeof body.triggerQuestionId === 'string' &&
+          body.triggerQuestionId.trim()
+            ? body.triggerQuestionId.trim()
+            : undefined,
+      });
+      helpers.sendJson(res, 200, {
+        result,
+        workflow: master.specWorkflows.getWorkflow(workflowId),
+      });
+      return true;
+    }
+    if (method === 'POST' && op === 'rollback') {
+      const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
+      const workflow = master.specWorkflows.getWorkflow(workflowId);
+      const rawSessionId =
+        (typeof body.sessionId === 'string' ? body.sessionId.trim() : '') ||
+        readHeaderSessionId();
+      const sessionId = assertSessionOwnsWorkflow(
+        rawSessionId,
+        workflow.workspacePath,
+      );
+      const approvedBy = parseApprovedBy(body.approvedBy);
+
+      const result = master.specWorkflows.rollbackRuntimeSpecAmendment({
+        workflowId,
+        targetAmendmentId:
+          typeof body.targetAmendmentId === 'string' &&
+          body.targetAmendmentId.trim()
+            ? body.targetAmendmentId.trim()
+            : undefined,
+        targetRevision:
+          typeof body.targetRevision === 'number' &&
+          Number.isInteger(body.targetRevision)
+            ? body.targetRevision
+            : undefined,
+        targetSpecRefSha:
+          typeof body.targetSpecRefSha === 'string' &&
+          body.targetSpecRefSha.trim()
+            ? body.targetSpecRefSha.trim()
+            : undefined,
+        sessionId,
+        reason: typeof body.reason === 'string' ? body.reason : undefined,
+        approvedBy,
+      });
+      helpers.sendJson(res, 200, {
+        result,
+        workflow: master.specWorkflows.getWorkflow(workflowId),
+      });
+      return true;
+    }
+  }
+
   const docAnnMatch =
     /^\/api\/v4\/sessions\/([^/]+)\/doc-annotations(?:\/([^/]+)\/(vote|resolve))?$/.exec(
       path,
@@ -3346,6 +3528,7 @@ export async function handleV4Route(
         plan: null,
         ledger: null,
         checkpoints: [],
+        executionGroups: [],
       });
       return true;
     }
@@ -3365,6 +3548,43 @@ export async function handleV4Route(
       ? watcher.getLatestParsedTasks(changeId)
       : null;
     const checkpoints = listExecutionCheckpoints(ws);
+    let executionGroups: {
+      readonly id: string;
+      readonly taskIds: readonly string[];
+      readonly ownerBotId: string;
+      readonly threadId: string | null;
+      readonly worktreePath: string | null;
+      readonly status: string;
+      readonly cardStates: readonly {
+        readonly taskId: string;
+        readonly checkpointId: string | null;
+        readonly commitSha: string | null;
+        readonly status: string;
+        readonly error: string | null;
+      }[];
+    }[] = [];
+    try {
+      executionGroups = master.orchestration
+        .listRuns(sessionId)
+        .flatMap(run => master.orchestration.listExecutionGroups(run.id))
+        .map(group => ({
+          id: group.id,
+          taskIds: group.taskIds,
+          ownerBotId: group.ownerBotId,
+          threadId: group.threadId,
+          worktreePath: group.worktreePath,
+          status: group.status,
+          cardStates: group.cardStates.map(card => ({
+            taskId: card.taskId,
+            checkpointId: card.checkpointId,
+            commitSha: card.commitSha,
+            status: card.status,
+            error: card.error ?? null,
+          })),
+        }));
+    } catch {
+      executionGroups = [];
+    }
     helpers.sendJson(res, 200, {
       sessionId,
       changeId,
@@ -3372,6 +3592,7 @@ export async function handleV4Route(
       plan,
       ledger: loadedLedger?.ledger ?? null,
       checkpoints,
+      executionGroups,
     });
     return true;
   }
@@ -3623,6 +3844,87 @@ export async function handleV4Route(
         base64: Buffer.from(bytes).toString('base64'),
       });
     }
+    return true;
+  }
+
+  const operatorReopenMatch =
+    /^\/api\/v4\/sessions\/([^/]+)\/swarm\/threads\/([^/]+)\/operator-reopen$/.exec(
+      path,
+    );
+  if (method === 'POST' && operatorReopenMatch) {
+    const sessionId = decodeURIComponent(operatorReopenMatch[1]!);
+    const threadId = decodeURIComponent(operatorReopenMatch[2]!);
+    const body = asRecord(await helpers.readJsonBody(req));
+    const reason =
+      typeof body.reason === 'string' && body.reason.trim()
+        ? body.reason.trim().slice(0, 400)
+        : 'Operator authorized reopen of integrated frozen task';
+    const store = master.getStore();
+    const row = store.db
+      .prepare(
+        `SELECT t.id, t.status, t.operation, t.bot_id, c.id AS cp_event_id, c.data_json
+         FROM chief_threads t
+         JOIN chief_thread_events c ON c.thread_id = t.id
+         WHERE t.session_id=? AND t.source_session_id=? AND t.id=? AND t.bot_id='core-builder' AND c.kind='frozen-integration'
+         ORDER BY c.id DESC LIMIT 1`,
+      )
+      .get(sessionId, sessionId, threadId) as
+      | {
+          id: string;
+          status: string;
+          operation: string | null;
+          bot_id: string;
+          cp_event_id: number;
+          data_json: string;
+        }
+      | undefined;
+    if (!row) {
+      throw new ForgeError(
+        'NOT_FOUND',
+        '未找到可重开的已集成冻结任务线程。',
+        404,
+      );
+    }
+    if (
+      row.operation ||
+      row.status === 'running' ||
+      row.status === 'starting'
+    ) {
+      throw new ForgeError('CONFLICT', '线程正在运行中，无法重开。', 409);
+    }
+    const cp = JSON.parse(String(row.data_json)) as {
+      commit: string;
+      code: string;
+      taskId: string;
+    };
+    const evidenceId = 'op-reopen-' + randomUUID().slice(0, 12);
+    const createdAt = new Date().toISOString();
+    store.db
+      .prepare(
+        `INSERT INTO chief_thread_events (thread_id, kind, data_json, created_at)
+         VALUES (?, 'operator-reopen', ?, ?)`,
+      )
+      .run(
+        threadId,
+        JSON.stringify({
+          evidenceId,
+          previousCommit: cp.commit,
+          taskId: cp.taskId,
+          code: cp.code,
+          reason,
+          approvedBy: 'operator',
+          createdAt,
+        }),
+        createdAt,
+      );
+    helpers.sendJson(res, 200, {
+      ok: true,
+      threadId,
+      code: cp.code,
+      previousCommit: cp.commit,
+      evidenceId,
+      reason,
+    });
     return true;
   }
 

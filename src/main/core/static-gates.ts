@@ -528,7 +528,7 @@ export function analyzeTestQualityInDiff(
   }
 
   const hasNegativePathCheck =
-    /\b(?:rejects|throws|toThrow|toBeRejected|assert\.throws|assert\.rejects|pytest\.raises|assertRaises)\b|\berr\s*!=\s*nil\b|\bstatus\s*(?:===?|==|!=)\s*[45]\d\d\b|\b(?:invalid|malformed|unauthorized|forbidden|conflict|not_found|timeout|panic|rejected|failed)\b/i.test(
+    /\b(?:rejects|throws|toThrow|toBeRejected|assert\.throws|assert\.rejects|pytest\.raises|assertRaises(?:Regex|Regexp)?|assertWarns(?:Regex)?|AssertionError|ValueError|KeyError|TypeError|RuntimeError|SystemExit)\b|\berr\s*!=\s*nil\b|\bstatus\s*(?:===?|==|!=)\s*[45]\d\d\b|\b(?:invalid|malformed|unauthorized|forbidden|conflict|not_found|timeout|panic|rejected|failed)\b/i.test(
       joined,
     ) || sources.some(assertsValidationFailure);
 

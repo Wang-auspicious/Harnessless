@@ -588,7 +588,7 @@ export function localBuildPlan(
     new Set(outputs.map(file => file.toLowerCase())).size !== outputs.length ||
     outputs.some(
       file =>
-        !/\.(?:html?|svg|css|json)$/i.test(file) ||
+        !/\.(?:html?|svg|css|json|txt|tsv|csv|js|mjs)$/i.test(file) ||
         !isSafeRelativeFilePath(file) ||
         !task.scope?.includes(file),
     )

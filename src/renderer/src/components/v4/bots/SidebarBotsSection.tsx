@@ -112,6 +112,35 @@ export function selectCollapsedSidebarBots(
   return chief ? [chief, ...others.slice(0, 3)] : others.slice(0, 4);
 }
 
+export function isSidebarBotWorkerActionable(
+  worker: BotSidebarWorkerSummary,
+): boolean {
+  if (worker.active || worker.needsAttention) return true;
+  return worker.status === 'failed' || worker.status === 'interrupted';
+}
+
+export function selectSidebarBotVisibleWorkers(
+  bot: BotSidebarBotSummary,
+  activeLiveThreadId: string | null,
+): readonly BotSidebarWorkerSummary[] {
+  const seen = new Set<string>();
+  const visible: BotSidebarWorkerSummary[] = [];
+  const pushIfVisible = (worker: BotSidebarWorkerSummary): void => {
+    if (seen.has(worker.threadId)) return;
+    if (
+      !isSidebarBotWorkerActionable(worker) &&
+      worker.threadId !== activeLiveThreadId
+    ) {
+      return;
+    }
+    seen.add(worker.threadId);
+    visible.push(worker);
+  };
+  for (const w of bot.runningWorkers ?? []) pushIfVisible(w);
+  for (const w of bot.finishedWorkers ?? []) pushIfVisible(w);
+  return visible;
+}
+
 export function SidebarBotsSection({
   summary,
   activeBotId,
@@ -128,9 +157,12 @@ export function SidebarBotsSection({
   onOpenWorker,
   onOpenBotManager,
 }: SidebarBotsSectionProps): ReactElement {
-  const [expandedWorkerBots, setExpandedWorkerBots] = useState<Set<string>>(
-    () => new Set(),
-  );
+  const [workerListOverrides, setWorkerListOverrides] = useState<
+    Record<string, boolean>
+  >({});
+  const [expandedAllWorkersByBot, setExpandedAllWorkersByBot] = useState<
+    Record<string, boolean>
+  >({});
   const liveBotActivity = useSessionStoreSelector(s => s.liveBotActivity);
 
   const [showSearch, setShowSearch] = useState(false);
@@ -196,19 +228,32 @@ export function SidebarBotsSection({
       .filter(Boolean)
       .join(' · ');
 
-    const workers = [
-      ...(bot.runningWorkers ?? []),
-      ...(bot.finishedWorkers ?? []),
-    ];
+    const workers = selectSidebarBotVisibleWorkers(bot, activeLiveThreadId);
     const hasSelectedWorker = workers.some(
       w => w.threadId === activeLiveThreadId,
     );
-    const hasActiveWorker = workers.some(w => w.active || w.needsAttention);
+    const hasActionableWorker = workers.some(isSidebarBotWorkerActionable);
+    const defaultShowWorkers =
+      workers.length > 0 &&
+      (hasSelectedWorker || (isChief && hasActionableWorker));
     const showWorkers =
       workers.length > 0 &&
-      (expandedWorkerBots.has(bot.botId) ||
-        hasSelectedWorker ||
-        hasActiveWorker);
+      (hasSelectedWorker ||
+        (workerListOverrides[bot.botId] ?? defaultShowWorkers));
+    const previewLimit = 6;
+    const showAllBotWorkers = Boolean(expandedAllWorkersByBot[bot.botId]);
+    const selectedIndex = activeLiveThreadId
+      ? workers.findIndex(w => w.threadId === activeLiveThreadId)
+      : -1;
+    const visibleWorkers = showAllBotWorkers
+      ? workers
+      : selectedIndex >= previewLimit
+        ? [...workers.slice(0, previewLimit - 1), workers[selectedIndex]!]
+        : workers.slice(0, previewLimit);
+    const hiddenWorkerCount = Math.max(
+      0,
+      workers.length - visibleWorkers.length,
+    );
 
     return (
       <div
@@ -252,12 +297,10 @@ export function SidebarBotsSection({
               )}
               onClick={e => {
                 e.stopPropagation();
-                setExpandedWorkerBots(prev => {
-                  const next = new Set(prev);
-                  if (next.has(bot.botId)) next.delete(bot.botId);
-                  else next.add(bot.botId);
-                  return next;
-                });
+                setWorkerListOverrides(prev => ({
+                  ...prev,
+                  [bot.botId]: !showWorkers,
+                }));
               }}
             >
               <span>{workers.length}</span>
@@ -273,7 +316,7 @@ export function SidebarBotsSection({
             className="sbs-worker-list"
             data-testid={`sidebar-bot-workers-${bot.botId}`}
           >
-            {workers.slice(0, 6).map(w => {
+            {visibleWorkers.map(w => {
               const workerActive = activeLiveThreadId === w.threadId;
               const workerTone =
                 w.status === 'failed' || w.status === 'interrupted'
@@ -309,6 +352,39 @@ export function SidebarBotsSection({
                 </button>
               );
             })}
+            {hiddenWorkerCount > 0 ? (
+              <button
+                type="button"
+                className="csb-quiet-link"
+                data-testid={`sidebar-bot-workers-more-${bot.botId}`}
+                onClick={() =>
+                  setExpandedAllWorkersByBot(prev => ({
+                    ...prev,
+                    [bot.botId]: true,
+                  }))
+                }
+              >
+                {t(
+                  language,
+                  `展开其余 ${hiddenWorkerCount} 条线程`,
+                  `Show ${hiddenWorkerCount} more`,
+                )}
+              </button>
+            ) : showAllBotWorkers && workers.length > previewLimit ? (
+              <button
+                type="button"
+                className="csb-quiet-link"
+                data-testid={`sidebar-bot-workers-less-${bot.botId}`}
+                onClick={() =>
+                  setExpandedAllWorkersByBot(prev => ({
+                    ...prev,
+                    [bot.botId]: false,
+                  }))
+                }
+              >
+                {t(language, '收起', 'Show fewer')}
+              </button>
+            ) : null}
           </div>
         ) : null}
       </div>

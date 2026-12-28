@@ -28,15 +28,23 @@ import {
   botRoomSessionId,
   isBotHomeRoom,
   parseBotHomeRoomId,
-  pruneSidebarWorkers,
   resolveCanonicalBotId,
+  type BotGroup,
+  type BotGroupMessage,
   type BotGroupReplyMode,
+  type BotGroupTurn,
   type BotSidebarBotSummary,
   type BotSidebarGroupSummary,
   type BotSidebarSignal,
   type BotSidebarSummaryPayload,
   type BotSidebarWorkerSummary,
 } from '../../shared/bot-group.ts';
+import {
+  archiveSupersededFailedThreads,
+  loadFrozenWorkflowCutoffs,
+  normalizeCleanupPath,
+  type FrozenWorkflowCutoffs,
+} from '../session/superseded-thread-cleanup.ts';
 import {BOT_TEMPLATE_SKILLS} from '../../shared/bot-templates.ts';
 import type {
   BotControlView,
@@ -310,7 +318,7 @@ async function settings(
   return values;
 }
 
-function control(
+export function buildBotControlView(
   master: MasterAgentEngine,
   botId: string,
 ): BotControlView & {
@@ -324,15 +332,51 @@ function control(
   >;
 } {
   const bots = master.botWorkspaces.list();
+  const knownBotIds = new Set(bots.map(b => b.id));
   master.botWorkspaces.get(botId);
   const store = master.getStore();
+  const cleanup = archiveSupersededFailedThreads(store.db);
+  const supersededIds = new Set(cleanup.matches.map(m => m.threadId));
+  const archivedIds = new Set<string>();
+  try {
+    const metaRows = store.db
+      .prepare('SELECT thread_id FROM v4_thread_user_meta WHERE archived=1')
+      .all() as Array<{thread_id?: string}>;
+    for (const row of metaRows) {
+      if (typeof row.thread_id === 'string' && row.thread_id) {
+        archivedIds.add(row.thread_id);
+      }
+    }
+  } catch {
+    // Table may not exist yet on fresh DBs.
+  }
+  try {
+    const rewoundRows = store.db
+      .prepare('SELECT thread_id FROM v4_rewound_threads')
+      .all() as Array<{thread_id?: string}>;
+    for (const row of rewoundRows) {
+      if (typeof row.thread_id === 'string' && row.thread_id) {
+        archivedIds.add(row.thread_id);
+      }
+    }
+  } catch {
+    // View may not exist yet on fresh DBs.
+  }
   const bridge = resolveBotBridgeForHost(store.db, master.botWorkspaces);
   const countsMap = bridge.countsByBot();
+  const explicitOwners = new Map<string, string>();
+  for (const bot of bots) {
+    for (const binding of bridge.listWorkBindings(bot.id)) {
+      explicitOwners.set(binding.source + ':' + binding.externalId, bot.id);
+    }
+  }
   const sessions = master
     .listSessions()
     .filter(s => s.sessionKind === 'workspace');
   const owned = listChiefThreads(store).filter(
     th =>
+      !archivedIds.has(th.id) &&
+      !supersededIds.has(th.id) &&
       !['done', 'completed', 'closed', 'cancelled', 'archived'].includes(
         th.status,
       ),
@@ -355,21 +399,38 @@ function control(
           ? graph.executor.contextBudgetPct
           : null,
     };
-    for (const th of managed)
+    let pushedManaged = 0;
+    for (const th of managed) {
+      const rawBotId = th.botId.trim();
+      const explicitOwner = explicitOwners.get('chief_thread:' + th.id);
+      const canonicalBot =
+        resolveCanonicalBotId(rawBotId, knownBotIds) ?? undefined;
+      const homeOwner =
+        th.sourceSessionId && isBotHomeRoom(th.sourceSessionId)
+          ? parseBotHomeRoomId(th.sourceSessionId)?.botId
+          : undefined;
+      const resolvedOwner =
+        explicitOwner ??
+        (rawBotId && canonicalBot
+          ? canonicalBot
+          : (homeOwner ?? (!rawBotId ? 'chief-supervisor' : undefined)));
+      if (!resolvedOwner) continue;
+      pushedManaged += 1;
       rows.push({
         ...metrics,
         id: th.id,
-        botId: th.botId,
+        botId: resolvedOwner,
         title: th.title,
         branch: th.branch,
         worktreePath: th.worktreePath,
         terminalId: th.terminalId,
         stage: th.status,
         mode: th.mode,
-        owners: [th.botId],
+        owners: [resolvedOwner],
         activeWorkers: null,
       });
-    if (!managed.length)
+    }
+    if (!pushedManaged && (running.length > 0 || s.stage === 'executing'))
       rows.push({
         ...metrics,
         id: s.id,
@@ -385,7 +446,9 @@ function control(
       });
   }
   const visible = (id: string) =>
-    rows.filter(r => id === 'chief-supervisor' || r.owners.includes(id));
+    rows.filter(r =>
+      r.owners.length > 0 ? r.owners.includes(id) : id === 'chief-supervisor',
+    );
   const bridgeCounts: Record<
     string,
     {items: number; needsYou: number; activeWork: number}
@@ -488,7 +551,10 @@ export async function handleBotWorkspaceRoute(
   }
   if (id === 'state' && sub.length === 1 && req.method === 'GET')
     return send(
-      control(master, url.searchParams.get('botId') || 'chief-supervisor'),
+      buildBotControlView(
+        master,
+        url.searchParams.get('botId') || 'chief-supervisor',
+      ),
     );
   if (id === 'sidebar-summary' && sub.length === 1 && req.method === 'GET')
     return send(buildBotSidebarSummary(master));
@@ -1162,12 +1228,220 @@ const ATTENTION_WORKER_STATUSES = new Set([
   'awaiting_human',
   'stalled',
   'failed',
+  'interrupted',
 ]);
+
+const FAILED_WORKER_STATUSES = new Set(['failed', 'interrupted']);
+const SUCCEEDED_WORKER_STATUSES = new Set(['ready', 'done', 'completed']);
+
+function parseIsoMs(raw: string | null | undefined): number | null {
+  if (!raw) return null;
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function readRecentRoomMessages(
+  groupStore: MasterAgentEngine['botGroups']['store'],
+  roomId: string,
+  limit = 16,
+): BotGroupMessage[] {
+  try {
+    const rows = groupStore.db
+      .prepare(
+        `SELECT id, group_id, thread_id, sequence, root_request_id, root_sequence, record_json, created_at
+         FROM bot_group_messages
+         WHERE group_id = ?
+         ORDER BY sequence DESC
+         LIMIT ?`,
+      )
+      .all(roomId, limit) as Array<Record<string, unknown>>;
+    return rows.map(row => {
+      let rec: Partial<BotGroupMessage> = {};
+      if (typeof row.record_json === 'string' && row.record_json.trim()) {
+        try {
+          const parsed = JSON.parse(row.record_json);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            rec = parsed as Partial<BotGroupMessage>;
+          }
+        } catch {
+          rec = {};
+        }
+      }
+      const id = String(row.id ?? '');
+      const sequence = Number(row.sequence ?? 0);
+      return {
+        id,
+        groupId: String(row.group_id ?? roomId),
+        threadId: String(row.thread_id ?? ''),
+        sequence,
+        author: rec.author ?? {kind: 'system', name: 'System'},
+        text: typeof rec.text === 'string' ? rec.text : '',
+        createdAt: String(row.created_at ?? ''),
+        rootRequestId: String(row.root_request_id || id),
+        rootSequence: Number(row.root_sequence || sequence),
+        handoffDepth: Number(rec.handoffDepth ?? 0),
+        requester: rec.requester,
+        mentioned: rec.mentioned,
+        fromItems: rec.fromItems,
+        turns: Array.isArray(rec.turns) ? rec.turns : [],
+      };
+    });
+  } catch {
+    const merged = [
+      ...groupStore.listMessages(roomId, '', {limit}),
+      ...groupStore.listMessages(roomId, 'main', {limit}),
+    ];
+    const byId = new Map<string, BotGroupMessage>();
+    for (const msg of merged) {
+      byId.set(msg.id, msg);
+    }
+    return [...byId.values()]
+      .sort((a, b) => b.sequence - a.sequence)
+      .slice(0, limit);
+  }
+}
+
+function isRoomTimestampBeforeFreeze(
+  room: Pick<BotGroup, 'id' | 'projectPath'>,
+  timestampMs: number,
+  cutoffs: FrozenWorkflowCutoffs,
+): boolean {
+  const byGroup = parseIsoMs(cutoffs.byReviewGroupId.get(room.id));
+  if (byGroup !== null && timestampMs < byGroup) return true;
+  const normProject = normalizeCleanupPath(room.projectPath);
+  if (normProject) {
+    const byWorkspace = parseIsoMs(cutoffs.byWorkspacePath.get(normProject));
+    if (byWorkspace !== null && timestampMs < byWorkspace) return true;
+  }
+  return false;
+}
+
+function resolveTurnTimestampMs(
+  turn: BotGroupTurn,
+  fallbackIso: string,
+): number | null {
+  return (
+    parseIsoMs(turn.completedAt) ??
+    parseIsoMs(turn.startedAt) ??
+    parseIsoMs(turn.queuedAt) ??
+    parseIsoMs(fallbackIso)
+  );
+}
+
+function latestTurnByBot(
+  turns: readonly BotGroupTurn[],
+  knownBotIds: ReadonlySet<string>,
+): Map<string, BotGroupTurn> {
+  const map = new Map<string, BotGroupTurn>();
+  for (const turn of turns) {
+    const canonical =
+      resolveCanonicalBotId(turn.botId, knownBotIds) ?? turn.botId;
+    if (!canonical) continue;
+    map.set(canonical, turn);
+  }
+  return map;
+}
+
+function hasUnresolvedBotRoomFailure(
+  botId: string,
+  knownBotIds: ReadonlySet<string>,
+  rooms: readonly BotGroup[],
+  groupStore: MasterAgentEngine['botGroups']['store'],
+  cutoffs: FrozenWorkflowCutoffs,
+  workerSuccessByProject: ReadonlyMap<string, number>,
+): boolean {
+  const visited = new Set<string>();
+
+  for (const room of rooms) {
+    if (!room || visited.has(room.id)) continue;
+    visited.add(room.id);
+    const messages = readRecentRoomMessages(groupStore, room.id, 24);
+    let roomLatestFailedMs: number | null = null;
+    let roomLatestSucceededMs: number | null = null;
+    for (const msg of messages) {
+      if (!msg.turns.length) continue;
+      const turn = latestTurnByBot(msg.turns, knownBotIds).get(botId);
+      if (!turn) continue;
+      const tsMs = resolveTurnTimestampMs(turn, msg.createdAt);
+      if (tsMs === null) continue;
+      if (turn.status === 'failed' || turn.status === 'interrupted') {
+        if (isRoomTimestampBeforeFreeze(room, tsMs, cutoffs)) continue;
+        if (roomLatestFailedMs === null || tsMs > roomLatestFailedMs) {
+          roomLatestFailedMs = tsMs;
+        }
+      } else if (turn.status === 'completed') {
+        if (roomLatestSucceededMs === null || tsMs > roomLatestSucceededMs) {
+          roomLatestSucceededMs = tsMs;
+        }
+      }
+    }
+    if (roomLatestFailedMs === null) continue;
+    if (
+      roomLatestSucceededMs !== null &&
+      roomLatestSucceededMs > roomLatestFailedMs
+    ) {
+      continue;
+    }
+    if (isBotHomeRoom(room.id)) {
+      const normProject = normalizeCleanupPath(room.projectPath);
+      if (normProject) {
+        const sameProjectWorkerSuccessMs =
+          workerSuccessByProject.get(normProject) ?? null;
+        if (
+          sameProjectWorkerSuccessMs !== null &&
+          sameProjectWorkerSuccessMs > roomLatestFailedMs
+        ) {
+          continue;
+        }
+      }
+    }
+    return true;
+  }
+  return false;
+}
+
+function selectUnsupersededBlockingFailures(
+  workers: readonly BotSidebarWorkerSummary[],
+): BotSidebarWorkerSummary[] {
+  const newerSuccessByTitle = new Map<string, number>();
+  for (const worker of workers) {
+    if (!SUCCEEDED_WORKER_STATUSES.has(worker.status)) continue;
+    const key = worker.title.trim().toLowerCase();
+    if (!key) continue;
+    const ms = parseIsoMs(worker.updatedAt);
+    if (ms === null) continue;
+    const prev = newerSuccessByTitle.get(key);
+    if (prev === undefined || ms > prev) {
+      newerSuccessByTitle.set(key, ms);
+    }
+  }
+  return workers
+    .filter(worker => {
+      if (worker.active || !FAILED_WORKER_STATUSES.has(worker.status)) {
+        return false;
+      }
+      const key = worker.title.trim().toLowerCase();
+      const newerSuccess = key ? newerSuccessByTitle.get(key) : undefined;
+      const workerMs = parseIsoMs(worker.updatedAt);
+      if (
+        newerSuccess !== undefined &&
+        workerMs !== null &&
+        newerSuccess > workerMs
+      ) {
+        return false;
+      }
+      return true;
+    })
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
 
 export function buildBotSidebarSummary(
   master: MasterAgentEngine,
 ): BotSidebarSummaryPayload {
   const hostStore = master.getStore();
+  const cleanup = archiveSupersededFailedThreads(hostStore.db);
+  const supersededThreadIds = new Set(cleanup.matches.map(m => m.threadId));
+  const frozenCutoffs = loadFrozenWorkflowCutoffs(hostStore.db);
   const bots = master.botWorkspaces.list();
   const knownBotIds = new Set(bots.map(b => b.id));
   const bridge = resolveBotBridgeForHost(hostStore.db, master.botWorkspaces);
@@ -1203,14 +1477,25 @@ export function buildBotSidebarSummary(
       owners.set(binding.source + ':' + binding.externalId, bot.id);
     }
   }
-  const chiefSourceById = new Map<string, string>();
+  const chiefMetaById = new Map<
+    string,
+    {readonly sourceSessionId: string; readonly rawBotId: string}
+  >();
   try {
     const rows = hostStore.db
-      .prepare('SELECT id, source_session_id FROM chief_threads')
-      .all() as Array<{id?: string; source_session_id?: string}>;
+      .prepare('SELECT id, source_session_id, bot_id FROM chief_threads')
+      .all() as Array<{
+      id?: string;
+      source_session_id?: string;
+      bot_id?: string;
+    }>;
     for (const r of rows) {
-      if (typeof r.id === 'string' && typeof r.source_session_id === 'string') {
-        chiefSourceById.set(r.id, r.source_session_id);
+      if (typeof r.id === 'string') {
+        chiefMetaById.set(r.id, {
+          sourceSessionId:
+            typeof r.source_session_id === 'string' ? r.source_session_id : '',
+          rawBotId: typeof r.bot_id === 'string' ? r.bot_id.trim() : '',
+        });
       }
     }
   } catch {
@@ -1218,15 +1503,29 @@ export function buildBotSidebarSummary(
   }
 
   for (const th of threads) {
-    if (th.archived) continue;
-    const sourceSessionId = chiefSourceById.get(th.threadId) ?? '';
+    if (th.archived || supersededThreadIds.has(th.threadId)) continue;
+    const chiefMeta = chiefMetaById.get(th.threadId);
+    const sourceSessionId =
+      chiefMeta?.sourceSessionId ?? th.sourceSessionId ?? '';
     const explicitOwner = owners.get(th.source + '_thread:' + th.threadId);
+    const rawBotId = chiefMeta ? chiefMeta.rawBotId : th.botId.trim();
+    const threadBotOwner =
+      resolveCanonicalBotId(rawBotId || th.botId, knownBotIds) ?? undefined;
+    const homeOwner =
+      sourceSessionId && isBotHomeRoom(sourceSessionId)
+        ? parseBotHomeRoomId(sourceSessionId)?.botId
+        : undefined;
+
     let owner: string | undefined;
-    if (sourceSessionId && isBotHomeRoom(sourceSessionId)) {
-      owner = parseBotHomeRoomId(sourceSessionId)?.botId;
-    } else if (explicitOwner) {
+    if (explicitOwner) {
       owner = explicitOwner;
-    } else if (workspaceSessions.has(th.sessionId)) {
+    } else if (rawBotId && threadBotOwner) {
+      owner = threadBotOwner;
+    } else if (homeOwner) {
+      owner = homeOwner;
+    } else if (!rawBotId && threadBotOwner) {
+      owner = threadBotOwner;
+    } else if (!rawBotId && workspaceSessions.has(th.sessionId)) {
       owner = 'chief-supervisor';
     }
     if (!owner) continue;
@@ -1250,15 +1549,17 @@ export function buildBotSidebarSummary(
       needsYou: 0,
       activeWork: 0,
     };
-    const allWorkers = pruneSidebarWorkers(workersByBot.get(bot.id) ?? []).sort(
-      (a, b) => {
+    const ownedWorkers = (workersByBot.get(bot.id) ?? [])
+      .slice()
+      .sort((a, b) => {
         if (a.needsAttention !== b.needsAttention)
           return a.needsAttention ? -1 : 1;
         return b.updatedAt.localeCompare(a.updatedAt);
-      },
-    );
-    const runningWorkers = allWorkers.filter(w => w.active);
-    const finishedWorkers = allWorkers.filter(w => !w.active);
+      });
+    const runningWorkers = ownedWorkers.filter(w => w.active);
+    const blockingFailedWorkers =
+      selectUnsupersededBlockingFailures(ownedWorkers);
+    const finishedWorkers = blockingFailedWorkers;
     const workerAttention = runningWorkers.filter(w => w.needsAttention).length;
     const attentionCount = counts.needsYou + workerAttention;
     const liveGroupActivity = master.botGroups.getActiveBotActivity(bot.id);
@@ -1283,7 +1584,7 @@ export function buildBotSidebarSummary(
         : workingCount > 0
           ? 'working'
           : null;
-    const newest = allWorkers.reduce<BotSidebarWorkerSummary | undefined>(
+    const newest = ownedWorkers.reduce<BotSidebarWorkerSummary | undefined>(
       (last, worker) =>
         !last || worker.updatedAt > last.updatedAt ? worker : last,
       undefined,
@@ -1295,27 +1596,46 @@ export function buildBotSidebarSummary(
         openedProjectPathSet.add(room.projectPath.trim());
       }
     }
-    for (const g of groups) {
-      if (g.projectPath?.trim() && g.members.some(m => m.botId === bot.id)) {
+    const memberGroups = groups.filter(g =>
+      g.members.some(m => m.botId === bot.id),
+    );
+    for (const g of memberGroups) {
+      if (g.projectPath?.trim()) {
         openedProjectPathSet.add(g.projectPath.trim());
       }
     }
-    for (const worker of allWorkers) {
+    for (const worker of ownedWorkers) {
       const workerPath = workspacePathBySessionId.get(worker.sessionId);
       if (workerPath) openedProjectPathSet.add(workerPath);
     }
-    const homeLatestMessage = home
-      ? master.botGroups.store.listMessages(home.id, 'main', {limit: 1}).at(-1)
-      : undefined;
-    const homeLatestFailed = Boolean(
-      homeLatestMessage?.turns.some(
-        turn => turn.botId === bot.id && turn.status === 'failed',
-      ),
+
+    const workerSuccessByProject = new Map<string, number>();
+    for (const worker of ownedWorkers) {
+      if (!SUCCEEDED_WORKER_STATUSES.has(worker.status)) continue;
+      const ms = parseIsoMs(worker.updatedAt);
+      if (ms === null) continue;
+      const normWs = normalizeCleanupPath(
+        workspacePathBySessionId.get(worker.sessionId),
+      );
+      if (!normWs) continue;
+      const prev = workerSuccessByProject.get(normWs);
+      if (prev === undefined || ms > prev) {
+        workerSuccessByProject.set(normWs, ms);
+      }
+    }
+    const hasUnresolvedRoomFailure = hasUnresolvedBotRoomFailure(
+      bot.id,
+      knownBotIds,
+      [...botHomes, ...memberGroups],
+      master.botGroups.store,
+      frozenCutoffs,
+      workerSuccessByProject,
     );
-    const latestRoom = [
-      ...botHomes,
-      ...groups.filter(g => g.members.some(m => m.botId === bot.id)),
-    ]
+    const hasFailed = Boolean(
+      blockingFailedWorkers.length > 0 || hasUnresolvedRoomFailure,
+    );
+
+    const latestRoom = [...botHomes, ...memberGroups]
       .filter(g => g?.latest)
       .sort((a, b) =>
         b!.latest!.createdAt.localeCompare(a!.latest!.createdAt),
@@ -1323,13 +1643,13 @@ export function buildBotSidebarSummary(
     const roomMessage = latestRoom?.latest;
     const roomIsLatest =
       roomMessage && (!newest || roomMessage.createdAt >= newest.updatedAt);
-    const hasFailed = Boolean(
-      homeLatestFailed || (!roomIsLatest && newest?.status === 'failed'),
-    );
+    const newestBlockingFailure = blockingFailedWorkers[0];
 
     const newestRunningChief = threads.find(
       th =>
-        th.botId === bot.id &&
+        !th.archived &&
+        !supersededThreadIds.has(th.threadId) &&
+        resolveCanonicalBotId(th.botId, knownBotIds) === bot.id &&
         ACTIVE_WORKER_STATUSES.has(String(th.status || '')),
     );
     const cleanActiveTool =
@@ -1347,8 +1667,8 @@ export function buildBotSidebarSummary(
             ? `执行中 · ${newestRunningChief.title}`
             : counts.needsYou > 0
               ? `有 ${counts.needsYou} 个事项待你确认`
-              : !roomIsLatest && newest?.status === 'failed'
-                ? `失败 · ${newest.title}`
+              : hasFailed && newestBlockingFailure
+                ? `失败 · ${newestBlockingFailure.title}`
                 : undefined;
     return {
       botId: bot.id,
@@ -1398,13 +1718,42 @@ export function buildBotSidebarSummary(
     const activeTurnCount = master.botGroups.store.countActiveOperations(
       group.id,
     );
-    const latestGroupMsg = master.botGroups.store
-      .listMessages(group.id, 'main', {limit: 1})
-      .at(-1);
-    const hasFailed = Boolean(
-      activeTurnCount === 0 &&
-      latestGroupMsg?.turns.some(turn => turn.status === 'failed'),
+    const recentGroupMsgs = readRecentRoomMessages(
+      master.botGroups.store,
+      group.id,
+      16,
     );
+    let hasFailed = false;
+    if (activeTurnCount === 0) {
+      const resolvedBotIds = new Set<string>();
+      for (const msg of recentGroupMsgs) {
+        if (!msg.turns.length) continue;
+        for (const [canonicalBotId, turn] of latestTurnByBot(
+          msg.turns,
+          knownBotIds,
+        ).entries()) {
+          if (resolvedBotIds.has(canonicalBotId)) continue;
+          if (turn.status === 'completed') {
+            resolvedBotIds.add(canonicalBotId);
+            continue;
+          }
+          if (turn.status !== 'failed' && turn.status !== 'interrupted') {
+            continue;
+          }
+          const tsMs = resolveTurnTimestampMs(turn, msg.createdAt);
+          if (
+            tsMs !== null &&
+            isRoomTimestampBeforeFreeze(group, tsMs, frozenCutoffs)
+          ) {
+            resolvedBotIds.add(canonicalBotId);
+            continue;
+          }
+          hasFailed = true;
+          break;
+        }
+        if (hasFailed) break;
+      }
+    }
     return {
       groupId: group.id,
       name: group.name,

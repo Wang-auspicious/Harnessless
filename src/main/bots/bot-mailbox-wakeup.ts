@@ -3,13 +3,40 @@ import {
   isBotHomeRoom,
   type IncomingMailReceiptItem,
 } from '../../shared/bot-group.ts';
-import type {OrchMessageRecord} from '../orchestration/types.ts';
+import type {
+  OrchMessageRecord,
+  OrchMessageType,
+} from '../orchestration/types.ts';
 import type {OrchestrationStore} from '../orchestration/store.ts';
 import type {
   BotGroupRuntime,
   BotTurnRequester,
   BotTurnSettledEvent,
 } from './bot-group-runtime.ts';
+
+export const DEFAULT_URGENT_BURST_WINDOW_MS = 50;
+export const DEFAULT_BATCH_BURST_WINDOW_MS = 1_200;
+
+export const URGENT_WAKING_MESSAGE_TYPES: ReadonlySet<OrchMessageType> =
+  new Set(['question', 'escalation', 'decision_gate']);
+
+export const BATCH_WAKING_MESSAGE_TYPES: ReadonlySet<OrchMessageType> = new Set(
+  ['worker_done', 'merge_ready', 'handoff'],
+);
+
+// Passive status, heartbeat, progress updates, and domain events never enter waking types.
+export const WAKING_MESSAGE_TYPES: ReadonlySet<OrchMessageType> = new Set([
+  ...URGENT_WAKING_MESSAGE_TYPES,
+  ...BATCH_WAKING_MESSAGE_TYPES,
+]);
+
+export type WakeBurstTier = 'urgent' | 'batch' | 'none';
+
+export function classifyWakeBurstTier(type: OrchMessageType): WakeBurstTier {
+  if (URGENT_WAKING_MESSAGE_TYPES.has(type)) return 'urgent';
+  if (BATCH_WAKING_MESSAGE_TYPES.has(type)) return 'batch';
+  return 'none';
+}
 
 export interface WakeLatencyReceipt {
   readonly targetHandle: string;
@@ -20,6 +47,8 @@ export interface WakeLatencyReceipt {
   readonly wokeAtMs: number;
   readonly latencyMs: number;
   readonly mailIds: readonly string[];
+  readonly wakeTier?: 'urgent' | 'batch';
+  readonly windowMs?: number;
 }
 
 export interface BotMailboxWakeupOptions {
@@ -32,6 +61,8 @@ export interface BotMailboxWakeupOptions {
   readonly onDelegationSettled?: (req: BotTurnRequester) => void;
   readonly onWakeProjectRun: (runId: string) => void;
   readonly burstWindowMs?: number;
+  readonly urgentBurstWindowMs?: number;
+  readonly batchBurstWindowMs?: number;
   readonly onWakeRecorded?: (receipt: WakeLatencyReceipt) => void;
 }
 
@@ -42,8 +73,23 @@ interface PendingMailBucket {
   readonly runId: string;
   readonly firstEnqueuedAtMs: number;
   readonly mails: OrchMessageRecord[];
+  tier: 'urgent' | 'batch';
+  windowMs: number;
+  dueAtMs: number;
   timer: ReturnType<typeof setTimeout> | null;
   parkedOnBusy: boolean;
+}
+
+interface PendingProjectRunBucket {
+  readonly targetHandle: string;
+  readonly botId: string;
+  readonly runId: string;
+  readonly firstEnqueuedAtMs: number;
+  readonly mails: OrchMessageRecord[];
+  tier: 'urgent' | 'batch';
+  windowMs: number;
+  dueAtMs: number;
+  timer: ReturnType<typeof setTimeout> | null;
 }
 
 function parseBotHandle(handle: string | null | undefined): string | null {
@@ -55,12 +101,13 @@ function parseBotHandle(handle: string | null | undefined): string | null {
 }
 
 /**
- * Millisecond event-driven mailbox router:
+ * Tiered event-driven mailbox router:
  * - Subscribes directly to `OrchestrationStore.subscribeMailArrived` (zero polling).
- * - Coalesces simultaneous arrivals into one batch card per recipient turn (`burstWindowMs`).
+ * - Enforces passive-telemetry non-wakeup invariant (`status`, `heartbeat`, `dispatch` never wake).
+ * - Uses 50ms urgent window for blocking escalations (`question` / `escalation` / `decision_gate`)
+ *   and 1200ms batch aggregation window for normal wave completions (`worker_done` / `merge_ready` / `handoff`).
+ * - Upgrades an open batch bucket immediately to the urgent window when a blocking mail arrives.
  * - Parks arrivals when the target Bot is mid-turn and flushes immediately on `onTurnSettled`.
- * - Bridges async Bot-to-Bot delegations (`BotTurnRequester`) cleanly, waiting if the specialist
- *   Bot spawned pure native CLI workers until the specialist synthesizes their results.
  */
 export class BotMailboxWakeup {
   private readonly orchestration: OrchestrationStore;
@@ -71,10 +118,12 @@ export class BotMailboxWakeup {
   ) => boolean;
   private readonly onDelegationSettled: BotMailboxWakeupOptions['onDelegationSettled'];
   private readonly onWakeProjectRun: (runId: string) => void;
-  private readonly burstWindowMs: number;
+  private readonly urgentBurstWindowMs: number;
+  private readonly batchBurstWindowMs: number;
   private readonly onWakeRecorded?: (receipt: WakeLatencyReceipt) => void;
 
   private readonly buckets = new Map<string, PendingMailBucket>();
+  private readonly projectBuckets = new Map<string, PendingProjectRunBucket>();
   private readonly parkedDelegationsByHome = new Map<
     string,
     BotTurnRequester[]
@@ -82,6 +131,7 @@ export class BotMailboxWakeup {
   private readonly recentReceipts: WakeLatencyReceipt[] = [];
   private unsubMail: (() => void) | null = null;
   private unsubTurn: (() => void) | null = null;
+  private inDelegationReplyFlush = false;
   private stopped = false;
 
   constructor(options: BotMailboxWakeupOptions) {
@@ -90,8 +140,32 @@ export class BotMailboxWakeup {
     this.hasActiveWorkersForBot = options.hasActiveWorkersForBot;
     this.onDelegationSettled = options.onDelegationSettled;
     this.onWakeProjectRun = options.onWakeProjectRun;
-    this.burstWindowMs = Math.max(0, options.burstWindowMs ?? 50);
+    const legacyBurst =
+      options.burstWindowMs !== undefined
+        ? Math.max(0, options.burstWindowMs)
+        : undefined;
+    this.urgentBurstWindowMs = Math.max(
+      0,
+      options.urgentBurstWindowMs ??
+        (legacyBurst !== undefined
+          ? Math.min(DEFAULT_URGENT_BURST_WINDOW_MS, legacyBurst)
+          : DEFAULT_URGENT_BURST_WINDOW_MS),
+    );
+    this.batchBurstWindowMs = Math.max(
+      0,
+      options.batchBurstWindowMs ??
+        (legacyBurst !== undefined
+          ? legacyBurst
+          : DEFAULT_BATCH_BURST_WINDOW_MS),
+    );
     this.onWakeRecorded = options.onWakeRecorded;
+  }
+
+  resolveBurstWindowMs(type: OrchMessageType): number | null {
+    const tier = classifyWakeBurstTier(type);
+    if (tier === 'urgent') return this.urgentBurstWindowMs;
+    if (tier === 'batch') return this.batchBurstWindowMs;
+    return null;
   }
 
   start(): void {
@@ -115,6 +189,10 @@ export class BotMailboxWakeup {
       if (bucket.timer) clearTimeout(bucket.timer);
     }
     this.buckets.clear();
+    for (const bucket of this.projectBuckets.values()) {
+      if (bucket.timer) clearTimeout(bucket.timer);
+    }
+    this.projectBuckets.clear();
     this.parkedDelegationsByHome.clear();
   }
 
@@ -124,30 +202,93 @@ export class BotMailboxWakeup {
 
   private handleMailArrived(msg: OrchMessageRecord): void {
     if (this.stopped) return;
+    const tier = classifyWakeBurstTier(msg.type);
+    if (tier === 'none' || !WAKING_MESSAGE_TYPES.has(msg.type)) return;
+
     const toHandle = msg.toHandle?.trim() ?? '';
     const botId = parseBotHandle(toHandle);
     if (!botId) return;
 
-    // Project workspace runs coordinated by chief-supervisor wake the project session directly.
+    const windowMs =
+      tier === 'urgent' ? this.urgentBurstWindowMs : this.batchBurstWindowMs;
+
+    // Project workspace runs coordinated by chief-supervisor wake the project session via tiered coalescing.
     const run = this.orchestration.getRun(msg.runId);
     if (
       botId === 'chief-supervisor' &&
       run?.sessionId &&
       !run.sessionId.startsWith('home-')
     ) {
+      if (this.inDelegationReplyFlush) {
+        const existing = this.projectBuckets.get(msg.runId);
+        if (existing) {
+          if (!existing.mails.some(m => m.id === msg.id)) {
+            existing.mails.push(msg);
+          }
+          if (tier === 'urgent') {
+            existing.tier = 'urgent';
+            existing.windowMs = this.urgentBurstWindowMs;
+          }
+          this.flushProjectRunBucket(msg.runId);
+        } else {
+          const nowMs = Date.now();
+          this.recordReceipt({
+            targetHandle: toHandle,
+            botId,
+            runId: msg.runId,
+            batchCount: 1,
+            enqueuedAtMs: nowMs,
+            wokeAtMs: nowMs,
+            latencyMs: 0,
+            mailIds: [msg.id],
+            wakeTier: tier,
+            windowMs: 0,
+          });
+          this.onWakeProjectRun(msg.runId);
+        }
+        return;
+      }
+
       const nowMs = Date.now();
-      const receipt: WakeLatencyReceipt = {
-        targetHandle: toHandle,
-        botId,
-        runId: msg.runId,
-        batchCount: 1,
-        enqueuedAtMs: nowMs,
-        wokeAtMs: nowMs,
-        latencyMs: 0,
-        mailIds: [msg.id],
-      };
-      this.recordReceipt(receipt);
-      this.onWakeProjectRun(msg.runId);
+      let projectBucket = this.projectBuckets.get(msg.runId);
+      if (!projectBucket) {
+        projectBucket = {
+          targetHandle: toHandle,
+          botId,
+          runId: msg.runId,
+          firstEnqueuedAtMs: nowMs,
+          mails: [],
+          tier,
+          windowMs,
+          dueAtMs: nowMs + windowMs,
+          timer: null,
+        };
+        this.projectBuckets.set(msg.runId, projectBucket);
+      }
+      if (!projectBucket.mails.some(m => m.id === msg.id)) {
+        projectBucket.mails.push(msg);
+      }
+      const upgradedToUrgent =
+        tier === 'urgent' && projectBucket.tier !== 'urgent';
+      if (upgradedToUrgent) {
+        const remainingMs = Math.max(0, projectBucket.dueAtMs - nowMs);
+        const nextDelayMs = Math.min(this.urgentBurstWindowMs, remainingMs);
+        projectBucket.tier = 'urgent';
+        projectBucket.windowMs = this.urgentBurstWindowMs;
+        projectBucket.dueAtMs = nowMs + nextDelayMs;
+        if (projectBucket.timer) {
+          clearTimeout(projectBucket.timer);
+          projectBucket.timer = null;
+        }
+      }
+      if (!projectBucket.timer) {
+        const delayMs = Math.max(0, projectBucket.dueAtMs - Date.now());
+        projectBucket.timer = setTimeout(() => {
+          projectBucket!.timer = null;
+          this.flushProjectRunBucket(msg.runId);
+        }, delayMs);
+        projectBucket.timer.unref?.();
+      }
       return;
     }
 
@@ -156,6 +297,7 @@ export class BotMailboxWakeup {
         ? run.sessionId
         : botHomeRoomId(botId);
     const bucketKey = `${toHandle}:${targetGroupId}`;
+    const nowMs = Date.now();
     let bucket = this.buckets.get(bucketKey);
     if (!bucket) {
       bucket = {
@@ -163,8 +305,11 @@ export class BotMailboxWakeup {
         botId,
         targetGroupId,
         runId: msg.runId,
-        firstEnqueuedAtMs: Date.now(),
+        firstEnqueuedAtMs: nowMs,
         mails: [],
+        tier,
+        windowMs,
+        dueAtMs: nowMs + windowMs,
         timer: null,
         parkedOnBusy: false,
       };
@@ -172,6 +317,14 @@ export class BotMailboxWakeup {
     }
     if (!bucket.mails.some(m => m.id === msg.id)) {
       bucket.mails.push(msg);
+    }
+    const upgradedToUrgent = tier === 'urgent' && bucket.tier !== 'urgent';
+    if (upgradedToUrgent) {
+      const remainingMs = Math.max(0, bucket.dueAtMs - nowMs);
+      const nextDelayMs = Math.min(this.urgentBurstWindowMs, remainingMs);
+      bucket.tier = 'urgent';
+      bucket.windowMs = this.urgentBurstWindowMs;
+      bucket.dueAtMs = nowMs + nextDelayMs;
     }
 
     if (this.botGroups.isGroupBusy(targetGroupId)) {
@@ -183,13 +336,45 @@ export class BotMailboxWakeup {
       return;
     }
 
+    if (upgradedToUrgent && bucket.timer) {
+      clearTimeout(bucket.timer);
+      bucket.timer = null;
+    }
+
     if (!bucket.timer) {
+      const delayMs = Math.max(0, bucket.dueAtMs - Date.now());
       bucket.timer = setTimeout(() => {
         bucket!.timer = null;
         void this.flushBucket(bucketKey);
-      }, this.burstWindowMs);
+      }, delayMs);
       bucket.timer.unref?.();
     }
+  }
+
+  private flushProjectRunBucket(runId: string): void {
+    if (this.stopped) return;
+    const bucket = this.projectBuckets.get(runId);
+    if (!bucket || bucket.mails.length === 0) return;
+    if (bucket.timer) {
+      clearTimeout(bucket.timer);
+      bucket.timer = null;
+    }
+    this.projectBuckets.delete(runId);
+    const wokeAtMs = Date.now();
+    const latencyMs = Math.max(0, wokeAtMs - bucket.firstEnqueuedAtMs);
+    this.recordReceipt({
+      targetHandle: bucket.targetHandle,
+      botId: bucket.botId,
+      runId: bucket.runId,
+      batchCount: bucket.mails.length,
+      enqueuedAtMs: bucket.firstEnqueuedAtMs,
+      wokeAtMs,
+      latencyMs,
+      mailIds: bucket.mails.map(m => m.id),
+      wakeTier: bucket.tier,
+      windowMs: bucket.windowMs,
+    });
+    this.onWakeProjectRun(bucket.runId);
   }
 
   private handleBotTurnSettled(ev: BotTurnSettledEvent): void {
@@ -252,6 +437,7 @@ export class BotMailboxWakeup {
         ? ev.reply || `（${ev.botName} 已完成处理）`
         : `执行失败：${ev.error || '未知错误'}`;
     try {
+      this.inDelegationReplyFlush = true;
       this.orchestration.sendMessage({
         runId: req.runId,
         fromHandle: `bot:${ev.botId}`,
@@ -287,6 +473,8 @@ export class BotMailboxWakeup {
     } catch {
       // Ignore duplicate settlement.
       return;
+    } finally {
+      this.inDelegationReplyFlush = false;
     }
     this.onDelegationSettled?.(req);
   }
@@ -369,6 +557,8 @@ export class BotMailboxWakeup {
       wokeAtMs,
       latencyMs,
       mailIds,
+      wakeTier: bucket.tier,
+      windowMs: bucket.windowMs,
     };
     this.recordReceipt(receipt);
     console.info(

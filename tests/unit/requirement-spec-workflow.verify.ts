@@ -1273,7 +1273,27 @@ test('Only a current, evidenced chief ruling can settle a repeated technical obj
         sameRoute: () => false,
       },
     );
-    assert.ok(permission.consume('spec_workflow_run', args));
+    const paraphrase = {
+      ...args,
+      verdict: 'repair',
+      findings: [
+        {
+          ...args.findings[0],
+          quote: 'A paraphrase not found in the proposed file.',
+        },
+      ],
+    };
+    assert.throws(
+      () => permission.normalizeDispatch('spec_workflow_run', paraphrase),
+      /exact current quote.*CRIT-R1-1/,
+    );
+    assert.ok(!permission.consume('spec_workflow_run', paraphrase));
+    assert.ok(
+      permission.consume(
+        'spec_workflow_run',
+        permission.normalizeDispatch('spec_workflow_run', args),
+      ),
+    );
     assert.ok(
       !permission.consume('spec_workflow_run', {...args, confirmSpec: true}),
     );

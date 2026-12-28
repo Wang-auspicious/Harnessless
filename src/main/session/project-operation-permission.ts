@@ -871,10 +871,12 @@ function routineOperation(
           ? state.latest?.commit !== repair.commit ||
             repair.taskId !== binding.taskId ||
             (!repair.system && state.latest.taskId !== binding.taskId) ||
-            state.checkpoints.filter(c => c.taskId === binding.taskId).length >=
-              (repair.system?.testExtension
-                ? repair.system.testExtension.nodeRepairs + 2
-                : 3 + (repair.system?.extraNodeRepairs ?? 0))
+            (!repair.system?.operatorReopen &&
+              state.checkpoints.filter(c => c.taskId === binding.taskId)
+                .length >=
+                (repair.system?.testExtension
+                  ? repair.system.testExtension.nodeRepairs + 2
+                  : 3 + (repair.system?.extraNodeRepairs ?? 0)))
           : state.done.has(plan.task.id)) ||
         (!repair &&
           state.latest &&
@@ -1925,6 +1927,23 @@ export function turnHostPermission(
           throw Error('Mismatched repoId. Use the current project only.');
         args = {...args};
         delete args.repoId;
+      }
+      if (
+        tool === 'spec_workflow_run' &&
+        args.action === 'adjudicate' &&
+        auto &&
+        canUseAuto()
+      ) {
+        const wf = auto.workflows().find(w => w.id === args.workflowId);
+        if (
+          wf &&
+          wf.repoId === session.repoId &&
+          !relative(session.workspacePath, wf.workspacePath) &&
+          (!wf.userInput || wf.userInput.sessionId === session.id) &&
+          inWorkflowScope(store, session.id, session.repoId)(wf) &&
+          availableWorkflow(wf)
+        )
+          readChiefDecision(wf, args);
       }
       if (tool === 'spec_workflow_run' && args.action === 'ground') {
         if (

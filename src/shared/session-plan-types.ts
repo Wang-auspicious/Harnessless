@@ -67,6 +67,7 @@ export interface SessionPlanTaskItem {
   readonly stalledRequests?: readonly string[];
   readonly linkedThreadId?: string;
   readonly ownerLabel?: string;
+  readonly executionGroupId?: string;
   readonly updatedAt: string;
 }
 
@@ -151,6 +152,7 @@ export interface PlanUpdateTaskInput {
   readonly status: SessionPlanTaskStatus;
   readonly linkedThreadId?: string;
   readonly ownerLabel?: string;
+  readonly executionGroupId?: string;
 }
 
 export interface PlanUpdatePhaseInput {

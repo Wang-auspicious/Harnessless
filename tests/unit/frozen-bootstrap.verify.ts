@@ -304,7 +304,7 @@ test(
       command,
       candidateBase,
       commit,
-      completed: new Set(['a']),
+      completed: new Set(['old', 'a']),
       current: {
         commit: current,
       },
@@ -315,6 +315,11 @@ test(
         taskTest: command,
         fingerprint: 'test',
         rows: [
+          {
+            id: 'old',
+            verifyCommand: 'node --test old.test.mjs',
+            scope: ['old.test.mjs'],
+          },
           {
             id: 'a',
             verifyCommand: 'node --test a.test.mjs',
@@ -330,6 +335,7 @@ test(
     );
     assert.match(merged.verification.output, /first/);
     assert.match(merged.verification.output, /second/);
+    assert.doesNotMatch(merged.verification.output, /old\.test\.mjs/);
     const tree = await run('rev-parse', merged.commit + '^{tree}');
     await git.verifyTree(path, path, merged.commit, tree, async () => {
       const dirty = await run(

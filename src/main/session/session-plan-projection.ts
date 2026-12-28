@@ -187,6 +187,7 @@ function buildTaskSeed(
   if (!title) return null;
   const linkedThreadId = trimStr(rec.linkedThreadId);
   const ownerLabel = trimStr(rec.ownerLabel);
+  const executionGroupId = trimStr(rec.executionGroupId);
   const description = trimStr(rec.description);
   const specFile = trimStr(rec.specFile);
   const checkpointId = trimStr(rec.checkpointId);
@@ -212,6 +213,7 @@ function buildTaskSeed(
     status: normalizePlanTaskStatus(rec.status) ?? 'pending',
     ...(linkedThreadId ? {linkedThreadId} : {}),
     ...(ownerLabel ? {ownerLabel} : {}),
+    ...(executionGroupId ? {executionGroupId} : {}),
     updatedAt: trimStr(rec.updatedAt) || fallbackTs,
   };
 }
@@ -406,6 +408,9 @@ export function normalizePlanUpdatePayload(
       ...(task.deps ? {deps: task.deps} : {}),
       status: task.status,
       ...(task.ownerLabel ? {ownerLabel: task.ownerLabel} : {}),
+      ...(task.executionGroupId
+        ? {executionGroupId: task.executionGroupId}
+        : {}),
       ...(task.linkedThreadId ? {linkedThreadId: task.linkedThreadId} : {}),
     })),
   }));
@@ -818,6 +823,9 @@ function parseSpecTasksMarkdown(
       phaseTitle: phase.title,
       status: item.checked ? 'completed' : 'pending',
       ...(item.owner ? {ownerLabel: item.owner} : {}),
+      ...(item.executionGroupId
+        ? {executionGroupId: item.executionGroupId}
+        : {}),
       ...(item.checkpointId ? {checkpointId: item.checkpointId} : {}),
       ...(item.reqIds.length > 0 ? {reqIds: item.reqIds} : {}),
       ...(item.scope && item.scope.length > 0 ? {fileScope: item.scope} : {}),
@@ -1266,6 +1274,7 @@ function enrichPhasesWithSpecTasks(
         verifyCommand: task.verifyCommand ?? matched.verifyCommand,
         deps: matched.deps ?? task.deps,
         ownerLabel: task.ownerLabel ?? matched.ownerLabel,
+        executionGroupId: task.executionGroupId ?? matched.executionGroupId,
       };
     }),
   }));
@@ -1963,6 +1972,7 @@ export interface IntegratedRepairSource {
     evidenceId: string;
     issueId: string;
     lane: 'business' | 'acceptance';
+    operatorReopen?: boolean;
   }[];
 }
 
@@ -1974,7 +1984,7 @@ export function failedIntegratedNode(
 ) {
   const thread = store.db
     .prepare(
-      `SELECT t.channel_id,c.data_json FROM chief_threads t JOIN chief_thread_events c ON t.id=c.thread_id
+      `SELECT t.channel_id,t.repo_id,c.id AS cp_event_id,c.data_json FROM chief_threads t JOIN chief_thread_events c ON t.id=c.thread_id
     WHERE t.session_id=? AND t.source_session_id=? AND t.id=? AND t.bot_id='core-builder' AND c.kind='frozen-integration' ORDER BY c.id DESC LIMIT 1`,
     )
     .get(sessionId, sessionId, threadId);
@@ -2063,4 +2073,62 @@ export function failedIntegratedNode(
       system: undefined,
       entryLink,
     };
+  const opRow = store.db
+    .prepare(
+      `SELECT data_json FROM chief_thread_events
+       WHERE thread_id=? AND kind='operator-reopen' AND id>?
+       ORDER BY id DESC LIMIT 1`,
+    )
+    .get(threadId, Number(thread.cp_event_id));
+  if (opRow) {
+    const op = JSON.parse(String(opRow.data_json)) as {
+      evidenceId?: string;
+      previousCommit?: string;
+      reason?: string;
+    };
+    const latestRow = store.db
+      .prepare(
+        `SELECT e.data_json FROM chief_thread_events e JOIN chief_threads t ON t.id=e.thread_id
+         WHERE t.repo_id=? AND t.session_id=? AND e.kind='frozen-integration'
+           AND json_extract(e.data_json,'$.workflowId')=?
+           AND json_extract(e.data_json,'$.frozenAt')=?
+         ORDER BY e.id DESC LIMIT 1`,
+      )
+      .get(
+        String(thread.repo_id),
+        sessionId,
+        String(cp.workflowId),
+        String(cp.frozenAt),
+      );
+    if (op.evidenceId && op.previousCommit === String(cp.commit) && latestRow) {
+      const latestCp = JSON.parse(String(latestRow.data_json));
+      const opCount = Number(
+        (
+          store.db
+            .prepare(
+              "SELECT COUNT(*) AS n FROM chief_thread_events WHERE thread_id=? AND kind='operator-reopen'",
+            )
+            .get(threadId) as {n?: number} | undefined
+        )?.n ?? 1,
+      );
+      return {
+        commit: String(latestCp.commit),
+        previousCommit: String(cp.commit),
+        taskId: String(cp.taskId),
+        system: {
+          threadId,
+          taskId: String(cp.taskId),
+          commit: String(latestCp.commit),
+          previousCommit: String(cp.commit),
+          tree: String(latestCp.tree),
+          evidenceId: op.evidenceId,
+          issueId: 'operator-reopen',
+          lane: 'business' as const,
+          reason: op.reason || 'Operator authorized reopen',
+          extraNodeRepairs: opCount + 2,
+          operatorReopen: true,
+        },
+      };
+    }
+  }
 }

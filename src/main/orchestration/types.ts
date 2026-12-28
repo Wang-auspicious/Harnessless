@@ -26,6 +26,38 @@ export type OrchQuestionStatus = 'pending' | 'answered' | 'closed';
 
 export type OrchRunStatus = 'active' | 'completed' | 'failed' | 'paused';
 
+export type ExecutionGroupStatus =
+  'pending' | 'running' | 'suspended' | 'failed' | 'completed';
+
+export type ExecutionGroupCardStatus =
+  'pending' | 'running' | 'completed' | 'suspended' | 'failed' | 'skipped';
+
+export interface ExecutionGroupCardState {
+  readonly taskId: string;
+  readonly groupSeq: number;
+  readonly dispatchId: string | null;
+  readonly checkpointId: string | null;
+  readonly commitSha: string | null;
+  readonly status: ExecutionGroupCardStatus;
+  readonly error?: string | null;
+}
+
+export interface OrchExecutionGroupRecord {
+  readonly id: string;
+  readonly runId: string;
+  readonly workflowId: string | null;
+  readonly ownerBotId: string;
+  readonly threadId: string | null;
+  readonly worktreePath: string | null;
+  readonly taskIds: readonly string[];
+  readonly currentIndex: number;
+  readonly status: ExecutionGroupStatus;
+  readonly baselineCommitSha: string | null;
+  readonly cardStates: readonly ExecutionGroupCardState[];
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
 export type WorkerReportOutcome = 'succeeded' | 'failed';
 
 export type ProviderKey =
@@ -102,6 +134,9 @@ export interface OrchDispatchRecord {
   readonly runId: string;
   readonly taskId: string;
   readonly creatorDispatchId?: string | null;
+  readonly executionGroupId?: string | null;
+  readonly groupSeq?: number | null;
+  readonly followUpOfDispatchId?: string | null;
   readonly attemptNumber: number;
   readonly providerKey: ProviderKey;
   readonly assigneeHandle: string;
@@ -268,6 +303,9 @@ export interface OrchDispatchOutboxPayload {
   readonly worktreePath: string | null;
   readonly preamble: string;
   readonly appThreadId: string | null;
+  readonly executionGroupId?: string | null;
+  readonly groupSeq?: number | null;
+  readonly followUpOfDispatchId?: string | null;
 }
 
 export interface OrchRunSnapshot {
@@ -277,4 +315,117 @@ export interface OrchRunSnapshot {
   readonly pendingQuestions: readonly OrchQuestionRecord[];
   readonly unreadMessageCount: number;
   readonly delegationSpans: readonly BotDelegationSpan[];
+}
+
+export type CompactReceiptOutcome =
+  | 'succeeded'
+  | 'failed_verifiable'
+  | 'blocked_question'
+  | 'blocked_permission'
+  | 'blocked_spec_conflict'
+  | 'stalled_recovered'
+  | 'circuit_broken';
+
+export interface WorkerTranscriptPointer {
+  readonly sessionFile: string | null;
+  readonly providerSessionId: string | null;
+  readonly startByteOffset?: number;
+  readonly totalChars: number;
+}
+
+export type CompactReceiptNextAction =
+  | 'promote_downstream'
+  | 'advance_group_next_card'
+  | 'steer_retry_once'
+  | 'answer_question'
+  | 'review_permission_card'
+  | 'open_spec_amendment_card'
+  | 'await_human_breaker_reset';
+
+export interface CompactDispatchReceipt {
+  readonly dispatchId: string;
+  readonly taskId: string;
+  readonly taskCode: string | null;
+  readonly executionGroupId: string | null;
+  readonly threadId: string | null;
+  readonly assigneeBotId: string;
+  readonly outcome: CompactReceiptOutcome;
+  readonly commitSha: string | null;
+  readonly checkpointId: string | null;
+  readonly changedFilesCount: number;
+  readonly outOfScopeCount: number;
+  readonly diffStat: string;
+  readonly verifyCommand: string | null;
+  readonly verifyExitCode: number | null;
+  readonly diagnosticHead: string | null;
+  readonly remainingBudget: {
+    readonly business: number;
+    readonly acceptance: number;
+    readonly task: number;
+  } | null;
+  readonly nextAction: CompactReceiptNextAction;
+  readonly transcriptRef: WorkerTranscriptPointer;
+}
+
+export type WorkerEscalationKind =
+  'question' | 'permission' | 'spec_conflict' | 'env_blocker';
+
+export interface WorkerEscalationOption {
+  readonly id: string;
+  readonly label: string;
+  readonly tradeoff: string;
+  readonly specPatch?: unknown;
+}
+
+export interface WorkerEscalationRequest {
+  readonly runId: string;
+  readonly dispatchId: string;
+  readonly threadId: string;
+  readonly dispatchCapability: string;
+  readonly kind: WorkerEscalationKind;
+  readonly title: string;
+  readonly detail: string;
+  readonly inspectedFiles?: readonly string[];
+  readonly conflictingReqIds?: readonly string[];
+  readonly requestedScope?: readonly string[];
+  readonly requestedCommand?: string;
+  readonly options?: readonly WorkerEscalationOption[];
+  readonly recommendedOption?: string;
+  readonly safeDefaultAction?: string;
+}
+
+export type SupervisedWorkerPhase =
+  | 'queued'
+  | 'starting'
+  | 'working_model'
+  | 'working_tool'
+  | 'waiting_approval'
+  | 'waiting_answer'
+  | 'deliberate_rest'
+  | 'settled'
+  | 'stalled_or_lost';
+
+export type ProcessLivenessVerdict = 'live' | 'exited' | 'unverifiable';
+
+export interface SupervisorTransitionEvent {
+  readonly threadId: string;
+  readonly dispatchId: string | null;
+  readonly edge:
+    | 'spawn_queued'
+    | 'session_ready'
+    | 'model_stream_delta'
+    | 'root_tool_start'
+    | 'root_tool_end'
+    | 'approval_opened'
+    | 'approval_closed'
+    | 'question_opened'
+    | 'question_answered'
+    | 'turn_stopped'
+    | 'worker_settled'
+    | 'process_exited'
+    | 'gate_failed';
+  readonly toolCallId?: string;
+  readonly errorHead?: string;
+  readonly treeSha?: string;
+  readonly atMs?: number;
 }
