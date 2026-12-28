@@ -137,6 +137,28 @@ test('draft transport normalizes only flat header keys and preserves dependency 
     '---\nid: demo-prd\ntype: prd\n---\n# demo\n',
   );
   assert.equal(normalizeDraftHeader(fresh, path), fresh);
+  const testFile = 'docs/changes/demo/test.md';
+  const testDraft =
+    '---\r\nid: demo-test\r\nproject: demo\r\ndescription: Result\r\ntype: test\r\nversion: 1.0.0\r\nstatus: draft\r\ndepends_on: []\r\nupdated_at: 2026-12-28\r\n---\r\n# Checks\r\n+literal assertion\r\n';
+  assert.equal(
+    normalizeDraftHeader('+' + testDraft, testFile, true),
+    testDraft,
+  );
+  assert.equal(
+    normalizeDraftHeader('+' + testDraft, testFile),
+    '+' + testDraft,
+  );
+  for (const invalid of [
+    testDraft.replace('type: test', 'type: design'),
+    testDraft.replace('status: draft', 'status: frozen'),
+    testDraft.replace('id: demo-test', '+id: demo-test'),
+    testDraft.replace('---\r\n#', '--\r\n#'),
+    testDraft.replace('id: demo-test\r\n', ''),
+  ])
+    assert.equal(
+      normalizeDraftHeader('+' + invalid, testFile, true),
+      '+' + invalid,
+    );
   const modular =
     '---\ntype: spec\ndepends_on: [../../prd.md@1.2.3, ../../../other.md]\n---\n../../prd.md';
   assert.equal(

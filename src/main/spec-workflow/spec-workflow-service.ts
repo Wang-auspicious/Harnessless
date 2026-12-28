@@ -27,6 +27,7 @@ import {taskCardDigest, taskCheckFormat, taskOwnership} from './task-plan.ts';
 import {compactAcceptanceInstructions} from './compact-acceptance.ts';
 import {
   reviewScope,
+  staleContracts,
   reviewRoles,
   findingFile,
   requiredAcceptance,
@@ -111,6 +112,7 @@ import {
   cardCompilation,
   checkDraftDocument,
   draftDocumentAuthor,
+  draftInputs,
   reviewHold,
   reviewContent,
   verifiedReviewProgress,
@@ -904,7 +906,20 @@ export class SpecWorkflowService {
       ) {
         const authorEdits = {
           ...round.authorEdits,
-          [file]: {digest, count: (previous?.count ?? 0) + 1},
+          [file]: {
+            digest,
+            count: (previous?.count ?? 0) + 1,
+            ...(round.chiefDecision?.verdict === 'repair'
+              ? {
+                  inputDigests: Object.fromEntries(
+                    draftInputs(wf, file).map(d => [
+                      d.file,
+                      sha256Utf8(d.content),
+                    ]),
+                  ),
+                }
+              : {}),
+          },
         };
         publication = {
           ...wf,
@@ -1492,6 +1507,15 @@ export class SpecWorkflowService {
         409,
       );
     }
+    const conflicts = staleContracts(existing, documents).filter(
+      c => reviewStage !== 'spec' || isSpecificationFile(c.file, prefix),
+    );
+    if (conflicts.length)
+      throw new ForgeError(
+        'CONFLICT',
+        conflicts.map(c => c.issue).join('\n'),
+        409,
+      );
     const sourceTrace = requireTrace(existing, documents, reviewStage);
     const scripts =
       reviewStage === 'spec'
@@ -3114,7 +3138,8 @@ export class SpecWorkflowService {
       };
       const related: string[] = [];
       if (findingId) {
-        entry.findingIds.push(findingId);
+        if (!entry.findingIds.includes(findingId))
+          entry.findingIds.push(findingId);
         const contract = wf.critiqueFindings.find(
           f => f.id === findingId,
         )?.contract;
@@ -3173,6 +3198,33 @@ export class SpecWorkflowService {
         contract.closure,
         ...(job?.objections ?? []).map(v => v.note),
       ].join('\n');
+      if (round.reviewStage === 'spec') {
+        const named = evidence
+          .split(/[。.；;\n](?!md\b)/i)
+          .filter(
+            line =>
+              /同步|统一|对齐|补齐|更新|修订|\b(?:align|sync|synchronize|update|revise)\b/i.test(
+                line,
+              ) &&
+              !/不要|不必|不改|无须|无需|不得|禁止|只读|\b(?:not|never|unchanged|read.only)\b/i.test(
+                line,
+              ),
+          );
+        for (const d of round.baseline ?? []) {
+          const rel = d.file.slice(prefix.length);
+          if (
+            round.authorEdits[d.file] ||
+            draftDocumentAuthor(rel) !== 'pm-analyst'
+          )
+            continue;
+          const mention =
+            rel === 'prd.md'
+              ? /(?:\bPRD\b|产品需求文档)/i
+              : /(?:\bproposal\b|提案)/i;
+          if (named.some(line => mention.test(line)))
+            assign(d.file, finding.id, finding.annotationId);
+        }
+      }
       for (const target of job?.related ?? []) {
         if (round.authorEdits[target]) continue;
         const relative = target.slice(prefix.length);
@@ -3189,6 +3241,15 @@ export class SpecWorkflowService {
     }
     for (const b of blockers)
       if (!referenced.has(b.id)) assign(b.filePath, undefined, b.id);
+    if (!wf.pendingAnnotationFreeze && wf.status === 'changes_requested')
+      for (const c of staleContracts(wf)) {
+        const finding = wf.critiqueFindings.find(f => f.id === c.findingId);
+        assign(
+          c.file,
+          c.findingId,
+          finding?.status === 'open' ? finding.annotationId : undefined,
+        );
+      }
     return [...work.values()];
   }
 
@@ -3694,6 +3755,22 @@ export class SpecWorkflowService {
           '. No revision was registered.',
         400,
       );
+    if (input.resolveFindings && !input.bumpVersion) {
+      const prefix = 'docs/changes/' + existing.changeId + '/';
+      let approved: boolean | undefined;
+      const conflicts = staleContracts(existing).filter(
+        c =>
+          (!c.findingId || input.resolveFindings?.[c.findingId]?.trim()) &&
+          (isSpecificationFile(c.file, prefix) ||
+            (approved ??= currentSpecificationApproved(existing))),
+      );
+      if (conflicts.length)
+        throw new ForgeError(
+          'CONFLICT',
+          conflicts.map(c => c.issue).join('\n'),
+          409,
+        );
+    }
     const now = new Date().toISOString();
     const changeRelDir = `docs/changes/${existing.changeId}`;
     const changeAbsDir = join(existing.workspacePath, changeRelDir);

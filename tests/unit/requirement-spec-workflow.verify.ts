@@ -1,13 +1,17 @@
 import {
   cardCompilation,
+  checkDraftDocument,
+  draftCorrection,
   currentCardCompilation,
   draftAuthorScope,
+  draftInputs,
   nextDraftDocument,
   reviewResumePoint,
   reviewHold,
   reviewRepairCount,
 } from '../../src/main/spec-workflow/draft-document-gate.ts';
 import {existingChange} from './existing-change.ts';
+import {taskCardUpdates} from '../../src/main/spec-workflow/task-plan.ts';
 import {settledWorkflowResult} from '../../src/main/bots/chief-tool-display.ts';
 import {chiefReviewRequest} from '../../src/main/spec-workflow/chief-review-decision.ts';
 import assert from 'node:assert/strict';
@@ -2361,6 +2365,93 @@ test('staged workflow skips stub dump, preserves specialist modular specs/tasks 
   }
 });
 
+test('a rejected shared resource must not remain an active assumption after switching to isolation', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'hl-scope-review-'));
+  const workspacePath = join(root, 'project');
+  const db = new DatabaseSync(':memory:');
+  try {
+    const rawRequest = 'Process simultaneous frames without data loss';
+    existingChange(workspacePath, 'frames', [rawRequest]);
+    const prefix = 'docs/changes/frames/';
+    const spec = prefix + 'specs/frames/spec.md';
+    const design = prefix + 'design.md';
+    const old = '[assumption] 使用单一版本化 DMA buffer。';
+    const scoped =
+      '每路采用独立的 per-channel buffer，不得写入共享的全局 buffer。';
+    const read = (f: string) => readFileSync(join(workspacePath, f), 'utf8');
+    const write = (f: string, text: string) =>
+      writeFileSync(join(workspacePath, f), text);
+    mkdirSync(join(workspacePath, prefix, 'specs/frames'), {recursive: true});
+    write(spec, read(prefix + 'spec.md') + '\n' + old);
+    write(design, read(design) + '\n' + old);
+    const botWorkspaces = new BotWorkspaceStore(root);
+    for (const id of [
+      'pm-analyst',
+      'architect-lead',
+      'independent-critic',
+      'qa-visual-verifier',
+    ])
+      botWorkspaces.update(id, {
+        primaryCli: 'codex',
+        model: 'gpt-6-luna',
+        status: 'enabled',
+      });
+    const botGroups = new BotGroupRuntime({
+      db,
+      botWorkspaces,
+      gateway: {} as never,
+      invokeMember: async ({bot}) => ({
+        modelLabel: 'codex · gpt-6-luna',
+        text:
+          bot.id === 'independent-critic'
+            ? '[BLOCKING] [specs/frames/spec.md#L12] risk | REQ-01 | Process simultaneous frames | Two channels | 单一 DMA buffer 导致丢帧 | Data loss | Isolate writes | Both frames arrive | core-builder'
+            : 'APPROVE',
+      }),
+    });
+    const service = new SpecWorkflowService({db, botWorkspaces, botGroups});
+    const wf = await service.startWorkflow({
+      workspacePath,
+      changeId: 'frames',
+      rawRequest,
+    });
+    const rejected = await service.runBotGroupReview(wf.id, {
+      reviewStage: 'spec',
+    });
+    const id = rejected.critiqueFindings[0]!.id;
+    const issues = (text: string) =>
+      checkDraftDocument(spec, text, undefined, rejected).filter(s =>
+        s.includes('STALE_CONTRACT'),
+      );
+    const candidate = read(spec) + '\n' + scoped;
+    assert.match(issues(candidate).join('\n'), /DMA buffer/);
+    for (const alternative of [
+      read(spec) + '\nSerialize access to the existing buffer.',
+      read(spec) +
+        '\n每路采用独立的 per-channel queue，不得写入共享的全局 queue。',
+      candidate.replace(old, '[assumption] 每路各有单一 DMA buffer。'),
+      candidate.replace(old, '反例：单一 DMA buffer。'),
+    ])
+      assert.deepEqual(issues(alternative), []);
+    write(spec, candidate.replace(old, '[assumption] Isolate channels.'));
+    service.recordDraftDocuments(wf.id, [spec]);
+    const partial = service.getWorkflow(wf.id);
+    assert.equal(nextDraftDocument(partial).file, 'design.md');
+    assert.throws(
+      () => service.reviseWorkflow(wf.id, {resolveFindings: {[id]: scoped}}),
+      /design\.md.*DMA buffer/,
+    );
+    write(design, read(design).replace(old, scoped));
+    service.recordDraftDocuments(wf.id, [design]);
+    assert.equal(
+      nextDraftDocument(service.getWorkflow(wf.id)).reviewStage,
+      'spec',
+    );
+  } finally {
+    db.close();
+    await rm(root, {recursive: true, force: true});
+  }
+});
+
 test('Both review stages retain earlier chief repairs while closing independently verified regressions', async t => {
   const root = mkdtempSync(join(tmpdir(), 'hl-chief-review-'));
   const workspacePath = join(root, 'project');
@@ -2391,6 +2482,41 @@ test('Both review stages retain earlier chief repairs while closing independentl
 
     const design = 'docs/changes/timer/design.md';
     const designPath = join(workspacePath, design);
+    const before = '`readClock(source = env.clock)`';
+    const after = '`readClock(source)`';
+    const originalFormat = '`formatTime(value) -> string`';
+    const revisedFormat = '`formatTime(value, locale) -> RenderResult`';
+    const specPath = join(workspacePath, 'docs/changes/timer/spec.md');
+    const testPath = join(workspacePath, 'docs/changes/timer/test.md');
+    const tasksFile = 'docs/changes/timer/tasks.md';
+    const tasksPath = join(workspacePath, tasksFile);
+    const planText = readFileSync(tasksPath, 'utf8').replace(
+      'owner:core-builder -->',
+      'owner:core-builder deps:- scope:clock.mjs,clock.test.mjs cp:cp-T1 verify:node --test clock.test.mjs -->\n  - Implement clock.\n  - Acceptance: verify remaining seconds.',
+    );
+    const [timerCard] = taskCardUpdates(planText, 'timer');
+    assert.ok(timerCard);
+    writeFileSync(tasksPath, planText);
+    mkdirSync(join(workspacePath, 'docs/changes/timer/tasks'), {
+      recursive: true,
+    });
+    writeFileSync(
+      join(workspacePath, 'docs/changes/timer', timerCard.file),
+      timerCard.content,
+    );
+    const decode = '`decode(raw) -> {code, value, errors}`';
+    for (const target of [tasksPath, testPath])
+      writeFileSync(target, readFileSync(target, 'utf8') + '\nCheck ' + decode);
+    for (const target of [designPath, specPath])
+      writeFileSync(
+        target,
+        readFileSync(target, 'utf8') + '\nExport ' + originalFormat,
+      );
+    for (const target of [designPath, specPath, testPath])
+      writeFileSync(
+        target,
+        readFileSync(target, 'utf8') + '\nPublic API ' + before,
+      );
     writeFileSync(
       designPath,
       readFileSync(designPath, 'utf8') + '\nREQ-01 readTime(): number',
@@ -2478,11 +2604,15 @@ test('Both review stages retain earlier chief repairs while closing independentl
               (issue === 0 && file === 'test.md'
                 ? '#L12] risk | REQ-01 | '
                 : '#L12] technical | REQ-01 | ') +
-              (quote || 'Show remaining seconds') +
+              (issue === 1 && file === 'spec.md'
+                ? before
+                : quote || 'Show remaining seconds') +
               ' | ' +
               steps[issue] +
               ' | Incorrect display | Observable regression | ' +
-              (issue === 0 ? 'Update design.md and the spec together. ' : '') +
+              (issue === 0
+                ? 'Update design.md, PRD, proposal.md and the spec together. '
+                : '') +
               steps[issue] +
               ' | ' +
               steps[issue] +
@@ -2506,6 +2636,38 @@ test('Both review stages retain earlier chief repairs while closing independentl
     for (const reviewStage of ['spec', 'tasks_and_test'] as const) {
       file = reviewStage === 'spec' ? 'spec.md' : 'test.md';
       const path = join(workspacePath, 'docs/changes/timer', file);
+      if (reviewStage === 'tasks_and_test') {
+        const count = wf.reviewRounds.length;
+        const lateCandidate = (signature: string) =>
+          checkDraftDocument(
+            'docs/changes/timer/test.md',
+            readFileSync(testPath, 'utf8').replace(before, after) +
+              '\nCall ' +
+              signature,
+            undefined,
+            wf,
+          ).filter(error => error.includes('STALE_CONTRACT'));
+        assert.match(
+          lateCandidate(originalFormat).join('\n'),
+          /formatTime.*RenderResult/,
+        );
+        assert.deepEqual(lateCandidate(revisedFormat), []);
+        assert.deepEqual(
+          lateCandidate('Deprecated example: ' + originalFormat),
+          [],
+        );
+        await assert.rejects(
+          () => service.runBotGroupReview(wf.id, {reviewStage}),
+          /test\.md.*readClock/,
+        );
+        assert.equal(service.getWorkflow(wf.id).reviewRounds.length, count);
+        assert.equal(nextDraftDocument(wf).file, 'test.md');
+        writeFileSync(
+          testPath,
+          readFileSync(testPath, 'utf8').replace(before, after),
+        );
+        service.recordDraftDocuments(wf.id, ['docs/changes/timer/test.md']);
+      }
       annotation = '';
       quote = '';
       for (issue = 0; issue < steps.length; issue++) {
@@ -2779,8 +2941,153 @@ test('Both review stages retain earlier chief repairs while closing independentl
             wf.reviewRounds.length,
           );
         }
+        if (issue === 2 && reviewStage === 'spec') {
+          writeFileSync(
+            designPath,
+            readFileSync(designPath, 'utf8') + '\nPreserve failure behavior.',
+          );
+          service.recordDraftDocuments(wf.id, [design]);
+          const partial = service.getWorkflow(wf.id);
+          assert.equal(
+            draftAuthorScope(partial, 'architect-lead', [design]),
+            false,
+          );
+        }
         quote = steps[issue] + ' on the current clock.';
         writeFileSync(path, readFileSync(path, 'utf8') + '\n' + quote);
+        if (issue === 1 && reviewStage === 'tasks_and_test') {
+          const update = (target: string) =>
+            writeFileSync(
+              target,
+              readFileSync(target, 'utf8').replace(
+                decode,
+                decode.replace('value', 'ticks'),
+              ),
+            );
+          update(tasksPath);
+          service.recordDraftDocuments(wf.id, [tasksFile]);
+          const plan = nextDraftDocument(service.getWorkflow(wf.id));
+          assert.match(
+            plan.issues?.join('\n') ?? '',
+            /test\.md.*decode.*ticks/,
+          );
+          assert.equal(plan.botId, 'qa-visual-verifier');
+          await assert.rejects(
+            () => service.runBotGroupReview(wf.id, {reviewStage}),
+            /test\.md.*decode/,
+          );
+          update(testPath);
+          service.recordDraftDocuments(wf.id, ['docs/changes/timer/test.md']);
+        }
+        if (issue === 2 && reviewStage === 'spec') {
+          const align = (target: string) =>
+            writeFileSync(
+              target,
+              readFileSync(target, 'utf8').replace(
+                originalFormat,
+                revisedFormat,
+              ),
+            );
+          align(specPath);
+          service.recordDraftDocuments(wf.id, ['docs/changes/timer/spec.md']);
+          const outstanding = service.getWorkflow(wf.id);
+          const latest = readFileSync(specPath, 'utf8');
+          writeFileSync(specPath, latest + '\nUnregistered change.');
+          assert.equal(
+            draftAuthorScope(outstanding, 'architect-lead', [design]),
+            false,
+          );
+          writeFileSync(specPath, latest);
+          assert.equal(
+            draftAuthorScope(
+              {...outstanding, rawRequest: '最多修订两轮'},
+              'architect-lead',
+              [design],
+            ),
+            false,
+          );
+          assert.match(
+            nextDraftDocument(outstanding).issues?.join('\n') ?? '',
+            /design\.md.*formatTime.*RenderResult/,
+          );
+          assert.equal(
+            draftAuthorScope(outstanding, 'architect-lead', [design]),
+            true,
+          );
+          assert.equal(
+            draftAuthorScope(outstanding, 'qa-visual-verifier', [design]),
+            false,
+          );
+          await assert.rejects(
+            () => service.runBotGroupReview(wf.id, {reviewStage}),
+            /design\.md.*formatTime/,
+          );
+          align(designPath);
+          service.recordDraftDocuments(wf.id, [design]);
+          assert.equal(
+            draftAuthorScope(service.getWorkflow(wf.id), 'architect-lead', [
+              design,
+            ]),
+            false,
+          );
+        }
+        if (issue === 1 && reviewStage === 'spec') {
+          writeFileSync(
+            path,
+            readFileSync(path, 'utf8').replace(before, after),
+          );
+          service.recordDraftDocuments(wf.id, ['docs/changes/timer/spec.md']);
+          const snapshot = service.getWorkflow(wf.id);
+          assert.deepEqual(
+            service
+              .reviewAssignments(snapshot)
+              .filter(j => j.file === design)
+              .map(j => [j.author, j.action, j.findingIds]),
+            [['architect-lead', 'revise', [finding.id]]],
+          );
+          assert.equal(nextDraftDocument(snapshot).file, 'design.md');
+          const stale = readFileSync(designPath, 'utf8');
+          const errorsFor = (candidate: string) =>
+            checkDraftDocument(design, candidate, undefined, snapshot).filter(
+              message => message.includes('STALE_CONTRACT'),
+            );
+          const errors = errorsFor(stale);
+          assert.equal(errors.length, 1);
+          assert.deepEqual(
+            draftCorrection(snapshot, design, stale, errors)?.issues,
+            ['STALE_CONTRACT'],
+          );
+          assert.equal(
+            draftCorrection(snapshot, design, stale, errors, errors),
+            undefined,
+          );
+          for (const content of [
+            stale.replace(before, after),
+            stale.replace('Public API', 'Deprecated example:'),
+            stale + '\nOverload ' + after,
+          ])
+            assert.deepEqual(errorsFor(content), []);
+          assert.throws(
+            () =>
+              service.reviseWorkflow(wf.id, {
+                resolveFindings: {[finding.id]: quote},
+              }),
+            /design\.md.*readClock/,
+          );
+          await assert.rejects(
+            () => service.runBotGroupReview(wf.id, {reviewStage}),
+            /design\.md.*readClock/,
+          );
+          assert.equal(
+            service.getWorkflow(wf.id).reviewRounds.length,
+            snapshot.reviewRounds.length,
+          );
+          writeFileSync(
+            designPath,
+            readFileSync(designPath, 'utf8').replace(before, after),
+          );
+          service.recordDraftDocuments(wf.id, [design]);
+        }
         if (issue === 0 && reviewStage === 'spec') {
           const spec = 'docs/changes/timer/spec.md';
           service.recordDraftDocuments(wf.id, [spec]);
@@ -2804,6 +3111,31 @@ test('Both review stages retain earlier chief repairs while closing independentl
             jobs().map(j => [j.author, j.action, j.findingIds]),
             [['architect-lead', 'revise', [finding.id]]],
           );
+          const pending = service.getWorkflow(wf.id);
+          const proposal = 'docs/changes/timer/proposal.md';
+          const prd = 'docs/changes/timer/prd.md';
+          assert.deepEqual(
+            service
+              .reviewAssignments(pending)
+              .filter(j => j.author === 'pm-analyst')
+              .map(j => j.file)
+              .sort(),
+            [prd, proposal],
+          );
+          assert.equal(
+            draftInputs(pending, proposal).find(d => d.file === spec)?.content,
+            published,
+          );
+          for (const file of [prd, proposal]) {
+            const target = join(workspacePath, file);
+            writeFileSync(target, readFileSync(target, 'utf8') + '\n' + quote);
+            service.recordDraftDocuments(wf.id, [file]);
+          }
+          assert.ok(
+            !service
+              .reviewAssignments(service.getWorkflow(wf.id))
+              .some(j => j.author === 'pm-analyst'),
+          );
           writeFileSync(
             designPath,
             readFileSync(designPath, 'utf8') + '\n' + quote,
@@ -2814,7 +3146,7 @@ test('Both review stages retain earlier chief repairs while closing independentl
             edits()
               .map(e => e.file)
               .sort(),
-            [design, spec],
+            [design, prd, proposal, spec],
           );
         }
         service.reviseWorkflow(wf.id, {resolveFindings: {[finding.id]: quote}});
