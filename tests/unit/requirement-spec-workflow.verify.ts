@@ -3,6 +3,7 @@ import {
   currentCardCompilation,
   draftAuthorScope,
   nextDraftDocument,
+  reviewResumePoint,
   reviewHold,
   reviewRepairCount,
 } from '../../src/main/spec-workflow/draft-document-gate.ts';
@@ -2268,6 +2269,37 @@ test('Both review stages retain earlier chief repairs while closing independentl
         });
         const last = wf.reviewRounds.at(-1)!;
         assert.equal(last.reviewStage, reviewStage);
+        const receipt = {
+          kind: 'tool_call',
+          status: 'completed',
+          createdAt: last.startedAt,
+          updatedAt: last.completedAt,
+          payload: {
+            tool: 'spec_workflow_run',
+            input: {action: 'review', workflowId: wf.id, reviewStage},
+          },
+        } as const;
+        const read = {...receipt, payload: {tool: 'review_read_file'}};
+        assert.equal(reviewResumePoint(wf, [receipt, read])?.round, last.round);
+        assert.equal(
+          reviewResumePoint(wf, [
+            receipt,
+            {...read, payload: {tool: 'thread_spawn'}},
+          ]),
+          undefined,
+        );
+        assert.equal(
+          reviewResumePoint(wf, [
+            {
+              ...receipt,
+              payload: {
+                ...receipt.payload,
+                input: {...receipt.payload.input, workflowId: 'foreign'},
+              },
+            },
+          ]),
+          undefined,
+        );
         if (issue === steps.length - 1) {
           assert.equal(last.outcome, 'approved');
           break;

@@ -1831,7 +1831,9 @@ export class CodexAppServerSession implements PersistentCliHandle {
           providerInterruption === 'server_overloaded'
             ? 'Codex server overloaded'
             : timedOut
-              ? 'Codex app-server timed out'
+              ? done.watchdog.stopReason === 'hard_timeout'
+                ? 'Codex app-server hard ceiling exceeded'
+                : 'Codex app-server idle timeout'
               : interrupted
                 ? 'Aborted'
                 : failed
@@ -1840,6 +1842,11 @@ export class CodexAppServerSession implements PersistentCliHandle {
         durationMs: Date.now() - done.startedAt,
         exitCode: failed || interrupted ? null : 0,
         timedOut,
+        ...(timedOut &&
+        (done.watchdog.stopReason === 'idle_timeout' ||
+          done.watchdog.stopReason === 'hard_timeout')
+          ? {timeoutKind: done.watchdog.stopReason}
+          : {}),
         ...(providerInterruption && !done.toolStarts.size
           ? {providerInterruption}
           : {}),

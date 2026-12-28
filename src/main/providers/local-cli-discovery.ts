@@ -277,6 +277,7 @@ export interface LocalCliInvokeResult {
   readonly durationMs: number;
   readonly exitCode: number | null;
   readonly timedOut: boolean;
+  readonly timeoutKind?: 'idle_timeout' | 'hard_timeout';
   readonly aborted?: boolean;
   readonly providerSessionId?: string;
   readonly transcriptPath?: string;

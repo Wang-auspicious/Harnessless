@@ -6,6 +6,7 @@ import {
   compactPlanIssues,
 } from './compact-acceptance.ts';
 import {draftScope} from './acceptance-draft.ts';
+import type {SessionJournalEntry} from '../../shared/session-journal-types.ts';
 import {sourceMessages} from './user-input.ts';
 import {findingFile} from './review-scope.ts';
 import {
@@ -228,6 +229,49 @@ export function reviewHold(workflow: RequirementSpecWorkflow) {
     return 'missing_evidence';
 
   return;
+}
+
+export function reviewResumePoint(
+  workflow: RequirementSpecWorkflow,
+  entries: readonly Pick<
+    SessionJournalEntry,
+    'kind' | 'status' | 'payload' | 'createdAt' | 'updatedAt'
+  >[],
+) {
+  const round = workflow.reviewRounds.at(-1);
+  if (
+    !round?.panelComplete ||
+    !round.documentDigest ||
+    workflow.freezeManifest ||
+    workflow.pendingReview ||
+    workflow.pendingAnnotationFreeze ||
+    workflow.handedOffTaskIds.length ||
+    workflow.openQuestions.some(q => q.status === 'open' && q.requiresHuman) ||
+    (round.outcome !== 'approved' && round.outcome !== 'changes_requested') ||
+    reviewHold(workflow)
+  )
+    return;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const item = entries[i]!;
+    if (item.kind === 'native_prompt' || item.kind === 'decision_prompt')
+      return;
+    if (item.kind !== 'tool_call') continue;
+    if (item.status !== 'completed') return;
+    if (item.payload.tool === 'review_read_file') continue;
+    const input = item.payload.input as
+      {action?: string; workflowId?: string; reviewStage?: string} | undefined;
+    if (
+      item.payload.tool !== 'spec_workflow_run' ||
+      input?.action !== 'review' ||
+      input.workflowId !== workflow.id ||
+      (input.reviewStage && input.reviewStage !== round.reviewStage) ||
+      round.startedAt < item.createdAt ||
+      round.completedAt > item.updatedAt ||
+      sha256Canonical(reviewDocuments(workflow)) !== round.documentDigest
+    )
+      return;
+    return round;
+  }
 }
 
 export function draftInputs(workflow: RequirementSpecWorkflow, target: string) {

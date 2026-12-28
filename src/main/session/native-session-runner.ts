@@ -74,6 +74,7 @@ import {
   draftDocumentWorkflow,
   pendingTaskRevision,
   newDraftRejection,
+  reviewResumePoint,
   reviewNeedsDiagnosis,
   reviewRepairCount,
   reviewHold,
@@ -856,6 +857,11 @@ function clipText(text: string, maxChars: number): string {
 function summarizeToolFailure(reply: LocalCliInvokeResult): string {
   if (reply.providerInterruption === 'server_overloaded')
     return 'Codex 服务过载，已停止自动重试 (server overloaded)';
+  if (
+    reply.timeoutKind === 'hard_timeout' ||
+    /hard ceiling exceeded/i.test(reply.stderr)
+  )
+    return '达到原生请求硬时限 (hard ceiling exceeded)';
   if (reply.timedOut) return '请求超时 (timed out)';
   const rawErr = (reply.stderr || '').trim().replace(/\s+/g, ' ');
   if (rawErr) return rawErr.slice(0, 400);
@@ -7115,6 +7121,57 @@ export class NativeSessionRunner {
           post.channelId,
         );
         const recoveryContext = () => {
+          if (
+            progressLocalWork &&
+            managedProject &&
+            attemptId === 1 &&
+            !pendingDecisions().length &&
+            !pendingReviewDecision
+          ) {
+            const entries = this.journalStore.listTurnEntries(
+              turnId,
+              attemptId,
+            );
+            const review = entries.findLast(
+              e =>
+                e.kind === 'tool_call' &&
+                e.payload.tool === 'spec_workflow_run' &&
+                (e.payload.input as {action?: string} | undefined)?.action ===
+                  'review',
+            );
+            const id = (
+              review?.payload.input as {workflowId?: unknown} | undefined
+            )?.workflowId;
+            if (typeof id === 'string') {
+              const wf = this.getSpecWorkflows?.()?.store.get(id);
+              if (
+                !wf ||
+                wf.repoId !== session.repoId ||
+                wf.userInput?.sessionId !== session.id ||
+                wf.userInput.channelId !== post.channelId ||
+                !scoped()(wf) ||
+                !availableWorkflow(wf) ||
+                !['drafting', 'changes_requested', 'awaiting_human'].includes(
+                  wf.status,
+                ) ||
+                !requestedDelivery(this.store.db, wf, post.id) ||
+                reviewStop(wf)
+              )
+                return '';
+              const round = reviewResumePoint(wf, entries);
+              if (!round) return '';
+              return (
+                'Resume from this completed independent review. Check workflow status first. Follow the current dispatch, preserving scope, existing decisions, budgets and formal signoff. Never repeat a completed review or publication on the same inputs. ' +
+                JSON.stringify({
+                  workflowId: wf.id,
+                  stage: round.reviewStage,
+                  round: round.round,
+                  outcome: round.outcome,
+                  documentDigest: round.documentDigest,
+                })
+              );
+            }
+          }
           const receipts = this.store.db
             .prepare(
               `SELECT c.result_json FROM v4_chief_tool_calls c
@@ -7339,8 +7396,10 @@ export class NativeSessionRunner {
                 // An MCP caller may give up before the host settles its review.
                 await settleHostCalls();
                 const continuation =
-                  (reply.providerInterruption ||
-                    (reply.timedOut && !reply.aborted)) &&
+                  !reply.aborted &&
+                  (reply.timedOut
+                    ? reply.timeoutKind === 'idle_timeout'
+                    : reply.providerInterruption) &&
                   cliId === 'codex'
                     ? recoveryContext()
                     : '';
@@ -7356,8 +7415,8 @@ export class NativeSessionRunner {
                 ) {
                   providerNotice(
                     language === 'en'
-                      ? 'The interrupted Codex turn ended. Resuming once with the completed Bot receipts.'
-                      : 'Codex 已结束异常回合，正在原线程用已有 Bot 回执续跑一次。',
+                      ? 'The interrupted Codex turn ended. Resuming once with the completed workflow receipts.'
+                      : 'Codex 已结束异常回合，正在原线程用已有工作流回执续跑一次。',
                   );
                   sealActiveStreamingSegments();
                   streamedText = '';
