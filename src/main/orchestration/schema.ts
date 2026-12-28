@@ -237,7 +237,30 @@ export function initOrchestrationSchema(db: DatabaseSync): void {
       last_seen_seq  INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY (bot_id, session_id)
     );
+
+    CREATE TABLE IF NOT EXISTS orch_execution_groups (
+      id              TEXT PRIMARY KEY,
+      run_id          TEXT NOT NULL,
+      workflow_id     TEXT,
+      owner_bot_id    TEXT NOT NULL,
+      thread_id       TEXT,
+      worktree_path   TEXT,
+      task_ids_json   TEXT NOT NULL,
+      current_index   INTEGER NOT NULL DEFAULT 0,
+      status          TEXT NOT NULL DEFAULT 'pending'
+        CHECK(status IN ('pending', 'running', 'suspended', 'failed', 'completed')),
+      created_at      TEXT NOT NULL,
+      updated_at      TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_orch_execution_groups_run_status
+      ON orch_execution_groups(run_id, status);
+    CREATE INDEX IF NOT EXISTS idx_orch_execution_groups_thread
+      ON orch_execution_groups(thread_id);
   `);
+
+  ensureColumn(db, 'orch_execution_groups', 'baseline_commit_sha', 'TEXT');
+  ensureColumn(db, 'orch_execution_groups', 'card_states_json', 'TEXT');
 
   ensureColumn(db, 'orch_dispatches', 'creator_dispatch_id', 'TEXT');
   ensureColumn(db, 'orch_dispatches', 'breaker_reset_at', 'TEXT');
@@ -245,6 +268,13 @@ export function initOrchestrationSchema(db: DatabaseSync): void {
   ensureColumn(db, 'orch_dispatches', 'progress_note', 'TEXT');
   ensureColumn(db, 'orch_dispatches', 'progress_updated_at', 'TEXT');
   ensureColumn(db, 'orch_dispatches', 'compact_receipt_json', 'TEXT');
+  ensureColumn(db, 'orch_dispatches', 'execution_group_id', 'TEXT');
+  ensureColumn(db, 'orch_dispatches', 'group_seq', 'INTEGER');
+  ensureColumn(db, 'orch_dispatches', 'follow_up_of_dispatch_id', 'TEXT');
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_orch_dispatches_exec_group
+      ON orch_dispatches(execution_group_id, group_seq ASC);
+  `);
   ensureColumn(db, 'orch_questions', 'taken_by', 'TEXT');
   ensureColumn(db, 'orch_questions', 'context_summary', 'TEXT');
   ensureColumn(db, 'orch_questions', 'recommended_default', 'TEXT');

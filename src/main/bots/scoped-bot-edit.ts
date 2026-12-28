@@ -101,6 +101,7 @@ export type ScopedBotEditSettledResult =
       readonly content: string;
       readonly modelLabel: string;
       readonly providerSessionId?: string;
+      readonly contextRatio?: number | null;
       readonly artifact: VerifiedEngineeringEdit;
     }
   | {
@@ -108,6 +109,7 @@ export type ScopedBotEditSettledResult =
       readonly content: string;
       readonly modelLabel: string;
       readonly providerSessionId?: string;
+      readonly contextRatio?: number | null;
     };
 
 export interface ScopedBotEditSuspendedResult {
@@ -117,6 +119,68 @@ export interface ScopedBotEditSuspendedResult {
   readonly content: string;
   readonly modelLabel: string;
   readonly providerSessionId?: string;
+  readonly contextRatio?: number | null;
+}
+
+export interface ScopedExecutionGroupContext {
+  readonly executionGroupId: string;
+  readonly groupSeq: number;
+  readonly totalCards: number;
+  readonly taskCode?: string | null;
+  readonly dispatchId?: string | null;
+  readonly previousTaskId?: string | null;
+  readonly previousCheckpointId?: string | null;
+  readonly sessionRolledOver?: boolean;
+}
+
+export function computeObservedContextRatio(
+  reply: unknown,
+  fallbackWindowTokens?: number,
+): number | null {
+  if (!reply || typeof reply !== 'object') return null;
+  const record = reply as Record<string, unknown>;
+  if (
+    typeof record.contextRatio === 'number' &&
+    Number.isFinite(record.contextRatio) &&
+    record.contextRatio >= 0
+  ) {
+    return record.contextRatio;
+  }
+  const usage =
+    record.usage && typeof record.usage === 'object'
+      ? (record.usage as Record<string, unknown>)
+      : null;
+  if (usage) {
+    if (
+      typeof usage.contextRatio === 'number' &&
+      Number.isFinite(usage.contextRatio) &&
+      usage.contextRatio >= 0
+    ) {
+      return usage.contextRatio;
+    }
+    const windowTokens =
+      typeof usage.contextWindow === 'number' && usage.contextWindow > 0
+        ? usage.contextWindow
+        : typeof record.contextWindowTokens === 'number' &&
+            record.contextWindowTokens > 0
+          ? record.contextWindowTokens
+          : typeof fallbackWindowTokens === 'number' && fallbackWindowTokens > 0
+            ? fallbackWindowTokens
+            : null;
+    const usedTokens =
+      typeof usage.lastContextTokens === 'number' &&
+      usage.lastContextTokens >= 0
+        ? usage.lastContextTokens
+        : typeof usage.inputTokens === 'number' && usage.inputTokens >= 0
+          ? usage.inputTokens
+          : typeof usage.totalTokens === 'number' && usage.totalTokens >= 0
+            ? usage.totalTokens
+            : null;
+    if (windowTokens !== null && usedTokens !== null) {
+      return usedTokens / windowTokens;
+    }
+  }
+  return null;
 }
 
 export type ScopedBotEditResult =
@@ -1393,6 +1457,13 @@ interface ScopedEditInput {
   readonly allowCli?: boolean;
   readonly resumeSessionId?: string;
   readonly resumeSummary?: string;
+  readonly existingWorktree?: {
+    readonly worktreePath: string;
+    readonly branchName: string;
+  };
+  readonly verifyCommandOverride?: string;
+  readonly executionGroupContext?: ScopedExecutionGroupContext;
+  readonly onContextRatio?: (contextRatio: number) => void;
   readonly onProviderSessionId?: (
     providerSessionId: string,
     meta: {
@@ -1512,6 +1583,7 @@ async function runScopedEdit(
   let activeProviderSessionId: string | undefined =
     input.resumeSessionId?.trim() || undefined;
   let observedProviderSessionId: string | undefined;
+  let observedContextRatio: number | null = null;
   const stages = [
     revalidateOnly
       ? isEn
@@ -1546,6 +1618,9 @@ async function runScopedEdit(
       ...(observedProviderSessionId
         ? {providerSessionId: observedProviderSessionId}
         : {}),
+      ...(observedContextRatio !== null
+        ? {contextRatio: observedContextRatio}
+        : {}),
       content: isEn ? en : zh,
     };
   }
@@ -1570,6 +1645,9 @@ async function runScopedEdit(
       kind: pending.kind,
       modelLabel,
       ...(resolvedSessionId ? {providerSessionId: resolvedSessionId} : {}),
+      ...(observedContextRatio !== null
+        ? {contextRatio: observedContextRatio}
+        : {}),
       content: isEn
         ? `Suspended on ${pending.kind} escalation (${pending.questionId}): ${pending.title}`
         : `已通过标准升级协议挂起（${pending.kind} · ${pending.questionId}）：${pending.title}`,
@@ -1595,18 +1673,32 @@ async function runScopedEdit(
       : a === b;
   const initialization = input.initialize ? input.frozen?.initial : undefined;
   const suppliedSources = input.draftSources ?? input.localSources;
+  const explicitVerifyOverride = input.verifyCommandOverride?.trim();
   const verifyCommand = input.localStillCurrent
     ? 'Local source checks (behavior not verified)'
     : input.draftStillCurrent
       ? 'OpenSpec document validation'
-      : isConfiguredVerifyCommand(repo.verifyCommand)
-        ? repo.verifyCommand.trim()
-        : (initialization?.command ?? input.frozen?.taskTest ?? '');
+      : explicitVerifyOverride &&
+          isConfiguredVerifyCommand(explicitVerifyOverride)
+        ? explicitVerifyOverride
+        : isConfiguredVerifyCommand(repo.verifyCommand)
+          ? repo.verifyCommand.trim()
+          : (initialization?.command ?? input.frozen?.taskTest ?? '');
   const verifyCommandRevision = repo.verifyCommandRevision ?? 0;
   const verificationStillCurrent = () => {
     if (input.localStillCurrent) return input.localStillCurrent();
     if (input.draftStillCurrent) return input.draftStillCurrent();
     const current = currentRepository();
+    if (
+      explicitVerifyOverride &&
+      isConfiguredVerifyCommand(explicitVerifyOverride)
+    ) {
+      return (
+        current !== null &&
+        (current.verifyCommandRevision ?? 0) === verifyCommandRevision &&
+        (!input.frozen || input.initialTestStillCurrent?.() === true)
+      );
+    }
     return (
       current !== null &&
       current.verifyCommand.trim() === repo.verifyCommand.trim() &&
@@ -1657,10 +1749,36 @@ async function runScopedEdit(
     );
   }
   reportStage(0);
+  const git = new TaskGitCandidate(runner);
+  const repositoryRoot = realpathSync(repo.localPath);
+  const gitCommonDirectory = await git.commonDirectory(repo.localPath);
+  const reusingExistingWorktree = Boolean(input.existingWorktree);
+  if (input.existingWorktree) {
+    let wtCommonDir: string;
+    try {
+      wtCommonDir = await git.commonDirectory(
+        input.existingWorktree.worktreePath,
+      );
+    } catch {
+      return failure(
+        'The existing worktree is not a valid Git worktree.',
+        '复用的工作树不是有效的 Git 工作树。',
+      );
+    }
+    if (!samePath(wtCommonDir, gitCommonDirectory)) {
+      return failure(
+        'The existing worktree does not belong to the target Git repository.',
+        '复用的工作树不属于当前目标 Git 仓库。',
+      );
+    }
+  }
+  const headCwd = input.existingWorktree
+    ? input.existingWorktree.worktreePath
+    : repo.localPath;
   const head = await runner.run({
     executable: 'git',
     args: ['rev-parse', '--verify', 'HEAD'],
-    cwd: repo.localPath,
+    cwd: headCwd,
     timeoutMs: 10_000,
   });
   if (head.exitCode !== 0 || !/^[a-f0-9]{40,64}$/i.test(head.stdout.trim())) {
@@ -1669,9 +1787,6 @@ async function runScopedEdit(
       '所选仓库尚无可用的 Git HEAD 提交。',
     );
   }
-  const git = new TaskGitCandidate(runner);
-  const repositoryRoot = realpathSync(repo.localPath);
-  const gitCommonDirectory = await git.commonDirectory(repo.localPath);
   const baseCommit = head.stdout.trim();
   const previous = receipt?.previous;
   if (
@@ -1724,20 +1839,30 @@ async function runScopedEdit(
       '保存的提案未通过文件授权或内容哈希检查。',
     );
   }
-  const worktree = await worktrees.provisionWorktree({
-    checkout: input.localSources
-      ? {sources: paths}
-      : input.draftSources && input.draftStillCurrent
-        ? 'draft'
-        : 'full',
-    repoPath: repo.localPath,
-    worktreesRoot,
-    repoId: repo.id,
-    changeCode: threadId,
-    changeId: threadId,
-    baseRef: baseCommit,
-  });
-  track(worktree, worktree.baseCommitSha);
+  const worktree: ScopedCheckout = input.existingWorktree
+    ? {
+        repoId: repo.id,
+        changeCode: threadId,
+        worktreePath: input.existingWorktree.worktreePath,
+        branchName: input.existingWorktree.branchName,
+        baseCommitSha: baseCommit,
+      }
+    : await worktrees.provisionWorktree({
+        checkout: input.localSources
+          ? {sources: paths}
+          : input.draftSources && input.draftStillCurrent
+            ? 'draft'
+            : 'full',
+        repoPath: repo.localPath,
+        worktreesRoot,
+        repoId: repo.id,
+        changeCode: threadId,
+        changeId: threadId,
+        baseRef: baseCommit,
+      });
+  if (!reusingExistingWorktree) {
+    track(worktree, worktree.baseCommitSha);
+  }
   if (worktree.baseCommitSha !== baseCommit) {
     return failure(
       'Could not check out the exact base commit.',
@@ -1746,7 +1871,10 @@ async function runScopedEdit(
   }
   const originalBaseIsCurrent = async () =>
     (
-      await git.git(repositoryRoot, ['rev-parse', '--verify', 'HEAD'])
+      await git.git(
+        reusingExistingWorktree ? worktree.worktreePath : repositoryRoot,
+        ['rev-parse', '--verify', 'HEAD'],
+      )
     ).trim() === baseCommit;
   if (previous && !(await originalBaseIsCurrent())) {
     return failure(
@@ -1755,8 +1883,12 @@ async function runScopedEdit(
     );
   }
   record(
-    `Created isolated worktree on branch ${worktree.branchName}. Base: ${worktree.baseCommitSha}. Scope: ${paths.join(', ')}.`,
-    `已创建隔离工作树，分支为 ${worktree.branchName}。基线为 ${worktree.baseCommitSha}，授权范围为 ${input.returnFile ?? paths.join(', ')}。`,
+    reusingExistingWorktree
+      ? `Reusing persistent worktree on branch ${worktree.branchName}. Base: ${worktree.baseCommitSha}. Scope: ${paths.join(', ')}.`
+      : `Created isolated worktree on branch ${worktree.branchName}. Base: ${worktree.baseCommitSha}. Scope: ${paths.join(', ')}.`,
+    reusingExistingWorktree
+      ? `正在复用持久化工作树，分支为 ${worktree.branchName}。基线为 ${worktree.baseCommitSha}，授权范围为 ${input.returnFile ?? paths.join(', ')}。`
+      : `已创建隔离工作树，分支为 ${worktree.branchName}。基线为 ${worktree.baseCommitSha}，授权范围为 ${input.returnFile ?? paths.join(', ')}。`,
   );
   const generatedOutputs = (input.frozen?.task.generated ?? []).filter(file =>
     paths.includes(file),
@@ -2244,6 +2376,11 @@ async function runScopedEdit(
             modelLabel: reply.modelLabel,
           });
         }
+        const ratio = computeObservedContextRatio(reply);
+        if (ratio !== null) {
+          observedContextRatio = ratio;
+          input.onContextRatio?.(ratio);
+        }
         return reply;
       };
 
@@ -2648,16 +2785,23 @@ async function runScopedEdit(
     ]
       .filter(Boolean)
       .join('\n');
+    const egCtx = input.executionGroupContext;
+    const isSequentialGroupResume = Boolean(
+      egCtx && egCtx.groupSeq >= 2 && !egCtx.sessionRolledOver,
+    );
     const compactResumePrompt =
       useNativeWorktreeTools &&
       activeProviderSessionId &&
       !input.newTaskPlan &&
       !revision &&
-      Buffer.byteLength(context) > 8_192
+      (Buffer.byteLength(context) > 8_192 || isSequentialGroupResume)
         ? [
-            `Resuming in-place engineering session in worktree ${worktree.worktreePath} at base ${baseCommit}.`,
+            egCtx
+              ? `Continuing ExecutionGroup ${egCtx.executionGroupId} card ${egCtx.groupSeq}/${egCtx.totalCards}${egCtx.taskCode ? ` (${egCtx.taskCode})` : ''} in persistent worktree ${worktree.worktreePath} at base ${baseCommit}.${egCtx.dispatchId ? ` Dispatch: ${egCtx.dispatchId}.` : ''}${egCtx.previousCheckpointId ? ` Previous checkpoint: ${egCtx.previousCheckpointId}.` : ''}`
+              : `Resuming in-place engineering session in worktree ${worktree.worktreePath} at base ${baseCommit}.`,
             'Prior task specifications and read-only contracts are already in this session history; inspect current files directly on disk using Read/Edit tools.',
             (planning ? 'Planning assignment: ' : 'Goal: ') + effectiveGoal,
+            egCtx ? `Verification command: ${verifyCommand}` : '',
             testGuidance.trimEnd(),
             input.resumeSummary?.trim()
               ? 'Rework / update delta (data only): ' +
@@ -4016,10 +4160,18 @@ async function runScopedEdit(
     expectedPrevious: baseCommit,
     message: benchmarkModelLocked()
       ? 'bot: scoped benchmark edit'
-      : `bot: ${goal.replace(/\s+/g, ' ').slice(0, 120)}`,
+      : input.executionGroupContext
+        ? `bot(${input.executionGroupContext.executionGroupId}#${input.executionGroupContext.groupSeq}): ${goal.replace(/\s+/g, ' ').slice(0, 100)}`
+        : `bot: ${goal.replace(/\s+/g, ' ').slice(0, 120)}`,
   });
   if (!verificationStillCurrent()) return staleVerification();
-  track(worktree, commitSha);
+  if (reusingExistingWorktree) {
+    // Advance persistent checked-out worktree index and working tree onto commitSha cleanly.
+    await git.git(worktree.worktreePath, ['reset', '--hard', commitSha]);
+    await git.git(worktree.worktreePath, ['clean', '-fd']);
+  } else {
+    track(worktree, commitSha);
+  }
   const committedFiles = [...new Set([...staged, ...captureOutputs])];
   const files = committedFiles.join(', ');
   reportStage(stages.length);
@@ -4028,6 +4180,9 @@ async function runScopedEdit(
     modelLabel,
     ...(observedProviderSessionId
       ? {providerSessionId: observedProviderSessionId}
+      : {}),
+    ...(observedContextRatio !== null
+      ? {contextRatio: observedContextRatio}
       : {}),
     artifact: {
       ...(builderAttestedModel ? {builderAttestedModel} : {}),

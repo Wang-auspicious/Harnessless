@@ -187,6 +187,7 @@ function buildTaskSeed(
   if (!title) return null;
   const linkedThreadId = trimStr(rec.linkedThreadId);
   const ownerLabel = trimStr(rec.ownerLabel);
+  const executionGroupId = trimStr(rec.executionGroupId);
   const description = trimStr(rec.description);
   const specFile = trimStr(rec.specFile);
   const checkpointId = trimStr(rec.checkpointId);
@@ -212,6 +213,7 @@ function buildTaskSeed(
     status: normalizePlanTaskStatus(rec.status) ?? 'pending',
     ...(linkedThreadId ? {linkedThreadId} : {}),
     ...(ownerLabel ? {ownerLabel} : {}),
+    ...(executionGroupId ? {executionGroupId} : {}),
     updatedAt: trimStr(rec.updatedAt) || fallbackTs,
   };
 }
@@ -406,6 +408,9 @@ export function normalizePlanUpdatePayload(
       ...(task.deps ? {deps: task.deps} : {}),
       status: task.status,
       ...(task.ownerLabel ? {ownerLabel: task.ownerLabel} : {}),
+      ...(task.executionGroupId
+        ? {executionGroupId: task.executionGroupId}
+        : {}),
       ...(task.linkedThreadId ? {linkedThreadId: task.linkedThreadId} : {}),
     })),
   }));
@@ -818,6 +823,9 @@ function parseSpecTasksMarkdown(
       phaseTitle: phase.title,
       status: item.checked ? 'completed' : 'pending',
       ...(item.owner ? {ownerLabel: item.owner} : {}),
+      ...(item.executionGroupId
+        ? {executionGroupId: item.executionGroupId}
+        : {}),
       ...(item.checkpointId ? {checkpointId: item.checkpointId} : {}),
       ...(item.reqIds.length > 0 ? {reqIds: item.reqIds} : {}),
       ...(item.scope && item.scope.length > 0 ? {fileScope: item.scope} : {}),
@@ -1266,6 +1274,7 @@ function enrichPhasesWithSpecTasks(
         verifyCommand: task.verifyCommand ?? matched.verifyCommand,
         deps: matched.deps ?? task.deps,
         ownerLabel: task.ownerLabel ?? matched.ownerLabel,
+        executionGroupId: task.executionGroupId ?? matched.executionGroupId,
       };
     }),
   }));
