@@ -524,6 +524,15 @@ export function annotationProtocol(items: readonly DocReviewAnnotation[]) {
     'For historical access failures you MUST use review_read_file or a native read tool on the actual repository in this turn. Report the file you checked in your note. If required access is unavailable report REVIEW_UNAVAILABLE. Do not duplicate historical claims as new findings.',
     'For each assigned ANN ID output one separate line REVIEW_VOTE {"id":"<id>","stance":"agree|revise|disagree","note":"<specific reason with file and line>","quote":"<verbatim continuous excerpt from the current annotated file, 8-240 characters or the complete short key-value line at the exact annotation anchor>"}',
     'For agree copy one short literal phrase (prefer 12–30 characters) from the assigned current file. Check that it occurs byte-for-byte, preserving punctuation and whitespace. Do not join adjacent sentences or normalize commas. A quote from a related document, an old version, or a paraphrase is invalid. Explain related evidence in note.',
+    ...(items.some(
+      item =>
+        normalizeRelPath(item.filePath).endsWith('/tasks.md') &&
+        extractDerivedTaskCardFromClaim(item.claim) !== null,
+    )
+      ? [
+          'For tasks.md annotations mapped from a derived task card, prefer quoting the corresponding task block in tasks.md directly.',
+        ]
+      : []),
     'The vote answers only “Can this annotation be CLOSED now?” agree = YES, verified resolved or obsolete (including a previous read failure when access now works). revise = NO, a concrete defect still needs edits. disagree = closure requires a human policy decision. If the historical statement is no longer true, vote agree with evidence. Never infer votes from earlier approvals.',
     'No code fences. After all votes give the normal verdict for NEW defects only (APPROVE on its own line if none).',
   ].join('\n');
@@ -545,6 +554,657 @@ export function matchesReviewQuote(
   return current?.trim() === quote.trim();
 }
 
+export interface ResolvedReviewQuote {
+  readonly quote: string;
+  readonly lineStart: number;
+  readonly lineEnd: number;
+  readonly exact: boolean;
+}
+
+const QUOTE_PUNCT_MAP: Readonly<Record<string, string>> = {
+  '：': ':',
+  '，': ',',
+  '（': '(',
+  '）': ')',
+  '；': ';',
+};
+
+const QUOTE_BOUNDARY_PUNCT = new Set([':', ',', '(', ')', ';']);
+
+function buildNormalizedQuoteIndex(source: string): {
+  readonly text: string;
+  readonly origStarts: readonly number[];
+  readonly origEnds: readonly number[];
+} {
+  const tokens: Array<{ch: string; start: number; end: number; ws: boolean}> =
+    [];
+  let i = 0;
+  while (i < source.length) {
+    const ch = source[i]!;
+    if (/[\s\u3000\u00a0]/.test(ch)) {
+      const start = i;
+      while (i < source.length && /[\s\u3000\u00a0]/.test(source[i]!)) i += 1;
+      tokens.push({ch: ' ', start, end: i, ws: true});
+      continue;
+    }
+    const mapped = QUOTE_PUNCT_MAP[ch] ?? ch;
+    tokens.push({ch: mapped, start: i, end: i + 1, ws: false});
+    i += 1;
+  }
+
+  let begin = 0;
+  let finish = tokens.length;
+  while (begin < finish && tokens[begin]!.ws) begin += 1;
+  while (finish > begin && tokens[finish - 1]!.ws) finish -= 1;
+
+  const chars: string[] = [];
+  const origStarts: number[] = [];
+  const origEnds: number[] = [];
+  for (let idx = begin; idx < finish; idx += 1) {
+    const tok = tokens[idx]!;
+    if (tok.ws) {
+      const prev = idx > begin ? tokens[idx - 1] : undefined;
+      const next = idx + 1 < finish ? tokens[idx + 1] : undefined;
+      if (
+        (prev && QUOTE_BOUNDARY_PUNCT.has(prev.ch)) ||
+        (next && QUOTE_BOUNDARY_PUNCT.has(next.ch))
+      ) {
+        continue;
+      }
+    }
+    chars.push(tok.ch);
+    origStarts.push(tok.start);
+    origEnds.push(tok.end);
+  }
+  return {text: chars.join(''), origStarts, origEnds};
+}
+
+function lineRangeForSpan(
+  source: string,
+  start: number,
+  end: number,
+): {readonly lineStart: number; readonly lineEnd: number} {
+  let lineStart = 1;
+  for (let i = 0; i < start; i += 1) {
+    if (source.charCodeAt(i) === 10) lineStart += 1;
+  }
+  let lineEnd = lineStart;
+  const lastIdx = Math.max(start, end - 1);
+  for (let i = start; i < lastIdx; i += 1) {
+    if (source.charCodeAt(i) === 10) lineEnd += 1;
+  }
+  return {lineStart, lineEnd};
+}
+
+export function resolveQuoteLocationInDocument(
+  content: string,
+  quote: string,
+  preferredLine?: number,
+): ResolvedReviewQuote | null {
+  if (!quote || quote.length > 240 || quote.trim().length < 8) return null;
+
+  let exactIdx = content.indexOf(quote);
+  if (exactIdx >= 0) {
+    let best: ResolvedReviewQuote | null = null;
+    let bestDist = Number.POSITIVE_INFINITY;
+    while (exactIdx >= 0) {
+      const range = lineRangeForSpan(
+        content,
+        exactIdx,
+        exactIdx + quote.length,
+      );
+      const dist =
+        preferredLine === undefined
+          ? 0
+          : Math.abs(range.lineStart - preferredLine);
+      if (dist < bestDist) {
+        best = {
+          quote,
+          lineStart: range.lineStart,
+          lineEnd: range.lineEnd,
+          exact: true,
+        };
+        bestDist = dist;
+        if (preferredLine === undefined || dist === 0) break;
+      }
+      exactIdx = content.indexOf(quote, exactIdx + 1);
+    }
+    return best;
+  }
+
+  const normQuote = buildNormalizedQuoteIndex(quote);
+  if (normQuote.text.length < 6) return null;
+  const normDoc = buildNormalizedQuoteIndex(content);
+  const first = normDoc.text.indexOf(normQuote.text);
+  if (first < 0) return null;
+  if (normDoc.text.indexOf(normQuote.text, first + 1) >= 0) return null;
+
+  const rawStart = normDoc.origStarts[first]!;
+  const rawEnd = normDoc.origEnds[first + normQuote.text.length - 1]!;
+  const original = content.slice(rawStart, rawEnd);
+  if (!original || original.length > 240) return null;
+  const range = lineRangeForSpan(content, rawStart, rawEnd);
+  return {
+    quote: original,
+    lineStart: range.lineStart,
+    lineEnd: range.lineEnd,
+    exact: false,
+  };
+}
+
+export function resolveReviewQuoteAnchor(
+  item: Pick<DocReviewAnnotation, 'lineStart' | 'lineEnd'>,
+  content: string,
+  quote: string,
+): ResolvedReviewQuote | null {
+  if (quote.length > 240) return null;
+  if (quote.trim().length >= 8) {
+    return resolveQuoteLocationInDocument(content, quote, item.lineStart);
+  }
+  if (
+    item.lineStart !== item.lineEnd ||
+    !/^[^\r\n:：]+[:：]\s*\S+$/u.test(quote.trim())
+  ) {
+    return null;
+  }
+  const current = content.split(/\r?\n/)[item.lineStart - 1];
+  if (current === undefined) return null;
+  const currentTrimmed = current.trim();
+  if (currentTrimmed === quote.trim()) {
+    return {
+      quote: currentTrimmed,
+      lineStart: item.lineStart,
+      lineEnd: item.lineStart,
+      exact: true,
+    };
+  }
+  const normLine = buildNormalizedQuoteIndex(currentTrimmed).text;
+  const normQuote = buildNormalizedQuoteIndex(quote).text;
+  if (normQuote.length >= 3 && normLine === normQuote) {
+    return {
+      quote: currentTrimmed,
+      lineStart: item.lineStart,
+      lineEnd: item.lineStart,
+      exact: false,
+    };
+  }
+  return null;
+}
+
+const PROTOCOL_LINE_RE =
+  /^\s*(?:(?:[-*•]|\d+[.)])\s*)?(?:SOURCE_CHECK\b|REVIEW_VOTE\b|REVIEW_UNAVAILABLE\b|(?:APPROVE|NO_REPLY)(?:\s+[\w-]+)*\s*$|(?:#{1,4}\s*)?[`*_]{0,3}\[(?:VETO|BLOCKING|REQUIRED|ADVISORY|否决|阻塞|阻断|建议)\])/iu;
+
+function hasProtocolLine(text: string): boolean {
+  return text.split(/\r?\n/).some(line => PROTOCOL_LINE_RE.test(line));
+}
+
+function findBalancedJsonEnd(source: string, openIndex: number): number {
+  const opener = source[openIndex];
+  if (opener !== '{' && opener !== '[') return -1;
+  const stack: string[] = [opener === '{' ? '}' : ']'];
+  let inString = false;
+  let escaped = false;
+  for (let i = openIndex + 1; i < source.length; i += 1) {
+    const ch = source[i]!;
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === '{') {
+      stack.push('}');
+    } else if (ch === '[') {
+      stack.push(']');
+    } else if (ch === '}' || ch === ']') {
+      if (stack.at(-1) !== ch) return -1;
+      stack.pop();
+      if (stack.length === 0) return i;
+    }
+  }
+  return -1;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isVoteLikeObject(value: unknown): value is Record<string, unknown> {
+  return (
+    isPlainObject(value) &&
+    typeof value.id === 'string' &&
+    typeof value.stance === 'string'
+  );
+}
+
+const SUBSTANTIVE_REVIEW_TEXT_RE =
+  /不可|不能|不得|不应|不要|切勿|严禁|禁止|无法|未能|未通过|拒绝|驳回|阻断|阻塞|缺陷|漏洞|风险|报错|失败|错误|遗漏|冲突|矛盾|退回|问题|因为|原因|但是|不过|然而|仍需|尚缺|尚未|必须先|需要先|示例|举例|\b(?:cannot|can't|do not|don't|must not|should not|shouldn't|never|forbid|forbidden|prohibit|reject|refuse|block|blocking|veto|defect|bug|error|fail|failed|failure|risk|missing|broken|invalid|unresolved|because|however|but|still needs?|example)\b/i;
+
+const POLITE_WRAPPER_LINE_RE =
+  /^(?:(?:好的|好|行)[，,。！!\s]*)?(?:(?:(?:这|以下|下面)?(?:是|为)?(?:我|本次|本轮)?(?:对[^。！？\n]{0,24}的)?(?:(?:规格|任务|文档|评审|复审|审查|复核|核查|核对|拆解|结构化|JSON|json)[\s的]*)*(?:结果|结论|意见|裁决|回复|输出|JSON|json)(?:如下)?)|(?:(?:复审|评审|审查|复核|核查|核对|全部)?(?:已|已经)?(?:完成|核对|核查|复核|复审)(?:(?:全部|本轮|本次|规格|任务|文档|评审|复审|审查|复核|核查|核对|无误)[\s的]*)*(?:[，,\s]*(?:结果|结论|意见|裁决)(?:如下)?)?)|(?:以上(?:供参考|请查收|为全部内容)?|请查收|供参考|谢谢|感谢|完毕)|(?:(?:ok|okay|sure|done|thanks|thank you|for your reference|review (?:complete|completed|finished|result)|(?:here (?:is|are)|below is)(?: my| the)?(?: review| recheck| json| verdict| result| response| output)+|let me know[^.\n]{0,40})))[，,。：:！!~～.\s]*$/iu;
+
+function isPoliteWrapperText(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return true;
+  if (trimmed.length > 160) return false;
+  if (SUBSTANTIVE_REVIEW_TEXT_RE.test(trimmed)) return false;
+  const nonEmptyLines = trimmed
+    .split(/\r?\n/)
+    .map(l => l.trim())
+    .filter(Boolean);
+  if (nonEmptyLines.length > 3) return false;
+  return nonEmptyLines.every(line => POLITE_WRAPPER_LINE_RE.test(line));
+}
+
+function extractDerivedTaskCardFromClaim(claim: string): string | null {
+  const tagged =
+    /(?:（|\()\s*来源派生卡\s*[:：]\s*([^）)\r\n]+?)\s*(?:）|\))/.exec(claim);
+  const rawRef = tagged?.[1]?.trim();
+  if (!rawRef) return null;
+  const cleaned = rawRef
+    .replace(/^[`'"]+|[`'"]+$/g, '')
+    .replaceAll('\\', '/')
+    .split('#')[0]!
+    .replace(/:\d+(?:-\d+)?$/, '')
+    .replace(/^(?:\.\/)+/, '')
+    .replace(/^\/+/, '');
+  if (!cleaned || cleaned.includes('..')) return null;
+  if (/^tasks\/[^/]+\.md$/i.test(cleaned)) {
+    return `tasks/${cleaned.slice('tasks/'.length)}`;
+  }
+  if (/^Task-[A-Za-z0-9._-]+\.md$/i.test(cleaned)) {
+    return `tasks/${cleaned}`;
+  }
+  return null;
+}
+
+function resolveDerivedTaskCardQuoteFallback(
+  item: Pick<DocReviewAnnotation, 'filePath' | 'claim'>,
+  documents: readonly {file: string; content: string}[],
+  quote: string,
+): ResolvedReviewQuote | null {
+  const normFile = normalizeRelPath(item.filePath);
+  const changeMatch = /^(docs\/changes\/[^/]+\/)tasks\.md$/i.exec(normFile);
+  if (!changeMatch) return null;
+  const cardRel = extractDerivedTaskCardFromClaim(item.claim);
+  if (!cardRel) return null;
+  const targetRel = `${changeMatch[1]!}${cardRel}`;
+  const derivedDoc = documents.find(
+    d => normalizeRelPath(d.file).toLowerCase() === targetRel.toLowerCase(),
+  );
+  if (!derivedDoc) return null;
+  return resolveQuoteLocationInDocument(derivedDoc.content, quote);
+}
+
+function formatJsonFindingLine(entry: unknown): string | null {
+  if (typeof entry === 'string') {
+    const trimmed = entry.trim();
+    return trimmed || null;
+  }
+  if (!isPlainObject(entry)) return null;
+  const rawSeverity = String(entry.severity ?? entry.level ?? 'blocking')
+    .trim()
+    .toUpperCase();
+  const tag =
+    rawSeverity === 'VETO' || rawSeverity === '否决'
+      ? 'VETO'
+      : rawSeverity === 'REQUIRED'
+        ? 'REQUIRED'
+        : rawSeverity === 'ADVISORY' || rawSeverity === '建议'
+          ? 'ADVISORY'
+          : 'BLOCKING';
+  const rawFile = String(
+    entry.targetDoc ?? entry.target ?? entry.file ?? entry.filePath ?? '',
+  ).trim();
+  const lineStart =
+    typeof entry.lineStart === 'number'
+      ? entry.lineStart
+      : typeof entry.line === 'number'
+        ? entry.line
+        : undefined;
+  const lineEnd = typeof entry.lineEnd === 'number' ? entry.lineEnd : lineStart;
+  const target =
+    rawFile && lineStart && !/#L\d+/i.test(rawFile)
+      ? lineEnd && lineEnd > lineStart
+        ? `${rawFile}#L${lineStart}-L${lineEnd}`
+        : `${rawFile}#L${lineStart}`
+      : rawFile;
+  const contractSource = isPlainObject(entry.contract) ? entry.contract : entry;
+  const fields = [
+    contractSource.category,
+    contractSource.requirement,
+    contractSource.evidence,
+    contractSource.counterexample,
+    contractSource.impact,
+    contractSource.reason,
+    contractSource.fix,
+    contractSource.closure,
+    contractSource.owner,
+  ];
+  const cleanInline = (val: unknown) =>
+    typeof val === 'string' ? val.replace(/\r?\n/g, ' ').trim() : '';
+  const hasAnyContractKey =
+    isPlainObject(entry.contract) || fields.some(f => f !== undefined);
+  if (hasAnyContractKey && !fields.every(f => cleanInline(f).length > 0)) {
+    return null;
+  }
+  const summary = hasAnyContractKey
+    ? fields.map(cleanInline).join(' | ')
+    : cleanInline(entry.summary ?? entry.claim ?? entry.message);
+  if (!summary) return null;
+  return target ? `[${tag}] [${target}] ${summary}` : `[${tag}] ${summary}`;
+}
+
+function formatStructuredReviewJson(parsed: unknown): string | null {
+  if (isVoteLikeObject(parsed)) {
+    return 'REVIEW_VOTE ' + JSON.stringify(parsed);
+  }
+  if (
+    Array.isArray(parsed) &&
+    parsed.length > 0 &&
+    parsed.every(isVoteLikeObject)
+  ) {
+    return parsed.map(v => 'REVIEW_VOTE ' + JSON.stringify(v)).join('\n');
+  }
+  if (!isPlainObject(parsed)) return null;
+  const rawVotes =
+    parsed.votes ?? parsed.reviewVotes ?? parsed.review_votes ?? undefined;
+  const rawFindings = parsed.findings ?? undefined;
+  const rawVerdict = parsed.verdict ?? parsed.decision ?? undefined;
+  const rawSourceCheck = parsed.sourceCheck ?? parsed.source_check ?? undefined;
+  if (
+    !Array.isArray(rawVotes) &&
+    !Array.isArray(rawFindings) &&
+    typeof rawVerdict !== 'string' &&
+    typeof rawSourceCheck !== 'string'
+  ) {
+    return null;
+  }
+  const lines: string[] = [];
+  if (typeof rawSourceCheck === 'string' && rawSourceCheck.trim()) {
+    const cleaned = rawSourceCheck
+      .trim()
+      .replace(/^SOURCE_CHECK\s+/i, '')
+      .trim();
+    if (cleaned) lines.push('SOURCE_CHECK ' + cleaned);
+  }
+  if (Array.isArray(rawVotes)) {
+    for (const vote of rawVotes) {
+      if (!isPlainObject(vote)) return null;
+      lines.push('REVIEW_VOTE ' + JSON.stringify(vote));
+    }
+  }
+  let emittedFinding = false;
+  if (Array.isArray(rawFindings)) {
+    for (const finding of rawFindings) {
+      const formatted = formatJsonFindingLine(finding);
+      if (!formatted) return null;
+      lines.push(formatted);
+      emittedFinding = true;
+    }
+  }
+  if (typeof rawVerdict === 'string' && rawVerdict.trim()) {
+    const verdict = rawVerdict.trim();
+    if (!(
+      emittedFinding && /^(?:CHANGES_REQUESTED|REJECT|BLOCKED)$/i.test(verdict)
+    )) {
+      lines.push(verdict);
+    }
+  }
+  return lines.length > 0 ? lines.join('\n') : null;
+}
+
+function tryFormatJsonPayload(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return null;
+  try {
+    return formatStructuredReviewJson(JSON.parse(trimmed));
+  } catch {
+    return null;
+  }
+}
+
+function hasReviseVoteDirective(text: string): boolean {
+  return /\bREVIEW_VOTE\b[^\n]*"stance"\s*:\s*"revise"/i.test(text);
+}
+
+function isPureApprovalOnly(text: string): boolean {
+  const nonEmpty = text
+    .split(/\r?\n/)
+    .map(l => l.trim())
+    .filter(Boolean);
+  return (
+    nonEmpty.length > 0 &&
+    nonEmpty.every(l => /^(?:APPROVE(?:\s+[\w-]+)*|NO_REPLY)$/i.test(l))
+  );
+}
+
+function stripInlineFence(raw: string): string {
+  const trimmed = raw.trim();
+  const fenced =
+    /^(`{3,}|~{3,})[a-zA-Z0-9_.-]*\s*([\s\S]*?)\s*(`{3,}|~{3,})$/.exec(trimmed);
+  if (
+    fenced &&
+    fenced[1]![0] === fenced[3]![0] &&
+    fenced[3]!.length >= fenced[1]!.length
+  ) {
+    return fenced[2]!.trim();
+  }
+  if (trimmed.startsWith('`') && trimmed.endsWith('`') && trimmed.length >= 2) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+export function unwrapReviewReply(raw: string): string {
+  const normalized = raw.replace(/\r\n/g, '\n').trim();
+  if (!normalized) return '';
+
+  const singleLineFence =
+    /^(`{3,}|~{3,})([a-zA-Z0-9_.-]*)[ \t]+([^\n]+?)[ \t]*(`{3,}|~{3,})$/.exec(
+      normalized,
+    );
+  if (
+    singleLineFence &&
+    singleLineFence[1]![0] === singleLineFence[4]![0] &&
+    singleLineFence[4]!.length >= singleLineFence[1]!.length
+  ) {
+    const inner = singleLineFence[3]!.trim();
+    return tryFormatJsonPayload(inner) ?? inner;
+  }
+
+  const lines = normalized.split('\n');
+  const segments: Array<
+    | {kind: 'outside'; lines: string[]}
+    | {kind: 'fence'; lang: string; content: string}
+  > = [];
+  let outsideBuf: string[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const openMatch = /^[ \t]*(`{3,}|~{3,})([a-zA-Z0-9_.-]*)[ \t]*$/.exec(
+      lines[i]!,
+    );
+    if (!openMatch) {
+      outsideBuf.push(lines[i]!);
+      i += 1;
+      continue;
+    }
+    const fenceMarker = openMatch[1]!;
+    const lang = openMatch[2] ?? '';
+    let closeIdx = -1;
+    const closeRe = new RegExp(
+      `^[ \\t]*${fenceMarker[0]}{${fenceMarker.length},}[ \\t]*$`,
+    );
+    for (let j = i + 1; j < lines.length; j += 1) {
+      if (closeRe.test(lines[j]!)) {
+        closeIdx = j;
+        break;
+      }
+    }
+    if (closeIdx < 0) {
+      outsideBuf.push(lines[i]!);
+      i += 1;
+      continue;
+    }
+    if (outsideBuf.length > 0) {
+      segments.push({kind: 'outside', lines: outsideBuf});
+      outsideBuf = [];
+    }
+    segments.push({
+      kind: 'fence',
+      lang,
+      content: lines.slice(i + 1, closeIdx).join('\n'),
+    });
+    i = closeIdx + 1;
+  }
+  if (outsideBuf.length > 0) {
+    segments.push({kind: 'outside', lines: outsideBuf});
+  }
+
+  const fencedSegments = segments.filter(s => s.kind === 'fence');
+  if (fencedSegments.length > 0) {
+    const outsideLines = segments
+      .filter(s => s.kind === 'outside')
+      .flatMap(s => s.lines);
+    const outsideText = outsideLines.join('\n');
+    const outsideHasProtocol = hasProtocolLine(outsideText);
+    const outsideNonProtocol = outsideLines
+      .filter(l => l.trim() && !PROTOCOL_LINE_RE.test(l))
+      .join('\n');
+    if (!isPoliteWrapperText(outsideNonProtocol)) {
+      return normalized;
+    }
+
+    const rendered: Array<
+      | {kind: 'outside'; lines: string[]}
+      | {kind: 'protocol-fence'; content: string}
+      | {kind: 'other-fence'; content: string}
+    > = [];
+    let fenceYieldedProtocol = false;
+    let sawReviseVote = hasReviseVoteDirective(outsideText);
+
+    for (let segIdx = 0; segIdx < segments.length; segIdx += 1) {
+      const seg = segments[segIdx]!;
+      if (seg.kind === 'outside') {
+        rendered.push(seg);
+        continue;
+      }
+      const trimmedInner = seg.content.trim();
+      const prevOutside =
+        segIdx > 0 && segments[segIdx - 1]!.kind === 'outside'
+          ? (segments[segIdx - 1] as {kind: 'outside'; lines: string[]}).lines
+          : undefined;
+      const prevNonEmpty = prevOutside
+        ? [...prevOutside].reverse().find(l => l.trim().length > 0)
+        : undefined;
+      let followsBareVote = false;
+      if (
+        prevNonEmpty &&
+        /^\s*(?:[-*•]\s*)?REVIEW_VOTE\s*[:：]?\s*$/.test(prevNonEmpty)
+      ) {
+        try {
+          const parsedVote = JSON.parse(trimmedInner) as unknown;
+          if (isPlainObject(parsedVote)) {
+            followsBareVote = true;
+            if (parsedVote.stance === 'revise') sawReviseVote = true;
+          }
+        } catch {
+          followsBareVote = false;
+        }
+      }
+
+      if (followsBareVote) {
+        rendered.push({kind: 'protocol-fence', content: trimmedInner});
+        fenceYieldedProtocol = true;
+        continue;
+      }
+      const structured = tryFormatJsonPayload(trimmedInner);
+      if (structured) {
+        if (sawReviseVote && isPureApprovalOnly(structured)) {
+          rendered.push({kind: 'other-fence', content: trimmedInner});
+          continue;
+        }
+        if (hasReviseVoteDirective(structured)) sawReviseVote = true;
+        rendered.push({kind: 'protocol-fence', content: structured});
+        fenceYieldedProtocol = true;
+        continue;
+      }
+      if (hasProtocolLine(trimmedInner)) {
+        if (sawReviseVote && isPureApprovalOnly(trimmedInner)) {
+          rendered.push({kind: 'other-fence', content: trimmedInner});
+          continue;
+        }
+        if (hasReviseVoteDirective(trimmedInner)) sawReviseVote = true;
+        rendered.push({kind: 'protocol-fence', content: trimmedInner});
+        fenceYieldedProtocol = true;
+        continue;
+      }
+      rendered.push({kind: 'other-fence', content: trimmedInner});
+    }
+
+    if (fenceYieldedProtocol) {
+      return rendered
+        .flatMap(seg =>
+          seg.kind === 'protocol-fence'
+            ? [seg.content]
+            : seg.kind === 'outside' && outsideHasProtocol
+              ? seg.lines.filter(l => PROTOCOL_LINE_RE.test(l))
+              : [],
+        )
+        .map(part => part.trim())
+        .filter(Boolean)
+        .join('\n');
+    }
+  }
+
+  if (!/^\s*(?:[-*•]\s*)?REVIEW_VOTE\b/m.test(normalized)) {
+    const direct = tryFormatJsonPayload(normalized);
+    if (direct) return direct;
+
+    for (let idx = 0; idx < normalized.length; idx += 1) {
+      const ch = normalized[idx]!;
+      if (ch !== '{' && ch !== '[') continue;
+      const end = findBalancedJsonEnd(normalized, idx);
+      if (end < 0) continue;
+      const candidate = normalized.slice(idx, end + 1);
+      const formatted = tryFormatJsonPayload(candidate);
+      if (!formatted) continue;
+      const before = normalized.slice(0, idx);
+      const after = normalized.slice(end + 1);
+      const beforeNonProtocol = before
+        .split('\n')
+        .filter(l => l.trim() && !PROTOCOL_LINE_RE.test(l))
+        .join('\n');
+      const afterNonProtocol = after
+        .split('\n')
+        .filter(l => l.trim() && !PROTOCOL_LINE_RE.test(l))
+        .join('\n');
+      if (
+        !isPoliteWrapperText(beforeNonProtocol) ||
+        !isPoliteWrapperText(afterNonProtocol)
+      ) {
+        return normalized;
+      }
+      const keptBefore = before
+        .split('\n')
+        .filter(l => PROTOCOL_LINE_RE.test(l));
+      const keptAfter = after.split('\n').filter(l => PROTOCOL_LINE_RE.test(l));
+      return [...keptBefore, formatted, ...keptAfter]
+        .map(s => s.trim())
+        .filter(Boolean)
+        .join('\n');
+    }
+  }
+
+  return normalized;
+}
+
 export function parseAnnotationVotes(
   text: string,
   items: readonly DocReviewAnnotation[],
@@ -555,18 +1215,67 @@ export function parseAnnotationVotes(
     string,
     Pick<DocAnnotationVote, 'stance' | 'note' | 'quote'>
   >();
+  const anchors = new Map<string, ResolvedReviewQuote>();
   const invalid: string[] = [];
   const seen = new Set<string>();
   const verdict: string[] = [];
-  for (const line of text.split(/\r?\n/)) {
-    const match = /^\s*REVIEW_VOTE\s+(.+)$/.exec(line);
+  const normalizedText = unwrapReviewReply(text);
+  const lines = normalizedText.split(/\r?\n/);
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    const match = /^\s*(?:[-*•]\s*)?REVIEW_VOTE(?:\s*[:：]\s*|\s+|$)(.*)$/.exec(
+      line,
+    );
     if (!match) {
       verdict.push(line);
       continue;
     }
+    let payloadText = stripInlineFence(match[1] ?? '');
+    if (!payloadText) {
+      let nextIdx = i + 1;
+      while (nextIdx < lines.length && !lines[nextIdx]!.trim()) nextIdx += 1;
+      if (nextIdx < lines.length) {
+        const nextClean = stripInlineFence(lines[nextIdx]!);
+        if (nextClean.startsWith('{')) {
+          payloadText = nextClean;
+          i = nextIdx;
+        }
+      }
+    }
+    let jsonSlice: string | null = null;
+    if (payloadText.startsWith('{')) {
+      const sameLineEnd = findBalancedJsonEnd(payloadText, 0);
+      if (sameLineEnd >= 0) {
+        jsonSlice = payloadText.slice(0, sameLineEnd + 1);
+      } else {
+        const combinedLines = [payloadText];
+        let closedAt = -1;
+        for (let j = i + 1; j < lines.length; j += 1) {
+          combinedLines.push(lines[j]!);
+          const joined = combinedLines.join('\n');
+          const end = findBalancedJsonEnd(joined, 0);
+          if (end >= 0) {
+            jsonSlice = joined.slice(0, end + 1);
+            closedAt = j;
+            break;
+          }
+        }
+        if (closedAt >= 0) i = closedAt;
+      }
+    }
     try {
-      const {id: raw, stance, note, quote} = JSON.parse(match[1]!);
-      const id = aliases.get(raw) ?? raw;
+      const parsed = JSON.parse(jsonSlice ?? payloadText) as Record<
+        string,
+        unknown
+      >;
+      if (!isPlainObject(parsed)) {
+        invalid.push('json');
+        continue;
+      }
+      const {id: raw, stance, note, quote} = parsed;
+      const rawId = typeof raw === 'string' ? raw : String(raw ?? '');
+      const id = aliases.get(rawId) ?? rawId;
       const item = items.find(a => a.id === id);
       if (!item) {
         invalid.push('unknown:' + String(raw));
@@ -575,10 +1284,12 @@ export function parseAnnotationVotes(
       if (seen.has(id)) {
         invalid.push('duplicate:' + id);
         votes.delete(id);
+        anchors.delete(id);
         continue;
       }
       seen.add(id);
       if (
+        typeof stance !== 'string' ||
         !['agree', 'revise', 'disagree'].includes(stance) ||
         typeof note !== 'string' ||
         !note.trim()
@@ -589,15 +1300,21 @@ export function parseAnnotationVotes(
       const doc = documents.find(
         d => d.file === normalizeRelPath(item.filePath),
       );
-      const cited =
-        typeof quote === 'string' &&
-        !!doc &&
-        matchesReviewQuote(item, doc.content, quote);
-      if (stance === 'agree' && !cited) {
+      const resolvedQuote =
+        typeof quote === 'string' && doc
+          ? (resolveReviewQuoteAnchor(item, doc.content, quote) ??
+            resolveDerivedTaskCardQuoteFallback(item, documents, quote))
+          : null;
+      if (stance === 'agree' && !resolvedQuote) {
         invalid.push('quote:' + id);
         continue;
       }
-      votes.set(id, {stance, note: note.trim(), ...(cited ? {quote} : {})});
+      if (resolvedQuote) anchors.set(id, resolvedQuote);
+      votes.set(id, {
+        stance: stance as DocAnnotationStance,
+        note: note.trim(),
+        ...(resolvedQuote ? {quote: resolvedQuote.quote} : {}),
+      });
     } catch {
       invalid.push('json');
     }
@@ -612,6 +1329,7 @@ export function parseAnnotationVotes(
     notes.push(textVerdict);
   return {
     votes,
+    anchors,
     invalid,
     verdict: textVerdict,
     excerpt: notes.join('\n').trim(),

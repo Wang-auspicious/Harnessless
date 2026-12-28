@@ -2068,6 +2068,7 @@ export class ModelGatewayEngine {
     readonly sessionFile?: string;
     readonly resumeSessionId?: string;
     readonly persistSession?: boolean;
+    readonly ephemeral?: boolean;
     readonly extraEnv?: Readonly<Record<string, string>>;
     readonly inputImages?: readonly ResolvedInputImage[];
   }): Promise<ModelInvocationResult> {
@@ -2258,6 +2259,7 @@ export class ModelGatewayEngine {
         sessionFile: input.sessionFile,
         resumeSessionId: input.resumeSessionId,
         persistSession: input.persistSession,
+        ephemeral: input.ephemeral,
         extraEnv: input.extraEnv,
         thinkingLevel,
         idleTimeoutMs,

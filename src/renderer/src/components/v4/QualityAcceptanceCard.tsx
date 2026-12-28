@@ -119,6 +119,16 @@ function budgetText(
     .join(' · ');
 }
 
+function sliceUtf16Safe(value: string, maxLength: number): string {
+  if (value.length <= maxLength) return value;
+  const sliced = value.slice(0, maxLength);
+  const lastCode = sliced.charCodeAt(sliced.length - 1);
+  if (lastCode >= 0xd800 && lastCode <= 0xdbff) {
+    return sliced.slice(0, -1);
+  }
+  return sliced;
+}
+
 function RecoveryCard({
   request: r,
   language,
@@ -139,6 +149,12 @@ function RecoveryCard({
     r.reportRevision ||
     r.replay?.test
   );
+  // Matches run-acceptance.ts grantRecovery limits: 400 chars for thread repair notes, 500 chars for authorization references.
+  const noteMaxLength = requireNote || r.replay ? 500 : 400;
+  const noteLength = note.length;
+  const remainingChars = Math.max(0, noteMaxLength - noteLength);
+  const isAtLimit = remainingChars === 0;
+  const isNearLimit = !isAtLimit && remainingChars <= 40;
   const label = (key: string) => t(language, budgetLabels[key] ?? key, key);
   async function grant() {
     if (busy || done || !window.harnessless?.grantRecovery) return;
@@ -432,7 +448,7 @@ function RecoveryCard({
                 )}
           <textarea
             rows={2}
-            maxLength={requireNote || r.replay ? 500 : 400}
+            maxLength={noteMaxLength}
             placeholder={
               requireNote || r.replay
                 ? undefined
@@ -443,9 +459,51 @@ function RecoveryCard({
                   )
             }
             value={note}
-            onChange={e => setNote(e.target.value)}
+            onChange={e =>
+              setNote(sliceUtf16Safe(e.target.value, noteMaxLength))
+            }
             disabled={busy || done}
           />
+          <div
+            data-testid="recovery-note-counter"
+            aria-live={isNearLimit || isAtLimit ? 'polite' : undefined}
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: '0.5rem',
+              marginBlockStart: '0.25rem',
+              fontSize: '0.75rem',
+              color: isAtLimit
+                ? 'var(--ws-coral)'
+                : isNearLimit
+                  ? 'var(--ws-amber)'
+                  : 'var(--ws-ink-muted)',
+            }}
+          >
+            <span>
+              {isAtLimit
+                ? t(
+                    language,
+                    `已达上限（最多 ${noteMaxLength} 字）`,
+                    `Character limit reached (max ${noteMaxLength})`,
+                  )
+                : isNearLimit
+                  ? t(
+                      language,
+                      `还可输入 ${remainingChars} 字`,
+                      `${remainingChars} characters left`,
+                    )
+                  : t(
+                      language,
+                      `剩余 ${remainingChars} 字`,
+                      `${remainingChars} remaining`,
+                    )}
+            </span>
+            <span style={{fontFamily: 'var(--font-mono)'}}>
+              {noteLength} / {noteMaxLength}
+            </span>
+          </div>
         </label>
       )}
       {error && <p role="alert">{error}</p>}
@@ -457,6 +515,7 @@ function RecoveryCard({
             !window.harnessless?.grantRecovery ||
             busy ||
             done ||
+            noteLength > noteMaxLength ||
             (requireNote && !note.trim())
           }
           onClick={() => void grant()}

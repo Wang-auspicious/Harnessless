@@ -427,7 +427,7 @@ export function frozenExecution(
       f =>
         !f.relPath.endsWith('/tasks.md') && !f.relPath.endsWith('/evidence.md'),
     ),
-    markdown.replace(/^(- \[)x\]/gm, '$1 ]'),
+    markdown.replace(/^(\s*-\s*\[)[xX]\]/gm, '$1 ]'),
   ]);
   const prd = documents.find(d => d.name === 'prd.md');
   const {narrative, ...userRequirements} = workerObligations(

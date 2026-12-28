@@ -88,6 +88,8 @@ import {
   voteOnDocAnnotation,
   createDocAnnotation,
   extractLineRangeFromAnchor,
+  resolveQuoteLocationInDocument,
+  unwrapReviewReply,
 } from './doc-review-annotations.ts';
 import type {
   DocAnnotationRole,
@@ -99,6 +101,7 @@ import type {BotGroupRuntime} from '../bots/bot-group-runtime.ts';
 import type {BotWorkspaceStore} from '../bots/bot-workspace.ts';
 import {
   parseTasksMarkdown,
+  taskCardFile,
   type ParsedTaskMdItem,
 } from '../orchestration/spec-task-graph.ts';
 import {runParallelCodebaseGrounding} from './codebase-grounding.ts';
@@ -260,6 +263,7 @@ export interface SpecExecutionReceiptInput {
   readonly fileScope: readonly string[];
   readonly outputExcerpt: string;
   readonly completedAt: string;
+  readonly markTaskChecked?: boolean;
 }
 
 export interface SpecExecutionReceiptResult {
@@ -267,6 +271,224 @@ export interface SpecExecutionReceiptResult {
   readonly deduplicated: boolean;
   readonly taskChecked: string | null;
   readonly evidencePath: string | null;
+}
+
+export interface DerivedTaskCardRemapResult {
+  readonly finding: SpecCritiqueFinding;
+  readonly taskId: string;
+  readonly lineStart: number;
+  readonly lineEnd: number;
+  readonly sourceCard: string;
+  readonly hollow: boolean;
+}
+
+function parseTasksWithFileLines(
+  rawTasks: string,
+  changeId: string,
+): {
+  readonly tasks: readonly ParsedTaskMdItem[];
+  readonly lines: readonly string[];
+} {
+  const {body} = parseDocFrontmatter(rawTasks);
+  const headerLen = rawTasks.length - body.length;
+  let lineOffset = 0;
+  for (let i = 0; i < headerLen; i += 1) {
+    if (rawTasks.charCodeAt(i) === 10) lineOffset += 1;
+  }
+  const parsed = parseTasksMarkdown(body, changeId);
+  return {
+    lines: rawTasks.split(/\r?\n/),
+    tasks: parsed.tasks.map(t => ({
+      ...t,
+      lineNumber: t.lineNumber + lineOffset,
+    })),
+  };
+}
+
+function computeTaskBlockLineEnd(
+  lines: readonly string[],
+  lineStart: number,
+): number {
+  const firstLine = lines[lineStart - 1];
+  if (firstLine === undefined) return lineStart;
+  const baseIndent = (/^(\s*)/.exec(firstLine)?.[1] ?? '').length;
+  let lineEnd = lineStart;
+  for (let idx = lineStart; idx < lines.length; idx += 1) {
+    const line = lines[idx]!;
+    if (!line.trim()) break;
+    if (
+      /^#{1,6}\s/.test(line) ||
+      /^<!--\s*(?:stage|phase)\s*:/i.test(line.trim())
+    ) {
+      break;
+    }
+    const indent = (/^(\s*)/.exec(line)?.[1] ?? '').length;
+    if (indent <= baseIndent) break;
+    lineEnd = idx + 1;
+  }
+  return lineEnd;
+}
+
+const HOLLOW_FINDING_FIELD_RE =
+  /^(?:[-—–_./\\]+|n\/?a|none|null|todo|tbd|无|略|空|待补充|无依据)$/i;
+
+function isHollowDerivedCardFinding(finding: SpecCritiqueFinding): boolean {
+  const summary = finding.summary.trim();
+  if (summary.length < 6 || HOLLOW_FINDING_FIELD_RE.test(summary)) return true;
+  if (
+    finding.severity !== 'advisory' &&
+    !finding.summary.startsWith('[VETO]')
+  ) {
+    if (!finding.contract) return true;
+    const {evidence, counterexample, fix, closure} = finding.contract;
+    if (
+      HOLLOW_FINDING_FIELD_RE.test(evidence.trim()) ||
+      HOLLOW_FINDING_FIELD_RE.test(counterexample.trim()) ||
+      HOLLOW_FINDING_FIELD_RE.test(fix.trim()) ||
+      HOLLOW_FINDING_FIELD_RE.test(closure.trim())
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function stripPairedWrapperQuotes(raw: string): string {
+  let text = raw.trim();
+  while (text.length >= 2) {
+    const first = text[0];
+    const last = text[text.length - 1];
+    if (
+      (first === '`' && last === '`') ||
+      (first === "'" && last === "'") ||
+      (first === '"' && last === '"')
+    ) {
+      text = text.slice(1, -1).trim();
+      continue;
+    }
+    break;
+  }
+  return text;
+}
+
+function extractDerivedTaskCardRef(
+  rawRef: string,
+  changeId: string,
+): {readonly relCardPath: string; readonly displayRef: string} | null {
+  const cleaned = stripPairedWrapperQuotes(rawRef).replaceAll('\\', '/').trim();
+  if (!cleaned) return null;
+  const hashIdx = cleaned.indexOf('#');
+  const rawPathPart = hashIdx >= 0 ? cleaned.slice(0, hashIdx) : cleaned;
+  const anchorPart = hashIdx >= 0 ? cleaned.slice(hashIdx) : '';
+  const withoutLineColon = rawPathPart.replace(/:\d+(?:-\d+)?$/, '');
+  const normPath = withoutLineColon
+    .replace(/^(?:\.\/)+/, '')
+    .replace(/^\/+/, '');
+  if (!normPath || normPath.includes('..')) return null;
+  const prefix = `docs/changes/${changeId}/`;
+  const rel = normPath.toLowerCase().startsWith(prefix.toLowerCase())
+    ? normPath.slice(prefix.length)
+    : normPath;
+  if (/^tasks\/[^/]+\.md$/i.test(rel)) {
+    const canonicalRel = `tasks/${rel.slice('tasks/'.length)}`;
+    return {
+      relCardPath: canonicalRel,
+      displayRef: `${canonicalRel}${anchorPart}`,
+    };
+  }
+  if (/^Task-[A-Za-z0-9._-]+\.md$/i.test(rel)) {
+    const canonicalRel = `tasks/${rel}`;
+    return {
+      relCardPath: canonicalRel,
+      displayRef: `${canonicalRel}${anchorPart}`,
+    };
+  }
+  return null;
+}
+
+export function remapDerivedTaskCardFinding(
+  finding: SpecCritiqueFinding,
+  changeId: string,
+  tasksContent: string,
+): DerivedTaskCardRemapResult | null {
+  const ref =
+    extractDerivedTaskCardRef(finding.targetDoc || '', changeId) ??
+    (finding.citation
+      ? extractDerivedTaskCardRef(finding.citation, changeId)
+      : null);
+  if (!ref) return null;
+
+  const {tasks, lines} = parseTasksWithFileLines(tasksContent, changeId);
+  const cardLower = ref.relCardPath.toLowerCase();
+  const baseName = ref.relCardPath.slice('tasks/'.length, -'.md'.length);
+  const candidateId = baseName.replace(/^Task-/i, '');
+
+  const matched =
+    tasks.find(
+      t => taskCardFile(t.id, t.specFile).toLowerCase() === cardLower,
+    ) ??
+    tasks.find(t => t.id === candidateId) ??
+    (() => {
+      const ci = tasks.filter(
+        t => t.id.toLowerCase() === candidateId.toLowerCase(),
+      );
+      return ci.length === 1 ? ci[0] : undefined;
+    })();
+  if (!matched) return null;
+
+  const lineStart = matched.lineNumber;
+  const lineEnd = computeTaskBlockLineEnd(lines, lineStart);
+  const nextTargetDoc =
+    lineStart === lineEnd
+      ? `tasks.md#L${lineStart}`
+      : `tasks.md#L${lineStart}-L${lineEnd}`;
+  const sourceTag = `（来源派生卡: ${ref.displayRef}）`;
+  const hasSourceTag = /来源派生卡\s*[:：]/.test(finding.summary);
+  const nextSummary = hasSourceTag
+    ? finding.summary
+    : `${finding.summary} ${sourceTag}`;
+
+  return {
+    finding: {
+      ...finding,
+      targetDoc: nextTargetDoc,
+      summary: nextSummary,
+      citation: finding.citation ?? ref.displayRef,
+    },
+    taskId: matched.id,
+    lineStart,
+    lineEnd,
+    sourceCard: ref.displayRef,
+    hollow: isHollowDerivedCardFinding(finding),
+  };
+}
+
+function toggleTaskCheckboxInMarkdown(
+  rawTasks: string,
+  changeId: string,
+  taskCode: string,
+  checked: boolean,
+): string | null {
+  const {tasks} = parseTasksWithFileLines(rawTasks, changeId);
+  const matched =
+    tasks.find(t => t.id === taskCode) ??
+    (() => {
+      const ci = tasks.filter(
+        t => t.id.toLowerCase() === taskCode.toLowerCase(),
+      );
+      return ci.length === 1 ? ci[0] : undefined;
+    })();
+  if (!matched || matched.checked === checked) return null;
+  const segments = rawTasks.split(/(\r?\n)/);
+  const lineIdx = (matched.lineNumber - 1) * 2;
+  const line = segments[lineIdx];
+  if (line === undefined) return null;
+  const nextLine = checked
+    ? line.replace(/^(\s*-\s*)\[ \]/, '$1[x]')
+    : line.replace(/^(\s*-\s*)\[[xX]\]/, '$1[ ]');
+  if (nextLine === line) return null;
+  segments[lineIdx] = nextLine;
+  return segments.join('');
 }
 
 function sha256Utf8(text: string): string {
@@ -1561,6 +1783,9 @@ export class SpecWorkflowService {
       let seq = 1;
       const nextIndex = () => seq++;
       const reviewFiles = new Set(baseline.map(doc => doc.file));
+      const tasksBaselineDoc = baseline.find(
+        doc => doc.file === prefix + 'tasks.md',
+      );
       const roundFindings: SpecCritiqueFinding[] = [];
       const replies: SpecReviewRound['replies'][number][] = [];
 
@@ -1586,15 +1811,14 @@ export class SpecWorkflowService {
           aliases.set(f.id, a.id);
       }
       const parseBallot = (turn: BotGroupTurn) => {
-        const check = token
-          ? readSourceCheck(turn.reply ?? '', token)
-          : undefined;
+        const cleanReply = unwrapReviewReply(turn.reply ?? '');
+        const check = token ? readSourceCheck(cleanReply, token) : undefined;
         return {
           botId: turn.botId,
           turn,
           check,
           ...parseAnnotationVotes(
-            (check?.text ?? turn.reply ?? '').trim(),
+            (check?.text ?? cleanReply).trim(),
             ballotItems,
             documents,
             aliases,
@@ -1788,8 +2012,28 @@ export class SpecWorkflowService {
           !turn.reply?.includes('REVIEW_VOTE')
         )
           approvals.set(turn.botId, new Set(ids));
-        for (const f of findings) {
-          const file = findingFile(existing.changeId, f);
+        for (const rawFinding of findings) {
+          let f = rawFinding;
+          let file = findingFile(existing.changeId, f);
+          if (
+            tasksBaselineDoc &&
+            (!reviewFiles.has(file) ||
+              Boolean(existing.derivedTaskCards?.[file]))
+          ) {
+            const remapped = remapDerivedTaskCardFinding(
+              f,
+              existing.changeId,
+              tasksBaselineDoc.content,
+            );
+            if (remapped) {
+              if (remapped.hollow) {
+                invalid.push(turn.botId + ':contract:' + f.id);
+                continue;
+              }
+              f = remapped.finding;
+              file = findingFile(existing.changeId, f);
+            }
+          }
           if (
             !reviewFiles.has(file) &&
             (f.severity !== 'advisory' || !packageFiles.has(file))
@@ -1950,9 +2194,24 @@ export class SpecWorkflowService {
         .map(finding => {
           const rawTarget = (finding.targetDoc || 'prd.md').trim();
           const relFile = findingFile(existing.changeId, finding);
-          const {lineStart, lineEnd} = extractLineRangeFromAnchor(
-            `${rawTarget} ${finding.citation ?? ''}`,
-          );
+          const anchorText = `${rawTarget} ${finding.citation ?? ''}`;
+          const explicitLineAnchor = /#L\d+(?:-L?\d+)?/i.test(anchorText);
+          let {lineStart, lineEnd} = extractLineRangeFromAnchor(anchorText);
+          if (!explicitLineAnchor && finding.contract?.evidence) {
+            const targetDocContent = documents.find(
+              d => d.file === relFile,
+            )?.content;
+            if (targetDocContent) {
+              const resolved = resolveQuoteLocationInDocument(
+                targetDocContent,
+                finding.contract.evidence,
+              );
+              if (resolved) {
+                lineStart = resolved.lineStart;
+                lineEnd = resolved.lineEnd;
+              }
+            }
+          }
           const severity =
             finding.severity === 'blocking'
               ? /\bVETO\b/i.test(finding.summary)
@@ -3592,7 +3851,9 @@ export class SpecWorkflowService {
     const safeChangeId = validateChangeId(input.changeId);
     const baseDir = `docs/changes/${safeChangeId}`;
     const evidenceRel = `${baseDir}/evidence.md`;
+    const tasksRel = `${baseDir}/tasks.md`;
     const evidenceAbs = join(root, evidenceRel);
+    const tasksAbs = join(root, tasksRel);
 
     const prior = this.store.findByChangeId(root, safeChangeId);
     if (!prior?.freezeManifest) {
@@ -3677,8 +3938,31 @@ export class SpecWorkflowService {
       ].join('\n');
     }
     const updates = [{relPath: evidenceRel, content: nextEvidence}];
-    // A worker receipt records execution only. Verified progress comes from independent node checks.
-    const taskChecked = null;
+    let taskChecked: string | null = null;
+    const taskCodeMatch = /^\[([A-Za-z0-9._-]+)\]/.exec(input.taskTitle.trim());
+    const taskCode = binding?.code ?? taskCodeMatch?.[1];
+    // Standalone WorkspaceSuiteEngine patch dispatches (`task-run-*`) produce unintegrated artifacts;
+    // verified frozen-integration receipts and explicit sync calls update tasks.md atomically.
+    const shouldCheckTask =
+      input.status === 'verified' &&
+      !!taskCode &&
+      (input.markTaskChecked ?? !input.runId.startsWith('task-run-'));
+    if (
+      shouldCheckTask &&
+      freezeManifest.files.some(f => f.relPath === tasksRel)
+    ) {
+      const rawTasks = readFrozen(tasksAbs, tasksRel);
+      const nextTasks = toggleTaskCheckboxInMarkdown(
+        rawTasks,
+        safeChangeId,
+        taskCode,
+        true,
+      );
+      if (nextTasks !== null) {
+        updates.push({relPath: tasksRel, content: nextTasks});
+        taskChecked = taskCode;
+      }
+    }
 
     // Persist the intended file versions first so a restart can finish a partial write.
     const staged = this.store.save({
@@ -3692,6 +3976,95 @@ export class SpecWorkflowService {
       taskChecked,
       evidencePath: evidenceRel,
     };
+  }
+
+  markTaskChecked(input: {
+    readonly workspacePath: string;
+    readonly changeId: string;
+    readonly taskCode?: string;
+    readonly taskId?: string;
+    readonly checked?: boolean;
+  }): {
+    readonly updated: boolean;
+    readonly taskCode: string | null;
+    readonly tasksPath: string;
+  } {
+    const root = resolve(input.workspacePath);
+    const safeChangeId = validateChangeId(input.changeId);
+    const tasksRel = `docs/changes/${safeChangeId}/tasks.md`;
+    const tasksAbs = join(root, tasksRel);
+
+    const prior = this.store.findByChangeId(root, safeChangeId);
+    if (!prior?.freezeManifest) {
+      throw new ForgeError(
+        'CONFLICT',
+        'A frozen specification is required to update task progress.',
+        409,
+      );
+    }
+    const wf = this.refreshIntegrity(prior);
+    const {freezeManifest} = wf;
+    if (!freezeManifest || !wf.integrity?.ok) {
+      throw new ForgeError(
+        'CONFLICT',
+        `Frozen specification drifted before updating tasks.md: ${wf.integrity?.summary}`,
+        409,
+      );
+    }
+    const binding = input.taskId
+      ? wf.taskBindings?.find(
+          b =>
+            b.taskId === input.taskId && b.frozenAt === freezeManifest.frozenAt,
+        )
+      : undefined;
+    if (input.taskId && !binding) {
+      throw new ForgeError(
+        'CONFLICT',
+        'The task does not belong to the current frozen revision.',
+        409,
+      );
+    }
+    const taskCode = binding?.code ?? input.taskCode?.trim();
+    if (!taskCode) {
+      return {updated: false, taskCode: null, tasksPath: tasksRel};
+    }
+    const manifestEntry = freezeManifest.files.find(
+      f => f.relPath === tasksRel,
+    );
+    if (!manifestEntry) {
+      throw new ForgeError(
+        'CONFLICT',
+        `Missing frozen tasks file: ${tasksRel}`,
+        409,
+      );
+    }
+    const rawTasks = readFileSync(tasksAbs, 'utf8');
+    if (sha256Utf8(rawTasks) !== manifestEntry.sha256) {
+      throw new ForgeError(
+        'CONFLICT',
+        `Frozen document changed: ${tasksRel}`,
+        409,
+      );
+    }
+    const checked = input.checked ?? true;
+    const nextTasks = toggleTaskCheckboxInMarkdown(
+      rawTasks,
+      safeChangeId,
+      taskCode,
+      checked,
+    );
+    if (nextTasks === null) {
+      return {updated: false, taskCode: null, tasksPath: tasksRel};
+    }
+    const staged = this.store.save({
+      ...wf,
+      pendingReceipt: {
+        runId: `task-check-${taskCode}-${Date.now()}`,
+        updates: [{relPath: tasksRel, content: nextTasks}],
+      },
+    });
+    this.refreshIntegrity(staged);
+    return {updated: true, taskCode, tasksPath: tasksRel};
   }
 
   private finishPendingReceipt(

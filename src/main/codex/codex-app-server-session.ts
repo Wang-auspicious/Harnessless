@@ -3,6 +3,7 @@ import {spawn, type ChildProcessWithoutNullStreams} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {sha256Text} from '../core/canonical-json.ts';
 import {tmpdir} from 'node:os';
+import {resolve} from 'node:path';
 import {getNativeCliHistoryCapabilities} from '../../shared/cli-history-capabilities.ts';
 import {
   DEFAULT_CLI_PERMISSION_MODE,
@@ -59,6 +60,12 @@ import {
   restrictedCodexLaunchArgs,
   codexThreadHasActiveWriter,
 } from './codex-thread-config.ts';
+import {
+  migrateLegacyCodexRollout,
+  prepareIsolatedCodexHome,
+  resolveSourceCodexHome,
+  sameFsPath,
+} from './codex-home-isolation.ts';
 
 export class PersistentCliUnsupportedError extends Error {
   readonly cliId: 'pi' | 'codex' | 'claude';
@@ -107,6 +114,28 @@ function asObj(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {};
+}
+
+function isCodexResumeMissingOrUnresumableError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error);
+  if (!msg) return false;
+  if (
+    /Codex app-server (?:connection is closed|request timed out)|Failed to send Codex app-server request/i.test(
+      msg,
+    )
+  ) {
+    return false;
+  }
+  const classified = classifyCliExit({cliId: 'codex', stderr: msg});
+  if (
+    classified.category === 'protocol_unsupported' ||
+    classified.category === 'auth_required'
+  ) {
+    return false;
+  }
+  return /rollout|failed to (?:load|open|resume|find)[^\n]*(?:thread|session|rollout)|thread[^\n]*(?:not found|missing|does not exist|unavailable|corrupt|invalid|failed to load|failed to resume)|session[^\n]*(?:not found|missing|does not exist|expired|invalid)|no (?:saved |existing )?(?:thread|session|rollout)|ENOENT|not found/i.test(
+    msg,
+  );
 }
 
 function codexEffortFromThinking(thinkingLevel: string | undefined): string {
@@ -341,6 +370,8 @@ export class CodexAppServerSession implements PersistentCliHandle {
   readonly capabilities = getNativeCliHistoryCapabilities('codex');
 
   private readonly spec: PersistentCliLaunchSpec;
+  private readonly codexHome: string;
+  private readonly sourceCodexHome: string;
   private readonly child: ChildProcessWithoutNullStreams;
   private readonly framer: NdjsonLineFramer;
   private readonly pendingRequests = new Map<number, PendingRpcRequest>();
@@ -348,6 +379,7 @@ export class CodexAppServerSession implements PersistentCliHandle {
   private nextRequestId = 1;
   private initializedPromise: Promise<void> | null = null;
   private threadId = '';
+  private resumedExistingThread = false;
   private currentModel: string;
   private currentPermissionMode: CliPermissionMode;
   private lastTurnId = '';
@@ -418,9 +450,26 @@ export class CodexAppServerSession implements PersistentCliHandle {
       }
     }
 
+    const explicitCodexHome = spec.extraEnv?.['CODEX_HOME']?.trim();
+    const defaultSourceHome = resolveSourceCodexHome();
+    if (
+      explicitCodexHome &&
+      !sameFsPath(explicitCodexHome, defaultSourceHome)
+    ) {
+      this.codexHome = resolve(explicitCodexHome);
+      this.sourceCodexHome = resolveSourceCodexHome(undefined, this.codexHome);
+    } else {
+      const prepared = prepareIsolatedCodexHome();
+      this.codexHome = prepared.isolatedHome;
+      this.sourceCodexHome = prepared.sourceHome;
+    }
+
     this.child = spawn(exe, args, {
       cwd: spec.cwd,
-      env: buildPersistentCliEnv(spec.extraEnv),
+      env: buildPersistentCliEnv({
+        ...spec.extraEnv,
+        CODEX_HOME: this.codexHome,
+      }),
       stdio: ['pipe', 'pipe', 'pipe'],
       detached: process.platform !== 'win32',
       windowsHide: true,
@@ -641,75 +690,59 @@ export class CodexAppServerSession implements PersistentCliHandle {
           const resume = Boolean(
             this.spec.resumeSessionId && !this.spec.strictToolFree,
           );
+          const ephemeral = Boolean(
+            this.spec.strictToolFree || this.spec.persistSession === false,
+          );
           const openMethod = resume ? 'thread/resume' : 'thread/start';
-          const threadOpenConfig = buildCodexThreadOpenConfig({
-            permissionMode: this.currentPermissionMode,
-            inheritExternalMcp: Boolean(this.spec.inheritExternalMcp),
-            servers,
-            hostTools:
-              Boolean(this.spec.hostBridge?.bridgeScriptPath) &&
-              !this.spec.strictToolFree &&
-              !this.spec.scopedWorktree,
-            hostToolsOnly: this.spec.hostToolsOnly,
-            strictToolFree: this.spec.strictToolFree,
-            scopedWorktree: this.spec.scopedWorktree,
-            readOnly: this.spec.readOnly,
-            resume,
-          });
-
-          const openParams = {
-            ...(resume
-              ? {threadId: this.spec.resumeSessionId, excludeTurns: true}
-              : {
-                  ephemeral:
-                    this.spec.strictToolFree ||
-                    this.spec.persistSession === false,
-                }),
-            ...(requestedModel ? {model: requestedModel} : {}),
-            cwd: this.spec.cwd,
-            ...(this.spec.systemPrompt?.trim()
-              ? {
-                  [restrictedMode
-                    ? 'baseInstructions'
-                    : 'developerInstructions']: this.spec.systemPrompt.trim(),
-                }
-              : {}),
-            ...threadOpenConfig,
-            ...(!resume &&
-            this.spec.scopedWorktree &&
-            this.spec.readOnly &&
-            !this.spec.strictToolFree
-              ? {dynamicTools: scopedReviewTools}
-              : {}),
+          const buildOpenConfig = (isResume: boolean) =>
+            buildCodexThreadOpenConfig({
+              permissionMode: this.currentPermissionMode,
+              inheritExternalMcp: Boolean(this.spec.inheritExternalMcp),
+              servers,
+              hostTools:
+                Boolean(this.spec.hostBridge?.bridgeScriptPath) &&
+                !this.spec.strictToolFree &&
+                !this.spec.scopedWorktree,
+              hostToolsOnly: this.spec.hostToolsOnly,
+              strictToolFree: this.spec.strictToolFree,
+              scopedWorktree: this.spec.scopedWorktree,
+              readOnly: this.spec.readOnly,
+              resume: isResume,
+              ephemeral,
+              persistSession: this.spec.persistSession,
+            });
+          const buildStartParams = (summaryNote?: string) => {
+            const instructions = [
+              this.spec.systemPrompt?.trim(),
+              summaryNote?.trim(),
+            ]
+              .filter(Boolean)
+              .join('\n\n');
+            return {
+              ...(requestedModel ? {model: requestedModel} : {}),
+              cwd: this.spec.cwd,
+              ...(instructions
+                ? {
+                    [restrictedMode
+                      ? 'baseInstructions'
+                      : 'developerInstructions']: instructions,
+                  }
+                : {}),
+              ...buildOpenConfig(false),
+              ...(this.spec.scopedWorktree &&
+              this.spec.readOnly &&
+              !this.spec.strictToolFree
+                ? {dynamicTools: scopedReviewTools}
+                : {}),
+            };
           };
-
-          let openResult: Record<string, unknown>;
-          try {
-            openResult = await this.request(openMethod, openParams);
-          } catch (error) {
-            const msg = error instanceof Error ? error.message : String(error);
-            const oversizedResume =
-              resume && /exceeded \d+ bytes|nesting depth limit/i.test(msg);
-            if (oversizedResume) {
-              signal?.throwIfAborted();
-              const freshConfig = buildCodexThreadOpenConfig({
-                permissionMode: this.currentPermissionMode,
-                inheritExternalMcp: Boolean(this.spec.inheritExternalMcp),
-                servers,
-                hostTools:
-                  Boolean(this.spec.hostBridge?.bridgeScriptPath) &&
-                  !this.spec.strictToolFree &&
-                  !this.spec.scopedWorktree,
-                hostToolsOnly: this.spec.hostToolsOnly,
-                strictToolFree: this.spec.strictToolFree,
-                scopedWorktree: this.spec.scopedWorktree,
-                readOnly: this.spec.readOnly,
-                resume: false,
-              });
-              openResult = await this.request('thread/start', {
-                ephemeral:
-                  this.spec.strictToolFree ||
-                  this.spec.persistSession === false,
+          const resumeFallbackSummary = this.spec.resumeSessionId
+            ? `Previous Codex session (${this.spec.resumeSessionId}) was unavailable in the isolated session store; continuing cleanly in a new thread using the supplied task context and current workspace files.`
+            : undefined;
+          const openParams = resume
+            ? {
+                threadId: this.spec.resumeSessionId,
+                excludeTurns: true,
                 ...(requestedModel ? {model: requestedModel} : {}),
                 cwd: this.spec.cwd,
                 ...(this.spec.systemPrompt?.trim()
@@ -720,27 +753,89 @@ export class CodexAppServerSession implements PersistentCliHandle {
                         this.spec.systemPrompt.trim(),
                     }
                   : {}),
-                ...freshConfig,
-                ...(this.spec.scopedWorktree &&
-                this.spec.readOnly &&
-                !this.spec.strictToolFree
-                  ? {dynamicTools: scopedReviewTools}
-                  : {}),
-              });
+                ...buildOpenConfig(true),
+              }
+            : buildStartParams();
+
+          const forkLockedThread = async (originalError: unknown) => {
+            signal?.throwIfAborted();
+            // Fork the persisted history before turn/start. Never replay a submitted turn.
+            const forked = await this.request('thread/fork', {
+              ...openParams,
+              ephemeral,
+              deferGoalContinuation: true,
+            });
+            if (asObj(forked.thread).id === this.spec.resumeSessionId) {
+              throw originalError;
+            }
+            this.resumedExistingThread = true;
+            return forked;
+          };
+
+          let openResult: Record<string, unknown>;
+          try {
+            openResult = await this.request(openMethod, openParams);
+            this.resumedExistingThread = resume;
+          } catch (error) {
+            const msg = error instanceof Error ? error.message : String(error);
+            const oversizedResume =
+              resume && /exceeded \d+ bytes|nesting depth limit/i.test(msg);
+            if (oversizedResume) {
+              signal?.throwIfAborted();
+              openResult = await this.request(
+                'thread/start',
+                buildStartParams(resumeFallbackSummary),
+              );
+              this.resumedExistingThread = false;
             } else if (
               resume &&
               error instanceof Error &&
               codexThreadHasActiveWriter(error.message)
             ) {
+              openResult = await forkLockedThread(error);
+            } else if (
+              resume &&
+              this.isAlive &&
+              !signal?.aborted &&
+              isCodexResumeMissingOrUnresumableError(error)
+            ) {
               signal?.throwIfAborted();
-              // Fork the persisted history before turn/start. Never replay a submitted turn.
-              openResult = await this.request('thread/fork', {
-                ...openParams,
-                ephemeral: this.spec.persistSession === false,
-                deferGoalContinuation: true,
+              const migration = migrateLegacyCodexRollout({
+                threadId: this.spec.resumeSessionId!,
+                sourceHome: this.sourceCodexHome,
+                isolatedHome: this.codexHome,
               });
-              if (asObj(openResult.thread).id === this.spec.resumeSessionId)
-                throw error;
+              if (migration.migrated) {
+                try {
+                  openResult = await this.request('thread/resume', openParams);
+                  this.resumedExistingThread = true;
+                } catch (retryError) {
+                  if (
+                    retryError instanceof Error &&
+                    codexThreadHasActiveWriter(retryError.message)
+                  ) {
+                    openResult = await forkLockedThread(retryError);
+                  } else if (
+                    this.isAlive &&
+                    !signal?.aborted &&
+                    isCodexResumeMissingOrUnresumableError(retryError)
+                  ) {
+                    openResult = await this.request(
+                      'thread/start',
+                      buildStartParams(resumeFallbackSummary),
+                    );
+                    this.resumedExistingThread = false;
+                  } else {
+                    throw retryError;
+                  }
+                }
+              } else {
+                openResult = await this.request(
+                  'thread/start',
+                  buildStartParams(resumeFallbackSummary),
+                );
+                this.resumedExistingThread = false;
+              }
             } else {
               throw error;
             }
@@ -826,8 +921,10 @@ export class CodexAppServerSession implements PersistentCliHandle {
       };
     }
 
-    const warm = Boolean(this.threadId) && this.completedTurns > 0;
     await this.ensureInitialized(req.model, req.signal);
+    const warm =
+      (Boolean(this.threadId) && this.completedTurns > 0) ||
+      this.resumedExistingThread;
     req.signal?.throwIfAborted();
     if (req.model?.trim() && req.model.trim() !== this.currentModel)
       throw new Error(
@@ -1623,6 +1720,7 @@ export class CodexAppServerSession implements PersistentCliHandle {
           {type: 'item.completed', item},
           this.spec.cwd,
           this.threadId,
+          this.codexHome,
         )) {
           turn.hasNativeImage = true;
           turn.req.onNativeImage(image);
@@ -1850,7 +1948,8 @@ export class CodexDecisionSession {
       permissionMode: req.permissionMode ?? DEFAULT_CLI_PERMISSION_MODE,
       inheritExternalMcp: Boolean(req.inheritExternalMcp),
       resumeSessionId: strictToolFree ? undefined : req.resumeSessionId,
-      persistSession: strictToolFree ? false : req.persistSession,
+      persistSession:
+        strictToolFree || req.ephemeral === true ? false : req.persistSession,
       hostBridge: strictToolFree ? undefined : req.hostBridge,
       extraEnv: req.extraEnv,
       commandOverride: {executable, prefix},

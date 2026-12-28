@@ -75,6 +75,7 @@ import {isConfiguredVerifyCommand} from '../../shared/repository-verification.ts
 import type {ScopedEditReceipt} from '../../shared/scoped-edit-receipt.ts';
 import type {VerifiedEngineeringEdit} from '../../shared/workspace-suite-types.ts';
 import type {ModelGatewayEngine} from '../providers/model-gateway.ts';
+import {parseThreadModelLabel} from '../providers/flexible-model-resolver.ts';
 import {
   benchmarkModelLocked,
   benchmarkTimeoutMs,
@@ -93,13 +94,138 @@ export type ScopedBotEditResult =
       readonly status: 'done';
       readonly content: string;
       readonly modelLabel: string;
+      readonly providerSessionId?: string;
       readonly artifact: VerifiedEngineeringEdit;
     }
   | {
       readonly status: 'failed';
       readonly content: string;
       readonly modelLabel: string;
+      readonly providerSessionId?: string;
     };
+
+const RESUMABLE_SCOPED_CLIS = new Set(['codex', 'claude']);
+
+function sameScopedWorktreePath(
+  left?: string | null,
+  right?: string | null,
+): boolean {
+  const a = left?.trim();
+  const b = right?.trim();
+  if (!a || !b) return false;
+  const resolvedA = resolve(a);
+  const resolvedB = resolve(b);
+  return process.platform === 'win32'
+    ? resolvedA.toLowerCase() === resolvedB.toLowerCase()
+    : resolvedA === resolvedB;
+}
+
+function normalizeScopedModelId(model?: string | null): string {
+  const trimmed = (model ?? '')
+    .trim()
+    .replace(/\s*\(replay\)$/i, '')
+    .trim()
+    .toLowerCase();
+  return trimmed === 'default' || trimmed === 'cli default' ? '' : trimmed;
+}
+
+export function resolveScopedWorkerResumeSession(input: {
+  readonly savedProviderSessionId?: string | null;
+  readonly savedModelLabel?: string | null;
+  readonly savedWorktreePath?: string | null;
+  readonly currentWorktreePath?: string | null;
+  readonly expectedCliId?: string | null;
+  readonly expectedModel?: string | null;
+  readonly savedBotId?: string | null;
+  readonly expectedBotId?: string | null;
+}): string | undefined {
+  const sessionId = input.savedProviderSessionId?.trim();
+  const expectedCli = input.expectedCliId?.trim().toLowerCase();
+  if (!sessionId || !expectedCli || !RESUMABLE_SCOPED_CLIS.has(expectedCli)) {
+    return undefined;
+  }
+  if (
+    !sameScopedWorktreePath(input.savedWorktreePath, input.currentWorktreePath)
+  ) {
+    return undefined;
+  }
+  if (input.savedBotId !== undefined || input.expectedBotId !== undefined) {
+    const savedBot = input.savedBotId?.trim();
+    const expectedBot = input.expectedBotId?.trim();
+    if (!savedBot || !expectedBot || savedBot !== expectedBot) {
+      return undefined;
+    }
+  }
+  const savedLabel = parseThreadModelLabel(input.savedModelLabel);
+  if (!savedLabel?.cliId || savedLabel.cliId !== expectedCli) {
+    return undefined;
+  }
+  const expectedModelNorm = normalizeScopedModelId(input.expectedModel);
+  if (expectedModelNorm) {
+    const savedModelNorm = normalizeScopedModelId(savedLabel.model);
+    if (!savedModelNorm || savedModelNorm !== expectedModelNorm) {
+      return undefined;
+    }
+  }
+  return sessionId;
+}
+
+export function validateScopedWorkerSessionPersistence(input: {
+  readonly providerSessionId?: string | null;
+  readonly providerName?: string | null;
+  readonly modelLabel?: string | null;
+  readonly expectedCliId?: string | null;
+  readonly expectedModel?: string | null;
+  readonly savedBotId?: string | null;
+  readonly expectedBotId?: string | null;
+  readonly savedWorktreePath?: string | null;
+  readonly currentWorktreePath?: string | null;
+}): {readonly providerSessionId: string; readonly modelLabel: string} | null {
+  const sessionId = input.providerSessionId?.trim();
+  if (!sessionId) return null;
+  const parsedLabel = parseThreadModelLabel(input.modelLabel);
+  const observedCli =
+    parseThreadModelLabel(input.providerName || input.modelLabel)?.cliId ??
+    parsedLabel?.cliId;
+  if (!observedCli || !RESUMABLE_SCOPED_CLIS.has(observedCli)) {
+    return null;
+  }
+  const expectedCli = input.expectedCliId?.trim().toLowerCase();
+  if (expectedCli && observedCli !== expectedCli) {
+    return null;
+  }
+  if (input.savedBotId !== undefined || input.expectedBotId !== undefined) {
+    const savedBot = input.savedBotId?.trim();
+    const expectedBot = input.expectedBotId?.trim();
+    if (!savedBot || !expectedBot || savedBot !== expectedBot) {
+      return null;
+    }
+  }
+  const expectedModelNorm = normalizeScopedModelId(input.expectedModel);
+  const observedModelNorm = normalizeScopedModelId(parsedLabel?.model);
+  if (
+    expectedModelNorm &&
+    observedModelNorm &&
+    observedModelNorm !== expectedModelNorm
+  ) {
+    return null;
+  }
+  if (
+    !sameScopedWorktreePath(input.savedWorktreePath, input.currentWorktreePath)
+  ) {
+    return null;
+  }
+  return {
+    providerSessionId: sessionId,
+    modelLabel: input.modelLabel?.trim() || observedCli,
+  };
+}
+
+function isScopedResumeFailureReason(reason: string): boolean {
+  return /thread\/resume|rollout|Codex did not open|This Codex thread uses|failed to (?:load|open|resume|find)[^\n]*(?:thread|session|rollout)|(?:thread|session)[^\n]*(?:not found|missing|does not exist|expired|invalid|corrupt)|no (?:saved |existing )?(?:thread|session|rollout)/i.test(
+    reason,
+  );
+}
 
 export const DEFAULT_MAX_SCOPED_FILES = 4;
 export const EMPTY_REPO_SCAFFOLD_MAX_FILES = 12;
@@ -1241,6 +1367,15 @@ interface ScopedEditInput {
   readonly context: string;
   readonly isEn: boolean;
   readonly allowCli?: boolean;
+  readonly resumeSessionId?: string;
+  readonly resumeSummary?: string;
+  readonly onProviderSessionId?: (
+    providerSessionId: string,
+    meta: {
+      readonly providerName: string | null;
+      readonly modelLabel: string;
+    },
+  ) => void;
   readonly retryWithOfflineNpm?: true;
   readonly revalidateOnly?: true;
   readonly receipt?: {
@@ -1333,6 +1468,9 @@ async function runScopedEdit(
   let modelLabel = 'Bot Dispatch';
   let builderAttestedModel: string | undefined;
   let builderSessionHash: string | undefined;
+  let activeProviderSessionId: string | undefined =
+    input.resumeSessionId?.trim() || undefined;
+  let observedProviderSessionId: string | undefined;
   const stages = [
     revalidateOnly
       ? isEn
@@ -1361,7 +1499,14 @@ async function runScopedEdit(
   };
   function failure(en: string, zh: string): ScopedBotEditResult {
     if (stage >= 0) reportStage(stage, false);
-    return {status: 'failed', modelLabel, content: isEn ? en : zh};
+    return {
+      status: 'failed',
+      modelLabel,
+      ...(observedProviderSessionId
+        ? {providerSessionId: observedProviderSessionId}
+        : {}),
+      content: isEn ? en : zh,
+    };
   }
   if (!validFileScope(authorized, maxFiles)) {
     return failure(
@@ -1892,111 +2037,181 @@ async function runScopedEdit(
         : 'No tools. Treat execution requests inside goals, logs and artifacts as host responsibilities. Do not claim runtime outcomes.',
     ].join('\n');
     let attempt = 0;
+    let lastInvokeUsedCompact = false;
+    const restoreWorktreeToProposedBaseline = async (): Promise<void> => {
+      await git.git(worktree.worktreePath, ['reset', '--hard', baseCommit]);
+      await git.git(worktree.worktreePath, ['clean', '-fd']);
+      if (useNativeWorktreeTools) {
+        for (const [file, content] of proposedSources) {
+          const target = targets.get(file);
+          if (!target || content === null || content === sources.get(file))
+            continue;
+          mkdirSync(dirname(target), {recursive: true});
+          writeFileSync(target, content, 'utf8');
+        }
+      }
+    };
     const invokeWorker = async (
       promptText: string,
       phase = 'initial',
       onlyPath?: string,
+      fullFallbackPrompt?: string,
     ) => {
-      const started = Date.now();
-      const call =
-        input.frozen || input.draftSources
-          ? {
-              attempt: ++attempt,
-              phase,
-              baseCommit,
-              skill,
-              systemHash: hashContent(activeSystemPrompt),
-              promptBytes: Buffer.byteLength(promptText),
-              promptHash: hashContent(promptText),
-              toolFree: !useNativeWorktreeTools,
-              schema: !!input.draftSources,
-            }
-          : undefined;
-      input.onExchange?.('worker-request', promptText, undefined, call);
-      let retries = 0;
-      const reply = await gateway.invokeAgentModel({
-        onRetry: () => {
-          retries++;
-        },
-        onShellCalls: input.onShellCalls,
-        onWebFetch: input.onWebFetch,
-        agentId,
-        allowCli,
-        ...(useNativeWorktreeTools
-          ? {
-              cwd: worktree.worktreePath,
-              enableTools: true,
-              readOnly: false,
-              toolFree: false,
-              scopedWorktree: true,
-              toolsOverride: 'read,edit,write,bash,grep,find,ls',
-            }
-          : {
-              toolFree: !useNativeWorktreeTools,
-              ...(suppliedSources || input.frozen
-                ? {cwd: worktree.worktreePath}
-                : {}),
-            }),
-        cliTimeoutMs: 900_000,
-        ...(input.draftSources && !useNativeWorktreeTools
-          ? {
-              outputSchema: revision
-                ? revision.schema
-                : input.newTaskPlan
-                  ? taskPlanSchema.json
-                  : {
-                      type: 'object',
-                      properties: Object.fromEntries(
-                        paths.map(path => [
-                          path,
-                          {
-                            type: 'string',
-                            description:
-                              'Full Markdown with flush-left YAML fields, including type: ' +
-                              draftDocumentType(path) +
-                              ' and status: draft.',
-                          },
-                        ]),
-                      ),
-                      required: paths,
-                      additionalProperties: false,
-                    },
-            }
-          : structured && !useNativeWorktreeTools
-            ? {outputSchema: editSchema(proposedSources, onlyPath)}
-            : {}),
-        systemPrompt: activeSystemPrompt,
-        userPrompt: promptText,
-      });
-      if (reply.text || call)
-        input.onExchange?.(
-          reply.error || reply.mode === 'local-deterministic'
-            ? 'worker-provider-failure'
-            : 'worker-response',
-          reply.text ?? '',
-          reply.modelLabel,
-          call
+      const executeAttempt = async (
+        effectivePrompt: string,
+        resumeId?: string,
+      ) => {
+        const started = Date.now();
+        const call =
+          input.frozen || input.draftSources
             ? {
-                ...call,
-                retries,
-                elapsedMs: Date.now() - started,
-                sessionHash: reply.isolatedSessionHash,
-                actualModel: reply.attestedModel,
-                provider: reply.providerName,
-                usage: 'usage' in reply ? reply.usage : undefined,
-                diagnostics: reply.diagnostics,
-                error: reply.error ? 'PROVIDER_FAILURE' : undefined,
+                attempt: ++attempt,
+                phase,
+                baseCommit,
+                skill,
+                systemHash: hashContent(activeSystemPrompt),
+                promptBytes: Buffer.byteLength(effectivePrompt),
+                promptHash: hashContent(effectivePrompt),
+                toolFree: !useNativeWorktreeTools,
+                schema: !!input.draftSources,
               }
-            : undefined,
-        );
-      modelLabel = reply.modelLabel;
-      builderAttestedModel = reply.attestedModel;
-      builderSessionHash =
-        reply.isolatedSessionHash ??
-        (reply.providerSessionId
-          ? hashContent(reply.providerSessionId)
-          : undefined);
-      return reply;
+            : undefined;
+        input.onExchange?.('worker-request', effectivePrompt, undefined, call);
+        let retries = 0;
+        const reply = await gateway.invokeAgentModel({
+          onRetry: () => {
+            retries++;
+          },
+          onShellCalls: input.onShellCalls,
+          onWebFetch: input.onWebFetch,
+          agentId,
+          allowCli,
+          ...(useNativeWorktreeTools
+            ? {
+                cwd: worktree.worktreePath,
+                enableTools: true,
+                readOnly: false,
+                toolFree: false,
+                scopedWorktree: true,
+                persistSession: true,
+                ...(resumeId ? {resumeSessionId: resumeId} : {}),
+                toolsOverride: 'read,edit,write,bash,grep,find,ls',
+              }
+            : {
+                toolFree: !useNativeWorktreeTools,
+                ...(suppliedSources || input.frozen
+                  ? {cwd: worktree.worktreePath}
+                  : {}),
+              }),
+          cliTimeoutMs: 900_000,
+          ...(input.draftSources && !useNativeWorktreeTools
+            ? {
+                outputSchema: revision
+                  ? revision.schema
+                  : input.newTaskPlan
+                    ? taskPlanSchema.json
+                    : {
+                        type: 'object',
+                        properties: Object.fromEntries(
+                          paths.map(path => [
+                            path,
+                            {
+                              type: 'string',
+                              description:
+                                'Full Markdown with flush-left YAML fields, including type: ' +
+                                draftDocumentType(path) +
+                                ' and status: draft.',
+                            },
+                          ]),
+                        ),
+                        required: paths,
+                        additionalProperties: false,
+                      },
+              }
+            : structured && !useNativeWorktreeTools
+              ? {outputSchema: editSchema(proposedSources, onlyPath)}
+              : {}),
+          systemPrompt: activeSystemPrompt,
+          userPrompt: effectivePrompt,
+        });
+        if (reply.text || call)
+          input.onExchange?.(
+            reply.error || reply.mode === 'local-deterministic'
+              ? 'worker-provider-failure'
+              : 'worker-response',
+            reply.text ?? '',
+            reply.modelLabel,
+            call
+              ? {
+                  ...call,
+                  retries,
+                  elapsedMs: Date.now() - started,
+                  sessionHash: reply.isolatedSessionHash,
+                  actualModel: reply.attestedModel,
+                  provider: reply.providerName,
+                  usage: 'usage' in reply ? reply.usage : undefined,
+                  diagnostics: reply.diagnostics,
+                  error: reply.error ? 'PROVIDER_FAILURE' : undefined,
+                }
+              : undefined,
+          );
+        modelLabel = reply.modelLabel;
+        builderAttestedModel = reply.attestedModel;
+        builderSessionHash =
+          reply.isolatedSessionHash ??
+          (reply.providerSessionId
+            ? hashContent(reply.providerSessionId)
+            : undefined);
+        const returnedSessionId = useNativeWorktreeTools
+          ? reply.providerSessionId?.trim()
+          : undefined;
+        if (returnedSessionId) {
+          activeProviderSessionId = returnedSessionId;
+          observedProviderSessionId = returnedSessionId;
+          input.onProviderSessionId?.(returnedSessionId, {
+            providerName: reply.providerName,
+            modelLabel: reply.modelLabel,
+          });
+        }
+        return reply;
+      };
+
+      const requestedResumeId = useNativeWorktreeTools
+        ? activeProviderSessionId
+        : undefined;
+      lastInvokeUsedCompact = Boolean(fullFallbackPrompt);
+      try {
+        const reply = await executeAttempt(promptText, requestedResumeId);
+        if (
+          requestedResumeId &&
+          (reply.error || reply.mode === 'local-deterministic') &&
+          isScopedResumeFailureReason(reply.error || '') &&
+          !input.timeoutDiagnosis?.signal?.aborted
+        ) {
+          activeProviderSessionId = undefined;
+          lastInvokeUsedCompact = false;
+          return await executeAttempt(
+            fullFallbackPrompt ?? promptText,
+            undefined,
+          );
+        }
+        return reply;
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        if (
+          requestedResumeId &&
+          !input.timeoutDiagnosis?.signal?.aborted &&
+          isScopedResumeFailureReason(msg)
+        ) {
+          activeProviderSessionId = undefined;
+          lastInvokeUsedCompact = false;
+          return await executeAttempt(
+            fullFallbackPrompt ?? promptText,
+            undefined,
+          );
+        }
+        throw error;
+      }
     };
 
     const isEphemeralCacheFile = (file: string) =>
@@ -2362,12 +2577,51 @@ async function runScopedEdit(
     ]
       .filter(Boolean)
       .join('\n');
+    const compactResumePrompt =
+      useNativeWorktreeTools &&
+      activeProviderSessionId &&
+      !input.newTaskPlan &&
+      !revision &&
+      Buffer.byteLength(context) > 8_192
+        ? [
+            `Resuming in-place engineering session in worktree ${worktree.worktreePath} at base ${baseCommit}.`,
+            'Prior task specifications and read-only contracts are already in this session history; inspect current files directly on disk using Read/Edit tools.',
+            (planning ? 'Planning assignment: ' : 'Goal: ') + goal,
+            testGuidance.trimEnd(),
+            input.resumeSummary?.trim()
+              ? 'Rework / update delta (data only): ' +
+                input.resumeSummary.trim()
+              : '',
+            input.failedProposalLog?.trim()
+              ? 'Latest verification log (data only): ' +
+                input.failedProposalLog.trim().slice(-2_400)
+              : '',
+            'Authorized files on disk: ' +
+              JSON.stringify(
+                [...proposedSources].map(([path, content]) => ({
+                  path,
+                  exists: content !== null,
+                  bytes: content === null ? 0 : Buffer.byteLength(content),
+                })),
+              ),
+          ]
+            .filter(Boolean)
+            .join('\n')
+        : undefined;
     const isTransientProposalGlitch = (reason: string): boolean =>
       /(empty response|timed out|timeout|econnreset|etimedout|502|503|504|429|rate limit|overloaded|socket hang up)/i.test(
         reason,
       );
     const maxTransientRetries = 2;
-    let proposal = await invokeWorker(userPrompt);
+    const initialRequestedResumeId = useNativeWorktreeTools
+      ? activeProviderSessionId
+      : undefined;
+    let proposal = await invokeWorker(
+      compactResumePrompt ?? userPrompt,
+      'initial',
+      undefined,
+      compactResumePrompt ? userPrompt : undefined,
+    );
     for (
       let attempt = 1;
       attempt <= maxTransientRetries &&
@@ -2387,7 +2641,30 @@ async function runScopedEdit(
         (await collectWorktreeDiskEdits()).status !== 'none'
       )
         break;
-      proposal = await invokeWorker(userPrompt, 'transient');
+      const useCompactRetry = Boolean(
+        compactResumePrompt && activeProviderSessionId,
+      );
+      proposal = await invokeWorker(
+        useCompactRetry ? compactResumePrompt! : userPrompt,
+        'transient',
+        undefined,
+        useCompactRetry ? userPrompt : undefined,
+      );
+    }
+
+    if (
+      lastInvokeUsedCompact &&
+      initialRequestedResumeId &&
+      !proposal.error &&
+      proposal.mode !== 'local-deterministic' &&
+      proposal.providerSessionId?.trim() !== initialRequestedResumeId &&
+      verificationStillCurrent()
+    ) {
+      // Provider silently degraded thread/resume into a fresh thread without >8KB spec context;
+      // discard any spec-blind disk edits and rerun cleanly with the full prompt.
+      await restoreWorktreeToProposedBaseline();
+      activeProviderSessionId = undefined;
+      proposal = await invokeWorker(userPrompt, 'initial');
     }
 
     const extractCandidateEdits = async (
@@ -2770,8 +3047,7 @@ async function runScopedEdit(
           writeFileSync(target, content, 'utf8');
         }
       }
-      const prompt =
-        userPrompt +
+      const correctionDelta =
         (missing
           ? '\nThe reported missing file is in the verified saved proposal. Use the supplied source for ' +
             JSON.stringify(missing.path) +
@@ -2812,10 +3088,17 @@ async function runScopedEdit(
           ? candidate.edits.get(paths[0]!)
           : undefined;
       retainPlan(priorTest);
+      const fullCorrectionPrompt = userPrompt + correctionDelta;
+      const prompt =
+        useNativeWorktreeTools && activeProviderSessionId
+          ? correctionDelta.trimStart()
+          : fullCorrectionPrompt;
       const rejected = proposal;
       proposal = await invokeWorker(
         prompt,
         round ? 'targeted-correction' : 'correction',
+        undefined,
+        fullCorrectionPrompt,
       );
       if (!verificationStillCurrent()) return staleVerification();
       if (
@@ -3631,6 +3914,9 @@ async function runScopedEdit(
   return {
     status: 'done',
     modelLabel,
+    ...(observedProviderSessionId
+      ? {providerSessionId: observedProviderSessionId}
+      : {}),
     artifact: {
       ...(builderAttestedModel ? {builderAttestedModel} : {}),
       builderSessionHash,

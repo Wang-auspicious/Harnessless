@@ -44,12 +44,15 @@ export interface BuildCodexThreadConfigInput {
   readonly scopedWorktree?: boolean;
   readonly readOnly?: boolean;
   readonly resume?: boolean;
+  readonly ephemeral?: boolean;
+  readonly persistSession?: boolean;
 }
 
 export interface CodexThreadOpenConfig {
   readonly sandbox: 'danger-full-access' | 'workspace-write' | 'read-only';
   readonly approvalPolicy: 'never' | 'on-request';
   readonly approvalsReviewer?: CodexApprovalsReviewer;
+  readonly ephemeral?: boolean;
   readonly allowProviderModelFallback?: false;
   readonly environments?: readonly [];
   readonly selectedCapabilityRoots?: readonly [];
@@ -141,6 +144,11 @@ export function buildCodexThreadOpenConfig(
     ...(input.resume
       ? {}
       : {
+          ephemeral: Boolean(
+            input.ephemeral ||
+            input.strictToolFree ||
+            input.persistSession === false,
+          ),
           allowProviderModelFallback: false as const,
           ...(input.hostToolsOnly || input.strictToolFree
             ? {

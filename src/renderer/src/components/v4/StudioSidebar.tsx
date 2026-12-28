@@ -258,6 +258,27 @@ export interface StudioSidebarProps {
   readonly onOpenCreateBotGroup?: () => void;
 }
 
+export function hasForceExpandSidebarWorker(
+  nodes: readonly SidebarWorkerNode[],
+): boolean {
+  for (const w of nodes) {
+    if (!w.thread.archived) {
+      const status = w.thread.status;
+      const isLiveRunning =
+        status === 'running' ||
+        status === 'starting' ||
+        status === 'queued' ||
+        status === 'monitoring';
+      const isAwaitingHuman = status === 'awaiting_human';
+      if (isLiveRunning || isAwaitingHuman) return true;
+    }
+    if (w.children.length > 0 && hasForceExpandSidebarWorker(w.children)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function resolveSessionDotTone(
   node: SidebarSessionNode,
   stageDot: 'active' | 'done' | 'awaiting' | 'failed',
@@ -1186,17 +1207,17 @@ export function StudioSidebar({
                       const hasForks =
                         !showWorkspaceBadge && node.forkChildren.length > 0;
                       const hasChildren = hasWorkers || hasForks;
-                      const currentWorkers = [
-                        ...node.workerNodes,
-                        ...node.historyNodes.filter(w => !w.thread.archived),
-                      ];
-                      const archivedWorkers = node.historyNodes.filter(
-                        w => w.thread.archived,
-                      );
+                      const currentWorkers = node.workerNodes;
+                      const archivedWorkers = node.historyNodes;
+                      const hasLiveForceExpandChild =
+                        hasForceExpandSidebarWorker(currentWorkers) ||
+                        node.forkChildren.some(child =>
+                          hasForceExpandSidebarWorker(child.workerNodes),
+                        );
                       const childAttention =
                         node.needsYouCount > 0 || node.attentionWorkerCount > 0;
                       const forcedExpanded =
-                        Boolean(searchQuery.trim()) || childAttention;
+                        Boolean(searchQuery.trim()) || hasLiveForceExpandChild;
                       const defaultExpanded =
                         s.id === activeSessionId || node.activeWorkerCount > 0;
                       const isExpanded = forcedExpanded
@@ -1345,7 +1366,7 @@ export function StudioSidebar({
                                     }
                                     size="xs"
                                   />
-                                  {!isExpanded ? (
+                                  {!isExpanded && totalChildCount > 0 ? (
                                     <span>{totalChildCount}</span>
                                   ) : null}
                                 </button>
@@ -1643,11 +1664,18 @@ export function StudioSidebar({
                     }
 
                     return projectTree.projects.map(project => {
+                      const hasActionableDirectWorker =
+                        project.directWorkers.some(
+                          w =>
+                            w.isActive ||
+                            w.isNeedsAttention ||
+                            w.dotTone === 'error',
+                        );
                       const folderExpanded =
                         expandedWorkflows[`ws:${project.key}`] ??
                         (project.isActiveProject ||
                           project.activeWorkerCount > 0 ||
-                          project.directWorkers.length > 0 ||
+                          hasActionableDirectWorker ||
                           Boolean(searchQuery.trim()));
 
                       return (
