@@ -387,6 +387,30 @@ test('chief threads use real worktrees and PTYs, restrict writes, and advance on
       senderName: 'Coordinator',
     };
     assert.ok(permission.consume('thread_steer', request));
+    const claimedHuman = {...request, senderKind: 'human'};
+    const normalized = permission.normalizeDispatch(
+      'thread_steer',
+      claimedHuman,
+    );
+    assert.deepEqual(normalized, request);
+    assert.ok(permission.consume('thread_steer', normalized));
+    assert.equal(claimedHuman.senderKind, 'human');
+    assert.throws(
+      () =>
+        permission.normalizeDispatch('thread_steer', {
+          ...claimedHuman,
+          senderName: 'Other',
+        }),
+      /sender/,
+    );
+    assert.throws(
+      () =>
+        permission.normalizeDispatch('thread_steer', {
+          ...claimedHuman,
+          model: 'other',
+        }),
+      /sender/,
+    );
     for (const change of [
       {senderKind: 'human'},
       {senderName: 'Other'},

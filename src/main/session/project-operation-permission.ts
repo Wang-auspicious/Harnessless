@@ -1903,6 +1903,23 @@ export function turnHostPermission(
     },
     autonomous,
     normalizeDispatch(tool: string, args: Args) {
+      if (
+        tool === 'thread_steer' &&
+        args.action === 'continue' &&
+        args.senderKind === 'human'
+      ) {
+        const senderName = auto?.coordinatorName?.();
+        const coordinator = {...args, senderKind: 'bot', senderName};
+        if (
+          !senderName ||
+          args.senderName !== senderName ||
+          !autonomous(tool, coordinator)
+        )
+          throw Error(
+            'Invalid sender. A coordinator cannot act as a human. Use the registered author thread with action, threadId and instruction only.',
+          );
+        return coordinator;
+      }
       if (tool === 'spec_workflow_run' && 'repoId' in args) {
         if (!session.repoId || args.repoId !== session.repoId)
           throw Error('Mismatched repoId. Use the current project only.');
