@@ -1139,6 +1139,7 @@ export function projectSessionTimeline(input: {
     }
 
     if (entry.kind === 'dispatch_notice') {
+      if (payload.event === 'review-recovery') continue;
       const postId = asString(payload.postId);
       if (postId) representedPostIds.add(postId);
       const threadId = asString(payload.threadId) || undefined;

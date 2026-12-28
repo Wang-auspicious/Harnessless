@@ -38,6 +38,7 @@ import {
 import type {FrozenExecution} from '../spec-workflow/frozen-execution.ts';
 import {
   initialPackageMatches,
+  taskDependencies,
   inTestDirectory,
   formalBootstrap,
   nodeBootstrapContract,
@@ -871,6 +872,45 @@ export function reportedMissingDraft(
 ) {
   if (!/^MISSING_(?:SOURCE_FILE|CONTEXT):/.test(reason)) return;
   return saved.find(edit => edit.content && mentionsFile(reason, edit.path));
+}
+
+export function frozenOwnerRoutes(
+  blocker: string,
+  rows: readonly {
+    id: string;
+    scope?: readonly string[];
+    owner?: string;
+    deps?: readonly string[];
+    verifyCommand?: string | null;
+  }[],
+  current: string,
+  writable: readonly string[],
+) {
+  const normalized = blocker.replace(/[\\/]+/g, '/');
+  const deps = taskDependencies(rows.find(r => r.id === current) ?? {}, rows);
+  return rows.flatMap(row =>
+    row.id === current
+      ? []
+      : (row.scope ?? [])
+          .filter(
+            file => !writable.includes(file) && mentionsFile(normalized, file),
+          )
+          .map(file => ({
+            file,
+            task: row.id,
+            owner: row.owner,
+            dependency: deps.has(row.id),
+            verify: row.verifyCommand,
+            recheck: rows
+              .filter(
+                next =>
+                  next.id !== row.id &&
+                  next.verifyCommand &&
+                  taskDependencies(next, rows).has(row.id),
+              )
+              .map(next => ({task: next.id, verify: next.verifyCommand})),
+          })),
+  );
 }
 
 export function parseFileEdits(
@@ -1850,7 +1890,10 @@ async function runScopedEdit(
               attempt: ++attempt,
               phase,
               baseCommit,
-              skill,
+              skill: promptText.includes(skill) ? skill : undefined,
+              skillIncluded: promptText.includes(skill),
+              skillHash: hashContent(skill),
+              skillBytes: Buffer.byteLength(skill),
               systemHash: hashContent(activeSystemPrompt),
               promptBytes: Buffer.byteLength(promptText),
               promptHash: hashContent(promptText),
@@ -2754,26 +2797,17 @@ async function runScopedEdit(
       }
       const blocker = candidate.reason;
       if (input.frozen && /^(MISSING_CONTEXT|SCOPE_CONFLICT):/.test(blocker)) {
-        const owners = input.frozen.rows.flatMap(row =>
-          row.id === input.frozen!.task.id
-            ? []
-            : (row.scope ?? [])
-                .filter(
-                  file => !paths.includes(file) && mentionsFile(blocker, file),
-                )
-                .map(file => ({
-                  file,
-                  task: row.id,
-                  owner: row.owner,
-                  dependency: input.frozen!.dependencies.has(row.id),
-                  verify: row.verifyCommand,
-                })),
+        const owners = frozenOwnerRoutes(
+          blocker,
+          input.frozen.rows,
+          input.frozen.task.id,
+          paths,
         );
         if (owners.length)
           candidate.reason +=
             '\nFrozen owners (data): ' +
             JSON.stringify(owners) +
-            '\nCheck owner integration status. Coordinate corrections on the responsible task within its existing scope, then reverify affected consumers. Do not expand permissions.';
+            '\nCheck owner integration status. For unfinished prerequisites wait for their result. Route confirmed defects to the original owner within its scope. Recheck already integrated consumers in dependency order. Leave future system checks scheduled. Do not expand permissions.';
       }
       return failure(
         'Could not apply the scoped edit: ' + candidate.reason,

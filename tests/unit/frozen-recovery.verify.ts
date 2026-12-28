@@ -6,6 +6,7 @@ import {initChiefThreadSchema} from '../../src/main/persistence/chief-thread-sch
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  frozenOwnerRoutes,
   alignBrowserTitles,
   parseFileEdits,
   prepareNodeTestMigration,
@@ -416,5 +417,46 @@ test('SQLite reservation fences concurrent callers and reuses HOLD after reopen 
     other.close();
     db.close();
     rmSync(root, {recursive: true, force: true});
+  }
+});
+
+test('owner routes keep off-scope producers separate and name downstream rechecks', () => {
+  for (const [file, consumer] of [
+    ['index.html', 'theme.css'],
+    ['src/parse.mjs', 'src/store.mjs'],
+  ] as const) {
+    const rows = [
+      {
+        id: 'a',
+        owner: 'builder',
+        scope: [file],
+        deps: [],
+        verifyCommand: 'node --test a',
+      },
+      {id: 'b', scope: [consumer], deps: ['a'], verifyCommand: 'node --test b'},
+      {id: 'c', scope: ['other.mjs'], deps: [], verifyCommand: 'node --test c'},
+    ];
+    assert.deepEqual(
+      frozenOwnerRoutes(
+        'SCOPE_CONFLICT: ' + file.replaceAll('/', '\\\\'),
+        rows,
+        'b',
+        [consumer],
+      ),
+      [
+        {
+          file,
+          task: 'a',
+          owner: 'builder',
+          dependency: true,
+          verify: 'node --test a',
+          recheck: [{task: 'b', verify: 'node --test b'}],
+        },
+      ],
+    );
+    assert.deepEqual(
+      frozenOwnerRoutes('MISSING_CONTEXT: ../' + file, rows, 'b', [consumer]),
+      [],
+    );
   }
 });

@@ -56,7 +56,10 @@ import {
   draftAuthorScope,
   draftDocumentWorkflow,
 } from '../spec-workflow/draft-document-gate.ts';
-import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
+import {
+  validateChangeId,
+  type RequirementSpecWorkflow,
+} from '../../shared/spec-workflow.ts';
 import type {ForgeStore} from '../persistence/database.ts';
 import type {MasterSession} from '../../shared/v4-types.ts';
 
@@ -1882,6 +1885,22 @@ export function turnHostPermission(
     },
     autonomous,
     normalizeDispatch(tool: string, args: Args) {
+      if (tool === 'spec_workflow_run' && 'repoId' in args) {
+        if (!session.repoId || args.repoId !== session.repoId)
+          throw Error('Mismatched repoId. Use the current project only.');
+        args = {...args};
+        delete args.repoId;
+      }
+      if (tool === 'spec_workflow_run' && args.action === 'ground') {
+        if (
+          typeof args.changeId !== 'string' ||
+          !/^[a-z0-9][a-z0-9_-]{1,80}$/i.test(args.changeId)
+        )
+          throw Error(
+            'INVALID_CHANGE_ID: No workflow started. Use a short ASCII changeId (2-81 letters, digits, hyphens or underscores starting with a letter or digit). Keep the original request unchanged.',
+          );
+        validateChangeId(args.changeId);
+      }
       if (
         tool === 'spec_workflow_run' &&
         args.action === 'ground' &&

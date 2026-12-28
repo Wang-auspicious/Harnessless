@@ -809,3 +809,59 @@ test('only a newer completed dependency with matching frozen identity reopens a 
     db.close();
   }
 });
+
+test('protocol evidence enables one focused correction after parsing advances, never an identical third failure', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    const orch = new OrchestrationStore(db);
+    const run = orch.createRun({
+      sessionId: 's',
+      objective: 'protocol recovery',
+    });
+    const t = orch.createTask({
+      runId: run.id,
+      title: 'writer',
+      spec: 'api',
+      quality: {workflowId: 'w', stage: 'coding'},
+    });
+    orch.qualityAdmission = () => {};
+    const dispatch = () =>
+      orch.dispatchTask({
+        taskId: t.id,
+        runId: run.id,
+        providerKey: 'codex',
+        assigneeHandle: 'worker',
+        immediateStart: true,
+        retryFailed: true,
+        frozenCard: {
+          repo: 'r',
+          workflow: 'w',
+          fingerprint: 'f',
+          card: 'c',
+          owner: 'worker',
+          lane: 'business',
+        },
+      });
+    const fail = (reason: string) => {
+      const {dispatch: d, dispatchCapability} = dispatch();
+      codingFailure(db, d.id, reason);
+      orch.settleWorkerReport({
+        dispatchCapability,
+        taskId: t.id,
+        dispatchId: d.id,
+        outcome: 'failed',
+        result: {reason},
+      });
+    };
+    fail('未能应用本次修改：INVALID_EDIT_FORMAT: invalid JSON。');
+    const missing =
+      '未能应用本次修改：INVALID_EDIT_FORMAT: Missing required CREATE entry for src/a.mjs. Supply complete content. The file is intentionally absent.。';
+    fail(missing);
+    assert.equal(codingBudget(db, t.id)?.reason, null);
+    fail(missing);
+    assert.equal(codingBudget(db, t.id)?.remaining.task, 7);
+    assert.throws(dispatch, /NO_PROGRESS/);
+  } finally {
+    db.close();
+  }
+});

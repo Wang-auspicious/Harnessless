@@ -1,8 +1,11 @@
 import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
 import {
   parseTasksMarkdown,
+  plannedTaskSteps,
   type ParsedTaskMdItem,
 } from '../orchestration/spec-task-graph.ts';
+import {posix} from 'node:path';
+import {pathsOverlap} from '../orchestration/task-conflict-detector.ts';
 import {isSafeRelativeFilePath} from './scoped-file-path.ts';
 import {permittedFrozenPath} from './local-task-files.ts';
 
@@ -307,8 +310,33 @@ export function bootstrapTaskIssues(
       ...initialScriptIssues(markdown, first.scope, body, first.verifyCommand),
     );
   }
+  const lines = markdown.split(/\r?\n/);
   for (const t of rows) {
     const scope = t.scope ?? [];
+    const pages = scope.filter(p => p.endsWith('.html'));
+    if (pages.length === 1) {
+      for (const step of plannedTaskSteps(lines, t)) {
+        for (const [, url] of step.matchAll(
+          /<(?:link|script)\b[^>]*?\b(?:href|src)=["']((?!\/\/)[\w./-]+\.(?:css|m?js))["']/gi,
+        )) {
+          const path = url!.startsWith('/')
+            ? url!.slice(1)
+            : posix.join(posix.dirname(pages[0]!), url!);
+          if (
+            !isSafeRelativeFilePath(path) ||
+            !rows.some(
+              row => row.scope?.includes(path) || row.inputs?.includes(path),
+            )
+          )
+            errors.push(
+              t.id +
+                ' references ' +
+                path +
+                ' without a planned owner or declared input. Check the page link and assign its integration test.',
+            );
+        }
+      }
+    }
     errors.push(...frozenPathIssues(t));
     const upstream = taskDependencies(t, rows);
     if (upstream.has(t.id))
@@ -320,7 +348,9 @@ export function bootstrapTaskIssues(
         errors.push(t.id + ' unknown dependency ' + dep);
     for (const other of rows) {
       if (other === t || upstream.has(other.id)) continue;
-      const shared = scope.filter(file => other.scope?.includes(file));
+      const ownedByOther = (file: string) =>
+        other.scope?.some(path => pathsOverlap(file, path));
+      const shared = scope.filter(ownedByOther);
       if (
         shared.length &&
         !taskDependencies(other, rows).has(t.id) &&
@@ -334,7 +364,7 @@ export function bootstrapTaskIssues(
             shared.join(', ') +
             '. Assign one owner or order the writers with deps.',
         );
-      const reads = t.inputs?.filter(file => other.scope?.includes(file));
+      const reads = t.inputs?.filter(ownedByOther);
       if (reads?.length && !taskDependencies(other, rows).has(t.id))
         errors.push(
           t.id +

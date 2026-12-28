@@ -9,7 +9,10 @@ import {
   createDocAnnotation,
   recordAnnotationReview,
 } from '../../src/main/spec-workflow/doc-review-annotations.ts';
-import {repairConfirmation} from '../../src/main/spec-workflow/user-input.ts';
+import {
+  requestedDelivery,
+  repairConfirmation,
+} from '../../src/main/spec-workflow/user-input.ts';
 import {
   checkDraftDocument,
   draftCorrection,
@@ -739,4 +742,104 @@ test('a partial QA correction inherits omitted criteria and exact executable tit
   const broken = patch.replace('}}}}}', '}}}');
   assert.equal(inheritDraftCoverage(base, broken), broken);
   assert.throws(() => acceptancePlanBlock(broken), /INVALID_JSON/);
+});
+
+test('a workspace decision commits one durable chief queue item with the vote, including across restart', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'decision-queue-'));
+  const workspacePath = join(root, 'project');
+  mkdirSync(workspacePath);
+  const config = {dataDir: join(root, 'state'), seedDemoOnEmpty: false};
+  let host = new ForgeRuntime(config);
+  try {
+    const {session} = await host.master.onboardFolder({
+      folderPath: workspacePath,
+    });
+    const channelId = host.master.collab.getPrimaryChannelId(session.id);
+    const journal = host.master.sessionRunner.journalStore;
+    const message = await host.master.collab.postToChannel(session.id, {
+      channelId,
+      content: '请从零开始开发并完成测试和最终交付',
+      allowCli: false,
+    });
+    const wf = await host.master.specWorkflows.startWorkflow({
+      workspacePath,
+      changeId: 'goal',
+      repoId: session.repoId,
+      rawRequest: 'goal',
+      sourcePost: {
+        sessionId: session.id,
+        channelId,
+        messageId: message.post.id,
+      },
+    });
+    const item = journal.upsertStreamItem({
+      sessionId: session.id,
+      channelId,
+      turnId: 'choice',
+      attemptId: 1,
+      kind: 'decision_prompt',
+      itemKey: 'choice',
+      status: 'pending',
+      payload: {
+        workflowId: wf.id,
+        question: 'Keep?',
+        options: [{id: 'keep', label: 'Keep'}],
+      },
+    });
+    const answer = () =>
+      host.master.collab.queueDecision(
+        session.id,
+        item.entryId,
+        {
+          optionId: 'keep',
+        },
+        {mode: 'local'},
+      );
+    assert.equal(answer()?.alreadyResolved, false);
+    await host.stop();
+    host = new ForgeRuntime(config);
+    assert.equal(answer()?.alreadyResolved, true);
+    const rows = host.store.db
+      .prepare(
+        "SELECT p.id,p.content,q.channel_id FROM v4_collab_unread_queue q JOIN v4_collab_posts p ON p.id=q.post_id WHERE q.session_id=? AND q.target_agent_id='chief-supervisor' AND q.status='queued' AND p.content LIKE '决策确认：%'",
+      )
+      .all(session.id);
+    assert.deepEqual(
+      rows.map(r => [r.content, r.channel_id]),
+      [['决策确认：Keep\n问题：Keep?', channelId]],
+    );
+    assert.equal(
+      requestedDelivery(host.store.db, wf, String(rows[0]?.id)),
+      true,
+    );
+    host.master.collab.resumeQueuedDecisions();
+    host.master.collab.resumeQueuedDecisions();
+    assert.equal(
+      host.store.db
+        .prepare('SELECT status FROM v4_collab_unread_queue WHERE post_id=?')
+        .get(String(rows[0]?.id))?.status,
+      'done',
+    );
+    assert.equal(
+      host.store.db
+        .prepare(
+          "SELECT count(*) n FROM v4_collab_posts WHERE session_id=? AND author_kind='human'",
+        )
+        .get(session.id)?.n,
+      2,
+    );
+    const stop = await host.master.collab.postToChannel(session.id, {
+      channelId,
+      content: '暂停开发，只做评审',
+      allowCli: false,
+    });
+    assert.equal(requestedDelivery(host.store.db, wf, stop.post.id), false);
+    assert.equal(
+      requestedDelivery(host.store.db, wf, String(rows[0]?.id)),
+      false,
+    );
+  } finally {
+    await host.stop();
+    rmSync(root, {recursive: true, force: true});
+  }
 });

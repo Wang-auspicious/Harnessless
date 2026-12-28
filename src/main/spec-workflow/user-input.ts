@@ -108,6 +108,69 @@ export function sourceMessages(w: Binding) {
     return {version: v.version, text};
   });
 }
+export function requestedDelivery(
+  db: DatabaseSync,
+  w: Workflow,
+  postId: string,
+) {
+  const source = w.userInput;
+  if (!source || w.freezeManifest) return false;
+  const messages = sourceMessages(w);
+  const rows = db
+    .prepare(
+      `SELECT p.id,p.content,j.payload_json FROM v4_visible_channel_posts p
+    JOIN session_journal_entries j ON j.turn_id=p.id AND j.session_id=p.session_id AND j.channel_id=p.channel_id AND j.kind='user_message'
+    WHERE p.session_id=? AND p.channel_id=? AND p.author_kind='human' AND p.author_id='human'
+    AND p.rowid>=(SELECT rowid FROM v4_visible_channel_posts WHERE id=?) ORDER BY p.rowid`,
+    )
+    .all(source.sessionId, source.channelId, source.versions[0]!.messageId);
+  if (rows[0]?.content !== messages[0]?.text || rows.at(-1)?.id !== postId)
+    return false;
+  let deliver = false;
+  for (const row of rows) {
+    const text = String(row.content);
+    const {decisionEntryId} = JSON.parse(String(row.payload_json));
+    if (decisionEntryId) {
+      const d = db
+        .prepare(
+          "SELECT payload_json FROM session_journal_entries WHERE entry_id=? AND session_id=? AND channel_id=? AND kind='decision_prompt' AND status='resolved' AND superseded_by_attempt_id IS NULL",
+        )
+        .get(decisionEntryId, source.sessionId, source.channelId);
+      if (!d) return false;
+      const choice = JSON.parse(String(d.payload_json));
+      if (
+        choice.workflowId !== w.id ||
+        choice.decidedBy !== 'user' ||
+        choice.chosenOptionId === 'pause' ||
+        /暂停|停止|取消|先不|仅评审|\b(?:pause|cancel|stop)\b/i.test(
+          String(choice.chosenLabel) + ' ' + String(choice.rationale ?? ''),
+        )
+      )
+        return false;
+      continue;
+    }
+    if (
+      repairConfirmation(db, source.sessionId, source.channelId, text)
+        ?.workflowId === w.id
+    )
+      continue;
+    if (
+      /(?:暂停|先停|取消(?:任务|开发|项目)|^取消[。!！\s]*$|到此为止|(?:暂不|不要|停止|禁止)(?:继续|实现|开发|编码|交付)|(?:只|仅)(?:需|做|要|到|完成|进行)?(?:需求|分析|设计|规格|草稿|文档|评审|规划|计划|审计|测试|检查|复评)|(?:暂不|不要|停止|禁止)(?:再)?(?:执行|写代码|派工|修改)|等我(?:确认|批准)|\b(?:stop|pause|cancel|review only|plan only|do not implement)\b)/i.test(
+        text,
+      )
+    )
+      deliver = false;
+    else if (
+      source.versions.some(v => v.messageId === row.id) &&
+      /(?:从零开始开发|完成.{0,15}(?:实际开发|实现|交付)|最终交付|\b(?:implement and test|build and deliver)\b)/i.test(
+        text,
+      )
+    )
+      deliver = true;
+  }
+  return deliver;
+}
+
 export function repairConfirmation(
   db: DatabaseSync,
   sessionId: string,

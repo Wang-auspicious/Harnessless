@@ -20,7 +20,11 @@ import {
   reviewBotByRole,
 } from './doc-review-annotations.ts';
 import {runConsistencyGate} from './doc-consistency-gate.ts';
-import {reviewBudgetExhausted} from './draft-document-gate.ts';
+import {
+  reviewNeedsDiagnosis,
+  reviewHold,
+  newDraftRejection,
+} from './draft-document-gate.ts';
 import {findingFile} from './review-scope.ts';
 import {verifiedSource} from './source-review.ts';
 
@@ -34,7 +38,19 @@ export function lastRepairDecision(workflow: Workflow) {
     if (round.requirementDigest !== last.requirementDigest) return;
     if (round.reviewStage !== last.reviewStage) continue;
     if (round.outcome === 'approved') return;
-    if (round.chiefDecision?.verdict === 'repair') return round;
+    if (round.chiefDecision?.verdict === 'repair') {
+      if (
+        round !== last &&
+        newDraftRejection(workflow.reviewRounds) &&
+        round.chiefDecision.findings.every(d =>
+          workflow.critiqueFindings.some(
+            f => f.id === d.id && f.status === 'resolved',
+          ),
+        )
+      )
+        return;
+      return round;
+    }
   }
   return;
 }
@@ -62,7 +78,10 @@ export function chiefReviewRequest(workflow: Workflow) {
     ) ||
     (round.reviewStage !== 'spec' && round.reviewStage !== 'tasks_and_test') ||
     lastRepairDecision(workflow) ||
-    (!reviewBudgetExhausted(workflow.reviewRounds) &&
+    ['explicit_limit', 'recovery_window'].includes(
+      reviewHold(workflow) ?? '',
+    ) ||
+    (!reviewNeedsDiagnosis(workflow.reviewRounds) &&
       !Object.values(round.authorEdits ?? {}).some(edit => edit.count >= 2))
   )
     return;
@@ -148,7 +167,7 @@ export function chiefReviewRequest(workflow: Workflow) {
     reviewDigest,
     verdicts: canAccept ? ['accept', 'repair'] : ['repair'],
     instructions:
-      'Chief only. Decide now. For each listed id provide a literal single-line quote (8-240 characters) from its current file and a reason addressing the counterexample. Give duplicate objections one consistent answer. Accept only if every objection is disproved. Otherwise direct one final targeted repair, then register and independently recheck. Do not add scope, documents or more discussion.',
+      'Chief only. Decide now. For each listed id provide a literal single-line quote (8-240 characters) from its current file and a reason addressing the counterexample. Give duplicate objections one consistent answer. Accept only if every objection is disproved. Otherwise direct one targeted repair on this snapshot, then register and independently recheck. Do not add scope, documents or more discussion.',
     findings: findings.map(f => ({
       id: f.id,
       annotationId: f.annotationId,

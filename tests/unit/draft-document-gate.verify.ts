@@ -5,7 +5,7 @@ import {
   checkDraftDocument,
   normalizeDraftHeader,
   newDraftRejection,
-  reviewBudgetExhausted,
+  reviewNeedsDiagnosis,
   reviewRepairCount,
 } from '../../src/main/spec-workflow/draft-document-gate.ts';
 test('only exact documents of the mutable change can use the Phase 1 gate', () => {
@@ -90,14 +90,14 @@ test('two distinct rejected repairs exhaust the same stage across partial receip
     3,
   );
   assert.equal(
-    reviewBudgetExhausted([
+    reviewNeedsDiagnosis([
       ...history,
       {...first, round: 11, documentDigest: 'c', requirementDigest: 'updated'},
     ]),
     false,
   );
   assert.equal(
-    reviewBudgetExhausted([
+    reviewNeedsDiagnosis([
       ...history,
       {...first, round: 11, documentDigest: 'c', panelComplete: false},
       {...first, round: 12, documentDigest: 'b'},
@@ -105,14 +105,14 @@ test('two distinct rejected repairs exhaust the same stage across partial receip
     false,
   );
   assert.equal(
-    reviewBudgetExhausted([
+    reviewNeedsDiagnosis([
       ...history,
       {...first, round: 11, documentDigest: 'c'},
     ]),
     true,
   );
   assert.equal(
-    reviewBudgetExhausted([
+    reviewNeedsDiagnosis([
       ...history,
       {...first, round: 11, outcome: 'approved'},
       {...first, round: 12, documentDigest: 'c'},
@@ -667,4 +667,54 @@ test('a scoped task revision preserves the DAG, unedited cards, and prior obliga
       revision.render({revisions: [{...options, steps: ['<!-- done -->']}]}),
     /metadata/,
   );
+});
+
+test('both councils can repair a new failure after a chief repair without resetting history on cosmetic edits or cycles', () => {
+  for (const reviewStage of ['spec', 'tasks_and_test'] as const) {
+    const rounds = ['first', 'second', 'third', 'fourth'].map((text, i) => ({
+      round: i + 1,
+      reviewStage,
+      outcome: 'changes_requested' as const,
+      requirementDigest: 'req',
+      documentDigest: text,
+      panelComplete: true,
+      baseline: [
+        {
+          file: reviewStage === 'spec' ? 'design.md' : 'tasks.md',
+          content: 'storage ' + text,
+        },
+      ],
+      diagnostics: {closed: 1, added: 1, changed: ['storage'], stalled: false},
+      ...(i === 2 ? {chiefDecision: {verdict: 'repair' as const}} : {}),
+    }));
+    assert.equal(newDraftRejection(rounds), true);
+    const last = rounds[3]!;
+    const next = (content: string, closed = 0) =>
+      newDraftRejection([
+        ...rounds,
+        {
+          ...last,
+          round: 5,
+          documentDigest: 'renamed',
+          baseline: [{...last.baseline[0]!, content}],
+          diagnostics: {...last.diagnostics, closed},
+        },
+      ]);
+    assert.equal(next('storage fourth。', 1), false);
+    assert.equal(next('storage first', 1), false);
+    assert.equal(next('storage new fallback'), true);
+    assert.equal(
+      newDraftRejection([
+        ...rounds,
+        ...[5, 6].map(round => ({
+          ...last,
+          round,
+          documentDigest: String(round),
+          baseline: [{...last.baseline[0]!, content: 'storage ' + round}],
+          diagnostics: {...last.diagnostics, closed: 0},
+        })),
+      ]),
+      false,
+    );
+  }
 });

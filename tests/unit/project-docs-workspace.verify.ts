@@ -346,6 +346,8 @@ test('ConsistencyGate enforces version lineage, REQ traceability, real-env tests
     const spec = readProjectDoc(ws, specPath).content;
     const heading = [
       '## REQ-ID 追踪',
+      '注册 REQ-ID 只作索引。',
+      '## REQ-ID 追踪索引',
       '| REQ-ID | Clause |',
       '| --- | --- |',
       '| REQ-01 | Refresh |',

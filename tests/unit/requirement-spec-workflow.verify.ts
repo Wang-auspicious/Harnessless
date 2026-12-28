@@ -3,6 +3,8 @@ import {
   currentCardCompilation,
   draftAuthorScope,
   nextDraftDocument,
+  reviewHold,
+  reviewRepairCount,
 } from '../../src/main/spec-workflow/draft-document-gate.ts';
 import {existingChange} from './existing-change.ts';
 import {chiefReviewRequest} from '../../src/main/spec-workflow/chief-review-decision.ts';
@@ -2108,5 +2110,175 @@ test('staged workflow skips stub dump, preserves specialist modular specs/tasks 
   } finally {
     db.close();
     await rm(scratch, {recursive: true, force: true});
+  }
+});
+
+test('Both review stages retain earlier chief repairs while closing independently verified regressions', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'hl-chief-review-'));
+  const workspacePath = join(root, 'project');
+  const host = new ForgeRuntime({
+    dataDir: join(root, 'state'),
+    seedDemoOnEmpty: false,
+  });
+  const db = host.store.db;
+  try {
+    mkdirSync(workspacePath);
+    const {session} = await host.master.onboardFolder({
+      folderPath: workspacePath,
+    });
+    existingChange(workspacePath, 'timer', ['Show remaining seconds']);
+    const botWorkspaces = new BotWorkspaceStore(root);
+    for (const id of [
+      'pm-analyst',
+      'architect-lead',
+      'independent-critic',
+      'qa-visual-verifier',
+    ]) {
+      botWorkspaces.update(id, {
+        primaryCli: 'pi',
+        model: 'opencode-go/glm-5.3-flash',
+        status: 'enabled',
+      });
+    }
+
+    const steps = [
+      'Clamp negative input',
+      'Keep zero steady',
+      'Reject missing time',
+      'Avoid stale timer',
+      'Restore after refresh',
+    ];
+    let file = '',
+      annotation = '',
+      quote = '',
+      issue = 0;
+    const botGroups = new BotGroupRuntime({
+      db,
+      botWorkspaces,
+      gateway: {} as never,
+      invokeMember: async ({bot}) => {
+        const vote = annotation
+          ? 'REVIEW_VOTE ' +
+            JSON.stringify({
+              id: annotation,
+              quote,
+              stance: 'agree',
+              note: 'The current correction resolves the previous case.',
+            }) +
+            '\n'
+          : '';
+        const report =
+          bot.id === 'independent-critic' && issue < steps.length - 1
+            ? '[BLOCKING] [' +
+              file +
+              '#L12] technical | REQ-01 | ' +
+              (quote || 'Show remaining seconds') +
+              ' | ' +
+              steps[issue] +
+              ' | Incorrect display | Observable regression | ' +
+              steps[issue] +
+              ' | ' +
+              steps[issue] +
+              ' | core-builder'
+            : 'APPROVE';
+        return {
+          modelLabel: 'pi · opencode-go/glm-5.3-flash',
+          text: vote + report,
+        };
+      },
+    });
+    const service = new SpecWorkflowService({db, botWorkspaces, botGroups});
+    let wf = await service.startWorkflow({
+      workspacePath,
+      changeId: 'timer',
+      repoId: session.repoId,
+      rawRequest: 'Show remaining seconds',
+    });
+    for (const reviewStage of ['spec', 'tasks_and_test'] as const) {
+      file = reviewStage === 'spec' ? 'spec.md' : 'test.md';
+      const path = join(workspacePath, 'docs/changes/timer', file);
+      annotation = '';
+      quote = '';
+      for (issue = 0; issue < steps.length; issue++) {
+        wf = await service.runBotGroupReview(wf.id, {
+          reviewStage,
+          botIds: [
+            'pm-analyst',
+            'architect-lead',
+            'independent-critic',
+            'qa-visual-verifier',
+          ],
+        });
+        const last = wf.reviewRounds.at(-1)!;
+        assert.equal(last.reviewStage, reviewStage);
+        if (issue === steps.length - 1) {
+          assert.equal(last.outcome, 'approved');
+          break;
+        }
+        assert.equal(last.outcome, 'changes_requested');
+        assert.equal(reviewRepairCount(wf.reviewRounds), issue);
+        assert.equal(reviewHold(wf), undefined);
+        if (issue === 2) {
+          for (const rawRequest of [
+            '自动修订最多两轮',
+            '最多修订 2 次',
+            'at most 2 revisions',
+          ]) {
+            const limited = {...wf, rawRequest};
+            assert.equal(reviewHold(limited), 'explicit_limit');
+            assert.equal(chiefReviewRequest(limited), undefined);
+          }
+        }
+        const blockers = wf.critiqueFindings.filter(
+          f => f.status === 'open' && f.severity === 'blocking',
+        );
+        assert.equal(blockers.length, 1);
+        const finding = blockers[0]!;
+        annotation = finding.annotationId!;
+        if (issue >= 2) {
+          const decision = chiefReviewRequest(wf);
+          assert.ok(decision);
+          wf = service.adjudicateTechnicalReview(wf.id, {
+            workflowId: wf.id,
+            reviewDigest: decision.dispatch.reviewDigest,
+            verdict: 'repair',
+            findings: [
+              {
+                id: finding.id,
+                quote,
+                reason: 'Reproduce and fix ' + steps[issue],
+              },
+            ],
+          });
+        }
+        quote = steps[issue] + ' on the current clock.';
+        writeFileSync(path, readFileSync(path, 'utf8') + '\n' + quote);
+        service.reviseWorkflow(wf.id, {resolveFindings: {[finding.id]: quote}});
+      }
+      assert.equal(
+        wf.reviewRounds.filter(
+          r =>
+            r.reviewStage === reviewStage &&
+            r.chiefDecision?.verdict === 'repair',
+        ).length,
+        2,
+      );
+      assert.equal(wf.freezeManifest, null);
+      assert.equal(listDocAnnotations(workspacePath).gate.openBlockingCount, 0);
+    }
+    assert.equal(wf.reviewRounds.length, 10);
+    const changed = join(workspacePath, 'docs/changes/timer/test.md');
+    writeFileSync(
+      changed,
+      readFileSync(changed, 'utf8') + '\nCheck reset after a second launch.',
+    );
+    const next = service.reviseWorkflow(wf.id, {});
+    assert.equal(next.status, 'drafting');
+    assert.throws(() => service.freezeApprovalRevision(wf.id));
+
+    assert.equal(wf.handedOffTaskIds.length, 0);
+  } finally {
+    await host.stop();
+    await rm(root, {recursive: true, force: true});
   }
 });

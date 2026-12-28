@@ -6,6 +6,7 @@ import {
   compactPlanIssues,
 } from './compact-acceptance.ts';
 import {draftScope} from './acceptance-draft.ts';
+import {sourceMessages} from './user-input.ts';
 import {findingFile} from './review-scope.ts';
 import {
   parseDocFrontmatter,
@@ -60,7 +61,7 @@ export function draftDocumentWorkflow<
   );
 }
 
-type ReviewHistory = readonly Pick<
+type ReviewHistory = readonly (Pick<
   RequirementSpecWorkflow['reviewRounds'][number],
   | 'reviewStage'
   | 'outcome'
@@ -69,9 +70,32 @@ type ReviewHistory = readonly Pick<
   | 'round'
   | 'requirementDigest'
   | 'panelComplete'
->[];
+> & {
+  baseline?: readonly {file: string; content: string}[];
+  diagnostics?: {closed: number; changed: readonly string[]; stalled: boolean};
+})[];
 
-const REVIEW_REPAIR_LIMIT = 2;
+const REVIEW_DIAGNOSTIC_THRESHOLD = 2;
+const MAX_RECOVERY_SNAPSHOTS = 8;
+
+function revisionCount(value: string) {
+  if (value === '两') return 2;
+  const digit = '零一二三四五六七八九十'.indexOf(value);
+  return digit < 0 ? Number(value) : digit;
+}
+
+function reviewContent(round: ReviewHistory[number]) {
+  if (!round.baseline?.length) return;
+  return sha256Canonical(
+    round.baseline.map(({file, content}) => [
+      file,
+      content
+        .replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '')
+        .replace(/\b(?:CRIT-R\d+-\d+|ANN-[\da-f]+)\b/gi, '')
+        .replace(/[\s\p{P}]/gu, ''),
+    ]),
+  );
+}
 
 function rejectionHistory(rounds: ReviewHistory) {
   const last = rounds.at(-1);
@@ -104,13 +128,73 @@ export function reviewRepairCount(rounds: ReviewHistory) {
   return rejectionHistory(rounds).repairs;
 }
 
-export function reviewBudgetExhausted(rounds: ReviewHistory) {
-  return reviewRepairCount(rounds) >= REVIEW_REPAIR_LIMIT;
+export function reviewNeedsDiagnosis(rounds: ReviewHistory) {
+  return reviewRepairCount(rounds) >= REVIEW_DIAGNOSTIC_THRESHOLD;
 }
 
 export function newDraftRejection(rounds: ReviewHistory) {
   const {fresh, repairs} = rejectionHistory(rounds);
-  return fresh && repairs < REVIEW_REPAIR_LIMIT;
+  if (!fresh) return false;
+  const last = rounds.at(-1)!;
+  const history = rounds.filter(
+    r =>
+      r.reviewStage === last.reviewStage && r.outcome === 'changes_requested',
+  );
+  const key = reviewContent(last);
+  if (key && history.slice(0, -1).some(r => reviewContent(r) === key))
+    return false;
+  if (repairs < REVIEW_DIAGNOSTIC_THRESHOLD) return true;
+  const evidence = last.diagnostics;
+  if (
+    !key ||
+    !evidence ||
+    !last.panelComplete ||
+    !evidence.changed.length ||
+    evidence.stalled
+  )
+    return false;
+  // One changed approach after a failed fix. Further work needs an independent closure.
+  return evidence.closed > 0 || (history.at(-2)?.diagnostics?.closed ?? 0) > 0;
+}
+
+export function reviewHold(workflow: RequirementSpecWorkflow) {
+  const last = workflow.reviewRounds.at(-1);
+  if (!last || last.outcome !== 'changes_requested' || workflow.freezeManifest)
+    return;
+  const history = workflow.reviewRounds.filter(
+    r =>
+      r.reviewStage === last.reviewStage && r.outcome === 'changes_requested',
+  );
+  const limits = sourceMessages(workflow).flatMap(({text}) =>
+    Array.from(
+      text.matchAll(
+        /修订(?:次数)?(?:最多|不得超过|上限(?:为)?)\s*(\d+|[零一二两三四五六七八九十])\s*(?:次|轮)|(?:最多|至多)\s*(?:自动)?修订\s*(\d+|[零一二两三四五六七八九十])\s*(?:次|轮)|(?:最多|至多)\s*(\d+|[零一二两三四五六七八九十])\s*(?:次|轮)(?:自动)?修订|(?:at most|max(?:imum)?(?: of)?)\s*(\d+)\s+(?:review )?revisions?\b/gi,
+      ),
+      m => revisionCount((m[1] ?? m[2] ?? m[3] ?? m[4])!),
+    ),
+  );
+  if (history.length - 1 >= Math.min(...limits)) return 'explicit_limit';
+  if (history.length >= MAX_RECOVERY_SNAPSHOTS) return 'recovery_window';
+  if (!reviewNeedsDiagnosis(workflow.reviewRounds)) return;
+  if (!newDraftRejection(workflow.reviewRounds)) return 'no_progress';
+  const open = workflow.critiqueFindings.filter(
+    f => f.status === 'open' && f.severity === 'blocking',
+  );
+  if (
+    !open.length ||
+    open.some(
+      f =>
+        !f.annotationId ||
+        /\bVETO\b/i.test(f.summary) ||
+        (!f.contract &&
+          !last.diagnostics?.invalid.includes(
+            f.authorBotId + ':contract:' + f.id,
+          )),
+    )
+  )
+    return 'missing_evidence';
+
+  return;
 }
 
 export function draftInputs(workflow: RequirementSpecWorkflow, target: string) {
@@ -129,7 +213,10 @@ export function draftInputs(workflow: RequirementSpecWorkflow, target: string) {
     if (name.startsWith('tasks/')) return false;
     if (name === 'tasks.md') return rel.startsWith('tasks/');
     if (rel === 'prd.md') return name === 'proposal.md';
-    if (rel === 'design.md') return ['proposal.md', 'prd.md'].includes(name);
+    if (rel === 'design.md')
+      return (
+        ['proposal.md', 'prd.md'].includes(name) || name.startsWith('specs/')
+      );
     return true;
   });
 }
@@ -196,7 +283,8 @@ export function currentCardCompilation(
     !/^[a-f0-9]{64}$/.test(digest) ||
     decision === 'pending' ||
     decision === 'pause' ||
-    (reviewBudgetExhausted(workflow.reviewRounds) &&
+    reviewHold(workflow) === 'explicit_limit' ||
+    (reviewHold(workflow) &&
       workflow.reviewRounds.at(-1)?.chiefDecision?.verdict !== 'repair' &&
       decision !== 'repair-once')
   )
@@ -362,6 +450,7 @@ export function draftAuthorScope(
   if (files.length !== 1 || !draftDocumentWorkflow([workflow], files))
     return false;
   const last = workflow.reviewRounds?.at(-1);
+  if (last && reviewHold(workflow) === 'explicit_limit') return false;
   if (
     workflow.status === 'changes_requested' &&
     last?.chiefDecision?.verdict === 'repair' &&

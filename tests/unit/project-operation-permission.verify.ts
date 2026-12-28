@@ -350,6 +350,37 @@ test('project authority survives reopening and each dispatch observes revocation
       ],
     };
     assert.ok(auto.consume('spec_workflow_run', ground));
+    const owned = {
+      action: 'ground',
+      repoId: repo.id,
+      changeId: 'demo',
+      description: 'create',
+      rawRequest: 'display only',
+    };
+    assert.ok(
+      auto.consume(
+        'spec_workflow_run',
+        auto.normalizeDispatch('spec_workflow_run', owned),
+      ),
+    );
+    assert.throws(
+      () =>
+        auto.normalizeDispatch('spec_workflow_run', {
+          ...owned,
+          repoId: 'other',
+        }),
+      /repoId/,
+    );
+    assert.equal(
+      auto.consume(
+        'spec_workflow_run',
+        auto.normalizeDispatch('spec_workflow_run', {
+          ...owned,
+          runtimeEnvSetup: 'npm install',
+        }),
+      ),
+      false,
+    );
     const invalidAssignment = {
       repoId: repo.id,
       botId: 'pm-analyst',
@@ -362,6 +393,16 @@ test('project authority survives reopening and each dispatch observes revocation
         repoId: 'outside',
       }),
     );
+    for (const changeId of ['中文标题', '../outside', 'x', 'a..b']) {
+      assert.throws(
+        () =>
+          auto.normalizeDispatch('spec_workflow_run', {
+            action: 'ground',
+            changeId,
+          }),
+        /changeId/,
+      );
+    }
     const premature = {...ground, acceptancePlan: {criteria: [], policy: {}}};
     assert.throws(
       () => auto.normalizeDispatch('spec_workflow_run', premature),

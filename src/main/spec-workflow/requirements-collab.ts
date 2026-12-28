@@ -1,6 +1,14 @@
 import {previousNativeSelection} from '../session/previous-native-selection.ts';
 import {currentRepository} from '../persistence/project-identity.ts';
-import {sessionWorkflowScope} from '../session/workflow-scope.ts';
+import {requestedDelivery} from './user-input.ts';
+import {
+  currentSpecificationApproved,
+  reviewDocuments,
+} from './change-package-documents.ts';
+import {
+  inWorkflowScope,
+  sessionWorkflowScope,
+} from '../session/workflow-scope.ts';
 import {availableWorkflow} from './spec-workflow-store.ts';
 import type {RequirementSpecWorkflow as StoredWorkflow} from '../../shared/spec-workflow.ts';
 import type {BotGroupMessage} from '../../shared/bot-group.ts';
@@ -2557,6 +2565,233 @@ export class RequirementsCollabEngine {
     return 0;
   }
 
+  queueDecision(
+    sessionId: string,
+    entryId: string,
+    choice: {optionId?: string; label?: string; rationale?: string},
+    composerRun?: ConversationRunOptions,
+  ) {
+    return this.store.atomic(() => {
+      const journal = this.chief.journalStore;
+      const prompt = journal.getEntryById(entryId);
+      if (
+        !prompt ||
+        prompt.sessionId !== sessionId ||
+        prompt.kind !== 'decision_prompt'
+      )
+        return null;
+      if (
+        prompt.supersededByAttemptId !== null ||
+        !['pending', 'resolved'].includes(prompt.status)
+      )
+        throw new ForgeError('CONFLICT', 'Decision no longer active', 409);
+      const result = journal.resolveDecisionEntry(sessionId, entryId, {
+        ...choice,
+        decidedBy: 'user',
+      });
+      if (!result || result.alreadyResolved) return result;
+      if (
+        choice.optionId &&
+        Array.isArray(prompt.payload.options) &&
+        !prompt.payload.options.some(o =>
+          typeof o === 'string'
+            ? o === choice.optionId
+            : (o?.id ?? o?.optionId) === choice.optionId,
+        )
+      )
+        throw new ForgeError(
+          'VALIDATION_ERROR',
+          'Unknown decision option',
+          400,
+        );
+      const {channelId, payload} = result;
+      if (!this.listChannels(sessionId).some(c => c.id === channelId))
+        throw new ForgeError(
+          'CONFLICT',
+          'Decision channel no longer active',
+          409,
+        );
+      if (typeof payload.workflowId === 'string') {
+        const session = this.store.v4.getSessionOrThrow(sessionId);
+        const row = this.db
+          .prepare('SELECT record_json FROM req_spec_workflows WHERE id=?')
+          .get(payload.workflowId);
+        const wf: StoredWorkflow | undefined =
+          row && JSON.parse(String(row.record_json));
+        if (
+          !wf ||
+          !availableWorkflow(wf) ||
+          !inWorkflowScope(this.store, sessionId, session.repoId)(wf) ||
+          wf.repoId !== session.repoId ||
+          workspacePathKey(wf.workspacePath) !==
+            workspacePathKey(session.workspacePath) ||
+          (wf.userInput &&
+            (wf.userInput.sessionId !== sessionId ||
+              wf.userInput.channelId !== channelId)) ||
+          (payload.repairRound &&
+            (wf.freezeManifest ||
+              wf.status !== 'changes_requested' ||
+              wf.reviewRounds.at(-1)?.round !== payload.repairRound))
+        )
+          throw new ForgeError('CONFLICT', 'Decision workflow changed', 409);
+      }
+      const content = [
+        '决策确认：' + String(payload.chosenLabel),
+        payload.question ? '问题：' + String(payload.question) : '',
+        payload.reviewerSignature
+          ? '审阅署名：' + String(payload.reviewerSignature)
+          : choice.rationale
+            ? '补充说明：' + choice.rationale
+            : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+      const post = this.insertPost({
+        sessionId,
+        channelId,
+        parentPostId: null,
+        authorId: 'human',
+        authorName: 'You',
+        authorKind: 'human',
+        authorAvatar: 'human',
+        authorColor: '#141413',
+        modelLabel: 'Human Lead',
+        content,
+        attachments: [],
+      });
+      if (composerRun)
+        this.db
+          .prepare(
+            'INSERT INTO v4_post_run_options(post_id,options_json) VALUES (?,?)',
+          )
+          .run(post.id, JSON.stringify(composerRun));
+      const entry = journal.upsertStreamItem({
+        sessionId,
+        channelId,
+        turnId: post.id,
+        attemptId: 0,
+        kind: 'user_message',
+        itemKey: buildJournalItemKey('user_message', post.id),
+        status: 'completed',
+        payload: {
+          postId: post.id,
+          authorName: post.authorName,
+          content,
+          attachments: [],
+          decisionEntryId: entryId,
+        },
+      });
+      this.enqueueUnread({
+        sessionId,
+        channelId,
+        postId: post.id,
+        targetAgentId: 'chief-supervisor',
+        targetAgentName: '管家',
+        fromAuthor: post.authorName,
+        summary: content.slice(0, 140),
+      });
+      this.store.afterCommit(() =>
+        this.publish({type: 'session.journal.entry', sessionId, entry}),
+      );
+      return result;
+    });
+  }
+
+  resumeInterruptedReviews(turns: readonly SessionTurnSnapshot[]) {
+    for (const turn of turns) {
+      try {
+        const {sessionId, channelId, sourcePostId, turnId, attemptId} = turn;
+        const journal = this.chief.journalStore;
+        if (
+          turn.errorKind !== 'runtime_restarted' ||
+          attemptId !== 1 ||
+          turnId !== sourcePostId ||
+          journal.getTurn(turnId)?.state !== 'interrupted' ||
+          this.chief.turnMachine.getActiveTurn(sessionId, channelId) ||
+          journal.pendingDecisions(sessionId, channelId).length
+        )
+          continue;
+        const entries = journal.listTurnEntries(turnId, attemptId);
+        const last = entries.findLast(e =>
+          ['tool_call', 'native_prompt', 'decision_prompt'].includes(e.kind),
+        );
+        const input = last?.payload.input as
+          {action?: string; workflowId?: string} | undefined;
+        if (
+          last?.kind !== 'tool_call' ||
+          last.payload.tool !== 'spec_workflow_run' ||
+          input?.action !== 'review' ||
+          !input.workflowId
+        )
+          continue;
+        const session = this.store.v4.getSessionOrThrow(sessionId);
+        const repo = this.store.getRepository(session.repoId);
+        if (
+          session.sessionKind !== 'workspace' ||
+          session.permissionMode !== 'auto' ||
+          !repo ||
+          !currentRepository(this.store, repo)
+        )
+          continue;
+        const row = this.db
+          .prepare(
+            'SELECT record_json FROM req_spec_workflows WHERE id=? AND workspace_path=?',
+          )
+          .get(input.workflowId, session.workspacePath);
+        if (!row) continue;
+        const wf: StoredWorkflow = JSON.parse(String(row.record_json));
+        const r = wf.reviewRounds.at(-1);
+        if (
+          !r ||
+          r.outcome !== 'approved' ||
+          !r.panelComplete ||
+          r.startedAt < last.createdAt ||
+          r.completedAt > last.updatedAt ||
+          wf.repoId !== session.repoId ||
+          wf.userInput?.sessionId !== sessionId ||
+          wf.userInput.channelId !== channelId ||
+          wf.pendingReview ||
+          wf.pendingAnnotationFreeze ||
+          !['drafting', 'awaiting_human'].includes(wf.status) ||
+          !inWorkflowScope(this.store, sessionId, session.repoId)(wf) ||
+          !availableWorkflow(wf) ||
+          !requestedDelivery(this.db, wf, sourcePostId) ||
+          !currentSpecificationApproved(wf) ||
+          sha256Canonical(reviewDocuments(wf)) !== r.documentDigest
+        )
+          continue;
+        this.retrySessionTurn(sessionId, {noticePostId: sourcePostId});
+      } catch (error) {
+        console.error('Unable to restore interrupted review', error);
+      }
+    }
+  }
+
+  resumeQueuedDecisions(sessionId?: string) {
+    const rows = this.db
+      .prepare(
+        `SELECT q.session_id,q.channel_id,q.post_id FROM v4_collab_unread_queue q
+      JOIN v4_visible_channel_posts p ON p.id=q.post_id AND p.session_id=q.session_id AND p.channel_id=q.channel_id
+      JOIN session_journal_entries j ON j.turn_id=q.post_id AND j.session_id=q.session_id AND j.channel_id=q.channel_id
+      JOIN session_journal_entries d ON d.entry_id=json_extract(j.payload_json,'$.decisionEntryId') AND d.session_id=j.session_id AND d.channel_id=j.channel_id
+      WHERE j.kind='user_message' AND d.kind='decision_prompt' AND d.status='resolved' AND d.superseded_by_attempt_id IS NULL
+      AND NOT EXISTS(SELECT 1 FROM v4_visible_channel_posts later WHERE later.session_id=p.session_id AND later.channel_id=p.channel_id AND later.rowid>p.rowid AND later.author_kind='human' AND NOT EXISTS(
+      SELECT 1 FROM session_journal_entries z WHERE z.turn_id=later.id AND z.kind='user_message' AND json_extract(z.payload_json,'$.decisionEntryId') IS NOT NULL))
+      AND q.target_agent_id='chief-supervisor' AND q.status='queued' AND (? IS NULL OR q.session_id=?)
+      AND NOT EXISTS(SELECT 1 FROM session_turns t WHERE t.turn_id=q.post_id)
+      ORDER BY q.rowid`,
+      )
+      .all(sessionId ?? null, sessionId ?? null);
+    for (const row of rows) {
+      const id = String(row.session_id);
+      if (this.chief.turnMachine.getActiveTurn(id, String(row.channel_id)))
+        continue;
+      void this.drainUnreadQueue(id, String(row.post_id)).catch(error =>
+        console.error('Decision delivery failed', error),
+      );
+    }
+  }
+
   private enqueueUnread(input: {
     readonly sessionId: string;
     readonly channelId: string;
@@ -3287,6 +3522,7 @@ export class RequirementsCollabEngine {
       return 0;
     } finally {
       this.chief.turnMachine.releaseAttempt(turnId, attemptId);
+      this.resumeQueuedDecisions(session.id);
     }
   }
 

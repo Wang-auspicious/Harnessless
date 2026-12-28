@@ -176,6 +176,53 @@ export function codingBudget(db: DatabaseSync, task: string) {
   const state = budgetState(rows, total);
   const last = rows.at(-1)!;
   if (
+    state.reason === 'NO_PROGRESS' &&
+    state.remaining[state.lane] &&
+    last.failure === 'protocol' &&
+    rows.at(-2)?.failure === 'protocol' &&
+    rows.filter(r => r.failure === 'protocol').length === 2
+  ) {
+    const progress = db
+      .prepare(
+        `SELECT json_extract(first.last_failure,'$.reason') previous,json_extract(second.last_failure,'$.reason') current
+      FROM orch_dispatches first
+      JOIN orch_dispatches second ON first.task_id=second.task_id
+        AND first.run_id=second.run_id
+        AND first.attempt_number+1=second.attempt_number
+      JOIN orch_coding_budget a ON a.dispatch=first.id
+      JOIN orch_coding_budget b ON b.dispatch=second.id
+        AND (a.project,a.workflow,a.card,a.fingerprint,a.owner,a.lane)=(b.project,b.workflow,b.card,b.fingerprint,b.owner,b.lane)
+      WHERE first.id=?
+        AND second.id=?
+        AND first.status='failed'
+        AND second.status='failed'
+        AND first.capability_revoked_at IS NOT NULL
+        AND second.capability_revoked_at IS NOT NULL
+        AND a.candidate IS NULL
+        AND b.candidate IS NULL
+        AND a.grant_reason IS NULL
+        AND b.grant_reason IS NULL
+        AND json_valid(first.last_failure)
+        AND json_valid(second.last_failure)`,
+      )
+      .get(rows.at(-2)!.dispatch, last.dispatch);
+    if (
+      typeof progress?.previous === 'string' &&
+      /^(?:未能应用本次修改：|Could not apply the scoped edit: )?INVALID_EDIT_FORMAT: invalid JSON。?$/.test(
+        progress.previous,
+      ) &&
+      typeof progress.current === 'string' &&
+      /^(?:未能应用本次修改：|Could not apply the scoped edit: )?INVALID_EDIT_FORMAT: Missing required CREATE entry for [\w./-]+\. Supply complete content\. The file is intentionally absent\.。?$/.test(
+        progress.current,
+      )
+    )
+      return {
+        ...state,
+        reason: null,
+        protocolProgress: 'missing_create' as const,
+      };
+  }
+  if (
     state.reason === 'MANUAL_DIAGNOSIS' &&
     last.failure === 'blocked' &&
     !last.candidate &&
@@ -1180,6 +1227,12 @@ export function recoveryStep(
   error: string,
   candidate: boolean,
 ) {
+  if (
+    category === 'protocol' &&
+    !candidate &&
+    error.includes('INVALID_EDIT_FORMAT: Missing required CREATE entry for ')
+  )
+    return '编辑协议已识别缺失的新文件。逐项核对当前授权文件中标记为空的目标，补齐完整新文件，保持已有测试及只读输入不变。';
   if (
     category === 'protocol' &&
     !candidate &&

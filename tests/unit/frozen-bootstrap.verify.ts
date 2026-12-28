@@ -488,6 +488,15 @@ test('a formal bootstrap cannot publish local-only builds or detach test owners 
   const check = (md: string, formal = true) =>
     bootstrapTaskIssues(md, parseTasksMarkdown(md).tasks, formal);
   assert.deepEqual(check(plan), []);
+  const missing = plan.replace(
+    'tests/b.spec.mjs -->',
+    'tests/b.spec.mjs -->\n  - Connect <link rel="stylesheet" href="./theme.css">',
+  );
+  assert.match(check(missing).join(' '), /1\.1\.2.*theme\.css.*owner/);
+  assert.deepEqual(
+    check(missing.replace('scope:index.html,', 'scope:index.html,theme.css,')),
+    [],
+  );
   const lock = plan.replace('package.json,', 'package.json,package-lock.json,');
   assert.match(
     check(lock).join(' '),
@@ -503,6 +512,15 @@ test('a formal bootstrap cannot publish local-only builds or detach test owners 
       plan.replace('deps:1.1.2 scope:README.md', 'deps:1.1.3 scope:README.md'),
     ).join(' '),
     /dependency cycle/,
+  );
+  assert.match(
+    check(
+      concurrent.replace(
+        'scope:index.html verify:',
+        'scope:INDEX.html verify:',
+      ),
+    ).join(' '),
+    /unordered writes/,
   );
   const singular = plan.replaceAll('tests/a.test.mjs', 'test/a.test.mjs');
   assert.deepEqual(check(singular), []);
