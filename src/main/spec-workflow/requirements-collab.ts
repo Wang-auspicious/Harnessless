@@ -2565,6 +2565,36 @@ export class RequirementsCollabEngine {
     return 0;
   }
 
+  private decisionScopeMatches(
+    sessionId: string,
+    channelId: string,
+    workflowId: unknown,
+    repairRound: unknown,
+  ) {
+    if (typeof workflowId !== 'string') return true;
+    const session = this.store.v4.getSessionOrThrow(sessionId);
+    const row = this.db
+      .prepare('SELECT record_json FROM req_spec_workflows WHERE id=?')
+      .get(workflowId);
+    const wf: StoredWorkflow | undefined =
+      row && JSON.parse(String(row.record_json));
+    return !(
+      !wf ||
+      !availableWorkflow(wf) ||
+      !inWorkflowScope(this.store, sessionId, session.repoId)(wf) ||
+      wf.repoId !== session.repoId ||
+      workspacePathKey(wf.workspacePath) !==
+        workspacePathKey(session.workspacePath) ||
+      (wf.userInput &&
+        (wf.userInput.sessionId !== sessionId ||
+          wf.userInput.channelId !== channelId)) ||
+      (repairRound &&
+        (wf.freezeManifest ||
+          wf.status !== 'changes_requested' ||
+          wf.reviewRounds.at(-1)?.round !== repairRound))
+    );
+  }
+
   queueDecision(
     sessionId: string,
     entryId: string,
@@ -2611,30 +2641,15 @@ export class RequirementsCollabEngine {
           'Decision channel no longer active',
           409,
         );
-      if (typeof payload.workflowId === 'string') {
-        const session = this.store.v4.getSessionOrThrow(sessionId);
-        const row = this.db
-          .prepare('SELECT record_json FROM req_spec_workflows WHERE id=?')
-          .get(payload.workflowId);
-        const wf: StoredWorkflow | undefined =
-          row && JSON.parse(String(row.record_json));
-        if (
-          !wf ||
-          !availableWorkflow(wf) ||
-          !inWorkflowScope(this.store, sessionId, session.repoId)(wf) ||
-          wf.repoId !== session.repoId ||
-          workspacePathKey(wf.workspacePath) !==
-            workspacePathKey(session.workspacePath) ||
-          (wf.userInput &&
-            (wf.userInput.sessionId !== sessionId ||
-              wf.userInput.channelId !== channelId)) ||
-          (payload.repairRound &&
-            (wf.freezeManifest ||
-              wf.status !== 'changes_requested' ||
-              wf.reviewRounds.at(-1)?.round !== payload.repairRound))
+      if (
+        !this.decisionScopeMatches(
+          sessionId,
+          channelId,
+          payload.workflowId,
+          payload.repairRound,
         )
-          throw new ForgeError('CONFLICT', 'Decision workflow changed', 409);
-      }
+      )
+        throw new ForgeError('CONFLICT', 'Decision workflow changed', 409);
       const content = [
         '决策确认：' + String(payload.chosenLabel),
         payload.question ? '问题：' + String(payload.question) : '',
@@ -3536,7 +3551,8 @@ export class RequirementsCollabEngine {
     const isEn = explicitIsEn ?? this.isSessionEnglish(sessionId);
     const queued = this.db
       .prepare(
-        `SELECT q.id, q.channel_id, q.post_id, q.target_agent_id, q.summary,
+        `SELECT q.id, q.channel_id, q.post_id, q.target_agent_id, q.summary, (SELECT json_extract(j.payload_json,'$.decisionEntryId') FROM session_journal_entries j
+                 WHERE j.turn_id=p.id AND j.session_id=q.session_id AND j.channel_id=q.channel_id AND j.kind='user_message' AND j.attempt_id=0 LIMIT 1) AS decision_entry_id,
                 p.parent_post_id, p.content, p.attachments_json, run.options_json AS composer_options
          FROM v4_collab_unread_queue q
          JOIN v4_visible_channel_posts p ON p.id = q.post_id AND p.session_id = q.session_id
@@ -3560,6 +3576,7 @@ export class RequirementsCollabEngine {
           id: str(row, 'id'),
           channelId: str(row, 'channel_id'),
           postId,
+          decisionEntryId: nullableStr(row, 'decision_entry_id'),
           composerRun: row.composer_options
             ? parseJson<ConversationRunOptions>(
                 String(row.composer_options),
@@ -3590,6 +3607,24 @@ export class RequirementsCollabEngine {
     for (const item of queued) {
       const agent = this.resolveAgent(item.targetAgentId);
       if (!agent && item.targetAgentId !== 'chief-supervisor') continue;
+      if (item.decisionEntryId) {
+        const d = this.chief.journalStore.getEntryById(item.decisionEntryId);
+        if (
+          !d ||
+          d.kind !== 'decision_prompt' ||
+          d.status !== 'resolved' ||
+          d.supersededByAttemptId !== null ||
+          d.sessionId !== sessionId ||
+          d.channelId !== item.channelId ||
+          !this.decisionScopeMatches(
+            sessionId,
+            d.channelId,
+            d.payload.workflowId,
+            d.payload.repairRound,
+          )
+        )
+          continue;
+      }
       const claim = this.db
         .prepare(
           "UPDATE v4_collab_unread_queue SET status = 'processing' WHERE id = ? AND status = 'queued'",

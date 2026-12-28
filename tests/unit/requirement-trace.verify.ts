@@ -387,6 +387,34 @@ test('source decisions, atomic coverage and evidence are bound to the original p
       acceptancePlanBlock(revision.render({...patch, suites: []})),
       w.acceptancePlan,
     );
+    const supplemental = revision.render({
+      ...patch,
+      suites: [
+        {
+          ...suite,
+          name: 'Queue/Browser',
+          framework: 'playwright',
+          level: 'acceptance',
+          files: ['tests/queue.spec.mjs'],
+          cases: [{id: 'AC-01', title: 'retains slots on reload'}],
+        },
+      ],
+    });
+    assert.deepEqual(acceptancePlanBlock(supplemental), {
+      ...w.acceptancePlan,
+      policy: {
+        ...w.acceptancePlan.policy,
+        tasks: {
+          ...w.acceptancePlan.policy.tasks,
+          'Queue/Browser': {
+            framework: 'playwright',
+            level: 'acceptance',
+            files: ['tests/queue.spec.mjs'],
+            acceptanceCases: {'AC-01': 'retains slots on reload'},
+          },
+        },
+      },
+    });
     const updated = revision.render(patch);
     assert.ok(updated.startsWith(header + 'Updated checks\n'));
     assert.deepEqual(acceptancePlanBlock(updated), w.acceptancePlan);
@@ -508,6 +536,14 @@ test('source decisions, atomic coverage and evidence are bound to the original p
     };
     const mixed = {...reviewed, critiqueFindings: [finding, crossReference]};
     assert.deepEqual([...disputedChecks(mixed)], [['AC-01', 'REQ-01']]);
+    const allowed = (schema: Record<string, unknown>) =>
+      JSON.parse(JSON.stringify(schema)).properties.conditions;
+    assert.equal(allowed(revision.schema).maxItems, 0);
+    assert.deepEqual(
+      allowed(acceptanceRevision(mixed, content)!.schema).items.properties.id
+        .enum,
+      ['AC-01'],
+    );
     assert.throws(
       () =>
         acceptanceRevision(mixed, content)!.render({
@@ -860,6 +896,14 @@ test('a workspace decision commits one durable chief queue item with the vote, i
       requestedDelivery(host.store.db, wf, String(rows[0]?.id)),
       true,
     );
+    const key = 'workflow-scope:' + session.id;
+    const originalScope = host.store.getMeta(key);
+    host.store.setMeta(key, {postId: 'different', workflowId: 'other'});
+    host.master.collab.resumeQueuedDecisions();
+    const held = host.store.db
+      .prepare('SELECT status FROM v4_collab_unread_queue WHERE post_id=?')
+      .get(String(rows[0]?.id))?.status;
+    host.store.setMeta(key, originalScope ?? null);
     host.master.collab.resumeQueuedDecisions();
     host.master.collab.resumeQueuedDecisions();
     assert.equal(
@@ -875,6 +919,33 @@ test('a workspace decision commits one durable chief queue item with the vote, i
         )
         .get(session.id)?.n,
       2,
+    );
+    const legacy = host.master.sessionRunner.journalStore.upsertStreamItem({
+      sessionId: session.id,
+      channelId,
+      turnId: 'legacy',
+      attemptId: 1,
+      kind: 'decision_prompt',
+      itemKey: 'legacy',
+      status: 'resolved',
+      payload: {
+        workflowId: wf.id,
+        repairRound: 3,
+        decidedBy: 'user',
+        chosenLabel: '暂停',
+        chosenOptionId: 'pause',
+        question: '追加？',
+      },
+    });
+    assert.equal(legacy.status, 'resolved');
+    const pause = await host.master.collab.postToChannel(session.id, {
+      channelId,
+      content: '决策确认：暂停\n问题：追加？',
+      allowCli: false,
+    });
+    assert.deepEqual(
+      [held, requestedDelivery(host.store.db, wf, pause.post.id)],
+      ['queued', false],
     );
     const stop = await host.master.collab.postToChannel(session.id, {
       channelId,

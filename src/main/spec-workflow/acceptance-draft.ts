@@ -26,7 +26,10 @@ import {
 } from './compact-acceptance.ts';
 import {requireTrace, extractAtoms} from './requirement-trace.ts';
 import {reviewToken} from './source-review.ts';
-import {suiteIssues} from '../verification/testing/qa-lead.ts';
+import {
+  readJointTestPolicy,
+  suiteIssues,
+} from '../verification/testing/qa-lead.ts';
 import type {ForgeStore} from '../persistence/database.ts';
 import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
 import {ForgeError} from '../../shared/errors.ts';
@@ -541,48 +544,53 @@ export function inheritDraftCoverage(before: string, after: string) {
 
 const ac = dslString(64, 1, /^AC-[A-Za-z0-9][\w.-]*$/);
 const condition = dslString(1000, 1);
-const planRevision = dslObject({
-  narrative: dslString(64000, 1),
-  conditions: dslArray(dslObject({id: ac, condition}), 0, 100),
-  additions: dslArray(
-    dslObject({
-      id: ac,
-      condition,
-      taskId: dslString(80, 1),
-      requirementId: dslString(80, 1),
-      sourceIds: dslArray(
-        dslString(
-          80,
+const planRevision = (allowed?: string[]) =>
+  dslObject({
+    narrative: dslString(64000, 1),
+    conditions: dslArray(
+      dslObject({id: allowed?.length ? dslChoice(...allowed) : ac, condition}),
+      0,
+      allowed?.length ?? 100,
+    ),
+    additions: dslArray(
+      dslObject({
+        id: ac,
+        condition,
+        taskId: dslString(80, 1),
+        requirementId: dslString(80, 1),
+        sourceIds: dslArray(
+          dslString(
+            80,
+            1,
+            /^(S[1-9]\d*\.[1-9]\d*|U[1-9]\d*\.[1-9]\d*\.[1-9]\d*)$/,
+          ),
           1,
-          /^(S[1-9]\d*\.[1-9]\d*|U[1-9]\d*\.[1-9]\d*\.[1-9]\d*)$/,
+          512,
         ),
-        1,
-        512,
-      ),
-      required: dslBoolean,
-      kind: dslChoice(...acceptanceKinds),
-    }),
-    0,
-    100,
-  ),
-  suites: dslArray(
-    dslObject({
-      name: dslString(120, 1, /^[\w.-]+\/[\w.-]+$/),
-      framework: dslChoice('node', 'playwright'),
-      level: dslChoice(
-        'unit',
-        'integration',
-        'system',
-        'acceptance',
-        'regression',
-      ),
-      files: dslArray(dslString(200, 1), 1, 20),
-      cases: dslArray(dslObject({id: ac, title: dslString(250, 1)}), 0, 100),
-    }),
-    0,
-    40,
-  ),
-});
+        required: dslBoolean,
+        kind: dslChoice(...acceptanceKinds),
+      }),
+      0,
+      100,
+    ),
+    suites: dslArray(
+      dslObject({
+        name: dslString(120, 1, /^[\w.-]+\/[\w.-]+$/),
+        framework: dslChoice('node', 'playwright'),
+        level: dslChoice(
+          'unit',
+          'integration',
+          'system',
+          'acceptance',
+          'regression',
+        ),
+        files: dslArray(dslString(200, 1), 1, 20),
+        cases: dslArray(dslObject({id: ac, title: dslString(250, 1)}), 0, 100),
+      }),
+      0,
+      40,
+    ),
+  });
 
 export function acceptanceRevision(w: RequirementSpecWorkflow, text: string) {
   if (!draftScope(w) || !w.acceptancePlan) return;
@@ -623,8 +631,9 @@ export function acceptanceRevision(w: RequirementSpecWorkflow, text: string) {
   )
     return;
   const {ids: disputed, corrections: requested} = conditionReview(w);
+  const schema = planRevision([...disputed.keys()]).json;
   return {
-    schema: planRevision.json,
+    schema,
     instructions:
       'Include a Runtime Environment section (运行环境), working directory and concrete setup for the verification commands. ' +
       (requested.size
@@ -638,10 +647,10 @@ export function acceptanceRevision(w: RequirementSpecWorkflow, text: string) {
       'Revise the existing QA draft as structured JSON. Author the complete Markdown narrative without YAML or an acceptance-plan block. Include exact verification commands, independent responsibilities, executable assertions and evidence. The host preserves the header, IDs, original source links, all registered criteria and policy settings. Supply conditions only for disputed AC IDs ' +
       JSON.stringify([...disputed.keys()]) +
       '. For each disputed machine assertion put the full strengthened condition in conditions. A narrative change alone leaves the executable contract unchanged. Keep each existing test title verbatim. A title is a stable lookup key, not a description to rewrite. If a separate test is needed, add a new required criterion and bind the new title to its new ID. An AC can have additional checks in downstream integration suites for the same requirement. Use [] when unchanged. For a new obligation add an explicit criterion with sourceIds under additions, otherwise []. Omitted suites are inherited unchanged. Return only changed suites under their exact names, framework and level with the current task file paths. The host retains their original AC mappings and titles in each suite. Use cases:[] for no additions; list only additional checks with exact IDs and test titles. Additional Module/Name suites may have empty cases for supplementary checks. Map ui only to Playwright. Retain legacy human_visual entries as context only. Use executable assertions for new acceptance checks. Never add a manual replay, screenshot or recording requirement. Do not move or rename existing assertions. Never invent evidence. No tools. Schema: ' +
-      JSON.stringify(planRevision.json),
+      JSON.stringify(schema),
     render(raw: unknown) {
       const {narrative, conditions, additions, suites} =
-        planRevision.parse(raw);
+        planRevision().parse(raw);
       if (
         /^---\s*$/m.test(narrative.split('\n')[0]!) ||
         /^\s*\x60{3}acceptance-plan/m.test(narrative)
@@ -675,7 +684,7 @@ export function acceptanceRevision(w: RequirementSpecWorkflow, text: string) {
         issues.push(
           'Only explicitly disputed draft conditions can be corrected: ' +
             JSON.stringify([...disputed.keys()]) +
-            '. Leave conditions empty when no IDs are listed.',
+            '. Leave conditions empty when no IDs are listed. To check the same obligation at a downstream boundary, add its case under the downstream suite. Use additions for a distinct requirement assertion.',
         );
       const missingCorrections = criteria.filter(
         c =>
@@ -735,14 +744,15 @@ export function acceptanceRevision(w: RequirementSpecWorkflow, text: string) {
       const replacement = Object.fromEntries(entries);
       if (Object.keys(replacement).length !== suites.length)
         issues.push('Duplicate suite name.');
-      const missing = Object.keys(tasks).filter(
-        name => !Object.hasOwn(replacement, name),
-      );
-      if (missing.length && suites.some(s => !Object.hasOwn(tasks, s.name)))
+      const merged = {...policy, tasks: {...tasks, ...replacement}};
+      try {
+        readJointTestPolicy(JSON.stringify(merged));
+      } catch (error) {
         issues.push(
-          'Retain the registered suites with their current executable files: ' +
-            JSON.stringify(missing),
+          'Retain valid suite settings and a single owner per executable file. ' +
+            String(error),
         );
+      }
       if (issues.length) throw Error(issues.join('\n'));
       const plan = {
         ...previous,
@@ -754,7 +764,7 @@ export function acceptanceRevision(w: RequirementSpecWorkflow, text: string) {
           ),
           ...additions,
         ],
-        policy: {...policy, tasks: {...tasks, ...replacement}},
+        policy: merged,
       };
       const nl = header.includes('\r\n') ? '\r\n' : '\n';
       return (

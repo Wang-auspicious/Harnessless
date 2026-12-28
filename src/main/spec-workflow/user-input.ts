@@ -149,11 +149,16 @@ export function requestedDelivery(
         return false;
       continue;
     }
-    if (
-      repairConfirmation(db, source.sessionId, source.channelId, text)
-        ?.workflowId === w.id
-    )
+    const legacy = repairConfirmation(
+      db,
+      source.sessionId,
+      source.channelId,
+      text,
+    );
+    if (legacy?.workflowId === w.id) {
+      if (legacy.choice === 'pause') return false;
       continue;
+    }
     if (
       /(?:暂停|先停|取消(?:任务|开发|项目)|^取消[。!！\s]*$|到此为止|(?:暂不|不要|停止|禁止)(?:继续|实现|开发|编码|交付)|(?:只|仅)(?:需|做|要|到|完成|进行)?(?:需求|分析|设计|规格|草稿|文档|评审|规划|计划|审计|测试|检查|复评)|(?:暂不|不要|停止|禁止)(?:再)?(?:执行|写代码|派工|修改)|等我(?:确认|批准)|\b(?:stop|pause|cancel|review only|plan only|do not implement)\b)/i.test(
         text,
