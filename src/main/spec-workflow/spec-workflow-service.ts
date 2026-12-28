@@ -107,6 +107,7 @@ import {
   checkDraftDocument,
   draftDocumentAuthor,
   reviewHold,
+  reviewContent,
 } from './draft-document-gate.ts';
 import {writeSpecDocumentWithCas} from './openspec-write-guard.ts';
 import {classifyBlastRadius} from './blast-radius-triage.ts';
@@ -699,6 +700,28 @@ export class SpecWorkflowService {
       !matchesProject(groundedIdentity, projectIdentity, '')
     )
       throw Error('Project changed during grounding.');
+    const source = input.sourcePost;
+    const priorInput = () =>
+      source &&
+      this.store
+        .historyList(root)
+        .find(
+          w =>
+            w.repoId === input.repoId &&
+            w.userInput?.sessionId === source.sessionId &&
+            w.userInput.channelId === source.channelId &&
+            w.userInput.versions.some(v => v.messageId === source.messageId),
+        );
+    const bound = priorInput();
+    if (bound) {
+      if (!availableWorkflow(bound))
+        throw new ForgeError(
+          'CONFLICT',
+          'The source post is already bound to an unavailable workflow.',
+          409,
+        );
+      return bound;
+    }
     const prior = this.store.findByChangeId(root, changeId);
     if (
       prior &&
@@ -874,6 +897,12 @@ export class SpecWorkflowService {
         ...workflow,
         userInput: bindInput(this.store.db, workflow, input.sourcePost),
       };
+    if (input.elicitor && priorInput())
+      throw new ForgeError(
+        'CONFLICT',
+        'The source post was bound during elicitation. Read workflow status.',
+        409,
+      );
     mkdirSync(join(dir, 'specs'), {recursive: true});
     mkdirSync(join(dir, 'tasks'), {recursive: true});
     const existingFiles = listChangePackageFiles(root, changeId);
@@ -1243,6 +1272,40 @@ export class SpecWorkflowService {
       )
     )
       return existing;
+    if (
+      options.skipUnchangedRejection &&
+      !existing.pendingReview &&
+      !scripts.length &&
+      last?.reviewStage === reviewStage &&
+      last.outcome === 'changes_requested' &&
+      ballotItems.some(a => a.severity === 'blocking') &&
+      !ballotItems.some(requiresRepositoryRead)
+    ) {
+      const key = reviewContent(baseline);
+      const duplicate = existing.reviewRounds.find(
+        r =>
+          r.reviewStage === reviewStage &&
+          r.outcome === 'changes_requested' &&
+          r.panelComplete &&
+          r.requirementDigest === requestHash &&
+          r.diagnostics &&
+          !r.diagnostics.invalid.length &&
+          !r.diagnostics.missing.length &&
+          r.acceptanceDigest ===
+            (existing.acceptancePlan
+              ? acceptanceReviewDigest(existing)
+              : undefined) &&
+          reviewContent(r.baseline) === key,
+      );
+      if (duplicate)
+        throw new ForgeError(
+          'CONFLICT',
+          'Rejected candidate matches round ' +
+            duplicate.round +
+            '. Change the disputed behavior before rechecking.',
+          409,
+        );
+    }
     const compactReviewers = compact
       ? [
           'pm-analyst',

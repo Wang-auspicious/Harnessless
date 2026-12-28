@@ -2216,6 +2216,16 @@ test('Both review stages retain earlier chief repairs while closing independentl
           break;
         }
         assert.equal(last.outcome, 'changes_requested');
+        if (reviewStage === 'tasks_and_test' && issue === 0) {
+          assert.equal(
+            reviewHold({...wf, rawRequest: '总共最多修订 4 次'}),
+            'explicit_limit',
+          );
+          assert.equal(
+            reviewHold({...wf, rawRequest: '每阶段最多修订 4 次'}),
+            undefined,
+          );
+        }
         assert.equal(reviewRepairCount(wf.reviewRounds), issue);
         assert.equal(reviewHold(wf), undefined);
         if (issue === 2) {
@@ -2250,6 +2260,22 @@ test('Both review stages retain earlier chief repairs while closing independentl
               },
             ],
           });
+        }
+        if (issue === 1) {
+          const saved = readFileSync(path, 'utf8');
+          writeFileSync(path, saved + '。');
+          await assert.rejects(
+            service.runBotGroupReview(wf.id, {
+              reviewStage,
+              skipUnchangedRejection: true,
+            }),
+            /Rejected candidate/,
+          );
+          writeFileSync(path, saved);
+          assert.equal(
+            service.getWorkflow(wf.id).reviewRounds.length,
+            wf.reviewRounds.length,
+          );
         }
         quote = steps[issue] + ' on the current clock.';
         writeFileSync(path, readFileSync(path, 'utf8') + '\n' + quote);

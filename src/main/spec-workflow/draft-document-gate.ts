@@ -84,15 +84,16 @@ function revisionCount(value: string) {
   return digit < 0 ? Number(value) : digit;
 }
 
-function reviewContent(round: ReviewHistory[number]) {
-  if (!round.baseline?.length) return;
+export function reviewContent(baseline: ReviewHistory[number]['baseline']) {
+  if (!baseline?.length) return;
   return sha256Canonical(
-    round.baseline.map(({file, content}) => [
+    baseline.map(({file, content}) => [
       file,
       content
         .replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '')
         .replace(/\b(?:CRIT-R\d+-\d+|ANN-[\da-f]+)\b/gi, '')
-        .replace(/[\s\p{P}]/gu, ''),
+        .replace(/[。，；、！？]/gu, '')
+        .replace(/[.!?]+(?=\s|$)|\s/gu, ''),
     ]),
   );
 }
@@ -140,8 +141,8 @@ export function newDraftRejection(rounds: ReviewHistory) {
     r =>
       r.reviewStage === last.reviewStage && r.outcome === 'changes_requested',
   );
-  const key = reviewContent(last);
-  if (key && history.slice(0, -1).some(r => reviewContent(r) === key))
+  const key = reviewContent(last.baseline);
+  if (key && history.slice(0, -1).some(r => reviewContent(r.baseline) === key))
     return false;
   if (repairs < REVIEW_DIAGNOSTIC_THRESHOLD) return true;
   const evidence = last.diagnostics;
@@ -170,10 +171,42 @@ export function reviewHold(workflow: RequirementSpecWorkflow) {
       text.matchAll(
         /修订(?:次数)?(?:最多|不得超过|上限(?:为)?)\s*(\d+|[零一二两三四五六七八九十])\s*(?:次|轮)|(?:最多|至多)\s*(?:自动)?修订\s*(\d+|[零一二两三四五六七八九十])\s*(?:次|轮)|(?:最多|至多)\s*(\d+|[零一二两三四五六七八九十])\s*(?:次|轮)(?:自动)?修订|(?:at most|max(?:imum)?(?: of)?)\s*(\d+)\s+(?:review )?revisions?\b/gi,
       ),
-      m => revisionCount((m[1] ?? m[2] ?? m[3] ?? m[4])!),
+      m => ({
+        limit: revisionCount((m[1] ?? m[2] ?? m[3] ?? m[4])!),
+        perStage:
+          /(?:每(?:个)?阶段|各阶段|per stage)\s*(?:自动)?$/i.test(
+            text.slice(0, m.index),
+          ) || /^\s*per stage\b/i.test(text.slice(m.index! + m[0].length)),
+      }),
     ),
   );
-  if (history.length - 1 >= Math.min(...limits)) return 'explicit_limit';
+  if (limits.length) {
+    const previous = new Map<
+      RequirementSpecWorkflow['reviewRounds'][number]['reviewStage'],
+      RequirementSpecWorkflow['reviewRounds'][number]
+    >();
+    let total = 0,
+      stage = 0;
+    for (const round of workflow.reviewRounds) {
+      const prior = previous.get(round.reviewStage);
+      if (
+        prior?.outcome === 'changes_requested' &&
+        (prior.documentDigest !== round.documentDigest ||
+          prior.acceptanceDigest !== round.acceptanceDigest ||
+          !prior.documentDigest)
+      ) {
+        total++;
+        if (round.reviewStage === last.reviewStage) stage++;
+      }
+      if (
+        round.outcome !== 'partial' ||
+        prior?.documentDigest !== round.documentDigest
+      )
+        previous.set(round.reviewStage, round);
+    }
+    if (limits.some(({perStage, limit}) => (perStage ? stage : total) >= limit))
+      return 'explicit_limit';
+  }
   if (history.length >= MAX_RECOVERY_SNAPSHOTS) return 'recovery_window';
   if (!reviewNeedsDiagnosis(workflow.reviewRounds)) return;
   if (!newDraftRejection(workflow.reviewRounds)) return 'no_progress';

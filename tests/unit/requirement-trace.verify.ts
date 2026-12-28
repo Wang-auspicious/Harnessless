@@ -772,6 +772,18 @@ test('a workspace decision commits one durable chief queue item with the vote, i
         messageId: message.post.id,
       },
     });
+    const duplicate = await host.master.specWorkflows.startWorkflow({
+      workspacePath,
+      changeId: 'renamed-goal',
+      repoId: session.repoId,
+      rawRequest: 'goal',
+      sourcePost: {
+        sessionId: session.id,
+        channelId,
+        messageId: message.post.id,
+      },
+    });
+    assert.equal(duplicate.id, wf.id);
     const item = journal.upsertStreamItem({
       sessionId: session.id,
       channelId,
