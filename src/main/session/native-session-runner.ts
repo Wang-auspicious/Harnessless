@@ -7148,7 +7148,7 @@ export class NativeSessionRunner {
               n.ok &&
               (!planning ||
                 /^(?:thread_spawn|thread_steer|thread_resume)$/.test(n.tool)) &&
-              !/^(?:plan_update|qa_acceptance_run|thread_(?:inspect_.*|audit_turn|read_report|list|search_history)|workspace_list_projects)$/.test(
+              !/^(?:plan_update|qa_acceptance_run|project_supervision_pulse|review_read_file|review_list_directory|repo_inspect|bot_list|memory_(?:record|recall|search)|workspace_probe_repo|worker_approval_review|thread_(?:inspect_.*|audit_turn|read_report|list(?:_status)?|mailbox_check|search_history)|workspace_list_projects)$/.test(
                 n.tool,
               ) &&
               !(

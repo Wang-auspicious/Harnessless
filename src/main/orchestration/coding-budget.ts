@@ -37,7 +37,7 @@ export function classifyFailure(
   if (error.startsWith('TEST_QUALITY: ')) return 'protocol';
   if (/NO_CHANGE_NEEDED/.test(error)) return 'edit';
   if (
-    /MISSING_CONTEXT|MISSING_SOURCE_FILE|SOURCE_LIMIT|128,000|PNG_CONTEXT/.test(
+    /MISSING_CONTEXT|MISSING_SOURCE_FILE|SOURCE_LIMIT|128,000|超过体积限制|PNG_CONTEXT/.test(
       error,
     )
   )
@@ -49,7 +49,11 @@ export function classifyFailure(
     )
   )
     return 'protocol';
-  if (/ECONNRESET|ETIMEDOUT|EAI_AGAIN|spawn .*ENOENT/.test(error))
+  if (
+    /ECONNRESET|ETIMEDOUT|EAI_AGAIN|spawn .*ENOENT|PROVIDER_FAILURE:|workspace routing discovery failed|socket hang up|\b(?:429|502|503|504)\b|rate limit|overloaded/i.test(
+      error,
+    )
+  )
     return 'infrastructure';
   return 'blocked';
 }
@@ -142,7 +146,8 @@ export function budgetState(
   const repeated =
     last?.failure &&
     ['protocol', 'edit', 'context', 'diagnosis'].includes(last.failure) &&
-    rows.at(-2)?.failure === last.failure;
+    rows.at(-2)?.failure === last.failure &&
+    !rows.at(-2)?.grant_reason;
   const stalled =
     rows.length >= 3 &&
     rows
@@ -151,6 +156,7 @@ export function budgetState(
         r =>
           r.status === 'failed' &&
           !r.candidate &&
+          !r.grant_reason &&
           (r.failure === 'context' ||
             r.failure === 'protocol' ||
             r.failure === 'edit'),

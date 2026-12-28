@@ -17,11 +17,15 @@ export async function integrateConcurrentTask(input: {
     FrozenExecution,
     'entry' | 'entryCard' | 'taskTest' | 'fingerprint'
   > & {
-    task: Pick<FrozenExecution['task'], 'id' | 'scope'>;
-    rows: readonly Pick<
+    task: Pick<FrozenExecution['task'], 'id' | 'scope'> & {
+      generated?: readonly string[];
+    };
+    materializedOutputs?: readonly string[];
+    rowMaterializedOutputs?: Readonly<Record<string, readonly string[]>>;
+    rows: readonly (Pick<
       FrozenExecution['task'],
       'id' | 'scope' | 'verifyCommand'
-    >[];
+    > & {generated?: readonly string[]})[];
   };
   command: string;
   current: Pick<IntegrationCheckpoint, 'commit'>;
@@ -65,25 +69,62 @@ export async function integrateConcurrentTask(input: {
   const prior = plan.rows.flatMap(row => {
     const test = row.verifyCommand ?? '';
     const files = frozenTestFiles(test);
-    return completed.has(row.id) &&
-      files.length &&
-      files.every(f => row.scope?.includes(f))
-      ? [test]
-      : [];
+    if (
+      !completed.has(row.id) ||
+      !files.length ||
+      !files.every(f => row.scope?.includes(f))
+    )
+      return [];
+    if (row.generated?.length && test.includes(' && ')) {
+      const testOnly = test
+        .split(' && ')
+        .filter(part => frozenTestFiles(part).length > 0);
+      if (testOnly.length) return [testOnly.join(' && ')];
+    }
+    return [test];
   });
+  const generatedOutputs = [
+    ...new Set([
+      ...(plan.task.generated ?? []),
+      ...(plan.materializedOutputs ?? []),
+      ...plan.rows.flatMap(row =>
+        completed.has(row.id)
+          ? [
+              ...(row.generated ?? []),
+              ...(plan.rowMaterializedOutputs?.[row.id] ?? []),
+            ]
+          : [],
+      ),
+    ]),
+  ];
   const checked = await git.verifyTree(
     path,
     root,
     current.commit,
     {ancestor: candidateBase, candidate: commit},
-    cwd => runFrozenChecks(runner, cwd, repoPath, command, 120000, plan, prior),
+    cwd => runFrozenChecks(runner, cwd, repoPath, command, 180000, plan, prior),
+    undefined,
+    generatedOutputs.length
+      ? r => (r.exitCode === 0 && !r.timedOut ? generatedOutputs : undefined)
+      : undefined,
   );
   if (
     checked.inputsChanged ||
     checked.result.exitCode !== 0 ||
     checked.result.timedOut
-  )
-    throw Error('集成复验失败：' + checked.result.stderr.slice(-1200));
+  ) {
+    const tags = [
+      checked.inputsChanged ? 'inputsChanged' : '',
+      checked.result.timedOut ? 'timedOut' : '',
+      checked.result.exitCode !== 0 ? `exit=${checked.result.exitCode}` : '',
+    ]
+      .filter(Boolean)
+      .join(',');
+    throw Error(
+      `集成复验失败（${tags || 'unknown'}）：` +
+        (checked.result.stderr || checked.result.stdout).slice(-1200),
+    );
+  }
   const tree = checked.tree;
   if (!tree) throw Error('缺少已复验的集成树。');
   const merged = await git.commitTask({

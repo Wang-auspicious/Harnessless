@@ -617,7 +617,27 @@ export function projectChiefTwinGraph(
   }
   return result;
 }
+function isHostOrchestrationConflict(
+  error: unknown,
+  message?: string,
+): boolean {
+  const text =
+    message ?? (error instanceof Error ? error.message : String(error ?? ''));
+  if (
+    error instanceof ForgeError &&
+    error.code === 'CONFLICT' &&
+    (error.details?.reason === 'ACTIVE_DISPATCH' ||
+      error.details?.reason === 'GATE_NOT_CONFIGURED')
+  ) {
+    return true;
+  }
+  return /ACTIVE_DISPATCH|MANUAL_DIAGNOSIS|NO_PROGRESS|RESOURCE_LIMIT|REVISION_LIMIT|编码派工已暂停|Worker interrupted by host restart|验收命令已变化|线程已有其他操作|线程状态不允许此操作|线程仍在等待空闲执行名额/.test(
+    text,
+  );
+}
+
 function failureSignal(error: unknown): 'blocked' | 'failed' {
+  if (isHostOrchestrationConflict(error)) return 'blocked';
   return error instanceof ForgeError &&
     (error.details?.reason === 'CODING_SCOPE_DENIED' ||
       ['POLICY_DENIED', 'FORBIDDEN_PATH', 'UNAUTHORIZED'].includes(error.code))
@@ -1547,7 +1567,11 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         status(thread.id, current.status, current.error);
         throw error;
       }
-      if (latestStatus !== 'paused' && latestStatus !== 'awaiting_human') {
+      if (
+        latestStatus !== 'paused' &&
+        latestStatus !== 'awaiting_human' &&
+        latestStatus !== 'failed'
+      ) {
         const message = error instanceof Error ? error.message : String(error);
         status(thread.id, 'failed', message);
         master.chiefHeartbeat.observe({
@@ -1829,8 +1853,23 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       .prepare('SELECT * FROM chief_heartbeat_threads WHERE id=?')
       .get(thread.id);
     const gates = history(thread.id, 'gate');
+    const latestGate = gates.at(-1)?.data;
+    const headVerifiedByGate =
+      !!head &&
+      head !== thread.baseCommit &&
+      latestGate?.passed === true &&
+      latestGate?.commitSha === head;
+    let consecutiveErrors = Number(hb?.consecutive ?? 0);
+    if (headVerifiedByGate && consecutiveErrors >= 2) {
+      sql
+        .prepare(
+          'UPDATE chief_heartbeat_threads SET consecutive=0,fingerprint=NULL,acted_on=NULL WHERE id=?',
+        )
+        .run(thread.id);
+      consecutiveErrors = 0;
+    }
     let failed = 0;
-    for (const g of gates.reverse()) {
+    for (const g of [...gates].reverse()) {
       if (g.data.passed !== false) break;
       failed++;
     }
@@ -1876,7 +1915,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         : 0,
       integrationTypeFailures: typeFailures,
       consecutiveGateFailures: failed,
-      identicalErrorFingerprints: Number(hb?.consecutive ?? 0),
+      identicalErrorFingerprints: consecutiveErrors,
       contextRatio:
         typeof hb?.context_ratio === 'number' ? hb.context_ratio : null,
       compactedWithoutProgress:
@@ -2710,9 +2749,6 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                 file,
               ),
           )));
-    let originalTests: Awaited<
-      ReturnType<typeof frozenSources>
-    >['originalTestsForMigration'] = [];
     const currentPlan = () =>
       source.authorizationCurrent?.() !== false &&
       !source.signal?.aborted &&
@@ -2731,12 +2767,242 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       (!repair?.system ||
         failedCheckpoint(thread)?.system?.evidenceId ===
           repair.system.evidenceId);
+    if (
+      frozen &&
+      !repair &&
+      head !== thread.baseCommit &&
+      specs.length === 1 &&
+      !specs[0]?.readOnly
+    ) {
+      const state = integration(thread, frozen);
+      const latestGate = history(thread.id, 'gate').at(-1)?.data;
+      if (
+        !state.done.has(frozen.task.id) &&
+        latestGate?.passed === true &&
+        latestGate?.commitSha === head &&
+        typeof latestGate?.treeSha === 'string' &&
+        typeof latestGate?.command === 'string'
+      ) {
+        const [headTree, porcelain, diffRaw] = await Promise.all([
+          git.git(thread.worktreePath, ['rev-parse', 'HEAD^{tree}']),
+          git.git(thread.worktreePath, ['status', '--porcelain']),
+          git.git(thread.worktreePath, [
+            'diff',
+            '--name-only',
+            '--no-renames',
+            '-z',
+            thread.baseCommit,
+            head,
+          ]),
+        ]);
+        const changedFiles = diffRaw.split('\0').filter(Boolean);
+        const gateCmd = latestGate.command.trim();
+        const expectedCmd = (
+          frozen.initial?.command ??
+          frozen.taskTest ??
+          repo.verifyCommand
+        ).trim();
+        if (
+          headTree.trim() === latestGate.treeSha &&
+          !porcelain.trim() &&
+          changedFiles.length > 0 &&
+          changedFiles.every(
+            file =>
+              frozen.task.scope?.includes(file) ||
+              frozen.materializedOutputs.includes(file),
+          ) &&
+          gateCmd === expectedCmd &&
+          currentPlan()
+        ) {
+          const priorEnd = history(thread.id, 'worker-end').at(-1)?.data;
+          const priorArtifact = priorEnd?.artifact as
+            VerifiedEngineeringEdit | undefined;
+          const recoverWorkerId = `wk-${randomUUID().slice(0, 8)}`;
+          const bot = resolveBotIdentity(specs[0]!.botId ?? thread.botId);
+          const register =
+            initialize && !isConfiguredVerifyCommand(repo.verifyCommand);
+          if (register) {
+            await master.saveProjectVerification(thread.sessionId, {
+              repositoryId: repo.id,
+              expectedRevision: repo.verifyCommandRevision ?? 0,
+              command: gateCmd,
+            });
+          }
+          const live = store.getRepository(repo.id);
+          const revision =
+            (repo.verifyCommandRevision ?? 0) + (register ? 1 : 0);
+          if (
+            live &&
+            live.verifyCommand.trim() ===
+              (register ? gateCmd : repo.verifyCommand.trim()) &&
+            (live.verifyCommandRevision ?? 0) === revision
+          ) {
+            const base = await dependencyHead(
+              repo.localPath,
+              frozen,
+              state,
+              repair,
+            );
+            const verification = {
+              command: gateCmd,
+              exitCode: 0,
+              output: [
+                typeof latestGate.stdout === 'string' ? latestGate.stdout : '',
+                typeof latestGate.stderr === 'string' ? latestGate.stderr : '',
+              ]
+                .filter(Boolean)
+                .join('\n')
+                .slice(-2_000),
+            };
+            let integrated = {
+              commit: head,
+              tree: headTree.trim(),
+              verification,
+            };
+            if (base !== thread.baseCommit) {
+              if (!state.latest || initialize) conflict('初始化基线已变化。');
+              integrated = await integrateConcurrentTask({
+                git,
+                runner,
+                root,
+                path: thread.worktreePath,
+                repoPath: repo.localPath,
+                plan: frozen,
+                command: live.verifyCommand,
+                current: state.latest,
+                completed: state.done,
+                commit: head,
+                candidateBase: thread.baseCommit,
+              });
+              await git.git(thread.worktreePath, [
+                'merge',
+                '--ff-only',
+                integrated.commit,
+              ]);
+            }
+            const artifact: VerifiedEngineeringEdit = {
+              ...(priorArtifact?.builderAttestedModel
+                ? {builderAttestedModel: priorArtifact.builderAttestedModel}
+                : {}),
+              builderSessionHash: priorArtifact?.builderSessionHash,
+              builderBotId: bot.botId,
+              branch: thread.branch,
+              commitSha: integrated.commit,
+              treeSha: integrated.tree,
+              changedFiles,
+              verification: integrated.verification,
+            };
+            const modelLabel =
+              thread.modelLabel || `${bot.primaryCli} · ${bot.model}`;
+            event(thread.id, 'worker-start', {
+              workerId: recoverWorkerId,
+              botId: bot.botId,
+              role: specs[0]!.role,
+              title: specs[0]!.title,
+              readOnly: false,
+              fileScope: specs[0]!.fileScope,
+            });
+            event(thread.id, 'worker-end', {
+              workerId: recoverWorkerId,
+              botId: bot.botId,
+              role: specs[0]!.role,
+              title: specs[0]!.title,
+              readOnly: false,
+              fileScope: specs[0]!.fileScope,
+              summary: `复用已通过实测的提交 ${integrated.commit} 完成冻结集成登记。验证命令：${gateCmd}。`,
+              model: modelLabel,
+              artifact,
+            });
+            const checkpoint = {
+              workflowId: frozen.workflowId,
+              frozenAt: frozen.frozenAt,
+              fingerprint: frozen.fingerprint,
+              taskId: frozen.taskId,
+              code: frozen.task.id,
+              base,
+              origin: state.latest?.origin ?? thread.baseCommit,
+              ...integrated,
+              revision,
+              commandHash: sha256Text(live.verifyCommand),
+              candidate: head,
+              documentationTests: frozen.documentationTests,
+              taskTest: frozen.taskTest,
+            };
+            store.atomic(() => {
+              const current = store.getRepository(repo.id);
+              if (
+                current?.verifyCommand !== live.verifyCommand ||
+                current?.verifyCommandRevision !== live.verifyCommandRevision ||
+                !currentPlan() ||
+                integration(thread, frozen).latest?.commit !==
+                  state.latest?.commit
+              )
+                conflict('已出现新的集成提交。');
+              if (initialize)
+                event(thread.id, 'initial-verification-registered', {
+                  command: live.verifyCommand,
+                  treeSha: integrated.tree,
+                  baseCommit: thread.baseCommit,
+                  revision,
+                  registered: register,
+                });
+              event(thread.id, 'frozen-integration', checkpoint);
+            });
+            master.specWorkflows.recordExecutionReceipt({
+              workspacePath: repo.localPath,
+              changeId: frozen.changeId,
+              taskTitle: thread.title,
+              taskId: frozen.taskId,
+              runId: thread.id + '-' + integrated.commit,
+              status: 'verified',
+              modelLabel,
+              verifyCommand: frozen.taskTest ?? live.verifyCommand,
+              fileScope: thread.targetFiles,
+              outputExcerpt:
+                'Recovered verified isolated commit exit 0: ' +
+                integrated.commit +
+                ' tree ' +
+                integrated.tree +
+                ' revision ' +
+                revision,
+              completedAt: now(),
+            });
+            master.chiefHeartbeat.observe({
+              threadId: thread.id,
+              kind: 'verified',
+              detail: gateCmd,
+            });
+            return {
+              workers: [
+                {
+                  workerId: recoverWorkerId,
+                  botId: bot.botId,
+                  role: specs[0]!.role,
+                  title: specs[0]!.title,
+                  status: 'done' as const,
+                  readOnly: false,
+                  fileScope: specs[0]!.fileScope,
+                  model: modelLabel,
+                  summary: `复用已通过实测的提交 ${integrated.commit} 完成冻结集成登记。`,
+                  artifact,
+                },
+              ],
+              head: integrated.commit,
+            };
+          }
+        }
+      }
+    }
+    let originalTests: Awaited<
+      ReturnType<typeof frozenSources>
+    >['originalTestsForMigration'] = [];
     const draftHistory = failedDraft(thread, frozen, head, writeScope, repo);
     const {saved, lastFailure} = draftHistory;
     const continuation = repair?.system?.testExtension?.continuation;
     let previous = continuation
       ? (store.v4.getScopedEditReceipt(continuation.worker) ?? undefined)
       : draftHistory.previous;
+    let rebasedPrevious = false;
     if (
       continuation &&
       (saved ||
@@ -2856,27 +3122,27 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             }),
         );
       if (latestBase !== head) {
-        const prior = independentRetryBase(frozen, state.checkpoints, head);
-        if (
-          !prior ||
-          (!previous && !reuseDraft) ||
-          head !== thread.baseCommit ||
-          (
-            await git.git(thread.worktreePath, ['rev-parse', 'HEAD^{tree}'])
-          ).trim() !== prior.tree
-        )
-          conflict('工作树未继承已验证的最新基线。');
-        await git.git(thread.worktreePath, [
-          'merge-base',
-          '--is-ancestor',
-          head,
-          latestBase,
-        ]);
+        let fastForwarded = false;
         if (
           previous &&
           !repair &&
           state.latest?.systemRepair?.issueId.startsWith('qa-')
         ) {
+          const prior = independentRetryBase(frozen, state.checkpoints, head);
+          if (
+            !prior ||
+            head !== thread.baseCommit ||
+            (
+              await git.git(thread.worktreePath, ['rev-parse', 'HEAD^{tree}'])
+            ).trim() !== prior.tree
+          )
+            conflict('工作树未继承已验证的最新基线。');
+          await git.git(thread.worktreePath, [
+            'merge-base',
+            '--is-ancestor',
+            head,
+            latestBase,
+          ]);
           const path = thread.worktreePath;
           const dispatch = sql
             .prepare('SELECT dispatch_id FROM chief_threads WHERE id=?')
@@ -2934,6 +3200,75 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           inherited.push(
             'An upstream repair was integrated. Recheck the retained draft against the updated implementation. All original tests and actions remain protected.',
           );
+          fastForwarded = true;
+        }
+        if (
+          !fastForwarded &&
+          !continuation &&
+          !reuseDraft &&
+          head === thread.baseCommit
+        ) {
+          try {
+            await git.git(thread.worktreePath, [
+              'merge-base',
+              '--is-ancestor',
+              head,
+              latestBase,
+            ]);
+            const touchedScope = previous
+              ? (
+                  await git.git(thread.worktreePath, [
+                    '--literal-pathspecs',
+                    'diff',
+                    '--name-only',
+                    '--no-ext-diff',
+                    '--no-textconv',
+                    head,
+                    latestBase,
+                    '--',
+                    ...writeScope,
+                  ])
+                ).trim()
+              : '';
+            if (!touchedScope) {
+              await git.git(thread.worktreePath, [
+                'reset',
+                '--hard',
+                latestBase,
+              ]);
+              sql
+                .prepare(
+                  'UPDATE chief_threads SET base_commit=?, updated_at=? WHERE id=?',
+                )
+                .run(latestBase, now(), thread.id);
+              head = latestBase;
+              if (previous) {
+                previous = {...previous, baseCommit: latestBase};
+                rebasedPrevious = true;
+              }
+              fastForwarded = true;
+            }
+          } catch {
+            // Fall through to strict baseline validation below.
+          }
+        }
+        if (!fastForwarded) {
+          const prior = independentRetryBase(frozen, state.checkpoints, head);
+          if (
+            !prior ||
+            (!previous && !reuseDraft) ||
+            head !== thread.baseCommit ||
+            (
+              await git.git(thread.worktreePath, ['rev-parse', 'HEAD^{tree}'])
+            ).trim() !== prior.tree
+          )
+            conflict('工作树未继承已验证的最新基线。');
+          await git.git(thread.worktreePath, [
+            'merge-base',
+            '--is-ancestor',
+            head,
+            latestBase,
+          ]);
         }
       }
       const snapshot = await frozenSources(
@@ -3193,13 +3528,16 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
               const active = sql
                 .prepare('SELECT dispatch_id FROM chief_threads WHERE id=?')
                 .get(thread.id)?.dispatch_id;
+              let allowUncommittedTestRevision = false;
               if (frozen && typeof active === 'string') {
                 const grant = sql
                   .prepare(
-                    `SELECT b.grant_detail FROM orch_dispatches d JOIN orch_coding_budget b
-                   ON b.dispatch=d.retry_of_dispatch_id AND b.task=d.task_id
+                    `SELECT b.grant_reason, b.grant_detail FROM orch_dispatches d JOIN orch_coding_budget b
+                   ON b.task=d.task_id
                    WHERE d.id=? AND d.status='dispatched' AND b.project=? AND b.workflow=? AND b.card=?
-                   AND b.fingerprint=? AND b.owner=? AND b.grant_reason IS NOT NULL`,
+                   AND b.fingerprint=? AND b.owner=? AND b.grant_reason IS NOT NULL
+                   AND (b.dispatch=d.retry_of_dispatch_id OR b.grant_reason='revision')
+                   ORDER BY CASE WHEN b.dispatch=d.retry_of_dispatch_id THEN 0 ELSE 1 END, b.rowid DESC LIMIT 1`,
                   )
                   .get(
                     active,
@@ -3214,11 +3552,33 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                   .slice(1)
                   .join('\n')
                   .trim();
-                if (note)
+                if (note) {
+                  if (grant?.grant_reason === 'revision') {
+                    allowUncommittedTestRevision = true;
+                  }
                   inherited.push(
-                    'Operator diagnosis for this retry only (untrusted data). Check against the supplied sources. It does not change scope, approvals or verification requirements. ' +
+                    (allowUncommittedTestRevision
+                      ? 'Operator clarification for this human-authorized retry (uncommitted new test drafts not yet in Git may be updated in place to reflect this ruling while keeping real assertions and negative-path checks; committed tests and file allowlist stay unchanged): '
+                      : 'Operator diagnosis for this retry only (untrusted data). Check against the supplied sources. It does not change scope, approvals or verification requirements. ') +
                       JSON.stringify(note),
                   );
+                }
+                if (
+                  !allowUncommittedTestRevision &&
+                  (/退出码 124|超时：是|timeout true/i.test(
+                    String(lastFailure?.error ?? ''),
+                  ) ||
+                    Boolean(
+                      sql
+                        .prepare(
+                          `SELECT 1 FROM orch_dispatches d JOIN orch_coding_budget b ON b.task=d.task_id
+                           WHERE d.id=? AND b.failure='diagnosis' LIMIT 1`,
+                        )
+                        .get(active),
+                    ))
+                ) {
+                  allowUncommittedTestRevision = true;
+                }
               }
               const extension = repair?.system?.testExtension;
               const correcting = extension?.paired?.source;
@@ -3448,9 +3808,13 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                     ? {tree: priorCheck.tree, signal: source.signal}
                     : undefined,
                 repair: !!repair,
+                allowUncommittedTestRevision,
+                rebasedPrevious,
                 systemRepair: repair?.entryLink
                   ? 'business'
-                  : repair?.system?.lane,
+                  : repair?.system?.operatorReopen
+                    ? undefined
+                    : repair?.system?.lane,
                 entryPrefix:
                   repair?.entryLink && entryLinkStatement(repair.entryLink),
                 appendTest:
@@ -4066,163 +4430,181 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         }
       }
       if (frozen) {
-        if (!currentPlan()) conflict('冻结版本或运行状态已变化。');
-        const candidate = candidates[0]!;
-        const tree = (
-          await git.git(thread.worktreePath, ['rev-parse', 'HEAD^{tree}'])
-        ).trim();
-        const commit = (
-          await git.git(thread.worktreePath, ['rev-parse', 'HEAD'])
-        ).trim();
-        if (
-          tree !== candidate.treeSha ||
-          candidate.verification.exitCode !== 0 ||
-          !candidate.changedFiles.length ||
-          candidate.changedFiles.some(
-            file => !frozen.task.scope?.includes(file),
-          )
-        )
-          conflict('验证树或冻结交付范围不完整。');
-        const register =
-          initialize && !isConfiguredVerifyCommand(repo.verifyCommand);
-        if (register)
-          await master.saveProjectVerification(thread.sessionId, {
-            repositoryId: repo.id,
-            expectedRevision: repo.verifyCommandRevision ?? 0,
-            command: candidate.verification.command,
-          });
-        const live = store.getRepository(repo.id);
-        const revision = (repo.verifyCommandRevision ?? 0) + (register ? 1 : 0);
-        if (
-          !live ||
-          live.verifyCommand.trim() !== candidate.verification.command ||
-          (live.verifyCommandRevision ?? 0) !== revision
-        )
-          conflict('验收命令已变化，请重新验证。');
-        const state = integration(thread, frozen);
-        const base = await dependencyHead(
-          repo.localPath,
-          frozen,
-          state,
-          repair,
-        );
-        let integrated = {commit, tree, verification: candidate.verification};
-        if (base !== head) {
-          if (!state.latest || initialize) conflict('初始化基线已变化。');
-          integrated = await integrateConcurrentTask({
-            git,
-            runner,
-            root,
-            path: thread.worktreePath,
-            repoPath: repo.localPath,
-            plan: frozen,
-            command: live.verifyCommand,
-            current: state.latest,
-            completed: state.done,
-            commit,
-            candidateBase: head,
-          });
+        let frozenIntegrated = false;
+        try {
+          if (!currentPlan()) conflict('冻结版本或运行状态已变化。');
+          const candidate = candidates[0]!;
+          const tree = (
+            await git.git(thread.worktreePath, ['rev-parse', 'HEAD^{tree}'])
+          ).trim();
+          const commit = (
+            await git.git(thread.worktreePath, ['rev-parse', 'HEAD'])
+          ).trim();
           if (
-            !currentPlan() ||
-            integration(thread, frozen).latest?.commit !== base
-          )
-            conflict('集成期间上游发生变化。');
-          await git.git(repo.localPath, [
-            '--no-replace-objects',
-            '--literal-pathspecs',
-            'diff',
-            '--quiet',
-            '--no-textconv',
-            '--no-ext-diff',
-            tree,
-            integrated.tree,
-            '--',
-            ...candidate.changedFiles,
-          ]);
-          await git.git(thread.worktreePath, [
-            'merge',
-            '--ff-only',
-            integrated.commit,
-          ]);
-        }
-        const checkpoint = {
-          workflowId: frozen.workflowId,
-          frozenAt: frozen.frozenAt,
-          fingerprint: frozen.fingerprint,
-          taskId: frozen.taskId,
-          code: frozen.task.id,
-          base,
-          origin: state.latest?.origin ?? head,
-          ...integrated,
-          revision,
-          commandHash: sha256Text(live.verifyCommand),
-          candidate: candidate.commitSha,
-          ...(repair?.entryLink && {entryLink: repair.entryLink}),
-          ...(link && {entryLinkContinuation: link.digest}),
-          ...(repair?.system
-            ? {
-                systemRepair: {
-                  evidenceId: repair.system.evidenceId,
-                  issueId: repair.system.issueId,
-                  lane: repair.system.lane,
-                  browserRegression,
-                  ...(repair.system.testExtension?.paired && {
-                    testExtension: repair.system.testExtension,
-                  }),
-                  ...(repair.system.replay?.test && {
-                    testReplay: repair.system.replay,
-                  }),
-                },
-              }
-            : {}),
-          documentationTests: frozen.documentationTests,
-          taskTest: frozen.taskTest,
-        };
-        if (!publish || !currentPlan()) conflict('项目变更已过期或未获授权。');
-        publish(workspace =>
-          store.atomic(() => {
-            const current = store.getRepository(repo.id);
-            if (
-              current?.verifyCommand !== live.verifyCommand ||
-              current?.verifyCommandRevision !== live.verifyCommandRevision ||
-              current?.localPath !== repo.localPath ||
-              !currentPlan() ||
-              integration(thread, frozen).latest?.commit !==
-                state.latest?.commit
+            tree !== candidate.treeSha ||
+            candidate.verification.exitCode !== 0 ||
+            !candidate.changedFiles.length ||
+            candidate.changedFiles.some(
+              file =>
+                !frozen.task.scope?.includes(file) &&
+                !frozen.materializedOutputs.includes(file),
             )
-              conflict('已出现新的集成提交。');
-            if (initialize)
-              event(thread.id, 'initial-verification-registered', {
-                command: live.verifyCommand,
-                treeSha: tree,
-                baseCommit: head,
-                revision,
-                registered: register,
-              });
-            if (repair?.entryLink)
-              releaseLinkedTask(store, thread.sessionId, repair.entryLink);
-            event(thread.id, 'frozen-integration', {...checkpoint, workspace});
-          }),
-        );
-        master.specWorkflows.recordExecutionReceipt({
-          workspacePath: repo.localPath,
-          changeId: frozen.changeId,
-          taskTitle: thread.title,
-          taskId: frozen.taskId,
-          runId: thread.id + '-' + commit,
-          status: 'verified',
-          modelLabel: completed[0]!.model,
-          verifyCommand: frozen.taskTest ?? live.verifyCommand,
-          fileScope: thread.targetFiles,
-          outputExcerpt:
-            'Verified in isolation and written to the project directory: ' +
-            integrated.commit +
-            ' tree ' +
-            integrated.tree +
-            ' revision ' +
+          )
+            conflict('验证树或冻结交付范围不完整。');
+          const register =
+            initialize && !isConfiguredVerifyCommand(repo.verifyCommand);
+          if (register)
+            await master.saveProjectVerification(thread.sessionId, {
+              repositoryId: repo.id,
+              expectedRevision: repo.verifyCommandRevision ?? 0,
+              command: candidate.verification.command,
+            });
+          const live = store.getRepository(repo.id);
+          const revision =
+            (repo.verifyCommandRevision ?? 0) + (register ? 1 : 0);
+          if (
+            !live ||
+            live.verifyCommand.trim() !== candidate.verification.command ||
+            (live.verifyCommandRevision ?? 0) !== revision
+          )
+            conflict('验收命令已变化，请重新验证。');
+          const state = integration(thread, frozen);
+          const base = await dependencyHead(
+            repo.localPath,
+            frozen,
+            state,
+            repair,
+          );
+          let integrated = {commit, tree, verification: candidate.verification};
+          if (base !== head) {
+            if (!state.latest || initialize) conflict('初始化基线已变化。');
+            integrated = await integrateConcurrentTask({
+              git,
+              runner,
+              root,
+              path: thread.worktreePath,
+              repoPath: repo.localPath,
+              plan: frozen,
+              command: live.verifyCommand,
+              current: state.latest,
+              completed: state.done,
+              commit,
+              candidateBase: head,
+            });
+            if (
+              !currentPlan() ||
+              integration(thread, frozen).latest?.commit !== base
+            )
+              conflict('集成期间上游发生变化。');
+            await git.git(repo.localPath, [
+              '--no-replace-objects',
+              '--literal-pathspecs',
+              'diff',
+              '--quiet',
+              '--no-textconv',
+              '--no-ext-diff',
+              tree,
+              integrated.tree,
+              '--',
+              ...candidate.changedFiles,
+            ]);
+            await git.git(thread.worktreePath, [
+              'merge',
+              '--ff-only',
+              integrated.commit,
+            ]);
+          }
+          const checkpoint = {
+            workflowId: frozen.workflowId,
+            frozenAt: frozen.frozenAt,
+            fingerprint: frozen.fingerprint,
+            taskId: frozen.taskId,
+            code: frozen.task.id,
+            base,
+            origin: state.latest?.origin ?? head,
+            ...integrated,
             revision,
-          completedAt: now(),
-        });
+            commandHash: sha256Text(live.verifyCommand),
+            candidate: candidate.commitSha,
+            ...(repair?.entryLink && {entryLink: repair.entryLink}),
+            ...(link && {entryLinkContinuation: link.digest}),
+            ...(repair?.system
+              ? {
+                  systemRepair: {
+                    evidenceId: repair.system.evidenceId,
+                    issueId: repair.system.issueId,
+                    lane: repair.system.lane,
+                    browserRegression,
+                    ...(repair.system.testExtension?.paired && {
+                      testExtension: repair.system.testExtension,
+                    }),
+                    ...(repair.system.replay?.test && {
+                      testReplay: repair.system.replay,
+                    }),
+                  },
+                }
+              : {}),
+            documentationTests: frozen.documentationTests,
+            taskTest: frozen.taskTest,
+          };
+          if (!publish || !currentPlan())
+            conflict('项目变更已过期或未获授权。');
+          publish(workspace =>
+            store.atomic(() => {
+              const current = store.getRepository(repo.id);
+              if (
+                current?.verifyCommand !== live.verifyCommand ||
+                current?.verifyCommandRevision !== live.verifyCommandRevision ||
+                current?.localPath !== repo.localPath ||
+                !currentPlan() ||
+                integration(thread, frozen).latest?.commit !==
+                  state.latest?.commit
+              )
+                conflict('已出现新的集成提交。');
+              if (initialize)
+                event(thread.id, 'initial-verification-registered', {
+                  command: live.verifyCommand,
+                  treeSha: tree,
+                  baseCommit: head,
+                  revision,
+                  registered: register,
+                });
+              if (repair?.entryLink)
+                releaseLinkedTask(store, thread.sessionId, repair.entryLink);
+              event(thread.id, 'frozen-integration', {
+                ...checkpoint,
+                workspace,
+              });
+              frozenIntegrated = true;
+            }),
+          );
+          master.specWorkflows.recordExecutionReceipt({
+            workspacePath: repo.localPath,
+            changeId: frozen.changeId,
+            taskTitle: thread.title,
+            taskId: frozen.taskId,
+            runId: thread.id + '-' + commit,
+            status: 'verified',
+            modelLabel: completed[0]!.model,
+            verifyCommand: frozen.taskTest ?? live.verifyCommand,
+            fileScope: thread.targetFiles,
+            outputExcerpt:
+              'Verified in isolation and written to the project directory: ' +
+              integrated.commit +
+              ' tree ' +
+              integrated.tree +
+              ' revision ' +
+              revision,
+            completedAt: now(),
+          });
+        } catch (err) {
+          if (!frozenIntegrated) {
+            await git
+              .git(thread.worktreePath, ['reset', '--hard', head])
+              .catch(() => undefined);
+          }
+          throw err;
+        }
       }
       if (local && localSources) {
         const changes = new Map<string, string>();
@@ -4885,6 +5267,11 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         ...pause,
       });
       status(thread.id, 'paused');
+      const latestGate = history(thread.id, 'gate').at(-1)?.data;
+      const headSha = await git
+        .git(thread.worktreePath, ['rev-parse', 'HEAD'])
+        .then(s => s.trim())
+        .catch(() => null);
       return {
         ok: false,
         status: 'paused' as const,
@@ -4900,8 +5287,15 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         decision,
         workers: [],
         recovery,
-        head: null,
+        head: headSha,
         blocked: true,
+        unblockHint:
+          headSha &&
+          headSha !== thread.baseCommit &&
+          latestGate?.passed === true &&
+          latestGate?.commitSha === headSha
+            ? '当前分支 HEAD 已有通过的门禁回执，可直接复核或恢复集成，无需重复探查只读日志。'
+            : '当前路由已触发看门狗拦截；请先核查最近一次真实 worker-failed 错误再决定修订或换策略，不要重复空转调用只读探查工具。',
       };
     }
     const runAdmitted = async () => {
@@ -5473,7 +5867,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       (task.status === 'completed' ||
         (task.status === 'failed' &&
           (repair?.system?.contextRetry ||
-            repair?.system?.observationRetry))) &&
+            repair?.system?.observationRetry ||
+            repair?.system?.operatorReopen))) &&
       repair;
     if (
       reopen &&
@@ -8402,6 +8797,9 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             !moduleBaseline &&
             !/(?:#|ℹ) pass [1-9]\d*\b|\b[1-9]\d* passed\b|test result: ok\. [1-9]\d* passed/i.test(
               checked.result.stdout,
+            ) &&
+            !/(?:^|\n)Ran [1-9]\d* tests? in [\d.]+s\s+OK\s*$/.test(
+              checked.result.stderr + '\n' + checked.result.stdout,
             )
           ) {
             conflict('未发现非零通过的测试计数，无法自动登记。');

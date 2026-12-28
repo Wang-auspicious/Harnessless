@@ -135,6 +135,160 @@ export function scopedTestCases(
   );
 }
 
+function splitMarkdownSections(content: string): {
+  readonly frontmatter: string;
+  readonly sections: readonly string[];
+} {
+  let body = content;
+  let frontmatter = '';
+  const fm = /^---\r?\n[\s\S]*?\r?\n---\r?\n/.exec(content);
+  if (fm) {
+    frontmatter = fm[0];
+    body = content.slice(fm[0].length);
+  }
+  const sections: string[] = [];
+  let current: string[] = [];
+  for (const line of body.split(/\r?\n/)) {
+    if (/^#{1,4}\s/.test(line) && current.length > 0) {
+      sections.push(current.join('\n'));
+      current = [line];
+    } else {
+      current.push(line);
+    }
+  }
+  if (current.length > 0) sections.push(current.join('\n'));
+  return {frontmatter, sections};
+}
+
+interface CompactTaskDescriptor {
+  readonly id: string;
+  readonly reqIds: readonly string[];
+  readonly scope?: readonly string[];
+  readonly inputs?: readonly string[];
+  readonly verifyCommand?: string | null;
+}
+
+function compactTaskDocument(
+  name: string,
+  content: string,
+  task: CompactTaskDescriptor,
+  changeDir: string,
+  maxBytes: number,
+): string {
+  if (Buffer.byteLength(content) <= maxBytes) return content;
+  const {frontmatter, sections} = splitMarkdownSections(content);
+  const terms = new Set<string>();
+  terms.add(task.id);
+  for (const req of task.reqIds) if (req.trim()) terms.add(req.trim());
+  for (const file of [...(task.scope ?? []), ...(task.inputs ?? [])]) {
+    if (!file) continue;
+    terms.add(file);
+    const base = file.split('/').at(-1);
+    if (base && base.length >= 4) {
+      terms.add(base);
+      const stem = base.replace(/\.[^.]+$/, '');
+      if (stem.length >= 4) terms.add(stem);
+    }
+  }
+  const needles = [...terms].filter(t => t.length >= 3);
+  const matched: string[] = [];
+  const headings: string[] = [];
+  for (const sec of sections) {
+    const firstLine = sec.split('\n', 1)[0] ?? '';
+    if (/^#{1,4}\s/.test(firstLine)) headings.push(firstLine);
+    if (
+      needles.some(needle => sec.includes(needle)) ||
+      (name === 'test.md' &&
+        (sec.includes('<!-- harnessless:acceptance') ||
+          (task.verifyCommand && sec.includes(task.verifyCommand))))
+    ) {
+      matched.push(sec);
+    }
+  }
+  const header =
+    frontmatter +
+    `[Compacted for Task ${task.id}; full read-only document on disk at ${changeDir}/${name}]\n` +
+    (headings.length
+      ? `Outline:\n${headings.slice(0, 40).join('\n')}\n\n`
+      : '');
+  let result = header;
+  let remaining = maxBytes - Buffer.byteLength(header);
+  const pool = matched.length ? matched : sections.slice(0, 3);
+  for (const block of pool) {
+    const chunk = block + '\n\n';
+    const bytes = Buffer.byteLength(chunk);
+    if (bytes <= remaining) {
+      result += chunk;
+      remaining -= bytes;
+    } else if (remaining > 600) {
+      result +=
+        chunk.slice(0, Math.floor(remaining * 0.6)) + '\n...[truncated]\n';
+      break;
+    } else {
+      break;
+    }
+  }
+  return result;
+}
+
+function compactFrozenDocuments(
+  qa: string,
+  documents: readonly {readonly name: string; readonly content: string}[],
+  task: CompactTaskDescriptor,
+  changeDir: string,
+): readonly {readonly name: string; readonly content: string}[] {
+  const all = [{name: 'test.md', content: qa}, ...documents];
+  const totalBytes = all.reduce(
+    (sum, doc) => sum + Buffer.byteLength(doc.content),
+    0,
+  );
+  if (totalBytes <= 32_000) return all;
+  return all.map(doc => ({
+    name: doc.name,
+    content: compactTaskDocument(
+      doc.name,
+      doc.content,
+      task,
+      changeDir,
+      doc.name === 'prd.md' ? 5_000 : 9_000,
+    ),
+  }));
+}
+
+const MATERIALIZED_OUTPUT_PATH =
+  /^(?:data|web\/data|assets|indexes|audit\/results|checkpoints|dist|build)\/.+\.(?:txt|tsv|csv|json|js|mjs|css|html?|svg)$/i;
+
+export function parseMaterializedOutputs(
+  cardText: string,
+  scope: readonly string[] = [],
+): readonly string[] {
+  if (!cardText) return [];
+  const scopeSet = new Set(scope.map(file => file.toLowerCase()));
+  const found: string[] = [];
+  const seen = new Set<string>();
+  const clauses = cardText.matchAll(
+    /(?:(?:逐一)?落盘目标|materialized?\s+outputs?)\s*[:：]?\s*([^；。\r\n]+)/gi,
+  );
+  for (const match of clauses) {
+    const clause = match[1] ?? '';
+    for (const token of clause.matchAll(/`([^`]+)`/g)) {
+      const file = token[1]?.trim() ?? '';
+      const lower = file.toLowerCase();
+      if (
+        !file ||
+        seen.has(lower) ||
+        scopeSet.has(lower) ||
+        !isSafeRelativeFilePath(file) ||
+        !MATERIALIZED_OUTPUT_PATH.test(file)
+      )
+        continue;
+      seen.add(lower);
+      found.push(file);
+    }
+  }
+  return found;
+}
+
 export function frozenExecution(
   wf: RequirementSpecWorkflow,
   taskId: string,
@@ -286,6 +440,15 @@ export function frozenExecution(
     wf.userInput && wf.acceptancePlan
       ? workflowTestPlan(wf, wf.userInput.sessionId)
       : undefined;
+  const materializedOutputs = parseMaterializedOutputs(card, task.scope);
+  const rowMaterializedOutputs: Record<string, readonly string[]> = {};
+  for (const row of rows) {
+    if (!row.generated?.length) continue;
+    const rowCard =
+      row === task ? card : read(taskCardFile(row.id, row.specFile));
+    const extra = parseMaterializedOutputs(rowCard, row.scope);
+    if (extra.length) rowMaterializedOutputs[row.id] = extra;
+  }
   return {
     workflowId: wf.id,
     changeId: wf.changeId,
@@ -295,6 +458,8 @@ export function frozenExecution(
     taskId,
     task,
     rows,
+    materializedOutputs,
+    rowMaterializedOutputs,
     initial,
     moduleTest: first === task && !entry ? frozenPythonModule(card) : undefined,
     entry,
@@ -348,7 +513,12 @@ export function frozenExecution(
             })),
           }
         : {}),
-      documents: [{name: 'test.md', content: qa}, ...documents],
+      documents: compactFrozenDocuments(
+        qa,
+        documents,
+        task,
+        manifest.changeDir,
+      ),
     }),
   };
 }
