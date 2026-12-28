@@ -2108,7 +2108,44 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
       latestGate?.passed === true &&
       latestGate?.commitSha === head;
     let consecutiveErrors = Number(hb?.consecutive ?? 0);
-    if (headVerifiedByGate && consecutiveErrors >= 2) {
+    const hbLastProgress =
+      typeof hb?.last_progress === 'string' ? hb.last_progress : '';
+    const latestGateRow = gates.at(-1);
+    const gatePassedAfterFailure =
+      latestGateRow?.data.passed === true &&
+      (!hbLastProgress || latestGateRow.at > hbLastProgress);
+    const latestDispatchId = (
+      sql
+        .prepare('SELECT dispatch_id FROM chief_threads WHERE id=?')
+        .get(thread.id) as {dispatch_id?: string} | undefined
+    )?.dispatch_id;
+    const latestDispatchGranted =
+      !!latestDispatchId &&
+      Boolean(
+        sql
+          .prepare(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='orch_coding_budget'",
+          )
+          .get() &&
+        sql
+          .prepare(
+            'SELECT grant_reason FROM orch_coding_budget WHERE dispatch=? AND grant_reason IS NOT NULL LIMIT 1',
+          )
+          .get(latestDispatchId),
+      );
+    const operatorAuthorizedAfterFailure =
+      latestDispatchGranted ||
+      (!!hbLastProgress &&
+        [
+          ...history(thread.id, 'operator-reopen'),
+          ...history(thread.id, 'budget-authorized'),
+        ].some(row => row.at > hbLastProgress));
+    if (
+      (headVerifiedByGate ||
+        gatePassedAfterFailure ||
+        operatorAuthorizedAfterFailure) &&
+      consecutiveErrors >= 2
+    ) {
       sql
         .prepare(
           'UPDATE chief_heartbeat_threads SET consecutive=0,fingerprint=NULL,acted_on=NULL WHERE id=?',
@@ -2505,6 +2542,12 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
     };
   }
   function comparisonBase(thread: Thread) {
+    if (
+      failedCheckpoint(thread) &&
+      /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(thread.baseCommit)
+    ) {
+      return thread.baseCommit;
+    }
     const cp = history(thread.id, 'frozen-integration').at(-1)?.data;
     return typeof cp?.base === 'string' &&
       /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(cp.base)
@@ -2692,10 +2735,11 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
     if (
       state.latest?.commit !== repair.commit ||
       (!repair.system && state.latest.taskId !== plan.taskId) ||
-      state.checkpoints.filter(c => c.taskId === plan.taskId).length >=
-        (repair.system?.testExtension
-          ? repair.system.testExtension.nodeRepairs + 2
-          : 3 + (repair.system?.extraNodeRepairs ?? 0))
+      (!repair.system?.operatorReopen &&
+        state.checkpoints.filter(c => c.taskId === plan.taskId).length >=
+          (repair.system?.testExtension
+            ? repair.system.testExtension.nodeRepairs + 2
+            : 3 + (repair.system?.extraNodeRepairs ?? 0)))
     )
       return;
     return repair;
@@ -2723,16 +2767,73 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
     const expected = await dependencyHead(repo.localPath, plan, state, repair);
     const path = thread.worktreePath;
     const head = (await git.git(path, ['rev-parse', 'HEAD'])).trim();
+    const headValid =
+      head === expected ||
+      head === previous ||
+      (await git
+        .git(path, ['merge-base', '--is-ancestor', previous, head])
+        .then(() =>
+          git
+            .git(path, ['merge-base', '--is-ancestor', head, expected])
+            .then(() => true),
+        )
+        .catch(() => false));
+    let dirty = (
+      await git.git(path, ['status', '--porcelain', '--untracked-files=all'])
+    ).trim();
+    if (dirty && repair?.system?.operatorReopen && headValid) {
+      const lines = dirty
+        .split(/\r?\n/)
+        .map(line => line.trimEnd())
+        .filter(Boolean);
+      const allowedUntracked = new Set(
+        [
+          ...plan.rows.flatMap(row => row.scope ?? []),
+          ...plan.materializedOutputs,
+          ...Object.values(plan.rowMaterializedOutputs).flat(),
+        ].map(p => p.replaceAll('\\', '/')),
+      );
+      const allSafeUntracked = lines.every(line => {
+        if (!line.startsWith('?? ')) return false;
+        const rel = line
+          .slice(3)
+          .trim()
+          .replace(/^"|"$/g, '')
+          .replaceAll('\\', '/');
+        return (
+          allowedUntracked.has(rel) ||
+          rel.includes('/__pycache__/') ||
+          rel.startsWith('__pycache__/') ||
+          rel.endsWith('.pyc')
+        );
+      });
+      if (allSafeUntracked) {
+        for (const line of lines) {
+          const rel = line
+            .slice(3)
+            .trim()
+            .replace(/^"|"$/g, '')
+            .replaceAll('\\', '/');
+          const abs = resolve(path, rel);
+          if (under(path, abs)) await rm(abs, {force: true});
+        }
+        dirty = (
+          await git.git(path, [
+            'status',
+            '--porcelain',
+            '--untracked-files=all',
+          ])
+        ).trim();
+      }
+    }
     if (
       !thread.branch.startsWith('harnessless/') ||
       thread.branch === repo.defaultBranch ||
-      ![expected, previous].includes(head) ||
+      !headValid ||
       (link &&
         thread.baseCommit !== previous &&
         thread.baseCommit !== expected) ||
-      (
-        await git.git(path, ['status', '--porcelain', '--untracked-files=all'])
-      ).trim()
+      dirty
     )
       conflict('原线程工作树或候选已改变，请先核对现场。');
     if (
@@ -3450,11 +3551,14 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
           );
           fastForwarded = true;
         }
+        const canOperatorReopenFastForward =
+          Boolean(repair?.system?.operatorReopen) &&
+          !continuation &&
+          !reuseDraft;
         if (
           !fastForwarded &&
-          !continuation &&
-          !reuseDraft &&
-          head === thread.baseCommit
+          (canOperatorReopenFastForward ||
+            (!continuation && !reuseDraft && head === thread.baseCommit))
         ) {
           try {
             await git.git(thread.worktreePath, [
@@ -3463,21 +3567,22 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
               head,
               latestBase,
             ]);
-            const touchedScope = previous
-              ? (
-                  await git.git(thread.worktreePath, [
-                    '--literal-pathspecs',
-                    'diff',
-                    '--name-only',
-                    '--no-ext-diff',
-                    '--no-textconv',
-                    head,
-                    latestBase,
-                    '--',
-                    ...writeScope,
-                  ])
-                ).trim()
-              : '';
+            const touchedScope =
+              previous && !canOperatorReopenFastForward
+                ? (
+                    await git.git(thread.worktreePath, [
+                      '--literal-pathspecs',
+                      'diff',
+                      '--name-only',
+                      '--no-ext-diff',
+                      '--no-textconv',
+                      head,
+                      latestBase,
+                      '--',
+                      ...writeScope,
+                    ])
+                  ).trim()
+                : '';
             if (!touchedScope) {
               await git.git(thread.worktreePath, [
                 'reset',
@@ -6415,7 +6520,18 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
       workspacePath,
       channelId,
     });
-    if (plan.changeId) {
+    const lastFrozenCp = existingThread
+      ? history(existingThread, 'frozen-integration').at(-1)
+      : undefined;
+    const isOperatorReopen =
+      Boolean(existingThread && lastFrozenCp) &&
+      history(existingThread!, 'operator-reopen').some(
+        row =>
+          row.id > lastFrozenCp!.id &&
+          Boolean(row.data.evidenceId) &&
+          row.data.previousCommit === String(lastFrozenCp!.data.commit),
+      );
+    if (plan.changeId && !isOperatorReopen) {
       const block = nodeDispatchBlock(plan.phases, candidate.code);
       if (block) {
         const paired =
@@ -6576,6 +6692,7 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
       repair;
     if (
       reopen &&
+      !reopen.system?.operatorReopen &&
       history(thread.id, 'node-repair').length >=
         (reopen.system?.testExtension
           ? reopen.system.testExtension.nodeRepairs + 1
@@ -7944,10 +8061,11 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
         thread.worktreePath && !isReadOnly && !review && !qualityEvidence
           ? thread.worktreePath
           : null;
+      const latestThreadForAudit = get(thread.id);
       const diffForAudit = inspectPathForAudit
         ? inspectThreadWorktreeDiff({
             worktreePath: inspectPathForAudit,
-            baseCommit: comparisonBase(thread),
+            baseCommit: comparisonBase(latestThreadForAudit),
             targetFiles: thread.targetFiles,
             maxDiffChars: 6000,
           })

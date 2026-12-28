@@ -3017,8 +3017,10 @@ async function invokeLocalCliUnchecked(
       if (settled) return;
       settled = true;
       watchdog.dispose();
-      if (terminationNote && !stderr.trim()) {
-        stderr = terminationNote;
+      if (terminationNote && !stderr.includes(terminationNote)) {
+        stderr = stderr.trim()
+          ? `${stderr.trim()}\n${terminationNote}`
+          : terminationNote;
       }
 
       if (partial) observeLine(partial);

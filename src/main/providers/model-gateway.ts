@@ -2062,6 +2062,7 @@ export class ModelGatewayEngine {
     readonly scopedWorktree?: boolean;
     readonly signal?: AbortSignal;
     readonly cliTimeoutMs?: number;
+    readonly cliHardCeilingMs?: number;
     readonly thinkingLevel?: LocalCliInvokeRequest['thinkingLevel'];
     readonly boundProviderAgent?: AgentPersonaRecord;
     readonly cliOverride?: LocalCliId;
@@ -2167,11 +2168,13 @@ export class ModelGatewayEngine {
       let nextThinkingAt = 0;
       const idleTimeoutMs =
         input.cliTimeoutMs ?? (input.enableTools ? 150_000 : 120_000);
-      const hardCeilingMs = input.cliTimeoutMs
-        ? Math.max(input.cliTimeoutMs * 3, 900_000)
-        : input.enableTools
-          ? 1_200_000
-          : 600_000;
+      const hardCeilingMs =
+        input.cliHardCeilingMs ??
+        (input.cliTimeoutMs
+          ? Math.min(Math.max(input.cliTimeoutMs * 3, 900_000), 1_200_000)
+          : input.enableTools
+            ? 1_200_000
+            : 600_000);
       const result = await invokeLocalCli({
         claudeTerminal: input.claudeTerminal,
         onNativeTerminal: input.onNativeTerminal,

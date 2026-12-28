@@ -25,7 +25,7 @@ export async function integrateConcurrentTask(input: {
     rows: readonly (Pick<
       FrozenExecution['task'],
       'id' | 'scope' | 'verifyCommand'
-    > & {generated?: readonly string[]})[];
+    > & {deps?: readonly string[]; generated?: readonly string[]})[];
   };
   command: string;
   current: Pick<IntegrationCheckpoint, 'commit'>;
@@ -66,6 +66,8 @@ export async function integrateConcurrentTask(input: {
     .filter(Boolean);
   if (changed.some(file => plan.task.scope?.includes(file)))
     throw Error('共享文件已变化，保留候选并等待定向重验。');
+  const changedSet = new Set(changed);
+  const taskScope = new Set(plan.task.scope ?? []);
   const prior = plan.rows.flatMap(row => {
     const test = row.verifyCommand ?? '';
     const files = frozenTestFiles(test);
@@ -75,6 +77,10 @@ export async function integrateConcurrentTask(input: {
       !files.every(f => row.scope?.includes(f))
     )
       return [];
+    const impactedByConcurrentMerge =
+      row.scope?.some(f => changedSet.has(f) || taskScope.has(f)) ||
+      row.deps?.includes(plan.task.id);
+    if (!impactedByConcurrentMerge) return [];
     if (row.generated?.length && test.includes(' && ')) {
       const testOnly = test
         .split(' && ')
