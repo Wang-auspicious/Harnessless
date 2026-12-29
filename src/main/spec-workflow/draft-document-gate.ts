@@ -88,6 +88,9 @@ type ReviewHistory = readonly (Pick<
   diagnostics?: {
     closed: number;
     resolvedBlockers?: readonly string[];
+    repairTarget?: NonNullable<
+      RequirementSpecWorkflow['reviewRounds'][number]['diagnostics']
+    >['repairTarget'];
     boundConflict?: NonNullable<
       RequirementSpecWorkflow['reviewRounds'][number]['diagnostics']
     >['boundConflict'];
@@ -192,6 +195,7 @@ export function newDraftRejection(rounds: ReviewHistory) {
   // One changed approach after a failed fix. Further work needs an independent closure.
   return (
     !!evidence.boundConflict ||
+    !!evidence.repairTarget ||
     verifiedReviewProgress(evidence) ||
     verifiedReviewProgress(history.at(-2)?.diagnostics)
   );
@@ -447,10 +451,11 @@ export function draftInputs(workflow: RequirementSpecWorkflow, target: string) {
   if (rel === 'proposal.md') {
     const round = workflow.reviewRounds.at(-1);
     const edits = round?.authorEdits;
+    const repair = round?.diagnostics?.repairTarget;
     if (
       workflow.status !== 'changes_requested' ||
       round?.reviewStage !== 'spec' ||
-      !edits
+      (!edits && repair?.file !== target)
     )
       return [];
     return reviewDocuments(
@@ -458,8 +463,15 @@ export function draftInputs(workflow: RequirementSpecWorkflow, target: string) {
       file =>
         file !== target &&
         isSpecificationFile(file, prefix) &&
-        Object.hasOwn(edits, file),
-    ).filter(d => edits[d.file]?.digest === sha256Text(d.content));
+        ((edits && Object.hasOwn(edits, file)) ||
+          (repair?.file === target && repair.source === file)),
+    ).filter(d =>
+      edits?.[d.file]
+        ? edits[d.file]?.digest === sha256Text(d.content)
+        : round.baseline?.some(
+            b => b.file === d.file && b.content === d.content,
+          ),
+    );
   }
   return reviewDocuments(
     workflow,

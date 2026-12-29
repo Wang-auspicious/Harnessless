@@ -4,13 +4,23 @@ import type {
   SpecReviewRound,
 } from '../../shared/spec-workflow.ts';
 import {basename} from 'node:path';
+import {critiqueFields} from '../../shared/spec-workflow.ts';
+import type {
+  DocAnnotationVote,
+  DocReviewAnnotation,
+} from '../../shared/doc-review-annotations.ts';
+import {sha256Text} from '../core/canonical-json.ts';
 import {ForgeError} from '../../shared/errors.ts';
 import {
   existingVerificationScripts,
   isSpecificationFile,
   reviewDocuments,
 } from './change-package-documents.ts';
-import {extractLineRangeFromAnchor} from './doc-review-annotations.ts';
+import {
+  currentReviewVotes,
+  extractLineRangeFromAnchor,
+  reviewBotByRole,
+} from './doc-review-annotations.ts';
 import {mentionsFile} from './local-task-files.ts';
 import {
   parseTasksMarkdown,
@@ -69,6 +79,125 @@ export function taskFindingScope(
 }
 
 type Snapshot = NonNullable<SpecReviewRound['baseline']>;
+
+function quotedEvidence(text: string) {
+  return [...text.matchAll(/[“"`]([^”"`\r\n]{8,240})[”"`]/gu)].map(m => m[1]!);
+}
+
+export function changedRepairTarget(
+  wf: RequirementSpecWorkflow,
+  item: DocReviewAnnotation,
+  votes: readonly DocAnnotationVote[],
+  baseline: Snapshot,
+  findings: readonly SpecCritiqueFinding[],
+) {
+  const last = wf.reviewRounds.at(-1);
+  const source = item.filePath;
+  const before = last?.baseline?.find(d => d.file === source)?.content;
+  const after = baseline.find(d => d.file === source)?.content;
+  const [category, requirement] = critiqueFields(item.claim);
+  const technical = ['technical', 'test', 'verification', 'boundary', 'risk'];
+  if (
+    !last?.panelComplete ||
+    last.outcome !== 'changes_requested' ||
+    last.diagnostics?.missing.length ||
+    last.diagnostics?.invalid.length ||
+    !before ||
+    !after ||
+    last.authorEdits?.[source]?.digest !== sha256Text(after) ||
+    !category ||
+    !technical.includes(category) ||
+    !requirement ||
+    !wf.requirements.some(r => r.reqId === requirement) ||
+    item.severity !== 'blocking' ||
+    item.requiredRoles.some(r => r === 'human' || r === 'chief') ||
+    [...item.votes, ...votes].some(
+      v => v.role === 'human' || v.stance === 'disagree',
+    )
+  )
+    return;
+  const previous = currentReviewVotes(wf, item).find(
+    v => v.actorId === reviewBotByRole.critic && v.stance === 'revise',
+  );
+  const confirmation = votes.find(
+    v => v.actorId === reviewBotByRole.critic && v.stance === 'agree',
+  );
+  if (!previous || !confirmation?.quote || !after.includes(confirmation.quote))
+    return;
+  // The rejected text itself must have disappeared, even when the vote cites a different clause.
+  const normalized = (text: string) =>
+    text
+      .normalize('NFKC')
+      .replace(/(?:CRIT-R\d+-\d+|ANN-[\da-f]+)|[\s\p{P}]/giu, '');
+  const current = normalized(after);
+  const removed = [previous.quote, ...quotedEvidence(previous.note)].some(
+    q =>
+      q &&
+      q.length >= 8 &&
+      before.includes(q) &&
+      !current.includes(normalized(q)),
+  );
+  if (!removed) return;
+  const blockers = findings.filter(f => f.severity === 'blocking');
+  const cited = blockers.find(f => f.authorBotId === reviewBotByRole.critic);
+  if (!cited?.contract || !/#L[1-9]\d*(?:-L?[1-9]\d*)?$/.test(cited.targetDoc))
+    return;
+  const file = findingFile(wf.changeId, cited);
+  const prefix = 'docs/changes/' + wf.changeId + '/';
+  const target = baseline.find(d => d.file === file)?.content;
+  if (
+    !target ||
+    file === source ||
+    !file.startsWith(prefix) ||
+    isSpecificationFile(file, prefix) !== (last.reviewStage === 'spec') ||
+    last.baseline?.find(d => d.file === file)?.content !== target ||
+    blockers.some(
+      f =>
+        !f.contract ||
+        !technical.includes(f.contract.category) ||
+        f.contract.requirement !== requirement ||
+        findingFile(wf.changeId, f) !== file ||
+        /\bVETO\b/i.test(f.summary),
+    ) ||
+    !votes.some(
+      v =>
+        v.stance === 'revise' &&
+        item.requiredRoles.includes(v.role) &&
+        mentionsFile(v.note, basename(file)),
+    ) ||
+    wf.critiqueFindings.some(
+      f =>
+        f.severity === 'blocking' &&
+        findingFile(wf.changeId, f) === file &&
+        critiqueFields(f.summary)[1] === requirement,
+    ) ||
+    wf.reviewRounds.some(
+      r => r.diagnostics?.repairTarget?.annotationId === item.id,
+    )
+  )
+    return;
+  const {lineStart, lineEnd} = extractLineRangeFromAnchor(cited.targetDoc);
+  const line = target.split(/\r?\n/)[lineStart - 1];
+  if (
+    !line ||
+    lineStart !== lineEnd ||
+    ![cited.contract.evidence, ...quotedEvidence(cited.contract.evidence)].some(
+      q =>
+        q.length >= 8 &&
+        line.includes(q) &&
+        target.indexOf(q) === target.lastIndexOf(q),
+    )
+  )
+    return;
+  return {
+    annotationId: item.id,
+    requirement,
+    source,
+    file,
+    line: lineStart,
+    findingId: cited.id,
+  };
+}
 
 // Only a unique inline declaration can prove that another copy is stale.
 function declarations(text: string) {

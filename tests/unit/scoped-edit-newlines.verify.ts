@@ -125,6 +125,83 @@ test('a block edit requires unique ordered whole lines in an authorized live sou
   assert.ok('reason' in insert(prefixed, current + '## Check\n'));
   assert.ok('reason' in insert('## Owners\nPM\n## Check'));
   assert.ok('reason' in insert('## Owners\nPM\n## Check\n'));
+  const update = '## Plan\nRevised\n## Check';
+  for (const suffix of ['', '\n'])
+    assert.deepEqual(insert(update + suffix), {
+      edits: new Map([[draft, 'Title\n' + update + '\nTest\n']]),
+    });
+  assert.ok('reason' in insert(update + '\n## Check'));
+  assert.ok('reason' in insert(update, current, true));
+  const split = (before: string, after: string, path = draft) =>
+    parseFileEdits(
+      JSON.stringify({
+        edits: [
+          {path, replacements: [{before, after}]},
+          {
+            path,
+            replacements: [
+              {before: {from: '## Plan', until: '## Check'}, after: update},
+            ],
+          },
+        ],
+      }),
+      new Map([[path, current]]),
+    );
+  assert.deepEqual(split('Title', 'Renamed'), {
+    edits: new Map([[draft, 'Renamed\n' + update + '\nTest\n']]),
+  });
+  assert.ok('reason' in split('Original', 'Discarded by overlapping section'));
+  assert.ok('reason' in split('Title', 'Renamed', 'source.js'));
+  assert.ok('reason' in split('Title', '## Plan'));
+});
+
+test('draft replacement errors identify independent source differences without applying near matches', () => {
+  const path = 'docs/changes/calendar/specs/reports/spec.md';
+  const first = '- **REQ-02**：Keep all daily totals.';
+  const second = '- **REQ-03**：Reopen the selected date.';
+  const lines = ['Original', first, second, '## End'];
+  const proposal = (selected: string, body: string[], frozen = false) =>
+    parseFileEdits(
+      JSON.stringify({
+        edits: [
+          {
+            path: selected,
+            replacements: [
+              {before: 'Original', after: 'New\nTitle'},
+              {before: first.replace('：', ' '), after: 'Revised'},
+              {
+                before: {from: second.replace('：', ' '), until: '## End'},
+                after: 'More\n',
+              },
+            ],
+          },
+        ],
+      }),
+      new Map([[selected, body.join('\r\n')]]),
+      false,
+      frozen,
+    );
+  const result = proposal(path, lines);
+  assert.ok('reason' in result);
+  assert.match(
+    result.reason,
+    /replacements\[1\]\.before.*"line":3.*"column":13.*"actual":"：".*replacements\[2\]\.before\.from.*"line":4/,
+  );
+  assert.ok(!result.reason.includes('daily totals'));
+  for (const denied of [
+    proposal(path, [...lines, first]),
+    proposal(path, [
+      'Original',
+      first.replace('daily', 'weekly'),
+      second,
+      '## End',
+    ]),
+    proposal('src/calendar.ts', lines),
+    proposal(path, lines, true),
+  ]) {
+    assert.ok('reason' in denied);
+    assert.doesNotMatch(denied.reason, /replacements\[1\]\.before/);
+  }
 });
 
 test('a redundant closing pair cannot extend an edit or bypass frozen scope', () => {

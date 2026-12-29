@@ -739,6 +739,82 @@ test('a delivery manifest covers every declared suite without expanding the boot
   );
   assert.equal(bound(direct.replace('/ui.spec.', '/unknown.spec.')), undefined);
   assert.equal(bound(direct + ' `test:e2e`=`node app.js`'), undefined);
+  const aggregate = 'npm run test:unit && npm run test:e2e';
+  const unit = 'node --test tests/core.test.js tests/ui.test.js';
+  const full = {
+    start: 'node app.js',
+    test: aggregate,
+    'test:unit': unit,
+    'test:e2e': browser,
+  };
+  const qualified = Object.entries(full)
+    .map(([name, cmd]) => '`scripts.' + name + '` = `' + cmd + '`')
+    .join('、');
+  const inline =
+    '首次且唯一创建 manifest，脚本一次性声明：' +
+    Object.entries(full)
+      .map(([name, cmd]) => '`"' + name + '": "' + cmd + '"`')
+      .join('；') +
+    '。后续任务不得重写脚本。';
+  assert.deepEqual(compare(qualified, inline), []);
+  const omitted = tasks('Run checks directly.').replace('package.json,', '');
+  const withoutManifest = (content: string) =>
+    bootstrapTaskIssues(
+      omitted,
+      parseTasksMarkdown(omitted).tasks,
+      true,
+      approved(content),
+    );
+  assert.match(
+    withoutManifest(inline).join('\n'),
+    /STALE_CONTRACT.*package\.json/,
+  );
+  assert.deepEqual(withoutManifest('Optional example: ' + inline), []);
+  assert.match(withoutManifest(scripts).join('\n'), /STALE_CONTRACT.*test:e2e/);
+  assert.match(
+    compare(qualified, inline.replace('node app.js', 'node alt.mjs')).join(
+      '\n',
+    ),
+    /STALE_CONTRACT.*start/,
+  );
+  assert.deepEqual(bound(qualified), {
+    command: verify,
+    http: false,
+    scripts: full,
+  });
+  assert.match(
+    compare(minimal, inline).join('\n'),
+    /STALE_CONTRACT.*full test/,
+  );
+  assert.match(
+    compare(qualified, inline.replace(' tests/ui.test.js', '')).join('\n'),
+    /STALE_CONTRACT.*test:unit/,
+  );
+  assert.deepEqual(compare(minimal, '可选示例 ' + inline), []);
+  assert.match(
+    compare(qualified + '、`scripts.smoke`=`node app.js`', inline).join('\n'),
+    /unsupported script aliases.*smoke/,
+  );
+  for (const invalid of [
+    qualified.replace(unit, 'node --test tests/ui.test.js tests/core.test.js'),
+    qualified + '、`test:unit`=`' + unit + ' && extra`',
+    qualified + '、`scripts.test`=`' + verify + '`',
+    qualified +
+      '、`scripts.test`=`' +
+      verify +
+      '`. Do not edit the manifest later.',
+    qualified.replace(
+      '`scripts.test:unit`',
+      '`scripts.test:unit`=`node --test tests/other.test.js`、`scripts.test:unit`',
+    ),
+    qualified.replace(browser, browser + ' && extra') +
+      ' 参考 `' +
+      browser +
+      '`',
+  ]) {
+    assert.match(compare(invalid, inline).join('\n'), /Aggregate npm test/);
+    assert.equal(bound(invalid), undefined);
+  }
   const spec =
     'The final scripts must match exactly.\n\n\x60\x60\x60json\n' +
     declared +

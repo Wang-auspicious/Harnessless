@@ -2601,6 +2601,173 @@ test('a newly infeasible bound on the same annotation permits one different repa
   }
 });
 
+test('a verified correction routes the remaining contradiction to its newly cited owner without closing either finding', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'hl-review-target-'));
+  const workspacePath = join(root, 'project');
+  const db = new DatabaseSync(':memory:');
+  try {
+    const rawRequest = 'Report queue delivery times and handle missing input';
+    existingChange(workspacePath, 'queue', [rawRequest]);
+    const file = 'docs/changes/queue/spec.md';
+    const target = 'docs/changes/queue/proposal.md';
+    const spec = join(workspacePath, file);
+    const proposal = join(workspacePath, target);
+    const original = readFileSync(spec, 'utf8');
+    const context = readFileSync(proposal, 'utf8');
+    const line = context.split('\n').length;
+    const stale = 'When input is missing return the current time.';
+    const fixed = 'When input is missing report an error.';
+    let counterpart = '';
+    writeFileSync(proposal, context + stale + '\n');
+    writeFileSync(spec, original + stale + '\n');
+    const botWorkspaces = new BotWorkspaceStore(root);
+    for (const id of [
+      'pm-analyst',
+      'architect-lead',
+      'independent-critic',
+      'qa-visual-verifier',
+    ])
+      botWorkspaces.update(id, {
+        primaryCli: 'codex',
+        model: 'gpt-6-luna',
+        status: 'enabled',
+      });
+    let annotation = '';
+    let quote = stale;
+    const botGroups = new BotGroupRuntime({
+      db,
+      botWorkspaces,
+      gateway: {} as never,
+      invokeMember: async ({bot}) => {
+        const modelLabel = 'codex · gpt-6-luna';
+        const critic = bot.id === 'independent-critic';
+        if (!annotation)
+          return {
+            modelLabel,
+            text: critic
+              ? '[BLOCKING] [spec.md#L' +
+                original.split('\n').length +
+                '] test | REQ-01 | ' +
+                stale +
+                ' | Missing input | Unstable report | Must be deterministic | Reject missing input | Assert the error | core-builder'
+              : 'APPROVE',
+          };
+        if (!critic && bot.id !== 'qa-visual-verifier')
+          return {modelLabel, text: 'APPROVE'};
+        if (counterpart)
+          return {
+            modelLabel,
+            text:
+              [annotation, counterpart]
+                .map(
+                  id =>
+                    'REVIEW_VOTE ' +
+                    JSON.stringify({
+                      id,
+                      stance: 'agree',
+                      quote: fixed,
+                      note: 'Both documents consistently reject the missing timestamp.',
+                    }),
+                )
+                .join('\n') + '\nAPPROVE',
+          };
+        const agree = critic && quote === fixed;
+        const vote =
+          'REVIEW_VOTE ' +
+          JSON.stringify({
+            id: annotation,
+            stance: agree ? 'agree' : 'revise',
+            quote,
+            note:
+              quote === stale
+                ? 'Remove “' + stale + '”'
+                : agree
+                  ? 'Current spec rejects the missing input.'
+                  : 'The remaining contradiction is in proposal.md at line ' +
+                    line,
+          });
+        const other =
+          '[BLOCKING] [proposal.md#L' +
+          line +
+          '] test | REQ-01 | “' +
+          stale +
+          '” contradicts the current spec | Missing input | Clock-dependent result | Different outcomes | Align the proposal | Assert the error | core-builder';
+        return {modelLabel, text: vote + '\n' + (agree ? other : 'APPROVE')};
+      },
+    });
+    const service = new SpecWorkflowService({db, botWorkspaces, botGroups});
+    const wf = await service.startWorkflow({
+      workspacePath,
+      changeId: 'queue',
+      rawRequest,
+    });
+    const review = () =>
+      service.runBotGroupReview(wf.id, {reviewStage: 'spec'});
+    const first = (await review()).critiqueFindings[0]!;
+    annotation = first.annotationId!;
+    const publish = async (clause: string) => {
+      quote = clause;
+      writeFileSync(spec, original + quote + '\nReject invalid zones.\n');
+      service.recordDraftDocuments(wf.id, [file]);
+      service.reviseWorkflow(wf.id, {resolveFindings: {[first.id]: quote}});
+      return review();
+    };
+    await publish(stale);
+    const current = await publish(fixed);
+    const round = current.reviewRounds.at(-1)!;
+    assert.equal(round.panelComplete, true);
+    assert.deepEqual(round.diagnostics?.invalid, []);
+    assert.deepEqual(round.diagnostics?.missing, []);
+    assert.equal(reviewRepairCount(current.reviewRounds), 2);
+    assert.equal(reviewHold(current), undefined);
+    assert.equal(
+      reviewHold({...current, rawRequest: '最多修订两次'}),
+      'explicit_limit',
+    );
+    assert.equal(chiefReviewRequest(current), undefined);
+    assert.deepEqual(
+      current.critiqueFindings.map(f => f.status),
+      ['open', 'open'],
+    );
+    assert.deepEqual(
+      service
+        .reviewAssignments(current)
+        .filter(j => j.action === 'revise')
+        .map(j => [j.file, j.owner]),
+      [[target, 'pm-analyst']],
+    );
+    assert.equal(
+      draftInputs(current, target).find(d => d.file === file)?.content,
+      readFileSync(spec, 'utf8'),
+    );
+    assert.ok(draftAuthorScope(current, 'pm-analyst', [target]));
+    assert.equal(draftAuthorScope(current, 'architect-lead', [target]), false);
+    assert.equal(
+      reviewHold({...current, reviewRounds: [...current.reviewRounds, round]}),
+      'no_progress',
+    );
+    assert.throws(() => service.freezeWorkflow(wf.id));
+    counterpart = current.critiqueFindings[1]!.annotationId!;
+    writeFileSync(proposal, context + fixed + '\n');
+    service.recordDraftDocuments(wf.id, [target]);
+    service.reviseWorkflow(wf.id, {
+      resolveFindings: Object.fromEntries(
+        current.critiqueFindings.map(f => [f.id, fixed]),
+      ),
+    });
+    const verified = await review();
+    assert.equal(verified.reviewRounds.at(-1)?.outcome, 'approved');
+    assert.deepEqual(
+      verified.critiqueFindings.map(f => f.status),
+      ['resolved', 'resolved'],
+    );
+    assert.equal(verified.freezeManifest, null);
+  } finally {
+    db.close();
+    await rm(root, {recursive: true, force: true});
+  }
+});
+
 test('Both review stages retain earlier chief repairs while closing independently verified regressions', async t => {
   const root = mkdtempSync(join(tmpdir(), 'hl-chief-review-'));
   const workspacePath = join(root, 'project');
@@ -3319,6 +3486,64 @@ test('Both review stages retain earlier chief repairs while closing independentl
           const pending = service.getWorkflow(wf.id);
           const proposal = 'docs/changes/timer/proposal.md';
           const prd = 'docs/changes/timer/prd.md';
+          const mismatched = service
+            .annotationBlockers(pending)
+            .map(annotation => ({
+              ...annotation,
+              claim: 'Different finding on this version.',
+            }));
+          assert.deepEqual(
+            service.reviewAssignments(pending, mismatched).map(job => job.file),
+            [spec],
+          );
+          const counterpartFiles = (fix: string, reason: string) =>
+            service
+              .reviewAssignments({
+                ...pending,
+                critiqueFindings: pending.critiqueFindings.map(item =>
+                  item.id === finding.id
+                    ? {...item, contract: {...item.contract!, fix, reason}}
+                    : item,
+                ),
+              })
+              .filter(job => job.file !== spec)
+              .map(job => job.file)
+              .sort();
+          assert.deepEqual(
+            counterpartFiles(
+              '让 PRD、规格及检查采用同一规则。',
+              'Check the new behavior.',
+            ),
+            [prd],
+          );
+          assert.deepEqual(
+            counterpartFiles(
+              'Define expiry.',
+              'Keep the result consistent across the PRD, design, and spec.',
+            ),
+            [design, prd],
+          );
+          assert.deepEqual(
+            counterpartFiles(
+              'Do not modify design.md or the PRD.',
+              'Check the timer.',
+            ),
+            [],
+          );
+          assert.deepEqual(
+            counterpartFiles(
+              'No update to the PRD or design.md is required.',
+              'Check the timer.',
+            ),
+            [],
+          );
+          assert.deepEqual(
+            counterpartFiles(
+              '跨文档一致性：PRD 与 design.md 均只写导航不得丢失记录，未对退出行为作同一规定。',
+              'Check the timer.',
+            ),
+            [design, prd],
+          );
           assert.deepEqual(
             service
               .reviewAssignments(pending)

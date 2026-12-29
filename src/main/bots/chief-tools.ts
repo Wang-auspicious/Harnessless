@@ -196,11 +196,17 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
       AND EXISTS (SELECT 1 FROM v4_master_sessions WHERE id = source.session_id)
   `);
   const definitions = (Object.keys(chiefToolSchemas) as ChiefToolName[]).map(
-    name => ({
-      name,
-      description: description[name],
-      parameters: chiefToolSchemas[name].json,
-    }),
+    name => {
+      const parameters = {...chiefToolSchemas[name].json};
+      if (name === 'thread_steer') {
+        // Only the host can attribute an instruction to its sender.
+        const fields = {...(parameters.properties as Record<string, unknown>)};
+        delete fields.senderKind;
+        delete fields.senderName;
+        parameters.properties = fields;
+      }
+      return {name, description: description[name], parameters};
+    },
   );
   async function execute(
     name: string,
