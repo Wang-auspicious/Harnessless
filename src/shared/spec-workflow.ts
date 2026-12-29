@@ -456,6 +456,14 @@ export function parseBotCritiqueReply(input: {
     const contract =
       fields.length === 9 &&
       category &&
+      [
+        'business',
+        'technical',
+        'boundary',
+        'test',
+        'verification',
+        'risk',
+      ].includes(category) &&
       requirement &&
       evidence &&
       counterexample &&

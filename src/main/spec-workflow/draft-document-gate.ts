@@ -10,6 +10,10 @@ import {
   compactPlanIssues,
 } from './compact-acceptance.ts';
 import {draftScope} from './acceptance-draft.ts';
+import {
+  blockingAnnotation,
+  pendingAnnotations,
+} from './doc-review-annotations.ts';
 import type {SessionJournalEntry} from '../../shared/session-journal-types.ts';
 import type {DatabaseSync} from 'node:sqlite';
 import {sourceMessages} from './user-input.ts';
@@ -294,19 +298,28 @@ export function reviewHold(workflow: RequirementSpecWorkflow) {
   const open = workflow.critiqueFindings.filter(
     f => f.status === 'open' && f.severity === 'blocking',
   );
-  if (
-    !open.length ||
-    open.some(
-      f =>
-        !f.annotationId ||
-        /\bVETO\b/i.test(f.summary) ||
-        (!f.contract &&
-          !last.diagnostics?.invalid.includes(
-            f.authorBotId + ':contract:' + f.id,
-          )),
+  if (!open.length) return 'missing_evidence';
+  let pending: ReturnType<typeof pendingAnnotations> | undefined;
+  for (const f of open) {
+    if (!f.annotationId || /\bVETO\b/i.test(f.summary))
+      return 'missing_evidence';
+    if (f.contract) continue;
+    const origin = workflow.reviewRounds.find(r => r.round === f.round);
+    if (
+      !origin?.diagnostics?.invalid.includes(
+        f.authorBotId + ':contract:' + f.id,
+      ) ||
+      origin.requirementDigest !== last.requirementDigest ||
+      origin.effectiveDigest !== last.effectiveDigest ||
+      !origin.replies.some(
+        r => r.botId === f.authorBotId && r.status === 'completed',
+      )
     )
-  )
-    return 'missing_evidence';
+      return 'missing_evidence';
+    pending ??= pendingAnnotations(workflow.workspacePath, workflow.changeId);
+    if (!blockingAnnotation(pending, f, findingFile(workflow.changeId, f)))
+      return 'missing_evidence';
+  }
 
   return;
 }

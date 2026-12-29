@@ -5,6 +5,13 @@ import {
   acceptanceResolutions,
   disputedChecks,
 } from '../../src/main/spec-workflow/acceptance-draft.ts';
+import {sha256Canonical} from '../../src/main/core/canonical-json.ts';
+import {
+  acceptanceReviewDigest,
+  isSpecificationFile,
+  requirementDigest,
+  reviewDocuments,
+} from '../../src/main/spec-workflow/change-package-documents.ts';
 import {
   createDocAnnotation,
   recordAnnotationReview,
@@ -24,7 +31,7 @@ import {
 } from '../../src/main/spec-workflow/source-review.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdirSync, mkdtempSync, rmSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
@@ -630,7 +637,151 @@ test('source decisions, atomic coverage and evidence are bound to the original p
         0,
       );
     const repair = acceptanceRevision(reviewed, content)!;
+    const objection = createDocAnnotation(workspacePath, {
+      filePath: testFile,
+      severity: 'blocking',
+      raisedById: reviewer,
+      raisedByName: 'Independent reviewer',
+      claim: 'AC-01 cannot verify application behavior from a unit suite.',
+      requiredRoles: ['qa', 'critic'],
+    });
+    const testFinding = {
+      ...finding,
+      authorBotId: reviewer,
+      authorBotName: objection.raisedByName,
+      annotationId: objection.id,
+      summary: objection.claim,
+      contract: {
+        ...finding.contract,
+        owner: objection.raisedByName,
+        evidence: 'AC-01 asserts a full application action in a unit test.',
+      },
+    };
+    const prefix = 'docs/changes/audit/';
+    mkdirSync(join(workspacePath, prefix), {recursive: true});
+    writeFileSync(join(workspacePath, prefix, 'prd.md'), prd(lines));
+    const spec = reviewDocuments(reviewed, file =>
+      isSpecificationFile(file, prefix),
+    );
+    const joint = {
+      ...round('v2', 2),
+      requirementDigest: requirementDigest(reviewed),
+      acceptanceDigest: acceptanceReviewDigest(reviewed),
+      baseline: [...spec, {file: testFile, content}],
+    };
+    const upstream = {
+      ...round('spec-only', 3),
+      annotationMessageId: 'spec-only',
+      reviewStage: 'spec' as const,
+      outcome: 'approved' as const,
+      requirementDigest: joint.requirementDigest,
+      specDigest: sha256Canonical(spec),
+      sourceCheck: {
+        ...round('spec-only', 3).sourceCheck,
+        token: reviewToken('spec', 'same-source', 'spec-only'),
+        verdict: 'OK' as const,
+      },
+    };
+    const jointDraft = {
+      ...reviewed,
+      critiqueFindings: [testFinding],
+      reviewRounds: [joint],
+    };
+    const carried = {...jointDraft, reviewRounds: [joint, upstream]};
+    const rechecked = {
+      ...reviewed,
+      critiqueFindings: [{...finding, resolution: 'Updated the narrative'}],
+      reviewRounds: [
+        joint,
+        {...joint, ...round('v3', 3)},
+        {...upstream, round: 4},
+      ],
+    };
+    const assignment = service
+      .reviewAssignments(rechecked)
+      .find(job => job.annotationIds.includes(annotation.id));
+    assert.equal(assignment?.action, 'revise');
+    assert.equal(assignment?.owner, 'qa-visual-verifier');
+    assert.match(
+      assignment!.remainingObjections[0]!.note,
+      /acceptance-plan AC-01/,
+    );
+    assert.ok(
+      service
+        .annotationBlockers(rechecked)
+        .find(a => a.id === annotation.id)
+        ?.missingReviewers.includes('critic'),
+    );
+    for (const draft of [jointDraft, carried]) {
+      assert.deepEqual([...disputedChecks(draft)], [['AC-01', 'REQ-01']]);
+      assert.deepEqual(
+        allowed(acceptanceRevision(draft, content)!.schema).items.properties.id
+          .enum,
+        ['AC-01'],
+      );
+    }
+    for (const draft of [
+      {
+        ...carried,
+        reviewRounds: [joint, {...upstream, effectiveDigest: 'different'}],
+      },
+      {...carried, reviewRounds: [joint, {...upstream, specDigest: 'stale'}]},
+      {
+        ...carried,
+        reviewRounds: [{...joint, acceptanceDigest: 'stale'}, upstream],
+      },
+      {
+        ...carried,
+        reviewRounds: [
+          {...joint, sourceCheck: {...joint.sourceCheck, token: 'wrong'}},
+          upstream,
+        ],
+      },
+      {
+        ...carried,
+        reviewRounds: [{...joint, outcome: 'approved' as const}, upstream],
+      },
+      {...carried, critiqueFindings: [{...testFinding, summary: 'different'}]},
+      {
+        ...carried,
+        critiqueFindings: [
+          {
+            ...testFinding,
+            contract: {...testFinding.contract, owner: 'unknown'},
+          },
+        ],
+      },
+      {
+        ...carried,
+        critiqueFindings: [
+          {
+            ...testFinding,
+            contract: {...testFinding.contract, requirement: 'REQ-02'},
+          },
+        ],
+      },
+      {
+        ...carried,
+        critiqueFindings: [{...testFinding, status: 'resolved' as const}],
+      },
+    ])
+      assert.equal(disputedChecks(draft).size, 0);
     assert.throws(() => repair.render(patch), /machine assertions.*AC-01/);
+    assert.throws(
+      () =>
+        repair.render({
+          ...patch,
+          additions: [
+            {
+              ...w.acceptancePlan.criteria[0],
+              id: 'AC-02',
+              condition: 'Reject empty jobs',
+            },
+          ],
+          suites: [{...suite, cases: [{id: 'AC-02', title: 'empty queue'}]}],
+        }),
+      /machine assertions.*AC-01/,
+    );
     const condition =
       'Verify the reserved slots and assert zero exported or logged messages';
     const fixed = acceptancePlanBlock(
