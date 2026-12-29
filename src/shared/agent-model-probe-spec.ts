@@ -149,30 +149,56 @@ export function getPiModelTableFields(
  * Mirrors Orca `parsePiModels` (`orca/src/shared/commit-message-agent-spec.ts:222-250`)
  * extended to retain contextWindowTokens, maxOutputTokens, and supportsImages.
  */
-export function parsePiModels(stdout: string): ProbedModelCapability[] {
-  const models: ProbedModelCapability[] = [];
+export function* piModelRows(stdout: string) {
   for (const rawLine of iterateOutputLines(stdout)) {
-    const parts = getPiModelTableFields(rawLine, 6);
-    if (parts.length < 6 || parts[0] === 'provider') continue;
+    // Pi exits successfully with login instructions when the catalog is empty.
+    const parts = getPiModelTableFields(rawLine, 7);
+    if (parts.length !== 6) continue;
     const [provider = '', model = '', contextRaw, maxOutRaw, thinking, images] =
       parts;
-    if (!provider || !model) continue;
-    const id = `${provider}/${model}`;
     const contextWindowTokens = parseContextTokenCount(contextRaw);
     const maxOutputTokens = parseContextTokenCount(maxOutRaw);
+    if (
+      !contextWindowTokens ||
+      !maxOutputTokens ||
+      (thinking !== 'yes' && thinking !== 'no') ||
+      (images !== 'yes' && images !== 'no')
+    )
+      continue;
+    yield {
+      provider,
+      model,
+      contextWindowTokens,
+      maxOutputTokens,
+      reasoning: thinking === 'yes',
+      images: images === 'yes',
+    };
+  }
+}
+
+export function parsePiModels(stdout: string): ProbedModelCapability[] {
+  const models: ProbedModelCapability[] = [];
+  for (const {
+    provider,
+    model,
+    contextWindowTokens,
+    maxOutputTokens,
+    reasoning,
+    images,
+  } of piModelRows(stdout)) {
     models.push({
-      id,
+      id: `${provider}/${model}`,
       provider,
       label: `${labelFromModelId(provider)} ${labelFromModelId(model)}`,
-      ...(contextWindowTokens ? {contextWindowTokens} : {}),
-      ...(maxOutputTokens ? {maxOutputTokens} : {}),
-      ...(thinking === 'yes'
+      contextWindowTokens,
+      maxOutputTokens,
+      ...(reasoning
         ? {
             thinkingLevels: PI_THINKING_LEVELS,
             defaultThinkingLevel: 'low',
           }
         : {}),
-      supportsImages: images === 'yes',
+      supportsImages: images,
     });
   }
   return uniqueModels(models);

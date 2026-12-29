@@ -84,7 +84,10 @@ import {
   rememberCodexCatalog,
   resolveNormalizedModelLaunch,
 } from './agent-model-probe.ts';
-import type {ProbedModelCapability} from '../../shared/agent-model-probe-spec.ts';
+import {
+  piModelRows,
+  type ProbedModelCapability,
+} from '../../shared/agent-model-probe-spec.ts';
 import {supportsChiefToolCalling} from '../../shared/bot-workspace.ts';
 import {nodeExecutable} from '../verification/sandbox/node-host.ts';
 import {
@@ -444,18 +447,6 @@ function safeReadJsonFile<T>(filePath: string): T | null {
   }
 }
 
-function parseCompactK(raw: string | undefined): number | undefined {
-  if (!raw) return undefined;
-  const s = raw.trim().toUpperCase();
-  const m = /^(\d+(?:\.\d+)?)([KM])?$/.exec(s);
-  if (!m) return undefined;
-  const val = Number.parseFloat(m[1]!);
-  if (!Number.isFinite(val)) return undefined;
-  if (m[2] === 'M') return Math.round(val * 1000);
-  if (m[2] === 'K') return Math.round(val);
-  return val >= 1000 ? Math.round(val / 1000) : Math.round(val);
-}
-
 function isLoopbackUrl(rawUrl: string | undefined): {
   readonly isLoopback: boolean;
   readonly host?: string;
@@ -753,21 +744,14 @@ function parsePiListModelsOutput(
   userDefaultRef: string | null,
 ): DiscoveredCliModel[] {
   const models: DiscoveredCliModel[] = [];
-  for (const rawLine of stdout.split(/\r?\n/)) {
-    const trimmed = rawLine.trim();
-    if (
-      !trimmed ||
-      trimmed.startsWith('provider') ||
-      trimmed.startsWith('Warning') ||
-      trimmed.startsWith('---')
-    ) {
-      continue;
-    }
-    const cols = trimmed.split(/\s+/);
-    if (cols.length < 2) continue;
-    const provider = cols[0]!;
-    const model = cols[1]!;
-    if (!provider || !model) continue;
+  for (const {
+    provider,
+    model,
+    contextWindowTokens,
+    maxOutputTokens,
+    reasoning,
+    images,
+  } of piModelRows(stdout)) {
     const fullId = `${provider}/${model}`;
     const isLoopbackProv = loopbackStatusByProvider.has(provider);
     const reachable = isLoopbackProv
@@ -778,10 +762,10 @@ function parsePiListModelsOutput(
       label: `${model} (${provider})`,
       provider,
       source: 'pi-cli',
-      contextK: parseCompactK(cols[2]),
-      maxOutK: parseCompactK(cols[3]),
-      reasoning: cols[4]?.toLowerCase() === 'yes',
-      images: cols[5]?.toLowerCase() === 'yes',
+      contextK: Math.round(contextWindowTokens / 1000),
+      maxOutK: Math.round(maxOutputTokens / 1000),
+      reasoning,
+      images,
       reachable,
       authReady: true,
       isUserDefault: userDefaultRef === fullId,
