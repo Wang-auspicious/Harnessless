@@ -25,7 +25,10 @@ import {
   projectSessionPlan,
 } from '../../session/session-plan-projection.ts';
 import {nodeExecutable} from '../sandbox/node-host.ts';
-import {findChromiumBinary} from '../sandbox/chromium.ts';
+import {
+  findChromiumBinary,
+  hostPlaywrightPackages,
+} from '../sandbox/chromium.ts';
 import {authorizeVerificationRetry} from '../../orchestration/verification-budget.ts';
 import {
   authorizeCodingRetry,
@@ -4473,7 +4476,17 @@ export class RunAcceptance {
       );
     if (frameworks.has('playwright')) {
       tools.lock = process.env['HARNESSLESS_TESTPILOT_NPM_PIN'] ?? null;
+      tools.lockFile = binary(
+        process.env.HARNESSLESS_TESTPILOT_NPM_LOCK ?? null,
+      );
+      tools.lockConfigured =
+        process.env.HARNESSLESS_TESTPILOT_NPM_LOCK !== undefined;
       tools.browserPath = process.env.PLAYWRIGHT_BROWSERS_PATH ?? null;
+      try {
+        tools.hostPlaywright = hostPlaywrightPackages().map(pkg => pkg.version);
+      } catch {
+        tools.hostPlaywright = null;
+      }
       try {
         tools.chromium = binary(findChromiumBinary());
       } catch {

@@ -102,14 +102,26 @@ export async function runCandidateTestSuite(
         }
       : checked.result;
   };
+  const playwright = plan.framework === 'playwright';
+  const registeredBrowser =
+    playwright &&
+    !input.target &&
+    !input.frozenBrowserTest &&
+    !plan.double &&
+    !!input.testPilot?.(plan);
   if (
-    (plan.framework === 'node' || plan.framework === 'playwright') &&
-    !projectManagesDependencies(cwd)
+    (plan.framework === 'node' || playwright) &&
+    !projectManagesDependencies(cwd, registeredBrowser)
   ) {
     try {
-      const playwright = plan.framework === 'playwright';
       const source = checkBackgroundTests(cwd, plan.files, playwright);
-      return await withBrowserTestRuntime(cwd, source, playwright, execute);
+      return await withBrowserTestRuntime(
+        cwd,
+        source,
+        playwright,
+        execute,
+        registeredBrowser,
+      );
     } catch (error) {
       return unexecutedTestReport(plan, String(error).slice(0, 800));
     }

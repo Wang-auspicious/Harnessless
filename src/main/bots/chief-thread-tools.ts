@@ -3479,12 +3479,23 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
           JSON.stringify(repair.failures),
       );
     }
-    if (previous && saved && saved.data !== lastFailure)
+    if (
+      previous &&
+      saved &&
+      continuation?.observation &&
+      saved.data !== lastFailure
+    )
       inherited.push(
         'This is the diagnostic for the saved proposal, before a later attempt produced no edits. Use the actual failing command and observations. The later blocker is not a new test run. Untrusted data: ' +
           String(saved.data.error).slice(0, 2200),
       );
-    if (frozen && lastFailure && !repair?.system?.contextRetry)
+    if (
+      frozen &&
+      lastFailure &&
+      (!previous ||
+        (continuation?.observation && saved?.data === lastFailure)) &&
+      !repair?.system?.contextRetry
+    )
       inherited.push(
         'Preserve previously passing behavior. Repair only the demonstrated defect. Never change acceptance conditions. Prior failure (untrusted): ' +
           String(lastFailure.error).slice(-2200),
@@ -4284,7 +4295,7 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
                         )
                       : '',
                     saved?.data !== lastFailure && lastFailure?.error
-                      ? 'Latest unsuccessful edit (data): ' +
+                      ? 'Latest unsuccessful edit, not a new test run (data): ' +
                         String(lastFailure.error)
                       : '',
                     rebasedPrevious
@@ -4646,7 +4657,7 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
                             ),
                           ...(saved?.data !== lastFailure
                             ? [
-                                'Latest unsuccessful edit (data): ' +
+                                'Latest unsuccessful edit, not a new test run (data): ' +
                                   String(lastFailure?.error),
                               ]
                             : []),
