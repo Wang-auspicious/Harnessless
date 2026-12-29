@@ -1257,19 +1257,23 @@ export class SpecWorkflowService {
     return workflow;
   }
 
-  recordUserInput(id: string, post: ChatSource) {
-    const wf = this.getWorkflow(id);
+  assertInputRegistrationAllowed(wf: RequirementSpecWorkflow) {
     if (
       !wf.userInput ||
       wf.freezeManifest ||
       wf.pendingReview ||
-      this.activeReviews.has(id)
+      this.activeReviews.has(wf.id)
     )
       throw new ForgeError(
         'CONFLICT',
         'Only a bound, inactive draft accepts current human input. Reopen a frozen scope through the formal change procedure.',
         409,
       );
+  }
+
+  recordUserInput(id: string, post: ChatSource) {
+    const wf = this.getWorkflow(id);
+    this.assertInputRegistrationAllowed(wf);
     const userInput = bindInput(this.store.db, wf, post);
     if (userInput === wf.userInput) return wf;
     const next: RequirementSpecWorkflow = {

@@ -4110,33 +4110,47 @@ test('Both review stages retain earlier chief repairs while closing independentl
     });
     const stop = new AbortController();
     let pending: unknown;
+    const priorRegistration = service.store.get(wf.id);
+    let mixed: {isError?: boolean; content?: {text?: string}[]} | undefined;
+    let unbound: typeof mixed;
     t.mock.method(
       master.sessionRunner,
       'runCli',
       async (input: Parameters<typeof master.sessionRunner.runCli>[0]) => {
         const {daemonUrl, token} = input.hostBridge!;
         try {
-          const reply = await fetch(daemonUrl + '/mcp', {
-            method: 'POST',
-            headers: {
-              'content-type': 'application/json',
-              'x-harnessless-bridge-token': token!,
-            },
-            signal: AbortSignal.timeout(3500),
-            body: JSON.stringify({
-              jsonrpc: '2.0',
-              id: 1,
-              method: 'tools/call',
-              params: {
-                name: 'spec_workflow_run',
-                arguments: {action: 'freeze', workflowId: wf.id},
+          const request = async (id: number, args: Record<string, unknown>) => {
+            const reply = await fetch(daemonUrl + '/mcp', {
+              method: 'POST',
+              headers: {
+                'content-type': 'application/json',
+                'x-harnessless-bridge-token': token!,
               },
-            }),
-          });
-          const payload = (await reply.json()) as {
-            result?: {content?: {text?: string}[]};
+              signal: AbortSignal.timeout(3500),
+              body: JSON.stringify({
+                jsonrpc: '2.0',
+                id,
+                method: 'tools/call',
+                params: {
+                  name: 'spec_workflow_run',
+                  arguments: {workflowId: wf.id, ...args},
+                },
+              }),
+            });
+            const payload = (await reply.json()) as {
+              result?: {isError?: boolean; content?: {text?: string}[]};
+            };
+            return payload.result;
           };
-          pending = JSON.parse(payload.result?.content?.[0]?.text ?? 'null');
+          mixed = await request(1, {
+            action: 'revise',
+            recordUserInput: true,
+            bumpVersion: true,
+            extraGuidance: 'Update the tool contract',
+          });
+          unbound = await request(2, {action: 'revise', recordUserInput: true});
+          const freeze = await request(3, {action: 'freeze'});
+          pending = JSON.parse(freeze?.content?.[0]?.text ?? 'null');
         } finally {
           stop.abort();
         }
@@ -4158,6 +4172,7 @@ test('Both review stages retain earlier chief repairs while closing independentl
         post,
         language: 'zh-CN',
         signal: stop.signal,
+        permissionMode: 'auto',
         binding: {kind: 'cli', cliId: 'codex', model: 'gpt-6-luna'},
       })
       .catch(e => {
@@ -4166,6 +4181,14 @@ test('Both review stages retain earlier chief repairs while closing independentl
     const prompts = master.sessionRunner.journalStore
       .listTurnEntries(post.id)
       .filter(e => e.kind === 'native_prompt');
+    assert.equal(mixed?.isError, true);
+    assert.match(
+      mixed?.content?.[0]?.text ?? '',
+      /MIXED_ACTION.*recordUserInput/,
+    );
+    assert.equal(unbound?.isError, true);
+    assert.match(unbound?.content?.[0]?.text ?? '', /bound workflow/);
+    assert.deepEqual(service.store.get(wf.id), priorRegistration);
     assert.deepEqual(
       prompts.map(e => (e.payload.prompt as {toolName: string}).toolName),
       ['spec_signoff'],

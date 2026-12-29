@@ -4658,6 +4658,54 @@ export class NativeSessionRunner {
           args = hostPermission.normalizeDispatch(toolName, args);
           if (
             toolName === 'spec_workflow_run' &&
+            args.recordUserInput === true
+          ) {
+            if (
+              args.action !== 'revise' ||
+              Object.keys(args).some(
+                k =>
+                  ![
+                    'action',
+                    'workflowId',
+                    'changeId',
+                    'description',
+                    'recordUserInput',
+                  ].includes(k),
+              )
+            )
+              throw Error(
+                JSON.stringify({
+                  errorCode: 'MIXED_ACTION',
+                  fieldPath: 'recordUserInput',
+                  suggestedRepair:
+                    'No change was registered. Check status. On a bound inactive draft register the actual current human supplement with revise, workflowId and recordUserInput only. Never combine it with a version change. Keep frozen scope intact.',
+                }),
+              );
+            const service = this.getSpecWorkflows?.();
+            const selected = service?.store
+              .list(cwd)
+              .filter(scoped())
+              .filter(
+                w =>
+                  (args.workflowId === undefined || w.id === args.workflowId) &&
+                  (args.changeId === undefined || w.changeId === args.changeId),
+              );
+            const target = selected?.length === 1 && selected[0];
+            if (
+              !service ||
+              !target ||
+              target.userInput?.sessionId !== session.id ||
+              target.userInput.channelId !== post.channelId
+            )
+              throw Error(
+                'A user supplement requires one bound workflow in this project, session and channel. Check status first.',
+              );
+            service.assertInputRegistrationAllowed(target);
+            args = {...args, workflowId: target.id};
+            delete args.changeId;
+          }
+          if (
+            toolName === 'spec_workflow_run' &&
             args.action === 'freeze' &&
             typeof args.workflowId === 'string'
           ) {
@@ -5626,13 +5674,6 @@ export class NativeSessionRunner {
                         .map(([k, v]) => [k, String(v).trim()]),
                     )
                   : undefined;
-              if (
-                args.recordUserInput === true &&
-                (args.acceptancePlan !== undefined ||
-                  args.resolveFindings !== undefined ||
-                  args.bumpVersion !== undefined)
-              )
-                throw Error('Register a user supplement separately.');
               const prior = records.find(w => w.id === wfId);
               if (prior && args.recordUserInput !== true) checkRepair(prior);
               const revised =
