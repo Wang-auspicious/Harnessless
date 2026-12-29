@@ -1044,6 +1044,119 @@ function boundedSourceText(source: string, selector: unknown) {
   return lines.slice(start, end).join('\n') + '\n';
 }
 
+function orderedDraftEdits(
+  entries: unknown[],
+  sources: Map<string, string | null>,
+) {
+  if (entries.length < 2) return entries;
+  const first = entries[0];
+  if (!first || typeof first !== 'object' || !('path' in first)) return entries;
+  const path = first.path;
+  if (
+    typeof path !== 'string' ||
+    !isDraftDocumentPath(path.split('/')[2] ?? '', path)
+  )
+    return entries;
+  const source = sources.get(path)?.replace(/\r\n/g, '\n');
+  if (!source) return entries;
+  const replacements: unknown[] = [];
+  let end = 0;
+  for (const entry of entries) {
+    if (
+      !entry ||
+      typeof entry !== 'object' ||
+      Object.keys(entry).length !== 2 ||
+      !('path' in entry) ||
+      entry.path !== path ||
+      !('replacements' in entry) ||
+      !Array.isArray(entry.replacements) ||
+      !entry.replacements.length
+    )
+      return entries;
+    for (const change of entry.replacements) {
+      const before = change?.before;
+      const block =
+        typeof before === 'string'
+          ? before.replace(/\r\n/g, '\n')
+          : boundedSourceText(source, before);
+      if (!block) return entries;
+      const start = source.indexOf(block);
+      if (start < end || source.indexOf(block, start + 1) !== -1)
+        return entries;
+      end = start + block.length;
+      replacements.push(change);
+    }
+  }
+  return [{path, replacements}];
+}
+
+function draftAnchorDifferences(
+  path: string,
+  source: string,
+  replacements: readonly {before?: unknown}[],
+  index: number,
+) {
+  if (!isDraftDocumentPath(path.split('/')[2] ?? '', path)) return '';
+  const lines = source.split('\n');
+  const differences: {
+    field: string;
+    line: number;
+    column: number;
+    actual: string;
+    proposed: string;
+  }[] = [];
+  function locate(field: string, text: unknown) {
+    if (
+      typeof text !== 'string' ||
+      text.length < 16 ||
+      /[\r\n]/.test(text) ||
+      source.includes(text)
+    )
+      return;
+    let match;
+    for (const [i, line] of lines.entries()) {
+      if (line.length !== text.length) continue;
+      let pos = 0;
+      while (pos < text.length && text[pos] === line[pos]) pos++;
+      if (
+        !/^[\p{P}\p{Zs}\t]{2}$/u.test(line[pos]! + text[pos]!) ||
+        line.slice(pos + 1) !== text.slice(pos + 1)
+      )
+        continue;
+      if (match) return;
+      match = {
+        field,
+        line: i + 1,
+        column: pos + 1,
+        actual: line[pos]!,
+        proposed: text[pos]!,
+      };
+    }
+    if (match) differences.push(match);
+  }
+  for (
+    let i = index;
+    i < Math.min(replacements.length, index + 16) && differences.length < 6;
+    i++
+  ) {
+    const before = replacements[i]?.before;
+    const field = 'replacements[' + i + '].before';
+    if (
+      before &&
+      typeof before === 'object' &&
+      'from' in before &&
+      'until' in before
+    ) {
+      locate(field + '.from', before.from);
+      locate(field + '.until', before.until);
+    } else locate(field, before);
+  }
+  return differences.length
+    ? ' 核对已应用前序替换后的原文，按实际标点或空格逐项修正锚点。行列从 1 起算，以下为差异线索，未自动替换。' +
+        JSON.stringify(differences)
+    : '';
+}
+
 function correctionFor(
   entries: unknown[],
   path: string,
@@ -1226,6 +1339,7 @@ export function parseFileEdits(
     raw = (raw as {edits: unknown}).edits;
     if (!Array.isArray(raw) || !raw.length)
       return {reason: 'EMPTY_PROPOSAL: expected at least one authorized edit.'};
+    raw = orderedDraftEdits(raw, sources);
   }
   if (frozenTests && raw && typeof raw === 'object' && !Array.isArray(raw)) {
     const {status, reason} = raw as Record<string, unknown>;
@@ -1360,14 +1474,18 @@ export function parseFileEdits(
           lf &&
           isDraftDocumentPath(path.split('/')[2] ?? '', path)
         ) {
-          const {until} = change.before;
+          const {from, until} = change.before;
           const body = replacement.replace(/\r\n/g, '\n').replace(/\n$/, '');
           // An insertion may echo the intact range including its exclusive boundary.
           if (body === until || body.endsWith('\n' + until)) {
-            if (
-              !body.endsWith('\n' + lf + until) ||
-              boundedSourceText(body, change.before) !== lf
-            )
+            const span = boundedSourceText(body, change.before);
+            const inserted = body.endsWith('\n' + lf + until) && span === lf;
+            const section =
+              /^#{1,6} /.test(from) &&
+              /^#{1,6} /.test(until) &&
+              span &&
+              body === span + until;
+            if (!inserted && !section)
               return {
                 reason:
                   path +
@@ -1384,7 +1502,10 @@ export function parseFileEdits(
               path +
               ' replacements[' +
               index +
-              '] 须用当前文件中各自唯一、顺序正确的完整起止行。替换内容须以换行结束或为空。',
+              '] 须用当前文件中各自唯一、顺序正确的完整起止行。替换内容须以换行结束或为空。' +
+              (block && !lf
+                ? draftAnchorDifferences(path, normalized, replacements, index)
+                : ''),
           };
         const match = normalized.indexOf(lf);
         const localNewline = mixed && next.includes(lf) ? '\n' : newline;
@@ -1413,7 +1534,10 @@ export function parseFileEdits(
               index +
               '] 原文' +
               (match < 0 || first < 0 ? '不匹配' : '重复出现') +
-              '，请使用包含相邻上下文的唯一原文。',
+              '，请使用包含相邻上下文的唯一原文。' +
+              (structured && match < 0
+                ? draftAnchorDifferences(path, normalized, replacements, index)
+                : ''),
             ...(structured
               ? {
                   correction: correctionFor(

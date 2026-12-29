@@ -363,7 +363,26 @@ export function bootstrapTaskIssues(
   const rows = items.filter(row => !row.parentId);
   const first = rows[0];
   const errors: string[] = [];
-  if (!first || !usesNodeBootstrap(rows)) return errors;
+  if (!first) return errors;
+  if (formal && !first.scope?.includes('package.json')) {
+    for (const {file, content} of specifications) {
+      if (!/\/(?:design|spec)\.md$/.test(file)) continue;
+      const required = declaredScripts(file, content);
+      if (required.get('test')?.has(aggregateTest))
+        errors.push(
+          'STALE_CONTRACT ' +
+            file +
+            ' requires the full test script. Include package.json in the initial task scope and declare the approved scripts there. Keep the first check module-only.',
+        );
+      else if ([...(required.get('test:e2e') ?? [])].some(playwrightSuite))
+        errors.push(
+          'STALE_CONTRACT ' +
+            file +
+            ' requires test:e2e. Include package.json in the initial task scope and declare the approved browser command there.',
+        );
+    }
+  }
+  if (!usesNodeBootstrap(rows)) return errors;
   if (rows.slice(1).some(t => t.scope?.includes('package.json')))
     errors.push(
       'Declare all scripts in the initial package.json task, including start if needed. Later tasks cannot replace verification scripts. Use explicit test file commands.',
@@ -554,9 +573,26 @@ export function scriptOwnerConflict(text: string) {
   if (conflict)
     return 'SCRIPT_OWNER_CONFLICT Only the initial task owns package.json. Declare all final scripts there once. Run the initial module test directly before downstream files exist. Run the full suite after integration. Keep every test.';
 }
-function declaredScripts(documents: Specification) {
-  for (const {file, content} of documents) {
-    if (!file.endsWith('/spec.md')) continue;
+function playwrightSuite(command: string) {
+  return (
+    frozenTestFiles(command).length > 0 &&
+    command.split(' && ').every(cmd => cmd.startsWith('npx playwright test '))
+  );
+}
+
+function assignScript(
+  commands: Map<string, Set<string>>,
+  name: string,
+  command: string,
+) {
+  const values = commands.get(name) ?? new Set<string>();
+  values.add(command);
+  commands.set(name, values);
+}
+
+function declaredScripts(file: string, content: string) {
+  const commands = scriptAssignments(content, true);
+  if (file.endsWith('/spec.md')) {
     for (const [, lead, body] of content.matchAll(
       /^([^\n]+)\r?\n(?:[ \t]*\r?\n)*\x60{3}json[ \t]*\r?\n([\s\S]*?)^\x60{3}[ \t]*\r?$/gim,
     )) {
@@ -577,19 +613,22 @@ function declaredScripts(documents: Specification) {
           typeof unit === 'string' &&
           nodeTestFiles(unit).length &&
           typeof e2e === 'string' &&
-          frozenTestFiles(e2e).length &&
-          e2e.split(' && ').every(cmd => cmd.startsWith('npx playwright test '))
+          playwrightSuite(e2e)
         )
-          return {file, unit, e2e, conflict: scriptOwnerConflict(content)};
+          for (const name of ['start', 'test', 'test:unit', 'test:e2e']) {
+            if (typeof scripts[name] !== 'string') continue;
+            assignScript(commands, name, scripts[name]);
+          }
       } catch {
         continue;
       }
     }
   }
+  return commands;
 }
 
-function browserScriptAssignments(text: string, upstream = false) {
-  const commands = new Set<string>();
+function scriptAssignments(text: string, upstream = false) {
+  const commands = new Map<string, Set<string>>();
   let fenced = false;
   for (const line of text.split(/\r?\n/)) {
     if (/^\s*(?:\x60{3}|~~~)/.test(line)) {
@@ -600,20 +639,27 @@ function browserScriptAssignments(text: string, upstream = false) {
       fenced ||
       (upstream &&
         (!/package\.json|manifest|脚本|scripts?\b/i.test(line) ||
-          !/唯一|保持|必须|固定|精确|\b(?:must|shall|exact|only|required)\b/i.test(
+          !/唯一|保持|必须|固定|精确|一次性声明|\b(?:must|shall|exact|only|required)\b/i.test(
             line,
           ))) ||
-      /示例|例如|可选|不必|无需|禁止|旧版|example|optional|deprecated|must not|do not/i.test(
-        line,
-      )
+      (upstream &&
+        /示例|例如|可选|不必|无需|禁止|旧版|example|optional|deprecated|must not|do not/i.test(
+          line,
+        ))
     )
       continue;
     for (const match of line.matchAll(
-      /(?:\x60(?:scripts\.)?test:e2e\x60|"test:e2e"|\bscripts\.test:e2e\b)\s*(?:[:：=]|为)\s*(?:\x60([^\x60\r\n]*)\x60|"([^"\r\n]*)")/g,
-    ))
-      commands.add(match[1] ?? match[2]!);
+      /(?:\x60(?:scripts\.)?([\w:-]+)\x60|"([\w:-]+)"|\bscripts\.([\w:-]+)\b)\s*(?:[:：=]|为)\s*(?:\x60([^\x60\r\n]*)\x60|"([^"\r\n]*)")/g,
+    )) {
+      const name = match[1] ?? match[2] ?? match[3]!;
+      assignScript(commands, name, match[4] ?? match[5]!);
+    }
   }
   return commands;
+}
+
+function browserScriptAssignments(text: string) {
+  return scriptAssignments(text).get('test:e2e') ?? new Set<string>();
 }
 
 function startCommand(
@@ -678,7 +724,12 @@ function deliveryScripts(
   if (!commands) return;
   const {unitCommand, e2eCommand} = commands;
   const quoted = (s: string) => card.includes('\x60' + s + '\x60');
-  if (![unitCommand, e2eCommand, 'test:unit', 'test:e2e', 'test'].every(quoted))
+  if (
+    ![unitCommand, e2eCommand].every(quoted) ||
+    !['test:unit', 'test:e2e', 'test'].every(
+      name => quoted(name) || quoted('scripts.' + name),
+    )
+  )
     return;
   const result: Record<string, string> = {
     start,
@@ -700,6 +751,13 @@ function deliveryScripts(
     if (builds.length !== 1) return;
     result.build = 'node ' + builds[0];
   }
+  for (const [name, values] of scriptAssignments(card)) {
+    if (
+      Object.hasOwn(result, name) &&
+      (values.size !== 1 || !values.has(result[name]!))
+    )
+      return;
+  }
   return result;
 }
 
@@ -716,10 +774,12 @@ export function initialScriptIssues(
   );
   const plan = initialPlan(markdown, scope);
   const start = plan && startCommand(plan, scope, body);
-  const expected = declaredScripts(specifications);
-  const conflict = expected?.conflict ?? scriptOwnerConflict(body);
+  const conflict = scriptOwnerConflict(body);
   if (conflict) issues.push(conflict);
   const suites = plan && suiteCommands(plan.tasks);
+  const aggregate = body.includes(aggregateTest);
+  const delivery =
+    aggregate && plan ? deliveryScripts(body, plan.tasks, start) : undefined;
   const direct = browserScriptAssignments(body);
   if (
     direct.size &&
@@ -731,14 +791,45 @@ export function initialScriptIssues(
     );
   for (const {file, content} of specifications) {
     if (!/\/(?:design|spec)\.md$/.test(file)) continue;
-    for (const required of browserScriptAssignments(content, true)) {
+    const expected = declaredScripts(file, content);
+    if (expected.get('test')?.has(aggregateTest)) {
+      const owner = scriptOwnerConflict(content);
+      if (owner && !issues.includes(owner)) issues.push(owner);
+      if (!aggregate)
+        issues.push(
+          'STALE_CONTRACT ' +
+            file +
+            ' requires the full test script. Assign it to the initial manifest. Keep the first module check separate.',
+        );
+      if (suites) {
+        for (const [name, actual] of [
+          ['start', start],
+          ['test', aggregateTest],
+          ['test:unit', suites.unitCommand],
+          ['test:e2e', suites.e2eCommand],
+        ] as const)
+          for (const required of expected.get(name) ?? []) {
+            if (required !== actual)
+              issues.push(
+                'STALE_CONTRACT ' +
+                  file +
+                  ' requires ' +
+                  name +
+                  ' = ' +
+                  required +
+                  '. Current tasks require ' +
+                  (actual ?? 'one exact entry command') +
+                  '. Reconcile the file ownership and commands in one revision. Preserve every assertion. Check that each module can run before later tasks exist.',
+              );
+          }
+      }
+      continue;
+    }
+    for (const required of expected.get('test:e2e') ?? []) {
       if (
-        !required.startsWith('npx playwright test ') ||
-        !frozenTestFiles(required).length ||
+        !playwrightSuite(required) ||
         direct.has(required) ||
-        (body.includes(aggregateTest) &&
-          deliveryScripts(body, plan?.tasks ?? [], start)?.['test:e2e'] ===
-            required)
+        delivery?.['test:e2e'] === required
       )
         continue;
       issues.push(
@@ -750,12 +841,9 @@ export function initialScriptIssues(
       );
     }
   }
-  if (
-    body.includes(aggregateTest) &&
-    (!plan || !deliveryScripts(body, plan.tasks, start))
-  ) {
+  if (aggregate && !delivery) {
     issues.push(
-      'Aggregate npm test requires a unique start entry, literal test, test:unit and test:e2e names in backticks, and exact commands covering every owned Node and Playwright file in task order. Declare build only with a uniquely owned build module.' +
+      'Aggregate npm test requires a unique start entry, test, test:unit and test:e2e names in backticks (optional scripts. prefix), and exact commands covering every owned Node and Playwright file in task order. Keep one assignment per name. Declare build only with a uniquely owned build module.' +
         (suites
           ? ' Current task ownership requires test:unit = ' +
             suites.unitCommand +
@@ -765,34 +853,10 @@ export function initialScriptIssues(
           : ''),
     );
   }
-  if (expected && !body.includes(aggregateTest))
-    issues.push(
-      'STALE_CONTRACT ' +
-        expected.file +
-        ' requires the full test script. Assign it to the initial manifest. Keep the first module check separate.',
-    );
-  if (expected && suites) {
-    for (const [name, required, actual] of [
-      ['test:unit', expected.unit, suites.unitCommand],
-      ['test:e2e', expected.e2e, suites.e2eCommand],
-    ]) {
-      if (required !== actual)
-        issues.push(
-          'STALE_CONTRACT ' +
-            expected.file +
-            ' requires ' +
-            name +
-            ' = ' +
-            required +
-            '. Current tasks require ' +
-            actual +
-            '. Reconcile the file ownership and commands in one revision. Preserve every assertion. Check that each module can run before later tasks exist.',
-        );
-    }
-  }
   const other = scripts.filter(
     name =>
       !['start', 'test', 'test:browser'].includes(name) &&
+      !(aggregate && (name === 'test:unit' || name === 'test:e2e')) &&
       !(name === 'test:e2e' && direct.size),
   );
   if (other.length)
@@ -803,6 +867,7 @@ export function initialScriptIssues(
     );
   if (
     scripts.includes('test') &&
+    !aggregate &&
     (/\bnode --test [^\r\n\x60，；。]*\*/.test(body) || !body.includes(command))
   )
     issues.push(

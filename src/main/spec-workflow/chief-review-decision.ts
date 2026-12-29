@@ -69,6 +69,7 @@ export function chiefReviewRequest(workflow: Workflow) {
     !round.annotationMessageId ||
     !round.documentDigest ||
     !round.diagnostics ||
+    round.diagnostics.repairTarget ||
     round.diagnostics.missing.length ||
     round.diagnostics.invalid.length ||
     round.diagnostics.upstream.length ||

@@ -3542,11 +3542,13 @@ export class NativeSessionRunner {
           reason ??
           (chiefDispatch(wf)
             ? 'adjudicate'
-            : last.diagnostics?.boundConflict
-              ? 'repair_bound_conflict'
-              : verifiedReviewProgress(last.diagnostics)
-                ? 'repair_after_closure'
-                : 'change_approach');
+            : last.diagnostics?.repairTarget
+              ? 'repair_related_document'
+              : last.diagnostics?.boundConflict
+                ? 'repair_bound_conflict'
+                : verifiedReviewProgress(last.diagnostics)
+                  ? 'repair_after_closure'
+                  : 'change_approach');
         this.journalStore.upsertStreamItem({
           sessionId: session.id,
           channelId: post.channelId,
@@ -3892,11 +3894,14 @@ export class NativeSessionRunner {
                 invalid: evidence.invalid,
                 resolvedBlockers: evidence.resolvedBlockers,
                 boundConflict: evidence.boundConflict,
-                method: evidence.boundConflict
-                  ? 'Reproduce the newly conflicting bounds at the cited line. Check the feasible capacity of every supported input with uniqueness and distribution constraints together. Simplify only unrequested assumptions. Align every affected contract before rechecking.'
-                  : verifiedReviewProgress(evidence)
-                    ? 'Close only remaining defects.'
-                    : 'Change approach. Compare the actual counterexample and upstream contract. Do not repeat the failed correction.',
+                repairTarget: evidence.repairTarget,
+                method: evidence.repairTarget
+                  ? 'The critic verified the source correction and cited a remaining conflict in a different document. Send the cited file to its author. Preserve the reviewed source. Register the changes and independently recheck both findings.'
+                  : evidence.boundConflict
+                    ? 'Reproduce the newly conflicting bounds at the cited line. Check the feasible capacity of every supported input with uniqueness and distribution constraints together. Simplify only unrequested assumptions. Align every affected contract before rechecking.'
+                    : verifiedReviewProgress(evidence)
+                      ? 'Close only remaining defects.'
+                      : 'Change approach. Compare the actual counterexample and upstream contract. Do not repeat the failed correction.',
                 responsibility:
                   'For invalid contracts ask the original reviewer to supply the missing fields against the current snapshot. Authors can address reproducible issues only. Reviewers must independently correct missing or invalid votes before approval.',
               }

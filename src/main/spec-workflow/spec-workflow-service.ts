@@ -27,6 +27,7 @@ import {
 import {taskCardDigest, taskCheckFormat, taskOwnership} from './task-plan.ts';
 import {compactAcceptanceInstructions} from './compact-acceptance.ts';
 import {
+  changedRepairTarget,
   reviewScope,
   staleContracts,
   reviewRoles,
@@ -82,6 +83,7 @@ import {
   checkDocAnnotationGate,
   closeAdjudicatedAnnotations,
   needsAnnotationDecision,
+  blockingAnnotation,
   currentReviewNotes,
   changedBoundConflict,
   parseAnnotationVotes,
@@ -755,6 +757,23 @@ function reconcileFindings(
         }
       : f;
   });
+}
+
+function revisionStatements(text = '') {
+  return text
+    .split(/[。.；;\n](?!md\b)/i)
+    .filter(
+      line =>
+        !/不要|不必|不改|无须|无需|只读|(?:不得|禁止)(?:对.{0,40})?(?:再|直接|擅自)?(?:修改|更新|修订|编辑|变更|改写|同步|改动|写入|调整|补齐)|\b(?:not|never|unchanged|read.only|no (?:changes?|updates?|edits?|revisions?))\b/i.test(
+          line,
+        ),
+    );
+}
+
+function requestsAlignment(line: string) {
+  return /同步|统一|对齐|补齐|更新|修订|保持一致|一致(?:性|给出|规定|定义|描述)|同一(?:明确)?(?:规则|口径|约定|规定)|\b(?:align|sync|synchronize|update|revise|keep consistent|consistent across|same rule)\b/i.test(
+    line,
+  );
 }
 
 export class SpecWorkflowService {
@@ -2717,13 +2736,13 @@ export class SpecWorkflowService {
         !missing.length &&
         !invalid.length &&
         (!sourceTrace || sourceCheck) &&
-        !blockingCount &&
         outstanding.length === 1 &&
         !resolvedBlockers.length &&
         !verifiedReviewProgress(last?.diagnostics)
           ? outstanding[0]
           : undefined;
       const boundConflict =
+        !blockingCount &&
         conflictItem &&
         changedBoundConflict(
           existing,
@@ -2731,11 +2750,26 @@ export class SpecWorkflowService {
           ballots.get(conflictItem.id) ?? [],
           baseline.find(d => d.file === conflictItem.filePath)?.content ?? '',
         );
+      const repairTarget =
+        blockingCount > 0 &&
+        conflictItem &&
+        last?.effectiveDigest === sourceTrace?.digest &&
+        !upstream.length &&
+        !expanded.length &&
+        !reopened.length &&
+        changedRepairTarget(
+          existing,
+          conflictItem,
+          ballots.get(conflictItem.id) ?? [],
+          baseline,
+          linkedFindings,
+        );
       const stalled =
         last?.reviewStage === reviewStage &&
         !!ballotItems.length &&
         !resolvedBlockers.length &&
         !boundConflict &&
+        !repairTarget &&
         (!scope.changes.length ||
           (!verifiedReviewProgress(last.diagnostics) && last.round > 1));
       if (
@@ -2789,6 +2823,7 @@ export class SpecWorkflowService {
           closed: closed.length,
           resolvedBlockers,
           ...(boundConflict ? {boundConflict} : {}),
+          ...(repairTarget ? {repairTarget} : {}),
           duplicates: roundFindings.length - added - obligations.length,
           missing,
           invalid,
@@ -3220,45 +3255,67 @@ export class SpecWorkflowService {
         continue;
       if (finding.annotationId) referenced.add(finding.annotationId);
       const file = findingFile(wf.changeId, finding);
+      const round = wf.reviewRounds.at(-1);
+      const target = round?.diagnostics?.repairTarget;
+      if (
+        target &&
+        wf.status === 'changes_requested' &&
+        (target.annotationId === finding.annotationId ||
+          file === target.file) &&
+        blockingAnnotation(blockers, finding, file)
+      ) {
+        assign(target.file, finding.id, finding.annotationId);
+        continue;
+      }
       const job = assign(
         file,
         finding.id,
         finding.annotationId,
         !!finding.resolution,
       );
-      const round = wf.reviewRounds.at(-1);
       const contract = finding.contract;
+      const published = round?.authorEdits?.[file];
+      const objections = job?.objections.map(v => v.note) ?? [];
+      const rechecked =
+        round?.reviewStage === 'spec' &&
+        !!round.requirementDigest &&
+        round.requirementDigest === requirementDigest(wf) &&
+        objections.length > 0 &&
+        wf.reviewRounds.some(
+          r =>
+            r.round >= finding.round &&
+            r.round < round.round &&
+            r.reviewStage === 'spec' &&
+            r.authorEdits?.[file] &&
+            r.requirementDigest === round.requirementDigest &&
+            r.effectiveDigest === round.effectiveDigest,
+        );
       if (
         !contract ||
         wf.freezeManifest ||
         wf.pendingAnnotationFreeze ||
         wf.status !== 'changes_requested' ||
-        !round?.authorEdits?.[file] ||
+        !round ||
+        (!published && !rechecked) ||
         !finding.annotationId ||
-        !pending.has(finding.annotationId)
+        !blockingAnnotation(blockers, finding, file)
       )
         continue;
-      const evidence = [
-        contract.fix,
-        contract.closure,
-        ...(job?.objections ?? []).map(v => v.note),
-      ].join('\n');
+      const active = (
+        published ? [contract.fix, contract.closure, ...objections] : objections
+      ).flatMap(revisionStatements);
+      if (published)
+        active.push(
+          ...revisionStatements(contract.reason).filter(requestsAlignment),
+        );
+      const evidence = active.join('\n');
       if (round.reviewStage === 'spec') {
-        const named = evidence
-          .split(/[。.；;\n](?!md\b)/i)
-          .filter(
-            line =>
-              /同步|统一|对齐|补齐|更新|修订|保持一致|一致(?:给出|规定|定义|描述)|\b(?:align|sync|synchronize|update|revise|keep consistent)\b/i.test(
-                line,
-              ) &&
-              !/不要|不必|不改|无须|无需|不得|禁止|只读|\b(?:not|never|unchanged|read.only)\b/i.test(
-                line,
-              ),
-          );
+        const named = active.filter(requestsAlignment);
         for (const d of round.baseline ?? []) {
           const rel = d.file.slice(prefix.length);
           if (
-            round.authorEdits[d.file] ||
+            d.file === file ||
+            round.authorEdits?.[d.file] ||
             draftDocumentAuthor(rel) !== 'pm-analyst'
           )
             continue;
@@ -3271,7 +3328,7 @@ export class SpecWorkflowService {
         }
       }
       for (const target of job?.related ?? []) {
-        if (round.authorEdits[target]) continue;
+        if (round.authorEdits?.[target]) continue;
         const relative = target.slice(prefix.length);
         const downstream =
           round.reviewStage === 'spec'
