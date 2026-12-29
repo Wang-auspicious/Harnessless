@@ -1727,6 +1727,7 @@ export class MasterAgentEngine {
       permissionMode,
     );
     this.publish({type: 'v4.session.updated', session: updated});
+    this.collab.resumeQueuedDecisions(sessionId);
     return updated;
   }
 

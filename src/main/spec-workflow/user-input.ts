@@ -111,7 +111,11 @@ export function sourceMessages(w: Binding) {
   });
 }
 export function progressInquiry(content: unknown, attachments: unknown) {
-  if (attachments !== '[]' || typeof content !== 'string') return false;
+  if (
+    typeof content !== 'string' ||
+    (Array.isArray(attachments) ? attachments.length > 0 : attachments !== '[]')
+  )
+    return false;
   if (
     /^(?:(?:请问|麻烦问下)?(?:现在|目前)?(?:大概|预计|估计)?还(?:要|需(?:要)?|得|有)(?:多久|多长时间|多少时间)(?:(?:才?能|可以)?(?:全部|都)?(?:做完|完成|结束|交付))?(?:呢|啊)?|how (?:much longer|long (?:is )?(?:left|remaining))|eta)\s*[?？。!！.]*$/i.test(
       content.trim(),
@@ -124,7 +128,7 @@ export function progressInquiry(content: unknown, attachments: unknown) {
     )
   )
     return true;
-  return /^(?:(?:请问|请|麻烦)?(?:查看|查询|汇报|说说)?(?:一下)?(?:现在|目前|当前)?(?:的)?(?:进展|进度|状态)(?:怎么样了?|如何了?|到哪(?:里)?了|呢)?|(?:现在|目前)?(?:做到哪(?:里)?了|完成了吗)|(?:what(?:'s| is) (?:the )?)?(?:current )?(?:status|progress)(?: update)?)[?？。!！.]*$/i.test(
+  return /^(?:(?:请问|请|麻烦)?(?:查看|查询|汇报|说说)?(?:一下)?(?:现在|目前|当前)?(?:优化|修复|开发|实现|测试|评审|交付|项目)?的?(?:进展|进度|状态)(?:怎么样了?|如何了?|到哪(?:里)?了|呢)?|(?:现在|目前)?(?:做到哪(?:里)?了|完成了吗)|(?:what(?:'s| is) (?:the )?)?(?:current )?(?:status|progress)(?: update)?)[?？。!！.]*$/i.test(
     content.trim(),
   );
 }
@@ -178,6 +182,15 @@ function narrowsDelivery(text: string) {
   );
 }
 
+function stopsDelivery(text: string) {
+  return (
+    narrowsDelivery(text) ||
+    /(?:暂停|先停|取消(?:任务|开发|项目)|^取消[。!！\s]*$|到此为止|(?:暂不|不要|停止|禁止)(?:继续|实现|开发|编码|交付)|(?:只|仅)(?:需|做|要|到|完成|进行)?(?:需求|分析|设计|规格|草稿|文档|评审|规划|计划|审计|测试|检查|复评)|(?:暂不|不要|停止|禁止)(?:再)?(?:执行|写代码|派工|修改)|等我(?:确认|批准)|\b(?:stop|pause|cancel|review only|plan only|do not implement)\b)/i.test(
+      text,
+    )
+  );
+}
+
 export function requestedDelivery(
   db: DatabaseSync,
   w: Workflow,
@@ -218,45 +231,18 @@ export function requestedDelivery(
   for (const row of rows) {
     const text = String(row.content);
     const {decisionEntryId} = JSON.parse(String(row.payload_json));
-    if (decisionEntryId) {
-      const d = db
-        .prepare(
-          "SELECT payload_json FROM session_journal_entries WHERE entry_id=? AND session_id=? AND channel_id=? AND kind='decision_prompt' AND status='resolved' AND superseded_by_attempt_id IS NULL",
-        )
-        .get(decisionEntryId, source.sessionId, source.channelId);
-      if (!d) return false;
-      const choice = JSON.parse(String(d.payload_json));
-      const instruction =
-        String(choice.chosenLabel ?? '') + ' ' + String(choice.rationale ?? '');
-      if (
-        choice.workflowId !== w.id ||
-        choice.decidedBy !== 'user' ||
-        choice.chosenOptionId === 'pause' ||
-        narrowsDelivery(instruction) ||
-        /暂停|停止|取消|先不|仅评审|\b(?:pause|cancel|stop)\b/i.test(
-          instruction,
-        )
-      )
-        return false;
-      continue;
-    }
-    const legacy = repairConfirmation(
-      db,
-      source.sessionId,
-      source.channelId,
-      text,
-    );
-    if (legacy?.workflowId === w.id) {
-      if (legacy.choice === 'pause') return false;
-      continue;
-    }
-    if (
-      narrowsDelivery(text) ||
-      /(?:暂停|先停|取消(?:任务|开发|项目)|^取消[。!！\s]*$|到此为止|(?:暂不|不要|停止|禁止)(?:继续|实现|开发|编码|交付)|(?:只|仅)(?:需|做|要|到|完成|进行)?(?:需求|分析|设计|规格|草稿|文档|评审|规划|计划|审计|测试|检查|复评)|(?:暂不|不要|停止|禁止)(?:再)?(?:执行|写代码|派工|修改)|等我(?:确认|批准)|\b(?:stop|pause|cancel|review only|plan only|do not implement)\b)/i.test(
+    if (decisionEntryId || text.startsWith('决策确认：')) {
+      const answer = confirmedDecision(
+        db,
+        source.sessionId,
+        source.channelId,
         text,
-      )
-    )
-      deliver = false;
+        String(row.id),
+      );
+      if (!answer || answer.workflowId !== w.id || answer.stopped) return false;
+      continue;
+    }
+    if (stopsDelivery(text)) deliver = false;
     else if (
       source.versions.some(v => v.messageId === row.id) &&
       /(?:从零开始开发|完成.{0,15}(?:实际开发|实现|交付)|最终交付|\b(?:implement and test|build and deliver)\b)/i.test(
@@ -268,35 +254,76 @@ export function requestedDelivery(
   return deliver;
 }
 
+export function confirmedDecision(
+  db: DatabaseSync,
+  sessionId: string,
+  channelId: string,
+  text: string,
+  postId: string,
+) {
+  if (!text.startsWith('决策确认：')) return;
+  const matches = db
+    .prepare(
+      `SELECT json_extract(d.payload_json,'$.workflowId') workflowId,
+              json_extract(d.payload_json,'$.repairRound') round,
+              json_extract(d.payload_json,'$.chosenOptionId') choice,
+              json_extract(d.payload_json,'$.chosenLabel') chosenLabel,
+              json_extract(d.payload_json,'$.rationale') rationale
+         FROM session_journal_entries m
+         JOIN v4_visible_channel_posts p ON p.id=m.turn_id AND p.session_id=m.session_id AND p.channel_id=m.channel_id
+         JOIN session_journal_entries d ON d.session_id=m.session_id AND d.channel_id=m.channel_id AND d.seq<m.seq
+        WHERE m.session_id=? AND m.channel_id=? AND m.turn_id=? AND m.attempt_id=0 AND m.kind='user_message'
+          AND p.author_kind='human' AND p.author_id='human' AND p.content=? AND json_extract(m.payload_json,'$.content')=p.content
+          AND d.kind='decision_prompt' AND d.status='resolved' AND d.superseded_by_attempt_id IS NULL
+          AND json_extract(d.payload_json,'$.decidedBy')='user'
+          AND (json_extract(m.payload_json,'$.decisionEntryId')=d.entry_id OR (
+             json_type(m.payload_json,'$.decisionEntryId') IS NULL
+             AND d.updated_at<=m.created_at
+             AND '决策确认：'||json_extract(d.payload_json,'$.chosenLabel')||char(10)||
+                 '问题：'||json_extract(d.payload_json,'$.question')=p.content
+             AND NOT EXISTS (
+               SELECT 1 FROM session_journal_entries prior WHERE prior.session_id=m.session_id
+               AND prior.channel_id=m.channel_id AND prior.kind='user_message' AND prior.seq>d.seq AND prior.seq<m.seq
+               AND (json_extract(prior.payload_json,'$.decisionEntryId')=d.entry_id OR json_extract(prior.payload_json,'$.content')=p.content)
+             )
+          ))
+        LIMIT 2`,
+    )
+    .all(sessionId, channelId, postId, text);
+  const row = matches.length === 1 ? matches[0] : undefined;
+  if (!row || typeof row.workflowId !== 'string') return;
+  const {workflowId, round, choice} = row;
+  const rationale = typeof row.rationale === 'string' ? row.rationale : '';
+  const repair =
+    typeof round === 'number' &&
+    Number.isSafeInteger(round) &&
+    round > 0 &&
+    (choice === 'repair-once' || choice === 'pause')
+      ? {workflowId, round, choice, ...(rationale ? {rationale} : {})}
+      : undefined;
+  // The question may quote options the user rejected.
+  const instruction = [row.chosenLabel, rationale].join('\n').trim();
+  return {
+    workflowId,
+    repair,
+    rationale,
+    instruction,
+    stopped:
+      choice === 'pause' ||
+      stopsDelivery(repair ? rationale : instruction) ||
+      narrowsDelivery(instruction) ||
+      /暂停|停止|取消|先不|仅评审|\b(?:pause|cancel|stop)\b/i.test(instruction),
+  };
+}
+
 export function repairConfirmation(
   db: DatabaseSync,
   sessionId: string,
   channelId: string,
   text: string,
+  postId: string,
 ) {
-  if (!text.startsWith('决策确认：')) return;
-  const row = db
-    .prepare(
-      `SELECT json_extract(payload_json,'$.workflowId') workflowId,
-              json_extract(payload_json,'$.repairRound') round,
-              json_extract(payload_json,'$.chosenOptionId') choice
-         FROM session_journal_entries
-        WHERE session_id=? AND channel_id=? AND kind='decision_prompt'
-          AND status='resolved' AND superseded_by_attempt_id IS NULL
-          AND json_extract(payload_json,'$.decidedBy')='user'
-          AND json_extract(payload_json,'$.repairRound')>0
-          AND json_extract(payload_json,'$.chosenOptionId') IN ('repair-once','pause')
-          AND '决策确认：'||json_extract(payload_json,'$.chosenLabel')||char(10)||
-              '问题：'||json_extract(payload_json,'$.question')=?
-        ORDER BY seq DESC LIMIT 1`,
-    )
-    .get(sessionId, channelId, text);
-  if (
-    row &&
-    typeof row.workflowId === 'string' &&
-    typeof row.round === 'number'
-  )
-    return {workflowId: row.workflowId, round: row.round, choice: row.choice};
+  return confirmedDecision(db, sessionId, channelId, text, postId)?.repair;
 }
 
 export function bindInput(
@@ -335,8 +362,8 @@ export function bindInput(
     if (next.progressOnly) return prior;
     // A host-posted repair choice must not restart requirements review.
     if (
-      repairConfirmation(db, sessionId, channelId, next.text)?.workflowId ===
-      w.id
+      repairConfirmation(db, sessionId, channelId, next.text, messageId)
+        ?.workflowId === w.id
     )
       return prior;
     checkInputSize(messages.map(x => x.text).join('\n') + '\n' + next.text);
