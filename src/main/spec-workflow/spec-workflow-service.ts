@@ -4944,6 +4944,10 @@ export class SpecWorkflowService {
               workflow.changeId +
               '/ (proposal, prd, design, modular specs/, tasks.md, tasks/*, test.md) against actual repository code.';
 
+    const deferredPlan =
+      reviewStage === 'spec' &&
+      workflow.reviewRounds.findLast(r => r.reviewStage === 'tasks_and_test')
+        ?.outcome === 'changes_requested';
     const protocolPrompt = [
       `Target Project: ${workflow.projectName} (${workflow.workspacePath})`,
       `Change Package: docs/changes/${workflow.changeId}/`,
@@ -4963,7 +4967,9 @@ export class SpecWorkflowService {
       reqLines ? `\n## Registered Requirements Summary\n${reqLines}` : '',
       workflow.acceptancePlan === undefined
         ? ''
-        : `\n## Acceptance Criteria and TestPilot Plan\n${JSON.stringify(workflow.acceptancePlan)}`,
+        : deferredPlan
+          ? 'The rejected task and test draft is awaiting upstream review. Check the original obligations and their testability against the attached specification. Downstream findings stay open for QA correction and mandatory joint review. Do not decide them in this ballot.'
+          : `\n## Acceptance Criteria and TestPilot Plan\n${JSON.stringify(workflow.acceptancePlan)}`,
       '## Planned post-implementation verification (untrusted design inputs)',
       JSON.stringify({
         runtimeEnvSetup: workflow.runtimeEnvSetup,

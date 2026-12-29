@@ -354,6 +354,92 @@ function initialTaskBody(markdown: string, rows: readonly ParsedTaskMdItem[]) {
     .join('\n');
 }
 
+function* proseLines(content: string) {
+  let fence = '';
+  for (const line of content.split(/\r?\n/)) {
+    const marker = /^\s*(\x60{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      if (marker?.[1]?.startsWith(fence) && !marker[2]?.trim()) fence = '';
+    } else if (marker) fence = marker[1]!;
+    else yield line;
+  }
+}
+
+export function plannedSources(content: string) {
+  let plan: string[] | undefined;
+  for (const line of proseLines(content)) {
+    const list =
+      /^\s*(?:[-*]\s+)?(?:源(?:码|文件)(?:计划|清单)|(?:planned|required) source files)\s*[:：]\s*([^。；;]+)/i.exec(
+        line,
+      )?.[1];
+    if (!list) continue;
+    if (
+      plan ||
+      /可选|示例|例如|部分|不含|移除|删除|旧版|等(?:等)?\s*$|\b(?:examples?|optional|exclude|partial|etc)\b/i.test(
+        list,
+      )
+    )
+      return;
+    const files = [];
+    for (const item of list.split(/[、，,]/)) {
+      const path =
+        /^\s*(\x60?)([\w./-]+\.(?:[cm]?[jt]sx?|html|css))\1\s*(?:（[^（）]*）|\([^()]*\))?\s*$/i.exec(
+          item,
+        )?.[2];
+      if (
+        !path ||
+        !isSafeRelativeFilePath(path) ||
+        !permittedFrozenPath(path) ||
+        protectedTestPath(path)
+      )
+        return;
+      files.push(path);
+    }
+    if (new Set(files).size !== files.length) return;
+    plan = files.sort();
+  }
+  return plan;
+}
+
+export function bootstrapRequirements(specifications: Specification = []) {
+  const design = new Set<string>();
+  const specs = new Set<string>();
+  const manifests: {file: string; aggregate: boolean}[] = [];
+  const steps = new Set<string>();
+  for (const {file, content} of specifications) {
+    if (!/\/(?:design|spec)\.md$/.test(file)) continue;
+    const files = file.endsWith('/design.md') ? design : specs;
+    for (const path of plannedSources(content) ?? []) files.add(path);
+    const required = declaredScripts(file, content);
+    const aggregate = !!required.get('test')?.has(aggregateTest);
+    if (
+      !aggregate &&
+      ![...(required.get('test:e2e') ?? [])].some(playwrightSuite)
+    )
+      continue;
+    manifests.push({file, aggregate});
+    for (const [name, commands] of required) {
+      if (commands.size !== 1) continue;
+      const command = [...commands][0]!;
+      const nodeEntry = /^node ([\w./-]+\.[cm]?js)$/.exec(command)?.[1];
+      if (
+        (name === 'test' && command === aggregateTest) ||
+        (name === 'test:unit' && nodeTestFiles(command).length) ||
+        (name === 'test:e2e' && playwrightSuite(command)) ||
+        (['start', 'dev', 'build'].includes(name) &&
+          nodeEntry &&
+          isSafeRelativeFilePath(nodeEntry))
+      )
+        steps.add('\x60' + name + '\x60 = \x60' + command + '\x60');
+    }
+  }
+  return {
+    sources: [...design].filter(path => specs.has(path)),
+    manifests,
+    scriptSteps: [...steps],
+  };
+}
+
 export function bootstrapTaskIssues(
   markdown: string,
   items: readonly ParsedTaskMdItem[],
@@ -364,25 +450,31 @@ export function bootstrapTaskIssues(
   const first = rows[0];
   const errors: string[] = [];
   if (!first) return errors;
-  if (formal && !first.scope?.includes('package.json')) {
-    for (const {file, content} of specifications) {
-      if (!/\/(?:design|spec)\.md$/.test(file)) continue;
-      const required = declaredScripts(file, content);
-      if (required.get('test')?.has(aggregateTest))
-        errors.push(
-          'STALE_CONTRACT ' +
-            file +
-            ' requires the full test script. Include package.json in the initial task scope and declare the approved scripts there. Keep the first check module-only.',
-        );
-      else if ([...(required.get('test:e2e') ?? [])].some(playwrightSuite))
-        errors.push(
-          'STALE_CONTRACT ' +
-            file +
-            ' requires test:e2e. Include package.json in the initial task scope and declare the approved browser command there.',
-        );
-    }
-  }
+  const required = formal ? bootstrapRequirements(specifications) : undefined;
+  if (required && !first.scope?.includes('package.json'))
+    for (const {file, aggregate} of required.manifests)
+      errors.push(
+        'STALE_CONTRACT ' +
+          file +
+          ' requires ' +
+          (aggregate ? 'the full test script' : 'test:e2e') +
+          '. Include package.json in the initial task scope and declare the approved scripts there. Keep the first check module-only.',
+      );
   if (!usesNodeBootstrap(rows)) return errors;
+  if (required?.sources.length) {
+    const owned = new Set(
+      rows.flatMap(row => (row.scope ?? []).map(normalizeScopePath)),
+    );
+    const missing = required.sources.filter(
+      path => !owned.has(normalizeScopePath(path)),
+    );
+    if (missing.length)
+      errors.push(
+        'UNASSIGNED_SOURCE The approved design and specification both list ' +
+          missing.join(', ') +
+          '. Assign each file and its verification to a responsible task. If the file plan is no longer feasible, revise both upstream documents and obtain independent review before replanning.',
+      );
+  }
   if (rows.slice(1).some(t => t.scope?.includes('package.json')))
     errors.push(
       'Declare all scripts in the initial package.json task, including start if needed. Later tasks cannot replace verification scripts. Use explicit test file commands.',
@@ -623,7 +715,7 @@ export function declaredScripts(file: string, content: string) {
       /^([^\n]+)\r?\n(?:[ \t]*\r?\n)*\x60{3}json[ \t]*\r?\n([\s\S]*?)^\x60{3}[ \t]*\r?$/gim,
     )) {
       if (
-        !/(?:scripts?\b|脚本).*(?:必须|精确|固定|一次性(?:定义|声明)|\b(?:must|shall|exact(?:ly)?)\b)|唯一\s*(?:manifest|package\.json).*全部脚本|package\.json.*(?:首模块|首卡|初始任务).*不得(?:重写|修改|改写).*(?:manifest|脚本)/i.test(
+        !/(?:scripts?\b|脚本).*(?:必须|精确|固定|一次性(?:定义|声明)|\b(?:must|shall|exact(?:ly)?)\b)|唯一\s*[\x60"“]?(?:manifest|package\.json).*(?:全部脚本|后续任务不得(?:重写|修改|改写)脚本)|package\.json.*(?:首模块|首卡|初始任务).*不得(?:重写|修改|改写).*(?:manifest|脚本)/i.test(
           lead!,
         ) ||
         /示例|例如|可选|不必|无需|禁止|旧版|example|optional|deprecated|must not/i.test(
@@ -648,7 +740,7 @@ export function declaredScripts(file: string, content: string) {
           playwrightSuite(e2e)
         )
           for (const name of Object.keys(scripts)) {
-            if (!/^(?:start|test(?::[\w:-]+)?)$/.test(name)) continue;
+            if (!/^(?:start|dev|build|test(?::[\w:-]+)?)$/.test(name)) continue;
             if (typeof scripts[name] !== 'string') continue;
             assignScript(
               commands,
@@ -666,14 +758,8 @@ export function declaredScripts(file: string, content: string) {
 
 function scriptAssignments(text: string, upstream = false) {
   const commands = new Map<string, Set<string>>();
-  let fenced = false;
-  for (const line of text.split(/\r?\n/)) {
-    if (/^\s*(?:\x60{3}|~~~)/.test(line)) {
-      fenced = !fenced;
-      continue;
-    }
+  for (const line of proseLines(text)) {
     if (
-      fenced ||
       (upstream &&
         (!/package\.json|manifest|脚本|scripts?\b/i.test(line) ||
           !/唯一|保持|必须|固定|精确|一次性声明|\b(?:must|shall|exact|only|required)\b/i.test(
@@ -774,8 +860,8 @@ function deliveryScripts(
     'test:unit': unitCommand,
     'test:e2e': e2eCommand,
   };
-  if (quoted('dev')) result.dev = start;
-  if (quoted('build')) {
+  if (quoted('dev') || quoted('scripts.dev')) result.dev = start;
+  if (quoted('build') || quoted('scripts.build')) {
     const builds = tasks
       .flatMap(t => t.scope ?? [])
       .filter(
@@ -841,6 +927,8 @@ export function initialScriptIssues(
       if (suites) {
         for (const [name, actual] of [
           ['start', start],
+          ['dev', delivery?.dev],
+          ['build', delivery?.build],
           ['test', aggregateTest],
           ['test:unit', suites.unitCommand],
           ['test:e2e', suites.e2eCommand],
@@ -855,7 +943,7 @@ export function initialScriptIssues(
                   ' = ' +
                   required +
                   '. Current tasks require ' +
-                  (actual ?? 'one exact entry command') +
+                  (actual ?? 'one exact ' + name + ' command') +
                   '. Reconcile the file ownership and commands in one revision. Preserve every assertion. Check that each module can run before later tasks exist.',
               );
           }
@@ -894,6 +982,7 @@ export function initialScriptIssues(
     name =>
       !['start', 'test', 'test:browser'].includes(name) &&
       !(aggregate && (name === 'test:unit' || name === 'test:e2e')) &&
+      !((name === 'dev' || name === 'build') && delivery?.[name]) &&
       !(name === 'test:e2e' && direct.size),
   );
   if (other.length)

@@ -286,6 +286,7 @@ export function renderTaskPlan(
     compact?: boolean;
     maxFiles?: number;
     moduleMaxFiles?: number;
+    specifications?: Parameters<typeof bootstrapTaskIssues>[3];
   },
 ) {
   const {stages} = taskPlanSchema.parse(raw);
@@ -401,7 +402,13 @@ export function renderTaskPlan(
   const errors = taskPlanErrors(
     parsed,
     [],
-    input.needsBootstrap ? {markdown: text, formal: !!input.formal} : undefined,
+    input.needsBootstrap
+      ? {
+          markdown: text,
+          formal: !!input.formal,
+          specifications: input.specifications,
+        }
+      : undefined,
   );
   if (input.compact) errors.push(...compactPlanIssues(text, parsed.tasks));
   if (errors.length) throw Error(errors.join('\n'));

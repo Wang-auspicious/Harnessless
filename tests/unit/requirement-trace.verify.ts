@@ -687,6 +687,100 @@ test('source decisions, atomic coverage and evidence are bound to the original p
       critiqueFindings: [testFinding],
       reviewRounds: [joint],
     };
+    const citedLine =
+      content
+        .split('\n')
+        .findIndex(line => line.includes('Check reservation')) + 1;
+    for (const role of ['qa', 'pm'] as const) {
+      const author = role === 'qa' ? 'qa-visual-verifier' : 'pm-analyst';
+      const category = role === 'qa' ? 'test' : 'business';
+      const name = role === 'qa' ? 'QA' : 'Product';
+      const entry = createDocAnnotation(workspacePath, {
+        filePath: testFile,
+        severity: 'blocking',
+        raisedById: author,
+        raisedByName: name,
+        claim:
+          category +
+          ' | REQ-01 | AC-01 specifies “Check reservation,” but does not name the observed count.',
+        requiredRoles: [role, 'critic'],
+      });
+      const disputed = {
+        ...finding,
+        authorBotId: author,
+        authorBotName: name,
+        summary: entry.claim,
+        targetDoc: testFile + '#L' + citedLine,
+        annotationId: entry.id,
+        contract: {
+          ...finding.contract,
+          category,
+          owner: role === 'qa' ? author : name,
+          evidence:
+            'AC-01 specifies “Check reservation,” without the expected count.',
+          closure:
+            'AC-01 checks the expected reserved count without losing the privacy assertions.',
+        },
+      };
+      const completed = {
+        ...joint,
+        participants,
+        replies: legacy.replies,
+      };
+      const initial = {
+        ...jointDraft,
+        reviewRounds: [completed],
+        critiqueFindings: [disputed],
+      };
+      for (const draft of [
+        initial,
+        {...initial, reviewRounds: [completed, upstream]},
+      ]) {
+        assert.deepEqual([...disputedChecks(draft)], [['AC-01', 'REQ-01']]);
+        const change = acceptanceRevision(draft, content)!;
+        assert.throws(() => change.render(patch), /machine assertions.*AC-01/);
+        const condition =
+          'Check the exact reserved count and absence of export and logging';
+        const revised = acceptancePlanBlock(
+          change.render({...patch, conditions: [{id: 'AC-01', condition}]}),
+        );
+        assert.deepEqual(revised, {
+          ...w.acceptancePlan,
+          criteria: [{...w.acceptancePlan.criteria[0], condition}],
+        });
+      }
+      for (const changed of [
+        {...disputed, targetDoc: testFile + '#L1'},
+        {
+          ...disputed,
+          contract: {
+            ...disputed.contract,
+            evidence: 'AC-01 specifies “Missing data”',
+          },
+        },
+        {
+          ...disputed,
+          contract: {...disputed.contract, closure: 'AC-02 needs a change'},
+        },
+        {...disputed, contract: {...disputed.contract, owner: 'unknown'}},
+      ])
+        assert.equal(
+          disputedChecks({...initial, critiqueFindings: [changed]}).size,
+          0,
+        );
+      for (const stale of [
+        {...completed, panelComplete: false},
+        {...completed, acceptanceDigest: 'different'},
+        {
+          ...completed,
+          sourceCheck: {...completed.sourceCheck, verdict: 'OK' as const},
+        },
+      ])
+        assert.equal(
+          disputedChecks({...initial, reviewRounds: [stale]}).size,
+          0,
+        );
+    }
     const carried = {...jointDraft, reviewRounds: [joint, upstream]};
     const rechecked = {
       ...reviewed,
@@ -721,6 +815,7 @@ test('source decisions, atomic coverage and evidence are bound to the original p
       );
     }
     for (const draft of [
+      {...jointDraft, reviewRounds: [{...joint, acceptanceDigest: 'stale'}]},
       {
         ...carried,
         reviewRounds: [joint, {...upstream, effectiveDigest: 'different'}],
@@ -1223,6 +1318,10 @@ test('a workspace decision commits one durable chief queue item with the vote, i
     for (const content of [
       '现在进展如何？',
       '大概还要多久',
+      '预计还要多久全部完成？',
+      '还需要多少时间才能全部交付',
+      '现在那些问题修复到什么程度了',
+      '这些问题现在解决到哪一步了？',
       'How much longer?',
     ]) {
       const progress = await host.master.collab.postToChannel(session.id, {
@@ -1307,11 +1406,11 @@ test('a workspace decision commits one durable chief queue item with the vote, i
           "SELECT count(*) n FROM v4_collab_posts WHERE session_id=? AND author_kind='human'",
         )
         .get(session.id)?.n,
-      5,
+      9,
     );
     const narrowed = await host.master.collab.postToChannel(session.id, {
       channelId,
-      content: '本次缩小范围，只改文档，不做开发。',
+      content: '这些问题修复到什么程度了？本次缩小范围，只改文档，不做开发。',
       allowCli: false,
     });
     assert.equal(requestedDelivery(host.store.db, wf, narrowed.post.id), false);

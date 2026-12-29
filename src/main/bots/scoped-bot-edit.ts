@@ -2457,7 +2457,7 @@ async function runScopedEdit(
       : input.newTaskPlan
         ? (input.newTaskPlan.needsBootstrap
             ? (input.newTaskPlan.formal ? nodeBootstrapContract + ' ' : '') +
-              'For Node, start with a real module and its assertion-bearing test. Set first verify to the exact node --test <relative-file>.test.js command (.mjs and .cjs also supported). Omit package.json for standalone modules. If needed, include package.json in the first task with scripts.test matching verify unless using the formal aggregate test contract. Declare all scripts once, including the entry file and literal node <entry>.mjs for any start script. Include exact test commands in the QA plan. Downstream tasks must depend on initialization. '
+              'For Node, start with a real module and its assertion-bearing test. Set first verify to the exact node --test <relative-file>.test.js command (.mjs and .cjs also supported). Include package.json in the first task when required by the approved plan. A standalone module without a manifest requirement may omit it. Use its first verify as scripts.test only when no aggregate is required. Declare all scripts once, including the entry file and literal node <entry>.mjs for any start script. Include exact test commands in the QA plan. Downstream tasks must depend on initialization. '
             : '') +
           'Plan implementation from the read-only approved specifications. Return ONLY JSON conforming to the supplied schema. Include inputs and generated on every row. Keep change documents, dependencies and writable files out of inputs. Ordinary test evidence is not a generated build output. Use unique task keys, deps referencing keys, at most ' +
           (input.newTaskPlan.moduleMaxFiles ??
