@@ -60,9 +60,52 @@ export function isNewRequirementOrGreenfieldRequest(
   return true;
 }
 
+export function stopsDelivery(
+  text: string,
+  source: 'request' | 'decision' | 'repair-label' = 'request',
+) {
+  // Preserve the verb in "only test the pause button" when ignoring the label.
+  const instruction = text
+    .replace(
+      /(提供|支持|包含|显示|添加|新增|带有?|检查|复核|验证|测试|点击|按下)(?:一个)?[ \t]*[「“"]?(?:暂停|停止|取消)[」”"]?[ \t]*(?:按钮|按键|控件)/g,
+      '$1控件',
+    )
+    .replace(
+      /(^|[。；;，,\n])\s*(?:(?:普通|常规|日常)(?:工程|技术)?(?:事项|问题|决策|选择))?(?:无需|不用|不必)(?:再|反复)?等我(?:确认|决定|回复)(?=$|[。；;，,！!\s])/g,
+      '$1',
+    );
+  if (
+    /(?:^|[。！？!?，,、；;\n])\s*(?:本次|这次|现在|后续|接下来)?(?:请|先|暂时)?(?:缩小(?:开发|交付|本次)?范围|(?:只|仅)(?:要求|允许)?(?:限于?|改|写|更新|修订|修改|做|进行)?(?:需求分析|文档|规格|评审|规划|计划)(?:阶段|文件)?|不(?:再|做|进行|用|要)?(?:开发|实现|编码|交付))(?=$|[。！？!?，,、；;：:\s])|(?:别|不要|暂不)(?:再|开始|继续)?(?:开发|实现|编码|交付)/.test(
+      instruction,
+    ) ||
+    /\b(?:documentation only|docs only|only (?:change|update|edit) (?:the )?(?:docs|documentation)|do not (?:develop|code|deliver))\b/i.test(
+      instruction,
+    ) ||
+    (source !== 'request' &&
+      /暂停|停止|取消|先不|仅评审|\b(?:pause|cancel|stop)\b/i.test(instruction))
+  )
+    return true;
+  // A repair option describes a single grant within the original scope.
+  return (
+    source !== 'repair-label' &&
+    (/(?:暂停|先停|(?:取消|停止)(?:当前|本次|这个)?(?:任务|开发|项目|工作流)|^\s*请?(?:取消|停止)[。!！\s]*$|到此为止|等我(?:确认|批准|决定|回复))/.test(
+      instruction,
+    ) ||
+      /(?:暂不|不要|停止|禁止)(?:再)?(?:继续|实现|开发|编码|交付|执行|写代码|派工|修改)|(?:只|仅)(?:需|做|要|到|完成|进行)?(?:需求|分析|设计|规格|草稿|文档|评审|规划|计划|审计|测试|验证|检查|复评)/.test(
+        instruction,
+      ) ||
+      /\b(?:stop|pause|cancel|review only|plan only|do not implement)\b/i.test(
+        instruction,
+      ))
+  );
+}
+
 export function limitsExecution(text: string): boolean {
-  return /(?:只(?:做|写|到|看|需|分析|输出|查|读|检查)|(?:只|仅)(?:完成|发布|修订|派发|评审|复评|报告|诊断)|(?:先)?(?:别|不要)改|等我(?:确认|决定|回复)|先停|暂停|(?:后|就)(?:先)?停(?:下|止)?(?:[。！!，,.\s]|$)|不要继续|到此为止|stop (?:at|after|here)|wait for (?:me|my)|\bonly\b)/i.test(
-    text,
+  return (
+    stopsDelivery(text) ||
+    /(?:只(?:做|写|到|看|需|分析|输出|查|读|检查)|(?:只|仅)(?:完成|发布|修订|派发|评审|复评|报告|诊断)|(?:先)?(?:别|不要)改|(?:后|就)(?:先)?停(?:下|止)?(?:[。！!，,.\s]|$)|wait for (?:me|my)|\bonly\b)/i.test(
+      text,
+    )
   );
 }
 

@@ -8,6 +8,7 @@ import type {
   UserInputVersion,
 } from '../../shared/spec-workflow.ts';
 import {sha256Canonical, sha256Text} from '../core/canonical-json.ts';
+import {stopsDelivery} from '../bots/chief-stage-routing.ts';
 import {
   directoryIdentity,
   matchesProject,
@@ -176,21 +177,6 @@ export function delegatedConvention(
   );
 }
 
-function narrowsDelivery(text: string) {
-  return /(?:^|[。！？!?，,、；;\n])\s*(?:本次|这次|现在|后续|接下来)?(?:请|先|暂时)?(?:缩小(?:开发|交付|本次)?范围|(?:只|仅)(?:限于?|改|写|更新|修订|修改|做)?(?:需求分析|文档|规格|评审|规划|计划)(?:阶段|文件)?|不(?:再|做|进行|用|要)?(?:开发|实现|编码|交付))(?=$|[。！？!?，,、；;：:\s])|\b(?:documentation only|docs only|only (?:change|update|edit) (?:the )?(?:docs|documentation)|do not (?:develop|code|deliver))\b/i.test(
-    text,
-  );
-}
-
-function stopsDelivery(text: string) {
-  return (
-    narrowsDelivery(text) ||
-    /(?:暂停|先停|取消(?:任务|开发|项目)|^取消[。!！\s]*$|到此为止|(?:暂不|不要|停止|禁止)(?:继续|实现|开发|编码|交付)|(?:只|仅)(?:需|做|要|到|完成|进行)?(?:需求|分析|设计|规格|草稿|文档|评审|规划|计划|审计|测试|检查|复评)|(?:暂不|不要|停止|禁止)(?:再)?(?:执行|写代码|派工|修改)|等我(?:确认|批准)|\b(?:stop|pause|cancel|review only|plan only|do not implement)\b)/i.test(
-      text,
-    )
-  );
-}
-
 export function requestedDelivery(
   db: DatabaseSync,
   w: Workflow,
@@ -302,7 +288,8 @@ export function confirmedDecision(
       ? {workflowId, round, choice, ...(rationale ? {rationale} : {})}
       : undefined;
   // The question may quote options the user rejected.
-  const instruction = [row.chosenLabel, rationale].join('\n').trim();
+  const label = typeof row.chosenLabel === 'string' ? row.chosenLabel : '';
+  const instruction = [label, rationale].join('\n').trim();
   return {
     workflowId,
     repair,
@@ -310,9 +297,8 @@ export function confirmedDecision(
     instruction,
     stopped:
       choice === 'pause' ||
-      stopsDelivery(repair ? rationale : instruction) ||
-      narrowsDelivery(instruction) ||
-      /暂停|停止|取消|先不|仅评审|\b(?:pause|cancel|stop)\b/i.test(instruction),
+      stopsDelivery(label, repair ? 'repair-label' : 'decision') ||
+      stopsDelivery(rationale, 'decision'),
   };
 }
 
