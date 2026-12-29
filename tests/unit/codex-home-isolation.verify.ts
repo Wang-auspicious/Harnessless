@@ -1193,7 +1193,12 @@ test('engineering scoped edit persists providerSessionId to chief_threads and re
         'Example: read the return value.',
         '',
       ].join('\n');
+      let phase: string | undefined;
       const patch = await executeScopedBotEdit({
+        onExchange(kind, _text, _result, details) {
+          if (kind === 'worker-request' && typeof details?.phase === 'string')
+            phase = details.phase;
+        },
         gateway: {
           invokeAgentModel: async input => {
             assert.equal(input.toolFree, true);
@@ -1201,6 +1206,16 @@ test('engineering scoped edit persists providerSessionId to chief_threads and re
             assert.ok(
               input.userPrompt.includes('Example: read the return value.'),
             );
+            const fix = phase === 'correction';
+            const contract = {
+              before: 'save(value) returns the record.',
+              after: 'save(value) returns void and throws on failure.',
+            };
+            const example = {
+              before: 'Example: read the return value.',
+              after:
+                'Example: catch the failure and leave the prior record intact.',
+            };
             return {
               mode: 'live-cli',
               providerName: 'codex',
@@ -1210,18 +1225,18 @@ test('engineering scoped edit persists providerSessionId to chief_threads and re
                 edits: [
                   {
                     path: document,
-                    replacements: [
-                      {
-                        before: 'save(value) returns the record.',
-                        after:
-                          'save(value) returns void and throws on failure.',
-                      },
-                      {
-                        before: 'Example: read the return value.',
-                        after:
-                          'Example: catch the failure and leave the prior record intact.',
-                      },
-                    ],
+                    replacements:
+                      type === 'prd'
+                        ? [contract, example]
+                        : fix
+                          ? [example]
+                          : [
+                              contract,
+                              {
+                                ...example,
+                                before: 'Example: read returned value.',
+                              },
+                            ],
                   },
                 ],
               }),

@@ -2877,7 +2877,9 @@ export class NativeSessionRunner {
         permissionMode === 'auto' && !turn.readOnly
           ? {
               acceptance: this.getRunAcceptance?.() ?? undefined,
-              resumeDraft: id => !!resumeDraft(id),
+              sourcePostId: post.id,
+              channelId: post.channelId,
+              resumeDraft: id => resumeDraft(id)?.botId,
               repairDecision,
               verifyFrozen: id =>
                 this.getSpecWorkflows?.()?.verifyFreezeIntegrity(id).ok ===
@@ -2975,7 +2977,9 @@ export class NativeSessionRunner {
               threadId: recovery.threadId,
               reason: 'reviewed_inputs_changed',
               instruction:
-                'Draft the test plan against the corrected, independently approved specification. Check current source obligations, task bindings, execution suites and titles. Preserve all required coverage. Ignore obsolete contract details.',
+                recovery.botId === 'architect-lead'
+                  ? 'Revise only the original task plan against the corrected, independently approved scripts. Align the initial manifest, file owners and exact module commands. Preserve all checks. Recompile affected cards, then obtain QA updates and joint review.'
+                  : 'Draft the test plan against the corrected, independently approved specification. Check current source obligations, task bindings, execution suites and titles. Preserve all required coverage. Ignore obsolete contract details.',
             };
           return {
             workflowId,
@@ -4547,6 +4551,29 @@ export class NativeSessionRunner {
               throw Error(
                 'INVALID_LOCAL_ASSIGNMENT: No worker started. assignments accepts only status.localTasks codes. For a draft correction use thread_steer with the original author threadId, action=continue and the specific instruction. For new documents follow draftDispatch.targetFiles. Frozen work uses orchTaskId.',
               );
+            const held = hostPermission.pausedDraftConsultation(toolName, args);
+            if (held) {
+              const draft = this.getSpecWorkflows?.()?.store.get(
+                held.workflowId,
+              );
+              const next = draft && nextDraftDocument(draft);
+              throw Error(
+                JSON.stringify({
+                  code: 'DRAFT_DIAGNOSIS',
+                  ...held,
+                  retryable: false,
+                  next: next?.file
+                    ? {
+                        file: next.file,
+                        author: next.botId,
+                        issues: next.issues?.slice(0, 5),
+                      }
+                    : undefined,
+                  instruction:
+                    'No group was created or modified. Preserve the pause and budget. Check spec_workflow_run status for the specific upstream author and current contract first. If independent evidence is still missing, use one read-only bot_message to independent-critic on this repository with the exact path, counterexample and failed check. Never repeat the unchanged request or count advice as a vote.',
+                }),
+              );
+            }
             if (hostPermission.blockedReview(toolName, args))
               throw Error(
                 JSON.stringify({

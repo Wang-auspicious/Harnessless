@@ -18,7 +18,17 @@ import {invokeLocalCli} from '../../src/main/providers/local-cli-discovery.ts';
 import {readNativeTranscriptIncremental} from '../../src/main/providers/native-transcript-decoder.ts';
 
 test('parsePiModels parses 6-column pi --list-models table with contextWindow, maxOutput, thinking & images', () => {
+  const unavailable = [
+    'No models available. Use /login to log into a provider via OAuth or API key. See:',
+    'Warning: No models available. Use /login to log into a provider via OAuth or API key.',
+    '  C:\\Program Files\\Pi\\docs\\providers.md',
+    'a b unknown unknown yes yes',
+    'a b 1M 1K yes maybe',
+    'a b 1M 1K no yes trailing',
+  ].join('\r\n');
+  assert.deepEqual(parsePiModels(unavailable), []);
   const sample = [
+    unavailable,
     'provider     model                    context  max-out  thinking  images',
     'opencode-go  deepseek-v4.1-flash      1M       384K     yes       yes',
     'opencode-go  plain-no-think           262.1K   65.5K    no        no',

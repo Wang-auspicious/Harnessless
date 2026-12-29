@@ -371,7 +371,9 @@ export function projectControlOperation(
 }
 
 interface AutoScope {
-  resumeDraft?(threadId: string): boolean;
+  sourcePostId?: string;
+  channelId?: string;
+  resumeDraft?(threadId: string): string | undefined;
   coordinatorName?(): string | undefined;
   acceptance?: IntegratedRepairSource;
   verifyFrozen?(workflowId: string): boolean;
@@ -706,8 +708,9 @@ function routineOperation(
       return false;
     try {
       const {threadId} = chiefToolSchemas[tool].parse(args);
-      if (tool === 'thread_resume' && scope.resumeDraft?.(threadId))
-        return scope.enabled('qa-visual-verifier');
+      const authorId =
+        tool === 'thread_resume' && scope.resumeDraft?.(threadId);
+      if (authorId) return scope.enabled(authorId);
       const author = activeFeedbackAuthor(store, session, tool, args);
       if (author)
         return (
@@ -1862,11 +1865,59 @@ export function turnHostPermission(
       return wf && !localTaskPlan(wf).some(task => task.code === ref.code);
     });
   };
+  function pausedDraftConsultation(tool: string, args: Args) {
+    if (
+      tool !== 'group_convene' ||
+      !auto?.sourcePostId ||
+      !auto.channelId ||
+      !canUseAuto() ||
+      args.repoId !== session.repoId ||
+      args.projectPath !== undefined ||
+      typeof args.initialMessage !== 'string' ||
+      !Array.isArray(args.memberBotIds) ||
+      !args.memberBotIds.includes('independent-critic') ||
+      !auto.enabled('independent-critic')
+    )
+      return;
+    const held = store.db
+      .prepare(
+        `
+      SELECT t.id, json_extract(e.data_json,'$.workflowId') AS workflow,
+        json_extract(e.data_json,'$.pausedDraft') AS file
+      FROM v4_visible_chief_threads t
+      JOIN chief_thread_events e ON e.id=(SELECT max(id) FROM chief_thread_events WHERE thread_id=t.id)
+      WHERE t.session_id=? AND t.source_session_id=t.session_id AND t.repo_id=?
+        AND t.channel_id=? AND t.source_post_id=? AND t.status='paused'
+        AND t.thread_kind='engineering' AND t.mode='single_worker' AND t.operation IS NULL
+        AND e.kind='route-blocked' AND json_extract(e.data_json,'$.sourcePostId')=t.source_post_id
+        AND json_extract(e.data_json,'$.effect')='freeze_and_consult_critic'
+        AND json_extract(e.data_json,'$.reasonCodes')='["repeated_error_fingerprint"]'
+        AND t.scope_json=json_array(json_extract(e.data_json,'$.pausedDraft'))
+      ORDER BY e.id DESC`,
+      )
+      .all(session.id, session.repoId, auto.channelId, auto.sourcePostId);
+    for (const row of held) {
+      const file = row.file;
+      if (
+        typeof file !== 'string' ||
+        !args.initialMessage.replaceAll('\\', '/').includes(file)
+      )
+        continue;
+      const wf = draftDocumentWorkflow(
+        auto
+          .workflows()
+          .filter(w => w.repoId === session.repoId && w.id === row.workflow),
+        [file],
+      );
+      if (wf) return {workflowId: wf.id, threadId: String(row.id), file};
+    }
+  }
   const blockedReview = (tool: string, args: Args) => {
     const decision = review(tool, args);
     return (
       decision === 'blocked' ||
       decision === 'missing' ||
+      !!pausedDraftConsultation(tool, args) ||
       !!recoveryStop(tool, args) ||
       invalidLocalAssignment(tool, args)
     );
@@ -2062,6 +2113,7 @@ export function turnHostPermission(
       return canonical;
     },
     blockedReview,
+    pausedDraftConsultation,
     invalidLocalAssignment,
     reviewTarget(tool: string, args: Args) {
       if (tool !== 'review_read_file' && tool !== 'review_list_directory')

@@ -204,6 +204,107 @@ test('draft replacement errors identify independent source differences without a
   }
 });
 
+test('draft correction retains exact siblings and revalidates every replacement against one source', () => {
+  const path = 'docs/changes/calendar/specs/reports/spec.md';
+  const source =
+    '## Plan\r\nWrite all selected records before exiting.\r\n## Verify\r\nCheck receipt.\r\n## Next\r\n';
+  const files = new Map([[path, source]]);
+  const proposal = (replacements: unknown[], file = path) =>
+    JSON.stringify({edits: [{path: file, replacements}]});
+  const range = {from: 'Check receipt.', until: '## Next'};
+  const draft = proposal([
+    {before: 'Write all selected records before exit.', after: 'Await writes.'},
+    {before: '## Verify', after: '## Confirm'},
+    {before: range, after: 'Verify durable receipt.\n## Next\n'},
+  ]);
+  const outcome = parseFileEdits(draft, files);
+  assert.ok('reason' in outcome && outcome.correction);
+  const correction = outcome.correction;
+  assert.match(
+    correction.location,
+    /Write all selected records before exiting\./,
+  );
+  assert.match(correction.location, /replacements\[2\]/);
+  const edits = [
+    {
+      before: 'Write all selected records before exiting.',
+      after: 'Await writes.',
+    },
+    {before: range, after: 'Verify durable receipt.\n'},
+  ];
+  assert.throws(() => correction.complete(proposal(edits.slice(1))));
+  assert.throws(() => correction.complete(proposal(edits, 'other.md')));
+  const fixed = correction.complete(proposal(edits));
+  assert.deepEqual(parseFileEdits(fixed, files), {
+    edits: new Map([
+      [
+        path,
+        '## Plan\r\nAwait writes.\r\n## Confirm\r\nVerify durable receipt.\r\n## Next\r\n',
+      ],
+    ]),
+  });
+  assert.ok(
+    'reason' in
+      parseFileEdits(
+        fixed,
+        new Map([[path, source.replace('Verify', 'Changed')]]),
+      ),
+  );
+  assert.ok('reason' in parseFileEdits(fixed, files, false, true));
+  const separate = JSON.stringify({
+    edits: [
+      {path, replacements: [{before: '## Plan', after: '## Write'}]},
+      {
+        path,
+        replacements: [
+          {
+            before: 'Write all selected records before exit.',
+            after: 'Await writes.',
+          },
+        ],
+      },
+      {path, replacements: [{before: '## Verify', after: '## Confirm'}]},
+    ],
+  });
+  const split = parseFileEdits(separate, files);
+  assert.ok('reason' in split && split.correction);
+  const repair = (before: string) =>
+    parseFileEdits(
+      split.correction!.complete(proposal([{before, after: 'Await writes.'}])),
+      files,
+    );
+  assert.deepEqual(repair('Write all selected records before exiting.'), {
+    edits: new Map([
+      [
+        path,
+        '## Write\r\nAwait writes.\r\n## Confirm\r\nCheck receipt.\r\n## Next\r\n',
+      ],
+    ]),
+  });
+  assert.ok('reason' in repair('## Write'));
+  assert.ok('reason' in repair('## Verify'));
+  assert.ok('reason' in repair('Check receipt.'));
+  const repeatedEnd = parseFileEdits(
+    JSON.stringify({
+      edits: [
+        {path, replacements: [{before: '## Plan', after: '## Write'}]},
+        {
+          path,
+          replacements: [
+            {before: range, after: 'Verify durable receipt.\n## Next\n'},
+          ],
+        },
+      ],
+    }),
+    files,
+  );
+  assert.ok('reason' in repeatedEnd && repeatedEnd.correction);
+  const overlap = repeatedEnd.correction.complete(
+    proposal([{before: '## Write', after: '## Lost'}]),
+  );
+  assert.ok('reason' in parseFileEdits(overlap, files));
+});
+
 test('a redundant closing pair cannot extend an edit or bypass frozen scope', () => {
   const files = new Map([['module.ts', null]]);
   const edits = JSON.stringify([

@@ -525,6 +525,7 @@ export interface ChiefToolContext {
   readonly approvedResume?: string;
   readonly reviewedDraft?: {
     threadId: string;
+    botId: string;
     workflowId: string;
     file: string;
     pausedEvent: number;

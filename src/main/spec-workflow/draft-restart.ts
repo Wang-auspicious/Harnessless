@@ -23,7 +23,11 @@ import {
 import {requestedDelivery} from './user-input.ts';
 import {availableWorkflow} from './spec-workflow-store.ts';
 import {approvedSource} from './source-review.ts';
-import {listChangePackageFiles} from './change-package-documents.ts';
+import {
+  listChangePackageFiles,
+  reviewDocuments,
+} from './change-package-documents.ts';
+import {bootstrapRequirements, scriptContract} from './initial-verification.ts';
 import {sha256Canonical} from '../core/canonical-json.ts';
 import {previousNativeSelection} from '../session/previous-native-selection.ts';
 
@@ -187,10 +191,10 @@ export function reviewedDraftRecovery(
   if (
     !source ||
     !wf.repoId ||
-    wf.status !== 'drafting' ||
+    (wf.status !== 'drafting' && wf.status !== 'changes_requested') ||
     wf.freezeManifest ||
-    wf.acceptancePlan ||
     latest?.reviewStage !== 'spec' ||
+    !latest.panelComplete ||
     !approvedSource(latest) ||
     !latest.diagnostics?.resolvedBlockers?.length ||
     latest.diagnostics.unresolved ||
@@ -199,30 +203,34 @@ export function reviewedDraftRecovery(
     source.versions[0]?.messageId !== postId
   )
     return;
-  const file = 'docs/changes/' + wf.changeId + '/test.md';
+  const prefix = 'docs/changes/' + wf.changeId + '/';
   const row = db
     .prepare(
       `
-    SELECT e.id,e.created_at,t.worktree_path,t.base_commit,t.branch FROM v4_visible_chief_threads t
+    SELECT e.id,e.created_at,t.worktree_path,t.base_commit,t.branch,t.bot_id,
+      json_extract(e.data_json,'$.pausedDraft') AS file
+    FROM v4_visible_chief_threads t
     JOIN chief_thread_events e ON e.id=(SELECT max(id) FROM chief_thread_events WHERE thread_id=t.id)
     WHERE t.id=? AND t.repo_id=? AND t.session_id=? AND t.source_session_id=t.session_id
-      AND t.channel_id=? AND t.source_post_id=? AND t.scope_json=?
-      AND t.bot_id='qa-visual-verifier' AND t.status='paused' AND t.operation IS NULL
+      AND t.channel_id=? AND t.source_post_id=? AND t.scope_json=json_array(json_extract(e.data_json,'$.pausedDraft'))
+      AND t.status='paused' AND t.operation IS NULL
       AND t.mode='single_worker' AND t.thread_kind='engineering' AND t.worktree_path<>'' AND t.base_commit<>''
       AND t.terminal_id IS NULL AND t.orca_task_id IS NULL AND t.dispatch_id IS NULL
       AND e.kind='route-blocked' AND json_extract(e.data_json,'$.sourcePostId')=t.source_post_id
-      AND json_extract(e.data_json,'$.workflowId')=? AND json_extract(e.data_json,'$.pausedDraft')=?
+      AND json_extract(e.data_json,'$.workflowId')=?
       AND json_extract(e.data_json,'$.effect')='freeze_and_consult_critic'
       AND json_extract(e.data_json,'$.reasonCodes')='["repeated_error_fingerprint"]'
-      AND EXISTS(SELECT 1 FROM chief_thread_events WHERE thread_id=t.id AND kind='qa-draft-rejected')
+      AND ((t.bot_id='qa-visual-verifier' AND json_extract(e.data_json,'$.pausedDraft')=?
+        AND EXISTS(SELECT 1 FROM chief_thread_events WHERE thread_id=t.id AND kind='qa-draft-rejected'))
+        OR (t.bot_id='architect-lead' AND json_extract(e.data_json,'$.pausedDraft')=?))
       AND NOT EXISTS(SELECT 1 FROM chief_thread_events WHERE thread_id=t.id AND
-        (kind IN ('runtime-override','draft-documents-written') OR
+        (kind='runtime-override' OR (kind='draft-documents-written' AND t.bot_id='qa-visual-verifier') OR
          (kind='resumed' AND json_extract(data_json,'$.reviewedDraft') IS NOT NULL)))
       AND NOT EXISTS(SELECT 1 FROM chief_threads WHERE repo_id=t.repo_id AND scope_json=t.scope_json
         AND (operation IS NOT NULL OR status IN ('queued','starting','running','awaiting_human')))
       AND NOT EXISTS(SELECT 1 FROM session_journal_entries j WHERE j.session_id=t.session_id AND j.channel_id=t.channel_id
         AND j.superseded_by_attempt_id IS NULL AND j.kind IN ('decision_prompt','native_prompt')
-        AND (j.status='pending' OR j.turn_id=t.source_post_id))
+        AND (j.status IN ('pending','running') OR j.turn_id=t.source_post_id))
   `,
     )
     .get(
@@ -231,9 +239,9 @@ export function reviewedDraftRecovery(
       source.sessionId,
       source.channelId,
       postId,
-      JSON.stringify([file]),
       wf.id,
-      file,
+      prefix + 'test.md',
+      prefix + 'tasks.md',
     );
   if (
     !row ||
@@ -241,6 +249,8 @@ export function reviewedDraftRecovery(
     latest.startedAt <= row.created_at
   )
     return;
+  const file = String(row.file);
+  const botId = String(row.bot_id);
   const pausedAt = row.created_at;
   const before = wf.reviewRounds.findLast(
     r => r.reviewStage === 'spec' && r.completedAt <= pausedAt,
@@ -256,15 +266,66 @@ export function reviewedDraftRecovery(
     base === updated ||
     !requestedDelivery(db, wf, postId) ||
     !availableWorkflow(wf) ||
-    listChangePackageFiles(wf.workspacePath, wf.changeId).includes(file) ||
-    !draftAuthorScope(wf, 'qa-visual-verifier', [file]) ||
+    !draftAuthorScope(wf, botId, [file]) ||
     draftWriterCeiling(db, wf, file)
+  )
+    return;
+  if (botId === 'architect-lead') {
+    const joint = wf.reviewRounds.findLast(
+      r => r.reviewStage === 'tasks_and_test',
+    );
+    const current = reviewDocuments(wf, path => path === file)[0];
+    const rejected = joint?.baseline?.find(d => d.file === file);
+    const failure = db
+      .prepare(
+        `SELECT json_extract(data_json,'$.error') AS error
+        FROM chief_thread_events WHERE id=(SELECT max(id) FROM chief_thread_events WHERE thread_id=? AND kind='worker-failed')
+        AND json_extract(data_json,'$.botId')=? AND json_extract(data_json,'$.readOnly')=0
+        AND json_extract(data_json,'$.fileScope')=json_array(?)`,
+      )
+      .get(threadId, botId, file);
+    if (
+      !joint?.panelComplete ||
+      joint.outcome !== 'changes_requested' ||
+      joint.completedAt > pausedAt ||
+      joint.round <= before.round ||
+      joint.requirementDigest !== latest.requirementDigest ||
+      !rejected ||
+      current?.content !== rejected.content ||
+      typeof failure?.error !== 'string' ||
+      !failure.error.startsWith(file + ' · ') ||
+      !/STALE_CONTRACT|TEST_OWNERSHIP|Aggregate npm test requires|SCRIPT_OWNER_CONFLICT/.test(
+        failure.error,
+      ) ||
+      !latest.baseline ||
+      latest.baseline.some(
+        d =>
+          /\/(?:spec|design)\.md$/.test(d.file) &&
+          scriptContract(d.file, d.content).issue,
+      )
+    )
+      return;
+    const oldSteps = bootstrapRequirements(before.baseline).scriptSteps;
+    const steps = bootstrapRequirements(latest.baseline).scriptSteps;
+    if (
+      !steps.some(
+        step =>
+          /^\x60(?:start|test:unit|test:e2e)\x60 /.test(step) &&
+          !oldSteps.includes(step),
+      )
+    )
+      return;
+  } else if (
+    wf.status !== 'drafting' ||
+    wf.acceptancePlan ||
+    listChangePackageFiles(wf.workspacePath, wf.changeId).includes(file)
   )
     return;
   const snapshot = draftRestartDigest(wf);
   if (snapshot)
     return {
       threadId,
+      botId,
       workflowId: wf.id,
       file,
       pausedEvent: Number(row.id),

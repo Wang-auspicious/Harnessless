@@ -22,7 +22,12 @@ import {
   reviewBotByRole,
 } from './doc-review-annotations.ts';
 import {mentionsFile} from './local-task-files.ts';
-import {declaredScripts, plannedSources} from './initial-verification.ts';
+import {
+  declaredScripts,
+  formalBootstrap,
+  plannedSources,
+  scriptContract,
+} from './initial-verification.ts';
 import {
   parseTasksMarkdown,
   taskCardFile,
@@ -420,6 +425,17 @@ export function staleContracts(
   };
   const stale = [];
   const seen = new Set<string>();
+  const manifests = new Map<string, ReturnType<typeof declaredScripts>>();
+  if (!candidate && formalBootstrap(wf)) {
+    documents ??= reviewDocuments(wf);
+    for (const {file, content} of documents) {
+      if (!eligible(file) || !/\/(?:design|spec)\.md$/.test(file)) continue;
+      const {commands, issue} = scriptContract(file, content);
+      if (issue) stale.push({file, source: file, findingId: undefined, issue});
+      else if (commands.has('test:unit') && commands.has('test:e2e'))
+        manifests.set(file, commands);
+    }
+  }
   for (const f of wf.critiqueFindings) {
     if (f.severity !== 'blocking' || f.contract?.category !== 'risk') continue;
     const source = findingFile(wf.changeId, f);
@@ -515,6 +531,39 @@ export function staleContracts(
             (name.startsWith('manifest:') || name === 'source-files'
               ? 'Reconcile the scripts, delivered files and their test owners before review. Preserve the required assertions.'
               : 'Have the responsible author reconcile the declaration, callers, failure cases and tests before independent review.'),
+        });
+      }
+    }
+  }
+  const design = prefix + 'design.md';
+  const canonical = manifests.get(design);
+  if (canonical && !stale.some(c => isSpecificationFile(c.file, prefix))) {
+    for (const [file, commands] of manifests) {
+      if (file === design) continue;
+      for (const [name, values] of commands) {
+        const other = canonical.get(name);
+        if (
+          values.size !== 1 ||
+          other?.size !== 1 ||
+          other.has([...values][0]!)
+        )
+          continue;
+        stale.push({
+          file,
+          source: design,
+          findingId: undefined,
+          issue:
+            'STALE_CONTRACT scripts.' +
+            name +
+            ' differs between ' +
+            file +
+            ' (' +
+            [...values][0] +
+            ') and ' +
+            design +
+            ' (' +
+            [...other][0] +
+            '). Reconcile both declarations against the original requirements and preserve every required check before review.',
         });
       }
     }

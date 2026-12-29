@@ -30,6 +30,14 @@ import {
   frozenTestFiles,
 } from '../../src/main/spec-workflow/initial-verification.ts';
 import {summarizeSessionPlan} from '../../src/shared/session-plan-types.ts';
+import {checkDraftDocument} from '../../src/main/spec-workflow/draft-document-gate.ts';
+import {staleContracts} from '../../src/main/spec-workflow/review-scope.ts';
+import {scopedTestCases} from '../../src/main/spec-workflow/frozen-execution.ts';
+import {readAcceptancePlan} from '../../src/main/verification/testing/acceptance-plan.ts';
+import {
+  missingTestTitles,
+  parseFileEdits,
+} from '../../src/main/bots/scoped-bot-edit.ts';
 
 test('a frozen regression migration can only replay explicitly named dependency checks before its own check', () => {
   const md = [
@@ -645,6 +653,179 @@ test('a formal bootstrap cannot publish local-only builds or detach test owners 
   );
 });
 
+test('ordered Node test extensions keep all earlier checks and bind later assertions to the dependent owner', async () => {
+  const file = 'tests/stream.test.mjs';
+  const command = 'node --test ' + file;
+  const card =
+    '`start` `node app.mjs` `test` `npm run test:unit && npm run test:e2e` `test:unit` `node --test tests/app.test.mjs tests/stream.test.mjs` `test:e2e` `npx playwright test tests/ui.spec.mjs`';
+  const markdown = [
+    '- [ ] **Task 1.1.1** Entry <!-- id:1.1.1 deps:- owner:core-builder scope:package.json,app.mjs,tests/app.test.mjs verify:node --test tests/app.test.mjs -->',
+    '  - ' + card,
+    '- [ ] **Task 1.2.1** Stream <!-- id:1.2.1 deps:1.1.1 owner:core-builder req:REQ-01 scope:stream.mjs,tests/stream.test.mjs verify:node --test tests/stream.test.mjs -->',
+    '- [ ] **Task 1.3.1** Codec <!-- id:1.3.1 deps:1.2.1 owner:core-builder req:REQ-02 scope:codec.mjs,tests/stream.test.mjs verify:node --test tests/stream.test.mjs -->',
+    '- [ ] **Task 1.4.1** UI <!-- id:1.4.1 deps:1.3.1 owner:core-builder scope:ui.mjs,tests/ui.spec.mjs verify:npx playwright test tests/ui.spec.mjs -->',
+  ].join('\n');
+  const check = (text: string) =>
+    initialVerification(
+      text,
+      ['package.json', 'app.mjs', 'tests/app.test.mjs'],
+      card,
+      'node --test tests/app.test.mjs',
+    );
+  assert.equal(
+    check(markdown)?.scripts?.['test:unit'],
+    'node --test tests/app.test.mjs tests/stream.test.mjs',
+  );
+  const rows = parseTasksMarkdown(markdown).tasks;
+  assert.deepEqual(bootstrapTaskIssues(markdown, rows, true), []);
+  const alias = 'tests/Stream.test.mjs';
+  const aliased = markdown.replace(
+    'codec.mjs,' + file + ' verify:' + command,
+    'codec.mjs,' + alias + ' verify:node --test ' + alias,
+  );
+  assert.equal(
+    initialVerification(
+      aliased,
+      ['package.json', 'app.mjs', 'tests/app.test.mjs'],
+      card.replace(file, file + ' ' + alias),
+      'node --test tests/app.test.mjs',
+    ),
+    undefined,
+  );
+  for (const unsafe of [
+    markdown.replace('deps:1.2.1', 'deps:1.1.1'),
+    markdown.replace('deps:1.1.1', 'deps:1.3.1'),
+    markdown.replace(
+      'deps:1.2.1 owner:core-builder',
+      'deps:1.2.1 owner:qa-visual-verifier',
+    ),
+    markdown.replace(
+      'codec.mjs,tests/stream.test.mjs verify:node --test tests/stream.test.mjs',
+      'codec.mjs,tests/stream.test.mjs verify:node --test tests/other.test.mjs',
+    ),
+    markdown.replace(
+      'codec.mjs,tests/stream.test.mjs verify:node --test tests/stream.test.mjs',
+      'codec.mjs,tests/ui.spec.mjs verify:npx playwright test tests/ui.spec.mjs',
+    ),
+  ])
+    assert.equal(check(unsafe), undefined);
+  const titles = {'AC-01': 'reads frames', 'AC-02': 'round trips codec'};
+  const {suites, criteria} = readAcceptancePlan(
+    {
+      criteria: [
+        {
+          id: 'AC-01',
+          requirementId: 'REQ-01',
+          taskId: '1.2.1',
+          required: true,
+          kind: 'functional',
+          condition: 'Reads a complete frame.',
+        },
+        {
+          id: 'AC-02',
+          requirementId: 'REQ-02',
+          taskId: '1.3.1',
+          required: true,
+          kind: 'integration',
+          condition: 'Round trip retains all fields.',
+        },
+      ],
+      policy: {
+        schemaVersion: 2,
+        tasks: {
+          'Stream/Check': {
+            framework: 'node',
+            level: 'unit',
+            files: [file],
+            acceptanceCases: titles,
+          },
+        },
+        integrationGroups: [],
+      },
+    },
+    ['REQ-01', 'REQ-02'],
+  );
+  const mapped = (i: number, bindings = criteria, plan = rows) =>
+    scopedTestCases(suites, command, plan[i]!.scope!, {
+      rows: plan,
+      task: plan[i]!,
+      criteria: bindings,
+    })[0]?.acceptanceCases;
+  assert.deepEqual(mapped(1), {'AC-01': 'reads frames'});
+  assert.deepEqual(mapped(2), titles);
+  assert.deepEqual(mapped(1, criteria.slice(0, 1)), titles);
+  assert.deepEqual(
+    mapped(
+      1,
+      criteria,
+      parseTasksMarkdown(markdown.replace('deps:1.2.1', 'deps:1.1.1')).tasks,
+    ),
+    titles,
+  );
+  assert.deepEqual(suites.get('Stream/Check')?.acceptanceCases, titles);
+  await withVerificationDirectory('task-check', async root => {
+    mkdirSync(join(root, 'tests'));
+    writeFileSync(join(root, 'stream.mjs'), 'export const read = f => f.data;');
+    const prefix = [
+      "import test from 'node:test';",
+      "import assert from 'node:assert/strict';",
+      "import {read} from '../stream.mjs';",
+      "test('reads frames', () => assert.equal(read({data:42}),42));",
+      '',
+    ].join('\n');
+    writeFileSync(join(root, file), prefix);
+    const verify = () =>
+      runFrozenChecks(new SandboxProcessRunner(), root, root, command, 15000, {
+        entry: undefined,
+        entryCard: '',
+        taskTest: command,
+      });
+    const upstream = await verify();
+    assert.equal(upstream.exitCode, 0);
+    const full = scopedTestCases(suites, command, rows[2]!.scope!);
+    const sources = new Map([[file, prefix]]);
+    assert.deepEqual(
+      missingTestTitles(full, sources).map(c => c.id),
+      ['AC-02'],
+    );
+    const append =
+      "\nimport {encode} from '../codec.mjs';\ntest('round trips codec', () => assert.equal(read(encode(45)),45));\n";
+    const extend = parseFileEdits(
+      JSON.stringify([{path: file, append}]),
+      sources,
+      false,
+      true,
+    );
+    assert.ok('edits' in extend);
+    assert.equal(extend.edits.get(file), prefix + append);
+    assert.deepEqual(missingTestTitles(full, extend.edits), []);
+    writeFileSync(
+      join(root, 'codec.mjs'),
+      'export const encode = data => ({data});',
+    );
+    writeFileSync(join(root, file), extend.edits.get(file)!);
+    const integrated = await verify();
+    assert.equal(integrated.exitCode, 0);
+    assert.match(integrated.stdout, /reads frames/);
+    assert.match(integrated.stdout, /round trips codec/);
+    writeFileSync(
+      join(root, 'stream.mjs'),
+      'export const read = f => f.data === 42 ? 0 : f.data;',
+    );
+    assert.notEqual((await verify()).exitCode, 0);
+  });
+  const invalid = markdown
+    .replace('deps:1.2.1', 'deps:1.1.1')
+    .replace('`test:e2e` `', '`test:e2e` = `');
+  const issues = bootstrapTaskIssues(
+    invalid,
+    parseTasksMarkdown(invalid).tasks,
+    true,
+  ).join('\n');
+  assert.match(issues, /TEST_OWNERSHIP.*stream\.test\.mjs.*1\.2\.1.*1\.3\.1/);
+  assert.doesNotMatch(issues, /Check browser file ownership/);
+});
+
 test('a delivery manifest covers every declared suite without expanding the bootstrap command', () => {
   const md = [
     '- [ ] **Task 1.1.1** Core <!-- id:1.1.1 deps:- scope:package.json,app.js,tests/core.test.js verify:node --test tests/core.test.js -->',
@@ -849,6 +1030,170 @@ test('a delivery manifest covers every declared suite without expanding the boot
       approved(content),
     );
   assert.deepEqual(check(spec), []);
+  const manifest = (
+    lead: string,
+    scripts: Record<string, string>,
+    nested = false,
+  ) =>
+    [
+      lead,
+      '',
+      '```json',
+      JSON.stringify(nested ? {type: 'module', scripts} : scripts),
+      '```',
+      '',
+    ].join('\r\n');
+  const directManifest = manifest('首项建立的脚本固定为：', {
+    ...full,
+    test: verify,
+  });
+  const final = manifest(
+    '初始 manifest 即声明。完整准确 manifest 脚本如下：',
+    full,
+    true,
+  );
+  const workflow = {
+    changeId: 'save',
+    reviewRounds: [],
+    critiqueFindings: [],
+    userInput: {versions: []},
+    triage: {requiresHumanSignOff: true},
+    grounding: {
+      probes: {
+        testsAndVcs: {isGitRepo: true, otherFileCount: 0},
+        structure: {sourceRoots: [], configFiles: []},
+      },
+    },
+  } as unknown as NonNullable<Parameters<typeof checkDraftDocument>[3]>;
+  const checkManifest = (content: string) =>
+    checkDraftDocument(
+      'docs/changes/save/design.md',
+      '---\nid: design\nproject: save\ndescription: Script plan\ntype: design\nversion: 1.0.0\nstatus: draft\ndepends_on: []\nupdated_at: 2026-12-29\n---\n# Plan\n' +
+        content,
+      undefined,
+      workflow,
+    );
+  const broken = '第一项建立的脚本固定为：\n\n```json\n' + final;
+  assert.match(
+    checkManifest(broken).join('\n'),
+    /SCRIPT_OWNER_CONFLICT.*JSON.*14\b/,
+  );
+  assert.deepEqual(check(broken), []);
+  assert.deepEqual(checkManifest('可选示例：' + broken), []);
+  assert.deepEqual(checkManifest('~~~~markdown\n' + broken + '\n~~~~'), []);
+  for (const field of ['test:unit', 'test:e2e'] as const) {
+    const invalid = manifest('Exact scripts', {...full, [field]: ''});
+    assert.match(
+      checkManifest(invalid).join('\n'),
+      new RegExp('SCRIPT_OWNER_CONFLICT.*' + field),
+    );
+    assert.deepEqual(checkManifest('Optional example: ' + invalid), []);
+  }
+  const dual = [
+    {file: 'docs/changes/save/design.md', content: final},
+    ...approved(
+      manifest('Exact scripts', {...full, start: 'node alternate.mjs'}),
+    ),
+  ];
+  assert.match(
+    staleContracts(workflow, dual)
+      .map(c => c.issue)
+      .join('\n'),
+    /STALE_CONTRACT.*start.*alternate\.mjs/,
+  );
+  assert.deepEqual(
+    staleContracts(workflow, [dual[0]!, ...approved(final)]),
+    [],
+  );
+  assert.deepEqual(
+    staleContracts(workflow, [
+      dual[0]!,
+      ...approved('Optional example: ' + dual[1]!.content),
+    ]),
+    [],
+  );
+  assert.match(
+    checkManifest('Exact scripts\n~~~json\n{}').join('\n'),
+    /SCRIPT_OWNER_CONFLICT.*JSON/,
+  );
+  assert.match(
+    checkManifest('Exact scripts\n~~~json\n{,}\n~~~').join('\n'),
+    /SCRIPT_OWNER_CONFLICT.*JSON/,
+  );
+  const firstCheck =
+    '首项首次验证仅直接执行 `node --test tests/entry.test.js`，不运行聚合。\n';
+  const snapshot = [
+    {file: 'docs/changes/save/design.md', content: firstCheck + final},
+    ...approved(broken),
+  ];
+  assert.deepEqual(
+    staleContracts(workflow, snapshot).map(c => c.file),
+    ['docs/changes/save/design.md', 'docs/changes/save/specs/core/spec.md'],
+  );
+  assert.deepEqual(
+    staleContracts(
+      {
+        ...workflow,
+        freezeManifest: {} as NonNullable<typeof workflow.freezeManifest>,
+      },
+      snapshot,
+    ),
+    [],
+  );
+  assert.match(
+    checkManifest(firstCheck + final).join('\n'),
+    /SCRIPT_OWNER_CONFLICT.*test:unit.*tests\/entry\.test\.js/,
+  );
+  assert.deepEqual(
+    checkManifest(firstCheck.replace('entry', 'core') + final),
+    [],
+  );
+  assert.deepEqual(checkManifest('旧版示例：' + firstCheck + final), []);
+  assert.deepEqual(
+    checkManifest('首项不得运行 `node --test tests/later.test.js`。\n' + final),
+    [],
+  );
+  assert.deepEqual(checkManifest('```md\n' + firstCheck + '```\n' + final), []);
+  assert.deepEqual(
+    checkManifest(firstCheck + manifest('脚本固定为：', {test: verify})),
+    [],
+  );
+  assert.match(
+    check(directManifest + final).join('\n'),
+    /SCRIPT_OWNER_CONFLICT.*test.*node --test tests\/core\.test\.js/,
+  );
+  assert.deepEqual(check('旧版示例：' + directManifest + final), []);
+  assert.deepEqual(check(final + final), []);
+  assert.match(
+    withoutManifest(
+      manifest(
+        '唯一 manifest owner，后续任务不改写脚本。准确脚本为：',
+        full,
+        true,
+      ),
+    ).join('\n'),
+    /STALE_CONTRACT.*package\.json/,
+  );
+  assert.match(
+    check(
+      manifest('准确脚本为：', {
+        ...full,
+        'test:unit': 'node --test tests/other.test.js',
+      }) + final,
+    ).join('\n'),
+    /SCRIPT_OWNER_CONFLICT.*test:unit/,
+  );
+  assert.deepEqual(
+    check(
+      '可选示例：' +
+        manifest('准确脚本为：', {
+          ...full,
+          'test:unit': 'node --test tests/other.test.js',
+        }) +
+        final,
+    ),
+    [],
+  );
   const withDev = {...full, dev: full.start};
   const pinned =
     '初始任务创建唯一 `package.json`，后续任务不得改写脚本或另建清单：\n\n' +

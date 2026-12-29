@@ -1,9 +1,8 @@
 import {
   bootstrapRequirements,
   bootstrapTaskIssues,
-  declaredScripts,
   formalBootstrap,
-  scriptOwnerConflict,
+  scriptContract,
 } from './initial-verification.ts';
 import {extractAtoms, sourceMapRepair} from './requirement-trace.ts';
 import {
@@ -917,15 +916,13 @@ export function nextDraftDocument(workflow: RequirementSpecWorkflow) {
   const stale = staleContracts(workflow);
   const issuesFor = (file: string) =>
     stale.filter(c => c.file === prefix + file).map(c => c.issue);
-  if (!approved) {
-    const target = stale.find(c => isSpecificationFile(c.file, prefix));
-    if (target) {
-      const file = target.file.slice(prefix.length);
-      const botId = draftDocumentAuthor(file);
-      if (botId) return {botId, file, issues: issuesFor(file)};
-    }
-    return {reviewStage: 'spec'} as const;
+  const target = stale.find(c => isSpecificationFile(c.file, prefix));
+  if (target) {
+    const file = target.file.slice(prefix.length);
+    const botId = draftDocumentAuthor(file);
+    if (botId) return {botId, file, issues: issuesFor(file)};
   }
+  if (!approved) return {reviewStage: 'spec'} as const;
   if (!files.includes('tasks.md'))
     return {botId: 'architect-lead', file: 'tasks.md'};
   const {tasks, issues, markdown} = draftTaskPlan(workflow);
@@ -1358,13 +1355,16 @@ export function checkDraftDocument(
   const type = draftDocumentType(path);
   const errors = [...validateOpenSpecDocumentContent(text, type).errors];
   if ((type === 'spec' || type === 'design') && formalBootstrap(workflow)) {
-    const conflict = scriptOwnerConflict(text, declaredScripts(path, text));
+    const {issue: conflict} = scriptContract(path, text);
     if (conflict) errors.push(conflict);
   }
   const status = extractFrontmatterMap(text)?.fields.status;
   if (
     workflow?.reviewRounds?.length &&
-    (text.includes('`') || /\[assumption\]/i.test(text))
+    (type === 'spec' ||
+      type === 'design' ||
+      text.includes('`') ||
+      /\[assumption\]/i.test(text))
   )
     errors.push(
       ...staleContracts(workflow, undefined, {file: path, content: text}).map(

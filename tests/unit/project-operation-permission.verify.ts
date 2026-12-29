@@ -541,7 +541,7 @@ test('managed MCP reads and independent requests cannot revive a displaced chang
     const path = 'docs/changes/practice/proposal.md';
     store.db
       .prepare(
-        "INSERT INTO chief_threads(id,session_id,repo_id,bot_id,title,goal,mode,status,scope_json,updated_at,source_session_id) VALUES('paused',?,?,'pm-analyst','draft','update','single_worker','paused',?,'now',?)",
+        "INSERT INTO chief_threads(id,session_id,repo_id,bot_id,title,goal,mode,status,scope_json,updated_at,source_session_id,source_post_id,channel_id,thread_kind) VALUES('paused',?,?,'pm-analyst','draft','update','single_worker','paused',?,'now',?,'post-1','channel-1','engineering')",
       )
       .run(session.id, session.repoId, JSON.stringify([path]), session.id);
     const reassign = () =>
@@ -561,6 +561,8 @@ test('managed MCP reads and independent requests cannot revive a displaced chang
         JSON.stringify({
           workflowId: original.id,
           pausedDraft: path,
+          effect: 'freeze_and_consult_critic',
+          sourcePostId: 'post-1',
           reasonCodes: ['repeated_error_fingerprint'],
         }),
       );
@@ -575,7 +577,12 @@ test('managed MCP reads and independent requests cannot revive a displaced chang
       undefined,
       undefined,
       undefined,
-      {workflows: () => service.store.list(project), enabled: () => false},
+      {
+        workflows: () => service.store.list(project),
+        enabled: id => id === 'independent-critic',
+        sourcePostId: 'post-1',
+        channelId: 'channel-1',
+      },
     );
     const tool = 'review_read_file';
     const approvals = new CodexApprovals(
@@ -583,7 +590,11 @@ test('managed MCP reads and independent requests cannot revive a displaced chang
       () => {},
     );
     const replies: object[] = [];
-    function requestRead(path: string) {
+    function requestRead(
+      path: string,
+      name = tool,
+      args: Record<string, unknown> = {path},
+    ) {
       approvals.receive(
         replies.length + 1,
         MCP_ELICITATION,
@@ -596,8 +607,8 @@ test('managed MCP reads and independent requests cannot revive a displaced chang
           requestedSchema: {type: 'object', properties: {}},
           _meta: {
             codex_approval_kind: 'mcp_tool_call',
-            tool_name: tool,
-            tool_params: {path},
+            tool_name: name,
+            tool_params: args,
           },
         },
         {
@@ -613,6 +624,49 @@ test('managed MCP reads and independent requests cannot revive a displaced chang
     }
     requestRead(path);
     assert.deepEqual(replies, [{action: 'accept', content: {}}]);
+    const group = {
+      repoId: session.repoId,
+      name: 'Draft review',
+      memberBotIds: ['pm-analyst', 'independent-critic'],
+      initialMessage: 'Diagnose the repeated failure of ' + path,
+      waitForReplies: true,
+    };
+    assert.ok(permission.blockedReview('group_convene', group));
+    assert.equal(permission.autonomous('group_convene', group), false);
+    requestRead(path, 'group_convene', group);
+    assert.deepEqual(replies.pop(), {action: 'accept', content: {}});
+    assert.equal(permission.consume('group_convene', group), false);
+    assert.ok(
+      permission.consume('bot_message', {
+        repoId: session.repoId,
+        botId: 'independent-critic',
+        message: group.initialMessage,
+        readOnly: true,
+      }),
+    );
+    for (const extra of [
+      {repoId: 'another'},
+      {initialMessage: 'Discuss a new feature'},
+      {projectPath: base},
+      {memberBotIds: ['pm-analyst', 'core-builder']},
+    ]) {
+      assert.equal(
+        permission.blockedReview('group_convene', {...group, ...extra}),
+        false,
+      );
+    }
+    store.db
+      .prepare(
+        "UPDATE chief_threads SET source_post_id='later' WHERE id='paused'",
+      )
+      .run();
+    assert.equal(permission.blockedReview('group_convene', group), false);
+    store.db
+      .prepare(
+        "UPDATE chief_threads SET source_post_id='post-1',status='failed' WHERE id='paused'",
+      )
+      .run();
+    assert.equal(permission.blockedReview('group_convene', group), false);
     assert.ok(permission.consume(tool, {path, lines: [1, 2]}));
     assert.ok(permission.consume(tool, {path, contains: ['proposal']}));
     assert.ok(!permission.consume(tool, {path, lines: [0]}));
