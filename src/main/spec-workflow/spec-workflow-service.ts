@@ -4937,9 +4937,9 @@ export class SpecWorkflowService {
             ? 'Check requirements and specs. Do not require implementation or a test harness.'
             : 'Check task dependencies, ownership, requirement coverage and whether the proposed checks can verify the requested result.')
         : reviewStage === 'spec'
-          ? 'Focus ONLY on proposal.md, prd.md, design.md, and the supplied specifications (spec.md or specs/<capability>/spec.md). Verify problem clarity, EARS contracts, edge cases (N=0, N=1, concurrency, failure/recovery, Windows/POSIX), architecture tradeoffs, and STRIDE security before tasks are decomposed.'
+          ? 'Focus ONLY on proposal.md, prd.md, design.md, and the supplied specifications (spec.md or specs/<capability>/spec.md). Verify scope, EARS contracts, failure and recovery, security and edge cases relevant to the promised platforms and operations. Check whether one simple design covers all obligations. Require added protocols or compatibility only for concrete risks or stated requirements.'
           : reviewStage === 'tasks_and_test'
-            ? 'Focus on tasks.md, per-task spec files under tasks/, and test.md. Verify every REQ-ID is traced to concrete non-overlapping fileScope tasks, valid wave dependencies, and real executable per-task + system verification commands.'
+            ? 'Focus on tasks.md, per-task spec files under tasks/, and test.md. Verify every REQ-ID traces to an owner, ordered dependencies and executable module and system checks. Reject unordered writes. A shared Node test must use the same direct single-file command on strictly dependent coding tasks, each adding assertions without changing earlier ones. Require one complete final run of the registered suite.'
             : 'Review the attached specification documents under docs/changes/' +
               workflow.changeId +
               '/ (proposal, prd, design, modular specs/, tasks.md, tasks/*, test.md) against actual repository code.';

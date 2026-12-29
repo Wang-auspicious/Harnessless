@@ -2639,6 +2639,16 @@ test('a rejected shared resource and revised public contracts must converge in b
     const filePlan = service.getWorkflow(wf.id);
     const resync = nextDraftDocument(filePlan);
     assert.equal(resync.file, 'design.md');
+    assert.match(
+      checkDraftDocument(
+        design,
+        read(design).slice(0, read(design).indexOf('\n---\n') + 5) +
+          '\n# Plan\n源码计划：src/stream.ts、src/codec.ts、src/main.ts。',
+        undefined,
+        filePlan,
+      ).join('\n'),
+      /STALE_CONTRACT.*codec\.ts/,
+    );
     assert.match(resync.issues?.join('\n') ?? '', /STALE_CONTRACT.*codec\.ts/);
     await assert.rejects(
       service.runBotGroupReview(wf.id, {reviewStage: 'spec'}),

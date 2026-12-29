@@ -6057,8 +6057,8 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
         ...pause,
         nextAction: pause
           ? source.language === 'en'
-            ? 'No author started. Check the current inputs and independent diagnosis. Keep this author paused. Do not repeat or reassign this request.'
-            : '本次未启动作者。请核对当前文档和独立诊断结果，保留暂停记录。同一请求不得重复恢复或另派作者。'
+            ? 'No author started. Preserve the pause. Check the current draftDispatch and upstream contract. If evidence is missing, send one read-only bot_message to independent-critic with the exact failed rule and counterexample. Do not convene a group, repeat or reassign this request.'
+            : '本次未启动作者。保留暂停，核对当前 draftDispatch 和上游契约。缺少独立证据时用 bot_message 向 independent-critic 只读核对具体失败规则和反例，无需召集群组。同一请求不得重复恢复或另派作者。'
           : undefined,
         threadId: thread.id,
         decisionId,
@@ -11765,7 +11765,7 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
         if (
           thread.id !== reviewedDraft.threadId ||
           thread.status !== 'paused' ||
-          thread.botId !== 'qa-visual-verifier' ||
+          thread.botId !== reviewedDraft.botId ||
           thread.operation ||
           thread.baseCommit !== reviewedDraft.baseCommit ||
           thread.branch !== reviewedDraft.branch ||

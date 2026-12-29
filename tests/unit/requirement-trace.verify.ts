@@ -36,6 +36,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
 import {existingChange} from './existing-change.ts';
+import {reviewedDraftRecovery} from '../../src/main/spec-workflow/draft-restart.ts';
+import type {SpecReviewRound} from '../../src/shared/spec-workflow.ts';
 import {pendingHumanCount} from '../../src/main/session/pending-human-count.ts';
 import {beginWorkflowScope} from '../../src/main/session/workflow-scope.ts';
 import {
@@ -1235,6 +1237,202 @@ test('restart keeps unanswered decisions and a real pause, never a stopped or fa
       /decision/i,
     );
     assert.equal(journal.getTurn(waiting.turnId)?.attemptId, 1);
+  } finally {
+    await host.stop();
+    rmSync(root, {recursive: true, force: true});
+  }
+});
+
+test('a paused task author can resume once on an independently corrected manifest, never on prose or a stale plan', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'reviewed-planning-'));
+  const workspacePath = join(root, 'project');
+  mkdirSync(workspacePath);
+  const host = new ForgeRuntime({
+    dataDir: join(root, 'state'),
+    seedDemoOnEmpty: false,
+  });
+  try {
+    const {session} = await host.master.onboardFolder({
+      folderPath: workspacePath,
+    });
+    const channelId = host.master.collab.getPrimaryChannelId(session.id);
+    const {post} = await host.master.collab.postToChannel(session.id, {
+      channelId,
+      content: 'Build and deliver the reader',
+      allowCli: false,
+    });
+    const initial = await host.master.specWorkflows.startWorkflow({
+      workspacePath,
+      changeId: 'reader',
+      repoId: session.repoId,
+      rawRequest: post.content,
+      sourcePost: {sessionId: session.id, channelId, messageId: post.id},
+    });
+    existingChange(workspacePath, 'reader', [post.content]);
+    const prefix = 'docs/changes/reader/',
+      file = prefix + 'tasks.md';
+    const wf = {
+      ...initial,
+      status: 'changes_requested' as const,
+      generatedFiles: [file],
+    };
+    const stamp = (i: number) =>
+      new Date(Date.parse(initial.createdAt) + i).toISOString();
+    const review = (i: number, files: string): SpecReviewRound => {
+      writeFileSync(
+        join(workspacePath, prefix + 'design.md'),
+        [
+          'First module runs `node --test tests/reader.test.mjs`.',
+          'Exact scripts',
+          '```json',
+          JSON.stringify({
+            test: 'npm run test:unit && npm run test:e2e',
+            'test:unit': 'node --test ' + files,
+            'test:e2e': 'npx playwright test tests/ui.spec.mjs',
+          }),
+          '```',
+        ].join('\n'),
+      );
+      const baseline = reviewDocuments(wf, f => isSpecificationFile(f, prefix));
+      const digest = sha256Canonical(baseline);
+      return {
+        round: i,
+        reviewStage: 'spec',
+        startedAt: stamp(i),
+        completedAt: stamp(i),
+        baseline,
+        requirementDigest: requirementDigest(wf),
+        effectiveDigest: 'fixture',
+        specDigest: digest,
+        documentDigest: digest,
+        sourceCheck: {
+          token: reviewToken('spec', 'fixture', digest),
+          verdict: 'OK',
+          actualModel: 'fixture',
+          sessionId: 'review-' + i,
+          operationId: 'op-' + i,
+        },
+        diagnostics: {
+          mode: 'complete',
+          changed: [prefix + 'design.md'],
+          added: 0,
+          closed: 1,
+          resolvedBlockers: ['test-script'],
+          duplicates: 0,
+          missing: [],
+          invalid: [],
+          stalled: false,
+          elapsedMs: 1,
+          upstream: [],
+        },
+        participants: [],
+        crossVendor: false,
+        panelComplete: true,
+        outcome: 'approved',
+        groupId: 'review',
+        threadId: 'round-' + i,
+        blockingCount: 0,
+        advisoryCount: 0,
+        replies: [
+          {
+            botId: 'independent-critic',
+            botName: 'reviewer',
+            modelLabel: 'fixture',
+            status: 'completed',
+            excerpt: '',
+          },
+        ],
+      };
+    };
+    const before = review(1, 'tests/parser.test.mjs');
+    const joint: SpecReviewRound = {
+      ...before,
+      reviewStage: 'tasks_and_test',
+      outcome: 'changes_requested',
+      round: 2,
+      baseline: reviewDocuments(wf),
+      completedAt: stamp(2),
+    };
+    const {db} = host.store;
+    db.prepare(
+      "INSERT INTO chief_threads(id,session_id,repo_id,bot_id,title,goal,mode,status,scope_json,updated_at,source_session_id,source_post_id,channel_id,thread_kind,worktree_path,base_commit,branch) VALUES('plan',?,?,'architect-lead','plan','edit','single_worker','paused',?,?,?,?,?,'engineering','worktree','base','branch')",
+    ).run(
+      session.id,
+      session.repoId,
+      JSON.stringify([file]),
+      stamp(3),
+      session.id,
+      post.id,
+      channelId,
+    );
+    const event = (kind: string, payload: unknown) =>
+      db
+        .prepare(
+          "INSERT INTO chief_thread_events(thread_id,kind,data_json,created_at) VALUES('plan',?,?,?)",
+        )
+        .run(kind, JSON.stringify(payload), stamp(3));
+    event('worker-failed', {
+      error: file + ' · STALE_CONTRACT scripts.test:unit',
+      botId: 'architect-lead',
+      fileScope: [file],
+      readOnly: false,
+    });
+    event('route-blocked', {
+      sourcePostId: post.id,
+      workflowId: wf.id,
+      pausedDraft: file,
+      effect: 'freeze_and_consult_critic',
+      reasonCodes: ['repeated_error_fingerprint'],
+    });
+    const current = review(4, 'tests/reader.test.mjs tests/parser.test.mjs');
+    const eligible = (first = before, last = current) =>
+      reviewedDraftRecovery(
+        db,
+        {...wf, reviewRounds: [first, joint, last]},
+        post.id,
+        'plan',
+      );
+    assert.equal(eligible()?.file, file);
+    db.prepare(
+      "UPDATE chief_thread_events SET data_json=json_set(data_json,'$.botId','pm-analyst') WHERE kind='worker-failed' AND thread_id='plan'",
+    ).run();
+    assert.equal(eligible(), undefined);
+    db.prepare(
+      "UPDATE chief_thread_events SET data_json=json_set(data_json,'$.botId','architect-lead') WHERE kind='worker-failed' AND thread_id='plan'",
+    ).run();
+    assert.equal(
+      eligible({
+        ...current,
+        completedAt: before.completedAt,
+        baseline: current.baseline!.map(d => ({
+          ...d,
+          content: d.content + '\nAdditional explanation.',
+        })),
+      }),
+      undefined,
+    );
+    assert.equal(
+      eligible(before, {...current, panelComplete: false}),
+      undefined,
+    );
+    assert.equal(
+      eligible(before, {...current, sourceCheck: undefined}),
+      undefined,
+    );
+    const saved = joint.baseline!.find(d => d.file === file)!.content;
+    writeFileSync(join(workspacePath, file), saved + '\nother changes');
+    assert.equal(eligible(), undefined);
+    writeFileSync(join(workspacePath, file), saved);
+    assert.equal(eligible()?.file, file);
+    event('resumed', {reviewedDraft: {round: 4}});
+    event('route-blocked', {
+      sourcePostId: post.id,
+      workflowId: wf.id,
+      pausedDraft: file,
+      effect: 'freeze_and_consult_critic',
+      reasonCodes: ['repeated_error_fingerprint'],
+    });
+    assert.equal(eligible(), undefined);
   } finally {
     await host.stop();
     rmSync(root, {recursive: true, force: true});

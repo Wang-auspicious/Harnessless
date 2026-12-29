@@ -354,15 +354,37 @@ function initialTaskBody(markdown: string, rows: readonly ParsedTaskMdItem[]) {
     .join('\n');
 }
 
-function* proseLines(content: string) {
-  let fence = '';
-  for (const line of content.split(/\r?\n/)) {
-    const marker = /^\s*(\x60{3,}|~{3,})(.*)$/.exec(line);
-    if (fence) {
-      if (marker?.[1]?.startsWith(fence) && !marker[2]?.trim()) fence = '';
-    } else if (marker) fence = marker[1]!;
-    else yield line;
+function* planSections(content: string) {
+  const lines = content.split(/\r?\n/);
+  const fence = /^\s*(\x60{3,}|~{3,})(.*)$/;
+  let lead = '';
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    const opening = fence.exec(line);
+    if (!opening) {
+      if (line.trim()) lead = line;
+      yield line;
+      continue;
+    }
+    const start = i;
+    while (++i < lines.length) {
+      const closing = fence.exec(lines[i]!);
+      if (closing?.[1]?.startsWith(opening[1]!) && !closing[2]?.trim()) break;
+    }
+    if (opening[2]?.trim().toLowerCase() === 'json')
+      yield {
+        lead,
+        line: start + 1,
+        closed: i < lines.length,
+        body: lines.slice(start + 1, i).join('\n'),
+      };
+    lead = '';
   }
+}
+
+function* proseLines(content: string) {
+  for (const section of planSections(content))
+    if (typeof section === 'string') yield section;
 }
 
 export function plannedSources(content: string) {
@@ -646,12 +668,57 @@ export function bootstrapTaskIssues(
 const aggregateTest = 'npm run test:unit && npm run test:e2e';
 
 type Specification = readonly {file: string; content: string}[];
-export function scriptOwnerConflict(
+function scriptOwnerConflict(
   text: string,
-  declared?: ReturnType<typeof declaredScripts>,
+  declared?: ReadonlyMap<string, Set<string>>,
 ) {
   if (!text.includes(aggregateTest)) return;
   if (declared?.get('test')?.has(aggregateTest)) {
+    for (const name of [
+      'test',
+      'test:unit',
+      'test:e2e',
+      'start',
+      'dev',
+      'build',
+    ]) {
+      const values = declared.get(name);
+      if (!values || values.size < 2) continue;
+      const moduleCheck =
+        name === 'test' &&
+        [...values].find(value => nodeTestFiles(value).length);
+      return (
+        'SCRIPT_OWNER_CONFLICT Multiple required values for scripts.' +
+        name +
+        '. ' +
+        (moduleCheck
+          ? 'Run ' + moduleCheck + ' directly for the module. '
+          : '') +
+        'Declare one stable manifest in the first task, preserving every test and its owner. Keep the aggregate test command for the integrated project.'
+      );
+    }
+    const unit = [...(declared.get('test:unit') ?? [])][0];
+    if (unit) {
+      const planned = new Set(nodeTestFiles(unit));
+      const omitted = new Set<string>();
+      for (const line of proseLines(text)) {
+        if (/示例|例如|可选|旧版|example|optional|deprecated/i.test(line))
+          continue;
+        for (const [, command] of line.matchAll(
+          /(?:首次验证|首项|首卡|初始(?:模块|任务)|first (?:task|module|check))\s*(?:(?:只|仅)?(?:直接)?(?:运行|执行)|(?:only )?runs?)\s*\x60(node --test [^\x60]+)\x60/gi,
+        )) {
+          for (const path of nodeTestFiles(command!))
+            if (bootstrapTestFile(path) && !planned.has(path))
+              omitted.add(path);
+        }
+      }
+      if (omitted.size)
+        return (
+          'SCRIPT_OWNER_CONFLICT scripts.test:unit omits the initial module check: ' +
+          [...omitted].join(', ') +
+          '. Include every owned check in task order. Still run the initial check directly before integration.'
+        );
+    }
     const aliases = [...declared].filter(
       ([name]) =>
         /^test:[\w:-]+$/.test(name) &&
@@ -709,51 +776,91 @@ function assignScript(
 }
 
 export function declaredScripts(file: string, content: string) {
+  return scriptContract(file, content).commands;
+}
+
+export function scriptContract(file: string, content: string) {
   const commands = scriptAssignments(content, true);
   if (/\/(?:spec|design)\.md$/.test(file)) {
-    for (const [, lead, body] of content.matchAll(
-      /^([^\n]+)\r?\n(?:[ \t]*\r?\n)*\x60{3}json[ \t]*\r?\n([\s\S]*?)^\x60{3}[ \t]*\r?$/gim,
-    )) {
+    const directChecks = new Set<string>();
+    for (const section of planSections(content)) {
+      if (typeof section === 'string') continue;
+      const {lead, body, closed, line} = section;
       if (
-        !/(?:scripts?\b|脚本).*(?:必须|精确|固定|一次性(?:定义|声明)|\b(?:must|shall|exact(?:ly)?)\b)|唯一\s*[\x60"“]?(?:manifest|package\.json).*(?:全部脚本|后续任务不得(?:重写|修改|改写)脚本)|package\.json.*(?:首模块|首卡|初始任务).*不得(?:重写|修改|改写).*(?:manifest|脚本)/i.test(
-          lead!,
+        !/(?:精确|准确|固定)\s*(?:manifest\s*)?脚本(?:值)?(?:如下|为)|\bexact\s+scripts?\b|(?:scripts?\b|脚本).*(?:必须|精确|固定|一次性(?:定义|声明)|\b(?:must|shall|exact(?:ly)?)\b)|唯一\s*[\x60"“]?(?:manifest|package\.json).*(?:全部脚本|后续任务不得(?:重写|修改|改写)脚本)|package\.json.*(?:首模块|首卡|初始任务).*不得(?:重写|修改|改写).*(?:manifest|脚本)/i.test(
+          lead,
         ) ||
         /示例|例如|可选|不必|无需|禁止|旧版|example|optional|deprecated|must not/i.test(
-          lead!,
+          lead,
         )
       )
         continue;
+      const invalid = () => {
+        return {
+          commands: new Map<string, Set<string>>(),
+          issue:
+            'SCRIPT_OWNER_CONFLICT Invalid required JSON script declaration at ' +
+            file +
+            ':' +
+            line +
+            '. Supply one complete fenced JSON object. Move prose and any nested opening fence outside the object. Preserve all required checks.',
+        };
+      };
+      if (!closed) return invalid();
       try {
-        const parsed = JSON.parse(body!);
+        const parsed = JSON.parse(body);
         const scripts = parsed?.scripts ?? parsed;
+        if (!scripts || typeof scripts !== 'object' || Array.isArray(scripts))
+          return invalid();
         // Normalize only quoted path tokens for comparison, never for execution.
         const unit =
           typeof scripts?.['test:unit'] === 'string'
             ? scripts['test:unit'].replace(/ "([\w/.-]+)"(?= |$)/g, ' $1')
             : undefined;
         const e2e = scripts?.['test:e2e'];
-        if (
-          scripts?.test === aggregateTest &&
-          typeof unit === 'string' &&
-          nodeTestFiles(unit).length &&
-          typeof e2e === 'string' &&
-          playwrightSuite(e2e)
-        )
-          for (const name of Object.keys(scripts)) {
-            if (!/^(?:start|dev|build|test(?::[\w:-]+)?)$/.test(name)) continue;
-            if (typeof scripts[name] !== 'string') continue;
-            assignScript(
-              commands,
-              name,
-              name === 'test:unit' ? unit : scripts[name],
-            );
-          }
+        if (scripts.test !== aggregateTest) {
+          if (
+            typeof scripts.test === 'string' &&
+            nodeTestFiles(scripts.test).length
+          )
+            directChecks.add(scripts.test);
+          continue;
+        }
+        const missing = [
+          ...(unit && nodeTestFiles(unit).length ? [] : ['test:unit']),
+          ...(typeof e2e === 'string' && playwrightSuite(e2e)
+            ? []
+            : ['test:e2e']),
+        ];
+        if (missing.length)
+          return {
+            commands: new Map<string, Set<string>>(),
+            issue:
+              'SCRIPT_OWNER_CONFLICT ' +
+              file +
+              ':' +
+              line +
+              ' needs exact commands for ' +
+              missing.join(', ') +
+              '. The aggregate test requires explicit Node and Playwright files in task order.',
+          };
+        for (const name of Object.keys(scripts)) {
+          if (!/^(?:start|dev|build|test(?::[\w:-]+)?)$/.test(name)) continue;
+          if (typeof scripts[name] !== 'string') continue;
+          assignScript(
+            commands,
+            name,
+            name === 'test:unit' ? unit! : scripts[name],
+          );
+        }
       } catch {
-        continue;
+        return invalid();
       }
     }
+    if (commands.get('test')?.has(aggregateTest))
+      for (const check of directChecks) assignScript(commands, 'test', check);
   }
-  return commands;
+  return {commands, issue: scriptOwnerConflict(content, commands)};
 }
 
 function scriptAssignments(text: string, upstream = false) {
@@ -817,7 +924,39 @@ function startCommand(
     return 'node ' + starts[0];
 }
 
-function suiteCommands(tasks: readonly ParsedTaskMdItem[]) {
+function testWriters(file: string, tasks: readonly ParsedTaskMdItem[]) {
+  return tasks.filter(task =>
+    task.scope?.some(path => pathsOverlap(file, path)),
+  );
+}
+
+export function orderedNodeTestOwners(
+  file: string,
+  tasks: readonly ParsedTaskMdItem[],
+) {
+  if (!bootstrapTestFile(file) || !nodeTestFiles('node --test ' + file).length)
+    return;
+  const owners = testWriters(file, tasks);
+  if (owners.length < 2) return;
+  for (const [index, task] of owners.entries()) {
+    const deps = taskDependencies(task, tasks);
+    if (
+      task.owner !== 'core-builder' ||
+      !task.scope?.includes(file) ||
+      task.verifyCommand !== 'node --test ' + file ||
+      !task.scope?.some(
+        f =>
+          !protectedTestPath(f) && !f.endsWith('.md') && f !== 'package.json',
+      ) ||
+      deps.has(task.id) ||
+      (index > 0 && !deps.has(owners[index - 1]!.id))
+    )
+      return;
+  }
+  return owners;
+}
+
+function suiteCommands(tasks: readonly ParsedTaskMdItem[], issues?: string[]) {
   const unit = new Set<string>();
   const browser = new Set<string>();
   for (const row of tasks) {
@@ -825,7 +964,25 @@ function suiteCommands(tasks: readonly ParsedTaskMdItem[]) {
       const files = frozenTestFiles(cmd);
       if (!files.length) return;
       for (const file of files) {
-        if (tasks.filter(t => t.scope?.includes(file)).length !== 1) return;
+        const owners = testWriters(file, tasks);
+        if (
+          (owners.length !== 1 || !owners[0]?.scope?.includes(file)) &&
+          !orderedNodeTestOwners(file, tasks)
+        ) {
+          issues?.push(
+            'TEST_OWNERSHIP ' +
+              file +
+              ' has ' +
+              (owners.length
+                ? 'conflicting writers ' + owners.map(t => t.id).join(', ')
+                : 'no writer') +
+              '. Assign one owner with its exact verification command.' +
+              (owners.length > 1 && nodeTestFiles(cmd).length
+                ? ' For an append-only Node suite, order the core-builder tasks by dependency, each with a product file and the same direct single-file command. Keep earlier assertions.'
+                : ''),
+          );
+          return;
+        }
         if (cmd.startsWith('node --test ')) unit.add(file);
         else if (cmd.startsWith('npx playwright test ')) browser.add(cmd);
         else return;
@@ -899,12 +1056,17 @@ export function initialScriptIssues(
   const start = plan && startCommand(plan, scope, body);
   const conflict = scriptOwnerConflict(body);
   if (conflict) issues.push(conflict);
-  const suites = plan && suiteCommands(plan.tasks);
   const aggregate = body.includes(aggregateTest);
+  const direct = browserScriptAssignments(body);
+  const checks = issues.length;
+  const suites =
+    plan &&
+    suiteCommands(plan.tasks, aggregate || direct.size ? issues : undefined);
+  const ownershipFailed = issues.length > checks;
   const delivery =
     aggregate && plan ? deliveryScripts(body, plan.tasks, start) : undefined;
-  const direct = browserScriptAssignments(body);
   if (
+    !ownershipFailed &&
     direct.size &&
     (!suites || direct.size !== 1 || !direct.has(suites.e2eCommand))
   )
@@ -914,10 +1076,9 @@ export function initialScriptIssues(
     );
   for (const {file, content} of specifications) {
     if (!/\/(?:design|spec)\.md$/.test(file)) continue;
-    const expected = declaredScripts(file, content);
+    const {commands: expected, issue} = scriptContract(file, content);
     if (expected.get('test')?.has(aggregateTest)) {
-      const owner = scriptOwnerConflict(content, expected);
-      if (owner && !issues.includes(owner)) issues.push(owner);
+      if (issue && !issues.includes(issue)) issues.push(issue);
       if (!aggregate)
         issues.push(
           'STALE_CONTRACT ' +
@@ -966,7 +1127,7 @@ export function initialScriptIssues(
       );
     }
   }
-  if (aggregate && !delivery) {
+  if (aggregate && !delivery && !ownershipFailed) {
     issues.push(
       'Aggregate npm test requires a unique start entry, test, test:unit and test:e2e names in backticks (optional scripts. prefix), and exact commands covering every owned Node and Playwright file in task order. Keep one assignment per name. Declare build only with a uniquely owned build module.' +
         (suites

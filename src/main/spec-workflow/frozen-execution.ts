@@ -16,6 +16,7 @@ import {sha256Text, sha256Canonical} from '../core/canonical-json.ts';
 import {scopesOverlap} from '../core/glob-scope.ts';
 import {
   parseTasksMarkdown,
+  type ParsedTaskMdItem,
   taskCardFile,
 } from '../orchestration/spec-task-graph.ts';
 import {fixedLoopbackPort} from './static-entry-verification.ts';
@@ -29,6 +30,7 @@ import {
   initialVerification,
   frozenTestFiles,
   nodeTestFiles,
+  orderedNodeTestOwners,
 } from './initial-verification.ts';
 import {compactDataBuild, compactInspectionTask} from './compact-acceptance.ts';
 import {isSafeRelativeFilePath} from './scoped-file-path.ts';
@@ -121,8 +123,37 @@ export function scopedTestCases(
   suites: ReturnType<typeof workflowTestPlan>['suites'],
   command: string,
   scope: readonly string[],
+  binding?: {
+    rows: readonly ParsedTaskMdItem[];
+    task: ParsedTaskMdItem;
+    criteria: ReturnType<typeof workflowTestPlan>['criteria'];
+  },
 ) {
   const files = frozenTestFiles(command);
+  const casesFor = (file: string, cases: Readonly<Record<string, string>>) => {
+    if (!binding) return cases;
+    const owners = orderedNodeTestOwners(file, binding.rows);
+    if (!owners || binding.task.verifyCommand !== command) return cases;
+    const through = owners.indexOf(binding.task);
+    if (through < 0 || through === owners.length - 1) return cases;
+    const included: [string, string][] = [];
+    const assigned = new Set<number>();
+    for (const [id, title] of Object.entries(cases)) {
+      const criterion = binding.criteria.find(c => c.id === id);
+      const index = owners.findIndex(
+        owner =>
+          owner.id === criterion?.taskId &&
+          owner.reqIds.includes(criterion.requirementId),
+      );
+      if (index < 0) return cases;
+      assigned.add(index);
+      if (index <= through) included.push([id, title]);
+    }
+    // Only the author's title checklist is staged. The frozen suite is always run in full.
+    return assigned.size === owners.length
+      ? Object.fromEntries(included)
+      : cases;
+  };
   return [...suites].flatMap(([key, suite]) =>
     (suite.framework === 'node' ||
       suite.framework === 'playwright' ||
@@ -130,7 +161,16 @@ export function scopedTestCases(
     suite.files.length &&
     suite.files.every(file => scope.includes(file) && files.includes(file)) &&
     Object.keys(suite.acceptanceCases).length
-      ? [{key, files: suite.files, acceptanceCases: suite.acceptanceCases}]
+      ? [
+          {
+            key,
+            files: suite.files,
+            acceptanceCases:
+              suite.framework === 'node' && suite.files.length === 1
+                ? casesFor(suite.files[0]!, suite.acceptanceCases)
+                : suite.acceptanceCases,
+          },
+        ]
       : [],
   );
 }
@@ -470,7 +510,14 @@ export function frozenExecution(
     testPilot: testsPlan?.testPilot,
     testCases:
       taskTest && !inheritedSuite && testsPlan
-        ? scopedTestCases(testsPlan.suites, dataBuild?.test ?? taskTest, scope)
+        ? scopedTestCases(
+            testsPlan.suites,
+            dataBuild?.test ?? taskTest,
+            scope,
+            testsPlan.testPilot
+              ? {task, rows, criteria: testsPlan.criteria}
+              : undefined,
+          )
         : [],
     inheritedSuite,
     documentationTests: inheritedSuite
