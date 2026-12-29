@@ -522,7 +522,8 @@ export class PiPersistentSession implements PersistentCliHandle {
 
       let hostWaiting = false;
       let dialogWaiting = false;
-      req.hostPermission?.observeWait?.(waiting => {
+      req.hostPermission?.observeWait?.((waiting, executing) => {
+        watchdog.setExecuting(!!executing);
         hostWaiting = waiting;
         if (waiting || dialogWaiting) watchdog.pause();
         else watchdog.resume();

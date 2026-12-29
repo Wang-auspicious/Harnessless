@@ -451,6 +451,103 @@ export function currentReviewNotes(
   );
 }
 
+// A changed clause can satisfy its author and introduce a different, measurable failure.
+export function changedBoundConflict(
+  workflow: RequirementSpecWorkflow,
+  item: DocReviewAnnotation,
+  votes: readonly DocAnnotationVote[],
+  content: string,
+) {
+  const previous = workflow.reviewRounds.at(-1);
+  const before = previous?.baseline?.find(d => d.file === item.filePath);
+  if (
+    !before ||
+    !previous?.panelComplete ||
+    previous.outcome !== 'changes_requested' ||
+    previous.diagnostics?.missing.length ||
+    previous.diagnostics?.invalid.length ||
+    item.severity !== 'blocking' ||
+    item.requiredRoles.some(r => r === 'human' || r === 'chief') ||
+    item.votes.some(v => v.role === 'human' || v.stance === 'disagree') ||
+    votes.some(v => v.stance === 'disagree')
+  )
+    return;
+  const prior = currentReviewVotes(workflow, item);
+  const critic = votes.find(
+    v => v.role === 'critic' && v.actorId === reviewBotByRole.critic,
+  );
+  const quote = critic?.quote;
+  if (
+    !quote ||
+    critic.stance !== 'revise' ||
+    !prior.some(v => v.actorId === critic.actorId && v.stance === 'agree')
+  )
+    return;
+  const normalize = (s: string) =>
+    s
+      .normalize('NFKC')
+      .replace(/(?:CRIT-R\d+-\d+|ANN-[\da-f]+)|[\s\p{P}]/giu, '');
+  const lines = content.split(/\r?\n/);
+  const line = lines.findIndex(s => s.includes(quote));
+  if (line < 0 || content.indexOf(quote) !== content.lastIndexOf(quote)) return;
+  const owner = votes.find(
+    v =>
+      v.stance === 'agree' &&
+      v.quote &&
+      item.requiredRoles.includes(v.role) &&
+      prior.some(p => p.actorId === v.actorId && p.stance === 'revise') &&
+      lines[line]?.includes(v.quote),
+  );
+  if (!owner || normalize(before.content).includes(normalize(quote))) return;
+  const note = critic.note.normalize('NFKC');
+  if (
+    !/互斥|不能重叠|不重叠|\b(?:mutually exclusive|disjoint|non-overlapping)\b/i.test(
+      note,
+    )
+  )
+    return;
+  const bounds = (pattern: RegExp) =>
+    [...note.matchAll(pattern)].map(m => Number(m[1]));
+  const upper = bounds(
+    /(?:至多|最多|不超过|≤|\bat most\b)\s*(\d{1,8})(?!\d|\.\d)/gi,
+  );
+  const minima = bounds(
+    /(?:至少|不得少于|≥|\bat least\b)\s*(\d{1,8})(?!\d|\.\d)/gi,
+  );
+  const capacity = upper[0];
+  const numbers = new Set(quote.match(/\d+/g));
+  if (
+    upper.length !== 1 ||
+    capacity === undefined ||
+    minima.length < 2 ||
+    minima.some(n => !n || !numbers.has(String(n))) ||
+    minima.reduce((a, b) => a + b, 0) <= capacity
+  )
+    return;
+  minima.sort((a, b) => a - b);
+  if (
+    workflow.reviewRounds.some(r => {
+      const old = r.diagnostics?.boundConflict;
+      return (
+        old &&
+        (old.annotationId === item.id ||
+          (old.file === item.filePath &&
+            old.capacity === capacity &&
+            old.minima.join() === minima.join()))
+      );
+    })
+  )
+    return;
+  return {
+    annotationId: item.id,
+    file: item.filePath,
+    line: line + 1,
+    confirmedBy: owner.role,
+    capacity,
+    minima,
+  };
+}
+
 export function draftReviewFindings(workflow: RequirementSpecWorkflow) {
   const open = workflow.critiqueFindings.filter(
     item =>

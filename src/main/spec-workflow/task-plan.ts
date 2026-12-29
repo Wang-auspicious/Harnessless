@@ -168,10 +168,22 @@ function sameTask(
   );
 }
 
+function taskFileLimit(
+  firstModule: boolean,
+  scope: readonly string[],
+  maxFiles = Infinity,
+  moduleMaxFiles = maxFiles,
+) {
+  return firstModule && scope.includes('package.json')
+    ? maxFiles
+    : Math.min(maxFiles, moduleMaxFiles);
+}
+
 export function bootstrapRevision(
   markdown: string,
   changeId: string,
   maxFiles: number,
+  moduleMaxFiles = maxFiles,
 ) {
   const baseline = parseTasksMarkdown(markdown, changeId);
   const lines = markdown.split(/\r?\n/);
@@ -195,8 +207,11 @@ export function bootstrapRevision(
     schema: taskRevisionSchema.json,
     instructions:
       'Repair only the affected task rows. Return JSON revisions using the exact existing numeric id for each row. Keep each assigned req and all obligations. The host preserves dependencies, inputs, IDs, checkpoints and all other rows and renders Markdown. Specify only actual source files and the exact test file in scope (max ' +
-      maxFiles +
-      '). Use no directory, generated build output, script prefix or npm alias. Build inside the scoped test if needed. For each verify value use node --test tests/<name>.test.mjs or npx playwright test tests/<name>.spec.mjs. A task needs an actual deliverable outside tests. Use plain text in steps, limits and expected, except for the required backticks around an exact Node startup command. No tools. Schema: ' +
+      Math.min(maxFiles, moduleMaxFiles) +
+      (maxFiles > moduleMaxFiles
+        ? ', up to ' + maxFiles + ' only for the initial package.json task'
+        : '') +
+      '). Use no directory, generated build output, script prefix or npm alias. Build inside the scoped test if needed. For each verify value use node --test tests/<name>.test.mjs or npx playwright test tests/<name>.spec.mjs. A task needs an actual deliverable outside tests. Use plain text in steps, limits and expected, except for required backticks around each script name and its exact command. No tools. Schema: ' +
       JSON.stringify(taskRevisionSchema.json),
     render(raw: unknown) {
       const {revisions} = taskRevisionSchema.parse(raw);
@@ -211,7 +226,13 @@ export function bootstrapRevision(
         const next = changes.get(row.id);
         if (!next) continue;
         if (
-          next.scope.length > maxFiles ||
+          next.scope.length >
+            taskFileLimit(
+              row === baseline.tasks[0] && !row.deps.length,
+              next.scope,
+              maxFiles,
+              moduleMaxFiles,
+            ) ||
           row.reqIds.some(id => !next.req.includes(id))
         )
           throw Error(
@@ -264,6 +285,7 @@ export function renderTaskPlan(
     formal?: boolean;
     compact?: boolean;
     maxFiles?: number;
+    moduleMaxFiles?: number;
   },
 ) {
   const {stages} = taskPlanSchema.parse(raw);
@@ -297,11 +319,20 @@ export function renderTaskPlan(
       '',
     );
     for (const task of stage.tasks) {
-      if (input.maxFiles && task.scope.length > input.maxFiles)
+      const limit = taskFileLimit(
+        !!input.formal &&
+          !!input.needsBootstrap &&
+          task === planned[0] &&
+          !task.deps.length,
+        task.scope,
+        input.maxFiles,
+        input.moduleMaxFiles,
+      );
+      if (task.scope.length > limit)
         throw Error(
           task.key +
             ' exceeds the per-task limit of ' +
-            input.maxFiles +
+            limit +
             ' files. Split it and preserve dependencies.',
         );
       const unsafe = task.scope.find(path => !isSafeRelativeFilePath(path));
@@ -472,7 +503,11 @@ export function normalizeTaskScope(
 export function taskPlanErrors(
   parsed: ParsedTasksMdResult,
   sourcePaths: readonly string[] = [],
-  bootstrap?: {markdown: string; formal: boolean},
+  bootstrap?: {
+    markdown: string;
+    formal: boolean;
+    specifications?: Parameters<typeof bootstrapTaskIssues>[3];
+  },
 ) {
   const nodePlan = bootstrap?.formal && usesNodeBootstrap(parsed.tasks);
   const existing = new Set(sourcePaths);
@@ -483,6 +518,7 @@ export function taskPlanErrors(
         bootstrap.markdown,
         parsed.tasks,
         bootstrap.formal,
+        bootstrap.specifications,
       ),
     );
   for (const task of parsed.tasks) {

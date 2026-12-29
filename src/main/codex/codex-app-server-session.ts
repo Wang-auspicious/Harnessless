@@ -1064,7 +1064,8 @@ export class CodexAppServerSession implements PersistentCliHandle {
           watchdog.pause();
         else watchdog.resume();
       };
-      req.hostPermission?.observeWait?.(waiting => {
+      req.hostPermission?.observeWait?.((waiting, executing) => {
+        watchdog.setExecuting(!!executing);
         waitingHost = waiting;
         syncIdle();
       });

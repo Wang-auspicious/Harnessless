@@ -5,6 +5,7 @@ import {
   currentCardCompilation,
   draftAuthorScope,
   draftInputs,
+  draftRestartDigest,
   nextDraftDocument,
   reviewResumePoint,
   reviewHold,
@@ -33,6 +34,7 @@ import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
 import {turnHostPermission} from '../../src/main/session/project-operation-permission.ts';
 import {localTaskPlan} from '../../src/main/spec-workflow/local-task-plan.ts';
 import {requirementDigest} from '../../src/main/spec-workflow/change-package-documents.ts';
+import {bindInput} from '../../src/main/spec-workflow/user-input.ts';
 import {WorkspaceSuiteEngine} from '../../src/main/orchestration/workspace-suite-engine.ts';
 import {OrchestrationStore} from '../../src/main/orchestration/store.ts';
 import {initChiefThreadSchema} from '../../src/main/persistence/chief-thread-schema.ts';
@@ -2452,6 +2454,127 @@ test('a rejected shared resource must not remain an active assumption after swit
   }
 });
 
+test('a newly infeasible bound on the same annotation permits one different repair without transferring the vote', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'hl-bound-review-'));
+  const workspacePath = join(root, 'project');
+  const db = new DatabaseSync(':memory:');
+  try {
+    const rawRequest = 'Distribute batches across supported channels';
+    existingChange(workspacePath, 'batch', [rawRequest]);
+    const file = 'docs/changes/batch/spec.md';
+    const path = join(workspacePath, file);
+    const original = readFileSync(path, 'utf8');
+    const botWorkspaces = new BotWorkspaceStore(root);
+    for (const id of [
+      'pm-analyst',
+      'architect-lead',
+      'independent-critic',
+      'qa-visual-verifier',
+    ])
+      botWorkspaces.update(id, {
+        primaryCli: 'codex',
+        model: 'gpt-6-luna',
+        status: 'enabled',
+      });
+    let annotation = '';
+    let quote = '';
+    const initial = 'Check limits for the entire batch.';
+    const infeasible = 'Each channel must reserve 2 blue and 2 green slots.';
+    const botGroups = new BotGroupRuntime({
+      db,
+      botWorkspaces,
+      gateway: {} as never,
+      invokeMember: async ({bot}) => {
+        const pm = bot.id === 'pm-analyst';
+        const modelLabel = 'codex · gpt-6-luna';
+        if (!annotation)
+          return {
+            modelLabel,
+            text: pm
+              ? '[BLOCKING] [spec.md#L12] business | REQ-01 | Distribute batches | One overloaded channel | Drops work | Wrong output | Define minimum capacity | PRD、设计与规格一致给出每通道的容量约束 | core-builder'
+              : 'APPROVE',
+          };
+        const revise = pm === (quote === initial);
+        const note = !revise
+          ? 'This check now states the requested bound.'
+          : pm
+            ? 'Specify the required minimum for each channel.'
+            : 'With capacity at most 3, at least 2 blue and at least 2 green slots are mutually exclusive. The allocation is impossible.';
+        return {
+          modelLabel,
+          text:
+            'REVIEW_VOTE ' +
+            JSON.stringify({
+              id: annotation,
+              stance: revise ? 'revise' : 'agree',
+              quote,
+              note,
+            }) +
+            '\nAPPROVE',
+        };
+      },
+    });
+    const service = new SpecWorkflowService({db, botWorkspaces, botGroups});
+    const wf = await service.startWorkflow({
+      workspacePath,
+      changeId: 'batch',
+      rawRequest,
+    });
+    const review = () =>
+      service.runBotGroupReview(wf.id, {reviewStage: 'spec'});
+    const first = await review();
+    const finding = first.critiqueFindings[0]!;
+    annotation = finding.annotationId!;
+    assert.ok(annotation);
+    const publish = async (clause: string, detail = '') => {
+      quote = clause;
+      writeFileSync(path, original + '\n' + quote + detail);
+      service.recordDraftDocuments(wf.id, [file]);
+      if (clause === initial) {
+        assert.deepEqual(
+          service
+            .reviewAssignments(service.getWorkflow(wf.id))
+            .filter(j => j.author === 'pm-analyst')
+            .map(j => j.file),
+          ['docs/changes/batch/prd.md'],
+        );
+      }
+      service.reviseWorkflow(wf.id, {resolveFindings: {[finding.id]: quote}});
+      return review();
+    };
+    await publish(initial);
+    const current = await publish(infeasible);
+    assert.equal(current.reviewRounds.at(-1)?.outcome, 'changes_requested');
+    assert.equal(reviewRepairCount(current.reviewRounds), 2);
+    const conflict = current.reviewRounds.at(-1)?.diagnostics?.boundConflict;
+    assert.deepEqual(conflict, {
+      annotationId: annotation,
+      file,
+      line: original.split('\n').length + 1,
+      confirmedBy: 'pm',
+      capacity: 3,
+      minima: [2, 2],
+    });
+    assert.equal(reviewHold(current), undefined);
+    assert.equal(chiefReviewRequest(current), undefined);
+    assert.equal(
+      reviewHold({...current, rawRequest: '最多修订两次'}),
+      'explicit_limit',
+    );
+    assert.equal(
+      service.reviewAssignments(current)[0]?.remainingObjections[0]?.role,
+      'critic',
+    );
+    assert.throws(() => service.freezeWorkflow(wf.id));
+    const repeated = await publish(infeasible, '\nUpdate the example heading.');
+    assert.equal(reviewHold(repeated), 'no_progress');
+    assert.equal(repeated.critiqueFindings[0]?.status, 'open');
+  } finally {
+    db.close();
+    await rm(root, {recursive: true, force: true});
+  }
+});
+
 test('Both review stages retain earlier chief repairs while closing independently verified regressions', async t => {
   const root = mkdtempSync(join(tmpdir(), 'hl-chief-review-'));
   const workspacePath = join(root, 'project');
@@ -2632,6 +2755,16 @@ test('Both review stages retain earlier chief repairs while closing independentl
       changeId: 'timer',
       repoId: session.repoId,
       rawRequest: 'Show remaining seconds',
+    });
+    const origin = await host.master.collab.postToChannel(session.id, {
+      channelId: host.master.collab.getPrimaryChannelId(session.id),
+      content: wf.rawRequest,
+      allowCli: false,
+    });
+    const source = bindInput(db, wf, {
+      sessionId: session.id,
+      channelId: origin.post.channelId,
+      messageId: origin.post.id,
     });
     for (const reviewStage of ['spec', 'tasks_and_test'] as const) {
       file = reviewStage === 'spec' ? 'spec.md' : 'test.md';
@@ -3147,6 +3280,55 @@ test('Both review stages retain earlier chief repairs while closing independentl
               .map(e => e.file)
               .sort(),
             [design, prd, proposal, spec],
+          );
+        }
+        if (issue === 0) {
+          const published = {...service.getWorkflow(wf.id), userInput: source};
+          const round = published.reviewRounds.at(-1)!;
+          const current = {
+            ...published,
+            reviewRounds: [
+              ...published.reviewRounds.slice(0, -1),
+              {...round, requirementDigest: requirementDigest(published)},
+            ],
+          };
+          const snapshot = draftRestartDigest(current);
+          assert.ok(snapshot);
+          const publication = {
+            ...receipt,
+            createdAt: last.completedAt,
+            updatedAt: current.updatedAt,
+            payload: {
+              tool: 'thread_spawn',
+              ok: true,
+              draftSnapshot: snapshot,
+              draftWorkflowId: wf.id,
+            },
+          };
+          const entries = [receipt, publication];
+          assert.equal(reviewResumePoint(current, entries)?.round, last.round);
+          assert.equal(reviewResumePoint(current, [publication]), undefined);
+          assert.equal(
+            reviewResumePoint(current, [
+              ...entries,
+              {...read, status: 'failed'},
+            ]),
+            undefined,
+          );
+          const content = readFileSync(path, 'utf8');
+          writeFileSync(path, content + '\nUnregistered change.');
+          assert.equal(reviewResumePoint(current, entries), undefined);
+          writeFileSync(path, content);
+          assert.equal(
+            reviewResumePoint(current, [
+              ...entries,
+              {
+                ...read,
+                kind: 'turn_interrupted',
+                payload: {errorKind: 'runtime_restarted'},
+              },
+            ])?.round,
+            last.round,
           );
         }
         service.reviseWorkflow(wf.id, {resolveFindings: {[finding.id]: quote}});

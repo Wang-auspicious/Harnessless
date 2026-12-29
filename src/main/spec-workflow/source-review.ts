@@ -169,6 +169,14 @@ export function sourceChecks(
         ];
   return [
     ...checks,
+    /(?:不重复|不得重复|唯一|去重|均衡|\b(?:unique|distinct|balanced|without replacement)\b)/i.test(
+      specification,
+    ) &&
+    /(?:比例|阈值|配额|至少|\b(?:minimum|at least|quota|ratio|ceil)\b)/i.test(
+      specification,
+    )
+      ? 'Check simultaneous feasibility. For every affected allowed selection, compare the smallest partition with the sum of its disjoint minima and count distinct eligible values at maximum load. A new impossible case needs the exact changed clause, input, capacity and conflicting lower bounds in the existing review vote. Prefer removing unrequested restrictions while preserving explicit user constraints.'
+      : '',
     'A material omission, semantic reversal, unsupported exception or unresolved conflict is BLOCKING. Cite the S or U ID, current file clause, counterexample, impact, affected documents or tasks, responsible author and closure condition in the existing nine fields. Do not quote private input. Do not block on style or optional enhancements.',
     focused
       ? 'Apply these checks only to open issues and affected clauses. Do not repeat closed findings.'

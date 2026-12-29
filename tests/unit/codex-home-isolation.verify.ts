@@ -39,6 +39,7 @@ import {
   validateScopedWorkerSessionPersistence,
 } from '../../src/main/bots/scoped-bot-edit.ts';
 import {GitWorktreeManager} from '../../src/main/git/git-worktree.ts';
+import {renderTaskPlan} from '../../src/main/spec-workflow/task-plan.ts';
 import {initChiefThreadSchema} from '../../src/main/persistence/chief-thread-schema.ts';
 import {
   buildInteractivePtySpec,
@@ -1074,6 +1075,103 @@ test('engineering scoped edit persists providerSessionId to chief_threads and re
         complete,
       );
     }
+    const tasksFile = 'docs/changes/demo/tasks.md';
+    const tasks = renderTaskPlan(
+      {
+        stages: [
+          {
+            name: 'Storage',
+            gate: 'module',
+            tasks: [
+              {
+                key: 'write',
+                title: 'Save',
+                scope: ['save.mjs', 'tests/save.test.mjs'],
+                deps: [],
+                req: ['REQ-01'],
+                steps: ['Write records.'],
+                limits: 'Local files',
+                verify: 'node --test tests/save.test.mjs',
+                expected: 'Reports success',
+              },
+            ],
+          },
+        ],
+      },
+      {
+        changeId: 'demo',
+        project: 'demo',
+        dependencies: [],
+        formal: true,
+        needsBootstrap: true,
+      },
+    );
+    const correction = {
+      before: 'Reports success',
+      after: 'Reports success only after the write completes',
+    };
+    const revised = await executeScopedBotEdit({
+      gateway: {
+        invokeAgentModel: async input => {
+          if (
+            !input.toolFree ||
+            !input.outputSchema ||
+            !input.userPrompt.includes(correction.before)
+          )
+            throw Error(
+              'Expected a proposal against the current task document',
+            );
+          return {
+            mode: 'live-cli',
+            providerName: 'codex',
+            modelLabel: 'codex · gpt-6-luna',
+            attestedModel: 'gpt-6-luna',
+            text: JSON.stringify({
+              edits: [{path: tasksFile, replacements: [correction]}],
+            }),
+          };
+        },
+      },
+      worktrees,
+      runner,
+      worktreesRoot,
+      repo,
+      currentRepository: () => repo,
+      agentId: 'architect-lead',
+      threadId: 'wk-revise-tasks',
+      goal: 'Clarify when success is reported.',
+      paths: [tasksFile],
+      context: bigSpecContext,
+      isEn: true,
+      allowCli: true,
+      draftSources: new Map([[tasksFile, tasks]]),
+      draftStillCurrent: () => true,
+      sourceWorkflow: {
+        changeId: 'demo',
+        userInput: {versions: []},
+        requirements: [{reqId: 'REQ-01'}],
+        triage: {requiresHumanSignOff: true},
+        reviewRounds: [],
+        grounding: {
+          probes: {
+            testsAndVcs: {isGitRepo: true, otherFileCount: 0},
+            structure: {sourceRoots: [], configFiles: []},
+          },
+        },
+      } as unknown as Parameters<
+        typeof executeScopedBotEdit
+      >[0]['sourceWorkflow'],
+      record: () => {},
+    });
+    assert.equal(revised.status, 'done');
+    assert.equal(
+      execFileSync(
+        'git',
+        ['show', revised.artifact.commitSha + ':' + tasksFile],
+        {cwd: repoDir, encoding: 'utf8', windowsHide: true},
+      ),
+      tasks.replace(correction.before, correction.after),
+    );
     for (const type of ['design', 'prd']) {
       const document = 'docs/changes/demo/' + type + '.md';
       const draft = [

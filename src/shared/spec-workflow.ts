@@ -179,6 +179,14 @@ export interface SpecReviewRound {
     added: number;
     closed: number;
     resolvedBlockers?: string[];
+    boundConflict?: {
+      annotationId: string;
+      file: string;
+      line: number;
+      confirmedBy: string;
+      capacity: number;
+      minima: number[];
+    };
     duplicates: number;
     missing: string[];
     invalid: string[];

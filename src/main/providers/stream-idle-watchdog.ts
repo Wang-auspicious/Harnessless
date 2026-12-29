@@ -14,6 +14,7 @@ export interface StreamIdleWatchdog {
   readonly aborted: boolean;
   readonly stopReason: WatchdogStopReason | null;
   touch(): void;
+  setExecuting(active: boolean): void;
   pause(): void;
   resume(): void;
   dispose(): void;
@@ -32,6 +33,7 @@ export function createStreamIdleWatchdog(
   let stopReason: WatchdogStopReason | null = null;
   let disposed = false;
   let paused = false;
+  let executing = false;
   let remaining = hardCeilingMs;
   let resumedAt = performance.now();
   const armCeiling = () => {
@@ -95,7 +97,7 @@ export function createStreamIdleWatchdog(
   };
 
   const armIdleTimer = (): void => {
-    if (disposed || stopReason !== null || paused) return;
+    if (disposed || stopReason !== null || paused || executing) return;
     if (idleTimer !== undefined) clearTimeout(idleTimer);
     idleTimer = setTimeout(() => triggerTimeout('idle_timeout'), idleTimeoutMs);
     idleTimer.unref?.();
@@ -132,9 +134,14 @@ export function createStreamIdleWatchdog(
     get stopReason() {
       return stopReason;
     },
-    touch() {
-      if (disposed || stopReason !== null || paused) return;
-      armIdleTimer();
+    touch: armIdleTimer,
+    setExecuting(active) {
+      if (executing === active) return;
+      executing = active;
+      if (active) {
+        clearTimeout(idleTimer);
+        idleTimer = undefined;
+      } else armIdleTimer();
     },
     pause() {
       if (disposed || stopReason !== null || paused) return;

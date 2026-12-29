@@ -84,12 +84,47 @@ test('a block edit requires unique ordered whole lines in an authorized live sou
     edit('def keep():', 'def old():'),
     edit('def old():', '    return 1'),
     edit('def old():', 'def keep():', 'joined'),
+    edit(
+      'def old():',
+      'def keep():',
+      'other\ndef old():\n    return 1\ndef keep():',
+    ),
   ])
     assert.ok('reason' in parseFileEdits(invalid, sources));
   assert.ok('reason' in parseFileEdits(change, sources, false, true));
   assert.ok(
     'reason' in parseFileEdits(change, new Map([['other.py', source]])),
   );
+  const draft = 'docs/changes/calendar/tasks.md';
+  const section = '## Plan\nOriginal\n## Check';
+  const current = 'Title\n' + section + '\nTest\n';
+  const insert = (after: string, text = current, frozen = false) =>
+    parseFileEdits(
+      JSON.stringify({
+        edits: [
+          {
+            path: draft,
+            replacements: [
+              {before: {from: '## Plan', until: '## Check'}, after},
+            ],
+          },
+        ],
+      }),
+      new Map([[draft, text]]),
+      false,
+      frozen,
+    );
+  const prefixed = '## Owners\nPM\n' + section;
+  const result = 'Title\n' + prefixed + '\nTest\n';
+  for (const suffix of ['', '\n'])
+    assert.deepEqual(insert(prefixed + suffix), {
+      edits: new Map([[draft, result]]),
+    });
+  assert.ok('reason' in insert(prefixed, current, true));
+  assert.ok('reason' in insert(prefixed, current.replace('Original', 'New')));
+  assert.ok('reason' in insert(prefixed, current + '## Check\n'));
+  assert.ok('reason' in insert('## Owners\nPM\n## Check'));
+  assert.ok('reason' in insert('## Owners\nPM\n## Check\n'));
 });
 
 test('a redundant closing pair cannot extend an edit or bypass frozen scope', () => {

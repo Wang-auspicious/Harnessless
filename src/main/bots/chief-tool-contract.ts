@@ -523,6 +523,17 @@ export interface ChiefToolContext {
   readonly signal?: AbortSignal;
   readonly authorizationCurrent?: () => boolean;
   readonly approvedResume?: string;
+  readonly reviewedDraft?: {
+    threadId: string;
+    workflowId: string;
+    file: string;
+    pausedEvent: number;
+    round: number;
+    snapshot: string;
+    baseCommit: string;
+    branch: string;
+    worktreePath: string;
+  };
   readonly testPilotReplay?: {
     threadId: string;
     blocked: string;

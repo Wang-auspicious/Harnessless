@@ -48,6 +48,7 @@ import {
   checkDraftDocument,
   draftCorrection,
   draftDocumentType,
+  isDraftDocumentPath,
   normalizeDraftHeader,
 } from '../spec-workflow/draft-document-gate.ts';
 import {guardCandidatePatch} from '../daemon/runtime-watchdog.ts';
@@ -985,6 +986,7 @@ function draftTextRevision(
     !original ||
     (!unpublishedTest &&
       !path.endsWith('/prd.md') &&
+      !path.endsWith('/tasks.md') &&
       (Buffer.byteLength(original) <= 16_384 ||
         !/\/(?:design|spec)\.md$/.test(path)))
   )
@@ -1352,7 +1354,31 @@ export function parseFileEdits(
         const lf = block
           ? boundedSourceText(normalized, change.before)
           : change.before.replace(/\r\n/g, '\n');
-        if (!lf || (block && change.after && !change.after.endsWith('\n')))
+        let replacement: string = change.after;
+        if (
+          block &&
+          lf &&
+          isDraftDocumentPath(path.split('/')[2] ?? '', path)
+        ) {
+          const {until} = change.before;
+          const body = replacement.replace(/\r\n/g, '\n').replace(/\n$/, '');
+          // An insertion may echo the intact range including its exclusive boundary.
+          if (body === until || body.endsWith('\n' + until)) {
+            if (
+              !body.endsWith('\n' + lf + until) ||
+              boundedSourceText(body, change.before) !== lf
+            )
+              return {
+                reason:
+                  path +
+                  ' replacements[' +
+                  index +
+                  '] 结束行由宿主保留。请移除重复的结束行，并以换行结束。',
+              };
+            replacement = body.slice(0, -until.length);
+          }
+        }
+        if (!lf || (block && replacement && !replacement.endsWith('\n')))
           return {
             reason:
               path +
@@ -1363,7 +1389,7 @@ export function parseFileEdits(
         const match = normalized.indexOf(lf);
         const localNewline = mixed && next.includes(lf) ? '\n' : newline;
         const before = lf.replace(/\n/g, localNewline);
-        const after = change.after.replace(/\r?\n/g, localNewline);
+        const after = replacement.replace(/\r?\n/g, localNewline);
         const first = next.indexOf(before);
         // Only the EOF match can preserve the entire frozen test prefix.
         if (
@@ -1515,6 +1541,7 @@ interface ScopedEditInput {
   readonly initialize?: boolean;
   readonly initialTestStillCurrent?: () => boolean;
   readonly newTaskPlan?: Parameters<typeof renderTaskPlan>[1];
+  readonly canPlanScaffold?: boolean;
   readonly rejectedTest?: string;
   readonly saveRejectedTest?: (content: string) => void;
   readonly checkTestPlan?: (content: string) => unknown;
@@ -2235,25 +2262,28 @@ async function runScopedEdit(
       newTest && input.rejectedTest
         ? normalizeDraftHeader(input.rejectedTest, paths[0], true)
         : undefined;
+    const structuredTaskRepair =
+      formalPlan && originalTasks && input.sourceWorkflow && !input.newTaskPlan
+        ? bootstrapRevision(
+            originalTasks,
+            input.sourceWorkflow.changeId,
+            input.canPlanScaffold
+              ? EMPTY_REPO_SCAFFOLD_MAX_FILES
+              : DEFAULT_MAX_SCOPED_FILES,
+            DEFAULT_MAX_SCOPED_FILES,
+          )
+        : undefined;
     const revision =
       originalTest && input.sourceWorkflow && input.checkTestPlan
         ? acceptanceRevision(input.sourceWorkflow, originalTest)
-        : formalPlan &&
-            originalTasks &&
-            input.sourceWorkflow &&
-            !input.newTaskPlan
-          ? bootstrapRevision(
-              originalTasks,
-              input.sourceWorkflow.changeId,
-              EMPTY_REPO_SCAFFOLD_MAX_FILES,
-            )
-          : input.draftSources &&
-              input.draftStillCurrent &&
-              !input.frozen &&
-              !input.newTaskPlan &&
-              paths.length === 1
+        : (structuredTaskRepair ??
+          (input.draftSources &&
+          input.draftStillCurrent &&
+          !input.frozen &&
+          !input.newTaskPlan &&
+          paths.length === 1
             ? draftTextRevision(input.draftSources, paths[0]!, unpublishedTest)
-            : undefined;
+            : undefined));
     // Playwright artifacts live outside the edit scope. Schema-bound revisions use the host's exact baseline.
     const useNativeWorktreeTools = Boolean(
       allowCli &&
@@ -2306,10 +2336,22 @@ async function runScopedEdit(
               'For Node, start with a real module and its assertion-bearing test. Set first verify to the exact node --test <relative-file>.test.js command (.mjs and .cjs also supported). Omit package.json for standalone modules. If needed, include package.json in the first task with scripts.test matching verify unless using the formal aggregate test contract. Declare all scripts once, including the entry file and literal node <entry>.mjs for any start script. Include exact test commands in the QA plan. Downstream tasks must depend on initialization. '
             : '') +
           'Plan implementation from the read-only approved specifications. Return ONLY JSON conforming to the supplied schema. Include inputs and generated on every row. Keep change documents, dependencies and writable files out of inputs. Ordinary test evidence is not a generated build output. Use unique task keys, deps referencing keys, at most ' +
-          DEFAULT_MAX_SCOPED_FILES +
-          ' exact relative files per task, real verification commands, ordered concrete steps, limits and observable expected outcomes in the user language. Split independently testable outputs. Use inputs for existing read-only source, data or check scripts. Refer to requirements by ID. ' +
+          (input.newTaskPlan.moduleMaxFiles ??
+            input.newTaskPlan.maxFiles ??
+            DEFAULT_MAX_SCOPED_FILES) +
+          ' exact relative files per task' +
+          (input.newTaskPlan.formal &&
+          input.newTaskPlan.needsBootstrap &&
+          input.newTaskPlan.moduleMaxFiles &&
+          input.newTaskPlan.maxFiles &&
+          input.newTaskPlan.maxFiles > input.newTaskPlan.moduleMaxFiles
+            ? ' (only the initial package.json task in this empty repository may own up to ' +
+              input.newTaskPlan.maxFiles +
+              ' files. Include its required assets if the first check serves the real entry)'
+            : '') +
+          ', real verification commands, ordered concrete steps, limits and observable expected outcomes in the user language. Split independently testable outputs. Use inputs for existing read-only source, data or check scripts. Refer to requirements by ID. ' +
           buildInstruction +
-          ' Use empty arrays when absent. Keep integration after its dependencies. Use plain text except for the required backticks around the exact Node startup command in steps. Never include Markdown task rows, HTML metadata, directory scopes or Mermaid arrows. The host renders numbering, ownership (core-builder), stages, Markdown and cards. No tools, no placeholder documents. Schema: ' +
+          ' Use empty arrays when absent. Keep integration after its dependencies. Use plain text except for required backticks around each script name and each exact command in steps. Preserve the approved manifest and suite order. If test:e2e is required alongside a module-only test script, put `test:e2e`=`npx playwright test tests/<actual suite>.spec.mjs` in the initial task. Run it only after integration. Never include Markdown task rows, HTML metadata, directory scopes or Mermaid arrows. The host renders numbering, ownership (core-builder), stages, Markdown and cards. No tools, no placeholder documents. Schema: ' +
           JSON.stringify(taskPlanSchema.json)
         : [
             useNativeWorktreeTools

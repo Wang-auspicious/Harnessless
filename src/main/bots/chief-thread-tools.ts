@@ -129,7 +129,11 @@ import {
 } from '../spec-workflow/local-task-source.ts';
 import {writeSpecDocumentWithCas} from '../spec-workflow/openspec-write-guard.ts';
 import {draftReviewFindings} from '../spec-workflow/doc-review-annotations.ts';
-import {interruptedCheckout} from '../spec-workflow/draft-restart.ts';
+import {
+  interruptedCheckout,
+  qaDraftHistory,
+  reviewedDraftRecovery,
+} from '../spec-workflow/draft-restart.ts';
 import {isHardCeilingFailure} from '../../shared/turn-notice-classifier.ts';
 import {reviewDocuments} from '../spec-workflow/change-package-documents.ts';
 import {staleContracts} from '../spec-workflow/review-scope.ts';
@@ -1407,15 +1411,15 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
       )
       .get(threadId);
     if (!row) return undefined;
-    const {workflowId, files, synchronizedCards, documentCheck} = JSON.parse(
-      String(row.data_json),
-    );
+    const {workflowId, files, synchronizedCards, documentCheck, draftSnapshot} =
+      JSON.parse(String(row.data_json));
     return {
       eventId: Number(row.id),
       publishedAt: String(row.created_at),
       workflowId,
       files,
       ...(documentCheck ? {documentCheck} : {}),
+      ...(draftSnapshot ? {draftSnapshot} : {}),
       ...(synchronizedCards?.length ? {synchronizedCards} : {}),
     };
   }
@@ -2119,6 +2123,29 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
       latestGate?.passed === true &&
       latestGate?.commitSha === head;
     let consecutiveErrors = Number(hb?.consecutive ?? 0);
+    const review = source.reviewedDraft;
+    if (review) {
+      const draft = currentDraft(thread);
+      if (
+        !draft ||
+        draft.id !== review.workflowId ||
+        review.threadId !== thread.id ||
+        !source.authorizationCurrent?.() ||
+        source.signal.aborted ||
+        specs.length !== 1 ||
+        specs[0]?.readOnly ||
+        paths.length !== 1 ||
+        paths[0] !== review.file ||
+        head !== thread.baseCommit ||
+        head !== review.baseCommit ||
+        thread.branch !== review.branch ||
+        thread.worktreePath !== review.worktreePath ||
+        draftRestartDigest(draft) !== review.snapshot
+      )
+        conflict('Reviewed draft inputs changed before execution.');
+      // The old fingerprint and count remain on the original thread.
+      consecutiveErrors = 0;
+    }
     const hbLastProgress =
       typeof hb?.last_progress === 'string' ? hb.last_progress : '';
     const latestGateRow = gates.at(-1);
@@ -3739,6 +3766,11 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
         ['tasks', 'test'].includes(draftDocumentType(writeScope[0]!) ?? ''))
         ? await planningFiles(draftRoot)
         : undefined;
+    const needsBootstrap =
+      !!draft &&
+      !!writeScope[0]?.endsWith('/tasks.md') &&
+      !isConfiguredVerifyCommand(repo.verifyCommand) &&
+      canInitializeVerification(files, repo);
     const baseline = JSON.stringify(inputs);
     const newDraftKey =
       draft?.userInput &&
@@ -3807,8 +3839,8 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
         return {eventId: Number(row.id), content, errors, correction};
     };
     const rejectedPrd = previousPrd();
-    const rejectedPlan = qaKey
-      ? history(thread.id, 'qa-draft-rejected').at(-1)?.data
+    const qaDraft = qaKey
+      ? qaDraftHistory(sql, thread.repoId, qaKey)
       : undefined;
     const stillCurrent = () => {
       const live = currentDraft(thread);
@@ -3869,6 +3901,7 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
         specs.map(async (spec, specIdx) => {
           const workerId = `wk-${randomUUID().slice(0, 8)}`;
           requestOrder.set(workerId, specIdx);
+          let qaResponse: Record<string, unknown> | undefined;
           let usage: PiTokenUsage | null = null;
           const capsule = master.chiefHeartbeat.capsule(thread.id);
           const bot = resolveBotIdentity(spec.botId);
@@ -4482,18 +4515,14 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
                   draftSources: draft ? draftSources : undefined,
                   sourceWorkflow: draft?.userInput ? draft : undefined,
                   onDraftCorrection: issues => corrections.push(issues),
-                  rejectedTest:
-                    qaKey &&
-                    rejectedPlan?.key === qaKey &&
-                    typeof rejectedPlan.content === 'string'
-                      ? rejectedPlan.content
-                      : undefined,
-                  saveRejectedTest: qaKey
+                  rejectedTest: qaDraft?.rejected,
+                  saveRejectedTest: qaDraft
                     ? content =>
-                        event(thread.id, 'qa-draft-rejected', {
-                          key: qaKey,
-                          content,
-                        })
+                        event(
+                          thread.id,
+                          'qa-draft-rejected',
+                          qaDraft.rejection(content, qaResponse),
+                        )
                     : undefined,
                   checkTestPlan:
                     draft?.userInput && writeScope[0]?.endsWith('/test.md')
@@ -4511,6 +4540,7 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
                   localStillCurrent: local ? localStillCurrent : undefined,
                   sourcePaths,
                   draftStillCurrent: draft ? stillCurrent : undefined,
+                  canPlanScaffold: isBootstrapRepo && needsBootstrap,
                   newTaskPlan:
                     draft &&
                     writeScope[0]?.endsWith('/tasks.md') &&
@@ -4518,12 +4548,13 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
                       ? {
                           changeId: draft.changeId,
                           project: draft.projectName,
-                          maxFiles: DEFAULT_MAX_SCOPED_FILES,
+                          maxFiles: isBootstrapRepo
+                            ? EMPTY_REPO_SCAFFOLD_MAX_FILES
+                            : DEFAULT_MAX_SCOPED_FILES,
+                          moduleMaxFiles: DEFAULT_MAX_SCOPED_FILES,
                           formal: formalBootstrap(draft),
                           compact: draft.triage?.tier === 'T1',
-                          needsBootstrap:
-                            !isConfiguredVerifyCommand(repo.verifyCommand) &&
-                            canInitializeVerification(files, repo),
+                          needsBootstrap,
                           dependencies: inputs
                             .filter(d => d.file.endsWith('/spec.md'))
                             .map(d => {
@@ -4740,7 +4771,14 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
                   ].join('\n'),
                   isEn: source.language === 'en',
                   allowCli: true,
-                  onExchange: (kind, text, model, receipt) =>
+                  onExchange: (kind, text, model, receipt) => {
+                    if (qaDraft) {
+                      if (kind === 'worker-request') qaDraft.check(receipt);
+                      qaResponse =
+                        kind === 'worker-response' && text.trim()
+                          ? receipt
+                          : undefined;
+                    }
                     event(thread.id, kind, {
                       ...(draft &&
                       kind === 'worker-request' &&
@@ -4756,7 +4794,8 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
                       receipt,
                       text,
                       model,
-                    }),
+                    });
+                  },
                   record: (_en, zh) =>
                     event(thread.id, 'worker-progress', {
                       workerId,
@@ -5379,6 +5418,9 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
         );
         event(thread.id, 'draft-documents-written', {
           workflowId: draft.id,
+          draftSnapshot: draftRestartDigest(
+            master.specWorkflows.getWorkflow(draft.id),
+          ),
           files: [...authored, ...synchronizedCards],
           synchronizedCards,
           resolvedDraftIssues: corrections,
@@ -11708,6 +11750,44 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
     },
     async thread_resume(input: ChiefToolInput<'thread_resume'>) {
       const thread = get(input.threadId, true);
+      const reviewedDraft = source.reviewedDraft;
+      if (reviewedDraft) {
+        if (
+          thread.id !== reviewedDraft.threadId ||
+          thread.status !== 'paused' ||
+          thread.botId !== 'qa-visual-verifier' ||
+          thread.operation ||
+          thread.baseCommit !== reviewedDraft.baseCommit ||
+          thread.branch !== reviewedDraft.branch ||
+          thread.worktreePath !== reviewedDraft.worktreePath ||
+          !input.instruction?.trim() ||
+          input.readOnly ||
+          source.readOnly ||
+          source.sourceSessionId !== thread.sessionId ||
+          source.channelId !== thread.channelId ||
+          !source.authorizationCurrent?.() ||
+          source.signal.aborted
+        )
+          conflict(
+            'Reviewed draft recovery no longer matches its original writer.',
+          );
+        await checkout(thread);
+        if (
+          (await git.git(thread.worktreePath, ['rev-parse', 'HEAD'])).trim() !==
+            thread.baseCommit ||
+          (
+            await git.git(thread.worktreePath, [
+              '--no-optional-locks',
+              'status',
+              '--porcelain=v1',
+              '--untracked-files=all',
+            ])
+          ).length
+        )
+          conflict(
+            'Reviewed draft checkout changed. Preserve the current worktree.',
+          );
+      }
       if (
         thread.operation ||
         ['running', 'starting'].includes(thread.status) ||
@@ -11721,6 +11801,7 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
         const repo = store.getRepository(thread.repoId);
         if (!repo) deny('找不到历史线程对应的工程仓库。');
         if (!thread.worktreePath || !existsSync(thread.worktreePath)) {
+          if (reviewedDraft) conflict('Reviewed draft checkout is missing.');
           if (
             !sql
               .prepare(
@@ -11833,13 +11914,34 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
         );
         if (taskId) event(thread.id, 'coding-scope-rechecked', {taskId});
       }
-      unarchiveThread(thread.id);
-      if (thread.status !== 'running' && thread.status !== 'starting') {
-        status(thread.id, 'ready', null);
-      }
-      event(thread.id, 'resumed', {
-        previousStatus: thread.status,
-        hasInstruction: Boolean(input.instruction?.trim()),
+      store.atomic(() => {
+        if (reviewedDraft) {
+          const wf = currentDraft(thread);
+          const eligible =
+            wf &&
+            reviewedDraftRecovery(sql, wf, source.sourcePostId, thread.id);
+          if (
+            !eligible ||
+            JSON.stringify(eligible) !== JSON.stringify(reviewedDraft) ||
+            !source.authorizationCurrent?.() ||
+            source.signal.aborted
+          )
+            conflict('Reviewed draft recovery is stale or already consumed.');
+        }
+        unarchiveThread(thread.id);
+        if (thread.status !== 'running' && thread.status !== 'starting') {
+          status(thread.id, 'ready', null);
+        }
+        event(thread.id, 'resumed', {
+          previousStatus: thread.status,
+          hasInstruction: Boolean(input.instruction?.trim()),
+          reviewedDraft: reviewedDraft && {
+            workflowId: reviewedDraft.workflowId,
+            pausedEvent: reviewedDraft.pausedEvent,
+            round: reviewedDraft.round,
+            snapshot: reviewedDraft.snapshot,
+          },
+        });
       });
       publishThreadSnapshot(store, master, thread.id);
       if (input.instruction?.trim()) {

@@ -1,4 +1,8 @@
-import {bootstrapTaskIssues, formalBootstrap} from './initial-verification.ts';
+import {
+  bootstrapTaskIssues,
+  formalBootstrap,
+  scriptOwnerConflict,
+} from './initial-verification.ts';
 import {extractAtoms, sourceMapRepair} from './requirement-trace.ts';
 import {
   backgroundPlanIssues,
@@ -80,6 +84,9 @@ type ReviewHistory = readonly (Pick<
   diagnostics?: {
     closed: number;
     resolvedBlockers?: readonly string[];
+    boundConflict?: NonNullable<
+      RequirementSpecWorkflow['reviewRounds'][number]['diagnostics']
+    >['boundConflict'];
     changed: readonly string[];
     stalled: boolean;
   };
@@ -180,6 +187,7 @@ export function newDraftRejection(rounds: ReviewHistory) {
     return false;
   // One changed approach after a failed fix. Further work needs an independent closure.
   return (
+    !!evidence.boundConflict ||
     verifiedReviewProgress(evidence) ||
     verifiedReviewProgress(history.at(-2)?.diagnostics)
   );
@@ -355,6 +363,7 @@ export function reviewResumePoint(
   const round = resumableReview(workflow);
   if (!round) return;
   let restarted = false;
+  let publication: string | undefined;
   for (let i = entries.length - 1; i >= 0; i--) {
     const item = entries[i]!;
     if (item.kind === 'turn_interrupted') {
@@ -369,6 +378,24 @@ export function reviewResumePoint(
     )
       return;
     if (item.kind !== 'tool_call') continue;
+    if (
+      item.status === 'completed' &&
+      item.payload.ok === true &&
+      ['thread_spawn', 'thread_steer', 'thread_resume'].includes(
+        String(item.payload.tool),
+      ) &&
+      item.payload.draftWorkflowId === workflow.id &&
+      typeof item.payload.draftSnapshot === 'string' &&
+      item.createdAt >= round.completedAt
+    ) {
+      if (
+        !publication &&
+        item.payload.draftSnapshot !== draftRestartDigest(workflow)
+      )
+        return;
+      publication ??= item.payload.draftSnapshot;
+      continue;
+    }
     const input = item.payload.input as
       {action?: string; workflowId?: string; reviewStage?: string} | undefined;
     if (
@@ -382,7 +409,7 @@ export function reviewResumePoint(
       continue;
     if (
       (item.status !== 'completed' &&
-        !(restarted && item.status === 'interrupted')) ||
+        !(restarted && !publication && item.status === 'interrupted')) ||
       item.payload.ok === false ||
       item.payload.tool !== 'spec_workflow_run' ||
       input?.action !== 'review' ||
@@ -390,10 +417,14 @@ export function reviewResumePoint(
       (input.reviewStage && input.reviewStage !== round.reviewStage) ||
       round.startedAt < item.createdAt ||
       round.completedAt > item.updatedAt ||
-      sha256Canonical(reviewDocuments(workflow)) !== round.documentDigest
+      (!publication &&
+        sha256Canonical(reviewDocuments(workflow)) !== round.documentDigest) ||
+      (publication &&
+        round.outcome === 'approved' &&
+        !currentSpecificationApproved(workflow))
     )
       return;
-    return round;
+    return {...round, publication};
   }
 }
 
@@ -608,6 +639,13 @@ function draftTaskCoverage(
     : [];
 }
 
+function approvedSpecifications(workflow: RequirementSpecWorkflow) {
+  const review = workflow.reviewRounds
+    .filter(r => r.reviewStage === 'spec')
+    .at(-1);
+  return review?.outcome === 'approved' ? review.baseline : undefined;
+}
+
 function draftTaskPlan(workflow: RequirementSpecWorkflow) {
   const path = join(
     workflow.workspacePath,
@@ -621,7 +659,14 @@ function draftTaskPlan(workflow: RequirementSpecWorkflow) {
   const issues = taskDispatchErrors(parsed);
   issues.push(...draftTaskCoverage(workflow, parsed.tasks));
   if (formalBootstrap(workflow))
-    issues.push(...bootstrapTaskIssues(markdown, parsed.tasks, true));
+    issues.push(
+      ...bootstrapTaskIssues(
+        markdown,
+        parsed.tasks,
+        true,
+        approvedSpecifications(workflow),
+      ),
+    );
   if (workflow.triage?.tier === 'T1')
     issues.push(...compactPlanIssues(markdown, parsed.tasks));
   return {tasks: parsed.tasks, issues, markdown};
@@ -989,6 +1034,10 @@ export function checkDraftDocument(
 ) {
   const type = draftDocumentType(path);
   const errors = [...validateOpenSpecDocumentContent(text, type).errors];
+  if ((type === 'spec' || type === 'design') && formalBootstrap(workflow)) {
+    const conflict = scriptOwnerConflict(text);
+    if (conflict) errors.push(conflict);
+  }
   const status = extractFrontmatterMap(text)?.fields.status;
   if (
     workflow?.reviewRounds?.length &&
@@ -1052,7 +1101,13 @@ export function checkDraftDocument(
       ...taskPlanErrors(
         parsed,
         sourcePaths,
-        formalBootstrap(workflow) ? {markdown: text, formal: true} : undefined,
+        workflow && formalBootstrap(workflow)
+          ? {
+              markdown: text,
+              formal: true,
+              specifications: approvedSpecifications(workflow),
+            }
+          : undefined,
       ),
     );
   }

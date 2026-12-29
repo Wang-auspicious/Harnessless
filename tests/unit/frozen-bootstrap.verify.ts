@@ -671,6 +671,137 @@ test('a delivery manifest covers every declared suite without expanding the boot
     },
   });
   assert.equal(read(card.replace(' tests/ui.test.js', '')), undefined);
+  const tasks = (body: string) => md.replace('\n', '\n  - ' + body + '\n');
+  const invalid = tasks(card.replace(' tests/ui.test.js', ''));
+  const issues = bootstrapTaskIssues(
+    invalid,
+    parseTasksMarkdown(invalid).tasks,
+    true,
+  ).join('\n');
+  assert.match(
+    issues,
+    /test:unit[^\n]*node --test tests\/core\.test\.js tests\/ui\.test\.js/,
+  );
+  assert.doesNotMatch(issues, /Quote the exact scripts\.start/);
+  const declared = JSON.stringify(read(card)!.scripts);
+  const approved = (content: string) => [
+    {file: 'docs/changes/save/specs/core/spec.md', content},
+  ];
+  const browser = 'npx playwright test tests/ui.spec.js';
+  const minimal =
+    '`scripts.start`=`node app.js`、`scripts.test`=`' + verify + '`';
+  const direct = minimal + '、`test:e2e`=`' + browser + '`';
+  const scripts = '唯一 `package.json` 脚本清单为 ' + direct + '。';
+  const compare = (body: string, contract = scripts) =>
+    bootstrapTaskIssues(
+      tasks(body),
+      parseTasksMarkdown(tasks(body)).tasks,
+      true,
+      approved(contract),
+    );
+  assert.match(compare(minimal).join('\n'), /STALE_CONTRACT.*test:e2e/);
+  assert.deepEqual(compare(minimal, '可选示例 ' + scripts), []);
+  assert.deepEqual(compare(direct), []);
+  assert.deepEqual(
+    compare(direct.replace('`test:e2e`', '`scripts.test:e2e`')),
+    [],
+  );
+  assert.match(
+    compare(direct.replace('/ui.spec.', '/unknown.spec.')).join('\n'),
+    /test:e2e/,
+  );
+  const bound = (body: string, qa = verify + '\n' + browser) =>
+    initialVerification(
+      tasks(body),
+      ['package.json', 'app.js', 'tests/core.test.js'],
+      body,
+      qa,
+    );
+  assert.deepEqual(bound(direct), {
+    command: verify,
+    http: false,
+    scripts: {start: 'node app.js', test: verify, 'test:e2e': browser},
+  });
+  assert.equal(bound(direct, verify), undefined);
+  assert.equal(bound(direct, verify + '\n' + browser + '.disabled'), undefined);
+  assert.equal(
+    initialVerification(
+      tasks(minimal),
+      ['package.json', 'app.js', 'tests/core.test.js'],
+      direct,
+      verify + '\n' + browser,
+    ),
+    undefined,
+  );
+  assert.equal(
+    bound(direct.replace(browser, browser + ' && extra')),
+    undefined,
+  );
+  assert.equal(bound(direct.replace('/ui.spec.', '/unknown.spec.')), undefined);
+  assert.equal(bound(direct + ' `test:e2e`=`node app.js`'), undefined);
+  const spec =
+    'The final scripts must match exactly.\n\n\x60\x60\x60json\n' +
+    declared +
+    '\n\x60\x60\x60';
+  const published = tasks(card);
+  const reassigned = tasks(
+    'After integration update `package.json` scripts. ' + card,
+  );
+  assert.match(
+    bootstrapTaskIssues(
+      reassigned,
+      parseTasksMarkdown(reassigned).tasks,
+      true,
+    ).join('\n'),
+    /SCRIPT_OWNER_CONFLICT/,
+  );
+  const restricted = tasks(
+    'Do not update package.json after integration. ' + card,
+  );
+  assert.deepEqual(
+    bootstrapTaskIssues(restricted, parseTasksMarkdown(restricted).tasks, true),
+    [],
+  );
+  const check = (content: string) =>
+    bootstrapTaskIssues(
+      published,
+      parseTasksMarkdown(published).tasks,
+      true,
+      approved(content),
+    );
+  assert.deepEqual(check(spec), []);
+  const first =
+    '初始 \x60scripts.test\x60 必须为首个 verify 命令 \x60node --test tests/core.test.js\x60。';
+  const staged = tasks(
+    '集成后由下游任务将 \x60scripts.test\x60 更新为完整聚合入口。' + card,
+  );
+  assert.match(
+    bootstrapTaskIssues(staged, parseTasksMarkdown(staged).tasks, true).join(
+      '\n',
+    ),
+    /SCRIPT_OWNER_CONFLICT/,
+  );
+  assert.match(check(first + '\n' + spec).join('\n'), /SCRIPT_OWNER_CONFLICT/);
+  assert.deepEqual(
+    check(first.replace('必须为', '不应设为') + '\n' + spec),
+    [],
+  );
+  const conflict = spec.replace(' tests/ui.test.js', '');
+  assert.match(
+    check(conflict).join('\n'),
+    /STALE_CONTRACT.*test:unit.*tests\/ui.test.js/,
+  );
+  assert.deepEqual(
+    check(conflict.replace('must match exactly', 'example')),
+    [],
+  );
+  assert.deepEqual(check(conflict.replace('{', '{,')), []);
+  assert.deepEqual(
+    check(
+      conflict.replace('tests/core.test.js', 'tests/core.test.js && extra'),
+    ),
+    [],
+  );
   assert.equal(
     read(card.replace('node build.js', 'node build.js && whoami')),
     undefined,

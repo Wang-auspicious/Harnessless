@@ -1069,19 +1069,30 @@ test('a workspace decision commits one durable chief queue item with the vote, i
     const decisionPost = host.master.collab
       .listUnreadQueue(session.id)
       .find(q => q.summary.startsWith('决策确认：'))!;
-    const progress = await host.master.collab.postToChannel(session.id, {
-      channelId,
-      content: '现在进展如何？',
-      composerRun: {mode: 'local'},
-    });
-    assert.equal(
-      host.master.specWorkflows.recordUserInput(wf.id, {
-        sessionId: session.id,
+    for (const content of [
+      '现在进展如何？',
+      '大概还要多久',
+      'How much longer?',
+    ]) {
+      const progress = await host.master.collab.postToChannel(session.id, {
         channelId,
-        messageId: progress.post.id,
-      }).userInput?.digest,
-      wf.userInput?.digest,
-    );
+        content,
+        composerRun: {mode: 'local'},
+      });
+      assert.equal(
+        host.master.specWorkflows.recordUserInput(wf.id, {
+          sessionId: session.id,
+          channelId,
+          messageId: progress.post.id,
+        }).userInput?.digest,
+        wf.userInput?.digest,
+        content,
+      );
+      assert.equal(
+        requestedDelivery(host.store.db, wf, progress.post.id),
+        false,
+      );
+    }
     host.master.sessionRunner.turnMachine.startTurn({
       sessionId: session.id,
       channelId,
@@ -1145,7 +1156,31 @@ test('a workspace decision commits one durable chief queue item with the vote, i
           "SELECT count(*) n FROM v4_collab_posts WHERE session_id=? AND author_kind='human'",
         )
         .get(session.id)?.n,
-      3,
+      5,
+    );
+    const narrowed = await host.master.collab.postToChannel(session.id, {
+      channelId,
+      content: '本次缩小范围，只改文档，不做开发。',
+      allowCli: false,
+    });
+    assert.equal(requestedDelivery(host.store.db, wf, narrowed.post.id), false);
+    assert.equal(
+      requestedDelivery(host.store.db, wf, String(rows[0]?.id)),
+      false,
+    );
+    const restore = await host.master.collab.postToChannel(session.id, {
+      channelId,
+      content: '恢复原范围，请完成开发、测试和最终交付。',
+      allowCli: false,
+    });
+    const restored = host.master.specWorkflows.recordUserInput(wf.id, {
+      sessionId: session.id,
+      channelId,
+      messageId: restore.post.id,
+    });
+    assert.equal(
+      requestedDelivery(host.store.db, restored, restore.post.id),
+      true,
     );
     const legacy = host.master.sessionRunner.journalStore.upsertStreamItem({
       sessionId: session.id,
@@ -1171,12 +1206,12 @@ test('a workspace decision commits one durable chief queue item with the vote, i
       allowCli: false,
     });
     assert.deepEqual(
-      [held, requestedDelivery(host.store.db, wf, pause.post.id)],
+      [held, requestedDelivery(host.store.db, restored, pause.post.id)],
       ['queued', false],
     );
     const stop = await host.master.collab.postToChannel(session.id, {
       channelId,
-      content: '暂停开发，只做评审',
+      content: '大概还要多久？先暂停开发，只做评审',
       allowCli: false,
     });
     assert.equal(requestedDelivery(host.store.db, wf, stop.post.id), false);
