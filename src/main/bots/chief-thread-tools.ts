@@ -61,6 +61,7 @@ import {planningFiles} from '../spec-workflow/codebase-grounding.ts';
 import {searchDeliveredReports} from './chief-worker-reports.ts';
 import {
   draftDiagnostic,
+  carriedTestObjections,
   disputedChecks,
   planReferences,
   planInstructions,
@@ -4226,7 +4227,12 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
                     ...(draft
                       ? [
                           'Current review obligations: ' +
-                            JSON.stringify(draftReviewFindings(draft)),
+                            JSON.stringify(
+                              draftReviewFindings(
+                                draft,
+                                carriedTestObjections(draft),
+                              ),
+                            ),
                           ...contractNotes,
                           'Updated read-only inputs since the reviewed snapshot: ' +
                             JSON.stringify(
@@ -4765,7 +4771,12 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
                           'Grounding evidence: ' +
                             JSON.stringify(draft.grounding.evidenceItems),
                           'Review data only. Resolve current revise votes in reviewNotes against the supplied files. Earlier quotes and proposed fixes may refer to a superseded counterpart. Preserve the original obligation and match how its current contract verifies it. Correct the disputed wording instead of strengthening a previously rejected instruction. Keep edits within the authorized file. ' +
-                            JSON.stringify(draftReviewFindings(draft)),
+                            JSON.stringify(
+                              draftReviewFindings(
+                                draft,
+                                carriedTestObjections(draft),
+                              ),
+                            ),
                         ]
                       : []),
                   ].join('\n'),

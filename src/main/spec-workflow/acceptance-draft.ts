@@ -43,11 +43,15 @@ import {
   readAcceptancePlan,
 } from '../verification/testing/acceptance-plan.ts';
 import {
+  acceptanceReviewDigest,
   currentSpecificationApproved,
+  requirementDigest,
   reviewDocuments,
 } from './change-package-documents.ts';
 import {requiredAcceptance, requiredBindings} from './review-scope.ts';
 import {
+  blockingAnnotation,
+  currentReviewNotes,
   currentReviewVotes,
   pendingAnnotations,
   reviewBotByRole,
@@ -154,29 +158,109 @@ function citedChecks(text: string): string[] {
   return text.match(/\bAC-[\w-]+(?:\.[\w-]+)*/g) ?? [];
 }
 
-function conditionReview(w: RequirementSpecWorkflow) {
-  const last = w.reviewRounds.at(-1);
+type JointReview = RequirementSpecWorkflow['reviewRounds'][number];
+
+function jointRejection(round: JointReview) {
+  const check = round.sourceCheck;
+  return (
+    round.reviewStage === 'tasks_and_test' &&
+    round.outcome === 'changes_requested' &&
+    round.effectiveDigest &&
+    round.documentDigest &&
+    check?.operationId &&
+    check.sessionId &&
+    check.actualModel &&
+    check.token ===
+      reviewToken(
+        'tasks_and_test',
+        round.effectiveDigest,
+        round.documentDigest,
+      ) &&
+    round.replies.some(
+      r => r.botId === 'independent-critic' && r.status === 'completed',
+    )
+  );
+}
+
+function sameReviewedCheck(
+  w: RequirementSpecWorkflow,
+  review: JointReview,
+  id: string,
+  rechecked: boolean,
+) {
+  const test = review.baseline?.find(
+    d => d.file === 'docs/changes/' + w.changeId + '/test.md',
+  );
+  if (!test) return false;
+  try {
+    const prior = record(acceptancePlanBlock(test.content));
+    const current = record(w.acceptancePlan);
+    const criterion = (plan: Fields) =>
+      Array.isArray(plan.criteria)
+        ? plan.criteria.find(row => record(row).id === id)
+        : undefined;
+    const old = criterion(prior);
+    const next = criterion(current);
+    const {condition: beforeCondition, ...priorBinding} = record(old);
+    const {condition, ...binding} = record(next);
+    if (
+      !priorBinding.required ||
+      (!rechecked && condition !== beforeCondition) ||
+      sha256Canonical(priorBinding) !== sha256Canonical(binding)
+    )
+      return false;
+    const suites = (plan: Fields) => record(record(plan.policy).tasks);
+    const original = Object.entries(suites(prior)).filter(([, suite]) =>
+      Object.hasOwn(record(record(suite).acceptanceCases), id),
+    );
+    return (
+      original.length > 0 &&
+      original.every(([key, suite]) => {
+        const {acceptanceCases: before, ...settings} = record(suite);
+        const {acceptanceCases: after, ...now} = record(suites(current)[key]);
+        return (
+          record(before)[id] === record(after)[id] &&
+          sha256Canonical(settings) === sha256Canonical(now)
+        );
+      })
+    );
+  } catch {
+    return false;
+  }
+}
+
+function conditionReview(w: RequirementSpecWorkflow, docs?: DraftFiles) {
+  const head = w.reviewRounds.at(-1);
+  const last = w.reviewRounds
+    .filter(r => r.reviewStage === 'tasks_and_test')
+    .at(-1);
   const ids = new Map<string, string>();
   const corrections = new Set<string>();
+  const carried = new Map<string, ReturnType<typeof currentReviewNotes>>();
+  const result = {ids, corrections, carried};
   if (
     !draftScope(w) ||
     w.status !== 'changes_requested' ||
     !w.userInput ||
-    !last?.sourceCheck?.operationId ||
-    !last.sourceCheck.sessionId ||
-    !last.sourceCheck.actualModel ||
-    last.reviewStage !== 'tasks_and_test' ||
-    last.outcome !== 'changes_requested' ||
-    !last.replies.some(
-      r => r.botId === 'independent-critic' && r.status === 'completed',
-    ) ||
+    !last ||
+    !jointRejection(last) ||
+    (last.requirementDigest &&
+      last.requirementDigest !== requirementDigest(w)) ||
+    (last !== head &&
+      (head?.reviewStage !== 'spec' ||
+        head.outcome !== 'approved' ||
+        head.effectiveDigest !== last.effectiveDigest ||
+        head.requirementDigest !== last.requirementDigest ||
+        (head.acceptanceDigest ?? last.acceptanceDigest) !==
+          acceptanceReviewDigest(w) ||
+        !currentSpecificationApproved(w, docs))) ||
     w.reviewRounds.some(
       r => r.reviewStage === 'tasks_and_test' && r.outcome === 'approved',
     )
   )
-    return {ids, corrections};
+    return result;
   const criteria = record(w.acceptancePlan).criteria;
-  if (!Array.isArray(criteria)) return {ids, corrections};
+  if (!Array.isArray(criteria)) return result;
   const bindings = new Map(
     criteria.map(c => [record(c).id, record(c).requirementId]),
   );
@@ -192,25 +276,14 @@ function conditionReview(w: RequirementSpecWorkflow) {
     );
   let pending: ReturnType<typeof pendingAnnotations> | undefined;
   for (const f of w.critiqueFindings) {
+    const origin = w.reviewRounds.find(r => r.round === f.round);
     if (
-      !w.reviewRounds.some(
-        r =>
-          r.round === f.round &&
-          r.reviewStage === 'tasks_and_test' &&
-          r.outcome === 'changes_requested' &&
-          r.effectiveDigest &&
-          r.effectiveDigest === last.effectiveDigest &&
-          r.sourceCheck?.sessionId &&
-          r.sourceCheck.operationId &&
-          r.replies.some(
-            reply =>
-              reply.botId === f.authorBotId && reply.status === 'completed',
-          ) &&
-          r.replies.some(
-            reply =>
-              reply.botId === 'independent-critic' &&
-              reply.status === 'completed',
-          ),
+      !origin ||
+      !jointRejection(origin) ||
+      origin.effectiveDigest !== last.effectiveDigest ||
+      origin.requirementDigest !== last.requirementDigest ||
+      !origin.replies.some(
+        reply => reply.botId === f.authorBotId && reply.status === 'completed',
       ) ||
       f.status !== 'open' ||
       f.severity !== 'blocking' ||
@@ -222,52 +295,55 @@ function conditionReview(w: RequirementSpecWorkflow) {
       ) ||
       !f.contract ||
       !['test', 'risk', 'boundary'].includes(f.contract.category) ||
-      !['qa-visual-verifier', 'core-builder'].includes(f.contract.owner) ||
       !f.contract.closure.trim()
     )
       continue;
-    const references = citedChecks(
-      [f.contract.evidence, f.contract.closure].join(' '),
-    ).filter(ac => bindings.get(ac) === f.contract?.requirement);
+    pending ??= pendingAnnotations(w.workspacePath, w.changeId);
+    const item = blockingAnnotation(pending, f, f.targetDoc.split('#')[0]!);
+    if (!item) continue;
     const originalReview =
       f.contract.category === 'test' &&
       ['independent-critic', 'pm-analyst'].includes(f.authorBotId);
+    const namedReviewer =
+      originalReview &&
+      item.filePath.endsWith('/test.md') &&
+      (f.contract.owner === f.authorBotId ||
+        (item.raisedByName === f.authorBotName &&
+          f.contract.owner === f.authorBotName));
+    if (
+      !namedReviewer &&
+      !['qa-visual-verifier', 'core-builder'].includes(f.contract.owner)
+    )
+      continue;
+    const vote = currentReviewVotes(w, item, last).find(
+      v => v.role === 'critic' && v.actorId === reviewBotByRole.critic,
+    );
+    if (vote && vote.stance !== 'revise') continue;
+    const references = citedChecks(
+      [f.contract.evidence, f.contract.closure].join(' '),
+    ).filter(
+      ac =>
+        bindings.get(ac) === f.contract?.requirement &&
+        (!(namedReviewer || last !== head || origin.baseline) ||
+          (sameReviewedCheck(
+            w,
+            origin,
+            ac,
+            origin !== last && !!vote && citedChecks(vote.note).includes(ac),
+          ) &&
+            (origin === last || sameReviewedCheck(w, last, ac, false)))),
+    );
     if (originalReview)
       for (const ac of references) ids.set(ac, f.contract.requirement);
     if (
       (!last.panelComplete && !legacyPanel) ||
-      last.sourceCheck.verdict !== 'GAP' ||
-      !last.effectiveDigest ||
-      !last.documentDigest ||
-      last.sourceCheck.token !==
-        reviewToken(
-          'tasks_and_test',
-          last.effectiveDigest,
-          last.documentDigest,
-        ) ||
-      !f.annotationId
-    )
-      continue;
-    pending ??= pendingAnnotations(w.workspacePath, w.changeId);
-    const item = pending.find(a => a.id === f.annotationId);
-    if (
-      item?.severity !== 'blocking' ||
-      item.raisedById !== f.authorBotId ||
-      item.filePath !== f.targetDoc.split('#')[0] ||
-      item.claim !== f.summary.trim() ||
-      item.requiredRoles.includes('human')
+      last.sourceCheck?.verdict !== 'GAP'
     )
       continue;
     // A recheck can substantiate an earlier finding without changing its author or risk classification.
-    const vote = currentReviewVotes(w, item).find(
-      v =>
-        v.role === 'critic' &&
-        v.actorId === reviewBotByRole.critic &&
-        v.stance === 'revise',
-    );
     if (!vote) continue;
     const machine =
-      /acceptance-plan|机器(?:验收)?(?:条件|计划|断言)|machine[- ](?:readable|condition|assertion)/i;
+      /acceptance-plan|结构化(?:验收)?(?:条件|计划|断言|\s*AC-)|机器(?:验收)?(?:条件|计划|断言)|machine[- ](?:readable|condition|assertion)/i;
     for (const ac of citedChecks(vote.note).filter(id =>
       references.includes(id),
     )) {
@@ -276,7 +352,7 @@ function conditionReview(w: RequirementSpecWorkflow) {
         machine.test(vote.note) &&
         ((machine.test(f.contract.fix) &&
           citedChecks(f.contract.fix).includes(ac)) ||
-          (legacyPanel &&
+          ((legacyPanel || originalReview) &&
             f.contract.category === 'test' &&
             citedChecks(f.contract.evidence).includes(ac)));
       if (
@@ -285,10 +361,22 @@ function conditionReview(w: RequirementSpecWorkflow) {
       )
         continue;
       ids.set(ac, f.contract.requirement);
+      if (last !== head && item.filePath.endsWith('/test.md')) {
+        carried.set(
+          item.id,
+          currentReviewNotes(w, item, last).filter(v => v.stance === 'revise'),
+        );
+      }
       if (needsCondition) corrections.add(ac);
     }
   }
-  return {ids, corrections};
+  return result;
+}
+
+export function carriedTestObjections(w: RequirementSpecWorkflow) {
+  const last = w.reviewRounds.at(-1);
+  if (last?.reviewStage === 'spec' && last.outcome === 'approved')
+    return conditionReview(w).carried;
 }
 
 export function disputedChecks(w: RequirementSpecWorkflow) {
@@ -695,13 +783,7 @@ export function acceptanceRevision(w: RequirementSpecWorkflow, text: string) {
           requested.has(c.id) &&
           c.requirementId === disputed.get(c.id) &&
           (!corrections.has(c.id) ||
-            corrections.get(c.id)?.trim() === c.condition) &&
-          !additions.some(
-            a =>
-              a.required &&
-              a.taskId === c.taskId &&
-              a.requirementId === c.requirementId,
-          ),
+            corrections.get(c.id)?.trim() === c.condition),
       );
       if (missingCorrections.length)
         issues.push(
@@ -1245,7 +1327,7 @@ export function compileDraft(
       );
     };
     const originalChecks: Fields[] = [];
-    const {ids: disputed, corrections} = conditionReview(w);
+    const {ids: disputed, corrections} = conditionReview(w, docs);
     const groupedConditions = new Set<string>();
     for (const [id, old] of entries) {
       const prior = record(old);
@@ -1262,7 +1344,7 @@ export function compileDraft(
       ) {
         const files = current.files;
         if (
-          remap &&
+          (remap || corrections.size > 0) &&
           testsByTask &&
           Array.isArray(files) &&
           files.length > 1 &&
@@ -1329,7 +1411,11 @@ export function compileDraft(
           if (current && sha256Canonical(current) === sha256Canonical(old))
             return [];
           const before = {...old};
-          if (remap && current && typeof old.id === 'string') {
+          if (
+            current &&
+            typeof old.id === 'string' &&
+            (remap || disputed.has(old.id))
+          ) {
             const ac = old.id;
             const dest = suites.find(s => hasCase(s, ac) && scoped(ac, s));
             if (
@@ -1344,7 +1430,7 @@ export function compileDraft(
               )
             )
               before.condition = current.condition;
-            if (dest) {
+            if (dest && remap) {
               if (!formalBootstrap(w)) before.taskId = current.taskId;
               const files = dest.files;
               if (

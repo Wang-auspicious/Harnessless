@@ -10,7 +10,10 @@ import type {
   DocReviewAnnotation,
 } from '../../shared/doc-review-annotations.ts';
 import {ForgeError} from '../../shared/errors.ts';
-import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
+import type {
+  RequirementSpecWorkflow,
+  SpecCritiqueFinding,
+} from '../../shared/spec-workflow.ts';
 
 import {atomicWriteFileSync} from '../persistence/atomic-file-write.ts';
 
@@ -384,6 +387,24 @@ export function pendingAnnotations(workspacePath: string, changeId: string) {
   );
 }
 
+export function blockingAnnotation(
+  items: readonly DocReviewAnnotation[],
+  finding: SpecCritiqueFinding,
+  file: string,
+) {
+  return items.find(
+    item =>
+      item.id === finding.annotationId &&
+      item.status === 'open' &&
+      item.severity === 'blocking' &&
+      item.raisedById === finding.authorBotId &&
+      item.filePath === file &&
+      item.claim === finding.summary.trim() &&
+      !item.requiredRoles.includes('human') &&
+      !item.requiredRoles.includes('chief'),
+  );
+}
+
 export function closeAdjudicatedAnnotations(
   workspacePath: string,
   expected: readonly DocReviewAnnotation[],
@@ -430,8 +451,8 @@ export function closeAdjudicatedAnnotations(
 export function currentReviewVotes(
   workflow: RequirementSpecWorkflow,
   annotation?: DocReviewAnnotation,
+  round = workflow.reviewRounds?.at(-1),
 ) {
-  const round = workflow.reviewRounds?.at(-1);
   if (!annotation || !round?.annotationMessageId || !round.documentDigest)
     return [];
   return annotation.votes.filter(
@@ -445,8 +466,9 @@ export function currentReviewVotes(
 export function currentReviewNotes(
   workflow: RequirementSpecWorkflow,
   annotation?: DocReviewAnnotation,
+  round = workflow.reviewRounds?.at(-1),
 ) {
-  return currentReviewVotes(workflow, annotation).map(
+  return currentReviewVotes(workflow, annotation, round).map(
     ({role, stance, note}) => ({role, stance, note: note.slice(0, 800)}),
   );
 }
@@ -548,7 +570,10 @@ export function changedBoundConflict(
   };
 }
 
-export function draftReviewFindings(workflow: RequirementSpecWorkflow) {
+export function draftReviewFindings(
+  workflow: RequirementSpecWorkflow,
+  carried?: ReadonlyMap<string, ReturnType<typeof currentReviewNotes>>,
+) {
   const open = workflow.critiqueFindings.filter(
     item =>
       item.status === 'open' &&
@@ -569,7 +594,11 @@ export function draftReviewFindings(workflow: RequirementSpecWorkflow) {
     const annotation = item.annotationId
       ? pending.get(item.annotationId)
       : undefined;
-    return {...item, reviewNotes: currentReviewNotes(workflow, annotation)};
+    const prior = annotation && carried?.get(annotation.id);
+    return {
+      ...item,
+      reviewNotes: prior ?? currentReviewNotes(workflow, annotation),
+    };
   });
 }
 
@@ -1401,7 +1430,11 @@ export function parseAnnotationVotes(
         continue;
       }
       if (seen.has(id)) {
-        invalid.push('duplicate:' + id);
+        invalid.push(
+          (votes.get(id)?.stance === 'agree' && stance === 'agree'
+            ? 'duplicate:'
+            : 'conflict:') + id,
+        );
         votes.delete(id);
         anchors.delete(id);
         citationOptions.delete(id);
@@ -1500,14 +1533,13 @@ export function citationRecheckTarget(
   for (const {botId, votes, verdict, invalid} of receipts) {
     if (
       verdict !== 'APPROVE' ||
-      [...votes.values()].some(
-        v =>
-          v.stance === 'disagree' || (invalid.length && v.stance !== 'agree'),
-      ) ||
-      invalid.some(issue => !issue.startsWith('quote:'))
+      [...votes.values()].some(v => v.stance === 'disagree') ||
+      invalid.some(issue => !/^(?:quote|duplicate):/.test(issue))
     )
       return;
-    const annotationIds = invalid.map(issue => issue.slice('quote:'.length));
+    const annotationIds = invalid.map(issue =>
+      issue.slice(issue.indexOf(':') + 1),
+    );
     const role = Object.entries(reviewBotByRole).find(
       ([, id]) => id === botId,
     )?.[0];
@@ -1533,7 +1565,6 @@ export function citationRecheckTarget(
         annotationIds.push(item.id);
     }
     if (!annotationIds.length) continue;
-    if ([...votes.values()].some(v => v.stance !== 'agree')) return;
     targets.push({botId, annotationIds});
   }
   const [first, ...additional] = targets;

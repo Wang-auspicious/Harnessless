@@ -1027,18 +1027,25 @@ test('review contracts keep union types and shell pipes inside evidence, never s
   const row = (evidence: string) =>
     '[BLOCKING] [design.md#L4] ' +
     fields.map((v, i) => (i === 2 ? evidence : v)).join(' | ');
-  const [valid, escaped, ambiguous, unfinished] = parseBotCritiqueReply({
-    round: 1,
-    authorBotId: 'independent-critic',
-    authorBotName: 'critic',
-    modelLabel: 'fixture',
-    nextIndex: () => seq++,
-    timestamp: '2026-12-28T00:00:00.000Z',
-    replyText: [fields[2]!, 'a\\|b', 'a | b', '`a|b'].map(row).join('\n'),
-  });
+  const [valid, escaped, ambiguous, unfinished, shifted] =
+    parseBotCritiqueReply({
+      round: 1,
+      authorBotId: 'independent-critic',
+      authorBotName: 'critic',
+      modelLabel: 'fixture',
+      nextIndex: () => seq++,
+      timestamp: '2026-12-28T00:00:00.000Z',
+      replyText: [
+        ...[fields[2]!, 'a\\|b', 'a | b', '`a|b'].map(row),
+        row('AC-03').replace(
+          'technical | REQ-03 | AC-03',
+          'AC-03 | test | REQ-03',
+        ),
+      ].join('\n'),
+    });
   assert.deepEqual(Object.values(valid!.contract!), fields);
   assert.equal(escaped?.contract?.owner, 'architect-lead');
-  for (const f of [ambiguous, unfinished]) {
+  for (const f of [ambiguous, unfinished, shifted]) {
     assert.ok(f);
     assert.equal(f.severity, 'blocking');
     assert.equal(f.contract, undefined);
@@ -1900,6 +1907,25 @@ test('staged workflow skips stub dump, preserves specialist modular specs/tasks 
       annotationIds: [item.id],
     });
     assert.equal(qa.votes.get(item.id)?.stance, 'revise');
+    const duplicate = {
+      ...parse([line, line, 'APPROVE'].join('\n')),
+      botId: 'pm-analyst',
+    };
+    assert.equal(duplicate.votes.size, 0);
+    assert.deepEqual(citationRecheckTarget([blocking], [duplicate, qa]), {
+      botId: duplicate.botId,
+      annotationIds: [item.id],
+    });
+    const conflicting = {
+      ...parse(
+        [line, line.replace('"agree"', '"disagree"'), 'APPROVE'].join('\n'),
+      ),
+      botId: duplicate.botId,
+    };
+    assert.equal(
+      citationRecheckTarget([blocking], [conflicting, qa]),
+      undefined,
+    );
     const human = {
       ...parse(line.replace('"agree"', '"disagree"') + '\nAPPROVE'),
       botId: qa.botId,
@@ -2741,11 +2767,16 @@ test('Both review stages retain earlier chief repairs while closing independentl
               steps[issue] +
               ' | core-builder'
             : 'APPROVE';
+        const duplicate =
+          file === 'test.md' &&
+          issue === 1 &&
+          bot.id === 'pm-analyst' &&
+          !messageId.endsWith('-citation');
         return {
           modelLabel: 'pi · opencode-go/glm-5.3-flash',
           actualModelLabel: 'pi · opencode-go/glm-5.3-flash',
           providerSessionId: operationId,
-          text: vote + report,
+          text: (duplicate ? vote + vote : vote) + report,
         };
       },
     });
@@ -2847,7 +2878,7 @@ test('Both review stages retain earlier chief repairs while closing independentl
             recheck.turns.map(t => t.botId).sort(),
             file === 'spec.md'
               ? ['independent-critic']
-              : ['architect-lead', 'independent-critic'],
+              : ['architect-lead', 'independent-critic', 'pm-analyst'],
           );
           assert.equal(receipt.diagnostics?.closed, 1);
           if (file === 'test.md') {
@@ -2858,6 +2889,11 @@ test('Both review stages retain earlier chief repairs while closing independentl
               saved?.votes.some(
                 v => v.role === 'architect' && v.quote === quote,
               ),
+            );
+            assert.equal(
+              saved?.votes.filter(v => v.role === 'pm' && v.quote === quote)
+                .length,
+              1,
             );
           }
           assert.deepEqual(receipt.diagnostics?.resolvedBlockers, [annotation]);
@@ -2984,6 +3020,42 @@ test('Both review stages retain earlier chief repairs while closing independentl
         assert.equal(reviewRepairCount(wf.reviewRounds), issue);
         assert.equal(reviewHold(wf), undefined);
         if (issue === 2) {
+          const blocker = wf.critiqueFindings.find(
+            f => f.status === 'open' && f.severity === 'blocking',
+          )!;
+          const origin = wf.reviewRounds.at(-2)!;
+          const prior = {
+            ...blocker,
+            contract: undefined,
+            round: origin.round,
+          };
+          const held = {
+            ...wf,
+            critiqueFindings: [prior],
+            reviewRounds: wf.reviewRounds.map(r =>
+              r === origin
+                ? {
+                    ...r,
+                    diagnostics: {
+                      ...r.diagnostics!,
+                      invalid: [prior.authorBotId + ':contract:' + prior.id],
+                    },
+                  }
+                : r,
+            ),
+          };
+          assert.equal(reviewHold(held), undefined);
+          assert.equal(
+            reviewHold({...held, reviewRounds: wf.reviewRounds}),
+            'missing_evidence',
+          );
+          assert.equal(
+            reviewHold({
+              ...held,
+              critiqueFindings: [{...prior, summary: 'unrelated'}],
+            }),
+            'missing_evidence',
+          );
           service.store.save({...wf, rawRequest: '只允许修订两次'});
           try {
             assert.throws(

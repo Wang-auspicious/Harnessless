@@ -20,6 +20,7 @@ import {staleTaskBindings, frozenVisualCards} from './frozen-execution.ts';
 import {readChiefDecision} from './chief-review-decision.ts';
 import {
   acceptancePlanBlock,
+  carriedTestObjections,
   compileDraft,
   draftScope,
 } from './acceptance-draft.ts';
@@ -2157,12 +2158,24 @@ export class SpecWorkflowService {
             [text, prompt].join('\n\n'),
           )
         ) {
-          for (const corrected of followup.turns)
-            receipts[receipts.findIndex(r => r.botId === corrected.botId)] =
-              parseBallot(
-                corrected,
-                citations.filter(c => c.botId === corrected.botId),
-              );
+          for (const corrected of followup.turns) {
+            const index = receipts.findIndex(r => r.botId === corrected.botId);
+            const original = receipts[index]!;
+            const replacement = parseBallot(
+              corrected,
+              citations.filter(c => c.botId === corrected.botId),
+            );
+            // A protocol repair cannot withdraw a substantive objection on the same snapshot.
+            for (const [key, vote] of original.votes) {
+              if (vote.stance !== 'revise') continue;
+              const returned = replacement.votes.get(key)?.stance;
+              if (returned === 'revise' || returned === 'disagree') continue;
+              replacement.votes.set(key, vote);
+              replacement.anchors.delete(key);
+              replacement.invalid.push('withdrawn:' + key);
+            }
+            receipts[index] = replacement;
+          }
         }
       }
       const completedAt = new Date().toISOString();
@@ -2261,6 +2274,14 @@ export class SpecWorkflowService {
           approvals.set(turn.botId, new Set(ids));
         for (const rawFinding of findings) {
           let f = rawFinding;
+          if (
+            f.severity === 'blocking' &&
+            f.contract &&
+            !existing.requirements.some(
+              r => r.reqId === f.contract?.requirement,
+            )
+          )
+            f = {...f, contract: undefined};
           let file = findingFile(existing.changeId, f);
           if (
             tasksBaselineDoc &&
@@ -3095,6 +3116,7 @@ export class SpecWorkflowService {
     blockers = this.annotationBlockers(wf),
   ) {
     const pending = new Map(blockers.map(a => [a.id, a]));
+    const carried = carriedTestObjections(wf);
     let specificationApproved: boolean | undefined;
     const prefix = 'docs/changes/' + wf.changeId + '/';
     const work = new Map<
@@ -3123,9 +3145,9 @@ export class SpecWorkflowService {
       const item = annotationId ? pending.get(annotationId) : undefined;
       const rel = file.startsWith(prefix) ? file.slice(prefix.length) : '';
       const author = draftDocumentAuthor(rel);
-      const objections = currentReviewNotes(wf, item).filter(
-        v => v.stance === 'revise',
-      );
+      const objections =
+        (item && carried?.get(item.id)) ??
+        currentReviewNotes(wf, item).filter(v => v.stance === 'revise');
       const last = wf.reviewRounds.at(-1);
       const published = last?.authorEdits?.[file];
       const needsReview =
