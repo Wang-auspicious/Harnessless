@@ -1881,6 +1881,8 @@ test('a paused task author can resume once on an independently corrected manifes
 test('one repair receipt keeps its original round across repeated question text and copied posts', async () => {
   await checkRepairScope('后续只做规划');
   await checkRepairScope('请不要继续，等我确认');
+  await checkRepairScope('这次只要求评审');
+  await checkRepairScope('仅验证取消按钮');
 });
 
 async function checkRepairScope(stop: string) {
@@ -1906,7 +1908,8 @@ async function checkRepairScope(stop: string) {
           composerRun: {mode: 'local'},
         })
       ).post.id;
-    const rawRequest = '请从零开始开发计时器，完成测试和最终交付。';
+    const rawRequest =
+      '请从零开始开发计时器，提供暂停按钮，完成测试和最终交付。普通工程事项无需等我确认。';
     const original = await service.startWorkflow({
       workspacePath,
       repoId: session.repoId,
@@ -2011,8 +2014,8 @@ async function checkRepairScope(stop: string) {
     const choice = (id: string, text: string) =>
       repairConfirmation(host.store.db, sessionId, channelId, text, id);
     const first = grant(3);
-    const second = grant(4, '按已记录反例复核');
-    const full = receipt + '\n补充说明：按已记录反例复核';
+    const second = grant(4, '按已记录反例复核取消按钮');
+    const full = receipt + '\n补充说明：按已记录反例复核取消按钮';
     assert.equal(choice(first, receipt)?.round, 3);
     assert.equal(choice(second, full)?.round, 4);
     assert.equal(choice(first, full), undefined);

@@ -19,6 +19,7 @@ import {
   checkRequirementStageGate,
   isNewRequirementOrGreenfieldRequest,
   limitsExecution,
+  permitsLocalHandoff,
   requestedFrozenTask,
   requestsReadyImplementation,
 } from '../../src/main/bots/chief-stage-routing.ts';
@@ -49,6 +50,24 @@ test('automatic dispatch requires an explicit request for all ready local work',
   assert.equal(limitsExecution('只发布 prd.md，保留原提案。'), true);
   assert.equal(limitsExecution('核对写入结果后停下。'), true);
   assert.equal(limitsExecution('继续推进，遇到校验失败就派修并复验。'), false);
+  assert.equal(
+    permitsLocalHandoff('从零开始开发支持“暂停”按钮的计时器。'),
+    true,
+  );
+  assert.equal(
+    permitsLocalHandoff('完成实际开发，普通事项不用等我确认。'),
+    true,
+  );
+  assert.equal(permitsLocalHandoff('提供暂停按钮，交接前等我确认。'), false);
+  for (const instruction of [
+    '这次只要求评审。',
+    '只测试暂停按钮。',
+    '先暂停按钮开发。',
+    '请取消当前任务。',
+    '先别开始开发。',
+    '等我批准。',
+  ])
+    assert.equal(permitsLocalHandoff(instruction), false, instruction);
   assert.equal(
     requestsReadyImplementation(
       '把当前项目里所有已就绪的本地实现任务并行派出去。',
