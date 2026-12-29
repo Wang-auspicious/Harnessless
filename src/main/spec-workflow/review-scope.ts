@@ -30,6 +30,7 @@ import {
 } from './initial-verification.ts';
 import {
   parseTasksMarkdown,
+  plannedTaskSteps,
   taskCardFile,
 } from '../orchestration/spec-task-graph.ts';
 import type {QualityExecution} from '../../shared/quality-acceptance.ts';
@@ -660,22 +661,28 @@ export function reviewRoles(category: string | undefined) {
   }
 }
 
-export function requiredBindings(
+export function requiredBindingRows(
   findings: readonly SpecCritiqueFinding[],
   docs: Snapshot,
 ) {
   const required = findings.filter(f => f.severity === 'required');
   if (!required.length) return [];
-  const tasks = parseTasksMarkdown(
-    docs.find(d => d.file.endsWith('/tasks.md'))?.content ?? '',
-  ).tasks;
+  const plan = docs.find(d => d.file.endsWith('/tasks.md'))?.content ?? '';
+  const tasks = parseTasksMarkdown(plan).tasks;
+  const steps = plan.split(/\r?\n/);
   const tokens = (line: string) =>
     line
       .replace(/[*\x60|，；：、。()（）]/g, ' ')
       .split(/\s+/)
       .map(v => v.replace(/^Task-(?=\d)/i, ''));
-  const tests =
-    docs.find(d => d.file.endsWith('/test.md'))?.content.split('\n') ?? [];
+  let inPlan = false;
+  const tests = (docs.find(d => d.file.endsWith('/test.md'))?.content ?? '')
+    .split('\n')
+    .map((text, i) => {
+      if (text.trim() === '\x60\x60\x60acceptance-plan') inPlan = true;
+      if (text.trim() === '\x60\x60\x60') inPlan = false;
+      return {line: i + 1, text, fields: new Set(tokens(text)), inPlan};
+    });
   return required.map(f => {
     const c = f.contract;
     const task = tasks.find(t =>
@@ -685,43 +692,84 @@ export function requiredBindings(
           tokens(d.content).includes(f.id),
       ),
     );
-    const test = tests
-      .find(
-        l =>
-          tokens(l).includes(f.id) &&
-          tokens(l).includes(c?.requirement ?? '') &&
-          tokens(l).includes(task?.id ?? ''),
+    const mentions = tests.filter(r => r.fields.has(f.id));
+    const references = mentions
+      .filter(
+        ({fields}) =>
+          fields.has(c?.requirement ?? '') && fields.has(task?.id ?? ''),
       )
-      ?.match(/\bAC-[\w.-]+/)?.[0];
-    if (
-      !c ||
-      !task ||
-      !task.owner ||
-      (task.owner !== c.owner &&
-        !['qa-visual-verifier', 'QA 验收 Bot'].includes(c.owner)) ||
-      !task.reqIds.includes(c.requirement) ||
-      !test
-    )
-      throw new ForgeError(
-        'CONFLICT',
-        f.id +
-          ' requires implementation owner core-builder, responsible reviewer or builder ' +
-          c?.owner +
-          ', linked task card and test.md row, e.g. AC-01 ' +
-          f.id +
-          ' ' +
-          c?.requirement +
-          ' <task-id> <assertion>. Use a concrete AC identifier. Register it with revise(acceptancePlan) as required for this requirement and a real suite.',
-        409,
-      );
+      .map(({text, line, inPlan}) => ({
+        line,
+        acs: [...new Set(text.match(/\bAC-[\w.-]+/g) ?? [])],
+        ...(inPlan ? {inPlan: true} : {}),
+      }));
+    // Preserve the original lookup for existing signed plans and receipts.
+    const test = references[0]?.acs[0];
+    const assigned =
+      c &&
+      task?.owner &&
+      (task.owner === c.owner ||
+        ['qa-visual-verifier', 'QA 验收 Bot'].includes(c.owner)) &&
+      task.reqIds.includes(c.requirement);
+    const planned =
+      !task && c
+        ? tasks.filter(
+            t =>
+              !t.checked &&
+              t.reqIds.includes(c.requirement) &&
+              plannedTaskSteps(steps, t).some(step =>
+                tokens(step).includes(f.id),
+              ),
+          )
+        : [];
     return {
       id: f.id,
-      task: task.id,
-      implementer: task.owner,
-      owner: c.owner,
-      test,
+      task: task?.id,
+      repairFile:
+        planned.length === 1
+          ? taskCardFile(planned[0]!.id, planned[0]!.specFile)
+          : 'tasks.md',
+      requirement: c?.requirement,
+      owner: c?.owner,
+      assigned: !!assigned,
+      references,
+      misplaced: references.length ? [] : mentions.map(r => r.line),
+      binding:
+        assigned && test
+          ? {
+              id: f.id,
+              task: task.id,
+              implementer: task.owner,
+              owner: c.owner,
+              test,
+            }
+          : undefined,
     };
   });
+}
+
+export function requiredBindings(
+  findings: readonly SpecCritiqueFinding[],
+  docs: Snapshot,
+) {
+  return requiredBindingRows(findings, docs).map(
+    ({id, owner, requirement, binding}) => {
+      if (!binding)
+        throw new ForgeError(
+          'CONFLICT',
+          id +
+            ' requires implementation owner core-builder, responsible reviewer or builder ' +
+            owner +
+            ', linked task card and test.md row, e.g. AC-01 ' +
+            id +
+            ' ' +
+            requirement +
+            ' <task-id> <assertion>. Use a concrete AC identifier. Register it with revise(acceptancePlan) as required for this requirement and a real suite.',
+          409,
+        );
+      return binding;
+    },
+  );
 }
 
 export function requiredAcceptance(w: RequirementSpecWorkflow, docs: Snapshot) {

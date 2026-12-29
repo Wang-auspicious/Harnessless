@@ -11,8 +11,10 @@ import {
   preflightDraft,
 } from '../../src/main/spec-workflow/acceptance-draft.ts';
 import {
+  draftAuthorScope,
   draftCorrection,
   draftInputs,
+  nextDraftDocument,
 } from '../../src/main/spec-workflow/draft-document-gate.ts';
 import {
   reviewDocuments,
@@ -21,6 +23,7 @@ import {
   currentSpecificationApproved,
 } from '../../src/main/spec-workflow/change-package-documents.ts';
 import {taskCardUpdates} from '../../src/main/spec-workflow/task-plan.ts';
+import {requiredAcceptance} from '../../src/main/spec-workflow/review-scope.ts';
 import {sha256Canonical} from '../../src/main/core/canonical-json.ts';
 
 test('draft rejection survives restart and only corrected QA coverage can advance without sign-off', async () => {
@@ -203,6 +206,90 @@ test('draft rejection survives restart and only corrected QA coverage can advanc
     assert.equal(draftDiagnostic(w, [...upstream, candidate]), undefined);
     const invalidBlock = (content: string) =>
       draftDiagnostic(w, [...upstream, {...candidate, content}]);
+    const row = 'AC-01 CRIT-R1-2 REQ-01 T1 shows result';
+    const summary = 'AC-02 保存历史，`CRIT-R1-2` 对应 AC-01，REQ-01，T1';
+    const ambiguous = (text: string) =>
+      invalidBlock(candidate.content.replace(row, text));
+    const conflicted = candidate.content.replace(row, row + ' 与 AC-02');
+    writeFileSync(join(dir, 'test.md'), conflicted);
+    assert.throws(register, /REQUIRED_TRACE/);
+    assert.equal(service().getWorkflow(w.id).acceptancePlan, undefined);
+    const conflict = ambiguous(summary);
+    const badCondition = invalidBlock(
+      conflicted.replace('"condition":"shows result"', '"condition":""'),
+    );
+    assert.equal(badCondition?.errorCode, 'INVALID_MAPPING');
+    assert.deepEqual(badCondition?.missingRequiredIds, ['CRIT-R1-2']);
+    assert.ok(!badCondition?.narrativeOnly);
+    const embedded = candidate.content
+      .replace(row, 'See the registered cases.')
+      .replace(
+        '"condition":"shows result"',
+        '"condition":"see CRIT-R1-2 REQ-01 T1 in the report"',
+      );
+    assert.equal(invalidBlock(embedded)?.errorCode, 'REQUIRED_TRACE');
+    const legacy = {...w, humanConfirmed: true, acceptancePlan: plan};
+    assert.equal(
+      requiredAcceptance(legacy, [
+        ...upstream,
+        {...candidate, content: conflicted},
+      ])[0]?.test,
+      'AC-01',
+    );
+    assert.deepEqual(conflict?.requiredRows, [
+      {
+        id: 'CRIT-R1-2',
+        requirement: 'REQ-01',
+        task: 'T1',
+        reason: 'ambiguous',
+        references: [{line: 1, acs: ['AC-02', 'AC-01']}],
+        candidates: [
+          {
+            id: 'AC-01',
+            cases: [{suite: 'Browser/Show', title: 'shows result'}],
+          },
+        ],
+      },
+    ]);
+    assert.equal(conflict?.errorCode, 'REQUIRED_TRACE');
+    assert.deepEqual(conflict?.missingRequiredIds, ['CRIT-R1-2']);
+    const mappingOnly = (issues: string[]) =>
+      draftCorrection(w, testFile, conflicted, issues)?.narrativeOnly;
+    assert.equal(mappingOnly([JSON.stringify(conflict)]), true);
+    assert.ok(!mappingOnly([JSON.stringify(conflict), 'MISSING_HEADER']));
+    const extra = {...w.critiqueFindings[0]!, id: 'CRIT-R1-3'};
+    const more = {...w, critiqueFindings: [...w.critiqueFindings, extra]};
+    const withoutCard = draftDiagnostic(more, [...upstream, candidate]);
+    assert.deepEqual(withoutCard?.missingRequiredIds, [extra.id]);
+    assert.ok(!mappingOnly([JSON.stringify(withoutCard)]));
+    const both = draftDiagnostic(more, [
+      ...upstream,
+      {...candidate, content: conflicted},
+    ]);
+    assert.deepEqual(both?.missingRequiredIds, ['CRIT-R1-2', extra.id]);
+    assert.ok(!mappingOnly([JSON.stringify(both)]));
+    assert.equal(ambiguous(row + ' 与 AC-02')?.errorCode, 'REQUIRED_TRACE');
+    assert.equal(ambiguous(row + '\n' + row), undefined);
+    assert.equal(
+      ambiguous(row + '\n' + row.replace('AC-01', 'AC-02'))?.errorCode,
+      'REQUIRED_TRACE',
+    );
+    assert.equal(
+      ambiguous(row.replace('T1', 'T11'))?.errorCode,
+      'REQUIRED_TRACE',
+    );
+    assert.equal(
+      ambiguous(row.replace('REQ-01', 'REQ-010'))?.errorCode,
+      'REQUIRED_TRACE',
+    );
+    assert.equal(
+      ambiguous('AC-02 保存历史\n' + row + '\n同样检查 AC-01 与 AC-02'),
+      undefined,
+    );
+    assert.equal(
+      ambiguous(row.replace('AC-01', 'AC-02'))?.errorCode,
+      'INCOMPLETE_COVERAGE',
+    );
     const mixed = invalidBlock(
       candidate.content.replace(
         JSON.stringify(plan),
@@ -442,6 +529,39 @@ test('draft rejection survives restart and only corrected QA coverage can advanc
       () => service().checkRequiredDelivery(project, 'head', new Set()),
       /REQUIRED/,
     );
+
+    writeFileSync(join(dir, 'proposal.md'), 'Display saved results.');
+    writeFileSync(join(dir, 'spec.md'), 'Show the result after saving.');
+    const specs = reviewDocuments(w, file =>
+      /\/(?:proposal|prd|spec)\.md$/.test(file),
+    );
+    const draft = {
+      ...more,
+      modules: [],
+      reviewRounds: w.reviewRounds.map(r => ({
+        ...r,
+        specDigest: sha256Canonical(specs),
+      })),
+    };
+    const task =
+      '- [ ] **T1** Show result <!-- id:T1 deps:- owner:core-builder scope:src/app.ts,tests/show.test.ts req:REQ-01,REQ-02 spec:tasks/T1.md verify:node --test tests/show.test.ts -->';
+    writeFileSync(join(dir, 'tasks.md'), task);
+    const missingOwner = nextDraftDocument(draft);
+    assert.equal(missingOwner.file, 'tasks.md');
+    assert.equal(missingOwner.botId, 'architect-lead');
+    assert.match(missingOwner.issues?.join(' ') ?? '', /CRIT-R1-3/);
+    assert.ok(!draftAuthorScope(draft, 'qa-visual-verifier', [testFile]));
+    writeFileSync(
+      join(dir, 'tasks.md'),
+      task + '\n  - CRIT-R1-3 Show saved results.',
+    );
+    assert.equal(nextDraftDocument(draft).file, 'tasks/T1.md');
+    writeFileSync(
+      join(dir, 'tasks/T1.md'),
+      'T1 CRIT-R1-2 CRIT-R1-3 REQ-01 REQ-02',
+    );
+    assert.equal(nextDraftDocument(draft).reviewStage, 'tasks_and_test');
+    assert.ok(draftAuthorScope(draft, 'qa-visual-verifier', [testFile]));
   } finally {
     await host.stop();
     rmSync(root, {force: true, recursive: true});
