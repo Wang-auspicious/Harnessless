@@ -218,6 +218,17 @@ export function checkBackgroundTests(
   return sources.join('\n');
 }
 
+export function hostPlaywrightPackages() {
+  const resolve = createRequire(import.meta.url).resolve;
+  return ['@playwright/test', 'playwright', 'playwright-core'].map(name => {
+    const file = resolve(name + '/package.json');
+    const {version} = JSON.parse(readFileSync(file, 'utf8')) as {
+      version: string;
+    };
+    return {name, path: dirname(file), version};
+  });
+}
+
 export function browserCheckRuntime(source: string, playwrightSuite = false) {
   checkBrowserLaunch(source, '');
   const usesPlaywright =
@@ -229,16 +240,7 @@ export function browserCheckRuntime(source: string, playwrightSuite = false) {
     /\bprocess\.env\.(?:CHROMIUM_PATH|CHROME_BIN)\b/.test(source) &&
     /--(?:remote-debugging-(?:port|pipe)|headless)\b/.test(source);
   if (!usesPlaywright && !direct) return;
-  const resolve = createRequire(import.meta.url).resolve;
-  const packages = (
-    usesPlaywright ? ['@playwright/test', 'playwright', 'playwright-core'] : []
-  ).map(name => {
-    const file = resolve(name + '/package.json');
-    const {version} = JSON.parse(readFileSync(file, 'utf8')) as {
-      version: string;
-    };
-    return {name, path: dirname(file), version};
-  });
+  const packages = usesPlaywright ? hostPlaywrightPackages() : [];
   const browser = findChromiumBinary();
   const info = statSync(browser);
   return {
@@ -257,17 +259,95 @@ export function browserCheckRuntime(source: string, playwrightSuite = false) {
   };
 }
 
-export function projectManagesDependencies(cwd: string) {
-  return [
-    'node_modules',
-    'package.json',
-    'package-lock.json',
-    'npm-shrinkwrap.json',
-    'pnpm-lock.yaml',
-    'yarn.lock',
-    'bun.lock',
-    'bun.lockb',
-  ].some(file => lstatSync(join(cwd, file), {throwIfNoEntry: false}));
+function explicitBrowserInputs() {
+  return (
+    process.env.HARNESSLESS_TESTPILOT_NPM_PIN !== undefined ||
+    process.env.HARNESSLESS_TESTPILOT_NPM_LOCK !== undefined
+  );
+}
+
+export function availablePlaywrightVersion() {
+  if (explicitBrowserInputs()) return;
+  try {
+    const tools = hostPlaywrightPackages();
+    const version = tools[0]!.version;
+    if (tools.every(t => t.version === version)) return version;
+  } catch {
+    return;
+  }
+}
+
+function compatiblePlaywrightTool(manifest: string) {
+  try {
+    const pkg = JSON.parse(readFileSync(manifest, 'utf8'));
+    if (
+      pkg?.private !== true ||
+      Object.keys(pkg).some(
+        key =>
+          ![
+            'private',
+            'name',
+            'version',
+            'type',
+            'description',
+            'scripts',
+            'devDependencies',
+            'license',
+          ].includes(key),
+      ) ||
+      Object.keys(pkg.devDependencies ?? {}).length !== 1
+    )
+      return false;
+    const range = pkg.devDependencies['@playwright/test'];
+    if (typeof range !== 'string') return false;
+    const installed = availablePlaywrightVersion();
+    if (!installed) return false;
+    if (range === installed) return true;
+    // Only stable, full versions with a nonzero major have these simple bounds.
+    const stable = /^([1-9]\d{0,6})\.(0|[1-9]\d{0,6})\.(0|[1-9]\d{0,6})$/;
+    const actual = stable.exec(installed);
+    const required = stable.exec(range.slice(1));
+    if (
+      !actual ||
+      !required ||
+      actual[1] !== required[1] ||
+      !['^', '~'].includes(range[0]!)
+    )
+      return false;
+    return actual[2] === required[2]
+      ? Number(actual[3]) >= Number(required[3])
+      : range[0] === '^' && Number(actual[2]) > Number(required[2]);
+  } catch {
+    return false;
+  }
+}
+
+export function projectManagesDependencies(
+  cwd: string,
+  registeredBrowser = false,
+) {
+  if (registeredBrowser && explicitBrowserInputs()) return true;
+  if (
+    [
+      'node_modules',
+      'package-lock.json',
+      'npm-shrinkwrap.json',
+      'pnpm-lock.yaml',
+      'yarn.lock',
+      'bun.lock',
+      'bun.lockb',
+    ].some(file => lstatSync(join(cwd, file), {throwIfNoEntry: false}))
+  )
+    return true;
+  const manifest = join(cwd, 'package.json');
+  const info = lstatSync(manifest, {throwIfNoEntry: false});
+  if (!info) return false;
+  return (
+    !registeredBrowser ||
+    !info.isFile() ||
+    info.size > 128_000 ||
+    !compatiblePlaywrightTool(manifest)
+  );
 }
 
 export function withBrowserTestRuntime<T>(
@@ -275,8 +355,10 @@ export function withBrowserTestRuntime<T>(
   source: string,
   playwrightSuite: boolean,
   run: (browser?: string) => Promise<T>,
+  registeredBrowser = false,
 ) {
-  if (projectManagesDependencies(cwd)) return run();
+  if (projectManagesDependencies(cwd, playwrightSuite && registeredBrowser))
+    return run();
   const runtime = browserCheckRuntime(source, playwrightSuite);
   if (!runtime) return run();
   return withStagedNodeModules(

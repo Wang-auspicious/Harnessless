@@ -8,6 +8,7 @@ import {testFindings} from '../../src/main/verification/testing/quality-findings
 import {executeAcceptancePipeline} from '../../src/main/verification/testing/acceptance-pipeline.ts';
 import {workflowTestPlan} from '../../src/main/verification/testing/bot-verification.ts';
 import {executeTestSuite} from '../../src/main/verification/testing/executor.ts';
+import {projectManagesDependencies} from '../../src/main/verification/sandbox/chromium.ts';
 import {decideTestGate} from '../../src/main/verification/testing/report.ts';
 import {TaskGitCandidate} from '../../src/main/git/task-git-candidate.ts';
 import {
@@ -79,6 +80,61 @@ test('only the pinned dependency-free candidate can borrow the exact Playwright 
     .update(lock)
     .digest('hex');
   assert.equal(pinnedBrowserManifest(deps, lock, another), deps);
+});
+
+test('only a registered suite with a compatible isolated Playwright tool can use the host runner without a project lock', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hl-registered-suite-'));
+  const manifest = join(dir, 'package.json');
+  const declare = (version: string, extra = {}) =>
+    writeFileSync(
+      manifest,
+      JSON.stringify({
+        private: true,
+        devDependencies: {'@playwright/test': version},
+        ...extra,
+      }),
+    );
+  try {
+    const key = 'HARNESSLESS_TESTPILOT_NPM_PIN';
+    const original = process.env[key];
+    try {
+      process.env[key] = 'pinned';
+      assert.equal(projectManagesDependencies(dir, true), true);
+      declare('^1.52.0');
+      assert.equal(projectManagesDependencies(dir, true), true);
+    } finally {
+      if (original === undefined) delete process.env[key];
+      else process.env[key] = original;
+    }
+    declare('^1.52.0');
+    assert.equal(projectManagesDependencies(dir), true);
+    assert.equal(projectManagesDependencies(dir, true), false);
+    for (const incompatible of [
+      '2.0.0',
+      '1.52.0',
+      '~1.52.0',
+      '^1.999.0',
+      'file:../package',
+      '*',
+    ]) {
+      declare(incompatible);
+      assert.equal(projectManagesDependencies(dir, true), true, incompatible);
+    }
+    for (const extra of [
+      {dependencies: {runtime: '1.0.0'}},
+      {devDependencies: {'@playwright/test': '^1.52.0', other: '1.0.0'}},
+      {workspaces: ['packages/*']},
+      {overrides: {playwright: '1.52.0'}},
+    ]) {
+      declare('^1.52.0', extra);
+      assert.equal(projectManagesDependencies(dir, true), true);
+    }
+    declare('^1.52.0');
+    writeFileSync(join(dir, 'package-lock.json'), '{}');
+    assert.equal(projectManagesDependencies(dir, true), true);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
 });
 
 test('TSV previews count quoted records without inventing acceptance targets', () => {

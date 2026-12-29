@@ -321,6 +321,7 @@ function frameworkCommand(
   plan: TestPlan,
   cwd: string,
   dir: string,
+  browser?: string,
 ): {
   readonly executable: string;
   readonly args: readonly string[];
@@ -435,7 +436,7 @@ function frameworkCommand(
     case 'playwright': {
       const config = join(dir, 'host-playwright.cjs');
       const useHostBrowser =
-        !!process.env.CHROMIUM_PATH &&
+        !!(browser || process.env.CHROMIUM_PATH) &&
         !['ts', 'js', 'mjs', 'cjs', 'mts', 'cts'].some(ext =>
           lstatSync(join(cwd, 'playwright.config.' + ext), {
             throwIfNoEntry: false,
@@ -449,7 +450,7 @@ function frameworkCommand(
               testDir: cwd,
               use: {
                 launchOptions: {
-                  executablePath: findChromiumBinary(),
+                  executablePath: browser ?? findChromiumBinary(),
                   headless: true,
                 },
               },
@@ -567,7 +568,7 @@ export async function executeTestSuite(
     return unexecutedTestReport(plan, String(error));
   }
   return withVerificationDirectory('forge-testpilot', async dir => {
-    const command = frameworkCommand(entry, cwd, dir);
+    const command = frameworkCommand(entry, cwd, dir, browser);
     let run: ProcessRunResult;
     try {
       run = await runner.run({
