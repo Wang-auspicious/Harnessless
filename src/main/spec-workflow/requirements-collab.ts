@@ -2636,6 +2636,21 @@ export class RequirementsCollabEngine {
     );
   }
 
+  private currentDecisionProject(session: MasterSession) {
+    if (
+      session.sessionKind !== 'workspace' ||
+      isBotInboxConversation(session.id)
+    )
+      return true;
+    const repo = this.store.getRepository(session.repoId);
+    return (
+      !!repo &&
+      workspacePathKey(session.workspacePath) ===
+        workspacePathKey(repo.localPath) &&
+      currentRepository(this.store, repo)
+    );
+  }
+
   queueDecision(
     sessionId: string,
     entryId: string,
@@ -2687,7 +2702,9 @@ export class RequirementsCollabEngine {
           'Decision channel no longer active',
           409,
         );
+      const session = this.store.v4.getSessionOrThrow(sessionId);
       if (
+        !this.currentDecisionProject(session) ||
         !this.decisionScopeMatches(
           sessionId,
           channelId,
@@ -2697,6 +2714,12 @@ export class RequirementsCollabEngine {
       )
         throw new ForgeError('CONFLICT', 'Decision workflow changed', 409);
       if (!continueSession) return result;
+      const {permissionMode} = session;
+      if (
+        composerRun?.permissionMode &&
+        composerRun.permissionMode !== permissionMode
+      )
+        throw new ForgeError('CONFLICT', 'Decision permissions changed', 409);
       const content = [
         '决策确认：' + String(payload.chosenLabel),
         payload.question ? '问题：' + String(payload.question) : '',
@@ -2721,12 +2744,11 @@ export class RequirementsCollabEngine {
         content,
         attachments: [],
       });
-      if (composerRun)
-        this.db
-          .prepare(
-            'INSERT INTO v4_post_run_options(post_id,options_json) VALUES (?,?)',
-          )
-          .run(post.id, JSON.stringify(composerRun));
+      this.db
+        .prepare(
+          'INSERT INTO v4_post_run_options(post_id,options_json) VALUES (?,?)',
+        )
+        .run(post.id, JSON.stringify({...composerRun, permissionMode}));
       const entry = journal.upsertStreamItem({
         sessionId,
         channelId,
@@ -3045,9 +3067,14 @@ export class RequirementsCollabEngine {
       const id = String(row.session_id);
       if (this.chief.turnMachine.getActiveTurn(id, String(row.channel_id)))
         continue;
-      void this.drainUnreadQueue(id, String(row.post_id)).catch(error =>
-        console.error('Decision delivery failed', error),
-      );
+      const postId = String(row.post_id);
+      void this.drainUnreadQueue(id, postId)
+        .catch(error => {
+          if (this.chief.journalStore.getTurn(postId)) throw error;
+          // Only the unstarted delivery can be reclaimed without replaying a model action.
+          return this.drainUnreadQueue(id, postId);
+        })
+        .catch(error => console.error('Decision delivery failed', error));
     }
   }
 
@@ -3883,6 +3910,10 @@ export class RequirementsCollabEngine {
       if (item.decisionEntryId) {
         const d = this.chief.journalStore.getEntryById(item.decisionEntryId);
         if (
+          !this.currentDecisionProject(session) ||
+          (item.composerRun?.permissionMode &&
+            item.composerRun.permissionMode !==
+              this.store.v4.getSessionOrThrow(sessionId).permissionMode) ||
           !d ||
           d.kind !== 'decision_prompt' ||
           d.status !== 'resolved' ||
@@ -3922,16 +3953,29 @@ export class RequirementsCollabEngine {
             'SELECT * FROM v4_collab_posts WHERE id=? AND channel_id=? AND session_id=?',
           )
           .get(item.postId, item.channelId, sessionId);
-        if (source)
-          count += await this.deliverChiefReply(
-            session,
-            this.mapPostRow(source),
-            item.id,
-            isEn,
-            allowCli,
-            thinkingLevel,
-          );
-        else
+        if (source) {
+          try {
+            count += await this.deliverChiefReply(
+              session,
+              this.mapPostRow(source),
+              item.id,
+              isEn,
+              allowCli,
+              thinkingLevel,
+            );
+          } catch (error) {
+            if (
+              item.decisionEntryId &&
+              !this.chief.journalStore.getTurn(item.postId)
+            )
+              this.db
+                .prepare(
+                  "UPDATE v4_collab_unread_queue SET status='queued',processed_at=NULL WHERE id=? AND status='processing'",
+                )
+                .run(item.id);
+            throw error;
+          }
+        } else
           this.db
             .prepare(
               "UPDATE v4_collab_unread_queue SET status='done',processed_at=? WHERE id=?",

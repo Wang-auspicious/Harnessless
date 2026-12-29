@@ -8,9 +8,9 @@ import {backgroundAcceptanceInstructions} from '../spec-workflow/compact-accepta
 import {authorInstructions} from '../spec-workflow/requirement-trace.ts';
 import {nativeScope} from '../providers/native-usage.ts';
 import {
+  confirmedDecision,
   delegatedConvention,
   progressInquiry,
-  repairConfirmation,
   requestedDelivery,
   sourceStatus,
 } from '../spec-workflow/user-input.ts';
@@ -78,6 +78,7 @@ import {
   draftDocumentWorkflow,
   pendingTaskRevision,
   newDraftRejection,
+  pendingReviewStage,
   reviewResumePoint,
   verifiedPlanningStep,
   reviewNeedsDiagnosis,
@@ -2105,6 +2106,9 @@ export class NativeSessionRunner {
     if (post.authorKind !== 'human' || post.sessionId !== session.id) {
       throw new Error('源消息与会话不匹配。');
     }
+    if (progressInquiry(post.content, post.attachments)) {
+      turn = {...turn, readOnly: true};
+    }
     const registered = this.store.getRepository(session.repoId);
     if (
       session.sessionKind === 'workspace' &&
@@ -2235,29 +2239,42 @@ export class NativeSessionRunner {
         ? undefined
         : conversationPlanItems(view.phases);
     const initialPlan = currentPlan();
-    const explicitlyLimited = limitsExecution(post.content);
+    const answer = confirmedDecision(
+      this.store.db,
+      session.id,
+      post.channelId,
+      post.content,
+      post.id,
+    );
+    const confirmation = answer?.repair;
+    const actionText = answer?.instruction ?? post.content;
+    const explicitlyLimited = answer
+      ? answer.stopped || limitsExecution(answer.rationale)
+      : limitsExecution(post.content);
     const continuing =
       /(?:继续|往下[推做]|接着[做干跑修改]|别.{0,6}就停|不要停|别停|别问|做完为止|keep going|\bcontinue\b|until (?:done|complete))/i.test(
-        post.content,
+        actionText,
       );
     const frozenBindings = (view: ReturnType<typeof currentPlan>) =>
       view.phases
         .flatMap(p => p.tasks)
         .filter(t => t.bindingId && t.workflowId);
     let frozenTasks = frozenBindings(initialPlan);
-    const requestedWorkflow = post.content.match(/reqwf-[\w-]+/i)?.[0];
+    const requestedWorkflow =
+      answer?.workflowId ?? post.content.match(/reqwf-[\w-]+/i)?.[0];
     const matchingWorkflow =
       !requestedWorkflow || requestedWorkflow === frozenTasks[0]?.workflowId;
     const requestedTask = requestedFrozenTask(post.content);
     const userTaskCodes = requestedTask
       ? [requestedTask]
       : assignedCodes(
-          post.content,
+          actionText,
           frozenTasks[0]?.workflowId ?? '',
           frozenTasks.map(t => t.id),
         );
     const canAdvance =
       !linkedReview &&
+      !confirmation &&
       !locked &&
       !turn.readOnly &&
       !explicitlyLimited &&
@@ -2266,17 +2283,17 @@ export class NativeSessionRunner {
       !turn.workerEscalations?.length &&
       !turn.workerReports?.some(r => r.canAutoContinue === 0) &&
       !/(?:不要|禁止|不允许|别)(?:再)?(?:执行|派发|派工|调度|并行|调用)|为什么|怎么回事|解释|汇报|查询|只读|是否|了吗|查看进度|进展如何|[?？]|do not (?:run|delegate|dispatch)/i.test(
-        post.content,
+        actionText,
       );
     const executeBatch =
       canAdvance &&
       !requestedTask &&
       ((continuing &&
         /^(?:继续|往下做|keep going|continue)[。.!！\s]*$|执行|修复|处理|整改|推进|实现|开发|跑通|做完|implement|execute|fix/i.test(
-          post.content.trim(),
+          actionText.trim(),
         )) ||
         (!!turn.workerReports?.length &&
-          /实现|执行|修复|开发|implement|\bfix\b/i.test(post.content)));
+          /实现|执行|修复|开发|implement|\bfix\b/i.test(actionText)));
     const currentStage = () =>
       !locked && matchingWorkflow && frozenTasks[0]?.workflowId
         ? runnableAcceptance(
@@ -2287,7 +2304,7 @@ export class NativeSessionRunner {
     const runnable =
       stage &&
       !/(?:进入|开始|执行|启动|恢复|转入|继续|重跑)\s*(?:正式验收|全量验收|完整性复核|后续校勘|全面校勘|最终验收|完整认证)|\b(?:start|run|resume) (?:full|final) (?:acceptance|certification)\b/i.test(
-        post.content,
+        actionText,
       )
         ? stage
         : undefined;
@@ -2295,22 +2312,24 @@ export class NativeSessionRunner {
       !!runnable &&
       canAdvance &&
       !/(?:先别|不要(?!停)|禁止|仅限|仅做|暂不|只跑|只验|到可运行|验收后停|阶段\s*R\s*即停|stop after|don't|do not|status|进度|完成了吗|只想|查看|是否|能否|如何|什么|原因|进展|总结|说明|只要|仅需|仅检查|检查一下|帮我看)/i.test(
-        post.content,
+        actionText,
       ) &&
-      !/\bTask\s+\d|\b\d+\.\d+\.\d+\b/i.test(post.content) &&
+      !/\bTask\s+\d|\b\d+\.\d+\.\d+\b/i.test(actionText) &&
       /^(?:请(?:你)?|帮我)?(?:继续|往下做|接着做|keep going|continue)[。.!！\s]*$|继续(?:执行|推进|完成|项目|校勘|验收|下一阶段|处理剩余|跑通)|完成(?:此|该|整个|这个)?项目|推进(?:项目|后续)|做完为止|完成修复|finish (?:this |the )?project|continue (?:the )?(?:project|execution)/i.test(
-        post.content.trim(),
+        actionText.trim(),
       );
     const proof =
       runnable && session.workspacePath
         ? runnableEvidence(session.workspacePath, runnable)
         : undefined;
     const deliveryRequest =
+      !answer &&
       /(?:最终|正式|完整|全部|所有).{0,12}(?:交付|结果|完成|验收|流程)|(?:交付|完成|验收|实现|跑通|执行|推进|开发).{0,8}(?:项目|全部|所有|流程|任务|作品)|(?:项目|作品|任务).{0,10}(?:完成|交付|验收|结束)|出结果|交付|发布成品|\b(?:deliver|ship|final (?:result|output)|finish|complete the project)\b/i.test(
         post.content,
       );
     const projectExecution =
       !locked &&
+      !turn.readOnly &&
       !requestedTask &&
       matchingWorkflow &&
       (deliveryRequest ||
@@ -2322,7 +2341,7 @@ export class NativeSessionRunner {
             (canAdvance &&
               (continuing ||
                 /^(?:请(?:你)?|帮我)?(?:开始|执行|实施|开发|跑通|推进|实现|做完|go ahead|execute|implement)\s*[。.!！]*$/i.test(
-                  post.content.trim(),
+                  actionText.trim(),
                 ))))));
     let deliveryBaseline = frozenTasks;
     let handedOffDelivery: string | undefined;
@@ -2353,7 +2372,7 @@ export class NativeSessionRunner {
         : undefined;
     const recoveryTasks =
       batch?.slow.filter(
-        t => !/\bTask\s+\d/i.test(post.content) || userTaskCodes.includes(t.id),
+        t => !/\bTask\s+\d/i.test(actionText) || userTaskCodes.includes(t.id),
       ) ?? [];
     const proposals = recoveryTasks.flatMap(task => {
       const findings = batchFindings(
@@ -2779,12 +2798,6 @@ export class NativeSessionRunner {
           latest.round,
         );
       };
-      const confirmation = repairConfirmation(
-        this.store.db,
-        session.id,
-        post.channelId,
-        post.content,
-      );
       const requestedRepair = () => {
         if (
           confirmation?.choice !== 'repair-once' ||
@@ -3328,7 +3341,7 @@ export class NativeSessionRunner {
             }
           }
           const stageGateError = checkRequirementStageGate({
-            instruction: post.content,
+            instruction: actionText,
             tool: toolName,
             args,
             enabledBotIds: this.bots
@@ -3362,7 +3375,7 @@ export class NativeSessionRunner {
             if (
               protoState.status === 'in_review' &&
               protoState.customAuthored &&
-              isPrototypeConfirmedByUser(post.content)
+              isPrototypeConfirmedByUser(actionText)
             ) {
               protoState = saveVisualPrototypeState(
                 cwd,
@@ -3372,7 +3385,7 @@ export class NativeSessionRunner {
             }
             if (protoState.status === 'in_review') {
               const protoError = checkFrontendPrototypeStage({
-                instruction: post.content,
+                instruction: actionText,
                 tool: toolName,
                 args,
                 workspacePath: cwd,
@@ -3511,10 +3524,19 @@ export class NativeSessionRunner {
           return;
         return chiefReviewRequest(wf)?.dispatch;
       };
-      const reviewStop = (wf: RequirementSpecWorkflow) => {
+      const reviewStop = (wf: RequirementSpecWorkflow, forReview = false) => {
         const choice = repairDecision(wf);
         if (choice === 'pending' || choice === 'pause') return choice;
         const hold = reviewHold(wf);
+        if (
+          hold === 'explicit_limit' &&
+          forReview &&
+          this.getSpecWorkflows?.()?.canCompleteReceipt(
+            wf,
+            pendingReviewStage(wf),
+          )
+        )
+          return;
         if (hold === 'explicit_limit' || hold === 'recovery_window')
           return hold;
         if (
@@ -3525,16 +3547,7 @@ export class NativeSessionRunner {
         if (hold && !chiefDispatch(wf)) return hold;
       };
       const checkRepair = (wf: RequirementSpecWorkflow, forReview = false) => {
-        const reason = reviewStop(wf);
-        if (
-          reason === 'explicit_limit' &&
-          forReview &&
-          this.getSpecWorkflows?.()?.canCompleteReceipt(
-            wf,
-            wf.reviewRounds.at(-1)?.reviewStage,
-          )
-        )
-          return;
+        const reason = reviewStop(wf, forReview);
         if (reason)
           throw Error(
             'Review held: ' +
@@ -3873,7 +3886,7 @@ export class NativeSessionRunner {
         if (
           reason === 'explicit_limit' &&
           last &&
-          service.canCompleteReceipt(workflow, last.reviewStage)
+          service.canCompleteReceipt(workflow, pendingReviewStage(workflow))
         )
           return {
             ...decision,
@@ -3881,7 +3894,7 @@ export class NativeSessionRunner {
               tool: 'spec_workflow_run',
               action: 'review',
               workflowId: workflow.id,
-              reviewStage: last.reviewStage,
+              reviewStage: pendingReviewStage(workflow),
               instruction:
                 'Only complete the independent receipt for this exact snapshot. The revision limit prohibits further edits.',
             },
@@ -4083,12 +4096,6 @@ export class NativeSessionRunner {
         execute: (tool, args) => runHostTool(tool, args),
       };
       const history = this.journalStore.listTurnEntries(turnId);
-      const decisionId = history.find(e => e.kind === 'user_message')?.payload
-        .decisionEntryId;
-      const decision =
-        typeof decisionId === 'string'
-          ? this.journalStore.getEntryById(decisionId)
-          : undefined;
       const priorReview =
         attemptId > 1
           ? (history.findLast(
@@ -4099,10 +4106,7 @@ export class NativeSessionRunner {
             )?.payload.input as {workflowId?: string} | undefined)
           : undefined;
       const boundId =
-        decision?.payload.workflowId ??
-        confirmation?.workflowId ??
-        priorReview?.workflowId ??
-        scope?.workflowId;
+        answer?.workflowId ?? priorReview?.workflowId ?? scope?.workflowId;
       const original =
         typeof boundId === 'string'
           ? this.getSpecWorkflows?.()
@@ -4111,29 +4115,19 @@ export class NativeSessionRunner {
               .find(w => w.id === boundId)
           : undefined;
       let deliveryWorkflowId: string | undefined;
-      const continuingDelivery =
+      const originalScope =
         !!original &&
         original.repoId === session.repoId &&
         original.userInput?.sessionId === session.id &&
-        original.userInput.channelId === post.channelId &&
-        (confirmation?.choice === 'repair-once' ||
-          decision?.status === 'resolved' ||
-          attemptId > 1) &&
+        original.userInput.channelId === post.channelId;
+      const continuingDelivery =
+        originalScope &&
+        (!!answer || attemptId > 1) &&
         requestedDelivery(this.store.db, original, post.id);
-      const progressDraft =
-        projectWorkspace &&
-        (managedProject || permissionMode === 'full-access') &&
-        !turn.workerEscalations?.length &&
-        (continuingDelivery || permitsLocalHandoff(post.content));
-      const progressLocalWork =
-        managedProject &&
-        progressDraft &&
-        !requestsDraftOnly(post.content) &&
-        (!confirmation || continuingDelivery);
-      if (
-        progressLocalWork &&
+      const resumingHandoff =
+        originalScope &&
         attemptId > 1 &&
-        original?.freezeManifest &&
+        original.freezeManifest &&
         history.some(
           e =>
             e.attemptId === attemptId &&
@@ -4142,9 +4136,17 @@ export class NativeSessionRunner {
             e.payload.workflowId === original.id &&
             e.payload.frozenAt === original.freezeManifest?.frozenAt,
         ) &&
-        requestedDelivery(this.store.db, original, post.id, 'handoff')
-      )
-        handedOffDelivery = original.id;
+        requestedDelivery(this.store.db, original, post.id, 'handoff');
+      const progressDraft =
+        projectWorkspace &&
+        (managedProject || permissionMode === 'full-access') &&
+        !turn.workerEscalations?.length &&
+        (continuingDelivery ||
+          resumingHandoff ||
+          (!answer && permitsLocalHandoff(post.content)));
+      const progressLocalWork =
+        managedProject && progressDraft && !requestsDraftOnly(post.content);
+      if (progressLocalWork && resumingHandoff) handedOffDelivery = original.id;
       const pendingChecks = new Map<
         string,
         {publication: number; done: Promise<void>}
@@ -5525,6 +5527,15 @@ export class NativeSessionRunner {
               const ruling = reviewed.reviewRounds.at(-1)?.chiefDecision;
               const awaitingChief =
                 repair.draftDispatch && 'reviewDigest' in repair.draftDispatch;
+              const receiptOnly =
+                'recheckDispatch' in repair &&
+                !!repair.recheckDispatch &&
+                reviewStop(reviewed) === 'explicit_limit'
+                  ? repair.recheckDispatch
+                  : undefined;
+              const directive = awaitingChief
+                ? 'Use draftDispatch now. You are the final technical decision maker. Review the current files and rule once, grouping duplicate objections.'
+                : receiptOnly?.instruction;
               const returnToAuthors =
                 action === 'review' &&
                 (publishedDraftId === reviewed.id ||
@@ -5599,8 +5610,8 @@ export class NativeSessionRunner {
                         : undefined,
                     summary: f.summary,
                   })),
-                nextStep: awaitingChief
-                  ? 'Use draftDispatch now. You are the final technical decision maker. Review the current files and rule once, grouping duplicate objections.'
+                nextStep: directive
+                  ? directive
                   : ruling?.verdict === 'repair'
                     ? 'Follow the chief decision. Repair only the listed defects, register and recheck once.'
                     : budgetPause
@@ -5641,7 +5652,7 @@ export class NativeSessionRunner {
                 !pendingReviewDecision &&
                 (returnToAuthors ||
                   (progressLocalWork &&
-                    (awaitingChief ||
+                    (directive ||
                       action === 'adjudicate' ||
                       receipt?.outcome === 'approved')))
               ) {
@@ -6498,8 +6509,8 @@ export class NativeSessionRunner {
           if (
             requestedExecutions.get(pre.orchTaskId) !== 'missing' ||
             !executeBatch ||
-            !requestedWork.test(post.content) ||
-            restricted.test(post.content)
+            !requestedWork.test(actionText) ||
+            restricted.test(actionText)
           )
             return false;
         }
@@ -7075,7 +7086,7 @@ export class NativeSessionRunner {
         );
       const verifyRequest =
         /(?:自动|继续|开始|执行|运行|独立|重新|原样|完整|全部|所有).{0,12}(?:验证|复测|测试|验收)|(?:verify|retest|run (?:the )?tests)\b/i.test(
-          post.content,
+          actionText,
         );
       const verifyIntegrated = async (
         recover: boolean,
@@ -7093,10 +7104,10 @@ export class NativeSessionRunner {
           ) ||
           (userTaskCodes.length &&
             !/(?:通过后|接着|继续|全部|完整).{0,8}(?:验收|验证)/.test(
-              post.content,
+              actionText,
             )) ||
           /(?:不要|禁止|别|暂不|不必|跳过|先不|不允许|不准|不需要|仅|只)(?:再|自动|继续|直接|开始|让.{0,6})?(?:跑|测|验|复|执行|运行|启动)|(?:只|仅)(?:看|读|说明|讨论|分析|计划)|\b(?:skip|avoid|don't|do not|status|discuss|explain|pause)\b/i.test(
-            post.content,
+            actionText,
           ) ||
           (handedOffDelivery ? currentPlan() : initialPlan).missingTaskCards
             ?.length ||
@@ -7598,7 +7609,7 @@ export class NativeSessionRunner {
                   wf.status,
                 ) ||
                 !requestedDelivery(this.store.db, wf, post.id) ||
-                reviewStop(wf)
+                reviewStop(wf, true)
               )
                 return '';
               const round = reviewResumePoint(wf, entries);
@@ -7744,7 +7755,7 @@ export class NativeSessionRunner {
         const checkingProject =
           Boolean(initialPlan.changeId) &&
           /(?:验收|复核|实测|质检|有(?:啥|什么)?问题(?:吗|么|没)?|还有.*问题|verification|acceptance|recheck)/i.test(
-            post.content,
+            actionText,
           );
         let modelStep = 0;
         const completedSteps = new Set<string>();
@@ -7794,7 +7805,7 @@ export class NativeSessionRunner {
           executionCurrent() &&
           scoped()(wf) &&
           availableWorkflow(wf) &&
-          !reviewStop(wf) &&
+          !reviewStop(wf, true) &&
           requestedDelivery(this.store.db, wf, post.id);
         let resumedProvider = false;
         const invokeNativeTurn = async (
@@ -8132,7 +8143,7 @@ export class NativeSessionRunner {
           !explicitlyLimited &&
           initialPlan.changeId &&
           /验收|复核|走查|实测|质检|验一下|\b(?:qa|verify|verification|acceptance|recheck)\b/i.test(
-            post.content,
+            actionText,
           )
             ? this.getSpecWorkflows?.()?.store.findByChangeId(
                 cwd,
@@ -8248,7 +8259,9 @@ export class NativeSessionRunner {
                   !resumed.freezeManifest &&
                   resumed.reviewRounds.at(-1)?.outcome === 'approved' &&
                   (resumed.status === 'drafting' ||
-                    resumed.status === 'awaiting_human') &&
+                    resumed.status === 'awaiting_human' ||
+                    (resumed.status === 'changes_requested' &&
+                      mayContinuePlanning(resumed))) &&
                   !pendingDecisions().length
                 ? resumed
                 : undefined;
@@ -8435,6 +8448,7 @@ export class NativeSessionRunner {
                 status: planning.status,
                 latestReview: planning.reviewRounds.at(-1)?.round,
                 ...(planning.reviewRounds.at(-1)?.outcome === 'approved' &&
+                planning.status !== 'changes_requested' &&
                 progressLocalWork
                   ? {
                       localTasks: localTaskStatus(planning).filter(

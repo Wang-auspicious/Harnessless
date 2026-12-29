@@ -139,6 +139,20 @@ function reviewText(content: string) {
   let fence = '';
   const prose = content
     .replace(/\r\n/g, '\n')
+    .replace(
+      /^[ \t]*\x60{3}acceptance-plan[ \t]*\n([\s\S]*?)^[ \t]*\x60{3}[ \t]*$/gm,
+      (block, json: string) => {
+        try {
+          return (
+            '\x60\x60\x60acceptance-plan\n' +
+            sha256Canonical(JSON.parse(json)) +
+            '\n\x60\x60\x60'
+          );
+        } catch {
+          return block;
+        }
+      },
+    )
     .split('\n')
     .map(line => {
       const marker = /^[ \t]*(\x60{3,}|~{3,})(.*)$/.exec(line);
@@ -312,11 +326,11 @@ function requestedRevisionLimits(
       );
       if (diagnosticThreshold(before, after)) return [];
       const scoped =
-        /(?:规格|spec)\s*(?:评审|审查)?阶段\s*[:，,]?\s*(?:自动)?$/i.test(
+        /(?:规格|\bspec)\s*(?:评审|审查)?(?:阶段|phase|stage)?\s*[:,]?\s*(?:自动)?$/i.test(
           before,
         )
           ? 'spec'
-          : /(?:任务\s*(?:与|和|及|\+)?\s*测试|联合评审|tasks?\s*\+\s*test)\s*(?:评审)?阶段\s*[:,]?\s*(?:自动)?$/i.test(
+          : /(?:任务\s*(?:与|和|及|\+)?\s*测试|联合评审|\btasks?\s*\+\s*test|\btasks_and_test)\s*(?:评审)?(?:阶段|phase|stage)?\s*[:,]?\s*(?:自动)?$/i.test(
                 before,
               )
             ? 'tasks_and_test'
@@ -335,39 +349,99 @@ function requestedRevisionLimits(
   });
 }
 
+export function revisionLimitReached(
+  workflow: RequirementSpecWorkflow,
+  target: ReviewHistory[number]['reviewStage'],
+  sameSnapshot = false,
+) {
+  if (!workflow.reviewRounds.some(r => r.reviewStage === target)) return false;
+  const limits = requestedRevisionLimits(workflow, target);
+  if (!limits.length) return false;
+  type Round = RequirementSpecWorkflow['reviewRounds'][number];
+  const previous = new Map<Round['reviewStage'], Round>();
+  let charged: Round | undefined;
+  let total = 0,
+    stage = 0;
+  for (const round of workflow.reviewRounds) {
+    const prior = previous.get(round.reviewStage);
+    previous.set(round.reviewStage, round);
+    if (
+      charged &&
+      (!round.documentDigest ||
+        charged.documentDigest !== round.documentDigest ||
+        charged.requirementDigest !== round.requirementDigest ||
+        charged.acceptanceDigest !== round.acceptanceDigest)
+    )
+      charged = undefined;
+    if (!prior) continue;
+    const changed =
+      round.reviewStage === 'spec' && prior.specDigest && round.specDigest
+        ? prior.specDigest !== round.specDigest
+        : !prior.documentDigest ||
+          prior.documentDigest !== round.documentDigest ||
+          prior.acceptanceDigest !== round.acceptanceDigest;
+    if (!changed) continue;
+    // Both councils can inspect one unchanged revision.
+    if (!charged) total++;
+    charged = round;
+    if (round.reviewStage === target) stage++;
+  }
+  return limits.some(({perStage, limit}) =>
+    perStage
+      ? stage >= limit
+      : total >= limit && !(sameSnapshot && charged && total === limit),
+  );
+}
+
+function rejectedJointReview(workflow: RequirementSpecWorkflow) {
+  const prior = workflow.reviewRounds
+    .filter(r => r.reviewStage === 'tasks_and_test')
+    .at(-1);
+  return prior?.outcome === 'changes_requested' ? prior : undefined;
+}
+
+export function pendingReviewStage(workflow: RequirementSpecWorkflow) {
+  const last = workflow.reviewRounds.at(-1);
+  if (last?.outcome !== 'approved') return last?.reviewStage;
+  if (
+    last.reviewStage === 'spec' &&
+    workflow.status === 'changes_requested' &&
+    rejectedJointReview(workflow)
+  )
+    return 'tasks_and_test';
+}
+
+export function jointReceiptDue(workflow: RequirementSpecWorkflow) {
+  const last = workflow.reviewRounds.at(-1);
+  if (
+    last?.outcome !== 'approved' ||
+    !last.panelComplete ||
+    pendingReviewStage(workflow) !== 'tasks_and_test'
+  )
+    return false;
+  const prior = rejectedJointReview(workflow);
+  return (
+    !!prior?.documentDigest &&
+    prior.requirementDigest === last.requirementDigest &&
+    prior.documentDigest !== last.documentDigest &&
+    !revisionLimitReached(workflow, 'tasks_and_test', true)
+  );
+}
+
 export function reviewHold(workflow: RequirementSpecWorkflow) {
   const last = workflow.reviewRounds.at(-1);
-  if (!last || last.outcome === 'approved' || workflow.freezeManifest) return;
+  if (!last || workflow.freezeManifest) return;
+  const stage = pendingReviewStage(workflow);
+  if (
+    (stage || last.outcome !== 'approved') &&
+    revisionLimitReached(workflow, stage)
+  )
+    return 'explicit_limit';
+  if (last.outcome !== 'changes_requested') return;
   const history = workflow.reviewRounds.filter(
     r =>
       r.reviewStage === last.reviewStage && r.outcome === 'changes_requested',
   );
-  const limits = requestedRevisionLimits(workflow, last.reviewStage);
-  if (limits.length) {
-    const previous = new Map<
-      RequirementSpecWorkflow['reviewRounds'][number]['reviewStage'],
-      RequirementSpecWorkflow['reviewRounds'][number]
-    >();
-    let total = 0,
-      stage = 0;
-    for (const round of workflow.reviewRounds) {
-      const prior = previous.get(round.reviewStage);
-      if (
-        prior &&
-        prior.outcome !== 'approved' &&
-        (prior.documentDigest !== round.documentDigest ||
-          prior.acceptanceDigest !== round.acceptanceDigest ||
-          !prior.documentDigest)
-      ) {
-        total++;
-        if (round.reviewStage === last.reviewStage) stage++;
-      }
-      previous.set(round.reviewStage, round);
-    }
-    if (limits.some(({perStage, limit}) => (perStage ? stage : total) >= limit))
-      return 'explicit_limit';
-  }
-  if (last.outcome !== 'changes_requested') return;
   if (history.length >= MAX_RECOVERY_SNAPSHOTS) return 'recovery_window';
   if (!reviewNeedsDiagnosis(workflow.reviewRounds)) return;
   if (!newDraftRejection(workflow.reviewRounds)) return 'no_progress';
@@ -400,7 +474,10 @@ export function reviewHold(workflow: RequirementSpecWorkflow) {
   return;
 }
 
-function resumableReview(workflow: RequirementSpecWorkflow) {
+function resumableReview(
+  workflow: RequirementSpecWorkflow,
+  receiptOnly = false,
+) {
   const round = workflow.reviewRounds.at(-1);
   if (
     !round?.panelComplete ||
@@ -419,7 +496,7 @@ function resumableReview(workflow: RequirementSpecWorkflow) {
     workflow.critiqueFindings.some(
       f => f.status === 'open' && /\bVETO\b/i.test(f.summary),
     ) ||
-    reviewHold(workflow)
+    (reviewHold(workflow) && !(receiptOnly && jointReceiptDue(workflow)))
   )
     return;
   return round;
@@ -562,7 +639,7 @@ export function reviewResumePoint(
     'kind' | 'status' | 'payload' | 'createdAt' | 'updatedAt'
   >[],
 ) {
-  const round = resumableReview(workflow);
+  const round = resumableReview(workflow, true);
   if (!round) return;
   let restarted = false;
   let publication: string | undefined;
@@ -590,6 +667,7 @@ export function reviewResumePoint(
       typeof item.payload.draftSnapshot === 'string' &&
       item.createdAt >= round.completedAt
     ) {
+      if (reviewHold(workflow)) return;
       if (
         !publication &&
         item.payload.draftSnapshot !== draftRestartDigest(workflow)
@@ -781,7 +859,8 @@ export function cardCompilation(workflow: RequirementSpecWorkflow) {
   if (
     !draftScope(workflow) ||
     workflow.pendingReview ||
-    workflow.pendingAnnotationFreeze
+    workflow.pendingAnnotationFreeze ||
+    revisionLimitReached(workflow, 'tasks_and_test')
   )
     return;
   const prefix = 'docs/changes/' + workflow.changeId + '/';
@@ -1189,8 +1268,15 @@ export function draftAuthorScope(
   if (files.length !== 1 || !draftDocumentWorkflow([workflow], files))
     return false;
   const last = workflow.reviewRounds?.at(-1);
-  if (last && reviewHold(workflow) === 'explicit_limit') return false;
   const file = files[0]!;
+  const prefix = 'docs/changes/' + workflow.changeId + '/';
+  const stage = isSpecificationFile(file, prefix) ? 'spec' : 'tasks_and_test';
+  if (
+    last &&
+    (reviewHold(workflow) === 'explicit_limit' ||
+      revisionLimitReached(workflow, stage))
+  )
+    return false;
   const published = last?.authorEdits?.[file];
   if (
     workflow.status === 'changes_requested' &&
@@ -1226,7 +1312,6 @@ export function draftAuthorScope(
     );
     if (!changed) return false;
   }
-  const prefix = 'docs/changes/' + workflow.changeId + '/';
   const path = file.slice(prefix.length);
   const existing = listChangePackageFiles(
     workflow.workspacePath,

@@ -34,7 +34,13 @@ import {
 } from '../../src/main/spec-workflow/source-review.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
@@ -106,18 +112,35 @@ test('source decisions, atomic coverage and evidence are bound to the original p
     });
     const textChoice =
       '决策确认：追加一次定向修订与复评\n问题：已修订 2 次，是否再修订一次？';
+    const confirmation = await post(textChoice);
     const choice = (input: string) =>
-      repairConfirmation(service.store.db, session.id, channelId, input);
+      repairConfirmation(
+        service.store.db,
+        session.id,
+        channelId,
+        input,
+        confirmation.messageId,
+      );
     assert.deepEqual(choice(textChoice), {
       workflowId: original.id,
       round: 3,
       choice: 'repair-once',
     });
     assert.equal(choice(textChoice + '\n补充说明：先别改'), undefined);
-    const confirmation = await post(textChoice);
     assert.equal(
       service.recordUserInput(original.id, confirmation).userInput?.digest,
       original.userInput?.digest,
+    );
+    const repeated = await post(textChoice);
+    assert.equal(
+      repairConfirmation(
+        service.store.db,
+        session.id,
+        channelId,
+        textChoice,
+        repeated.messageId,
+      ),
+      undefined,
     );
     const next = service.recordUserInput(
       original.id,
@@ -1855,6 +1878,258 @@ test('a paused task author can resume once on an independently corrected manifes
   }
 });
 
+test('one repair receipt keeps its original round across repeated question text and copied posts', async () => {
+  await checkRepairScope('后续只做规划');
+  await checkRepairScope('请不要继续，等我确认');
+});
+
+async function checkRepairScope(stop: string) {
+  const root = mkdtempSync(join(tmpdir(), 'repair-receipt-'));
+  const workspacePath = join(root, 'project');
+  mkdirSync(workspacePath);
+  const host = new ForgeRuntime({
+    dataDir: join(root, 'state'),
+    seedDemoOnEmpty: false,
+  });
+  try {
+    const {session} = await host.master.onboardFolder({
+      folderPath: workspacePath,
+    });
+    const sessionId = session.id;
+    const {collab, specWorkflows: service, sessionRunner} = host.master;
+    const channelId = collab.getPrimaryChannelId(sessionId);
+    const post = async (content: string) =>
+      (
+        await collab.postToChannel(sessionId, {
+          channelId,
+          content,
+          composerRun: {mode: 'local'},
+        })
+      ).post.id;
+    const rawRequest = '请从零开始开发计时器，完成测试和最终交付。';
+    const original = await service.startWorkflow({
+      workspacePath,
+      repoId: session.repoId,
+      changeId: 'timer',
+      rawRequest,
+      sourcePost: {sessionId, channelId, messageId: await post(rawRequest)},
+    });
+    existingChange(workspacePath, original.changeId, [rawRequest]);
+    const scope = beginWorkflowScope(
+      host.store,
+      sessionId,
+      original.userInput!.versions[0]!.messageId,
+      rawRequest,
+      original,
+    );
+    const unitsQuestion = '从零开始的计时器用秒为单位还是暂停开发？';
+    const legacy = sessionRunner.journalStore.appendEntry({
+      sessionId,
+      channelId,
+      turnId: 'initial',
+      attemptId: 1,
+      kind: 'decision_prompt',
+      itemKey: 'units',
+      status: 'pending',
+      payload: {
+        workflowId: original.id,
+        question: unitsQuestion,
+        options: [{id: 'seconds', label: '用秒'}],
+      },
+    });
+    sessionRunner.journalStore.resolveDecisionEntry(sessionId, legacy.entryId, {
+      optionId: 'seconds',
+      decidedBy: 'user',
+    });
+    const units = '决策确认：用秒\n问题：' + unitsQuestion;
+    const answer = await post(units);
+    assert.equal(
+      repairConfirmation(host.store.db, sessionId, channelId, units, answer),
+      undefined,
+    );
+    assert.equal(requestedDelivery(host.store.db, original, answer), true);
+    assert.deepEqual(
+      beginWorkflowScope(host.store, sessionId, answer, units),
+      scope,
+    );
+    const question = '要暂停还是追加一次？';
+    const label = '追加一次定向修订与复评';
+    const receipt = '决策确认：' + label + '\n问题：' + question;
+    const grant = (round: number, rationale?: string) => {
+      const wf = service.getWorkflow(original.id);
+      service.store.save({
+        ...wf,
+        status: 'changes_requested',
+        generatedFiles: ['docs/changes/timer/spec.md'],
+        reviewRounds: [
+          ...wf.reviewRounds,
+          {
+            round,
+            reviewStage: 'spec',
+            outcome: 'changes_requested',
+            startedAt: wf.createdAt,
+            completedAt: wf.createdAt,
+            groupId: 'review',
+            threadId: 'review',
+            participants: [],
+            replies: [],
+            crossVendor: false,
+            blockingCount: 1,
+            advisoryCount: 0,
+          },
+        ],
+      });
+      const d = sessionRunner.journalStore.appendEntry({
+        sessionId,
+        channelId,
+        turnId: 'review-' + round,
+        attemptId: 1,
+        kind: 'decision_prompt',
+        itemKey: 'repair',
+        status: 'pending',
+        payload: {
+          workflowId: wf.id,
+          repairRound: round,
+          question,
+          options: [{id: 'repair-once', label}],
+        },
+      });
+      collab.queueDecision(
+        sessionId,
+        d.entryId,
+        {optionId: 'repair-once', rationale},
+        {mode: 'local'},
+      );
+      return String(
+        host.store.db
+          .prepare(
+            "SELECT turn_id FROM session_journal_entries WHERE kind='user_message' AND json_extract(payload_json,'$.decisionEntryId')=?",
+          )
+          .get(d.entryId)?.turn_id,
+      );
+    };
+    const choice = (id: string, text: string) =>
+      repairConfirmation(host.store.db, sessionId, channelId, text, id);
+    const first = grant(3);
+    const second = grant(4, '按已记录反例复核');
+    const full = receipt + '\n补充说明：按已记录反例复核';
+    assert.equal(choice(first, receipt)?.round, 3);
+    assert.equal(choice(second, full)?.round, 4);
+    assert.equal(choice(first, full), undefined);
+    const checked = service.recordUserInput(original.id, {
+      sessionId,
+      channelId,
+      messageId: second,
+    });
+    assert.equal(checked.userInput?.digest, original.userInput?.digest);
+    assert.equal(checked.status, 'changes_requested');
+    assert.equal(requestedDelivery(host.store.db, checked, second), true);
+    const shortened = grant(5, stop);
+    assert.equal(
+      requestedDelivery(host.store.db, checked, shortened),
+      false,
+      stop,
+    );
+    const copy = await post(receipt);
+    assert.equal(choice(copy, receipt), undefined);
+    assert.equal(requestedDelivery(host.store.db, checked, copy), false);
+  } finally {
+    await host.stop();
+    rmSync(root, {recursive: true, force: true});
+  }
+}
+
+test('an undelivered decision preserves its authorization and claim after a failed local transaction', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'decision-claim-'));
+  const workspacePath = join(root, 'project');
+  mkdirSync(workspacePath);
+  const host = new ForgeRuntime({
+    dataDir: join(root, 'state'),
+    seedDemoOnEmpty: false,
+  });
+  try {
+    const {session} = await host.master.onboardFolder({
+      folderPath: workspacePath,
+    });
+    const sessionId = session.id;
+    const {collab, sessionRunner} = host.master;
+    const channelId = collab.getPrimaryChannelId(sessionId);
+    const db = host.store.db;
+    await host.master.updateSessionPermissionMode(sessionId, 'auto');
+    const d = sessionRunner.journalStore.appendEntry({
+      sessionId,
+      channelId,
+      turnId: 'decision',
+      attemptId: 1,
+      kind: 'decision_prompt',
+      itemKey: 'scope',
+      status: 'pending',
+      payload: {question: 'Layout?', options: [{id: 'list', label: 'List'}]},
+    });
+    const submit = () =>
+      collab.queueDecision(
+        sessionId,
+        d.entryId,
+        {optionId: 'list'},
+        {mode: 'local'},
+      );
+    assert.throws(
+      () =>
+        collab.queueDecision(
+          sessionId,
+          d.entryId,
+          {optionId: 'list'},
+          {mode: 'local', permissionMode: 'full-access'},
+        ),
+      /permissions changed/,
+    );
+    assert.equal(
+      sessionRunner.journalStore.getEntryById(d.entryId)?.status,
+      'pending',
+    );
+    assert.equal(submit()?.alreadyResolved, false);
+    const item = collab
+      .listUnreadQueue(sessionId)
+      .find(q => q.status === 'queued')!;
+    const status = () =>
+      db
+        .prepare('SELECT status FROM v4_collab_unread_queue WHERE post_id=?')
+        .get(item.postId)?.status;
+    const drain = () => collab.drainUnreadQueue(sessionId, item.postId);
+    db.exec(`CREATE TEMP TRIGGER local_delivery_failure BEFORE UPDATE OF status ON v4_collab_unread_queue
+             WHEN OLD.status='processing' AND NEW.status='done'
+             BEGIN SELECT RAISE(ABORT,'local delivery failure'); END`);
+    await assert.rejects(drain(), /local delivery failure/);
+    db.exec('DROP TRIGGER local_delivery_failure');
+    assert.equal(status(), 'queued');
+    assert.equal(submit()?.alreadyResolved, true);
+    const original = join(root, 'original');
+    renameSync(workspacePath, original);
+    mkdirSync(workspacePath);
+    assert.equal(await drain(), 0);
+    assert.equal(status(), 'queued');
+    renameSync(workspacePath, join(root, 'replacement'));
+    renameSync(original, workspacePath);
+    await host.master.updateSessionPermissionMode(sessionId, 'ask');
+    assert.equal(await drain(), 0);
+    assert.equal(status(), 'queued');
+    await host.master.updateSessionPermissionMode(sessionId, 'auto');
+    assert.equal(status(), 'done');
+    assert.equal(await drain(), 0);
+    assert.equal(
+      db
+        .prepare(
+          "SELECT COUNT(*) n FROM v4_collab_posts WHERE channel_id=? AND author_kind='human'",
+        )
+        .get(channelId)?.n,
+      1,
+    );
+  } finally {
+    await host.stop();
+    rmSync(root, {recursive: true, force: true});
+  }
+});
+
 test('a workspace decision commits one durable chief queue item with the vote, including across restart', async () => {
   const root = mkdtempSync(join(tmpdir(), 'decision-queue-'));
   const workspacePath = join(root, 'project');
@@ -1935,6 +2210,7 @@ test('a workspace decision commits one durable chief queue item with the vote, i
       '预计还要多久全部完成？',
       '还需要多少时间才能全部交付',
       '现在那些问题修复到什么程度了',
+      '现在优化的进度如何了',
       '这些问题现在解决到哪一步了？',
       'How much longer?',
     ]) {
@@ -2020,7 +2296,7 @@ test('a workspace decision commits one durable chief queue item with the vote, i
           "SELECT count(*) n FROM v4_collab_posts WHERE session_id=? AND author_kind='human'",
         )
         .get(session.id)?.n,
-      9,
+      10,
     );
     const narrowed = await host.master.collab.postToChannel(session.id, {
       channelId,

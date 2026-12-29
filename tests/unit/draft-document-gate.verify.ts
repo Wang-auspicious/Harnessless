@@ -146,6 +146,25 @@ test('a literal correction changes the rejected candidate, while prose formattin
     false,
   );
   assert.equal(revision('Check `abc`!', 'Check  `abc`.'), false);
+  const block = (json: string) =>
+    'Check the title.\n```acceptance-plan\n' + json + '\n```';
+  const original = block('{"title":"keep spaces","required":true}');
+  assert.equal(
+    revision(
+      original,
+      block('{\n  "required": true,\n  "title": "keep spaces"\n}'),
+    ),
+    false,
+  );
+  assert.equal(
+    revision(original, block('{"required":true,"title":"keep  spaces"}')),
+    true,
+  );
+  assert.equal(
+    revision(original, block('{"title":"keep spaces","required":false}')),
+    true,
+  );
+  assert.equal(revision(original, block('{"title":"keep spaces",')), true);
 });
 
 test('draft transport normalizes only flat header keys and preserves dependency items and Markdown bytes', () => {

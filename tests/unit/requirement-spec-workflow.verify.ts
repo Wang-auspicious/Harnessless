@@ -2402,12 +2402,17 @@ test('staged workflow skips stub dump, preserves specialist modular specs/tasks 
   }
 });
 
-test('returning to spec after a rejected joint review isolates the stale QA plan and restores its open work after restart', async () => {
+test('returning to spec preserves the stage limit and restores the rejected QA plan after restart', async () => {
+  await rejectedJointPlan('Spec 阶段最多修订一次。', false);
+  await rejectedJointPlan('总共最多修订一次。', true);
+});
+
+async function rejectedJointPlan(cap: string, shared: boolean) {
   const root = mkdtempSync(join(tmpdir(), 'review-stage-'));
   const workspacePath = join(root, 'project');
   const db = new DatabaseSync(join(root, 'state.sqlite'));
   try {
-    const rawRequest = 'Retain readings after a browser restart';
+    const rawRequest = 'Retain readings after a browser restart. ' + cap;
     existingChange(workspacePath, 'readings', [rawRequest]);
     const base = 'docs/changes/readings/';
     const condition =
@@ -2500,6 +2505,35 @@ test('returning to spec after a rejected joint review isolates the stale QA plan
     const persisted = service().getWorkflow(initial.id);
     assert.equal(persisted.status, 'changes_requested');
     assert.deepEqual(persisted.acceptancePlan, plan);
+    assert.equal(reviewHold(persisted), shared ? 'explicit_limit' : undefined);
+    const last = persisted.reviewRounds.at(-1)!;
+    const receipt = {
+      kind: 'tool_call',
+      status: 'completed',
+      createdAt: last.startedAt,
+      updatedAt: last.completedAt,
+      payload: {
+        tool: 'spec_workflow_run',
+        input: {action: 'review', workflowId: initial.id, reviewStage: 'spec'},
+      },
+    } as const;
+    assert.equal(reviewResumePoint(persisted, [receipt])?.round, 3);
+    assert.equal(
+      service().canCompleteReceipt(persisted, 'tasks_and_test'),
+      true,
+    );
+    assert.equal(service().canCompleteReceipt(persisted, 'spec'), false);
+    assert.equal(
+      draftAuthorScope(persisted, 'architect-lead', [base + 'tasks.md']),
+      !shared,
+    );
+    assert.ok(
+      !draftAuthorScope(persisted, 'architect-lead', [base + 'design.md']),
+    );
+    assert.throws(
+      () => service().recordDraftDocuments(initial.id, [base + 'design.md']),
+      /Explicit revision limit/,
+    );
     assert.deepEqual(
       persisted.critiqueFindings
         .filter(f => f.status === 'open')
@@ -2520,11 +2554,39 @@ test('returning to spec after a rejected joint review isolates the stale QA plan
       'changes_requested',
     );
     assert.ok(inputs.at(-1)?.includes(condition));
+    assert.equal(
+      stillRejected.reviewRounds[2]?.documentDigest,
+      stillRejected.reviewRounds[3]?.documentDigest,
+    );
+    assert.equal(
+      reviewHold({...stillRejected, rawRequest: '总计最多修订 2 次'}),
+      undefined,
+    );
+    assert.equal(
+      reviewHold({...stillRejected, rawRequest: '总计最多修订 1 次'}),
+      'explicit_limit',
+    );
+    stage = 'spec';
+    writeFileSync(
+      design,
+      readFileSync(design, 'utf8') + '\nChange persistence again.',
+    );
+    assert.equal(
+      service().canCompleteReceipt(persisted, 'tasks_and_test'),
+      false,
+    );
+    assert.equal(reviewResumePoint(persisted, [receipt]), undefined);
+    assert.throws(
+      () => service().reviseWorkflow(initial.id),
+      /Explicit revision limit/,
+    );
+    await assert.rejects(review, /Explicit revision limit/);
+    assert.equal(service().getWorkflow(initial.id).reviewRounds.length, 4);
   } finally {
     db.close();
     await rm(root, {recursive: true, force: true});
   }
-});
+}
 
 test('a rejected shared resource and revised public contracts must converge in both reviewed files', async () => {
   const root = mkdtempSync(join(tmpdir(), 'hl-scope-review-'));
@@ -3542,6 +3604,28 @@ test('Both review stages retain earlier chief repairs while closing independentl
         }
         assert.equal(last.outcome, 'changes_requested');
         if (reviewStage === 'tasks_and_test' && issue === 0) {
+          assert.equal(
+            reviewHold({
+              ...wf,
+              rawRequest: 'Spec 最多修订 4 次，Task + Test 最多修订 2 次',
+            }),
+            undefined,
+          );
+          assert.equal(
+            reviewHold({
+              ...wf,
+              rawRequest: 'Spec 阶段最多修订四次。联合评审最多修订两次。',
+            }),
+            undefined,
+          );
+          assert.equal(
+            reviewHold({
+              ...wf,
+              rawRequest:
+                'Spec: at most 4 revisions. Task + Test: at most 2 revisions.',
+            }),
+            undefined,
+          );
           assert.equal(
             reviewHold({
               ...wf,

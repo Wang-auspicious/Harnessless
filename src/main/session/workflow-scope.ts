@@ -3,7 +3,7 @@ import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
 import type {MasterSession} from '../../shared/v4-types.ts';
 import {sha256Text} from '../core/canonical-json.ts';
 import {workspacePathKey} from '../persistence/workspace-path.ts';
-import {repairConfirmation} from '../spec-workflow/user-input.ts';
+import {confirmedDecision} from '../spec-workflow/user-input.ts';
 
 interface WorkflowScope {
   postId: string;
@@ -62,11 +62,12 @@ export function beginWorkflowScope(
     if (
       linked &&
       (linked.decision ||
-        repairConfirmation(
+        confirmedDecision(
           store.db,
           sessionId,
           String(linked.channel_id),
           text,
+          postId,
         ))
     )
       return previous;
