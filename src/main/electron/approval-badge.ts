@@ -19,7 +19,7 @@ export function bindApprovalBadge(
     const current = ++generation;
     const acceptance = await pendingAcceptanceCount(runtime);
     if (disposed || window.isDestroyed() || current !== generation) return;
-    const count = pendingHumanCount(runtime.store.db) + acceptance;
+    const count = pendingHumanCount(runtime) + acceptance;
     if (!force && last === count) return;
     if (process.platform !== 'win32' || !count) last = count;
     const text = count > 99 ? '99+' : String(count);

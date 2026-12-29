@@ -84,7 +84,7 @@ export interface EngineeringInboxViewProps {
     item: SuperAgentAttentionItem,
     optionId: string,
   ) => Promise<void>;
-  readonly onFocusInChat: (sessionId: string) => void;
+  readonly onFocusInChat: (sessionId: string, channelId?: string) => void;
   readonly onOpenFormalDecision?: (item: SuperAgentAttentionItem) => void;
   readonly onOpenRecord: (
     page: InboxPage,
@@ -393,7 +393,7 @@ export function EngineeringInboxView({
     () =>
       new Set(
         superagentItems
-          .map(it => it.decision?.id)
+          .map(it => it.decision?.id ?? it.prompt?.entryId)
           .filter((id): id is string => Boolean(id)),
       ),
     [superagentItems],
@@ -1125,7 +1125,9 @@ export function EngineeringInboxView({
                     <button
                       type="button"
                       className="cds-btn is-sm"
-                      onClick={() => onFocusInChat(item.sessionId)}
+                      onClick={() =>
+                        onFocusInChat(item.sessionId, item.prompt?.channelId)
+                      }
                     >
                       {t(language, '去对话', 'Chat')}
                     </button>

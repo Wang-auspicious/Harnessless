@@ -16,7 +16,7 @@ import {
 
 type SqlRow = Record<string, unknown>;
 
-export const currentDecisionTurn = `NOT EXISTS (
+const currentDecisionTurn = `NOT EXISTS (
   SELECT 1 FROM session_turns t WHERE t.turn_id=j.turn_id AND (
     t.session_id<>j.session_id OR t.channel_id<>j.channel_id OR t.attempt_id<>j.attempt_id OR
     t.state='failed' OR (t.state='interrupted' AND t.error_kind IS NOT 'runtime_restarted')
@@ -807,6 +807,22 @@ export class SessionJournalStore {
     channelId: string,
   ): readonly SessionJournalEntry[] {
     return this.decisionEntries(sessionId, channelId);
+  }
+
+  pendingInWorkspace(): SessionJournalEntry[] {
+    const rows = this.db
+      .prepare(
+        `SELECT j.* FROM session_journal_entries j
+         WHERE j.kind='decision_prompt' AND j.status='pending'
+         AND j.superseded_by_attempt_id IS NULL AND ${currentDecisionTurn}
+         AND NOT EXISTS(SELECT 1 FROM v4_removed_conversations c WHERE c.session_id=j.session_id)
+         AND EXISTS(SELECT 1 FROM v4_master_sessions s WHERE s.id=j.session_id)
+         AND EXISTS(SELECT 1 FROM v4_collab_channels c
+                    WHERE c.session_id=j.session_id AND c.id=j.channel_id)
+         ORDER BY j.seq DESC`,
+      )
+      .all();
+    return rows.map(mapEntryRow);
   }
 
   repairDecision(

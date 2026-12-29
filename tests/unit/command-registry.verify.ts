@@ -110,7 +110,7 @@ it('keeps a session approval through restart and fences worker answers by versio
     const retry = await registry.dispatch(projectRequest);
     assert.equal(retry.status, 'pending_approval');
     assert.equal(retry.approval.approvalId, item.approvalId);
-    assert.equal(pendingHumanCount(runtime.store.db), 1);
+    assert.equal(pendingHumanCount(runtime), 1);
     await runtime.stop();
     runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
     await runtime.start();
@@ -122,7 +122,7 @@ it('keeps a session approval through restart and fences worker answers by versio
       registry.getApproval(session.id, item.approvalId)?.status,
       'pending',
     );
-    assert.equal(pendingHumanCount(runtime.store.db), 1);
+    assert.equal(pendingHumanCount(runtime), 1);
     await registry.resolveApproval({
       sessionId: session.id,
       approvalId: item.approvalId,
@@ -130,7 +130,7 @@ it('keeps a session approval through restart and fences worker answers by versio
       action: 'reject',
       actor: person,
     });
-    assert.equal(pendingHumanCount(runtime.store.db), 0);
+    assert.equal(pendingHumanCount(runtime), 0);
     runtime.store.db
       .prepare("UPDATE chief_threads SET status='running' WHERE id=?")
       .run(request.threadId);
