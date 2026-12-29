@@ -309,14 +309,24 @@ export function usesNodeBootstrap(rows: readonly ParsedTaskMdItem[]) {
 
 export function frozenPathIssues(task: ParsedTaskMdItem) {
   const blocked = task.scope?.filter(file => !permittedFrozenPath(file));
-  return blocked?.length
-    ? [
-        task.id +
-          ' cannot publish these paths: ' +
-          blocked.join(', ') +
-          '. Remove protected outputs from the task scope. Keep existing read-only dependencies as inputs and preserve the executable verification command.',
-      ]
-    : [];
+  if (!blocked?.length) return [];
+  const suite = frozenTestFiles(task.verifyCommand ?? '').find(
+    file => file.includes('.spec.') && task.scope?.includes(file),
+  );
+  const alternative =
+    suite && blocked.some(file => /(?:^|\/)playwright\.config\./i.test(file))
+      ? ' Configure the isolated browser and local service in the existing suite ' +
+        suite +
+        '. The runner config is protected. If a new config file was specified, reconcile the upstream contract before review.'
+      : '';
+  return [
+    task.id +
+      ' cannot publish these paths: ' +
+      blocked.join(', ') +
+      '.' +
+      alternative +
+      ' Remove protected outputs from the task scope. Keep existing read-only dependencies as inputs and preserve the executable verification command.',
+  ];
 }
 
 function plannedReferences(lines: string[], task: ParsedTaskMdItem) {
@@ -378,6 +388,7 @@ function* planSections(content: string) {
         closed: i < lines.length,
         body: lines.slice(start + 1, i).join('\n'),
       };
+    else yield null;
     lead = '';
   }
 }
@@ -618,7 +629,10 @@ export function bootstrapTaskIssues(
       upstream,
     );
     const unmatched = scope.filter(
-      file => protectedTestPath(file) && !files.includes(file),
+      file =>
+        permittedFrozenPath(file) &&
+        protectedTestPath(file) &&
+        !files.includes(file),
     );
     const examples = unmatched
       .filter(bootstrapTestFile)
@@ -784,7 +798,29 @@ export function scriptContract(file: string, content: string) {
   if (/\/(?:spec|design)\.md$/.test(file)) {
     const directChecks = new Set<string>();
     for (const section of planSections(content)) {
-      if (typeof section === 'string') continue;
+      if (!section) continue;
+      if (typeof section === 'string') {
+        const config =
+          /(?:必须|须|应当)\s*(?:创建|新增|新建|写入)\s*[\x60"“]?(playwright\.config\.[cm]?[jt]s)\b|\b(?:must|shall)\s+(?:create|add|write)\s+[\x60"']?(playwright\.config\.[cm]?[jt]s)\b/i.exec(
+            section,
+          );
+        if (
+          config &&
+          !/示例|例如|可选|旧版|不必|无需|无须|不须|不得|禁止|example|optional|deprecated|not required/i.test(
+            section,
+          )
+        )
+          return {
+            commands,
+            issue:
+              'SCRIPT_OWNER_CONFLICT ' +
+              file +
+              ' requires a new protected runner file ' +
+              (config[1] ?? config[2]) +
+              '. Keep the browser checks and local service setup in the assigned Playwright suite. If a separate file is an explicit requirement, resolve the scope conflict before proceeding.',
+          };
+        continue;
+      }
       const {lead, body, closed, line} = section;
       if (
         !/(?:精确|准确|固定)\s*(?:manifest\s*)?脚本(?:值)?(?:如下|为)|\bexact\s+scripts?\b|(?:scripts?\b|脚本).*(?:必须|精确|固定|一次性(?:定义|声明)|\b(?:must|shall|exact(?:ly)?)\b)|唯一\s*[\x60"“]?(?:manifest|package\.json).*(?:全部脚本|后续任务不得(?:重写|修改|改写)脚本)|package\.json.*(?:首模块|首卡|初始任务).*不得(?:重写|修改|改写).*(?:manifest|脚本)/i.test(
@@ -865,9 +901,30 @@ export function scriptContract(file: string, content: string) {
 
 function scriptAssignments(text: string, upstream = false) {
   const commands = new Map<string, Set<string>>();
-  for (const line of proseLines(text)) {
+  let requiredList = false;
+  for (const line of planSections(text)) {
+    if (typeof line !== 'string') {
+      requiredList = false;
+      continue;
+    }
+    if (!line.trim()) continue;
+    const listed =
+      requiredList &&
+      /^\s*(?:[-+*]|\d+[.)])\s+(?:\x60(?:scripts\.)?[\w:-]+\x60|"[\w:-]+"|scripts\.[\w:-]+)\s*[:：=为]/.test(
+        line,
+      );
+    if (upstream && !listed) {
+      requiredList =
+        /(?:唯一|固定|精确|必须|一次性声明)\s*脚本(?:清单|契约|命令|值)?|唯一\s*\x60?package\.json\x60?.*(?:命令如下|脚本如下)|\b(?:required|mandatory|exact) (?:package\.json )?scripts\b/i.test(
+          line,
+        ) &&
+        !/示例|例如|可选|旧版|禁止|无需|不必|example|optional|deprecated|do not|not required/i.test(
+          line,
+        );
+    }
     if (
       (upstream &&
+        !listed &&
         (!/package\.json|manifest|脚本|scripts?\b/i.test(line) ||
           !/唯一|保持|必须|固定|精确|一次性声明|\b(?:must|shall|exact|only|required)\b/i.test(
             line,

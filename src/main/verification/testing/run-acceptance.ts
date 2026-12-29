@@ -2944,7 +2944,7 @@ export class RunAcceptance {
           plan.suites,
         );
         // Browser checks may cover an upstream criterion on a downstream card.
-        const owners = workflow.taskBindings?.filter(b => {
+        const owners = (workflow.taskBindings ?? []).filter(b => {
           if (b.frozenAt !== manifest.frozenAt) return false;
           if (!missing) return b.code === criterion.taskId;
           const row = frozenDispatch(
@@ -2958,7 +2958,11 @@ export class RunAcceptance {
           const scope: unknown = JSON.parse(String(row.scope_json));
           return Array.isArray(scope) && scope.includes(missing);
         });
-        const origin = owners?.length === 1 ? owners[0] : undefined;
+        const candidates =
+          missing && owners.length > 1
+            ? owners.filter(b => b.code === criterion.taskId)
+            : owners;
+        const origin = candidates.length === 1 ? candidates[0] : undefined;
         if (
           !origin ||
           (issue.diagnosisId &&
@@ -2993,17 +2997,34 @@ export class RunAcceptance {
           repo.verifyCommand,
         );
         const reportedFile = referencedSuiteFile(issue, plan.suites);
+        if (missing) {
+          const suite = frozen.testCases.find(
+            s =>
+              s.key === issue.suite &&
+              s.files.includes(missing) &&
+              Object.hasOwn(s.acceptanceCases, criterion.id),
+          );
+          if (!suite) return [];
+          if (
+            owners.length > 1 ||
+            frozen.rows.some(
+              t => t !== frozen.task && t.scope?.includes(missing),
+            )
+          ) {
+            const shared = suite.sharedSuite;
+            if (
+              !shared ||
+              !shared.assigned.includes(criterion.id) ||
+              shared.writers.length !== owners.length ||
+              !shared.writers.every(code => owners.some(b => b.code === code))
+            )
+              return [];
+          }
+        }
         if (
           !frozen.entry ||
           frozen.fingerprint !== row.fingerprint ||
           (reportedFile && !frozen.task.scope?.includes(reportedFile)) ||
-          (missing &&
-            !frozen.testCases.some(
-              s =>
-                s.key === issue.suite &&
-                s.files.includes(missing) &&
-                Object.hasOwn(s.acceptanceCases, criterion.id),
-            )) ||
           frozen.task.owner !== 'core-builder' ||
           !frozen.task.reqIds.includes(criterion.requirementId)
         )

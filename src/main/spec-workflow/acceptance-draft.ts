@@ -109,13 +109,11 @@ export function planIds(text: string) {
   }
   return {reserved: [...reserved], available};
 }
-function keys(obj: Fields, allowed: string, path: string) {
-  const invalid = Object.keys(obj).find(k => !allowed.split(' ').includes(k));
-  if (invalid !== undefined)
-    reject('UNSUPPORTED_FIELD', path + '.' + invalid, {
-      allowedFields: allowed,
-      expectedSchema: planInstructions,
-    });
+function unsupportedFields(obj: Fields, allowed: string, path: string) {
+  const names = allowed.split(' ');
+  return Object.keys(obj)
+    .filter(key => !names.includes(key))
+    .map(key => ({field: path + '.' + key, reason: 'unsupported_field'}));
 }
 type DraftFiles = ReturnType<typeof reviewDocuments>;
 function linkedCards(w: RequirementSpecWorkflow, docs: DraftFiles) {
@@ -271,6 +269,50 @@ function citedAcceptanceCondition(
   }
 }
 
+function implementsReviewedCase(
+  w: RequirementSpecWorkflow,
+  review: JointReview,
+  id: string,
+) {
+  if (!review.baseline || !formalBootstrap(w)) return false;
+  const {tasks, cards, card} = linkedCards(w, [...review.baseline]);
+  if (tasks.errors.length) return false;
+  let plan;
+  try {
+    plan = readAcceptancePlan(
+      w.acceptancePlan,
+      w.requirements.map(r => r.reqId),
+    );
+  } catch (error) {
+    if (error instanceof ForgeError && error.code === 'VALIDATION_ERROR')
+      return false;
+    throw error;
+  }
+  const criterion = plan.criteria.find(c => c.id === id && c.required);
+  const task = cards.find(t => t.id === criterion?.taskId);
+  if (
+    !criterion ||
+    !task ||
+    task.parentId ||
+    task.owner !== 'core-builder' ||
+    !task.reqIds.includes(criterion.requirementId) ||
+    !task.verifyCommand ||
+    !card(task)?.includes(task.verifyCommand)
+  )
+    return false;
+  const files = frozenTestFiles(task.verifyCommand);
+  const suites = [...plan.suites.values()].filter(s =>
+    Object.hasOwn(s.acceptanceCases, id),
+  );
+  return (
+    suites.length === 1 &&
+    suites[0]!.files.length > 0 &&
+    suites[0]!.files.every(
+      file => task.scope?.includes(file) && files.includes(file),
+    )
+  );
+}
+
 function conditionReview(w: RequirementSpecWorkflow, docs?: DraftFiles) {
   const head = w.reviewRounds.at(-1);
   const last = w.reviewRounds
@@ -365,14 +407,20 @@ function conditionReview(w: RequirementSpecWorkflow, docs?: DraftFiles) {
       item.requiredRoles.includes(
         f.authorBotId === reviewBotByRole.qa ? 'qa' : 'pm',
       ) &&
-      (f.contract.owner === f.authorBotId ||
-        (f.authorBotName === item.raisedByName &&
-          f.contract.owner === item.raisedByName)) &&
       !w.openQuestions.some(q => q.requiresHuman && q.status === 'open') &&
       !currentReviewVotes(w, item, last).some(v => v.stance !== 'revise')
     ) {
       const id = citedAcceptanceCondition(last, f, criteria);
-      if (id && sameReviewedCheck(w, last, id, false)) {
+      if (
+        id &&
+        sameReviewedCheck(w, last, id, false) &&
+        (f.contract.owner === f.authorBotId ||
+          (f.authorBotName === item.raisedByName &&
+            f.contract.owner === item.raisedByName) ||
+          (f.contract.category === 'test' &&
+            f.contract.owner === 'core-builder' &&
+            implementsReviewedCase(w, last, id)))
+      ) {
         ids.set(id, f.contract.requirement);
         corrections.add(id);
       }
@@ -516,10 +564,10 @@ function checkBootstrapBindings(
   docs: DraftFiles,
   test: string,
   suites: Fields[],
+  {tasks, cards, card: cardText}: ReturnType<typeof linkedCards>,
 ) {
   if (!formalBootstrap(w)) return;
   const markdown = docs.find(d => d.file.endsWith('/tasks.md'))?.content ?? '';
-  const {tasks, cards} = linkedCards(w, docs);
   if (!usesNodeBootstrap(tasks.tasks)) return;
   const structural = bootstrapTaskIssues(markdown, tasks.tasks, true, docs);
   if (structural.length)
@@ -531,9 +579,6 @@ function checkBootstrapBindings(
     );
   const rows = cards.filter(t => !t.parentId);
   const first = initialTask(rows);
-  const cardText = (t: (typeof rows)[number]) =>
-    docs.find(d => d.file.endsWith('/' + taskCardFile(t.id, t.specFile)))
-      ?.content ?? '';
   const card = first && cardText(first);
   const issues: string[] = [];
   if (
@@ -569,7 +614,7 @@ function checkBootstrapBindings(
       t.scope?.every(file => file.endsWith('.md')) &&
       command
         .split(' && ')
-        .some(step => !test.includes(step) || !cardText(t).includes(step))
+        .some(step => !test.includes(step) || !cardText(t)?.includes(step))
     )
       issues.push(
         t.id +
@@ -586,6 +631,7 @@ function checkBootstrapBindings(
   for (const suite of suites) {
     if (!Array.isArray(suite.files)) continue;
     for (const file of suite.files) {
+      if (typeof file !== 'string') continue;
       const expected = files.get(file);
       if (!expected || expected !== suite.framework)
         issues.push(
@@ -594,16 +640,16 @@ function checkBootstrapBindings(
       else files.delete(file);
     }
   }
-  for (const file of files.keys())
+  const missingTests = [...files].map(([file, framework]) => ({
+    file,
+    framework,
+    tasks: rows
+      .filter(t => testsByTask.get(t.id)?.includes(file))
+      .map(t => t.id),
+  }));
+  for (const {file} of missingTests)
     issues.push('No TestPilot suite for ' + file);
-  if (issues.length)
-    reject(
-      'INCOMPATIBLE_EXECUTION',
-      'test.md',
-      {issues, tasks: planReferences(w, docs).tasks},
-      'Keep required criteria and exact titles. Map every test file once under the matching framework. Align the narrative with the approved task commands.',
-    );
-  return testsByTask;
+  return {testsByTask, missingTests, issues};
 }
 
 export function acceptancePlanBlock(test: string) {
@@ -964,7 +1010,18 @@ export function compileDraft(
   if (!test.trim())
     reject('MISSING_TEST', 'test.md', {expectedSchema: planInstructions});
   const fromTest = record(input).fromTest === true;
-  if (fromTest) keys(record(input), 'fromTest', 'acceptancePlan');
+  if (fromTest) {
+    const extra = unsupportedFields(
+      record(input),
+      'fromTest',
+      'acceptancePlan',
+    );
+    if (extra.length)
+      reject('UNSUPPORTED_FIELD', extra[0]!.field, {
+        allowedFields: 'fromTest',
+        invalidFields: extra,
+      });
+  }
   const source = acceptancePlanBlock(test);
   const plan = record(fromTest ? source : structuredClone(input));
   const policy = record(plan.policy);
@@ -979,6 +1036,86 @@ export function compileDraft(
     if (suite.framework === '@playwright/test') suite.framework = 'playwright';
     if (suite.framework === 'node:test') suite.framework = 'node';
   }
+  const linked = linkedCards(w, docs);
+  const {tasks, cards, card, finalInspectionTaskId} = linked;
+  const suiteNames = Object.keys(record(policy.tasks));
+  const suitePath = (i: number) =>
+    i < suiteNames.length
+      ? 'policy.tasks.' + suiteNames[i]
+      : 'policy.integrationGroups[' + (i - suiteNames.length) + '].suite';
+  const invalidFields = [
+    ...unsupportedFields(
+      plan,
+      'criteria policy visualNotApplicable',
+      'acceptancePlan',
+    ),
+    ...unsupportedFields(
+      policy,
+      'schemaVersion tasks integrationGroups strategy',
+      'policy',
+    ),
+    ...suites.flatMap((suite, i) =>
+      unsupportedFields(
+        suite,
+        'framework level files timeoutMs afterCoding scenario expectedBehavior acceptanceCases minLineCoverage minBranchCoverage',
+        suitePath(i),
+      ),
+    ),
+    ...groups.flatMap((group, i) =>
+      unsupportedFields(
+        group,
+        'id tasks dependsOn earlyCoding maxAttempts suite',
+        'policy.integrationGroups[' + i + ']',
+      ),
+    ),
+  ];
+  if (Array.isArray(plan.criteria)) {
+    for (const [index, item] of plan.criteria.slice(0, 100).entries()) {
+      const c = record(item);
+      const path = 'criteria[' + index + ']';
+      invalidFields.push(
+        ...unsupportedFields(
+          c,
+          'id taskId requirementId required kind condition tableCheck sourceIds',
+          path,
+        ),
+      );
+      if (c.tableCheck === undefined) continue;
+      const field = path + '.tableCheck';
+      if (
+        !c.tableCheck ||
+        typeof c.tableCheck !== 'object' ||
+        Array.isArray(c.tableCheck)
+      )
+        invalidFields.push({field, reason: 'expected_object'});
+      else
+        invalidFields.push(
+          ...unsupportedFields(
+            record(c.tableCheck),
+            'file operation expected addends column',
+            field,
+          ),
+        );
+    }
+  }
+  const reqs = w.requirements.map(r => r.reqId);
+  const tasksComplete =
+    !tasks.errors.length &&
+    cards.length > 0 &&
+    reqs.length > 0 &&
+    tasks.tasks.every(
+      t => t.checked || (t.parentId && !t.specFile) || cards.includes(t),
+    );
+  const execution = tasksComplete
+    ? checkBootstrapBindings(w, docs, test, suites, linked)
+    : undefined;
+  const diagnostics = {
+    ...(invalidFields.length ? {invalidFields} : {}),
+    ...(execution?.missingTests.length
+      ? {missingTests: execution.missingTests}
+      : {}),
+    ...(execution?.issues.length ? {executionIssues: execution.issues} : {}),
+  };
   const issues = suiteIssues(record(policy.tasks));
   if ('visualNotApplicable' in policy)
     issues.push(
@@ -996,7 +1133,6 @@ export function compileDraft(
       'integrationGroups is [] unless grouping existing unit suites. Each group requires tasks:[Module/Name,...], earlyCoding:[] and a distinct suite object. Keep integration cases in ordinary integration suites when no bottom-up group is needed.',
     );
   if (w.userInput && Array.isArray(plan.criteria)) {
-    const {cards} = linkedCards(w, docs);
     const unmapped: string[] = [];
     const invalidTasks: string[] = [];
     for (const item of plan.criteria.slice(0, 100)) {
@@ -1038,6 +1174,7 @@ export function compileDraft(
   if (issues.length)
     reject('INVALID_MAPPING', 'policy.tasks', {
       issues,
+      ...diagnostics,
       bindings: Array.isArray(plan.criteria)
         ? plan.criteria.slice(0, 100).map((item, i) => {
             const c = record(item);
@@ -1073,18 +1210,8 @@ export function compileDraft(
     reject('INVALID_VISUAL_REASON', 'visualNotApplicable', {
       expectedSchema: planInstructions,
     });
-  const reqs = w.requirements.map(r => r.reqId);
-  const {tasks, cards, card, finalInspectionTaskId} = linkedCards(w, docs);
   const allowedIds = cards.map(t => t.id);
-  if (
-    tasks.errors.length ||
-    !cards.length ||
-    !reqs.length ||
-    tasks.tasks.some(
-      t => !t.checked && (!t.parentId || t.specFile) && !cards.includes(t),
-    )
-  )
-    reject('INCOMPLETE_TASKS', 'tasks.md', {allowedIds});
+  if (!tasksComplete) reject('INCOMPLETE_TASKS', 'tasks.md', {allowedIds});
   const compact = w.userInput && w.triage?.tier === 'T1' && !w.freezeManifest;
   if (!w.freezeManifest) {
     const issues = docs.flatMap(d =>
@@ -1128,7 +1255,6 @@ export function compileDraft(
         'Keep module commands and automated assertions. Move repeated browser procedures to the final integrated inspection in test.md. Preserve every scenario and AC binding.',
       );
   }
-  keys(plan, 'criteria policy visualNotApplicable', 'acceptancePlan');
   if (
     !Array.isArray(plan.criteria) ||
     !plan.criteria.length ||
@@ -1144,21 +1270,8 @@ export function compileDraft(
       c.taskId = c.taskId.trim().replace(/^Task-(?=\d)/i, '');
     return c;
   });
-  keys(policy, 'schemaVersion tasks integrationGroups strategy', 'policy');
   if (policy.schemaVersion !== 2)
     reject('INVALID_POLICY', 'policy.schemaVersion', {expectedSchema: 2});
-  for (const suite of suites)
-    keys(
-      suite,
-      'framework level files timeoutMs afterCoding scenario expectedBehavior acceptanceCases minLineCoverage minBranchCoverage',
-      'policy.tasks',
-    );
-  for (const group of groups)
-    keys(
-      record(group),
-      'id tasks dependsOn earlyCoding maxAttempts suite',
-      'policy.integrationGroups',
-    );
   let links;
   try {
     links = requiredBindings(w.critiqueFindings, docs);
@@ -1224,12 +1337,8 @@ export function compileDraft(
         'acceptanceCases',
       ]
     : [];
-  const suiteNames = Object.keys(record(policy.tasks));
   const invalidMappings = suites.flatMap((suite, i) => {
-    const path =
-      i < suiteNames.length
-        ? 'policy.tasks.' + suiteNames[i]
-        : 'policy.integrationGroups[' + (i - suiteNames.length) + '].suite';
+    const path = suitePath(i);
     return Object.entries(record(suite.acceptanceCases)).flatMap(
       ([ac, title]) => {
         const reason = invalidCaseBinding(
@@ -1251,6 +1360,7 @@ export function compileDraft(
     );
   });
   const gaps = {
+    ...diagnostics,
     ...(invalidMappings.length ? {invalidMappings} : {}),
     missingRequirementIds,
     ...(missingRequirementIds.length
@@ -1296,19 +1406,17 @@ export function compileDraft(
         'Map this ID to its exact executable title in the owning Playwright suite with task test files. Preserve other mappings.',
     })),
   };
+  if (invalidFields.length)
+    reject(
+      invalidFields[0]!.reason === 'unsupported_field'
+        ? 'UNSUPPORTED_FIELD'
+        : 'INVALID_MAPPING',
+      invalidFields[0]!.field,
+      {...gaps, expectedSchema: planInstructions},
+      'Repair all listed fields and test mappings together. Put task commands in the narrative. tableCheck is an object only for actual table assertions, otherwise omit it. Keep exact titles, source links and prior assertions. Map each missing test file once to its framework. UI cases stay in Playwright. Use separate module checks for Node.',
+    );
   for (const [i, c] of criteria.entries()) {
     const path = 'criteria[' + i + ']';
-    if (c.tableCheck !== undefined)
-      keys(
-        record(c.tableCheck),
-        'file operation expected addends column',
-        path + '.tableCheck',
-      );
-    keys(
-      c,
-      'id taskId requirementId required kind condition tableCheck sourceIds',
-      path,
-    );
     if (
       typeof c.id !== 'string' ||
       !/^AC-(?!ID$)[A-Za-z0-9][\w.-]*$/i.test(c.id) ||
@@ -1363,7 +1471,18 @@ export function compileDraft(
       expectedSchema: planInstructions,
     });
   }
-  const testsByTask = checkBootstrapBindings(w, docs, test, suites);
+  if (execution?.issues.length)
+    reject(
+      'INCOMPATIBLE_EXECUTION',
+      'test.md',
+      {
+        issues: execution.issues,
+        missingTests: execution.missingTests,
+        tasks: planReferences(w, docs).tasks,
+      },
+      'Keep required criteria and exact titles. Map every test file once under the matching framework. Keep UI criteria in Playwright and use independent module assertions for Node. Align the narrative with the approved task commands.',
+    );
+  const testsByTask = execution?.testsByTask;
   if (
     !source ||
     (!fromTest && sha256Canonical(source) !== sha256Canonical(input))

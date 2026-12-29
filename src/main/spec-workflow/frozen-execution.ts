@@ -130,14 +130,22 @@ export function scopedTestCases(
   },
 ) {
   const files = frozenTestFiles(command);
-  const casesFor = (file: string, cases: Readonly<Record<string, string>>) => {
-    if (!binding) return cases;
+  const casesFor = (
+    file: string | undefined,
+    cases: Readonly<Record<string, string>>,
+  ): {
+    acceptanceCases: Readonly<Record<string, string>>;
+    sharedSuite?: {writers: string[]; assigned: string[]};
+  } => {
+    const full = {acceptanceCases: cases};
+    if (!binding || !file) return full;
     const owners = orderedNodeTestOwners(file, binding.rows);
-    if (!owners || binding.task.verifyCommand !== command) return cases;
+    if (!owners || binding.task.verifyCommand !== command) return full;
     const through = owners.indexOf(binding.task);
-    if (through < 0 || through === owners.length - 1) return cases;
+    if (through < 0) return full;
     const included: [string, string][] = [];
     const assigned = new Set<number>();
+    const own: string[] = [];
     for (const [id, title] of Object.entries(cases)) {
       const criterion = binding.criteria.find(c => c.id === id);
       const index = owners.findIndex(
@@ -145,14 +153,17 @@ export function scopedTestCases(
           owner.id === criterion?.taskId &&
           owner.reqIds.includes(criterion.requirementId),
       );
-      if (index < 0) return cases;
+      if (index < 0) return full;
       assigned.add(index);
+      if (index === through) own.push(id);
       if (index <= through) included.push([id, title]);
     }
     // Only the author's title checklist is staged. The frozen suite is always run in full.
-    return assigned.size === owners.length
-      ? Object.fromEntries(included)
-      : cases;
+    if (assigned.size !== owners.length) return full;
+    return {
+      acceptanceCases: Object.fromEntries(included),
+      sharedSuite: {writers: owners.map(task => task.id), assigned: own},
+    };
   };
   return [...suites].flatMap(([key, suite]) =>
     (suite.framework === 'node' ||
@@ -165,10 +176,12 @@ export function scopedTestCases(
           {
             key,
             files: suite.files,
-            acceptanceCases:
+            ...casesFor(
               suite.framework === 'node' && suite.files.length === 1
-                ? casesFor(suite.files[0]!, suite.acceptanceCases)
-                : suite.acceptanceCases,
+                ? suite.files[0]
+                : undefined,
+              suite.acceptanceCases,
+            ),
           },
         ]
       : [],

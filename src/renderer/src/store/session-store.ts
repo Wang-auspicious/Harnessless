@@ -12,7 +12,7 @@ import type {
   ChatReasoningEffort,
   ConversationRunOptions,
 } from '../../../shared/v4-types.ts';
-import {v4Api} from '../api/v4-client.ts';
+import {invalidResponse, v4Api, V4ApiError} from '../api/v4-client.ts';
 import type {
   UnifiedThreadEventItem,
   UnifiedThreadProjection,
@@ -850,6 +850,67 @@ export class SessionStore {
 
   private readonly resolvingDecisions = new Map<string, Promise<void>>();
 
+  private async submitDecision(
+    input: ResolveChannelDecisionInput,
+    resolveApi: typeof v4Api.resolveSessionDecision,
+  ) {
+    const {
+      sessionId,
+      entryId,
+      optionId,
+      rationale,
+      label,
+      composerRun,
+      thinkingLevel,
+    } = input;
+    let entry: SessionJournalEntry | undefined;
+    try {
+      const receipt = await resolveApi(sessionId, entryId, {
+        optionId,
+        rationale,
+        label,
+        composerRun,
+        thinkingLevel,
+      });
+      if (!receipt?.ok || !receipt.entry) throw invalidResponse();
+      entry = receipt.entry;
+    } catch (error) {
+      if (
+        error instanceof V4ApiError &&
+        error.status >= 400 &&
+        error.status < 500
+      )
+        throw error;
+      // A lost response can follow a committed choice. Read the journal without resubmitting.
+      const journal = await v4Api
+        .getSessionJournal(sessionId)
+        .catch(() => null);
+      entry = journal?.entries.find(item => item.entryId === entryId);
+      if (!entry || entry.status !== 'resolved') throw error;
+    }
+    if (
+      entry?.entryId !== entryId ||
+      entry.sessionId !== sessionId ||
+      entry.kind !== 'decision_prompt' ||
+      entry.status !== 'resolved' ||
+      entry.supersededByAttemptId !== null ||
+      entry.payload?.decidedBy !== 'user' ||
+      (optionId
+        ? entry.payload.chosenOptionId !== optionId
+        : entry.payload.chosenLabel !== label.trim()) ||
+      (rationale?.trim() &&
+        String(entry.payload.rationale ?? '').trim() !== rationale.trim())
+    )
+      throw invalidResponse();
+    this.setState(
+      applySessionStoreEvent(
+        this.state,
+        {type: 'session.journal.entry', sessionId, entry},
+        this.aliasesBySession,
+      ),
+    );
+  }
+
   async resolveDecision(
     input: ResolveChannelDecisionInput,
     resolveApi: typeof v4Api.resolveSessionDecision = v4Api.resolveSessionDecision,
@@ -857,13 +918,7 @@ export class SessionStore {
     const key = JSON.stringify([input.sessionId, input.entryId]);
     const pending = this.resolvingDecisions.get(key);
     if (pending) return pending;
-    const call = resolveApi(input.sessionId, input.entryId, {
-      optionId: input.optionId,
-      rationale: input.rationale,
-      label: input.label,
-      composerRun: input.composerRun,
-      thinkingLevel: input.thinkingLevel,
-    }).then(() => undefined);
+    const call = this.submitDecision(input, resolveApi);
     this.resolvingDecisions.set(key, call);
     try {
       await call;
