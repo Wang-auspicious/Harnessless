@@ -572,6 +572,14 @@ test('a formal bootstrap cannot publish local-only builds or detach test owners 
     check(lock).join(' '),
     /1\.1\.1 cannot publish these paths: package-lock\.json/,
   );
+  const config = plan.replace(
+    'scope:index.html,',
+    'scope:index.html,playwright.config.mjs,',
+  );
+  assert.match(
+    check(config).join(' '),
+    /1\.1\.2.*playwright\.config\.mjs.*tests\/b\.spec\.mjs.*protected/i,
+  );
   const concurrent = plan.replace(
     'deps:1.1.2 scope:README.md',
     'deps:1.1.1 scope:index.html',
@@ -745,12 +753,38 @@ test('ordered Node test extensions keep all earlier checks and bind later assert
     },
     ['REQ-01', 'REQ-02'],
   );
-  const mapped = (i: number, bindings = criteria, plan = rows) =>
+  const scoped = (i: number, bindings = criteria, plan = rows) =>
     scopedTestCases(suites, command, plan[i]!.scope!, {
       rows: plan,
       task: plan[i]!,
       criteria: bindings,
-    })[0]?.acceptanceCases;
+    })[0];
+  const mapped = (i: number, bindings = criteria, plan = rows) =>
+    scoped(i, bindings, plan)?.acceptanceCases;
+  assert.deepEqual(scoped(1)?.sharedSuite, {
+    writers: ['1.2.1', '1.3.1'],
+    assigned: ['AC-01'],
+  });
+  assert.deepEqual(scoped(2)?.sharedSuite, {
+    writers: ['1.2.1', '1.3.1'],
+    assigned: ['AC-02'],
+  });
+  assert.equal(scoped(2, criteria.slice(0, 1))?.sharedSuite, undefined);
+  assert.equal(
+    scoped(
+      2,
+      criteria.map(c => ({...c, taskId: '1.3.1'})),
+    )?.sharedSuite,
+    undefined,
+  );
+  assert.equal(
+    scoped(
+      2,
+      criteria,
+      parseTasksMarkdown(markdown.replace('deps:1.2.1', 'deps:1.1.1')).tasks,
+    )?.sharedSuite,
+    undefined,
+  );
   assert.deepEqual(mapped(1), {'AC-01': 'reads frames'});
   assert.deepEqual(mapped(2), titles);
   assert.deepEqual(mapped(1, criteria.slice(0, 1)), titles);
@@ -934,6 +968,28 @@ test('a delivery manifest covers every declared suite without expanding the boot
   const qualified = Object.entries(full)
     .map(([name, cmd]) => '`scripts.' + name + '` = `' + cmd + '`')
     .join('、');
+  const list = '- ' + qualified.replaceAll('、', '\r\n- ');
+  const shortList = list.replace(' tests/ui.test.js', '');
+  for (const lead of [
+    '初始模块建立唯一 `package.json`，后续任务不得改写脚本。唯一脚本契约如下：',
+    '### 唯一脚本契约\n\n初始 T1 建立唯一 `package.json`；后续任务 MUST NOT 改写脚本。命令如下：',
+    'The required package.json scripts are:',
+  ]) {
+    assert.match(
+      compare(qualified, lead + '\n\n' + shortList).join('\n'),
+      /STALE_CONTRACT.*test:unit/,
+    );
+    assert.deepEqual(compare(qualified, lead + '\n\n' + list), []);
+  }
+  for (const lead of [
+    '可选示例：',
+    '旧版唯一脚本契约：',
+    'Required scripts example:',
+    '唯一脚本契约：\n\n### 示例',
+    '唯一脚本契约：\n\n可选方案',
+  ]) {
+    assert.deepEqual(compare(qualified, lead + '\n' + shortList), []);
+  }
   const inline =
     '首次且唯一创建 manifest，脚本一次性声明：' +
     Object.entries(full)
@@ -1074,6 +1130,17 @@ test('a delivery manifest covers every declared suite without expanding the boot
       workflow,
     );
   const broken = '第一项建立的脚本固定为：\n\n```json\n' + final;
+  const separateConfig =
+    '集成任务必须创建 `playwright.config.mjs`，并使用现有浏览器。';
+  assert.match(
+    checkManifest(separateConfig).join('\n'),
+    /SCRIPT_OWNER_CONFLICT.*playwright\.config\.mjs/,
+  );
+  assert.deepEqual(
+    checkManifest('无需创建 `playwright.config.mjs`，由测试套件配置浏览器。'),
+    [],
+  );
+  assert.deepEqual(checkManifest('Playwright 配置由集成任务负责。'), []);
   assert.match(
     checkManifest(broken).join('\n'),
     /SCRIPT_OWNER_CONFLICT.*JSON.*14\b/,

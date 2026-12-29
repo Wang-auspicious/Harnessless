@@ -3,6 +3,7 @@ import {
   inheritDraftCoverage,
   acceptancePlanBlock,
   acceptanceResolutions,
+  draftDiagnostic,
   disputedChecks,
 } from '../../src/main/spec-workflow/acceptance-draft.ts';
 import {sha256Canonical} from '../../src/main/core/canonical-json.ts';
@@ -684,6 +685,58 @@ test('source decisions, atomic coverage and evidence are bound to the original p
         verdict: 'OK' as const,
       },
     };
+    const formalDraft = {
+      ...reviewed,
+      triage: {...reviewed.triage, tier: 'T3' as const},
+      reviewRounds: [upstream],
+      critiqueFindings: [],
+      acceptancePlan: undefined,
+    };
+    const checkDraft = (fields: object) =>
+      draftDiagnostic(formalDraft, [
+        ...spec,
+        {
+          file: prefix + 'tasks.md',
+          content: [
+            '- [ ] **T1** Reserve <!-- id:T1 deps:- owner:core-builder scope:package.json,src/queue.mjs,tests/queue.test.mjs req:REQ-01 spec:tasks/T1.md verify:node --test tests/queue.test.mjs -->',
+            '- [ ] **T2** Persist <!-- id:T2 deps:T1 owner:core-builder scope:src/store.mjs,tests/store.test.mjs req:REQ-01 spec:tasks/T2.md verify:node --test tests/store.test.mjs -->',
+          ].join('\n'),
+        },
+        {
+          file: prefix + 'tasks/T1.md',
+          content: 'T1 REQ-01 node --test tests/queue.test.mjs',
+        },
+        {
+          file: prefix + 'tasks/T2.md',
+          content: 'T2 REQ-01 node --test tests/store.test.mjs',
+        },
+        {
+          file: testFile,
+          content:
+            'node --test tests/queue.test.mjs\n' +
+            content.replace(
+              JSON.stringify(w.acceptancePlan),
+              JSON.stringify({
+                ...w.acceptancePlan,
+                criteria: [{...w.acceptancePlan.criteria[0], ...fields}],
+              }),
+            ),
+        },
+      ]);
+    const diagnostic = checkDraft({taskCommand: 'npm test', tableCheck: false});
+    assert.equal(diagnostic?.errorCode, 'UNSUPPORTED_FIELD');
+    assert.deepEqual(diagnostic?.invalidFields, [
+      {field: 'criteria[0].taskCommand', reason: 'unsupported_field'},
+      {field: 'criteria[0].tableCheck', reason: 'expected_object'},
+    ]);
+    assert.deepEqual(diagnostic?.missingTests, [
+      {file: 'tests/store.test.mjs', framework: 'node', tasks: ['T2']},
+    ]);
+    assert.equal(
+      checkDraft({tableCheck: false})?.fieldPath,
+      'criteria[0].tableCheck',
+    );
+    assert.equal(checkDraft({})?.errorCode, 'INCOMPATIBLE_EXECUTION');
     const jointDraft = {
       ...reviewed,
       critiqueFindings: [testFinding],
@@ -734,6 +787,77 @@ test('source decisions, atomic coverage and evidence are bound to the original p
         reviewRounds: [completed],
         critiqueFindings: [disputed],
       };
+      const ownerDraft = (command: string) => ({
+        ...initial,
+        critiqueFindings: [
+          {
+            ...disputed,
+            contract: {...disputed.contract, owner: 'core-builder'},
+          },
+        ],
+        reviewRounds: [
+          {
+            ...completed,
+            baseline: [
+              ...completed.baseline,
+              {
+                ...plan,
+                content: plan.content.replace(
+                  'verify:node --test',
+                  'verify:' + command,
+                ),
+              },
+              {file: prefix + 'tasks/T1.md', content: 'T1 REQ-01 ' + command},
+            ],
+          },
+        ],
+      });
+      const assigned = ownerDraft('node --test tests/queue.test.mjs');
+      assert.deepEqual(
+        [...disputedChecks(assigned)],
+        role === 'qa' ? [['AC-01', 'REQ-01']] : [],
+      );
+      assert.equal(
+        disputedChecks(ownerDraft('node --test tests/other.test.mjs')).size,
+        0,
+      );
+      if (role === 'qa') {
+        const malformed = {
+          ...assigned,
+          acceptancePlan: {
+            ...w.acceptancePlan,
+            criteria: [
+              ...w.acceptancePlan.criteria,
+              ...w.acceptancePlan.criteria,
+            ],
+          },
+        };
+        assert.equal(
+          disputedChecks({
+            ...malformed,
+            reviewRounds: [
+              {
+                ...assigned.reviewRounds[0]!,
+                acceptanceDigest: acceptanceReviewDigest(malformed),
+              },
+            ],
+          }).size,
+          0,
+        );
+        assert.throws(
+          () => acceptanceRevision(assigned, content)!.render(patch),
+          /machine assertions.*AC-01/,
+        );
+        assert.equal(
+          disputedChecks({
+            ...assigned,
+            reviewRounds: [
+              {...assigned.reviewRounds[0]!, panelComplete: false},
+            ],
+          }).size,
+          0,
+        );
+      }
       for (const draft of [
         initial,
         {...initial, reviewRounds: [completed, upstream]},
