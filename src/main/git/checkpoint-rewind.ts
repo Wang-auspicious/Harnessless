@@ -7,14 +7,15 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname, isAbsolute, join, relative, resolve} from 'node:path';
 import {promisify} from 'node:util';
 import {ForgeError} from '../../shared/errors.ts';
+import {sameWorkspacePath} from '../persistence/workspace-path.ts';
 import {resolveCustomSpecRoot} from '../spec-workflow/brownfield-onboarder.ts';
+import {detectGitRepository} from '../spec-workflow/spec-history-snapshot.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -36,17 +37,7 @@ async function gitC(
   args: readonly string[],
   env?: NodeJS.ProcessEnv,
 ): Promise<string> {
-  const {stdout} = await execFileAsync(
-    'git',
-    ['-C', repoPath, '-c', 'core.quotepath=false', ...args],
-    {
-      timeout: 20_000,
-      maxBuffer: 16 * 1024 * 1024,
-      windowsHide: true,
-      env: env ?? process.env,
-    },
-  );
-  return stdout.trim();
+  return (await gitCRaw(repoPath, args, env)).trim();
 }
 
 async function gitCRaw(
@@ -56,7 +47,7 @@ async function gitCRaw(
 ): Promise<string> {
   const {stdout} = await execFileAsync(
     'git',
-    ['-C', repoPath, '-c', 'core.quotepath=false', ...args],
+    ['-C', repoPath, '--git-dir=.git', '-c', 'core.quotepath=false', ...args],
     {
       timeout: 20_000,
       maxBuffer: 16 * 1024 * 1024,
@@ -87,7 +78,9 @@ export async function restoreSingleTaskFileScope(input: {
       'At least one scoped file path is required.',
     );
   }
+  await assertWorktreeRoot(input.repoPath);
   await gitC(input.repoPath, [
+    '--literal-pathspecs',
     'checkout',
     input.targetSha,
     '--',
@@ -112,6 +105,7 @@ export async function rewindPhaseBarrierCheckpoint(input: {
   readonly repoPath: string;
   readonly targetSha: string;
 }): Promise<PhaseBarrierRewindResult> {
+  await assertWorktreeRoot(input.repoPath);
   const prevHead = await gitC(input.repoPath, ['rev-parse', 'HEAD']);
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const backupRef = `refs/harnessless-backup/${stamp}`;
@@ -209,24 +203,38 @@ function sanitizeRelativePaths(paths: readonly string[]): string[] {
   return [...unique];
 }
 
-function resolveGitDirSync(repoPath: string): string | null {
-  const dotGit = join(repoPath, '.git');
-  if (!existsSync(dotGit)) return null;
-  try {
-    const st = statSync(dotGit);
-    if (st.isDirectory()) return dotGit;
-    if (st.isFile()) {
-      const text = readFileSync(dotGit, 'utf8').trim();
-      const match = /^gitdir:\s*(.+)$/i.exec(text);
-      if (match?.[1]) {
-        const rawDir = match[1].trim();
-        return isAbsolute(rawDir) ? rawDir : resolve(repoPath, rawDir);
-      }
-    }
-  } catch {
-    return null;
+function checkpointGitDirectory(repoPath: string) {
+  const {gitDir, commonDir} = detectGitRepository(repoPath);
+  if (!gitDir || !commonDir) return;
+  const linked = !sameWorkspacePath(gitDir, commonDir);
+  if (linked) {
+    const backLink = join(gitDir, 'gitdir');
+    if (
+      !existsSync(backLink) ||
+      !sameWorkspacePath(
+        resolve(gitDir, readFileSync(backLink, 'utf8').trim()),
+        join(repoPath, '.git'),
+      )
+    )
+      return;
   }
-  return null;
+  return {gitDir, linked};
+}
+
+async function assertWorktreeRoot(repoPath: string) {
+  const git = repoPath.trim() && checkpointGitDirectory(repoPath);
+  if (
+    !git ||
+    !sameWorkspacePath(
+      repoPath,
+      await gitC(repoPath, ['rev-parse', '--show-toplevel']),
+    )
+  )
+    throw new ForgeError(
+      'VALIDATION_ERROR',
+      'Git checkpoint operations require the selected worktree root.',
+    );
+  return git;
 }
 
 function resolveExternalSnapshotBase(
@@ -244,7 +252,7 @@ function resolveExternalSnapshotBase(
 function resolveMetadataPath(options: ExecutionCheckpointStoreOptions): string {
   if (options.metadataPath) return resolve(options.metadataPath);
   const absRepo = resolve(options.repoPath);
-  const gitDir = resolveGitDirSync(absRepo);
+  const gitDir = checkpointGitDirectory(absRepo)?.gitDir;
   if (gitDir) {
     return join(gitDir, 'harnessless', 'checkpoints.json');
   }
@@ -295,15 +303,6 @@ function writeCheckpointMetadata(
   mkdirSync(dirname(metadataPath), {recursive: true});
   const payload: CheckpointMetadataFile = {version: 1, records};
   writeFileSync(metadataPath, JSON.stringify(payload, null, 2) + '\n', 'utf8');
-}
-
-async function isGitWorkTree(repoPath: string): Promise<boolean> {
-  try {
-    const out = await gitC(repoPath, ['rev-parse', '--is-inside-work-tree']);
-    return out === 'true';
-  } catch {
-    return false;
-  }
 }
 
 function makeGitEnv(tempIndexPath: string): NodeJS.ProcessEnv {
@@ -478,6 +477,8 @@ export function getExecutionCheckpoint(
 export async function captureExecutionCheckpoint(
   input: CaptureExecutionCheckpointInput,
 ): Promise<ExecutionCheckpointRecord> {
+  if (!input.repoPath.trim())
+    throw new ForgeError('VALIDATION_ERROR', 'A workspace path is required.');
   const repoPath = resolve(input.repoPath);
   const checkpointId = input.checkpointId.trim();
   if (!checkpointId) {
@@ -503,13 +504,14 @@ export async function captureExecutionCheckpoint(
   const kind: ExecutionCheckpointKind = input.kind ?? 'task';
 
   let record: ExecutionCheckpointRecord;
-  if (await isGitWorkTree(repoPath)) {
+  if (existsSync(join(repoPath, '.git'))) {
+    const {linked} = await assertWorktreeRoot(repoPath);
     const {commitSha, files} = await snapshotGitWorkingTreeToCommit({
       repoPath,
       message: `harnessless checkpoint ${checkpointId}: ${label}`,
       excludeRelPaths,
     });
-    const gitRef = `refs/harnessless-checkpoints/${safeId}`;
+    const gitRef = `${linked ? 'refs/worktree' : 'refs'}/harnessless-checkpoints/${safeId}`;
     await gitC(repoPath, ['update-ref', gitRef, commitSha]);
     record = {
       checkpointId,
@@ -562,6 +564,8 @@ export async function captureExecutionCheckpoint(
 export async function rewindExecutionCheckpoint(
   input: RewindExecutionCheckpointInput,
 ): Promise<ExecutionCheckpointRewindResult> {
+  if (!input.repoPath.trim())
+    throw new ForgeError('VALIDATION_ERROR', 'A workspace path is required.');
   const repoPath = resolve(input.repoPath);
   const checkpointId = input.checkpointId.trim();
   if (!checkpointId && !input.targetSha?.trim()) {
@@ -604,12 +608,19 @@ export async function rewindExecutionCheckpoint(
   }
 
   const stamp = `${new Date().toISOString().replace(/[:.]/g, '-')}-${randomUUID().slice(0, 6)}`;
-  const useGit =
-    record?.mode === 'git' || (!record && (await isGitWorkTree(repoPath)));
+  if (record && !sameWorkspacePath(record.repoPath, repoPath))
+    throw new ForgeError(
+      'VALIDATION_ERROR',
+      'Checkpoint belongs to a different workspace.',
+    );
+  const useGit = record
+    ? record.mode === 'git'
+    : !!input.targetSha?.trim() || existsSync(join(repoPath, '.git'));
 
   if (useGit) {
+    await assertWorktreeRoot(repoPath);
     const targetRef =
-      record?.gitRef || record?.gitSha || input.targetSha?.trim() || '';
+      record?.gitSha || record?.gitRef || input.targetSha?.trim() || '';
     if (!targetRef) {
       throw new ForgeError(
         'VALIDATION_ERROR',
