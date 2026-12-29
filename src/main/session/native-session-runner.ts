@@ -78,6 +78,7 @@ import {
   draftDocumentWorkflow,
   pendingTaskRevision,
   newDraftRejection,
+  pendingReviewStage,
   reviewResumePoint,
   verifiedPlanningStep,
   reviewNeedsDiagnosis,
@@ -3511,10 +3512,19 @@ export class NativeSessionRunner {
           return;
         return chiefReviewRequest(wf)?.dispatch;
       };
-      const reviewStop = (wf: RequirementSpecWorkflow) => {
+      const reviewStop = (wf: RequirementSpecWorkflow, forReview = false) => {
         const choice = repairDecision(wf);
         if (choice === 'pending' || choice === 'pause') return choice;
         const hold = reviewHold(wf);
+        if (
+          hold === 'explicit_limit' &&
+          forReview &&
+          this.getSpecWorkflows?.()?.canCompleteReceipt(
+            wf,
+            pendingReviewStage(wf),
+          )
+        )
+          return;
         if (hold === 'explicit_limit' || hold === 'recovery_window')
           return hold;
         if (
@@ -3525,16 +3535,7 @@ export class NativeSessionRunner {
         if (hold && !chiefDispatch(wf)) return hold;
       };
       const checkRepair = (wf: RequirementSpecWorkflow, forReview = false) => {
-        const reason = reviewStop(wf);
-        if (
-          reason === 'explicit_limit' &&
-          forReview &&
-          this.getSpecWorkflows?.()?.canCompleteReceipt(
-            wf,
-            wf.reviewRounds.at(-1)?.reviewStage,
-          )
-        )
-          return;
+        const reason = reviewStop(wf, forReview);
         if (reason)
           throw Error(
             'Review held: ' +
@@ -3873,7 +3874,7 @@ export class NativeSessionRunner {
         if (
           reason === 'explicit_limit' &&
           last &&
-          service.canCompleteReceipt(workflow, last.reviewStage)
+          service.canCompleteReceipt(workflow, pendingReviewStage(workflow))
         )
           return {
             ...decision,
@@ -3881,7 +3882,7 @@ export class NativeSessionRunner {
               tool: 'spec_workflow_run',
               action: 'review',
               workflowId: workflow.id,
-              reviewStage: last.reviewStage,
+              reviewStage: pendingReviewStage(workflow),
               instruction:
                 'Only complete the independent receipt for this exact snapshot. The revision limit prohibits further edits.',
             },
@@ -5525,6 +5526,15 @@ export class NativeSessionRunner {
               const ruling = reviewed.reviewRounds.at(-1)?.chiefDecision;
               const awaitingChief =
                 repair.draftDispatch && 'reviewDigest' in repair.draftDispatch;
+              const receiptOnly =
+                'recheckDispatch' in repair &&
+                !!repair.recheckDispatch &&
+                reviewStop(reviewed) === 'explicit_limit'
+                  ? repair.recheckDispatch
+                  : undefined;
+              const directive = awaitingChief
+                ? 'Use draftDispatch now. You are the final technical decision maker. Review the current files and rule once, grouping duplicate objections.'
+                : receiptOnly?.instruction;
               const returnToAuthors =
                 action === 'review' &&
                 (publishedDraftId === reviewed.id ||
@@ -5599,8 +5609,8 @@ export class NativeSessionRunner {
                         : undefined,
                     summary: f.summary,
                   })),
-                nextStep: awaitingChief
-                  ? 'Use draftDispatch now. You are the final technical decision maker. Review the current files and rule once, grouping duplicate objections.'
+                nextStep: directive
+                  ? directive
                   : ruling?.verdict === 'repair'
                     ? 'Follow the chief decision. Repair only the listed defects, register and recheck once.'
                     : budgetPause
@@ -5641,7 +5651,7 @@ export class NativeSessionRunner {
                 !pendingReviewDecision &&
                 (returnToAuthors ||
                   (progressLocalWork &&
-                    (awaitingChief ||
+                    (directive ||
                       action === 'adjudicate' ||
                       receipt?.outcome === 'approved')))
               ) {
@@ -7598,7 +7608,7 @@ export class NativeSessionRunner {
                   wf.status,
                 ) ||
                 !requestedDelivery(this.store.db, wf, post.id) ||
-                reviewStop(wf)
+                reviewStop(wf, true)
               )
                 return '';
               const round = reviewResumePoint(wf, entries);
@@ -7794,7 +7804,7 @@ export class NativeSessionRunner {
           executionCurrent() &&
           scoped()(wf) &&
           availableWorkflow(wf) &&
-          !reviewStop(wf) &&
+          !reviewStop(wf, true) &&
           requestedDelivery(this.store.db, wf, post.id);
         let resumedProvider = false;
         const invokeNativeTurn = async (
@@ -8248,7 +8258,9 @@ export class NativeSessionRunner {
                   !resumed.freezeManifest &&
                   resumed.reviewRounds.at(-1)?.outcome === 'approved' &&
                   (resumed.status === 'drafting' ||
-                    resumed.status === 'awaiting_human') &&
+                    resumed.status === 'awaiting_human' ||
+                    (resumed.status === 'changes_requested' &&
+                      mayContinuePlanning(resumed))) &&
                   !pendingDecisions().length
                 ? resumed
                 : undefined;
@@ -8435,6 +8447,7 @@ export class NativeSessionRunner {
                 status: planning.status,
                 latestReview: planning.reviewRounds.at(-1)?.round,
                 ...(planning.reviewRounds.at(-1)?.outcome === 'approved' &&
+                planning.status !== 'changes_requested' &&
                 progressLocalWork
                   ? {
                       localTasks: localTaskStatus(planning).filter(

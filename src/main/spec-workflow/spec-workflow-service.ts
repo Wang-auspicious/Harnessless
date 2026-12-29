@@ -117,8 +117,11 @@ import {
   checkDraftDocument,
   draftDocumentAuthor,
   draftInputs,
+  jointReceiptDue,
+  pendingReviewStage,
   requestedDraftFindings,
   reviewHold,
+  revisionLimitReached,
   reviewContent,
   verifiedReviewProgress,
 } from './draft-document-gate.ts';
@@ -841,18 +844,25 @@ export class SpecWorkflowService {
   private assertRevisionAllowed(
     wf: RequirementSpecWorkflow,
     completingReceipt = false,
+    target?: SpecReviewRound['reviewStage'],
   ) {
     const last = wf.reviewRounds.at(-1);
-    if (!last || wf.freezeManifest || last.outcome === 'approved') return;
+    if (!last || wf.freezeManifest) return;
     const choice =
-      wf.userInput && this.repairDecision?.(wf.userInput, wf.id, last.round);
+      last.outcome !== 'approved' &&
+      wf.userInput &&
+      this.repairDecision?.(wf.userInput, wf.id, last.round);
     if (choice === 'pending' || choice === 'pause')
       throw new ForgeError(
         'CONFLICT',
         'Review held: ' + choice + '. Preserve the original decision.',
         409,
       );
-    if (!completingReceipt && reviewHold(wf) === 'explicit_limit')
+    if (
+      !completingReceipt &&
+      (reviewHold(wf) === 'explicit_limit' ||
+        (target && revisionLimitReached(wf, target)))
+    )
       throw new ForgeError(
         'CONFLICT',
         'Explicit revision limit reached. Preserve the current review.',
@@ -862,7 +872,7 @@ export class SpecWorkflowService {
 
   compileTaskCards(workflowId: string, digest: string) {
     const wf = this.getWorkflow(workflowId);
-    this.assertRevisionAllowed(wf);
+    this.assertRevisionAllowed(wf, false, 'tasks_and_test');
     const batch = cardCompilation(wf);
     if (this.activeReviews.has(workflowId) || !batch || batch.digest !== digest)
       throw new ForgeError(
@@ -984,12 +994,20 @@ export class SpecWorkflowService {
     const wf = this.getWorkflow(workflowId);
     if (wf.freezeManifest)
       throw new ForgeError('CONFLICT', 'The draft is already frozen.', 409);
-    this.assertRevisionAllowed(wf);
+    const file = published[0];
+    this.assertRevisionAllowed(
+      wf,
+      false,
+      typeof file !== 'string'
+        ? undefined
+        : isSpecificationFile(file, 'docs/changes/' + wf.changeId + '/')
+          ? 'spec'
+          : 'tasks_and_test',
+    );
     if (
       published.length !== 1 ||
-      !listChangePackageFiles(wf.workspacePath, wf.changeId).includes(
-        published[0]!,
-      )
+      !file ||
+      !listChangePackageFiles(wf.workspacePath, wf.changeId).includes(file)
     ) {
       throw new ForgeError(
         'CONFLICT',
@@ -997,7 +1015,6 @@ export class SpecWorkflowService {
         409,
       );
     }
-    const file = published[0]!;
     const current = this.registerDraftFile(
       wf,
       file,
@@ -1374,8 +1391,9 @@ export class SpecWorkflowService {
     const last = workflow.reviewRounds.at(-1);
     if (
       !stage ||
-      last?.outcome !== 'partial' ||
-      last.reviewStage !== stage ||
+      !last ||
+      (last.outcome !== 'partial' && last.outcome !== 'approved') ||
+      pendingReviewStage(workflow) !== stage ||
       last.requirementDigest !== requirementDigest(workflow) ||
       last.acceptanceDigest !==
         (workflow.acceptancePlan === undefined
@@ -1384,8 +1402,13 @@ export class SpecWorkflowService {
     )
       return false;
     const snapshot = documents ?? reviewDocuments(workflow);
+    if (last.documentDigest !== sha256Canonical(snapshot)) return false;
+    if (last.outcome === 'approved')
+      return (
+        jointReceiptDue(workflow) &&
+        currentSpecificationApproved(workflow, snapshot)
+      );
     return (
-      last.documentDigest === sha256Canonical(snapshot) &&
       this.reviewRetry(workflow, stage, {documents: snapshot}) !== 'exhausted'
     );
   }
@@ -1520,6 +1543,11 @@ export class SpecWorkflowService {
     this.assertRevisionAllowed(
       existing,
       this.canCompleteReceipt(existing, reviewStage, documents),
+      reviewStage === 'spec' &&
+        existing.reviewRounds.findLast(r => r.reviewStage === 'spec')
+          ?.specDigest === specDigest
+        ? undefined
+        : reviewStage,
     );
     if (reviewStage === 'tasks_and_test') {
       if (!currentSpec)
@@ -3840,7 +3868,28 @@ export class SpecWorkflowService {
         'Wait for the active review receipt before revising.',
         409,
       );
-    this.assertRevisionAllowed(existing);
+    const prefix = 'docs/changes/' + existing.changeId + '/';
+    const spec = existing.reviewRounds.findLast(r => r.reviewStage === 'spec');
+    const changedSpec =
+      !existing.freezeManifest &&
+      spec?.specDigest &&
+      revisionLimitReached(existing, 'spec') &&
+      (input.bumpVersion ||
+        spec.specDigest !==
+          sha256Canonical(
+            reviewDocuments(existing, file =>
+              isSpecificationFile(file, prefix),
+            ),
+          ));
+    this.assertRevisionAllowed(
+      existing,
+      false,
+      changedSpec
+        ? 'spec'
+        : input.acceptancePlan !== undefined
+          ? 'tasks_and_test'
+          : undefined,
+    );
     if (input.acceptancePlan !== undefined) {
       if (
         !draftScope(existing) ||
@@ -3878,7 +3927,6 @@ export class SpecWorkflowService {
         400,
       );
     if (input.resolveFindings && !input.bumpVersion) {
-      const prefix = 'docs/changes/' + existing.changeId + '/';
       let approved: boolean | undefined;
       const conflicts = staleContracts(existing).filter(
         c =>
