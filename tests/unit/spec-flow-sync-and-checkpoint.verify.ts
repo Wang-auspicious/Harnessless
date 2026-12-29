@@ -15,7 +15,9 @@ import {
   captureExecutionCheckpoint,
   getExecutionCheckpoint,
   listExecutionCheckpoints,
+  restoreSingleTaskFileScope,
   rewindExecutionCheckpoint,
+  rewindPhaseBarrierCheckpoint,
 } from '../../src/main/git/checkpoint-rewind.ts';
 import {parseTasksMarkdown} from '../../src/main/orchestration/spec-task-graph.ts';
 import {
@@ -267,6 +269,113 @@ test('Git checkpoint capture and rewind restore code and OpenSpec byte-for-byte 
     assert.equal(git('rev-list', '--count', 'HEAD'), logCountBefore);
   } finally {
     rmSync(repo, {recursive: true, force: true});
+  }
+});
+
+test('a nested plain workspace cannot write checkpoints or restore files in its parent repository', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'hl-checkpoint-scope-'));
+  try {
+    const parent = join(root, 'parent');
+    const repoPath = join(parent, 'child');
+    const sibling = join(parent, 'sibling.txt');
+    const file = join(repoPath, 'code.txt');
+    const snapshotRoot = join(root, 'snapshots');
+    mkdirSync(repoPath, {recursive: true});
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-C', parent, ...args], {
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 10000,
+      }).trim();
+    git('init', '-q');
+    writeFileSync(sibling, 'original');
+    writeFileSync(file, 'initial');
+    git('add', '.');
+    git(
+      '-c',
+      'user.name=Test',
+      '-c',
+      'user.email=test@example.invalid',
+      'commit',
+      '-qm',
+      'initial',
+    );
+    const targetSha = git('rev-parse', 'HEAD');
+    writeFileSync(sibling, 'pending');
+    writeFileSync(file, 'selected');
+    const input = {repoPath, snapshotRoot, checkpointId: 'child'};
+    const captured = await captureExecutionCheckpoint(input);
+    assert.equal(captured.mode, 'snapshot');
+    assert.deepEqual(captured.trackedFiles, ['code.txt']);
+    writeFileSync(file, 'changed');
+    await rewindExecutionCheckpoint(input);
+    assert.equal(readFileSync(file, 'utf8'), 'selected');
+    await assert.rejects(
+      restoreSingleTaskFileScope({
+        repoPath,
+        targetSha,
+        filePaths: ['code.txt'],
+      }),
+      /worktree root/i,
+    );
+    await assert.rejects(
+      rewindPhaseBarrierCheckpoint({repoPath, targetSha}),
+      /worktree root/i,
+    );
+    await assert.rejects(
+      rewindExecutionCheckpoint({...input, checkpointId: '', targetSha}),
+      /worktree root/i,
+    );
+    const metadataPath = join(root, 'old.json');
+    writeFileSync(
+      metadataPath,
+      JSON.stringify({
+        version: 1,
+        records: [{...captured, mode: 'git', gitSha: targetSha}],
+      }),
+    );
+    await assert.rejects(
+      rewindExecutionCheckpoint({...input, metadataPath}),
+      /worktree root/i,
+    );
+    assert.equal(readFileSync(sibling, 'utf8'), 'pending');
+    assert.equal(readFileSync(file, 'utf8'), 'selected');
+    assert.equal(git('rev-parse', 'HEAD'), targetSha);
+    assert.equal(
+      git(
+        'for-each-ref',
+        '--format=%(refname)',
+        'refs/harnessless-checkpoints',
+        'refs/harnessless-backup',
+      ),
+      '',
+    );
+    const linked = join(root, 'linked checkout');
+    git('worktree', 'add', '-q', '--detach', linked, targetSha);
+    const primary = await captureExecutionCheckpoint({
+      repoPath: parent,
+      checkpointId: 'same',
+    });
+    const other = await captureExecutionCheckpoint({
+      repoPath: linked,
+      checkpointId: 'same',
+    });
+    assert.equal(other.mode, 'git');
+    assert.notEqual(primary.gitSha, other.gitSha);
+    assert.equal(git('rev-parse', primary.gitRef!), primary.gitSha);
+    writeFileSync(join(linked, 'sibling.txt'), 'modified');
+    await rewindExecutionCheckpoint({repoPath: linked, checkpointId: 'same'});
+    assert.equal(readFileSync(join(linked, 'sibling.txt'), 'utf8'), 'original');
+    assert.equal(readFileSync(sibling, 'utf8'), 'pending');
+    const stale = join(root, 'stale-copy');
+    mkdirSync(stale);
+    writeFileSync(join(stale, '.git'), readFileSync(join(linked, '.git')));
+    await assert.rejects(
+      captureExecutionCheckpoint({repoPath: stale, checkpointId: 'same'}),
+      /worktree root/i,
+    );
+  } finally {
+    rmSync(root, {recursive: true, force: true});
   }
 });
 

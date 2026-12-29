@@ -155,6 +155,85 @@ test('a block edit requires unique ordered whole lines in an authorized live sou
   assert.ok('reason' in split('Title', '## Plan'));
 });
 
+test('a draft may quote its entire exact range but cannot consume the retained boundary', () => {
+  const draft = 'docs/changes/calendar/design.md';
+  const quote = '5. UI integration\n6. Independent tests\n\n';
+  const through = '## Commands';
+  const source = '## Owners\n' + quote + through + '\nRun.\n';
+  const patch = (
+    from: string,
+    text = source,
+    file = draft,
+    after = '5. UI\n6. QA\n\n',
+    frozen = false,
+  ) =>
+    parseFileEdits(
+      JSON.stringify({
+        edits: [
+          {path: file, replacements: [{before: {from, until: through}, after}]},
+        ],
+      }),
+      new Map([[file, text]]),
+      false,
+      frozen,
+    );
+  for (const nl of ['\n', '\r\n']) {
+    const current = source.replaceAll('\n', nl);
+    assert.deepEqual(patch(quote, current), {
+      edits: new Map([
+        [
+          draft,
+          ['## Owners', '5. UI', '6. QA', '', through, 'Run.', ''].join(nl),
+        ],
+      ]),
+    });
+  }
+  const ambiguous = patch(quote + through);
+  assert.ok('reason' in ambiguous && ambiguous.correction);
+  assert.match(ambiguous.correction.location, /before.from/);
+  assert.equal(ambiguous.correction.literalOnly, true);
+  assert.throws(() =>
+    ambiguous.correction!.complete(
+      JSON.stringify({
+        edits: [
+          {
+            path: draft,
+            replacements: [
+              {before: {from: quote, until: through}, after: '5. UI\n'},
+            ],
+          },
+        ],
+      }),
+    ),
+  );
+  const singleLine = ambiguous.correction.complete(
+    JSON.stringify({
+      edits: [
+        {
+          path: draft,
+          replacements: [{before: '5. UI integration', after: '5. UI'}],
+        },
+      ],
+    }),
+  );
+  assert.deepEqual(parseFileEdits(singleLine, new Map([[draft, source]])), {
+    edits: new Map([[draft, source.replace('5. UI integration', '5. UI')]]),
+  });
+  for (const r of [
+    patch(quote.replace('tests', 'test')),
+    patch(quote.trimEnd()),
+    patch(quote + through),
+    patch(quote, source.replace('tests', 'test')),
+    patch(quote, source + through + '\n'),
+    patch(quote, quote + source),
+    patch(quote, source, 'src/logic.js'),
+    patch(quote, source, draft, '5. UI\n', true),
+    patch(quote, source, draft, '5. UI\n' + through + '\n'),
+    patch(quote, source, draft, '5. UI'),
+  ])
+    assert.ok('reason' in r);
+});
+
 test('draft replacement errors identify independent source differences without applying near matches', () => {
   const path = 'docs/changes/calendar/specs/reports/spec.md';
   const first = '- **REQ-02**：Keep all daily totals.';

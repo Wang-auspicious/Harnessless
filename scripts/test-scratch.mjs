@@ -8,7 +8,7 @@ import {
 } from 'node:fs';
 import {tmpdir} from 'node:os';
 import process from 'node:process';
-import {basename, isAbsolute, join, relative, sep} from 'node:path';
+import {basename, delimiter, isAbsolute, join, relative, sep} from 'node:path';
 import {isMainThread} from 'node:worker_threads';
 
 function containsWorkspace(directory) {
@@ -26,6 +26,12 @@ function isolateTestFiles() {
   const scratch = mkdtempSync(join(parent, 'hl-test-'));
   const initial = lstatSync(scratch, {bigint: true});
   for (const name of ['TMPDIR', 'TEMP', 'TMP']) process.env[name] = scratch;
+  process.env.GIT_CEILING_DIRECTORIES = [
+    scratch,
+    process.env.GIT_CEILING_DIRECTORIES,
+  ]
+    .filter(Boolean)
+    .join(delimiter);
 
   process.once('exit', () => {
     try {

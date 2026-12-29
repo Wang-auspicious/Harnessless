@@ -624,6 +624,17 @@ test('managed MCP reads and independent requests cannot revive a displaced chang
     }
     requestRead(path);
     assert.deepEqual(replies, [{action: 'accept', content: {}}]);
+    const mixed = {
+      workflowId: original.id,
+      action: 'revise',
+      recordUserInput: true,
+      bumpVersion: true,
+      extraGuidance: 'Revise the tool contract',
+    };
+    requestRead(path, 'spec_workflow_run', mixed);
+    assert.deepEqual(replies.pop(), {action: 'accept', content: {}});
+    assert.equal(permission.consume('spec_workflow_run', mixed), false);
+    assert.deepEqual(service.getWorkflow(original.id).reviewRounds, []);
     const group = {
       repoId: session.repoId,
       name: 'Draft review',
