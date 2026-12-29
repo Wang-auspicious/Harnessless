@@ -554,8 +554,34 @@ export function bootstrapTaskIssues(
 const aggregateTest = 'npm run test:unit && npm run test:e2e';
 
 type Specification = readonly {file: string; content: string}[];
-export function scriptOwnerConflict(text: string) {
+export function scriptOwnerConflict(
+  text: string,
+  declared?: ReturnType<typeof declaredScripts>,
+) {
   if (!text.includes(aggregateTest)) return;
+  if (declared?.get('test')?.has(aggregateTest)) {
+    const aliases = [...declared].filter(
+      ([name]) =>
+        /^test:[\w:-]+$/.test(name) &&
+        name !== 'test:unit' &&
+        name !== 'test:e2e',
+    );
+    if (aliases.length) {
+      const details = aliases.map(([name, values]) => {
+        const [cmd] = values;
+        return values.size === 1 &&
+          cmd &&
+          (nodeTestFiles(cmd).length || playwrightSuite(cmd))
+          ? name + ' (use ' + cmd + ' directly)'
+          : name;
+      });
+      return (
+        'SCRIPT_OWNER_CONFLICT Unsupported test aliases: ' +
+        details.join(', ') +
+        '. Remove the alias declarations and replace each caller with the direct scoped test command in the design and specification. Keep the aggregate unit and browser checks, file owners and assertions.'
+      );
+    }
+  }
   const conflict = text
     .split(/[。；;\n]/)
     .some(
@@ -597,7 +623,7 @@ export function declaredScripts(file: string, content: string) {
       /^([^\n]+)\r?\n(?:[ \t]*\r?\n)*\x60{3}json[ \t]*\r?\n([\s\S]*?)^\x60{3}[ \t]*\r?$/gim,
     )) {
       if (
-        !/(?:scripts?\b|脚本).*(?:必须|精确|固定|\b(?:must|shall|exact(?:ly)?)\b)|package\.json.*(?:首模块|首卡|初始任务).*不得(?:重写|修改|改写).*(?:manifest|脚本)/i.test(
+        !/(?:scripts?\b|脚本).*(?:必须|精确|固定|一次性(?:定义|声明)|\b(?:must|shall|exact(?:ly)?)\b)|唯一\s*(?:manifest|package\.json).*全部脚本|package\.json.*(?:首模块|首卡|初始任务).*不得(?:重写|修改|改写).*(?:manifest|脚本)/i.test(
           lead!,
         ) ||
         /示例|例如|可选|不必|无需|禁止|旧版|example|optional|deprecated|must not/i.test(
@@ -621,7 +647,8 @@ export function declaredScripts(file: string, content: string) {
           typeof e2e === 'string' &&
           playwrightSuite(e2e)
         )
-          for (const name of ['start', 'test', 'test:unit', 'test:e2e']) {
+          for (const name of Object.keys(scripts)) {
+            if (!/^(?:start|test(?::[\w:-]+)?)$/.test(name)) continue;
             if (typeof scripts[name] !== 'string') continue;
             assignScript(
               commands,
@@ -803,7 +830,7 @@ export function initialScriptIssues(
     if (!/\/(?:design|spec)\.md$/.test(file)) continue;
     const expected = declaredScripts(file, content);
     if (expected.get('test')?.has(aggregateTest)) {
-      const owner = scriptOwnerConflict(content);
+      const owner = scriptOwnerConflict(content, expected);
       if (owner && !issues.includes(owner)) issues.push(owner);
       if (!aggregate)
         issues.push(

@@ -692,6 +692,7 @@ function routineOperation(
       !only(
         'threadId',
         'instruction',
+        ...(args.readOnly === false ? ['readOnly'] : []),
         ...(tool === 'thread_steer'
           ? ['action', 'senderKind', 'senderName', 'mode']
           : []),

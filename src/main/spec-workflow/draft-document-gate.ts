@@ -1,5 +1,6 @@
 import {
   bootstrapTaskIssues,
+  declaredScripts,
   formalBootstrap,
   scriptOwnerConflict,
 } from './initial-verification.ts';
@@ -54,7 +55,7 @@ export function isDraftDocumentPath(changeId: string, path: string) {
   const prefix = 'docs/changes/' + changeId + '/';
   return (
     path.startsWith(prefix) &&
-    /^(?:(?:proposal|prd|design|tasks|test)\.md|specs\/[a-zA-Z0-9_-]+\/spec\.md|tasks\/T(?!.*\.\.)[a-zA-Z0-9_.-]+\.md)$/.test(
+    /^(?:(?:proposal|prd|design|spec|tasks|test)\.md|specs\/[a-zA-Z0-9_-]+\/spec\.md|tasks\/T(?!.*\.\.)[a-zA-Z0-9_.-]+\.md)$/.test(
       path.slice(prefix.length),
     )
   );
@@ -114,18 +115,63 @@ function revisionCount(value: string): number {
   return digit < 0 ? Number(value) : digit;
 }
 
-export function reviewContent(baseline: ReviewHistory[number]['baseline']) {
+function compactProse(text: string) {
+  return text
+    .replace(/\b(?:CRIT-R\d+-\d+|ANN-[\da-f]+)\b/gi, '')
+    .replace(/[。，；、！？]/gu, '')
+    .replace(/[.!?]+(?=\s|$)|\s/gu, '');
+}
+
+function reviewText(content: string) {
+  const literals: string[] = [];
+  const keep = (value: string) => {
+    literals.push(value);
+    return '\0';
+  };
+  let fence = '';
+  const prose = content
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map(line => {
+      const marker = /^[ \t]*(\x60{3,}|~{3,})(.*)$/.exec(line);
+      if (fence) {
+        if (marker?.[1]?.startsWith(fence) && !marker[2]?.trim()) fence = '';
+        return keep(line);
+      }
+      if (marker) {
+        fence = marker[1]!;
+        return keep(line);
+      }
+      return line.replace(
+        /\x60\x60[^\x60]*\x60\x60|\x60[^\x60]*\x60|"(?:\\.|[^"\\])*"|(?<!\w)'(?:\\.|[^'\\])*'(?!\w)|“[^“”]*”|‘[^‘’]*’/g,
+        span =>
+          /^(?:\x60|["'“‘])(?:CRIT-R\d+-\d+|ANN-[\da-f]+)(?:\x60|["'”’])$/i.test(
+            span,
+          )
+            ? span
+            : keep(span),
+      );
+    })
+    .join('\n');
+  const normalized = compactProse(prose);
+  return literals.length ? [normalized, literals] : normalized;
+}
+
+function contentDigest(
+  baseline: ReviewHistory[number]['baseline'],
+  normalize: typeof reviewText,
+) {
   if (!baseline?.length) return;
   return sha256Canonical(
     baseline.map(({file, content}) => [
       file,
-      content
-        .replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '')
-        .replace(/\b(?:CRIT-R\d+-\d+|ANN-[\da-f]+)\b/gi, '')
-        .replace(/[。，；、！？]/gu, '')
-        .replace(/[.!?]+(?=\s|$)|\s/gu, ''),
+      normalize(content.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '')),
     ]),
   );
+}
+
+export function reviewContent(baseline: ReviewHistory[number]['baseline']) {
+  return contentDigest(baseline, reviewText);
 }
 
 function rejectionHistory(rounds: ReviewHistory) {
@@ -629,10 +675,12 @@ export function draftWriterDigest(
     workflow.id,
     workflow.userInput?.digest ?? sha256Text(workflow.rawRequest),
     file,
-    reviewContent(
+    // Keep historical writer ceilings comparable across review fingerprint upgrades.
+    contentDigest(
       current === null
         ? dependencies
         : [...dependencies, {file, content: current}],
+      compactProse,
     ) ?? null,
   ]);
 }
@@ -907,7 +955,9 @@ export function draftDocumentAuthor(relative: string) {
   if (/^(?:proposal|prd)\.md$/.test(relative)) return 'pm-analyst';
   if (relative === 'test.md') return 'qa-visual-verifier';
   if (
-    /^(?:design|tasks|specs\/[\w-]+\/spec|tasks\/[\w.-]+)\.md$/.test(relative)
+    /^(?:design|tasks|spec|specs\/[\w-]+\/spec|tasks\/[\w.-]+)\.md$/.test(
+      relative,
+    )
   )
     return 'architect-lead';
   return undefined;
@@ -1074,6 +1124,7 @@ export function draftAuthorScope(
   if (!has('prd.md')) return false;
   if (path === 'design.md') return bot === 'architect-lead';
   if (workflow.triage?.requiresDesignDoc && !has('design.md')) return false;
+  if (path === 'spec.md') return has(path) && bot === 'architect-lead';
   if (path.startsWith('specs/')) return bot === 'architect-lead';
   if (pendingTaskRevision(workflow, files[0]!)) return false;
   if (
@@ -1250,7 +1301,7 @@ export function checkDraftDocument(
   const type = draftDocumentType(path);
   const errors = [...validateOpenSpecDocumentContent(text, type).errors];
   if ((type === 'spec' || type === 'design') && formalBootstrap(workflow)) {
-    const conflict = scriptOwnerConflict(text);
+    const conflict = scriptOwnerConflict(text, declaredScripts(path, text));
     if (conflict) errors.push(conflict);
   }
   const status = extractFrontmatterMap(text)?.fields.status;

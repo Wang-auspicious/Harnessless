@@ -374,10 +374,28 @@ export function renderTaskPlan(
   if (
     body.split('<!--').length !== ids.size + stages.length + 1 ||
     body.split('-->').length !== ids.size + stages.length + 1
-  )
+  ) {
+    const locations: string[] = [];
+    const check = (path: string, value: string) => {
+      if (/<!--|-->/.test(value)) locations.push(path);
+    };
+    for (const [index, stage] of stages.entries()) {
+      check('stages[' + index + '].name', stage.name);
+      for (const task of stage.tasks) {
+        for (const [key, value] of Object.entries(task)) {
+          const path = task.key + '.' + key;
+          if (typeof value === 'string') check(path, value);
+          else if (Array.isArray(value))
+            value.forEach((item, i) => check(path + '[' + i + ']', item));
+        }
+      }
+    }
     throw Error(
-      'Unexpected Markdown metadata in task fields. Return plain steps only. Remove HTML comments, task rows and Mermaid arrows. The host renders them.',
+      'Unexpected Markdown metadata in task fields: ' +
+        locations.slice(0, 12).join(', ') +
+        '. Remove embedded HTML comments and Mermaid arrows. Use deps for ordering. Preserve the direct verification commands, scripts and files. The host renders the graph.',
     );
+  }
   const text = [body, ...graph, '```', ''].join('\n');
   const parsed = parseTasksMarkdown(text, input.changeId);
   const errors = taskPlanErrors(

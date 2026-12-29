@@ -846,6 +846,23 @@ test('a delivery manifest covers every declared suite without expanding the boot
       approved(content),
     );
   assert.deepEqual(check(spec), []);
+  const unsupported = JSON.stringify({scripts: {...full, 'test:core': verify}});
+  for (const lead of [
+    '脚本在首卡 package.json 一次性定义，后续不改写脚本：',
+    '唯一 manifest 定义以下全部脚本，路径精确列出。',
+    'The final scripts must match exactly.',
+  ]) {
+    const upstream = [lead, '', '```json', unsupported, '```'].join('\n');
+    assert.match(
+      check(upstream).join('\n'),
+      /SCRIPT_OWNER_CONFLICT.*test:core.*node --test tests\/core\.test\.js/,
+    );
+    assert.deepEqual(check('可选示例：' + upstream), []);
+    assert.deepEqual(
+      check(upstream.replace(unsupported, JSON.stringify({scripts: full}))),
+      [],
+    );
+  }
   const quotedUnit = 'node --test "tests/core.test.js" "tests/ui.test.js"';
   const extraBrowser = browser + ' && npx playwright test tests/touch.spec.js';
   for (const [name, lead] of [

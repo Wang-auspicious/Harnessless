@@ -121,6 +121,33 @@ test('two distinct rejected repairs trigger diagnosis across partial receipts an
   );
 });
 
+test('a literal correction changes the rejected candidate, while prose formatting and issue relabeling do not', () => {
+  const revision = (before: string, after: string) =>
+    newDraftRejection(
+      [before, after].map((content, round) => ({
+        round: round + 1,
+        reviewStage: 'spec' as const,
+        outcome: 'changes_requested' as const,
+        documentDigest: String(round),
+        baseline: [{file: 'spec.md', content}],
+      })),
+    );
+  for (const [before, after] of [
+    ['Emit "ab".', 'Emit "a b".'],
+    ['Return `"ok"`', 'Return `"ok!"`'],
+    ['显示“完成”', '显示“完成。”'],
+    ["print('a\\'b')", "print('a\\' b')"],
+    ['```py\nif flag:\n  act()\n```', '```py\nif flag:\nact()\n```'],
+    ['~~~text\nOK\n~~~', '~~~text\nOK.\n~~~'],
+  ] as const)
+    assert.equal(revision(before, after), true, before);
+  assert.equal(
+    revision('CRIT-R2-1  请显示 "abc"。', 'CRIT-R4-2 请显示 "abc"！'),
+    false,
+  );
+  assert.equal(revision('Check `abc`!', 'Check  `abc`.'), false);
+});
+
 test('draft transport normalizes only flat header keys and preserves dependency items and Markdown bytes', () => {
   const doc =
     '---\r\nid: one\r\n type: spec\r\ndepends_on:\r\n  - prd@1.0.0\r\n---\r\n  type: literal example\r\n';
@@ -567,6 +594,12 @@ test('structured task plans preserve dependencies and compile only unfinished, a
   first.deps.push('draw');
   assert.throws(render, /cycle/);
   first.deps.pop();
+  first.steps.push('Diagram: parse --> draw');
+  second.steps.push('<!-- owner:other -->');
+  assert.throws(render, /parse\.steps\[1\].*draw\.steps\[1\]/);
+  first.steps.pop();
+  second.steps.pop();
+  assert.equal(render().includes('Diagram:'), false);
   second.scope = ['../outside'];
   assert.throws(
     render,
