@@ -4,7 +4,11 @@ import {
   formalBootstrap,
   scriptContract,
 } from './initial-verification.ts';
-import {extractAtoms, sourceMapRepair} from './requirement-trace.ts';
+import {
+  draftSourceIssues,
+  extractAtoms,
+  sourceMapRepair,
+} from './requirement-trace.ts';
 import {
   backgroundPlanIssues,
   compactCardIssues,
@@ -893,9 +897,7 @@ export function nextDraftDocument(workflow: RequirementSpecWorkflow) {
       return {
         botId: 'pm-analyst',
         file: 'prd.md',
-        issues: result.issues
-          .slice(0, 12)
-          .map(i => [i.code, i.source, i.detail].join(' ')),
+        issues: draftSourceIssues(result.issues).map(row => row.join(' ')),
       };
   }
   if (workflow.triage?.requiresDesignDoc && !files.includes('design.md'))
@@ -1462,9 +1464,9 @@ export function checkDraftDocument(
   ].map(message => path + ' · ' + message);
   if (workflow?.userInput && type === 'prd')
     failures.push(
-      ...extractAtoms(workflow, text)
-        .issues.slice(0, 12)
-        .map(i => [i.code, i.source, i.detail].join(' ')),
+      ...draftSourceIssues(extractAtoms(workflow, text).issues).map(row =>
+        row.join(' '),
+      ),
     );
   return failures;
 }

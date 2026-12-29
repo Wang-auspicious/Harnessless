@@ -18,7 +18,7 @@ const decisions =
 export const extractionInstructions = [
   'Link each registered requirement to a real source clause. Preserve suggestions as may or should, even when the heading uses context. Keep literal project paths intact, including digits in filenames. Source and requirement IDs do not count as numbers in the statement.',
   'PM: In prd.md include exactly one fenced source-map block. Use every nonblank source line ID given in Business request. One row per independently verifiable obligation, repeat the line ID for independent subconditions. Split a list of invalid inputs or prohibited outcomes into individually testable rows under the same REQ-ID. Shared constraints can have multiple rows, one per applicable REQ-ID. A prohibition gets a separate prohibit row. Write in the user language except literal schema fields and identifiers. Keep the same row order on revision.',
-  'Inside the source-map fence every active row has four mandatory fields: S1.3 REQ-01 must normalized obligation (replace with real line and registered ID, even for engineering constraints). Use must, prohibit, should, may, not EARS syntax inside this fence. Optional type suffix e.g. must:interaction. Keep numeric limits, sets, units, defaults, polarity, ordering and flexible qualifications intact. Do not reproduce private user text.',
+  'Inside the source-map fence every active row has four space-separated fields, e.g. S1.3 REQ-01 must normalized obligation (replace with the real line and registered ID, even for engineering constraints). Use must, prohibit, should or may. An optional type suffix still needs a separate statement, e.g. S1.3 REQ-01 must:interaction show feedback. Keep numeric limits, sets, units, defaults, polarity, ordering and flexible qualifications intact. Do not reproduce private user text.',
   'Skip blank lines entirely. Never give them context rows or shift later IDs to fill gaps. For a nonblank heading use Sx.y context rationale with its actual ID. For a superseded or excluded clause only use S1.5 replaced S2.1 rationale OR S1.5 excluded S2.1 rationale (requires an explicit later user decision). Mark unresolved contradictions with S1.6 conflict question. All active registered IDs also appear in the PRD narrative. This block is an index, not a separate task list.',
 ].join(' ');
 export const sourceTestInstructions =
@@ -75,6 +75,32 @@ function draftIndexSyntax(prd: string) {
   return prd.replace(block, whole => whole.replace(emptyType, '$1'));
 }
 
+function groupSourceIssues(issues: readonly Issue[]) {
+  const output: Issue[] = [];
+  const groups = new Map<string, Issue>();
+  for (const issue of issues) {
+    if (issue.target !== 'prd.md' || !/^S\d+\.\d+$/.test(issue.source)) {
+      output.push(issue);
+      continue;
+    }
+    const key = issue.code + '\n' + issue.detail;
+    const group = groups.get(key);
+    if (group) group.source += ', ' + issue.source;
+    else {
+      const first = {...issue};
+      groups.set(key, first);
+      output.push(first);
+    }
+  }
+  return output;
+}
+
+export function draftSourceIssues(issues: readonly Issue[]) {
+  return groupSourceIssues(issues)
+    .slice(0, 12)
+    .map(i => [i.code, i.source, i.detail]);
+}
+
 export function sourceMapRepair(w: Workflow, prd: string) {
   const probe = draftIndexSyntax(prd);
   const {lines, issues} = extractAtoms(w, probe);
@@ -84,10 +110,7 @@ export function sourceMapRepair(w: Workflow, prd: string) {
     sourceIds: lines.map(l => l.id),
     requirements: w.requirements.map(r => r.reqId),
     needsDecision: issues.some(i => i.code === 'SOURCE_CONFLICT'),
-    afterSyntaxFix:
-      probe !== prd
-        ? issues.slice(0, 12).map(i => [i.code, i.source, i.detail])
-        : undefined,
+    afterSyntaxFix: probe !== prd ? draftSourceIssues(issues) : undefined,
   };
 }
 
@@ -259,8 +282,10 @@ export function extractAtoms(w: Workflow, prd: string) {
         issue(
           'ATOM_SCHEMA',
           id,
-          'Use Sx.y <registered REQ-ID> must|prohibit|should|may <statement>. No trailing colon. A typed modality needs a type, e.g. must:interaction. IDs: ' +
-            [...registered].join(', '),
+          mode === 'context'
+            ? 'Use Sx.y context reason without a REQ-ID only for pure context. Keep actual obligations as active rows. Never add a context row beside an active obligation for the same source.'
+            : 'Use Sx.y <registered REQ-ID> must|prohibit|should|may <statement>. Separate the statement with a space, never a colon. A typed modality such as must:interaction also needs a separate statement. IDs: ' +
+                [...registered].join(', '),
         );
         continue;
       }
@@ -302,7 +327,7 @@ export function extractAtoms(w: Workflow, prd: string) {
   const unexplained = missing.filter(id => !issues.some(i => i.source === id));
   if (unexplained.length)
     issue('SOURCE_OMISSION', unexplained[0]!, unexplained.join(', '));
-  if (!atoms.length)
+  if (!atoms.length && !issues.length)
     issue('EMPTY_EXTRACTION', 'prd.md', 'No active obligations.');
   if (w.userInput && !issues.length) {
     const linked = new Set(atoms.map(a => a.requirement));
@@ -426,6 +451,10 @@ export function traceInputs(
       ?.content ?? '';
   const extracted = extractAtoms(w, get('prd.md'));
   const {issues, atoms, dispositions, prd, lines, counted} = extracted;
+  // A malformed subcondition can shift the U identifiers on its own source line.
+  const invalidRows = new Set(
+    issues.filter(i => i.code === 'ATOM_SCHEMA').map(i => i.source),
+  );
   const specs = docs.filter(
     d =>
       d.file.startsWith('docs/changes/' + w.changeId + '/') &&
@@ -509,6 +538,7 @@ export function traceInputs(
       new Set(refs).size !== refs.length ||
       refs.some(
         ref =>
+          !invalidRows.has(ref.replace(/^U(\d+\.\d+)\.\d+$/, 'S$1')) &&
           !atoms.some(
             a =>
               a.requirement === c.requirementId &&
@@ -526,8 +556,10 @@ export function traceInputs(
   const rows = atoms.map(a => {
     const req = requirements.find(r => r.id === a.requirement)!;
     const assigned = tasks.filter(t => t.reqIds.includes(req.id));
+    const stable = !invalidRows.has(a.source);
     const checks = criteria.filter(
       c =>
+        stable &&
         c.requirementId === req.id &&
         c.required &&
         assigned.some(t => t.id === c.taskId) &&
@@ -559,7 +591,7 @@ export function traceInputs(
           'tasks.md',
           'Bind ' + req.id + ' to a task and its task card.',
         );
-      if (!cases.length)
+      if (stable && !cases.length)
         issue(
           'NO_ASSERTION',
           a.id,
@@ -658,7 +690,7 @@ export function requireTrace(
   if (trace.issues.length) {
     const diagnostic = {
       errorCode: 'REQUIREMENT_TRACE',
-      issues: trace.issues.slice(0, 15),
+      issues: groupSourceIssues(trace.issues).slice(0, 15),
       count: trace.issues.length,
       recoverable: true,
       suggestedRepair:

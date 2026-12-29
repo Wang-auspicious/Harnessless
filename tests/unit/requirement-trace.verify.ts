@@ -18,6 +18,7 @@ import {
   recordAnnotationReview,
 } from '../../src/main/spec-workflow/doc-review-annotations.ts';
 import {
+  bindInput,
   requestedDelivery,
   repairConfirmation,
 } from '../../src/main/spec-workflow/user-input.ts';
@@ -167,6 +168,61 @@ test('source decisions, atomic coverage and evidence are bound to the original p
     assert.equal(normalizeSourceLabels(next, incomplete), incomplete);
     assert.equal(normalizeSourceLabels(next, ambiguous), ambiguous);
     const file = 'docs/changes/audit/prd.md';
+    const bulk = {
+      ...next,
+      rawRequest: Array.from({length: 25}, (_, i) => '保留记录 ' + i).join(
+        '\n',
+      ),
+      userInput: undefined,
+    };
+    const bound = {
+      ...bulk,
+      userInput: bindInput(host.store.db, bulk, await post(bulk.rawRequest)),
+    };
+    const ids = bulk.rawRequest.split('\n').map((_, i) => 'S1.' + (i + 1));
+    const malformedRows = [
+      ...ids.map(id => id + ' REQ-01 must:保留记录'),
+      'S1.25 REQ-01 context 插入的标题',
+    ].join('\n');
+    const rejectedMap = prd(malformedRows);
+    const indexFailures = checkDraftDocument(
+      file,
+      rejectedMap,
+      undefined,
+      bound,
+    ).filter(line => line.startsWith('ATOM_SCHEMA'));
+    assert.deepEqual(
+      indexFailures.map(line => line.match(/S\d+\.\d+/g)),
+      [ids, ['S1.25']],
+    );
+    const afterFenceRepair = draftCorrection(
+      bound,
+      file,
+      rejectedMap.replace('```source-map', '```text'),
+      ['SOURCE_MAP'],
+    )?.sourceMap?.afterSyntaxFix;
+    assert.deepEqual(
+      afterFenceRepair?.map(([code, source]) => [
+        code,
+        source?.match(/S\d+\.\d+/g),
+      ]),
+      [
+        ['ATOM_SCHEMA', ids],
+        ['ATOM_SCHEMA', ['S1.25']],
+      ],
+    );
+    assert.equal(normalizeSourceLabels(bound, rejectedMap), rejectedMap);
+    const typed = ids.map((id, i) => id + ' REQ-01 must:storage 保留记录 ' + i);
+    assert.deepEqual(extractAtoms(bound, prd(typed.join('\n'))).issues, []);
+    assert.equal(
+      draftCorrection(
+        bound,
+        file,
+        prd(malformedRows + '\nS1.2 conflict 需要人选择'),
+        indexFailures,
+      ),
+      undefined,
+    );
     const mapErrors = extractAtoms(next, incomplete).issues.map(i => i.code);
     assert.deepEqual(
       draftCorrection(next, file, incomplete, mapErrors)?.sourceMap
@@ -318,6 +374,38 @@ test('source decisions, atomic coverage and evidence are bound to the original p
       content,
     }));
     const w = map(['S1.1', 'S1.2']);
+    const withMap = (raw: string) =>
+      docs.map(d => (d.file === file ? {...d, content: prd(raw)} : d));
+    const broken = withMap(
+      lines.replace('must reserve', 'must:reserve:invalid'),
+    );
+    const shifted = withMap(
+      lines.replace('prohibit export', 'prohibit:export:bad'),
+    );
+    const traceErrors = (snapshot: typeof docs, ...sources: string[]) =>
+      traceInputs(map(sources), snapshot, 'tasks_and_test').issues.map(
+        i => i.code,
+      );
+    assert.deepEqual(traceErrors(broken, 'S1.1', 'S1.2'), ['ATOM_SCHEMA']);
+    assert.deepEqual(traceErrors(broken, 'U1.1.1', 'S1.2', 'S1.99'), [
+      'ATOM_SCHEMA',
+      'INVALID_SOURCE_LINK',
+    ]);
+    assert.deepEqual(traceErrors(shifted, 'S1.1', 'U1.2.2'), ['ATOM_SCHEMA']);
+    assert.deepEqual(traceErrors(shifted, 'U1.2.2'), [
+      'ATOM_SCHEMA',
+      'NO_ASSERTION',
+    ]);
+    assert.deepEqual(
+      traceInputs(map(['S1.1', 'U1.2.1']), shifted, 'tasks_and_test').rows.map(
+        row => row.criteria,
+      ),
+      [['AC-01'], []],
+    );
+    assert.throws(
+      () => requireTrace(map(['S1.1', 'U1.2.2']), shifted, 'tasks_and_test'),
+      /ATOM_SCHEMA/,
+    );
     const plan = docs.find(d => d.file.endsWith('/tasks.md'))!;
     const uncovered = (content: string) =>
       checkDraftDocument(plan.file, content, [], split).filter(s =>
