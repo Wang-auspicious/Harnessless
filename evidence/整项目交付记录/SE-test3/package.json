@@ -1,0 +1,16 @@
+{
+  "name": "study-task-manager",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node scripts/serve.mjs",
+    "test": "node --test tests/*.test.mjs && playwright test tests/app.spec.mjs --workers=1 --reporter=list"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.58.0"
+  }
+}

@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>学习任务管理</title>
+  <link rel="stylesheet" href="./src/styles.css">
+  <script type="module" src="./src/app.js"></script>
+</head>
+<body>
+  <header>
+    <h1>学习任务管理</h1>
+    <button id="theme-toggle" type="button" aria-pressed="false">深色模式</button>
+    <p id="theme-notice" role="status"></p>
+  </header>
+  <main>
+    <p id="storage-error" role="alert"></p>
+    <p id="feedback" role="status" aria-live="polite"></p>
+    <section class="card" aria-labelledby="form-heading">
+      <h2 id="form-heading">新增任务</h2>
+      <form id="task-form" novalidate>
+        <fieldset id="task-fields" disabled>
+          <legend>任务信息</legend>
+          <div class="field">
+            <label for="title">任务名称</label>
+            <input id="title" name="title" required aria-describedby="title-error">
+            <span id="title-error" role="alert"></span>
+          </div>
+          <div class="field">
+            <label for="course">所属课程</label>
+            <input id="course" name="course" aria-describedby="course-error">
+            <span id="course-error" role="alert"></span>
+          </div>
+          <div class="field">
+            <label for="dueAt">截止时间</label>
+            <input id="dueAt" name="dueAt" type="datetime-local" required step="any" aria-describedby="dueAt-error">
+            <span id="dueAt-error" role="alert"></span>
+          </div>
+          <div class="field">
+            <label for="priority">优先级</label>
+            <select id="priority" name="priority" required aria-describedby="priority-error">
+              <option value="high">高</option>
+              <option value="medium" selected>中</option>
+              <option value="low">低</option>
+            </select>
+            <span id="priority-error" role="alert"></span>
+          </div>
+          <div class="field">
+            <label for="description">详细描述</label>
+            <textarea id="description" name="description" rows="3" aria-describedby="description-error"></textarea>
+            <span id="description-error" role="alert"></span>
+          </div>
+          <div class="actions">
+            <button id="save-task" type="submit">保存</button>
+            <button id="cancel-edit" type="button" hidden>取消编辑</button>
+          </div>
+        </fieldset>
+      </form>
+    </section>
+    <div id="view-controls"></div>
+    <section id="list-view" aria-label="任务列表">
+      <h2>未完成 <span id="pending-count"></span></h2>
+      <div id="pending" class="task-list"></div>
+      <h2>已完成 <span id="completed-count"></span></h2>
+      <div id="completed" class="task-list"></div>
+    </section>
+    <div id="additional-views"></div>
+  </main>
+  <dialog id="delete-dialog" aria-labelledby="delete-heading" aria-describedby="delete-message">
+    <h2 id="delete-heading">删除任务</h2>
+    <p id="delete-message"></p>
+    <div class="actions">
+      <button id="cancel-delete" type="button" autofocus>取消</button>
+      <button id="confirm-delete" type="button">确认删除</button>
+    </div>
+  </dialog>
+</body>
+</html>

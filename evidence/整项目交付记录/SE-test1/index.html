@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>口算练习单</title>
+  <link rel="stylesheet" href="./style.css">
+  <script defer src="./generator.js"></script>
+  <script defer src="./app.js"></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="book" viewBox="0 0 24 24"><rect x="5" y="3" width="15" height="18" rx="2"/><path d="M3 7h4M3 12h4M3 17h4M11 8h5M11 12h5M11 16h3"/></symbol>
+    <symbol id="sliders" viewBox="0 0 24 24"><path d="M3 6h4m4 0h10M3 12h10m4 0h4M3 18h4m4 0h10"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="9" cy="18" r="2"/></symbol>
+    <symbol id="icon-refresh" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 5v5h-5M4 19v-5h5M20 10a8 8 0 0 0-15-2m-1 6a8 8 0 0 0 15 2"/></symbol>
+    <symbol id="eye" viewBox="0 0 24 24"><path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="printer" viewBox="0 0 24 24"><path d="M6 8V3h12v5M6 17H3V8h18v9h-3M6 14h12v7H6zM17 11h1"/></symbol>
+    <symbol id="magic" viewBox="0 0 24 24"><path d="m3 18 12-12 3 3L6 21zM12 9l3 3M6 3v5M3.5 5.5h5M19 14v6M16 17h6M19 2v3M17.5 3.5h3"/></symbol>
+  </svg>
+  <header class="mast">
+    <div class="logo"><svg aria-hidden="true"><use href="#book"/></svg></div>
+    <h1>口算练习单</h1>
+    <svg class="drawing" viewBox="0 0 240 82" aria-hidden="true">
+      <path d="M8 55c27-32 65 26 90-3s-25-31-13-5 47 24 70 14" stroke="#73b9ae" stroke-dasharray="4 6"/>
+      <g transform="translate(159 56) rotate(-35)" stroke="#236c68" stroke-width="2">
+        <path d="M0 0 17-8h65q6 0 6 8t-6 8H17Z" fill="#ffda86"/><path d="M0 0 17-8v16Z" fill="#fff6de"/><path d="M0 0 6-3v6Z" fill="#236c68"/><path d="M69-8h13q6 0 6 8t-6 8H69Z" fill="#73d2bf"/><path d="M75-8V8M17 0h52"/>
+      </g>
+      <path d="M42 15v14m-7-7h14m76 9 10 10m0-10-10 10M208 59h13" stroke="#279b90" stroke-width="3"/>
+      <path d="m153 7 3 8 8 3-8 3-3 8-3-8-8-3 8-3Z" fill="#f5bc4b" stroke="none"/>
+    </svg>
+  </header>
+  <main>
+    <form id="settings" novalidate autocomplete="off">
+      <h2><svg aria-hidden="true"><use href="#sliders"/></svg>练习设置</h2>
+      <fieldset id="operations">
+        <legend>运算类型 <small>可多选</small></legend>
+        <div class="choices">
+          <label><input type="checkbox" name="operation" value="+" checked><span><b>+</b>加法</span></label>
+          <label><input type="checkbox" name="operation" value="-" checked><span><b>−</b>减法</span></label>
+          <label><input type="checkbox" name="operation" value="*"><span><b>×</b>乘法</span></label>
+          <label><input type="checkbox" name="operation" value="/"><span><b>÷</b>除法</span></label>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>数字范围 <small>0 至 100</small></legend>
+        <div class="range">
+          <label>下限<input id="min" type="number" inputmode="numeric" min="0" max="100" value="0" required></label>
+          <span>至</span>
+          <label>上限<input id="max" type="number" inputmode="numeric" min="0" max="100" value="20" required></label>
+        </div>
+      </fieldset>
+      <div class="quantity">
+        <label for="count">题量 <small>1 至 100 题</small></label>
+        <div class="stepper">
+          <button type="button" id="less" aria-label="减少一题">−</button>
+          <input id="count" type="number" inputmode="numeric" min="1" max="100" value="10" required>
+          <button type="button" id="more" aria-label="增加一题">+</button>
+        </div>
+      </div>
+      <p id="notice" role="alert"></p>
+      <button class="primary" type="submit"><svg aria-hidden="true"><use href="#magic"/></svg>生成练习单</button>
+    </form>
+    <section class="workspace" aria-label="当前练习单">
+      <div class="toolbar">
+        <div id="summary" aria-live="polite"></div>
+        <div class="actions">
+          <button id="refresh" type="button" aria-label="换一组"><svg aria-hidden="true"><use href="#icon-refresh"/></svg>换一组</button>
+          <button id="toggle" type="button" aria-pressed="false"><svg aria-hidden="true"><use href="#eye"/></svg><span id="toggleText">查看答案</span></button>
+          <button id="print" type="button"><svg aria-hidden="true"><use href="#printer"/></svg>打印</button>
+        </div>
+      </div>
+      <article class="paper">
+        <h2 id="sheetTitle"></h2>
+        <div class="student"><span>姓名<i></i></span><span>日期<i></i></span></div>
+        <ol id="questions"></ol>
+      </article>
+    </section>
+  </main>
+</body>
+</html>

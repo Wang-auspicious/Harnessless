@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>数字黄宾虹 · 年谱漫读</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;padding:0 5vw 5rem;max-width:1180px;background:#f7f5ee;color:#203e39;font:16px/1.8 system-ui,sans-serif}
+header{position:relative;padding:48px 0 28px;border-bottom:2px solid}
+svg{position:absolute;right:0;bottom:0;width:65%;height:100%;z-index:-1}
+h1,h2,article,summary{font-family:"Songti SC",SimSun,serif}
+h1{font-size:clamp(34px,5vw,66px);line-height:1.3;letter-spacing:.11em;margin:8px 0}
+small,summary,time{color:#963b29}
+small{letter-spacing:.16em;font-weight:600}
+nav,.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+nav{margin:20px 0}
+button,select{font:inherit;color:inherit;cursor:pointer;padding:6px 14px;background:transparent;border:1px solid #b6c3bc;border-radius:4px;min-height:44px}
+button:hover,select:hover{border-color:#963b29}
+[aria-pressed=true]{background:#234942;border-color:#234942;color:white}
+#periods [aria-pressed=true]{background:#963b29;border-color:#963b29}
+#bars{display:flex;height:74px;align-items:end;gap:2px;border-bottom:1px solid #809892}
+#bars i{flex:1;background:#bccac3;min-width:0}
+#bars .active{background:#a64732}
+.row{justify-content:space-between}
+h2{font-size:22px;margin:0}
+article{display:grid;grid-template-columns:80px minmax(0,1fr);gap:12px;border-top:1px solid #ccd3cb;padding:20px 0;overflow-wrap:anywhere;font-size:18px}
+time{font-size:24px;line-height:1.3}
+p{margin:6px 0}
+summary{cursor:pointer;padding:8px 0;width:fit-content;font-weight:bold;font-size:16px}
+blockquote{margin:0;white-space:pre-wrap}
+aside{background:#ebece3;padding:16px;border-left:3px solid #81988b}
+.status{color:#903926}
+#empty{padding:40px;text-align:center;border:1px dashed #809892}
+@media(max-width:650px){
+header{padding:24px 0 14px}
+svg{opacity:.55;width:55%}
+button,select{font-size:15px;padding:6px 9px}
+article{grid-template-columns:minmax(0,1fr);gap:4px}
+nav{margin:12px 0}
+#bars{gap:1px}
+}
+</style>
+<header>
+<svg aria-hidden="true" viewBox="0 0 600 190" preserveAspectRatio="none">
+<defs>
+<linearGradient id="wash" x2="0" y2="1"><stop stop-color="#516e67"/><stop offset="1" stop-color="#f7f5ee"/></linearGradient>
+<filter id="ink" x="-5%" width="105%"><feTurbulence baseFrequency=".035 .09" numOctaves="4" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="17"/></filter>
+</defs>
+<circle cx="328" cy="62" r="26" fill="#b64c36"/>
+<g fill="url(#wash)" filter="url(#ink)">
+<path opacity=".55" d="M20 185L170 123 194 126 248 82 290 110 337 93 367 110 451 39 480 66 505 55 590 168Z"/>
+<path d="M110 190L228 150 253 154 361 101 384 122 423 115 469 142 544 85 597 123V190Z"/>
+<path d="M312 190L487 150 501 156 579 124 597 139V190Z"/>
+</g></svg>
+<small>年谱漫读　 /　1865 — 1955</small>
+<h1>数字黄宾虹</h1>
+源自《黄宾虹年谱》 · 按编年标题归年
+</header>
+<div id="fallback" hidden>
+<p>如浏览器限制本地读取，请选择生成的 data/huang-binhong.json</p>
+<input type="file" accept=".json" aria-label="加载年谱数据">
+</div>
+<main hidden>
+<nav id="periods" aria-label="年段"></nav>
+<div id="bars" role="img" aria-label="当前主题逐年记录数，朱色为所选时间"></div>
+<div class="row"><span>1865</span><span>逐年记录数 · 朱色为所选时间</span><span>1955</span></div>
+<nav id="themes" aria-label="维度"></nav>
+<div class="row"><h2 aria-live="polite"></h2><label>年份 <select></select></label></div>
+<p id="empty" hidden>无匹配记录，请切换年份或主题。</p>
+<section></section>
+</main>
+<script>
+'use strict';
+const find = selector => document.querySelector(selector);
+const ranges = [[1865,1899],[1900,1929],[1930,1955]];
+const states = {candidate:'候选 · 待考',unknown:'不详',unverified:'未确认',unsupported:'无证据'};
+function element(tag, text) {
+  const node = document.createElement(tag);
+  if (text != null) node.textContent = text;
+  return node;
+}
+function card(event, theme) {
+  const article = element('article');
+  article.dataset.number = event.source.number;
+  const body = element('div');
+  const claims = event.relations.filter(r => r.status === 'confirmed' && (!theme || r.dimension === theme));
+  body.append(element('strong', claims.map(r => r.type + '：' + r.target).join('　')));
+  // Keep long transcriptions in the citation; show the supporting sentences here.
+  const passages = [...claims, ...event.unresolved].map(item => item.source.quote);
+  const narrative = element('p', [...new Set(passages)].join(' … '));
+  narrative.className = 'story';
+  const status = element('div', event.unresolved.map(u => '关联：' + (states[u.status] || '待考')).join(' · '));
+  status.className = 'status';
+  body.append(status, narrative);
+  const detail = element('details');
+  detail.name = 'source';
+  const source = element('aside');
+  source.append(element('b', '《黄宾虹年谱》 · 第' + event.source.number + '段'),
+    element('p', event.heading.quote), element('blockquote', event.source.quote));
+  detail.append(element('summary','查看出处'), source);
+  body.append(detail);
+  article.append(element('time',event.year),body);
+  return article;
+}
+function start({events, years, dimensions}) {
+  let period = 0, theme = '';
+  const year = find('select');
+  function buttons(id, labels, selected, change) {
+    find(id).replaceChildren(...labels.map((label,i) => {
+      const button = element('button',label);
+      button.setAttribute('aria-pressed',i === selected);
+      button.onclick = () => { change(i); render(); };
+      return button;
+    }));
+  }
+  function render() {
+    buttons('#periods',ranges.map(pair => pair.join('–')),period,i => {
+      period = i;
+      year.value = '';
+    });
+    buttons('#themes',['全部',...dimensions],dimensions.indexOf(theme)+1,i => theme = dimensions[i-1] || '');
+    const [from,to] = ranges[period];
+    const chosen = y => year.value ? y === Number(year.value) : y >= from && y <= to;
+    const matches = events.filter(e => !theme || e.dimensions.some(d => d.name === theme && d.status === 'confirmed'));
+    const counts = years.map(y => matches.filter(e => e.year === y.year).length);
+    const peak = Math.max(1,...counts);
+    find('#bars').replaceChildren(...years.map(({year:y},i) => {
+      const bar = element('i');
+      bar.style.height = counts[i] * 100 / peak + '%';
+      bar.title = y + ' · ' + counts[i] + ' 条';
+      if (chosen(y)) bar.className = 'active';
+      return bar;
+    }));
+    const visible = matches.filter(e => chosen(e.year));
+    find('h2').textContent = (year.value || from + '–' + to) + ' · ' + visible.length + ' 条';
+    find('#empty').hidden = visible.length !== 0;
+    find('section').replaceChildren(...visible.map(e => card(e,theme)));
+  }
+  year.replaceChildren(new Option('整个年段',''),...years.map(y => new Option(y.year,y.year)));
+  year.onchange = () => {
+    if (year.value) period = ranges.findIndex(([a,b]) => year.value >= a && year.value <= b);
+    render();
+  };
+  render();
+  find('#fallback').hidden = true;
+  find('main').hidden = false;
+}
+find('input').onchange = async e => {
+  const file = e.target.files[0];
+  if (file) start(JSON.parse(await file.text()));
+};
+fetch('./data/huang-binhong.json').then(response => response.json()).then(start)
+  .catch(() => find('#fallback').hidden = false);
+</script>
+</html>
