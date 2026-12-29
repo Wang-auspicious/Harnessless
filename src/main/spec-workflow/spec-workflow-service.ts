@@ -117,6 +117,7 @@ import {
   checkDraftDocument,
   draftDocumentAuthor,
   draftInputs,
+  requestedDraftFindings,
   reviewHold,
   reviewContent,
   verifiedReviewProgress,
@@ -909,6 +910,7 @@ export class SpecWorkflowService {
     file: string,
     generatedHash?: string,
     trackCorrection = true,
+    instruction = '',
   ) {
     let publication = wf;
     const round = wf.reviewRounds.at(-1);
@@ -925,11 +927,18 @@ export class SpecWorkflowService {
           ? previous.digest !== digest
           : round.baseline?.find(d => d.file === file)?.content !== content
       ) {
+        const requestedFindings = [
+          ...new Set([
+            ...(previous?.requestedFindings ?? []),
+            ...requestedDraftFindings(wf, instruction),
+          ]),
+        ];
         const authorEdits = {
           ...round.authorEdits,
           [file]: {
             digest,
             count: (previous?.count ?? 0) + 1,
+            ...(requestedFindings.length ? {requestedFindings} : {}),
             ...(round.chiefDecision?.verdict === 'repair'
               ? {
                   inputDigests: Object.fromEntries(
@@ -970,6 +979,7 @@ export class SpecWorkflowService {
   recordDraftDocuments(
     workflowId: string,
     published: readonly string[],
+    instruction?: string,
   ): readonly string[] {
     const wf = this.getWorkflow(workflowId);
     if (wf.freezeManifest)
@@ -988,7 +998,13 @@ export class SpecWorkflowService {
       );
     }
     const file = published[0]!;
-    const current = this.registerDraftFile(wf, file);
+    const current = this.registerDraftFile(
+      wf,
+      file,
+      undefined,
+      true,
+      instruction,
+    );
     if (file !== 'docs/changes/' + wf.changeId + '/tasks.md') return [];
     const batch = cardCompilation(current);
     return batch && !this.activeReviews.has(workflowId)

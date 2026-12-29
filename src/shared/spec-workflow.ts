@@ -138,6 +138,7 @@ export interface SpecReviewRound {
       {
         digest: string;
         count: number;
+        requestedFindings?: readonly string[];
         inputDigests?: Readonly<Record<string, string>>;
       }
     >

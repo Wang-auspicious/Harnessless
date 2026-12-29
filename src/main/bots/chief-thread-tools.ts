@@ -146,6 +146,7 @@ import {
   draftRestartDigest,
   draftWriterDigest,
   draftWriterCeiling,
+  draftWriteConflict,
   draftDocumentType,
   draftDocumentWorkflow,
   draftAuthorScope,
@@ -2309,6 +2310,17 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
       )
     );
   }
+  function checkDraftInstruction(thread: Thread, instruction: string) {
+    if (thread.targetFiles.length !== 1) return;
+    const draft = currentDraft(thread);
+    if (!draft) return;
+    const issue = draftWriteConflict(
+      draft,
+      thread.targetFiles[0]!,
+      instruction,
+    );
+    if (issue) conflict(issue);
+  }
   function frozenPlan(thread: Thread) {
     const binding = history(thread.id, 'frozen-task-binding').at(-1)?.data;
     if (!binding) return;
@@ -3071,6 +3083,12 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
       deny('Local task scope must match the authorized source list.');
     if (draft && !draftAuthorScope(draft, thread.botId, writeScope))
       deny('本次只能按顺序发布当前阶段的一份文档。');
+    if (draft) {
+      for (const spec of specs) {
+        const issue = draftWriteConflict(draft, writeScope[0]!, spec.goal);
+        if (issue) conflict(issue);
+      }
+    }
     if (draft && writeScope.some(file => !thread.targetFiles.includes(file)))
       deny('规格子任务只能写入逐项授权的准确文件。');
     if (!draft && !local && writeScope.length && !benchmarkModelLocked()) {
@@ -5426,6 +5444,7 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
         const synchronizedCards = master.specWorkflows.recordDraftDocuments(
           draft.id,
           authored,
+          specs.map(s => s.goal).join('\n'),
         );
         event(thread.id, 'draft-documents-written', {
           workflowId: draft.id,
@@ -10067,6 +10086,10 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
         deny('Draft source belongs to a different project conversation.');
       if (scopedDraft && !draftAuthorScope(scopedDraft, input.botId, scope))
         deny('请先完成前置文档并通过相应评审，每次只派发一份文档。');
+      if (scopedDraft) {
+        const issue = draftWriteConflict(scopedDraft, scope[0]!, input.goal);
+        if (issue) conflict(issue);
+      }
       const readOnlyReviewIntent =
         !local &&
         !scopedDraft &&
@@ -11045,43 +11068,8 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
               : '补充意见已排队，原作者完成当前工作后会继续处理。',
         };
       }
-      if (
-        input.action === 'continue' &&
-        thread.targetFiles.length === 1 &&
-        thread.targetFiles[0]?.startsWith('docs/changes/')
-      ) {
-        const target = thread.targetFiles[0];
-        const requested =
-          /^(?:请|please\s+)?(?:修订|改写|修改|编辑|更新|revise\s+|edit\s+|update\s+)(?:当前|the\s+)?\s*[\x60"“]?(?:docs\/changes\/[^\s]+\/)?(proposal|prd|design|spec|tasks|test)\.md(?![\w.-])/i
-            .exec(input.instruction.trim())?.[1]
-            ?.toLowerCase();
-        if (
-          requested &&
-          draftDocumentType(target) !== requested &&
-          currentDraft(thread)
-        ) {
-          const owner = listChiefThreads(store).find(
-            t =>
-              t.repoId === thread.repoId &&
-              t.sourceSessionId === thread.sourceSessionId &&
-              t.channelId === thread.channelId &&
-              t.targetFiles.length === 1 &&
-              t.targetFiles[0]?.split('/')[2] === target.split('/')[2] &&
-              t.targetFiles[0]?.startsWith('docs/changes/') &&
-              draftDocumentType(t.targetFiles[0]) === requested,
-          );
-          conflict(
-            'DRAFT_TARGET_MISMATCH: ' +
-              target +
-              ' cannot edit ' +
-              requested +
-              '.md. ' +
-              (owner
-                ? 'Check the matching author thread ' + owner.id
-                : 'Check draftDispatch for the requested file.'),
-          );
-        }
-      }
+      if (input.action === 'continue' && !input.readOnly && !source.readOnly)
+        checkDraftInstruction(thread, input.instruction);
       const explicitSteerRuntime =
         input.action === 'continue'
           ? await confirmedThreadRuntime(
@@ -11808,6 +11796,8 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
         return {...thread, ...checkpointReceipt(thread)};
       if (thread.status === 'queued')
         conflict('Waiting for an execution slot. The queue owns this thread.');
+      if (input.instruction && !input.readOnly && !source.readOnly)
+        checkDraftInstruction(thread, input.instruction);
       if (thread.threadKind === 'engineering' && thread.repoId) {
         const repo = store.getRepository(thread.repoId);
         if (!repo) deny('找不到历史线程对应的工程仓库。');

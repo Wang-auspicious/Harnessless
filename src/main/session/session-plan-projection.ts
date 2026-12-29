@@ -531,6 +531,65 @@ export function activeSnapshotPhases(
   });
 }
 
+export function handoffProgress(
+  view: SessionPlanView,
+  wf: Pick<
+    RequirementSpecWorkflow,
+    'id' | 'changeId' | 'taskBindings' | 'handedOffTaskIds'
+  > & {
+    freezeManifest?: {frozenAt: string} | null;
+  },
+) {
+  const expected = wf.taskBindings;
+  const frozenAt = wf.freezeManifest?.frozenAt;
+  if (
+    !expected?.length ||
+    !frozenAt ||
+    view.changeId !== wf.changeId ||
+    view.source !== 'spec_tasks' ||
+    view.missingTaskCards?.length ||
+    expected.length !== wf.handedOffTaskIds.length
+  )
+    return;
+  const bindings = view.phases
+    .flatMap(p => p.tasks)
+    .filter(t => !t.parentId && t.bindingId);
+  if (
+    bindings.length !== expected.length ||
+    new Set(bindings.map(t => t.bindingId)).size !== expected.length ||
+    bindings.some(
+      t =>
+        t.workflowId !== wf.id ||
+        !wf.handedOffTaskIds.includes(t.bindingId!) ||
+        !expected.some(
+          b =>
+            b.taskId === t.bindingId &&
+            b.code === t.id &&
+            b.frozenAt === frozenAt,
+        ),
+    )
+  )
+    return;
+  const integrated = bindings.filter(
+    t =>
+      t.integratedTree &&
+      t.reportedComplete &&
+      t.linkedThreadId &&
+      !t.stale &&
+      !t.writerBusy,
+  );
+  const canDispatch = bindings.every(
+    t =>
+      !t.stale &&
+      !t.writerBusy &&
+      ((t.status === 'pending' && !t.linkedThreadId && !t.integratedTree) ||
+        (integrated.includes(t) &&
+          t.status === 'completed' &&
+          t.acceptance?.state === 'passed')),
+  );
+  return {bindings, integrated, canDispatch};
+}
+
 export function conversationPlanItems(
   phases: readonly PlanUpdatePhaseInput[],
   unfinishedOnly = false,

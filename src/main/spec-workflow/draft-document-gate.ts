@@ -370,6 +370,119 @@ export function draftRestartDigest(workflow: RequirementSpecWorkflow) {
   }
 }
 
+export function verifiedPlanningStep(
+  workflow: RequirementSpecWorkflow,
+  receipt: unknown,
+) {
+  if (
+    !receipt ||
+    typeof receipt !== 'object' ||
+    !('workflowId' in receipt) ||
+    receipt.workflowId !== workflow.id ||
+    !workflow.userInput ||
+    workflow.freezeManifest ||
+    workflow.pendingReview ||
+    workflow.pendingAnnotationFreeze ||
+    workflow.handedOffTaskIds.length ||
+    workflow.openQuestions.some(q => q.status === 'open' && q.requiresHuman) ||
+    reviewHold(workflow)
+  )
+    return;
+  const round = workflow.reviewRounds.at(-1);
+  const basis = reviewContent(round?.baseline);
+  const source = workflow.userInput.digest;
+  const rejection = workflow.reviewRounds
+    .filter(r => r.outcome === 'changes_requested')
+    .at(-1);
+  // Re-approving an edited draft cannot create an unbounded series of coordinator steps.
+  const rejectedBasis =
+    rejection === round ? basis : reviewContent(rejection?.baseline);
+  const key = (action: string, target = '') =>
+    sha256Canonical([
+      workflow.id,
+      source,
+      round?.reviewStage,
+      round?.outcome,
+      rejectedBasis,
+      action,
+      target,
+    ]);
+  try {
+    if (round && (!basis || !resumableReview(workflow))) return;
+    if ('documentCheck' in receipt) {
+      const check = receipt.documentCheck as
+        | {
+            status?: unknown;
+            sourceDigest?: unknown;
+            author?: unknown;
+            verified?: {file?: string; sha256?: string}[];
+          }
+        | undefined;
+      if (
+        check?.status !== 'passed' ||
+        check.sourceDigest !== source ||
+        !Array.isArray(check.verified) ||
+        check.verified.length !== 1
+      )
+        return;
+      const {file, sha256} = check.verified[0]!;
+      const prefix = 'docs/changes/' + workflow.changeId + '/';
+      if (
+        !file ||
+        !isDraftDocumentPath(workflow.changeId, file) ||
+        !workflow.generatedFiles.includes(file) ||
+        draftDocumentAuthor(file.slice(prefix.length)) !== check.author
+      )
+        return;
+      const relative = file.slice(prefix.length);
+      if (
+        relative.startsWith('specs/') &&
+        !(
+          workflow.modules.length ? workflow.modules : [workflow.changeId]
+        ).some(module => relative === 'specs/' + module + '/spec.md')
+      )
+        return;
+      const [current] = reviewDocuments(workflow, path => path === file);
+      if (!current || sha256Text(current.content) !== sha256) return;
+      const before = round?.baseline?.find(d => d.file === file);
+      if (
+        before &&
+        (reviewContent([before]) === reviewContent([current]) ||
+          round?.authorEdits?.[file]?.digest !== sha256)
+      )
+        return;
+      return {
+        action: 'publish',
+        file,
+        digest: sha256,
+        key: key('publish', relative.startsWith('tasks/') ? 'cards' : relative),
+      };
+    }
+    if (!round || !('stage' in receipt)) return;
+    const documents = reviewDocuments(workflow);
+    const digest = sha256Canonical(documents);
+    if (
+      receipt.stage === 'chief_recheck' &&
+      'revisionDigest' in receipt &&
+      receipt.revisionDigest === digest &&
+      workflow.revisionDigest === digest &&
+      digest !== round.documentDigest &&
+      reviewContent(documents) !== basis
+    )
+      return {action: 'register', digest, key: key('register')};
+    if (
+      receipt.stage === round.reviewStage &&
+      'outcome' in receipt &&
+      receipt.outcome === round.outcome &&
+      digest === round.documentDigest
+    )
+      return {action: 'review', digest, key: key('review')};
+  } catch {
+    // A missing or unreadable document cannot establish progress.
+    return;
+  }
+}
+
 export function reviewResumePoint(
   workflow: RequirementSpecWorkflow,
   entries: readonly Pick<
@@ -419,6 +532,7 @@ export function reviewResumePoint(
       item.status === 'completed' &&
       item.payload.ok !== false &&
       (item.payload.tool === 'review_read_file' ||
+        item.payload.tool === 'bot_list' ||
         (item.payload.tool === 'spec_workflow_run' &&
           input?.action === 'status' &&
           input.workflowId === workflow.id))
@@ -824,6 +938,82 @@ export function pendingTaskRevision(
     )
       return file;
   }
+}
+
+export function requestedDraftFindings(
+  workflow: RequirementSpecWorkflow,
+  instruction: string,
+) {
+  const ids = new Set(instruction.match(/\bCRIT-R\d+-\d+\b/g));
+  return workflow.critiqueFindings
+    .filter(f => f.status === 'open' && ids.has(f.id))
+    .map(f => f.id);
+}
+
+export function draftWriteConflict(
+  workflow: RequirementSpecWorkflow,
+  file: string,
+  instruction: string,
+) {
+  const text = instruction.replaceAll('\\', '/');
+  const targets = new Set<string>();
+  for (const match of text.matchAll(
+    /(?:修订|改写|修改|编辑|更新|修复|修正|\b(?:revise|edit|update|fix|modify)\s+)(?:当前|唯一授权文件|the\s+)?\s*[\x60"“]?((?:docs\/changes\/[\w-]+\/)?(?:proposal|prd|design|(?:specs\/[\w-]+\/)?spec|tasks|tasks\/T[\w.-]+|test)\.md)(?![\w-]|\.\w)/gi,
+  )) {
+    if (
+      /(?:不|勿|禁止|避免|不得|无需|不要|不可|不能|不必|严禁|只读|not|don't|never|avoid)\s*$/i.test(
+        text.slice(Math.max(0, match.index - 24), match.index),
+      )
+    )
+      continue;
+    const target = match[1]!;
+    const matches = target.includes('/')
+      ? file.endsWith('/' + target)
+      : basename(file).toLowerCase() === target.toLowerCase();
+    targets.add(matches ? file : target);
+  }
+  if (targets.size === 1 && !targets.has(file))
+    return (
+      'DRAFT_TARGET_MISMATCH: ' +
+      file +
+      ' cannot edit ' +
+      [...targets][0] +
+      '. Use the matching file in draftDispatch.'
+    );
+  const round = workflow.reviewRounds.at(-1);
+  const published = round?.authorEdits?.[file];
+  if (
+    workflow.status !== 'changes_requested' ||
+    round?.outcome !== 'changes_requested' ||
+    !published?.requestedFindings?.length
+  )
+    return;
+  const ids = requestedDraftFindings(workflow, text);
+  if (
+    !ids.length ||
+    !ids.every(id => published.requestedFindings?.includes(id))
+  )
+    return;
+  const [current] = reviewDocuments(workflow, path => path === file);
+  if (!current || sha256Text(current.content) !== published.digest)
+    return (
+      'DRAFT_PUBLICATION_CHANGED: Check the current document and review evidence before reassigning ' +
+      file
+    );
+  const next = nextDraftDocument(workflow);
+  if (
+    (next.issues?.length &&
+      file === 'docs/changes/' + workflow.changeId + '/' + next.file) ||
+    staleContracts(workflow).some(c => c.file === file)
+  )
+    return;
+  return (
+    'DRAFT_CORRECTION_PUBLISHED: ' +
+    file +
+    ' already has a verified publication for ' +
+    ids.join(', ') +
+    ' in this round. No author started. Inspect reviewEdits, finish other files, register the changes and obtain independent review.'
+  );
 }
 
 export function draftAuthorScope(

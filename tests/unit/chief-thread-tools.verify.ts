@@ -466,6 +466,30 @@ test('chief threads use real worktrees and PTYs, restrict writes, and advance on
       throw Error('Codex app-server hard ceiling exceeded');
     });
     await assert.rejects(
+      actions.thread_steer({
+        ...request,
+        instruction:
+          '按评审 CRIT-R1-1 定向修复 docs/changes/search/specs/index/spec.md 第72行。只改该处。',
+      }),
+      /DRAFT_TARGET_MISMATCH.*specs\/index\/spec\.md/,
+    );
+    await assert.rejects(
+      actions.thread_resume({
+        threadId: initial.id,
+        instruction: '请按评审更新 docs\\changes\\search\\prd.md。',
+      }),
+      /DRAFT_TARGET_MISMATCH.*prd\.md/,
+    );
+    await assert.rejects(
+      actions.thread_spawn({
+        ...draft,
+        autoStart: true,
+        title: 'Revisit scope',
+        goal: 'For CRIT-R1-2 update docs/changes/search/prd.md only.',
+      }),
+      /DRAFT_TARGET_MISMATCH.*prd\.md/,
+    );
+    await assert.rejects(
       actions.thread_steer(request),
       /hard ceiling exceeded/,
     );
