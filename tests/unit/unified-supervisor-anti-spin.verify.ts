@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {dirname, join} from 'node:path';
 import {test} from 'node:test';
 import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
+import {sha256Text} from '../../src/main/core/canonical-json.ts';
+import {projectPermission} from '../../src/main/session/project-operation-permission.ts';
+import {nextDraftDocument} from '../../src/main/spec-workflow/draft-document-gate.ts';
 import {
   DEFAULT_MODEL_SILENCE_TIMEOUT_MS,
   DEFAULT_UNSETTLED_QUIET_WINDOW_MS,
@@ -166,6 +169,150 @@ test('a delegated convention goes back to the team while contradictory product o
       true,
     );
     assert.equal(journal.getTurn(post.id)?.state, 'completed');
+  } finally {
+    await host.stop();
+    rmSync(root, {recursive: true, force: true});
+  }
+});
+
+test('verified author publications reach the independent review action beyond six coordinator replies and polling still stops', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'hl-planning-steps-'));
+  const workspacePath = join(root, 'project');
+  mkdirSync(workspacePath);
+  const host = new ForgeRuntime({
+    dataDir: join(root, 'state'),
+    seedDemoOnEmpty: false,
+  });
+  try {
+    const {master} = host;
+    const detail = await master.onboardFolder({
+      folderPath: workspacePath,
+      mode: 'team',
+    });
+    const session = await master.updateSessionPermissionMode(
+      detail.session.id,
+      'auto',
+    );
+    assert.ok(projectPermission(host.store, session, 'grant'));
+    const channelId = master.collab.getPrimaryChannelId(session.id);
+    const {post} = await master.collab.postToChannel(session.id, {
+      channelId,
+      content:
+        'Build and deliver a clock with alarms, timers, zones, settings and reminders.',
+      allowCli: false,
+    });
+    const service = master.specWorkflows;
+    const wf = await service.startWorkflow({
+      workspacePath,
+      changeId: 'clock',
+      repoId: session.repoId,
+      modules: ['alarms', 'timers', 'zones', 'settings', 'reminders'],
+      rawRequest: post.content,
+      sourcePost: {sessionId: session.id, channelId, messageId: post.id},
+    });
+    const prefix = 'docs/changes/clock/';
+    const next = () => nextDraftDocument(service.getWorkflow(wf.id));
+    t.mock.method(
+      master.chiefTools,
+      'execute',
+      async (name: string, args: {targetFiles: string[]}) => {
+        assert.equal(name, 'thread_spawn');
+        const {file, botId} = next();
+        assert.ok(file);
+        const path = prefix + file;
+        assert.deepEqual(args.targetFiles, [path]);
+        const content =
+          file === 'prd.md'
+            ? 'REQ-01 SHALL deliver a clock.\n```source-map\nS1.1 REQ-01 must ' +
+              post.content +
+              '\n```'
+            : 'REQ-01 ' + file + ' ' + post.content;
+        mkdirSync(dirname(join(workspacePath, path)), {recursive: true});
+        writeFileSync(join(workspacePath, path), content);
+        service.recordDraftDocuments(wf.id, [path]);
+        return {
+          draftPublication: {
+            workflowId: wf.id,
+            files: [path],
+            documentCheck: {
+              status: 'passed',
+              sourceDigest: wf.userInput!.digest,
+              author: botId,
+              verified: [{file: path, sha256: sha256Text(content)}],
+            },
+          },
+        };
+      },
+    );
+    t.mock.method(
+      master.sessionRunner,
+      'runCli',
+      async (input: Parameters<typeof master.sessionRunner.runCli>[0]) => {
+        const {botId, file} = next();
+        if (file) {
+          const reply = await callHostBridgeTool(
+            input.hostBridge!,
+            'thread_spawn',
+            {
+              repoId: session.repoId,
+              botId,
+              threadKind: 'engineering',
+              autoStart: true,
+              title: 'Clock ' + file,
+              goal: 'Publish ' + file,
+              targetFiles: [prefix + file],
+            },
+          );
+          assert.ok(
+            JSON.stringify(reply).includes('draftPublication'),
+            JSON.stringify(reply).slice(0, 350),
+          );
+        } else {
+          await callHostBridgeTool(input.hostBridge!, 'spec_workflow_run', {
+            action: 'status',
+            workflowId: wf.id,
+          });
+        }
+        return {
+          ok: true,
+          cliId: input.cliId,
+          model: input.model,
+          providerSessionId: 'clock-steps',
+          text: 'Checking progress.',
+          stderr: '',
+          durationMs: 1,
+          exitCode: 0,
+          timedOut: false,
+        };
+      },
+    );
+    const result = await master.sessionRunner.respond({
+      session,
+      post,
+      language: 'zh-CN',
+      binding: {kind: 'cli', cliId: 'codex', model: 'gpt-6-luna'},
+      signal: AbortSignal.timeout(20000),
+    });
+    assert.deepEqual(next(), {reviewStage: 'spec'}, result.content);
+    assert.match(result.content, /连续两步账本状态无跃迁/);
+    const evidence = master.sessionRunner.journalStore
+      .listTurnEntries(post.id)
+      .filter(
+        e =>
+          e.kind === 'dispatch_notice' &&
+          e.payload.event === 'planning-progress',
+      );
+    assert.equal(
+      evidence.every(
+        e => e.payload.actor === 'host' && e.payload.workflowId === wf.id,
+      ),
+      true,
+    );
+    assert.deepEqual(
+      evidence.map(e => e.payload.file).sort(),
+      [...service.getWorkflow(wf.id).generatedFiles].sort(),
+    );
+    assert.equal(service.getWorkflow(wf.id).freezeManifest, null);
   } finally {
     await host.stop();
     rmSync(root, {recursive: true, force: true});

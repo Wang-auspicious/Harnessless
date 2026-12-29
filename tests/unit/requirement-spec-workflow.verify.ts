@@ -4,13 +4,19 @@ import {
   draftCorrection,
   currentCardCompilation,
   draftAuthorScope,
+  draftWriteConflict,
   draftInputs,
   draftRestartDigest,
   nextDraftDocument,
   reviewResumePoint,
   reviewHold,
   reviewRepairCount,
+  verifiedPlanningStep,
 } from '../../src/main/spec-workflow/draft-document-gate.ts';
+import {
+  sha256Canonical,
+  sha256Text,
+} from '../../src/main/core/canonical-json.ts';
 import {existingChange} from './existing-change.ts';
 import {taskCardUpdates} from '../../src/main/spec-workflow/task-plan.ts';
 import {settledWorkflowResult} from '../../src/main/bots/chief-tool-display.ts';
@@ -33,7 +39,10 @@ import {BotWorkspaceStore} from '../../src/main/bots/bot-workspace.ts';
 import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
 import {turnHostPermission} from '../../src/main/session/project-operation-permission.ts';
 import {localTaskPlan} from '../../src/main/spec-workflow/local-task-plan.ts';
-import {requirementDigest} from '../../src/main/spec-workflow/change-package-documents.ts';
+import {
+  requirementDigest,
+  reviewDocuments,
+} from '../../src/main/spec-workflow/change-package-documents.ts';
 import {bindInput} from '../../src/main/spec-workflow/user-input.ts';
 import {WorkspaceSuiteEngine} from '../../src/main/orchestration/workspace-suite-engine.ts';
 import {OrchestrationStore} from '../../src/main/orchestration/store.ts';
@@ -2393,7 +2402,7 @@ test('staged workflow skips stub dump, preserves specialist modular specs/tasks 
   }
 });
 
-test('a rejected shared resource must not remain an active assumption after switching to isolation', async () => {
+test('a rejected shared resource and revised public contracts must converge in both reviewed files', async () => {
   const root = mkdtempSync(join(tmpdir(), 'hl-scope-review-'));
   const workspacePath = join(root, 'project');
   const db = new DatabaseSync(':memory:');
@@ -2404,14 +2413,28 @@ test('a rejected shared resource must not remain an active assumption after swit
     const spec = prefix + 'specs/frames/spec.md';
     const design = prefix + 'design.md';
     const old = '[assumption] 使用单一版本化 DMA buffer。';
+    const tests = 'node --test tests/frames.test.mjs';
+    const manifest =
+      '\n固定脚本必须与交付文件一致。\n\n```json\n' +
+      JSON.stringify({
+        scripts: {
+          test: 'npm run test:unit && npm run test:e2e',
+          'test:unit': tests,
+          'test:e2e': 'npx playwright test tests/display.spec.mjs',
+        },
+      }) +
+      '\n```';
     const scoped =
       '每路采用独立的 per-channel buffer，不得写入共享的全局 buffer。';
     const read = (f: string) => readFileSync(join(workspacePath, f), 'utf8');
     const write = (f: string, text: string) =>
       writeFileSync(join(workspacePath, f), text);
     mkdirSync(join(workspacePath, prefix, 'specs/frames'), {recursive: true});
-    write(spec, read(prefix + 'spec.md') + '\n' + old);
-    write(design, read(design) + '\n' + old);
+    const exports =
+      '\n\n| Module | Public API |\n| --- | --- |\n' +
+      '| `src/stream.ts` | `open(port)`, `close(port)` |\n';
+    write(spec, read(prefix + 'spec.md') + '\n' + old + manifest + exports);
+    write(design, read(design) + '\n' + old + manifest + exports);
     const botWorkspaces = new BotWorkspaceStore(root);
     for (const id of [
       'pm-analyst',
@@ -2469,6 +2492,57 @@ test('a rejected shared resource must not remain an active assumption after swit
       /design\.md.*DMA buffer/,
     );
     write(design, read(design).replace(old, scoped));
+    service.recordDraftDocuments(wf.id, [design]);
+    assert.equal(
+      nextDraftDocument(service.getWorkflow(wf.id)).reviewStage,
+      'spec',
+    );
+    const revised = tests + ' tests/parallel.test.mjs';
+    write(spec, read(spec).replace(tests, revised));
+    service.recordDraftDocuments(wf.id, [spec]);
+    const redirect = nextDraftDocument(service.getWorkflow(wf.id));
+    assert.equal(redirect.file, 'design.md');
+    assert.match(
+      redirect.issues?.join('\n') ?? '',
+      /test:unit.*parallel\.test/,
+    );
+    await assert.rejects(
+      service.runBotGroupReview(wf.id, {reviewStage: 'spec'}),
+      /STALE_CONTRACT.*design\.md.*test:unit/,
+    );
+    write(design, read(design).replace(tests, revised));
+    service.recordDraftDocuments(wf.id, [design]);
+    assert.equal(
+      nextDraftDocument(service.getWorkflow(wf.id)).reviewStage,
+      'spec',
+    );
+    const addExport = (file: string) =>
+      write(
+        file,
+        read(file).replace('`close(port)`', '`flush(port)`, `close(port)`'),
+      );
+    addExport(spec);
+    service.recordDraftDocuments(wf.id, [spec]);
+    const update = nextDraftDocument(service.getWorkflow(wf.id));
+    assert.equal(update.file, 'design.md');
+    assert.match(update.issues?.join('\n') ?? '', /stream\.ts.*flush/);
+    const original = read(design);
+    for (const other of [
+      original.replace('Public API', 'Partial API examples'),
+      original.replace('src/stream.ts', 'src/archive.ts'),
+      original + exports,
+    ]) {
+      assert.equal(
+        checkDraftDocument(
+          design,
+          other,
+          undefined,
+          service.getWorkflow(wf.id),
+        ).some(message => message.includes('STALE_CONTRACT')),
+        false,
+      );
+    }
+    addExport(design);
     service.recordDraftDocuments(wf.id, [design]);
     assert.equal(
       nextDraftDocument(service.getWorkflow(wf.id)).reviewStage,
@@ -3112,6 +3186,55 @@ test('Both review stages retain earlier chief repairs while closing independentl
         );
         if (issue === steps.length - 1) {
           assert.equal(last.outcome, 'approved');
+          const bound = {...wf, userInput: source};
+          const approved = {
+            ...bound,
+            reviewRounds: [
+              ...wf.reviewRounds.slice(0, -1),
+              {...last, requirementDigest: requirementDigest(bound)},
+            ],
+          };
+          const result = {
+            workflowId: wf.id,
+            stage: reviewStage,
+            outcome: 'approved',
+          };
+          assert.equal(
+            verifiedPlanningStep(approved, result)?.action,
+            'review',
+          );
+          assert.equal(
+            verifiedPlanningStep(approved, {...result, stage: 'full'}),
+            undefined,
+          );
+          assert.equal(
+            verifiedPlanningStep(approved, {...result, workflowId: 'other'}),
+            undefined,
+          );
+          const reviewedText = readFileSync(path, 'utf8');
+          writeFileSync(path, reviewedText + '\nOut of date');
+          assert.equal(verifiedPlanningStep(approved, result), undefined);
+          const baseline = reviewDocuments(approved);
+          const repeated = verifiedPlanningStep(
+            {
+              ...approved,
+              reviewRounds: [
+                ...approved.reviewRounds,
+                {
+                  ...approved.reviewRounds.at(-1)!,
+                  round: last.round + 1,
+                  baseline,
+                  documentDigest: sha256Canonical(baseline),
+                },
+              ],
+            },
+            result,
+          );
+          writeFileSync(path, reviewedText);
+          assert.equal(
+            repeated?.key,
+            verifiedPlanningStep(approved, result)?.key,
+          );
           const duplicate = await service.runBotGroupReview(wf.id, {
             reviewStage,
             skipUnchangedRejection: true,
@@ -3559,7 +3682,28 @@ test('Both review stages retain earlier chief repairs while closing independentl
           for (const file of [prd, proposal]) {
             const target = join(workspacePath, file);
             writeFileSync(target, readFileSync(target, 'utf8') + '\n' + quote);
-            service.recordDraftDocuments(wf.id, [file]);
+            service.recordDraftDocuments(
+              wf.id,
+              [file],
+              'Resolve ' + finding.id,
+            );
+            const afterWrite = service.getWorkflow(wf.id);
+            assert.match(
+              draftWriteConflict(
+                afterWrite,
+                file,
+                '按照 ' + finding.id + ' 修订 ' + file + '。只改该项。',
+              ) ?? '',
+              /DRAFT_CORRECTION_PUBLISHED/,
+            );
+            assert.equal(
+              draftWriteConflict(
+                afterWrite,
+                design,
+                '参照 ' + file + ' 更新 design.md，修正 ' + finding.id,
+              ),
+              undefined,
+            );
           }
           assert.ok(
             !service
@@ -3602,8 +3746,42 @@ test('Both review stages retain earlier chief repairs while closing independentl
               draftWorkflowId: wf.id,
             },
           };
-          const entries = [receipt, publication];
+          const roster = {...read, payload: {tool: 'bot_list', ok: true}};
+          const entries = [receipt, roster, publication];
           assert.equal(reviewResumePoint(current, entries)?.round, last.round);
+          assert.equal(
+            reviewResumePoint(current, [
+              receipt,
+              {...roster, status: 'failed'},
+              publication,
+            ]),
+            undefined,
+          );
+          if (reviewStage === 'spec') {
+            const check = {
+              status: 'passed',
+              sourceDigest: source.digest,
+              author: 'architect-lead',
+              verified: [
+                {
+                  file: design,
+                  sha256: sha256Text(readFileSync(designPath, 'utf8')),
+                },
+              ],
+            };
+            const step = (documentCheck: typeof check) =>
+              verifiedPlanningStep(current, {
+                workflowId: current.id,
+                documentCheck,
+              });
+            assert.equal(step(check)?.file, design);
+            assert.equal(step({...check, sourceDigest: 'stale'}), undefined);
+            assert.equal(step({...check, author: 'pm-analyst'}), undefined);
+            assert.equal(
+              step({...check, verified: [{file: design, sha256: 'old'}]}),
+              undefined,
+            );
+          }
           assert.equal(reviewResumePoint(current, [publication]), undefined);
           assert.equal(
             reviewResumePoint(current, [

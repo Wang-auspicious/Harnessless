@@ -846,6 +846,43 @@ test('a delivery manifest covers every declared suite without expanding the boot
       approved(content),
     );
   assert.deepEqual(check(spec), []);
+  const quotedUnit = 'node --test "tests/core.test.js" "tests/ui.test.js"';
+  const extraBrowser = browser + ' && npx playwright test tests/touch.spec.js';
+  for (const [name, lead] of [
+    ['design.md', '首卡创建唯一的 `package.json`。脚本值按以下内容固定：'],
+    [
+      'specs/core/spec.md',
+      '新建一个 `package.json`，由首模块拥有，后续不得重写 manifest 或修改脚本。命令和所属测试文件如下：',
+    ],
+  ] as const) {
+    const fromManifest = (cmd: string, prefix = '') =>
+      bootstrapTaskIssues(
+        published,
+        parseTasksMarkdown(published).tasks,
+        true,
+        [
+          {
+            file: 'docs/changes/save/' + name,
+            content: [
+              prefix + lead,
+              '',
+              '```json',
+              JSON.stringify({
+                scripts: {...full, 'test:unit': quotedUnit, 'test:e2e': cmd},
+              }),
+              '```',
+            ].join('\r\n'),
+          },
+        ],
+      );
+    assert.match(
+      fromManifest(extraBrowser).join('\n'),
+      /STALE_CONTRACT.*test:e2e.*tests\/touch\.spec\.js/,
+    );
+    assert.deepEqual(fromManifest(browser), []);
+    assert.deepEqual(fromManifest(extraBrowser, '可选示例：'), []);
+  }
+  assert.deepEqual(nodeTestFiles(quotedUnit), []);
   const first =
     '初始 \x60scripts.test\x60 必须为首个 verify 命令 \x60node --test tests/core.test.js\x60。';
   const staged = tasks(

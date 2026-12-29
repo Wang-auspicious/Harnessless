@@ -590,14 +590,16 @@ function assignScript(
   commands.set(name, values);
 }
 
-function declaredScripts(file: string, content: string) {
+export function declaredScripts(file: string, content: string) {
   const commands = scriptAssignments(content, true);
-  if (file.endsWith('/spec.md')) {
+  if (/\/(?:spec|design)\.md$/.test(file)) {
     for (const [, lead, body] of content.matchAll(
       /^([^\n]+)\r?\n(?:[ \t]*\r?\n)*\x60{3}json[ \t]*\r?\n([\s\S]*?)^\x60{3}[ \t]*\r?$/gim,
     )) {
       if (
-        !/scripts?.*(?:必须|精确|must|shall|exact)/i.test(lead!) ||
+        !/(?:scripts?\b|脚本).*(?:必须|精确|固定|\b(?:must|shall|exact(?:ly)?)\b)|package\.json.*(?:首模块|首卡|初始任务).*不得(?:重写|修改|改写).*(?:manifest|脚本)/i.test(
+          lead!,
+        ) ||
         /示例|例如|可选|不必|无需|禁止|旧版|example|optional|deprecated|must not/i.test(
           lead!,
         )
@@ -606,7 +608,11 @@ function declaredScripts(file: string, content: string) {
       try {
         const parsed = JSON.parse(body!);
         const scripts = parsed?.scripts ?? parsed;
-        const unit = scripts?.['test:unit'];
+        // Normalize only quoted path tokens for comparison, never for execution.
+        const unit =
+          typeof scripts?.['test:unit'] === 'string'
+            ? scripts['test:unit'].replace(/ "([\w/.-]+)"(?= |$)/g, ' $1')
+            : undefined;
         const e2e = scripts?.['test:e2e'];
         if (
           scripts?.test === aggregateTest &&
@@ -617,7 +623,11 @@ function declaredScripts(file: string, content: string) {
         )
           for (const name of ['start', 'test', 'test:unit', 'test:e2e']) {
             if (typeof scripts[name] !== 'string') continue;
-            assignScript(commands, name, scripts[name]);
+            assignScript(
+              commands,
+              name,
+              name === 'test:unit' ? unit : scripts[name],
+            );
           }
       } catch {
         continue;

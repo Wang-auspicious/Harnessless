@@ -43,6 +43,7 @@ import {
   mapThreadStatusToPlanStatus,
   normalizePlanUpdatePayload,
   projectSessionPlan,
+  handoffProgress,
   validatePlanReplacement,
 } from '../../src/main/session/session-plan-projection.ts';
 import {buildJournalItemKey} from '../../src/shared/session-journal-types.ts';
@@ -1379,6 +1380,9 @@ test('a finished T1 task retains independent step receipts across a partial revi
         },
       }).id,
     }));
+    const beforeHandoff = projectSessionPlan(store, session.id, {
+      channelId: 'main',
+    });
     const wf = {
       id: 'reqwf-clock',
       status: 'handed_off',
@@ -1408,6 +1412,36 @@ test('a finished T1 task retains independent step receipts across a partial revi
     const view = () =>
       projectSessionPlan(store, session.id, {channelId: 'main'});
     const readPlan = () => view().phases;
+    const progress = () => handoffProgress(view(), wf);
+    assert.equal(handoffProgress(beforeHandoff, wf), undefined);
+    assert.deepEqual(view().missingTaskCards, ['T2']);
+    assert.equal(progress(), undefined);
+    writeFileSync(join(dir, 'tasks/T2.md'), '## Steps\n1. Display the clock');
+    assert.equal(handoffProgress(view(), {...wf, id: 'other'}), undefined);
+    assert.equal(
+      handoffProgress(view(), {
+        ...wf,
+        freezeManifest: {...wf.freezeManifest, frozenAt: 'later'},
+      }),
+      undefined,
+    );
+    assert.equal(
+      handoffProgress(view(), {
+        ...wf,
+        taskBindings: [bindings[0]!, bindings[0]!],
+      }),
+      undefined,
+    );
+    assert.deepEqual(
+      progress()?.bindings.map(t => t.id),
+      ['T1', 'T2'],
+      JSON.stringify(
+        view()
+          .phases.flatMap(p => p.tasks)
+          .map(t => [t.id, t.workflowId, t.bindingId, t.status]),
+      ),
+    );
+    assert.equal(progress()?.canDispatch, true);
     assert.equal(nextNode(readPlan())?.stepReview, 'awaiting_execution');
     assert.equal(nextNode(readPlan())?.prerequisite?.action, 'dispatch');
     assert.equal(nextNode(readPlan())?.action, 'execute');
@@ -1451,6 +1485,8 @@ test('a finished T1 task retains independent step receipts across a partial revi
     };
     event('frozen-task-binding', task);
     event('frozen-integration', checkpoint);
+    assert.equal(progress()?.canDispatch, false);
+    assert.deepEqual(progress()?.integrated, []);
     assert.equal(nextNode(readPlan())?.prerequisite?.action, 'inspect_thread');
     assert.equal(nextNode(readPlan())?.action, 'execute');
     event('worker-end', {
@@ -1467,7 +1503,13 @@ test('a finished T1 task retains independent step receipts across a partial revi
     assert.equal(nextNode(readPlan())?.action, 'execute');
     event('frozen-integration', checkpoint);
     assert.equal(nextNode(readPlan())?.action, 'verify');
+    assert.equal(progress()?.canDispatch, false);
+    assert.deepEqual(
+      progress()?.integrated.map(t => t.id),
+      ['T1'],
+    );
     event('frozen-integration', {...checkpoint, candidate: 'd'.repeat(40)});
+    assert.deepEqual(progress()?.integrated, []);
     assert.equal(nextNode(readPlan())?.action, 'execute');
     const record = {...checkpoint, fingerprint: 'freeze', origin: 'init'};
     const integrated = (base: string, commit: string) =>

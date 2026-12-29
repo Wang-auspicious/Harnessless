@@ -78,6 +78,7 @@ import {
   pendingTaskRevision,
   newDraftRejection,
   reviewResumePoint,
+  verifiedPlanningStep,
   reviewNeedsDiagnosis,
   verifiedReviewProgress,
   draftWriterCeiling,
@@ -221,6 +222,7 @@ import {SessionJournalStore} from './session-journal-store.ts';
 import {
   activeSnapshotPhases,
   conversationPlanItems,
+  handoffProgress,
   projectSessionPlan,
   publishSessionPlanUpdate,
   validatePlanReplacement,
@@ -2323,6 +2325,9 @@ export class NativeSessionRunner {
                 ))))));
     let deliveryBaseline = frozenTasks;
     let handedOffDelivery: string | undefined;
+    let signedStep:
+      | {action: 'integrate' | 'verify'; taskId: string; tree: string}
+      | undefined;
     // Project answers stay private until the same frozen checklist is re-read after tool calls.
     const guardOutput = () =>
       (projectExecution || !!handedOffDelivery) && deliveryBaseline.length > 0;
@@ -4318,7 +4323,20 @@ export class NativeSessionRunner {
           this.nodeReviews--;
         });
         const next = nextNode(currentPlan(true).phases);
-        if (receipt.ok && !('reused' in receipt)) this.onNodePassed?.();
+        if (receipt.ok && !('reused' in receipt)) {
+          this.onNodePassed?.();
+          if (
+            handedOffDelivery &&
+            owner.workflowId === handedOffDelivery &&
+            owner.bindingId &&
+            owner.integratedTree
+          )
+            signedStep = {
+              action: 'verify',
+              taskId: owner.bindingId,
+              tree: owner.integratedTree,
+            };
+        }
         return {
           ...receipt,
           next: next && {
@@ -6134,6 +6152,26 @@ export class NativeSessionRunner {
           if (toolName === 'bot_message' && initialPlan.changeId)
             currentPlan(true);
           if (
+            handedOffDelivery &&
+            result &&
+            typeof result === 'object' &&
+            'integrationCheckpoint' in result
+          ) {
+            const checkpoint = result.integrationCheckpoint as
+              | {workflowId?: unknown; taskId?: unknown; tree?: unknown}
+              | undefined;
+            if (
+              checkpoint?.workflowId === handedOffDelivery &&
+              typeof checkpoint.taskId === 'string' &&
+              typeof checkpoint.tree === 'string'
+            )
+              signedStep = {
+                action: 'integrate',
+                taskId: checkpoint.taskId,
+                tree: checkpoint.tree,
+              };
+          }
+          if (
             result &&
             typeof result === 'object' &&
             'integrationCheckpoint' in result &&
@@ -6363,7 +6401,10 @@ export class NativeSessionRunner {
             node.status !== 'pending' ||
             node.stale ||
             node.integratedTree ||
-            requestedExecutions.has(pre.orchTaskId) ||
+            (requestedExecutions.has(pre.orchTaskId) &&
+              !(
+                handoff && requestedExecutions.get(pre.orchTaskId) === 'missing'
+              )) ||
             !wf ||
             staleTaskBindings(this.store.db, wf).length ||
             !frozenTasks.some(
@@ -6477,8 +6518,7 @@ export class NativeSessionRunner {
         currentRepository(this.store, registered) &&
         this.store.v4.getSession(session.id)?.permissionMode ===
           session.permissionMode;
-      const canVerifyProject = () => canAdvance && executionCurrent();
-      const startSignedWork = async () => {
+      const currentDelivery = () => {
         if (
           !handedOffDelivery ||
           !progressLocalWork ||
@@ -6488,14 +6528,26 @@ export class NativeSessionRunner {
           turn.workerEscalations?.length ||
           turn.workerReports?.length ||
           requestedTask ||
-          requestedExecutions.size ||
           lateResults.some(r => r.stop) ||
           !executionCurrent()
         )
           return;
         const wf = signedHandoff(handedOffDelivery);
-        if (!wf || !requestedDelivery(this.store.db, wf, post.id, 'handoff'))
+        if (
+          !wf ||
+          !requestedDelivery(this.store.db, wf, post.id, 'handoff') ||
+          !this.getSpecWorkflows?.()?.verifyFreezeIntegrity(wf.id).ok
+        )
           return;
+        return wf;
+      };
+      const canVerifyProject = () =>
+        handedOffDelivery
+          ? !!currentDelivery()
+          : canAdvance && executionCurrent();
+      const startSignedWork = async () => {
+        const wf = currentDelivery();
+        if (!wf) return;
         const plan = currentPlan();
         const node = nextNode(plan.phases);
         if (
@@ -6504,21 +6556,8 @@ export class NativeSessionRunner {
           plan.missingTaskCards?.length
         )
           return;
-        const bindings = frozenBindings(plan);
-        if (
-          !bindings.length ||
-          bindings.length !== wf.taskBindings?.length ||
-          bindings.some(
-            t =>
-              t.workflowId !== wf.id ||
-              t.status !== 'pending' ||
-              t.linkedThreadId ||
-              t.integratedTree ||
-              t.writerBusy ||
-              t.stale,
-          )
-        )
-          return;
+        const progress = handoffProgress(plan, wf);
+        if (!progress?.canDispatch) return;
         await dispatchMissingExecution(node, plan, true);
       };
       const active =
@@ -6959,7 +6998,6 @@ export class NativeSessionRunner {
           session.id,
           frozenTasks[0].workflowId,
         );
-      const integratedWorkflow = frozenTasks[0]?.workflowId;
       const verifyRequest =
         /(?:自动|继续|开始|执行|运行|独立|重新|原样|完整|全部|所有).{0,12}(?:验证|复测|测试|验收)|(?:verify|retest|run (?:the )?tests)\b/i.test(
           post.content,
@@ -6967,11 +7005,17 @@ export class NativeSessionRunner {
       const verifyIntegrated = async (
         recover: boolean,
       ): Promise<typeof systemCheck> => {
+        const integratedWorkflow = frozenTasks[0]?.workflowId;
         if (
           !integratedWorkflow ||
           !registered ||
           !canVerifyProject() ||
-          !(projectExecution || verifyRequest || continuing) ||
+          !(
+            projectExecution ||
+            handedOffDelivery ||
+            verifyRequest ||
+            continuing
+          ) ||
           (userTaskCodes.length &&
             !/(?:通过后|接着|继续|全部|完整).{0,8}(?:验收|验证)/.test(
               post.content,
@@ -6979,7 +7023,8 @@ export class NativeSessionRunner {
           /(?:不要|禁止|别|暂不|不必|跳过|先不|不允许|不准|不需要|仅|只)(?:再|自动|继续|直接|开始|让.{0,6})?(?:跑|测|验|复|执行|运行|启动)|(?:只|仅)(?:看|读|说明|讨论|分析|计划)|\b(?:skip|avoid|don't|do not|status|discuss|explain|pause)\b/i.test(
             post.content,
           ) ||
-          initialPlan.missingTaskCards?.length ||
+          (handedOffDelivery ? currentPlan() : initialPlan).missingTaskCards
+            ?.length ||
           runnable ||
           turn.verificationTaskId ||
           !frozenTasks.every(t => t.workflowId === integratedWorkflow)
@@ -6999,8 +7044,16 @@ export class NativeSessionRunner {
           return;
         const plan = workflowTestPlan(wf, session.id);
         if (!plan.testPilot || !testPilotEnabled(plan.testPilot)) return;
-        const tasks = () =>
-          frozenBindings(currentPlan(true)).filter(t => !t.parentId);
+        const tasks = () => {
+          const view = currentPlan(true);
+          if (!handedOffDelivery)
+            return frozenBindings(view).filter(t => !t.parentId);
+          const progress = handoffProgress(view, wf);
+          return progress &&
+            progress.integrated.length === progress.bindings.length
+            ? progress.integrated
+            : [];
+        };
         const before = tasks();
         const incomplete = before.filter(t => !t.integratedTree);
         const target = incomplete.length === 1 && incomplete[0];
@@ -7082,6 +7135,7 @@ export class NativeSessionRunner {
           await dispatchMissingExecution(node, view);
       }
       let checkoutNotice = '';
+      const integratedWorkflow = frozenTasks[0]?.workflowId;
       if (
         registered &&
         integratedWorkflow &&
@@ -7618,6 +7672,55 @@ export class NativeSessionRunner {
             post.content,
           );
         let modelStep = 0;
+        const completedSteps = new Set<string>();
+        const coordinatorLimitReached = () =>
+          modelStep - completedSteps.size >= MAX_COORDINATOR_STEPS;
+        const signedProgress = (
+          view: ReturnType<typeof currentPlan> | undefined,
+        ) => {
+          const step = signedStep;
+          signedStep = undefined;
+          if (!step || !view) return;
+          const wf = currentDelivery();
+          if (!wf) return;
+          const owner = handoffProgress(view, wf)?.integrated.find(
+            t => t.bindingId === step.taskId && t.integratedTree === step.tree,
+          );
+          if (
+            !owner ||
+            (step.action === 'verify' &&
+              (owner.status !== 'completed' ||
+                owner.acceptance?.state !== 'passed'))
+          )
+            return;
+          return {
+            action: step.action,
+            taskId: step.taskId,
+            digest: step.tree,
+            key: sha256Canonical([
+              wf.id,
+              wf.freezeManifest?.frozenAt,
+              step.taskId,
+              step.action,
+            ]),
+          };
+        };
+        let planningOwner: string | undefined;
+        const mayContinuePlanning = (wf: RequirementSpecWorkflow) =>
+          progressLocalWork &&
+          (!planningOwner || wf.id === planningOwner) &&
+          wf.repoId === session.repoId &&
+          wf.userInput?.sessionId === session.id &&
+          wf.userInput.channelId === post.channelId &&
+          !wf.freezeManifest &&
+          !wf.pendingReview &&
+          !wf.pendingAnnotationFreeze &&
+          !wf.openQuestions.some(q => q.status === 'open' && q.requiresHuman) &&
+          executionCurrent() &&
+          scoped()(wf) &&
+          availableWorkflow(wf) &&
+          !reviewStop(wf) &&
+          requestedDelivery(this.store.db, wf, post.id);
         let resumedProvider = false;
         const invokeNativeTurn = async (
           prompt: string,
@@ -7760,7 +7863,7 @@ export class NativeSessionRunner {
                 if (
                   !resumedProvider &&
                   !recheck &&
-                  step < MAX_COORDINATOR_STEPS &&
+                  !coordinatorLimitReached() &&
                   continuation &&
                   reply.providerSessionId &&
                   reply.providerSessionId ===
@@ -8045,15 +8148,35 @@ export class NativeSessionRunner {
                   deliveryWorkflowId ?? original!.id,
                 )
               : undefined;
-          const resumePlanning =
-            resumed &&
-            !resumed.freezeManifest &&
-            resumed.reviewRounds.at(-1)?.outcome === 'approved' &&
-            (resumed.status === 'drafting' ||
-              resumed.status === 'awaiting_human') &&
-            !pendingDecisions().length
-              ? resumed
+          const ongoingDraft =
+            planningOwner &&
+            planningOwner === activeWorkflowId &&
+            observations.every(
+              n =>
+                n.ok &&
+                [
+                  'spec_workflow_run',
+                  'review_read_file',
+                  'bot_list',
+                  'plan_update',
+                ].includes(n.tool),
+            )
+              ? this.getSpecWorkflows?.()?.store.get(planningOwner)
               : undefined;
+          const resumePlanning =
+            ongoingDraft &&
+            (ongoingDraft.status === 'drafting' ||
+              ongoingDraft.status === 'changes_requested') &&
+            mayContinuePlanning(ongoingDraft)
+              ? ongoingDraft
+              : resumed &&
+                  !resumed.freezeManifest &&
+                  resumed.reviewRounds.at(-1)?.outcome === 'approved' &&
+                  (resumed.status === 'drafting' ||
+                    resumed.status === 'awaiting_human') &&
+                  !pendingDecisions().length
+                ? resumed
+                : undefined;
           const supervising =
             !!outstandingRepair ||
             !!resumePlanning ||
@@ -8280,7 +8403,40 @@ export class NativeSessionRunner {
             activeRunId,
           );
           const currentPlanningDigest = guide ? JSON.stringify(guide) : '';
+          const milestone =
+            planning && pendingPublication && mayContinuePlanning(planning)
+              ? verifiedPlanningStep(planning, pendingPublication)
+              : signedProgress(view);
+          const advanced = milestone && !completedSteps.has(milestone.key);
+          if (advanced) {
+            if (planning) planningOwner = planning.id;
+            completedSteps.add(milestone.key);
+            const event = planning ? 'planning-progress' : 'handoff-progress';
+            this.journalStore.upsertStreamItem({
+              sessionId: session.id,
+              channelId: post.channelId,
+              turnId,
+              attemptId,
+              kind: 'dispatch_notice',
+              itemKey: buildJournalItemKey(
+                'dispatch_notice',
+                turnId,
+                event,
+                milestone.key,
+              ),
+              status: 'completed',
+              payload: {
+                event,
+                actor: 'host',
+                workflowId: planning?.id ?? handedOffDelivery,
+                round: planning?.reviewRounds.at(-1)?.round,
+                step: modelStep,
+                ...milestone,
+              },
+            });
+          }
           const ledgerTransitioned =
+            advanced ||
             currentDigest !== lastCoordinatorDigest ||
             (currentPlanningDigest !== '' &&
               currentPlanningDigest !== lastPlanningDigest);
@@ -8291,7 +8447,7 @@ export class NativeSessionRunner {
             if (
               (!redirect &&
                 zeroDigestSteps >= COORDINATOR_ZERO_PROGRESS_LIMIT) ||
-              modelStep >= MAX_COORDINATOR_STEPS
+              coordinatorLimitReached()
             ) {
               followUpPaused = true;
               const notice =

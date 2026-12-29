@@ -22,6 +22,7 @@ import {
   reviewBotByRole,
 } from './doc-review-annotations.ts';
 import {mentionsFile} from './local-task-files.ts';
+import {declaredScripts} from './initial-verification.ts';
 import {
   parseTasksMarkdown,
   taskCardFile,
@@ -222,6 +223,49 @@ function declarations(text: string) {
   return result;
 }
 
+function publishedInterfaces(content: string) {
+  const modules = new Map<string, string | null>();
+  let column = -1;
+  let fenced = false;
+  for (const line of content.split(/\r?\n/)) {
+    if (/^\s*(?:\x60{3}|~~~)/.test(line)) fenced = !fenced;
+    if (fenced || !/^\s*\|/.test(line)) {
+      column = -1;
+      continue;
+    }
+    const cells = line.trim().split('|');
+    if (
+      /模块|文件|\b(?:module|file)\b/i.test(cells[1]!) &&
+      !cells[1]!.includes('\x60')
+    ) {
+      column = cells.findIndex(
+        cell =>
+          /必须导出|对外(?:接口|连接点)|公共接口|\b(?:public api|exports)\b/i.test(
+            cell,
+          ) && !/示例|部分|可选|example|partial|optional/i.test(cell),
+      );
+      continue;
+    }
+    const path = /^\s*\x60([\w.-]+(?:\/[\w.-]+)*\.\w+)\x60\s*$/.exec(
+      cells[1]!,
+    )?.[1];
+    const cell = cells[column];
+    if (!path || !cell || /示例|例如|可选|example|optional/i.test(cell))
+      continue;
+    const names = [...declarations(cell)]
+      .filter(([, value]) => value)
+      .map(([name]) => name);
+    if (names.length)
+      modules.set(
+        'exports:' + path,
+        modules.has('exports:' + path)
+          ? null
+          : path + ' exports ' + names.sort().join(', '),
+      );
+  }
+  return modules;
+}
+
 // A new isolation rule and a retained singleton assumption must refer to the same reviewed risk.
 function rejectedSingleton(impact: string, previous: string, current: string) {
   const resource = /(?:单一|\bsingle\b)\s*([A-Z][A-Z0-9_]+ [a-z][\w-]*)\b/.exec(
@@ -310,9 +354,28 @@ export function staleContracts(
   if (wf.freezeManifest) return [];
   const prefix = 'docs/changes/' + wf.changeId + '/';
   const cache = new Map<string, ReturnType<typeof declarations>>();
-  const signatures = (content: string) => {
-    if (!cache.has(content)) cache.set(content, declarations(content));
-    return cache.get(content)!;
+  const signatures = (content: string, file = '') => {
+    const upstream = /\/(?:spec|design)\.md$/.test(file);
+    const key = (upstream ? 'contract:' : 'inline:') + content;
+    const known = cache.get(key);
+    if (known) return known;
+    const values = declarations(content);
+    if (upstream)
+      for (const [key, value] of publishedInterfaces(content))
+        values.set(key, value);
+    if (upstream && content.includes('test:')) {
+      for (const [name, commands] of declaredScripts(file, content)) {
+        if (
+          commands.size !== 1 ||
+          !['start', 'test', 'test:unit', 'test:e2e'].includes(name)
+        )
+          continue;
+        const label = 'scripts.' + name;
+        values.set('manifest:' + name, label + ' = ' + [...commands][0]);
+      }
+    }
+    cache.set(key, values);
+    return values;
   };
   const cited = wf.critiqueFindings.flatMap(f => {
     if (f.severity !== 'blocking' || !f.contract) return [];
@@ -409,9 +472,9 @@ export function staleContracts(
     documents ??= reviewDocuments(wf);
     const current = documents.find(d => d.file === source);
     if (!current || before.content === current.content) continue;
-    for (const [name, old] of signatures(before.content)) {
+    for (const [name, old] of signatures(before.content, source)) {
       if (!old || (evidence && evidence.get(name) !== old)) continue;
-      const after = signatures(current.content).get(name);
+      const after = signatures(current.content, source).get(name);
       if (
         !after ||
         (replacement && replacement !== after) ||
@@ -424,13 +487,13 @@ export function staleContracts(
           !eligible(d.file) ||
           (isSpecificationFile(d.file, prefix) &&
             (replacement || !isSpecificationFile(source, prefix))) ||
-          signatures(d.content).get(name) !== old
+          signatures(d.content, d.file).get(name) !== old
         )
           continue;
         // Without a cited declaration the previous snapshot must prove both copies agreed.
         if (!evidence) {
           const partner = shared.find(p => p.file === d.file);
-          if (!partner || signatures(partner.content).get(name) !== old)
+          if (!partner || signatures(partner.content, d.file).get(name) !== old)
             continue;
         }
         const key = d.file + ':' + old;
@@ -440,7 +503,11 @@ export function staleContracts(
           file: d.file,
           source,
           findingId,
-          issue: `STALE_CONTRACT ${d.file} still declares ${old}. ${source} now declares ${after}. Have the responsible author reconcile the declaration, callers, failure cases and tests before independent review.`,
+          issue:
+            `STALE_CONTRACT ${d.file} still declares ${old}. ${source} now declares ${after}. ` +
+            (name.startsWith('manifest:')
+              ? 'Reconcile the scripts, delivered files and their test owners before review. Preserve the required assertions.'
+              : 'Have the responsible author reconcile the declaration, callers, failure cases and tests before independent review.'),
         });
       }
     }
