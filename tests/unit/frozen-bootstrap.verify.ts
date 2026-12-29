@@ -1,4 +1,7 @@
-import {taskPlanErrors} from '../../src/main/spec-workflow/task-plan.ts';
+import {
+  renderTaskPlan,
+  taskPlanErrors,
+} from '../../src/main/spec-workflow/task-plan.ts';
 import {
   compactDataBuild,
   compactPlanIssues,
@@ -846,6 +849,73 @@ test('a delivery manifest covers every declared suite without expanding the boot
       approved(content),
     );
   assert.deepEqual(check(spec), []);
+  const withDev = {...full, dev: full.start};
+  const pinned =
+    '初始任务创建唯一 `package.json`，后续任务不得改写脚本或另建清单：\n\n' +
+    '```json\n' +
+    JSON.stringify({scripts: withDev}) +
+    '\n```';
+  const paired = (design: string, spec: string, plan = tasks(qualified)) =>
+    bootstrapTaskIssues(plan, parseTasksMarkdown(plan).tasks, true, [
+      {file: 'docs/changes/save/design.md', content: design},
+      ...approved(spec),
+    ]);
+  const sources = '源码计划：`app.js`、`src/base.css`、`src/codec.mjs`。';
+  const files =
+    '源文件计划：`src/codec.mjs`、`src/base.css`、`app.js`。测试路径固定为 `tests/core.test.js`。';
+  assert.match(
+    paired(sources, files).join('\n'),
+    /UNASSIGNED_SOURCE.*src\/base\.css.*src\/codec\.mjs/,
+  );
+  assert.deepEqual(
+    paired(
+      sources,
+      files,
+      tasks(qualified).replace(
+        'scope:ui.js,',
+        'scope:ui.js,src/base.css,src/codec.mjs,',
+      ),
+    ),
+    [],
+  );
+  assert.deepEqual(paired('可选示例 ' + sources, files), []);
+  assert.deepEqual(paired(sources, '源文件计划：`app.js`。'), []);
+  assert.deepEqual(paired(sources, '```md\n' + files + '\n```'), []);
+  assert.match(withoutManifest(pinned).join('\n'), /STALE_CONTRACT.*package/);
+  assert.match(compare(qualified, pinned).join('\n'), /STALE_CONTRACT.*dev/);
+  const complete = qualified + '、`scripts.dev` = `node app.js`';
+  assert.deepEqual(compare(complete, pinned), []);
+  assert.deepEqual(bound(complete)?.scripts, withDev);
+  assert.equal(
+    bound(complete.replace('dev` = `node app', 'dev` = `node ui')),
+    undefined,
+  );
+  assert.deepEqual(withoutManifest('可选示例 ' + pinned), []);
+  const row = {
+    key: 'core',
+    deps: [],
+    title: 'Core',
+    scope: ['app.js', 'tests/core.test.js'],
+    req: ['REQ-01'],
+    steps: ['Implement the state machine and assertions'],
+    limits: 'Preserve verification',
+    verify,
+    expected: 'All state transitions match',
+  };
+  const compile = (source: string) =>
+    renderTaskPlan(
+      {stages: [{name: 'Core', gate: 'checks', tasks: [row]}]},
+      {
+        changeId: 'save',
+        project: 'save',
+        dependencies: ['specs/core/spec.md@1.0.0'],
+        formal: true,
+        needsBootstrap: true,
+        specifications: approved(source),
+      },
+    );
+  assert.match(compile('Optional example: ' + pinned), /Core/);
+  assert.throws(() => compile(pinned), /STALE_CONTRACT.*package\.json/);
   const unsupported = JSON.stringify({scripts: {...full, 'test:core': verify}});
   for (const lead of [
     '脚本在首卡 package.json 一次性定义，后续不改写脚本：',

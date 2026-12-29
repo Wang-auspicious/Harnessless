@@ -22,7 +22,7 @@ import {
   reviewBotByRole,
 } from './doc-review-annotations.ts';
 import {mentionsFile} from './local-task-files.ts';
-import {declaredScripts} from './initial-verification.ts';
+import {declaredScripts, plannedSources} from './initial-verification.ts';
 import {
   parseTasksMarkdown,
   taskCardFile,
@@ -360,14 +360,19 @@ export function staleContracts(
     const known = cache.get(key);
     if (known) return known;
     const values = declarations(content);
-    if (upstream)
+    if (upstream) {
       for (const [key, value] of publishedInterfaces(content))
         values.set(key, value);
+      const plan = plannedSources(content);
+      if (plan) values.set('source-files', 'source files ' + plan.join(', '));
+    }
     if (upstream && content.includes('test:')) {
       for (const [name, commands] of declaredScripts(file, content)) {
         if (
           commands.size !== 1 ||
-          !['start', 'test', 'test:unit', 'test:e2e'].includes(name)
+          !['start', 'dev', 'build', 'test', 'test:unit', 'test:e2e'].includes(
+            name,
+          )
         )
           continue;
         const label = 'scripts.' + name;
@@ -466,7 +471,7 @@ export function staleContracts(
     if (
       candidate?.file === source ||
       !eligible(source) ||
-      !before.content.includes('`')
+      (!before.content.includes('`') && !/\/(?:spec|design)\.md$/.test(source))
     )
       continue;
     documents ??= reviewDocuments(wf);
@@ -485,6 +490,8 @@ export function staleContracts(
         if (
           d.file === source ||
           !eligible(d.file) ||
+          (name === 'source-files' &&
+            source.endsWith('/design.md') === d.file.endsWith('/design.md')) ||
           (isSpecificationFile(d.file, prefix) &&
             (replacement || !isSpecificationFile(source, prefix))) ||
           signatures(d.content, d.file).get(name) !== old
@@ -505,7 +512,7 @@ export function staleContracts(
           findingId,
           issue:
             `STALE_CONTRACT ${d.file} still declares ${old}. ${source} now declares ${after}. ` +
-            (name.startsWith('manifest:')
+            (name.startsWith('manifest:') || name === 'source-files'
               ? 'Reconcile the scripts, delivered files and their test owners before review. Preserve the required assertions.'
               : 'Have the responsible author reconcile the declaration, callers, failure cases and tests before independent review.'),
         });

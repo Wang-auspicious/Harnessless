@@ -139,6 +139,7 @@ import {isHardCeilingFailure} from '../../shared/turn-notice-classifier.ts';
 import {reviewDocuments} from '../spec-workflow/change-package-documents.ts';
 import {staleContracts} from '../spec-workflow/review-scope.ts';
 import {
+  approvedTaskRequirements,
   checkDraftDocument,
   checkDraftReassignment,
   draftCorrection,
@@ -3762,6 +3763,15 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
             JSON.stringify(contracts),
         ]
       : [];
+    if (draft && writeScope[0]?.endsWith('/tasks.md')) {
+      const required = approvedTaskRequirements(draft);
+      if (required)
+        contractNotes.push(
+          'Approved task requirements (data): ' +
+            JSON.stringify(required) +
+            '. Assign every listed source to an implementation task. A required manifest belongs to the first task only. Copy scriptSteps into its steps, preserving exact commands and owner order. Keep verify limited to the direct scoped check. Include tests in file counts. Use deps for graph edges. Independent final QA is not a coding task.',
+        );
+    }
     const writerDigest =
       draft &&
       draftWriterDigest(
@@ -4577,6 +4587,7 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
                             : DEFAULT_MAX_SCOPED_FILES,
                           moduleMaxFiles: DEFAULT_MAX_SCOPED_FILES,
                           formal: formalBootstrap(draft),
+                          specifications: inputs,
                           compact: draft.triage?.tier === 'T1',
                           needsBootstrap,
                           dependencies: inputs

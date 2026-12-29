@@ -53,11 +53,14 @@ import {
   blockingAnnotation,
   currentReviewNotes,
   currentReviewVotes,
+  extractLineRangeFromAnchor,
+  needsAnnotationDecision,
   pendingAnnotations,
   reviewBotByRole,
 } from './doc-review-annotations.ts';
 
 export const planInstructions =
+  'For a restart check, close and reopen the application against the same isolated durable state and origin. A fresh independent test context does not retain prior data. Preserve coordination and escalation rules in the narrative, with the responsible reviewer and actual workflow receipts. Application tests may assert only observable behavior. ' +
   'Every registered requirement needs at least one required:true executable criterion. For may or should clauses, require the applicability check, retain the original choice and test the selected behavior only when applicable. Missing output cannot decide applicability. ' +
   'QA: preserve existing test.md. Include one fenced acceptance-plan JSON block (opening line three backticks immediately followed by acceptance-plan, closing line three backticks alone). Each file belongs to a single suite. Keep exact executable task commands in the narrative, outside the JSON. Shape: {"criteria":[{"id":"AC-01","requirementId":"REQ-01","taskId":"1.1.1","required":true,"kind":"ui","condition":"observable assertion"}],"policy":{"schemaVersion":2,"tasks":{"Browser/Visual":{"framework":"playwright","level":"acceptance","files":["tests/visual.spec.mjs"],"acceptanceCases":{"AC-01":"exact test title"}}},"integrationGroups":[]}}. Replace example values with current IDs and real assertions. Cover EVERY registered requirement, link each AC to a card for that requirement. Preserve existing AC IDs and REQUIRED rows. Use functional, integration, nonfunctional or ui. Use framework exactly playwright for UI (@playwright/test), node for node:test, or pytest/vitest/jest. Suite keys Module/Name without spaces, files only under tests/, test/, __tests__/ or e2e/. Use automated assertions only. Passing the registered tests is sufficient. No manual checks, evidence files, screenshots or replay steps are required. No commands or setup fields. Register with revise acceptancePlan={"fromTest":true}. ' +
   backgroundAcceptanceInstructions;
@@ -229,6 +232,45 @@ function sameReviewedCheck(
   }
 }
 
+function citedAcceptanceCondition(
+  review: JointReview,
+  finding: RequirementSpecWorkflow['critiqueFindings'][number],
+  criteria: readonly unknown[],
+) {
+  const contract = finding.contract;
+  if (!contract || !/#L[1-9]\d*(?:-L?[1-9]\d*)?$/.test(finding.targetDoc))
+    return;
+  const ids = new Set(citedChecks(contract.evidence));
+  const [id] = ids;
+  if (ids.size !== 1 || !id || !citedChecks(contract.closure).includes(id))
+    return;
+  const criterion = criteria.map(record).find(r => r.id === id);
+  const condition = criterion?.condition;
+  if (
+    !criterion?.required ||
+    criterion.requirementId !== contract.requirement ||
+    typeof condition !== 'string'
+  )
+    return;
+  const lines = review.baseline
+    ?.find(d => d.file === finding.targetDoc.split('#')[0])
+    ?.content.split(/\r?\n/);
+  const {lineStart, lineEnd} = extractLineRangeFromAnchor(finding.targetDoc);
+  if (!lines || lineEnd > lines.length) return;
+  const citation = lines.slice(lineStart - 1, lineEnd).join('\n');
+  if (
+    !citation.includes(JSON.stringify(id)) ||
+    !citation.includes(JSON.stringify(condition))
+  )
+    return;
+  for (const [, text] of contract.evidence.matchAll(
+    /[“"\x60]([^”"\x60\r\n]{4,500})[”"\x60]/gu,
+  )) {
+    const quote = text!.replace(/[,，.。]$/u, '').trim();
+    if (quote.length >= 4 && condition.includes(quote)) return id;
+  }
+}
+
 function conditionReview(w: RequirementSpecWorkflow, docs?: DraftFiles) {
   const head = w.reviewRounds.at(-1);
   const last = w.reviewRounds
@@ -244,6 +286,8 @@ function conditionReview(w: RequirementSpecWorkflow, docs?: DraftFiles) {
     !w.userInput ||
     !last ||
     !jointRejection(last) ||
+    (last.acceptanceDigest &&
+      last.acceptanceDigest !== acceptanceReviewDigest(w)) ||
     (last.requirementDigest &&
       last.requirementDigest !== requirementDigest(w)) ||
     (last !== head &&
@@ -294,13 +338,46 @@ function conditionReview(w: RequirementSpecWorkflow, docs?: DraftFiles) {
           /\/(?:test|tasks\/T[\w.-]+)\.md$/.test(path),
       ) ||
       !f.contract ||
-      !['test', 'risk', 'boundary'].includes(f.contract.category) ||
+      !['test', 'risk', 'boundary', 'business'].includes(f.contract.category) ||
       !f.contract.closure.trim()
     )
       continue;
     pending ??= pendingAnnotations(w.workspacePath, w.changeId);
     const item = blockingAnnotation(pending, f, f.targetDoc.split('#')[0]!);
     if (!item) continue;
+    const citedByOwner =
+      (f.contract.category === 'test' &&
+        f.authorBotId === reviewBotByRole.qa) ||
+      (f.contract.category === 'business' &&
+        f.authorBotId === reviewBotByRole.pm);
+    if (
+      citedByOwner &&
+      origin === last &&
+      last.panelComplete &&
+      last.sourceCheck?.verdict === 'GAP' &&
+      !last.diagnostics?.invalid.length &&
+      !last.diagnostics?.missing.length &&
+      last.requirementDigest === requirementDigest(w) &&
+      last.acceptanceDigest === acceptanceReviewDigest(w) &&
+      item.filePath.endsWith('/test.md') &&
+      !needsAnnotationDecision(item) &&
+      item.requiredRoles.includes('critic') &&
+      item.requiredRoles.includes(
+        f.authorBotId === reviewBotByRole.qa ? 'qa' : 'pm',
+      ) &&
+      (f.contract.owner === f.authorBotId ||
+        (f.authorBotName === item.raisedByName &&
+          f.contract.owner === item.raisedByName)) &&
+      !w.openQuestions.some(q => q.requiresHuman && q.status === 'open') &&
+      !currentReviewVotes(w, item, last).some(v => v.stance !== 'revise')
+    ) {
+      const id = citedAcceptanceCondition(last, f, criteria);
+      if (id && sameReviewedCheck(w, last, id, false)) {
+        ids.set(id, f.contract.requirement);
+        corrections.add(id);
+      }
+    }
+    if (f.contract.category === 'business') continue;
     const originalReview =
       f.contract.category === 'test' &&
       ['independent-critic', 'pm-analyst'].includes(f.authorBotId);

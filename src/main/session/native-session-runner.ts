@@ -70,6 +70,7 @@ import {
   type LocalHandoff,
 } from './local-task-handoff.ts';
 import {
+  approvedTaskRequirements,
   cardCompilation,
   currentCardCompilation,
   draftAuthorScope,
@@ -1805,7 +1806,7 @@ export class NativeSessionRunner {
       '  3. Evidence-Based Spec Convergence: call spec_workflow_run(action="review", workflowId, reviewStage="spec") so PM/Architect/Critic/QA inspect actual files on disk in the fixed review council. Reviewers MUST respect locked Non-Goals and only raise evidence-backed hard defects. Run both review and re-review with this tool in fresh read-only reviewer sessions, including when a Bot Home thread reports an active writer. The independent critic can use the same model as the author. For mixed findings use rework by file and owner. Leave human decisions to the person. Recheck reported fixes through formal review. Send only unresolved author work to the named specialist, call spec_workflow_run(action="revise", workflowId, resolveFindings={...}), and re-run independent review. Two revisions trigger diagnosis, not a request for more permission. For a delegated reversible convention choose a reasonable default and document rationale and verification. Ask only for genuinely incompatible outcomes. When draftDispatch offers adjudicate, you have the final technical decision. Cite each open finding on the current snapshot and submit one verdict with findings=[{id,quote,reason}]. Give repeated objections a single remedy per file. Direct a targeted correction when proof is insufficient. After validation follow the next dispatch without asking for another technical vote. Respect existing human decisions and any remaining gate failures. Historical annotations are rechecked automatically during formal review and freeze. Never ask the user to register Bot votes. Repair technical disagreements independently. Preserve restrictions on release and only request sign-off when the actual decision is due. Use decision_ask for other product tradeoffs.',
       '  4. Coding stage only, after current spec approval and only if implementation was requested. Publish in order, one file per dispatch: delegate to pm-analyst/architect-lead + qa-visual-verifier via thread_spawn to author:',
       taskOwnership,
-      '     (a) docs/changes/<change-id>/tasks.md with Stage directives (<!-- stage: P1 | name: ... | gate: inner-loop -->), explicit checkpoints (cp:cp-1.1.1), and immutable concise task lines: `- [ ] **Task 1.1.1** 极简动宾标题 <!-- id:1.1.1 parent:- deps:- owner:core-builder verifier:qa-visual-verifier scope:src/... req:REQ-01 cp:cp-1.1.1 verify:<project test command> -->` plus a Mermaid DAG mapping Task x.x.x nodes to CP-1/CP-2/CP-3 stage checkpoints. For a new tasks.md the host renders structured keys, dependencies, steps, limits and checks from the approved specs. For an empty Node project with no verification command, scope the first task to the smallest real module and its assertion-bearing test. Set verify to node --test <scoped-file>.test.js (.mjs and .cjs also supported). Standalone modules need no package.json. If needed, include it in that first task with scripts.test matching verify. Declare scripts.start with its exact backtick-quoted node entry command in that same task if needed. Never plan subsequent package.json edits. Quote the exact scoped command in the task card and test.md. Use the registered requirement IDs in tasks and map them to PRD clauses and tests. Keep shared-entry wiring in a single serial merge task at CP-2 so parallel workers never collide on the same entry file.',
+      '     (a) docs/changes/<change-id>/tasks.md. In the assignment specify the deliverables, owners, dependencies, requirements, checks and limits. The author returns structured tasks. The host renders IDs, Markdown, checkpoints and Mermaid from deps. Never request graph syntax or HTML metadata inside author steps. Use approvedPlan when supplied. Preserve every agreed source and every test. Include each owned test in the task file count. If the approved manifest is required, assign package.json once to the first task with all scriptSteps. A standalone module may omit it only if no approved contract requires it. Keep the first module verification direct and scoped to its own assertion file. Run the complete test suite after integration. Do not add a separate coding task for independent QA. Use the same exact commands in the task cards and test.md. Correct upstream specifications and repeat independent review when the agreed scope and checks cannot fit together. Order entry wiring after its dependencies.',
       '     (b) Use spec_workflow_run(action="compile_cards", workflowId, documentDigest) when offered. The host synchronizes task fields from tasks.md and preserves manual notes. Delegate only missing semantic content for per-task executable specs docs/changes/<change-id>/tasks/Task-1.1.1.md (natural concise Markdown: 对应需求, 目标文件, a ## 具体任务内容 or ## Implementation steps section with ordered steps specific to this task (include the actual data, transformation or interaction and observable result, no repeated generic checklist), 禁止事项红线, 完成校验命令 — NEVER dummy Phase/Status placeholders).',
       '     (c) docs/changes/<change-id>/test.md only after task cards. Map each REQ-ID to setup, concrete inputs, expected observable output, negative cases and executable assertions. For UI changes test the relevant actions and states automatically.',
       '     For a requested formal handoff, review tasks_and_test. When the reviewed version awaits signature, request it once via spec_workflow_run(action="freeze", workflowId). The workbench obtains the human decision. Never sign, retry a denial or present it as a technical decision. Respect earlier stopping points. Only use an approved local assignment when a formal handoff is not requested.',
@@ -3718,6 +3719,9 @@ export class NativeSessionRunner {
           },
           ...handoff,
           authors: [{botId: next.botId, targetFiles: [dir + next.file]}],
+          ...(next.file === 'tasks.md'
+            ? {approvedPlan: approvedTaskRequirements(workflow)}
+            : {}),
           ...(next.issues ? {issues: next.issues} : {}),
           ...(workflow.userInput && authorInstructions(dir + next.file)
             ? {format: authorInstructions(dir + next.file)}
@@ -3996,7 +4000,10 @@ export class NativeSessionRunner {
                     botId: job.author,
                     targetFiles: [job.file],
                     ...(/\/tasks(?:\.md|\/)/.test(job.file)
-                      ? {taskOwnership}
+                      ? {
+                          taskOwnership,
+                          approvedPlan: approvedTaskRequirements(workflow),
+                        }
                       : {}),
                     findingIds: job.findingIds,
                     counterexamples: workflow.critiqueFindings

@@ -113,7 +113,13 @@ export function sourceMessages(w: Binding) {
 export function progressInquiry(content: unknown, attachments: unknown) {
   if (attachments !== '[]' || typeof content !== 'string') return false;
   if (
-    /^(?:(?:请问|麻烦问下)?(?:现在|目前)?(?:大概|预计|估计)?还(?:要|需(?:要)?|得|有)(?:多久|多长时间|多少时间)(?:能(?:做完|完成|结束|交付))?(?:呢|啊)?|how (?:much longer|long (?:is )?(?:left|remaining))|eta)\s*[?？。!！.]*$/i.test(
+    /^(?:(?:请问|麻烦问下)?(?:现在|目前)?(?:大概|预计|估计)?还(?:要|需(?:要)?|得|有)(?:多久|多长时间|多少时间)(?:(?:才?能|可以)?(?:全部|都)?(?:做完|完成|结束|交付))?(?:呢|啊)?|how (?:much longer|long (?:is )?(?:left|remaining))|eta)\s*[?？。!！.]*$/i.test(
+      content.trim(),
+    )
+  )
+    return true;
+  if (
+    /^(?:请问|麻烦问下)?(?:现在|目前|当前)?(?:这|那|上面|上述|之前)?(?:几|些|几个|批|个)?(?:问题|缺陷|故障|bugs?)(?:现在|目前|当前)?(?:都|已经)?(?:修复|修|解决|处理)(?:到(?:什么程度|哪一步|哪儿|哪里)了?|完了吗|好了吗|了吗)(?:呢|啊)?[?？。!！.]*$/i.test(
       content.trim(),
     )
   )

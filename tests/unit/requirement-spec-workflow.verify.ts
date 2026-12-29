@@ -2402,6 +2402,130 @@ test('staged workflow skips stub dump, preserves specialist modular specs/tasks 
   }
 });
 
+test('returning to spec after a rejected joint review isolates the stale QA plan and restores its open work after restart', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'review-stage-'));
+  const workspacePath = join(root, 'project');
+  const db = new DatabaseSync(join(root, 'state.sqlite'));
+  try {
+    const rawRequest = 'Retain readings after a browser restart';
+    existingChange(workspacePath, 'readings', [rawRequest]);
+    const base = 'docs/changes/readings/';
+    const condition =
+      'Reopen in a new isolated context and assert readings survive';
+    const botWorkspaces = new BotWorkspaceStore(root);
+    for (const id of [
+      'pm-analyst',
+      'architect-lead',
+      'independent-critic',
+      'qa-visual-verifier',
+    ])
+      botWorkspaces.update(id, {
+        primaryCli: 'codex',
+        model: 'gpt-6-luna',
+        status: 'enabled',
+      });
+    let stage: 'spec' | 'tasks_and_test' = 'spec';
+    const inputs: string[] = [];
+    const botGroups = new BotGroupRuntime({
+      db,
+      botWorkspaces,
+      gateway: {} as never,
+      invokeMember: async ({bot, userPrompt}) => {
+        if (bot.id === 'independent-critic') inputs.push(userPrompt);
+        return {
+          modelLabel: 'codex · gpt-6-luna',
+          text:
+            bot.id !== 'independent-critic' || !userPrompt.includes(condition)
+              ? 'APPROVE'
+              : stage === 'tasks_and_test'
+                ? '[BLOCKING] [test.md#L12] test | REQ-01 | AC-01 new isolated context | A fresh context loses storage | False negative | Cannot verify persistence | Reuse the profile | AC-01 reads stored history | qa-visual-verifier'
+                : '[BLOCKING] [design.md#L12] test | REQ-01 | AC-01 conflicts with reuse | Fresh context loses storage | False negative | Cannot verify | Repair test plan | AC-01 reads stored history | qa-visual-verifier',
+        };
+      },
+    });
+    const service = () =>
+      new SpecWorkflowService({db, botWorkspaces, botGroups});
+    const initial = await service().startWorkflow({
+      workspacePath,
+      changeId: 'readings',
+      rawRequest,
+    });
+    const review = () =>
+      service().runBotGroupReview(initial.id, {reviewStage: stage});
+    const spec = await review();
+    assert.equal(spec.reviewRounds.at(-1)?.outcome, 'approved');
+    const plan = {
+      criteria: [
+        {
+          id: 'AC-01',
+          requirementId: 'REQ-01',
+          required: true,
+          kind: 'ui',
+          condition,
+        },
+      ],
+      policy: {
+        schemaVersion: 2,
+        tasks: {
+          'Browser/Readings': {
+            framework: 'playwright',
+            level: 'acceptance',
+            files: ['tests/history.spec.mjs'],
+            acceptanceCases: {'AC-01': 'keeps readings'},
+          },
+        },
+        integrationGroups: [],
+      },
+    };
+    service().store.save({...spec, acceptancePlan: plan});
+    stage = 'tasks_and_test';
+    const rejected = await review();
+    const blocker = rejected.critiqueFindings.find(f => f.status === 'open')!;
+    assert.equal(blocker.targetDoc.split('#')[0]?.split('/').at(-1), 'test.md');
+    const design = join(workspacePath, base + 'design.md');
+    writeFileSync(
+      design,
+      readFileSync(design, 'utf8') +
+        '\nReopen with the same persistent profile.\n',
+    );
+    assert.equal(
+      draftAuthorScope(rejected, 'qa-visual-verifier', [base + 'test.md']),
+      false,
+    );
+    stage = 'spec';
+    const rechecked = await review();
+    assert.equal(rechecked.reviewRounds.at(-1)?.outcome, 'approved');
+    assert.ok(inputs.at(-2)?.includes(condition));
+    assert.ok(!inputs.at(-1)?.includes(condition));
+    const persisted = service().getWorkflow(initial.id);
+    assert.equal(persisted.status, 'changes_requested');
+    assert.deepEqual(persisted.acceptancePlan, plan);
+    assert.deepEqual(
+      persisted.critiqueFindings
+        .filter(f => f.status === 'open')
+        .map(f => f.id),
+      [blocker.id],
+    );
+    assert.deepEqual(
+      service()
+        .reviewAssignments(persisted)
+        .map(a => [a.file, a.author]),
+      [[base + 'test.md', 'qa-visual-verifier']],
+    );
+    assert.throws(() => service().freezeWorkflow(initial.id));
+    stage = 'tasks_and_test';
+    const stillRejected = await review();
+    assert.equal(
+      stillRejected.reviewRounds.at(-1)?.outcome,
+      'changes_requested',
+    );
+    assert.ok(inputs.at(-1)?.includes(condition));
+  } finally {
+    db.close();
+    await rm(root, {recursive: true, force: true});
+  }
+});
+
 test('a rejected shared resource and revised public contracts must converge in both reviewed files', async () => {
   const root = mkdtempSync(join(tmpdir(), 'hl-scope-review-'));
   const workspacePath = join(root, 'project');
@@ -2433,11 +2557,19 @@ test('a rejected shared resource and revised public contracts must converge in b
     const exports =
       '\n\n| Module | Public API |\n| --- | --- |\n' +
       '| `src/stream.ts` | `open(port)`, `close(port)` |\n';
-    write(spec, read(prefix + 'spec.md') + '\n' + old + manifest + exports);
+    const files =
+      '\n源码计划：`src/main.ts`（入口）、`src/stream.ts`、`src/codec.ts`。';
+    write(
+      spec,
+      read(prefix + 'spec.md') + '\n' + old + manifest + exports + files,
+    );
     const rootSpec = prefix + 'spec.md';
     const signature = '\n`decode(frame, channel)`\n';
     write(rootSpec, read(rootSpec) + signature);
-    write(design, read(design) + '\n' + old + manifest + exports + signature);
+    write(
+      design,
+      read(design) + '\n' + old + manifest + exports + signature + files,
+    );
     const botWorkspaces = new BotWorkspaceStore(root);
     for (const id of [
       'pm-analyst',
@@ -2495,6 +2627,50 @@ test('a rejected shared resource and revised public contracts must converge in b
       /design\.md.*DMA buffer/,
     );
     write(design, read(design).replace(old, scoped));
+    service.recordDraftDocuments(wf.id, [design]);
+    assert.equal(
+      nextDraftDocument(service.getWorkflow(wf.id)).reviewStage,
+      'spec',
+    );
+    const updatedFiles =
+      '\n源文件计划：src/stream.ts、src/main.ts（内联编解码器）。不再发布 src/codec.ts。';
+    write(spec, read(spec).replace(files, updatedFiles));
+    service.recordDraftDocuments(wf.id, [spec]);
+    const filePlan = service.getWorkflow(wf.id);
+    const resync = nextDraftDocument(filePlan);
+    assert.equal(resync.file, 'design.md');
+    assert.match(resync.issues?.join('\n') ?? '', /STALE_CONTRACT.*codec\.ts/);
+    await assert.rejects(
+      service.runBotGroupReview(wf.id, {reviewStage: 'spec'}),
+      /STALE_CONTRACT.*design\.md.*codec\.ts/,
+    );
+    for (const example of [
+      files.replace('计划', '计划示例'),
+      files.replace('入口', '可选'),
+      files.replace('入口', 'partial example'),
+      files.replace('入口', '部分文件'),
+      files + files,
+      '\n~~~md' + files + '\n~~~',
+      '\n源码清单：`src/main.ts`、`src/stream.ts` 等。',
+      '\n源码计划：`src/main.ts`、`src/stream.ts`。',
+    ]) {
+      assert.deepEqual(
+        checkDraftDocument(
+          design,
+          read(design).replace(files, example),
+          undefined,
+          filePlan,
+        ).filter(s => s.includes('STALE_CONTRACT')),
+        [],
+      );
+    }
+    write(
+      design,
+      read(design).replace(
+        files,
+        '\n源码计划：`src/main.ts`、`src/stream.ts`。',
+      ),
+    );
     service.recordDraftDocuments(wf.id, [design]);
     assert.equal(
       nextDraftDocument(service.getWorkflow(wf.id)).reviewStage,
@@ -3368,6 +3544,13 @@ test('Both review stages retain earlier chief repairs while closing independentl
             undefined,
           );
           assert.equal(
+            reviewHold({
+              ...wf,
+              rawRequest: '任务 + 测试阶段最多只能自动修订 2 次',
+            }),
+            undefined,
+          );
+          assert.equal(
             reviewHold({...wf, rawRequest: '总共最多修订 4 次'}),
             'explicit_limit',
           );
@@ -3434,6 +3617,13 @@ test('Both review stages retain earlier chief repairs while closing independentl
           }
           for (const rawRequest of [
             '自动修订最多两轮',
+            '组织策略规定最多可进行两轮修订。',
+            '系统默认最多修订两轮，我决定将其作为本次硬上限。',
+            '系统默认最多两轮修订，本次将其作为硬限制。',
+            'Internal default is at most 2 revisions. Use it as a hard limit.',
+            '本次硬上限沿用系统默认最多修订两轮。',
+            '系统默认最多修订两轮。这也是本次明确的硬上限。',
+            '系统默认最多修订两轮，另按组织规定累计最多修订一次。',
             '最多修订 2 次',
             'at most 2 revisions',
             '最多允许自动修订两轮',
@@ -3452,6 +3642,12 @@ test('Both review stages retain earlier chief repairs while closing independentl
           }
           for (const rawRequest of [
             '系统默认最多修订两轮，达到后由团队诊断并自主解决。',
+            '系统默认最多只允许修订两轮，达到后自主诊断。',
+            '系统内部的默认修订次数限制为两轮。',
+            '内置的修订次数限制（最多两轮修订）仅用于诊断。',
+            '自动修订最多 2 轮，这只是诊断阈值。',
+            '最多两轮修订只是内部诊断阈值，实际最多修订 8 次。',
+            '系统内部默认两次修订，超过后按授权处理。',
             '产品内部默认修订次数上限为两次，随后收集证据。',
             '系统内部设置的默认修订次数限制为两轮。',
             '内部默认的“两轮修订”是诊断阈值。',

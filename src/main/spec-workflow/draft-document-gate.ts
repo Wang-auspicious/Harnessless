@@ -1,4 +1,5 @@
 import {
+  bootstrapRequirements,
   bootstrapTaskIssues,
   declaredScripts,
   formalBootstrap,
@@ -248,7 +249,7 @@ export function newDraftRejection(rounds: ReviewHistory) {
 }
 
 const revisionNumber = String.raw`(\d+|[一二两三四五六七八九]?十[一二三四五六七八九]?|[零一二两三四五六七八九])`;
-const atMost = String.raw`(?:最多|至多|只|仅)(?:允许|准许|能|可|准)?\s*`;
+const atMost = String.raw`(?:(?:最多|至多)(?:只|仅)?|只|仅)(?:允许|准许|能|可|准)?(?:进行)?\s*`;
 const revisionCaps = new RegExp(
   [
     String.raw`修订(?:次数|轮数)?\s*(?:最多|至多|不(?:得)?(?:超过|多于)|(?:硬)?(?:上限|限制)(?:为|是)?|限于|≤|<=)\s*[:=]?\s*` +
@@ -264,6 +265,32 @@ const revisionCaps = new RegExp(
   'gi',
 );
 
+function diagnosticThreshold(before: string, after: string) {
+  const qualifier = after.replace(
+    /^\s*(?:轮|次)?\s*[)”」"]?\s*[,。.:]?\s*/,
+    '',
+  );
+  if (
+    /^(?:(?:不是|不算|不属于|并非|不作为|不能(?:自动)?等同于)(?:用户|明确|资源|的|指定)*(?:硬上限|硬限制)|(?:这|此)?(?:只|仅)(?:是|作为|用于)(?:内部|触发)?诊断)/.test(
+      qualifier,
+    )
+  )
+    return true;
+  const preset =
+    /(?:系统|内部|产品|内置|平台)(?:设置的|的)?默认(?:值|限制|设置)?(?:为|是|的)?(?:修订(?:次数|轮数)?(?:限制|上限))?\s*[:(“"「]?\s*(?:自动)?$|\binternal default(?: is| of)?\s*$/i.exec(
+      before,
+    );
+  if (!preset) return false;
+  return !(
+    /(?:硬上限|硬限制)(?:为|是|按|采用|沿用|设为)?\s*[:=]?\s*$/.test(
+      before.slice(0, preset.index),
+    ) ||
+    /^(?:(?:本次|我(?:决定|要求)?)?(?:将其|这|此)?(?:也|就)?(?:是|为|作为|设为)(?:本次|我的|用户|明确|资源|的|指定)*(?:硬上限|硬限制)|use (?:it|this) as (?:a |the )?hard (?:limit|cap)\b)/i.test(
+      qualifier,
+    )
+  );
+}
+
 function requestedRevisionLimits(
   workflow: RequirementSpecWorkflow,
   stage: ReviewHistory[number]['reviewStage'],
@@ -276,21 +303,13 @@ function requestedRevisionLimits(
         m.index + m[0].length,
         m.index + m[0].length + 40,
       );
-      if (
-        /(?:系统|内部|产品|内置|平台)(?:设置的)?默认(?:值|限制|设置)?(?:为|是|的)?\s*[:“"「]?\s*(?:自动)?$|\binternal default(?: is| of)?\s*$/i.test(
-          before,
-        ) ||
-        /^\s*(?:轮|次)?\s*[,。:"”]?\s*(?:不是|不算|不属于|并非|不作为)(?:用户|明确|资源|的|指定)*(?:硬上限|硬限制)/.test(
-          after,
-        )
-      )
-        return [];
+      if (diagnosticThreshold(before, after)) return [];
       const scoped =
         /(?:规格|spec)\s*(?:评审|审查)?阶段\s*[:，,]?\s*(?:自动)?$/i.test(
           before,
         )
           ? 'spec'
-          : /(?:任务(?:与|和|及|\+)?测试|联合评审|tasks?\s*\+\s*test)\s*(?:评审)?阶段\s*[:,]?\s*(?:自动)?$/i.test(
+          : /(?:任务\s*(?:与|和|及|\+)?\s*测试|联合评审|tasks?\s*\+\s*test)\s*(?:评审)?阶段\s*[:,]?\s*(?:自动)?$/i.test(
                 before,
               )
             ? 'tasks_and_test'
@@ -1000,6 +1019,35 @@ export function requestedDraftFindings(
     .map(f => f.id);
 }
 
+export function approvedTaskRequirements(workflow: RequirementSpecWorkflow) {
+  if (!formalBootstrap(workflow)) return;
+  const required = bootstrapRequirements(approvedSpecifications(workflow));
+  if (required.manifests.length || required.sources.length) return required;
+}
+
+function excludesManifest(text: string) {
+  for (const match of text.matchAll(
+    /(?:不(?:创建|需要|设置|包含|写入|使用)|无需(?:创建|设置)?|不要(?:创建|使用)|省略|去掉|(?:^|[，,。；;、:：])\s*无|\b(?:omit|exclude|without|do not create|no)\s+(?:a\s+)?)\s*[\x60"“]?package\.json\b/gi,
+  )) {
+    const before = text.slice(Math.max(0, match.index - 30), match.index);
+    const after = text.slice(match.index + match[0].length);
+    if (
+      /(?:不要|不得|不许|禁止|不应|不能|不可|无需|避免|勿|\b(?:not(?: to)?|never|don't))\s*$/i.test(
+        before,
+      ) ||
+      /(?:后续|其余|其他|下游|非首|later|downstream)[^，,。；;\n]{0,15}$/i.test(
+        before,
+      ) ||
+      /^[\x60"”]?\s*(?:变更|改动|修改|更新|别名|副本|以外|之外|(?:changes?|edits?|updates?|aliases?)\b)/i.test(
+        after,
+      )
+    )
+      continue;
+    return true;
+  }
+  return false;
+}
+
 export function draftWriteConflict(
   workflow: RequirementSpecWorkflow,
   file: string,
@@ -1030,6 +1078,15 @@ export function draftWriteConflict(
       [...targets][0] +
       '. Use the matching file in draftDispatch.'
     );
+  if (file.endsWith('/tasks.md') && excludesManifest(text)) {
+    const required = approvedTaskRequirements(workflow);
+    if (required?.manifests.length)
+      return (
+        'STALE_CONTRACT No author started. The approved specification requires package.json in the first task. Keep the direct first module check. Use the following approved script declarations as data: ' +
+        JSON.stringify(required.scriptSteps) +
+        '. Correct the assignment or revise the upstream contract and obtain independent review first.'
+      );
+  }
   const round = workflow.reviewRounds.at(-1);
   const published = round?.authorEdits?.[file];
   if (
