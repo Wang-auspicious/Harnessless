@@ -1,3 +1,4 @@
+import {BOT_INBOX_SESSION_ID} from '../../../shared/bot-chat.ts';
 import type {
   WorkspaceComment,
   WorkspaceCommentInput,
@@ -130,6 +131,17 @@ function getCurrentUiLanguage(): 'en' | 'zh-CN' {
   }
 }
 
+export function invalidResponse(status = 200) {
+  return new V4ApiError(
+    getCurrentUiLanguage() === 'en'
+      ? 'The host response was incomplete or did not match this session. Check the current state before retrying.'
+      : '宿主响应不完整或与当前会话不符，请核对最新状态后再试。',
+    status,
+    'INVALID_RESPONSE',
+    {},
+  );
+}
+
 export async function v4Fetch<T>(
   path: string,
   options?: {
@@ -149,14 +161,19 @@ export async function v4Fetch<T>(
       options?.body !== undefined ? JSON.stringify(options.body) : undefined,
   });
 
-  let parsed: Record<string, unknown> = {};
+  if (res.status === 204) return {} as T;
+  let reply: unknown;
   try {
-    parsed = (await res.json()) as Record<string, unknown>;
+    reply = await res.json();
   } catch {
-    parsed = {};
+    if (res.ok) throw invalidResponse(res.status);
   }
 
   if (!res.ok) {
+    const parsed = (reply && typeof reply === 'object' ? reply : {}) as Record<
+      string,
+      unknown
+    >;
     const message =
       typeof parsed['error'] === 'string'
         ? parsed['error']
@@ -166,7 +183,26 @@ export async function v4Fetch<T>(
     const code = typeof parsed['code'] === 'string' ? parsed['code'] : null;
     throw new V4ApiError(message, res.status, code, parsed);
   }
-  return parsed as T;
+  return reply as T;
+}
+
+function sessionDetail(value: V4SessionDetail, sessionId: string) {
+  if (
+    value?.session?.id !== sessionId ||
+    !value.board ||
+    !value.specIR ||
+    ![
+      value.messages,
+      value.consensusLog,
+      value.diffs,
+      value.collabFeed,
+      value.hostedApps,
+      value.pins,
+    ].every(Array.isArray) ||
+    (value.channels !== undefined && !Array.isArray(value.channels))
+  )
+    throw invalidResponse();
+  return value;
 }
 
 export function resolveApiMediaUrl(
@@ -246,7 +282,7 @@ export const v4Api = {
     v4Fetch<V4SessionDetail>('/api/v4/bot/inbox', {
       method: 'POST',
       body: {language},
-    }),
+    }).then(reply => sessionDetail(reply, BOT_INBOX_SESSION_ID)),
 
   startNewProject: (body: {
     readonly requestId: string;
@@ -270,10 +306,19 @@ export const v4Api = {
   listSessions: (): Promise<{readonly sessions: readonly MasterSession[]}> =>
     v4Fetch<{readonly sessions: readonly MasterSession[]}>('/api/v4/sessions'),
 
-  getSession: (sessionId: string): Promise<V4SessionDetail> =>
-    v4Fetch<V4SessionDetail>(
-      `/api/v4/sessions/${encodeURIComponent(sessionId)}`,
-    ),
+  getSession: async (sessionId: string): Promise<V4SessionDetail> => {
+    const path = `/api/v4/sessions/${encodeURIComponent(sessionId)}`;
+    const reply = await v4Fetch<V4SessionDetail>(path).catch(error => {
+      if (
+        error instanceof V4ApiError &&
+        error.code === 'INVALID_RESPONSE' &&
+        error.status === 200
+      )
+        return v4Fetch<V4SessionDetail>(path);
+      throw error;
+    });
+    return sessionDetail(reply, sessionId);
+  },
 
   removeConversation: (id: string) =>
     v4Fetch(`/api/v4/sessions/${encodeURIComponent(id)}`, {method: 'DELETE'}),
@@ -686,7 +731,17 @@ export const v4Api = {
       `/api/sessions/${encodeURIComponent(sessionId)}/journal?includeSuperseded=true${
         channelId ? `&channelId=${encodeURIComponent(channelId)}` : ''
       }`,
-    ),
+    ).then(reply => {
+      if (
+        reply?.sessionId !== sessionId ||
+        !Array.isArray(reply.entries) ||
+        reply.entries.some(entry => entry?.sessionId !== sessionId) ||
+        (reply.activeTurn && reply.activeTurn.sessionId !== sessionId) ||
+        (reply.latestTurn && reply.latestTurn.sessionId !== sessionId)
+      )
+        throw invalidResponse();
+      return reply;
+    }),
 
   resolveSessionDecision: (
     sessionId: string,

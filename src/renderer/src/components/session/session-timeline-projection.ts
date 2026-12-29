@@ -391,6 +391,15 @@ export function upsertSessionJournalEntry(
   );
   let next: SessionJournalEntry[];
   if (existingIdx >= 0) {
+    const previous = entries[existingIdx]!;
+    if (
+      previous.kind === 'decision_prompt' &&
+      previous.entryId === incoming.entryId &&
+      previous.status === 'resolved' &&
+      (incoming.status !== 'resolved' ||
+        incoming.updatedAt < previous.updatedAt)
+    )
+      return entries;
     next = entries.slice();
     next[existingIdx] = incoming;
   } else {
