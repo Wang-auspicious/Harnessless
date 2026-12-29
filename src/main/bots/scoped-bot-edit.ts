@@ -2618,17 +2618,24 @@ async function runScopedEdit(
             DEFAULT_MAX_SCOPED_FILES,
           )
         : undefined;
-    const revision =
-      originalTest && input.sourceWorkflow && input.checkTestPlan
-        ? acceptanceRevision(input.sourceWorkflow, originalTest)
-        : (structuredTaskRepair ??
-          (input.draftSources &&
-          input.draftStillCurrent &&
-          !input.frozen &&
-          !input.newTaskPlan &&
-          paths.length === 1
-            ? draftTextRevision(input.draftSources, paths[0]!, unpublishedTest)
-            : undefined));
+    const revisingPlan = !!(
+      originalTest &&
+      input.sourceWorkflow &&
+      input.checkTestPlan
+    );
+    const qaRevision = revisingPlan
+      ? acceptanceRevision(input.sourceWorkflow, originalTest)
+      : undefined;
+    const revision = revisingPlan
+      ? qaRevision
+      : (structuredTaskRepair ??
+        (input.draftSources &&
+        input.draftStillCurrent &&
+        !input.frozen &&
+        !input.newTaskPlan &&
+        paths.length === 1
+          ? draftTextRevision(input.draftSources, paths[0]!, unpublishedTest)
+          : undefined));
     // Playwright artifacts live outside the edit scope. Schema-bound revisions use the host's exact baseline.
     const useNativeWorktreeTools = Boolean(
       allowCli &&
@@ -2731,8 +2738,7 @@ async function runScopedEdit(
     );
     const inlineLimit =
       input.draftSources && sourceBytes <= 48_000 ? 48_000 : 16_384;
-    const activeSystemPrompt = [
-      modeInstructions,
+    const executionInstructions = [
       useNativeWorktreeTools && input.frozen
         ? 'If a listed read-only dependency was omitted for SOURCE_LIMIT and is necessary, before editing return only {"status":"MISSING_SOURCE_FILE","reason":"exact relative path"} to request its verified content. This is not a permission request. Create authorized absent targets directly. Never change read-only files.'
         : '',
@@ -2761,9 +2767,16 @@ async function runScopedEdit(
     const invokeWorker = async (
       promptText: string,
       phase = 'initial',
-      fix?: ReplacementCorrection,
+      fix?:
+        | ReplacementCorrection
+        | NonNullable<typeof qaRevision>['narrativeCorrection'],
       fullFallbackPrompt?: string,
     ) => {
+      const narrative = fix && 'schema' in fix ? fix : undefined;
+      const activeSystemPrompt = [
+        narrative?.instructions ?? modeInstructions,
+        executionInstructions,
+      ].join('\n');
       const executeAttempt = async (body: string, resumeId?: string) => {
         const effectivePrompt = body.startsWith(skill + '\n')
           ? body
@@ -2820,12 +2833,12 @@ async function runScopedEdit(
               }),
           cliTimeoutMs: 420_000,
           cliHardCeilingMs: hardCeilingMs,
-          ...(fix && !useNativeWorktreeTools
+          ...(fix && 'path' in fix && !useNativeWorktreeTools
             ? {outputSchema: editSchema(proposedSources, fix)}
             : input.draftSources && !useNativeWorktreeTools
               ? {
                   outputSchema: revision
-                    ? revision.schema
+                    ? (narrative?.schema ?? revision.schema)
                     : input.newTaskPlan
                       ? taskPlanSchema.json
                       : {
@@ -3868,6 +3881,9 @@ async function runScopedEdit(
           writeFileSync(target, content, 'utf8');
         }
       }
+      const narrative = repair?.narrativeOnly
+        ? qaRevision?.narrativeCorrection
+        : undefined;
       const correctionDelta =
         (missing
           ? '\nThe reported missing file is in the verified saved proposal. Use the supplied source for ' +
@@ -3899,9 +3915,11 @@ async function runScopedEdit(
             ? '\nHost validation failed. Correct only these issues. Return full necessary edits or an explicit blocker. ' +
               protocol +
               '\n'
-            : revision
-              ? '\n\nResolve these validation errors in the structured revision. Preserve valid content. Return only the complete corrected revision JSON in the same schema.\n'
-              : '\n\nCorrect the following issues in the authorized files. Follow the current execution mode and return format.\n') +
+            : narrative
+              ? '\n\n' + narrative.instructions + '\n'
+              : revision
+                ? '\n\nResolve these validation errors in the structured revision. Preserve valid content. Return only the complete corrected revision JSON in the same schema.\n'
+                : '\n\nCorrect the following issues in the authorized files. Follow the current execution mode and return format.\n') +
         feedbackForWorker +
         (repair
           ? '\nScoped correction from the project supervisor:\n' +
@@ -3921,7 +3939,7 @@ async function runScopedEdit(
       proposal = await invokeWorker(
         prompt,
         round ? 'targeted-correction' : 'correction',
-        undefined,
+        narrative,
         fullCorrectionPrompt,
       );
       const suspendedCorrection = checkSuspendedEscalation(
@@ -3929,6 +3947,24 @@ async function runScopedEdit(
       );
       if (suspendedCorrection) return suspendedCorrection;
       if (!verificationStillCurrent()) return staleVerification();
+      if (
+        narrative &&
+        !proposal.error &&
+        proposal.mode !== 'local-deterministic'
+      ) {
+        try {
+          const merged = narrative.complete(
+            JSON.parse(rejected.text ?? ''),
+            JSON.parse(proposal.text ?? ''),
+          );
+          proposal = {...proposal, text: JSON.stringify(merged)};
+        } catch (error) {
+          return failure(
+            'Invalid narrative correction: ' + String(error),
+            '验收说明修订格式无效，未写入。',
+          );
+        }
+      }
       if (
         'reason' in candidate &&
         candidate.reason.startsWith('INVALID_EDIT_FORMAT: DRAFT_CASE ') &&

@@ -22,7 +22,11 @@ import {
 import type {SessionJournalEntry} from '../../shared/session-journal-types.ts';
 import type {DatabaseSync} from 'node:sqlite';
 import {sourceMessages} from './user-input.ts';
-import {findingFile, staleContracts} from './review-scope.ts';
+import {
+  findingFile,
+  requiredBindingRows,
+  staleContracts,
+} from './review-scope.ts';
 import {
   parseDocFrontmatter,
   testEnvironmentIssue,
@@ -952,6 +956,39 @@ export function nextDraftDocument(workflow: RequirementSpecWorkflow) {
         return {botId: 'architect-lead', file, issues: corrections};
     }
   }
+  if (
+    workflow.critiqueFindings.some(f => f.severity === 'required') &&
+    draftScope(workflow)
+  ) {
+    const plan = reviewDocuments(
+      workflow,
+      file =>
+        file === prefix + 'tasks.md' || file.startsWith(prefix + 'tasks/'),
+      {splitStageBudget: true},
+    );
+    const missing = requiredBindingRows(workflow.critiqueFindings, plan).filter(
+      r => !r.assigned,
+    );
+    if (missing.length) {
+      const file = missing.some(r => r.repairFile === 'tasks.md')
+        ? 'tasks.md'
+        : missing[0]!.repairFile;
+      return {
+        botId: 'architect-lead',
+        file,
+        issues: missing
+          .filter(r => r.repairFile === file)
+          .map(
+            r =>
+              'REQUIRED_TASK Link ' +
+              r.id +
+              ' and ' +
+              r.requirement +
+              ' in the responsible implementation step and its task card. Preserve the implementation owner and separate QA verification.',
+          ),
+      };
+    }
+  }
   if (!files.includes('test.md'))
     return {botId: 'qa-visual-verifier', file: 'test.md'};
   const testErrors = issuesFor('test.md');
@@ -1326,6 +1363,7 @@ export function draftCorrection(
   const prefix = file + ' · ';
   const codes = (items: readonly string[]) => {
     const result = new Set<string>();
+    let narrativeOnly = false;
     for (const s of items) {
       const detail = s.startsWith(prefix) ? s.slice(prefix.length) : s;
       if (file.endsWith('/test.md') && detail.startsWith('{')) {
@@ -1338,6 +1376,10 @@ export function draftCorrection(
           )
             return;
           result.add(diagnostic.errorCode);
+          narrativeOnly =
+            items.length === 1 &&
+            diagnostic.errorCode === 'REQUIRED_TRACE' &&
+            diagnostic.narrativeOnly === true;
         } catch {
           return;
         }
@@ -1345,14 +1387,15 @@ export function draftCorrection(
         result.add(/^([A-Z][A-Z_]+)(?:\s|$)/.exec(detail)?.[1] ?? 'DOCUMENT');
       }
     }
-    return result;
+    return {issues: result, narrativeOnly};
   };
   const current = codes(errors);
-  if (!current || current.has('SOURCE_CONFLICT')) return;
+  if (!current || current.issues.has('SOURCE_CONFLICT')) return;
   if (previous) {
     // A second correction needs evidence that the preceding failure cleared.
     const prior = codes(previous);
-    if (!prior || [...current].some(code => prior.has(code))) return;
+    if (!prior || [...current.issues].some(code => prior.issues.has(code)))
+      return;
   }
   const sourceMap =
     file.endsWith('/prd.md') && workflow.userInput
@@ -1363,7 +1406,8 @@ export function draftCorrection(
     workflowId: workflow.id,
     file,
     sourceDigest: workflow.userInput?.digest,
-    issues: [...current],
+    issues: [...current.issues],
+    ...(current.narrativeOnly ? {narrativeOnly: true} : {}),
     instruction:
       'Correct the reported defects in this file only. Keep valid content and upstream contracts intact. Do not invent a decision. The host will validate the full replacement against the original inputs before publication.',
     sourceMap,

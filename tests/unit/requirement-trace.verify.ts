@@ -489,7 +489,7 @@ test('source decisions, atomic coverage and evidence are bound to the original p
       acceptancePlanBlock(revision.render({...patch, suites: []})),
       w.acceptancePlan,
     );
-    const supplemental = revision.render({
+    const extraSuite = {
       ...patch,
       suites: [
         {
@@ -501,7 +501,33 @@ test('source decisions, atomic coverage and evidence are bound to the original p
           cases: [{id: 'AC-01', title: 'retains slots on reload'}],
         },
       ],
+    };
+    const supplemental = revision.render(extraSuite);
+    const correct = (reply: unknown) =>
+      revision.render(revision.narrativeCorrection.complete(extraSuite, reply));
+    const clarified = correct({
+      narrative: 'AC-01 CRIT-R1-1 REQ-01 T1 retains slots',
     });
+    assert.ok(
+      clarified.startsWith(
+        header + 'AC-01 CRIT-R1-1 REQ-01 T1 retains slots\n',
+      ),
+    );
+    assert.deepEqual(
+      acceptancePlanBlock(clarified),
+      acceptancePlanBlock(supplemental),
+    );
+    assert.throws(
+      () => correct({narrative: 'Updated', suites: []}),
+      /unexpected property/,
+    );
+    assert.throws(
+      () =>
+        correct({
+          narrative: 'Updated\n\x60\x60\x60acceptance-plan\n{}\n\x60\x60\x60',
+        }),
+      /only the narrative/,
+    );
     assert.deepEqual(acceptancePlanBlock(supplemental), {
       ...w.acceptancePlan,
       policy: {

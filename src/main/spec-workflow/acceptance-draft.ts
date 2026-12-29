@@ -48,7 +48,7 @@ import {
   requirementDigest,
   reviewDocuments,
 } from './change-package-documents.ts';
-import {requiredAcceptance, requiredBindings} from './review-scope.ts';
+import {requiredAcceptance, requiredBindingRows} from './review-scope.ts';
 import {
   blockingAnnotation,
   currentReviewNotes,
@@ -832,9 +832,11 @@ export function inheritDraftCoverage(before: string, after: string) {
 
 const ac = dslString(64, 1, /^AC-[A-Za-z0-9][\w.-]*$/);
 const condition = dslString(1000, 1);
+const narrativeField = dslString(64000, 1);
+const narrativePatch = dslObject({narrative: narrativeField});
 const planRevision = (allowed?: string[]) =>
   dslObject({
-    narrative: dslString(64000, 1),
+    narrative: narrativeField,
     conditions: dslArray(
       dslObject({id: allowed?.length ? dslChoice(...allowed) : ac, condition}),
       0,
@@ -927,9 +929,20 @@ export function acceptanceRevision(w: RequirementSpecWorkflow, text: string) {
   const schema = planRevision([...disputed.keys()]).json;
   return {
     schema,
+    narrativeCorrection: {
+      schema: narrativePatch.json,
+      instructions:
+        'Correct only the REQUIRED mappings in the previous Markdown narrative. Return a JSON object with one field, narrative, containing the complete corrected narrative without YAML or an acceptance-plan block. The host retains the proposed conditions, additions and suites and rechecks the entire draft.',
+      complete(prior: unknown, reply: unknown) {
+        return {...planRevision().parse(prior), ...narrativePatch.parse(reply)};
+      },
+    },
     editableConditions: [...disputed.keys()],
     instructions:
       'Include a Runtime Environment section (运行环境), working directory and concrete setup for the verification commands. ' +
+      (w.critiqueFindings.some(f => f.severity === 'required')
+        ? 'Before summaries, dedicate one narrative line to each REQUIRED finding with exactly one AC, finding ID, requirement ID, task ID and assertion. '
+        : '') +
       (extend.size
         ? 'For checks spanning multiple requirements ' +
           JSON.stringify([...extend]) +
@@ -1373,17 +1386,8 @@ export function compileDraft(
   });
   if (policy.schemaVersion !== 2)
     reject('INVALID_POLICY', 'policy.schemaVersion', {expectedSchema: 2});
-  let links;
-  try {
-    links = requiredBindings(w.critiqueFindings, docs);
-  } catch (e) {
-    reject('REQUIRED_TRACE', 'test.md', {
-      missingRequiredIds: w.critiqueFindings
-        .filter(f => f.severity === 'required')
-        .map(f => f.id),
-      reason: String(e),
-    });
-  }
+  const rows = requiredBindingRows(w.critiqueFindings, docs);
+  const links = rows.flatMap(r => (r.binding ? [r.binding] : []));
   for (const link of links) {
     if (!/^AC-\d+$/.test(link.test)) continue;
     const sameId = (id: unknown) =>
@@ -1405,21 +1409,58 @@ export function compileDraft(
   const missingRequirementIds = reqs.filter(
     id => !criteria.some(c => c.required === true && c.requirementId === id),
   );
-  const missingRequiredIds = links
-    .filter(
-      l =>
-        !criteria.some(
-          c =>
-            c.id === l.test &&
-            c.required === true &&
-            c.taskId === l.task &&
-            c.requirementId ===
-              w.critiqueFindings.find(f => f.id === l.id)?.contract
-                ?.requirement &&
-            suites.some(s => Object.hasOwn(record(s.acceptanceCases), l.test)),
-        ),
-    )
-    .map(l => l.id);
+  const requiredRows = rows.flatMap(
+    ({id, requirement, task, references, misplaced, assigned, binding}) => {
+      const ambiguous =
+        draftScope(w) &&
+        (references[0]?.inPlan ||
+          references[0]?.acs.length !== 1 ||
+          references.some(
+            r => !r.inPlan && r.acs.length === 1 && r.acs[0] !== binding?.test,
+          ));
+      const candidates = criteria.flatMap(c => {
+        if (
+          !assigned ||
+          c.required !== true ||
+          c.taskId !== task ||
+          c.requirementId !== requirement ||
+          typeof c.id !== 'string'
+        )
+          return [];
+        const ac = c.id;
+        const cases = suites.flatMap((s, i) => {
+          const titles = record(s.acceptanceCases);
+          return Object.hasOwn(titles, ac)
+            ? [{suite: suiteNames[i] ?? suitePath(i), title: titles[ac]}]
+            : [];
+        });
+        return cases.length
+          ? [{id: ac, ...(c.sourceIds ? {sourceIds: c.sourceIds} : {}), cases}]
+          : [];
+      });
+      if (binding && !ambiguous && candidates.some(c => c.id === binding.test))
+        return [];
+      const reason = !assigned
+        ? 'task_card'
+        : !binding
+          ? 'missing'
+          : ambiguous
+            ? 'ambiguous'
+            : 'criterion';
+      return [
+        {
+          id,
+          requirement,
+          task,
+          reason,
+          references,
+          ...(misplaced.length ? {misplaced} : {}),
+          candidates,
+        },
+      ];
+    },
+  );
+  const missingRequiredIds = requiredRows.map(r => r.id);
   const missingBrowser = criteria.filter(
     c =>
       c.kind === 'ui' &&
@@ -1480,6 +1521,7 @@ export function compileDraft(
         }
       : {}),
     missingRequiredIds,
+    ...(requiredRows.length ? {requiredRows} : {}),
     missingConfiguration,
     affected: missingBrowser.map(c => ({
       field: 'criteria[' + criteria.indexOf(c) + '].id',
@@ -1545,9 +1587,28 @@ export function compileDraft(
         allowedIds: valid,
       });
   }
+  const narrativeOnly =
+    requiredRows.length > 0 &&
+    requiredRows.every(
+      r =>
+        (r.reason === 'missing' || r.reason === 'ambiguous') &&
+        r.candidates.length,
+    );
+  const rejectRows = () =>
+    reject(
+      'REQUIRED_TRACE',
+      'test.md',
+      {...gaps, narrativeOnly},
+      'Use one dedicated narrative line per REQUIRED finding before any summaries. Include the single intended AC, finding ID, exact requirement and task ID, and the assertion. Keep distinct findings on separate lines. Do not infer the mapping from mention order. Preserve valid criteria, source IDs, suites and titles. ' +
+        (requiredRows.some(r => r.reason === 'task_card')
+          ? 'Have the architect link the finding on its implementation task card with the required owner and requirement.'
+          : 'Do not embed the acceptance-plan block in the narrative field.'),
+    );
+  if (!narrativeOnly && requiredRows.some(r => r.reason !== 'criterion'))
+    rejectRows();
   if (
     missingRequirementIds.length ||
-    missingRequiredIds.length ||
+    (!narrativeOnly && missingRequiredIds.length) ||
     missingConfiguration.length
   )
     reject('INCOMPLETE_COVERAGE', 'criteria', {
@@ -1564,7 +1625,7 @@ export function compileDraft(
     );
   try {
     readAcceptancePlan(plan, reqs);
-    requiredAcceptance({...w, acceptancePlan: plan}, docs);
+    if (!narrativeOnly) requiredAcceptance({...w, acceptancePlan: plan}, docs);
   } catch (e) {
     reject('INVALID_MAPPING', 'policy', {
       ...gaps,
@@ -1577,6 +1638,7 @@ export function compileDraft(
       'INCOMPATIBLE_EXECUTION',
       'test.md',
       {
+        ...gaps,
         issues: execution.issues,
         missingTests: execution.missingTests,
         tasks: planReferences(w, docs).tasks,
@@ -1771,6 +1833,7 @@ export function compileDraft(
         'CONTRACT_CHANGE',
         'acceptancePlan',
         {
+          ...gaps,
           preserve,
           changedSuites: originalChecks.length > 0,
           originalChecks,
@@ -1783,6 +1846,7 @@ export function compileDraft(
       );
   }
   requireTrace({...w, acceptancePlan: plan}, docs, 'tasks_and_test');
+  if (narrativeOnly) rejectRows();
   return plan;
 }
 
