@@ -2434,7 +2434,10 @@ test('a rejected shared resource and revised public contracts must converge in b
       '\n\n| Module | Public API |\n| --- | --- |\n' +
       '| `src/stream.ts` | `open(port)`, `close(port)` |\n';
     write(spec, read(prefix + 'spec.md') + '\n' + old + manifest + exports);
-    write(design, read(design) + '\n' + old + manifest + exports);
+    const rootSpec = prefix + 'spec.md';
+    const signature = '\n`decode(frame, channel)`\n';
+    write(rootSpec, read(rootSpec) + signature);
+    write(design, read(design) + '\n' + old + manifest + exports + signature);
     const botWorkspaces = new BotWorkspaceStore(root);
     for (const id of [
       'pm-analyst',
@@ -2544,6 +2547,72 @@ test('a rejected shared resource and revised public contracts must converge in b
     }
     addExport(design);
     service.recordDraftDocuments(wf.id, [design]);
+    assert.equal(
+      nextDraftDocument(service.getWorkflow(wf.id)).reviewStage,
+      'spec',
+    );
+    const sync = (file: string) =>
+      write(
+        file,
+        read(file).replace(signature, '\n`decode(frame, channel, limit)`\n'),
+      );
+    const active = service.getWorkflow(wf.id);
+    const related = service.reviewAssignments({
+      ...active,
+      critiqueFindings: active.critiqueFindings.map(f =>
+        f.id === id
+          ? {
+              ...f,
+              contract: {
+                ...f.contract!,
+                fix: 'Keep design and specification consistent for REQ-01.',
+              },
+            }
+          : f,
+      ),
+    });
+    assert.deepEqual(
+      related
+        .filter(job => job.file === rootSpec)
+        .map(j => [j.action, j.author, j.findingIds]),
+      [['revise', 'architect-lead', [id]]],
+    );
+    sync(design);
+    service.recordDraftDocuments(wf.id, [design]);
+    const outdated = service.getWorkflow(wf.id);
+    const repair = nextDraftDocument(outdated);
+    assert.equal(repair.file, 'spec.md');
+    assert.equal(repair.botId, 'architect-lead');
+    assert.deepEqual(
+      service
+        .reviewAssignments(outdated)
+        .filter(j => j.file === rootSpec)
+        .map(j => j.author),
+      ['architect-lead'],
+    );
+    assert.match(repair.issues?.join('\n') ?? '', /decode.*limit/);
+    assert.equal(
+      draftAuthorScope(outdated, 'architect-lead', [rootSpec]),
+      true,
+    );
+    assert.equal(draftAuthorScope(outdated, 'pm-analyst', [rootSpec]), false);
+    assert.equal(
+      draftAuthorScope({...outdated, status: 'frozen'}, 'architect-lead', [
+        rootSpec,
+      ]),
+      false,
+    );
+    assert.ok(
+      draftInputs(outdated, rootSpec).some(
+        d => d.file === design && d.content.includes('channel, limit'),
+      ),
+    );
+    await assert.rejects(
+      service.runBotGroupReview(wf.id, {reviewStage: 'spec'}),
+      /STALE_CONTRACT.*frames\/spec\.md.*decode/,
+    );
+    sync(rootSpec);
+    service.recordDraftDocuments(wf.id, [rootSpec]);
     assert.equal(
       nextDraftDocument(service.getWorkflow(wf.id)).reviewStage,
       'spec',

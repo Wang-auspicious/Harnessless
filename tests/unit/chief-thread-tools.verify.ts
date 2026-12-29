@@ -430,6 +430,34 @@ test('chief threads use real worktrees and PTYs, restrict writes, and advance on
       senderName: 'Coordinator',
     } as const;
     assert.ok(permission.consume('thread_steer', request));
+    const resumeAuthor = {
+      threadId: initial.id,
+      instruction:
+        'Correct the original proposal using the validation receipt.',
+    };
+    assert.ok(permission.consume('thread_resume', resumeAuthor));
+    const explicit = {
+      ...resumeAuthor,
+      readOnly: false,
+      description: 'Correct proposal',
+    };
+    assert.ok(permission.consume('thread_resume', explicit));
+    assert.ok(
+      permission.consume('thread_steer', {...request, readOnly: false}),
+    );
+    for (const change of [
+      {readOnly: 'false'},
+      {readOnly: null},
+      {senderKind: 'human'},
+      {targetFiles: ['other.md']},
+      {model: 'other'},
+      {threadId: thread.id},
+      {instruction: ''},
+    ])
+      assert.equal(
+        permission.consume('thread_resume', {...explicit, ...change}),
+        false,
+      );
     const claimedHuman = {...request, senderKind: 'human'};
     const normalized = permission.normalizeDispatch(
       'thread_steer',

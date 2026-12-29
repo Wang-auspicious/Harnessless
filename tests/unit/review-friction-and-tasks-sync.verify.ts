@@ -1104,6 +1104,25 @@ test('recordExecutionReceipt(status=verified) checks tasks.md atomically with in
       'node --test tests/a.test.mjs',
     );
     assert.equal(afterUpperFrozen.fingerprint, beforeFrozen.fingerprint);
+    const rootSpec = join(changeDir, 'spec.md');
+    const documents: {name: string; content: string}[] = JSON.parse(
+      beforeFrozen.context,
+    ).documents;
+    assert.deepEqual(
+      documents.filter(d => d.name === 'spec.md'),
+      [{name: 'spec.md', content: readFileSync(rootSpec, 'utf8')}],
+    );
+    writeFileSync(rootSpec, 'New text outside the frozen snapshot.');
+    assert.throws(
+      () =>
+        frozenExecution(
+          wfAfterUpper,
+          taskA.id,
+          ['src/a.mjs', 'tests/a.test.mjs'],
+          'node --test tests/a.test.mjs',
+        ),
+      /Frozen input changed: .*\/spec\.md/,
+    );
   } finally {
     db.close();
     await rm(scratch, {recursive: true, force: true});

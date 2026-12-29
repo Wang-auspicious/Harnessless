@@ -3349,7 +3349,7 @@ export class SpecWorkflowService {
         const downstream =
           round.reviewStage === 'spec'
             ? (relative === 'design.md' && /设计|\bdesign\b/i.test(evidence)) ||
-              (/^specs\/[\w-]+\/spec\.md$/.test(relative) &&
+              (/^(?:specs\/[\w-]+\/)?spec\.md$/.test(relative) &&
                 /规格|\bspec(?:ification)?s?\b/i.test(evidence))
             : round.reviewStage === 'tasks_and_test' &&
               relative === 'test.md' &&
@@ -4937,7 +4937,7 @@ export class SpecWorkflowService {
             ? 'Check requirements and specs. Do not require implementation or a test harness.'
             : 'Check task dependencies, ownership, requirement coverage and whether the proposed checks can verify the requested result.')
         : reviewStage === 'spec'
-          ? 'Focus ONLY on proposal.md, prd.md, design.md, and modular specs/<capability>/spec.md. Verify problem clarity, EARS contracts, edge cases (N=0, N=1, concurrency, failure/recovery, Windows/POSIX), architecture tradeoffs, and STRIDE security before tasks are decomposed.'
+          ? 'Focus ONLY on proposal.md, prd.md, design.md, and the supplied specifications (spec.md or specs/<capability>/spec.md). Verify problem clarity, EARS contracts, edge cases (N=0, N=1, concurrency, failure/recovery, Windows/POSIX), architecture tradeoffs, and STRIDE security before tasks are decomposed.'
           : reviewStage === 'tasks_and_test'
             ? 'Focus on tasks.md, per-task spec files under tasks/, and test.md. Verify every REQ-ID is traced to concrete non-overlapping fileScope tasks, valid wave dependencies, and real executable per-task + system verification commands.'
             : 'Review the attached specification documents under docs/changes/' +

@@ -416,7 +416,7 @@ export function frozenExecution(
     );
   const documents = manifest.files.flatMap(f => {
     const name = f.relPath.slice(manifest.changeDir.length + 1);
-    return /^(?:design\.md|prd\.md|specs\/[\w-]+\/spec\.md)$/.test(name)
+    return /^(?:design\.md|prd\.md|(?:specs\/[\w-]+\/)?spec\.md)$/.test(name)
       ? [{name, content: read(name)}]
       : [];
   });
