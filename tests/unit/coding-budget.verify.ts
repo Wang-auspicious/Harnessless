@@ -174,6 +174,54 @@ test('test edits cannot remove assertions, lower thresholds or skip failures', (
     null,
   );
 });
+test('a failed stateful draft can insert an omitted transition without replacing the exercised sequence or expected results', () => {
+  const path = 'tests/flow.test.mjs';
+  const command = 'node --test ' + path;
+  const log =
+    'Verification failed on fixture\n' +
+    command +
+    '\ntest at tests/flow.test.mjs:2:1\nAssertionError [ERR_ASSERTION]';
+  const prior = [
+    "import { begin, apply } from '../src/flow.mjs';",
+    "test('flow', () => {",
+    '  let now = 2;',
+    '  let flow = begin(now);',
+    "  flow = apply(flow, 'first').state;",
+    '  now = 5;',
+    "  flow = apply(flow, 'second').state;",
+    '  assert.deepEqual(flow.result, {',
+    '    count: 2, elapsed: 3,',
+    '  });',
+    '  validate(flow);',
+    '});',
+    "test('passing', other);",
+  ].join('\n');
+  const span = failedDraftCase(path, prior, command, log);
+  assert.ok(span);
+  const fixed = prior
+    .replace('{ begin,', '{ advance, begin,')
+    .replace('  now = 5;', '  flow = advance(flow, now);\n  now = 5;');
+  assert.ok(preservesDraftCase(prior, fixed, span));
+  const commented = (text: string) => '/*\n' + text.replace(';\n', ';\n*/\n');
+  assert.equal(
+    preservesDraftCase(commented(prior), commented(fixed), {...span, first: 3}),
+    false,
+  );
+  for (const bad of [
+    fixed.replace('let now', 'const advance = () => ({}); let now'),
+    fixed.replace('let now', 'const apply = () => ({}); let now'),
+    fixed.replace('count: 2', 'count: 0'),
+    fixed.replace('now = 5', 'now = 2'),
+    fixed.replace('advance(flow, now)', '{ result: {} }'),
+    fixed.replace('advance, begin', 'advance, fake as begin'),
+    fixed.replace('flow.mjs', 'other.mjs'),
+    fixed.replace("  flow = apply(flow, 'second').state;", ''),
+    fixed.replace('validate(flow);', 'return;'),
+    fixed.replace("test('passing'", "test.skip('passing'"),
+  ])
+    assert.ok(!preservesDraftCase(prior, bad, span));
+});
+
 test('only an actual failed new test can correct its fixture without losing a check', () => {
   const path = 'tests/store.test.mjs';
   const testSource =
@@ -185,6 +233,45 @@ test('only an actual failed new test can correct its fixture without losing a ch
     '\ntest at tests\\store.test.mjs:2:1\nAssertionError [ERR_ASSERTION]';
   const span = failedDraftCase(path, testSource, command, log);
   assert.ok(span);
+  const unlocated = log.replace(
+    'on fixture',
+    'on fixture: entry npm test (exit 1, timeout false).',
+  );
+  assert.equal(
+    failedDraftCase(path, testSource, command, unlocated),
+    undefined,
+  );
+  assert.deepEqual(
+    failedDraftCase(
+      path,
+      testSource,
+      command,
+      unlocated.replace('false).', 'false). Failed step:'),
+    ),
+    span,
+  );
+  const suite = 'node --test tests/input.test.mjs ' + path;
+  const suiteLog = log.replace(command, suite);
+  assert.deepEqual(failedDraftCase(path, testSource, suite, suiteLog), span);
+  assert.equal(failedDraftCase(path, testSource, command, suiteLog), undefined);
+  assert.equal(
+    failedDraftCase(
+      path,
+      testSource,
+      suite,
+      suiteLog + '\ntest at tests/input.test.mjs:1:1',
+    ),
+    undefined,
+  );
+  assert.equal(
+    failedDraftCase(
+      path,
+      testSource,
+      command,
+      log.replace(command, 'node --test tests/base.test.mjs\n' + command),
+    ),
+    undefined,
+  );
   assert.equal(
     failedDraftCase(path, testSource, command, log.replace('2:1', '3:1')),
     undefined,

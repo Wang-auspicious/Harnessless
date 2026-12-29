@@ -28,7 +28,10 @@ import {sha256Canonical, sha256Text} from '../../core/canonical-json.ts';
 import type {ForgeStore} from '../../persistence/database.ts';
 import type {ReviewReceipt} from '../independent-review.ts';
 import type {ScopedEditReceipt} from '../../../shared/scoped-edit-receipt.ts';
-import {browserTimeoutStep} from '../../spec-workflow/frozen-checks.ts';
+import {
+  browserTimeoutStep,
+  failedCheckCommand,
+} from '../../spec-workflow/frozen-checks.ts';
 import {redactEvidence} from './quality-findings.ts';
 
 type Checkpoint = NonNullable<
@@ -50,7 +53,7 @@ export function browserRepairRecord(
   const {executor, taskTest} = checkpoint;
   if (
     !taskTest?.startsWith('npx playwright test ') ||
-    !failed.log.split(/\r?\n/).includes(taskTest) ||
+    failedCheckCommand(failed.log) !== taskTest ||
     !checkpoint.output?.split(/\r?\n/).includes(taskTest) ||
     current.threadId !== executor.workerId ||
     current.previousThreadId !== prior.threadId ||

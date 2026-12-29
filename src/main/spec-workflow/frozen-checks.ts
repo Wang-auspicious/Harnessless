@@ -157,7 +157,32 @@ export function assertCompleteNodeTests(cmd: string, stdout: string) {
     throw Error('Incomplete Node test run: ' + cmd);
 }
 
-export type FrozenCheckResult = ProcessRunResult;
+export type FrozenCheckResult = ProcessRunResult & {
+  readonly failedCheck?: {readonly command: string; readonly output: string};
+};
+
+export function failedFrozenCheck(
+  command: string,
+  result: ProcessRunResult,
+): FrozenCheckResult {
+  return {
+    ...result,
+    failedCheck: {
+      command,
+      output: [result.stderr, result.stdout].filter(Boolean).join('\n').trim(),
+    },
+  };
+}
+
+export function failedCheckCommand(log: string) {
+  // Only the host line immediately after the header identifies the failed step.
+  const [header, step] = log.split(/\r?\n/, 2);
+  if (!header || !/^(?:验证失败。分支|Verification failed on )/.test(header))
+    return;
+  if (header.includes(': entry ') && !header.endsWith(' Failed step:')) return;
+  if (header.endsWith('未定位失败步骤。')) return;
+  return step;
+}
 
 export async function buildFrozenData(
   runner: ISandboxProcessRunner,
@@ -366,11 +391,17 @@ export async function runFrozenChecks(
         : entryBaseline === undefined && taskCommand
           ? taskCommand.split(' && ')[0]!
           : command;
-  let result = await check(primary);
+  let result: FrozenCheckResult = await check(primary);
   const first = result;
-  if (!plan || result.exitCode !== 0 || result.timedOut) return result;
-  const combine = (step: string, r: ProcessRunResult): ProcessRunResult => ({
-    ...r,
+  if (!plan) return result;
+  if (result.exitCode !== 0 || result.timedOut)
+    return failedFrozenCheck(primary, result);
+  const combine = (
+    step: string,
+    r: ProcessRunResult,
+    actual = step,
+  ): FrozenCheckResult => ({
+    ...(r.exitCode !== 0 || r.timedOut ? failedFrozenCheck(actual, r) : r),
     durationMs: result.durationMs + r.durationMs,
     stdout: [result.stdout, step, r.stdout].join('\n'),
     stderr: [
@@ -388,7 +419,11 @@ export async function runFrozenChecks(
   for (const cmd of checks) {
     const step = cmd === primary ? first : await check(cmd);
     if (step !== first)
-      result = combine(build && cmd === build.test ? build.command : cmd, step);
+      result = combine(
+        build && cmd === build.test ? build.command : cmd,
+        step,
+        cmd,
+      );
     if (step.exitCode !== 0 || step.timedOut) return result;
     if (!nodeTestFiles(cmd).length) continue;
     assertCompleteNodeTests(cmd, step.stdout);

@@ -67,6 +67,55 @@ test('a frozen regression migration can only replay explicitly named dependency 
   assert.equal(target(md.replace(' && ', ' && echo OK && ')), undefined);
 });
 
+test('frozen repair evidence names the failed check without attributing earlier output to a later task', async () => {
+  await withVerificationDirectory('task-check', async root => {
+    const runner = new SandboxProcessRunner();
+    const files = [
+      'tests/base.test.mjs',
+      'tests/module.test.mjs',
+      'tests/consumer.test.mjs',
+    ];
+    const [first, second, last] = files.map(file => 'node --test ' + file);
+    assert.ok(first && second && last);
+    mkdirSync(join(root, 'tests'));
+    for (const failure of [...files, undefined]) {
+      for (const file of files) {
+        writeFileSync(
+          join(root, file),
+          [
+            "import test from 'node:test';",
+            "import assert from 'node:assert/strict';",
+            `test('verify ${file}', () => assert.equal(1, ${file === failure ? 2 : 1}));`,
+          ].join('\n'),
+        );
+      }
+      const result = await runFrozenChecks(
+        runner,
+        root,
+        root,
+        first,
+        15000,
+        {
+          entry: {command: first, http: false},
+          entryCard: '',
+          taskTest: second,
+        },
+        [last],
+      );
+      assert.equal(result.exitCode, failure ? 1 : 0);
+      if (!failure) {
+        assert.equal(result.failedCheck, undefined);
+        continue;
+      }
+      assert.ok(result.failedCheck);
+      assert.equal(result.failedCheck.command, 'node --test ' + failure);
+      assert.match(result.failedCheck.output, /ERR_ASSERTION/);
+      for (const other of files.filter(f => f !== failure))
+        assert.ok(!result.failedCheck.output.includes(other));
+    }
+  });
+});
+
 test('Node test output cannot attach screenshots outside the current isolated run or via a hard link', async () => {
   await withVerificationDirectory('node-proof', async root => {
     const dir = join(root, 'current run');

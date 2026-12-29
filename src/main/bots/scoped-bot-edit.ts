@@ -32,6 +32,8 @@ import {
   browserTimeoutStep,
   buildFrozenData,
   diagnoseSavedTimeout,
+  failedCheckCommand,
+  failedFrozenCheck,
   runFrozenChecks,
   type FrozenCheckResult,
 } from '../spec-workflow/frozen-checks.ts';
@@ -42,8 +44,10 @@ import {
   inTestDirectory,
   formalBootstrap,
   nodeBootstrapContract,
+  nodeTestFiles,
 } from '../spec-workflow/initial-verification.ts';
 import {analyzeTestQualityInDiff} from '../core/static-gates.ts';
+import {availablePlaywrightVersion} from '../verification/sandbox/chromium.ts';
 import {
   checkDraftDocument,
   draftCorrection,
@@ -748,10 +752,12 @@ export function failedDraftCase(
   command: string,
   log: string,
 ) {
+  const failed = failedCheckCommand(log);
   if (
     !/^tests?\/[\w.-]+\.test\.[cm]?js$/.test(path) ||
-    !command.split(' && ').includes('node --test ' + path) ||
-    !/^(?:验证失败。分支|Verification failed on )/.test(log) ||
+    !failed ||
+    !command.split(' && ').includes(failed) ||
+    !nodeTestFiles(failed).includes(path) ||
     /超时：是|timeout true/.test(log) ||
     !log.includes('ERR_ASSERTION')
   )
@@ -770,6 +776,9 @@ export function failedDraftCase(
 function directDraftSteps(text: string, block: BlockStatement) {
   const checks: string[] = [],
     actions: string[] = [];
+  const locals = new Set<string>();
+  const bindings = new Set<string>();
+  const transitions = new Map<number, string>();
   for (const step of block.body) {
     const line = text.slice(step.start, step.end);
     if (
@@ -782,14 +791,42 @@ function directDraftSteps(text: string, block: BlockStatement) {
       !/\b(?:assert|test|expect|eval|process|globalThis|require|import|mock)\b/.test(
         line,
       )
-    )
+    ) {
+      for (const {id} of step.declarations) {
+        if (id.type !== 'Identifier') return;
+        bindings.add(id.name);
+        if (step.kind === 'let') locals.add(id.name);
+      }
       continue;
+    }
+    if (step.type !== 'ExpressionStatement') return;
+    const expr = step.expression;
     if (
-      step.type !== 'ExpressionStatement' ||
-      step.expression.type !== 'CallExpression'
-    )
-      return;
-    const target = step.expression.callee;
+      expr.type === 'AssignmentExpression' &&
+      expr.operator === '=' &&
+      expr.left.type === 'Identifier' &&
+      locals.has(expr.left.name)
+    ) {
+      const call = expr.right;
+      if (
+        call.type === 'CallExpression' &&
+        call.callee.type === 'Identifier' &&
+        call.arguments[0]?.type === 'Identifier' &&
+        call.arguments[0].name === expr.left.name &&
+        call.arguments.every(
+          arg => arg.type === 'Identifier' || arg.type === 'Literal',
+        )
+      )
+        transitions.set(actions.length, call.callee.name);
+      actions.push(line);
+      continue;
+    }
+    if (expr.type !== 'CallExpression') return;
+    const target = expr.callee;
+    if (target.type === 'Identifier') {
+      actions.push(line);
+      continue;
+    }
     if (
       target.type !== 'MemberExpression' ||
       target.computed ||
@@ -800,7 +837,45 @@ function directDraftSteps(text: string, block: BlockStatement) {
     else actions.push(line);
   }
   if (!checks.length) return;
-  return {checks, actions};
+  return {checks, actions, transitions, bindings};
+}
+
+function draftSequencePreserved(
+  old: NonNullable<ReturnType<typeof draftTestBody>>,
+  next: NonNullable<ReturnType<typeof draftTestBody>>,
+) {
+  const same = (actions: string[]) =>
+    JSON.stringify(old.actions) === JSON.stringify(actions);
+  if (old.start === next.start && same(next.actions)) return true;
+  if (next.actions.length !== old.actions.length + 1) return false;
+  for (const [i, name] of next.transitions) {
+    if (!same(next.actions.filter((_, index) => index !== i))) continue;
+    if (!/^[a-zA-Z_]\w*$/.test(name)) continue;
+    for (const prior of old.imports) {
+      const existing = prior.names;
+      if (old.start === next.start && existing.includes(name)) return true;
+      if (
+        existing.includes(name) ||
+        old.start.match(/\b\w+\b/g)?.includes(name)
+      )
+        continue;
+      const addition = next.imports.find(
+        m =>
+          m.start === prior.start &&
+          m.path === prior.path &&
+          JSON.stringify(m.names) ===
+            JSON.stringify([...existing, name].sort()),
+      );
+      if (
+        addition &&
+        next.start.slice(0, addition.start) ===
+          old.start.slice(0, prior.start) &&
+        next.start.slice(addition.end) === old.start.slice(prior.end)
+      )
+        return true;
+    }
+  }
+  return false;
 }
 
 function draftTestBody(text: string, first: number) {
@@ -829,7 +904,38 @@ function draftTestBody(text: string, first: number) {
       return;
     const steps = directDraftSteps(text, body.body);
     if (!steps) return;
+    const imports = [];
+    for (const node of source.body) {
+      if (node.type !== 'ImportDeclaration') continue;
+      const names = node.specifiers.map(s => s.local.name);
+      if (
+        names.some(n => steps.bindings.has(n)) ||
+        body.params.some(p => p.type !== 'Identifier' || names.includes(p.name))
+      )
+        return;
+      if (
+        node.end > statement.start ||
+        typeof node.source.value !== 'string' ||
+        !/^\.{1,2}\/[\w./-]+$/.test(node.source.value) ||
+        node.attributes.length ||
+        !names.length ||
+        node.specifiers.some(
+          s =>
+            s.type !== 'ImportSpecifier' ||
+            s.imported.type !== 'Identifier' ||
+            s.local.name !== s.imported.name,
+        )
+      )
+        continue;
+      imports.push({
+        start: node.start,
+        end: node.end,
+        path: node.source.value,
+        names: names.sort(),
+      });
+    }
     return {
+      imports,
       start: text.slice(0, body.body.start + 1),
       end: text.slice(body.body.end - 1),
       ...steps,
@@ -858,13 +964,15 @@ export function draftCaseIssue(
     return problem(
       'Keep the original test declaration and direct executable body. Use plain fixture declarations, direct method calls and direct assert.method(...) statements. No nested control flow, aliasing or early returns.',
     );
-  if (old.start !== next.start || !next.end.startsWith(old.end))
+  if (!next.end.startsWith(old.end))
     return problem(
       'Keep everything outside the failing body byte-for-byte, including passing cases and their whitespace. Only missing mapped cases may be appended at EOF.',
     );
   const errors: string[] = [];
-  if (JSON.stringify(old.actions) !== JSON.stringify(next.actions))
-    errors.push('Restore the original method calls verbatim and in order.');
+  if (!draftSequencePreserved(old, next))
+    errors.push(
+      'Keep the original imports, declaration, calls and assignments in order. Only an omitted state transition using an existing relative module may be inserted.',
+    );
   let i = 0;
   for (const check of next.checks) if (old.checks[i] === check) i++;
   if (i !== old.checks.length)
@@ -2363,13 +2471,9 @@ async function runScopedEdit(
     const browserFixture = !!(
       browserDraft &&
       input.failedProposalLog &&
-      /^(?:验证失败。分支|Verification failed on )/.test(
-        input.failedProposalLog,
-      ) &&
+      failedCheckCommand(input.failedProposalLog) ===
+        'npx playwright test ' + browserDraft.path &&
       !/超时：是|timeout true/.test(input.failedProposalLog) &&
-      input.failedProposalLog.includes(
-        'npx playwright test ' + browserDraft.path,
-      ) &&
       /"failed"|Error: expect\(|Test timeout/.test(input.failedProposalLog)
     );
     const passedBrowserCases =
@@ -2983,6 +3087,14 @@ async function runScopedEdit(
         return 'append only';
       return input.frozen ? 'edit existing' : 'patch';
     };
+    const browserPlan = input.frozen?.rows.some(row =>
+      row.verifyCommand?.includes('npx playwright test '),
+    );
+    const playwrightVersion =
+      browserPlan &&
+      initialization &&
+      proposedSources.get('package.json') === null &&
+      availablePlaywrightVersion();
     const userPrompt = [
       skill,
       input.frozen
@@ -2995,7 +3107,7 @@ async function runScopedEdit(
               executor: 'host',
               command: input.frozen.task.verifyCommand,
               runtime: input.frozen.taskTest?.includes('npx playwright test ')
-                ? 'TestPilot runs Playwright CLI directly with Node. npm_execpath and npm lifecycle variables are not guaranteed. Use portable subprocess setup (Windows .cmd shims require a command interpreter). Keep passing setup unchanged. Compare text using the same DOM representation on both sides.'
+                ? 'TestPilot runs Playwright CLI directly with Node. Use the Playwright browser fixture or process.env.CHROMIUM_PATH for direct launches, including persistent contexts. Bind the app server to loopback and use process.execPath for Node scripts. Install dialog listeners before the triggering action. Verify disabled and invalid states directly. Never click a disabled control to prove it is disabled. Inspect real accessible names, navigation, storage and timing contracts. Keep passing setup unchanged.'
                 : undefined,
             },
             upstream: [...input.frozen.dependencies],
@@ -3037,7 +3149,7 @@ async function runScopedEdit(
         ? 'The authorized entries marked create with content are verified absent at this base. Start those entries from scratch. Their null values are not missing context.'
         : '',
       draftCase
-        ? 'The failing test is a new unintegrated draft. Verify the fixture and implementation against frozen evidence. Return edits for only the faulty side. If the draft is at fault keep its original assertions verbatim and executable in order, preserve every action and add checks where needed. No skips, comments, conditional execution, new imports or other case changes. For a misplaced state check, retain the check at its intended stage and add a separate check for any later state. Check that fixture inputs match every action in sequence. Original numbered assertions in the failed case (immutable data): ' +
+        ? 'The failing test is a new unintegrated draft. Verify the fixture and implementation against frozen evidence. Return edits for only the faulty side. Keep original assertions verbatim and executable in order, and preserve every call and assignment. No skips, conditional execution, new modules or other case changes. For a missing state transition you may insert one local assignment state = transition(state, ...) using a named export from an existing relative import. Extend only that import on its original line. For a misplaced state check, retain the check at its intended stage and add a separate check for any later state. Original numbered assertions in the failed case (immutable data): ' +
           JSON.stringify(
             draftTestBody(
               proposedSources.get(draftCase.path)!,
@@ -3062,11 +3174,12 @@ async function runScopedEdit(
           dataBuild.output +
           ' deterministically from project inputs. The host runs it in a clean directory and supplies its JSON output to the integration test. Return source edits only. Never hand-author the generated file. Use compact UTF-8 JSON up to 512 KiB. Omit timestamps and absolute paths. No shell, child processes, extra output files or network. Use the project input document directly and preserve evidence. For browser assertions use the installed headless browser via process.env.CHROMIUM_PATH.'
         : '',
-      input.frozen &&
-      initialization?.scripts?.start &&
-      input.frozen.rows.some(row =>
-        row.verifyCommand?.includes('npx playwright test '),
-      )
+      playwrightVersion
+        ? 'Registered Playwright suites can use the isolated host runner when the private package has no other dependencies and @playwright/test is its sole devDependency. Host version: ' +
+          playwrightVersion +
+          '. Keep explicit project requirements, version constraints and existing locks. Do not install packages or add a lockfile outside your scope.'
+        : '',
+      input.frozen && initialization?.scripts?.start && browserPlan
         ? 'For a browser application, connect the actual served page to its stylesheet and module entry. If this server owns the page, serve the correct markup and asset URLs for downstream files, even when they will arrive later. Do not create downstream files. Planned production paths by task (read-only data): ' +
           JSON.stringify(
             input.frozen.rows.map(row => [
@@ -3207,7 +3320,8 @@ async function runScopedEdit(
               ? 'Rework / update delta (data only): ' +
                 input.resumeSummary.trim()
               : '',
-            input.failedProposalLog?.trim()
+            input.failedProposalLog?.trim() &&
+            !input.resumeSummary?.includes(input.failedProposalLog.trim())
               ? 'Latest verification log (data only): ' +
                 input.failedProposalLog.trim().slice(-2_400)
               : '',
@@ -3318,16 +3432,17 @@ async function runScopedEdit(
             (input.frozen ? 'PROVIDER_FAILURE: ' : '') +
             (reply.error || '没有实时模型回复'),
         };
+      let nativeEdits: Map<string, string> | undefined;
       if (useNativeWorktreeTools) {
         const disk = await collectWorktreeDiskEdits();
         if (disk.status === 'out_of_scope')
           return {reason: '修改超出授权文件范围：' + disk.files.join(', ')};
         if (disk.status === 'invalid') return {reason: disk.reason};
-        if (disk.status === 'ok') return {edits: disk.edits};
+        if (disk.status === 'ok') nativeEdits = disk.edits;
         const trimmed = (reply.text ?? '').trim();
         const looksLikeJsonPayload =
           /^[[{]/.test(trimmed) || /```json\b/i.test(trimmed);
-        if (!looksLikeJsonPayload) {
+        if (!nativeEdits && !looksLikeJsonPayload) {
           if (allowRematerialize) {
             return {edits: new Map()};
           }
@@ -3374,15 +3489,17 @@ async function runScopedEdit(
           retryable: true,
         };
       }
-      const parsed = parseFileEdits(
-        text,
-        proposedSources,
-        !!input.draftSources,
-        !!input.frozen,
-        frozenPrefixes,
-        migrations,
-        priorCreates,
-      );
+      const parsed = nativeEdits
+        ? {edits: nativeEdits}
+        : parseFileEdits(
+            text,
+            proposedSources,
+            !!input.draftSources,
+            !!input.frozen,
+            frozenPrefixes,
+            migrations,
+            priorCreates,
+          );
       if (
         input.returnFile &&
         'edits' in parsed &&
@@ -3867,16 +3984,6 @@ async function runScopedEdit(
       for (const [file, content] of candidate.edits) {
         if (!inTestDirectory(file)) continue;
         const prior = proposedSources.get(file);
-        if (input.allowUncommittedTestRevision && sources.get(file) === null) {
-          const bypass =
-            /(?:\.\s*(?:skip|only|fixme|todo|slow|setTimeout)|\b(?:xit|xdescribe|updateSnapshots))\b/;
-          const priorLines = (prior ?? '').split(/\r?\n/).map(l => l.trim());
-          const addedBypass = content
-            .split(/\r?\n/)
-            .map(l => l.trim())
-            .some(l => bypass.test(l) && !priorLines.includes(l));
-          if (!addedBypass) continue;
-        }
         if (!protectTest(prior ?? '', content))
           return failure(
             'Protected test changed',
@@ -4403,7 +4510,8 @@ async function runScopedEdit(
           checkout,
           start.slice(5),
         );
-        if (result.exitCode !== 0 || result.timedOut) return result;
+        if (result.exitCode !== 0 || result.timedOut)
+          return failedFrozenCheck(start, result);
         observed.result = {
           ...observed.result,
           stdout: observed.result.stdout + '\n' + result.stdout,
@@ -4422,12 +4530,14 @@ async function runScopedEdit(
           `QA ${name}：${report.decision}`,
         );
         if (!report.passed) {
+          const output = `${report.defect?.summary ?? report.decision}\n${report.log}`;
           return {
             ...observed.result,
             exitCode: 1,
             timedOut: report.timedOut,
             durationMs: observed.result.durationMs + report.durationMs,
-            stderr: `${observed.result.stderr}\nQA ${name}: ${report.defect?.summary ?? report.decision}\n${report.log}`,
+            stderr: `${observed.result.stderr}\nQA ${name}: ${output}`,
+            failedCheck: {command: `QA ${name}`, output},
           };
         }
       }
@@ -4491,19 +4601,21 @@ async function runScopedEdit(
     if (checked.tree) finalVerifiedTree = checked.tree;
     return checked.result;
   };
-  const verifyLog = (result: ProcessRunResult) =>
+  const verifyLog = (result: FrozenCheckResult) =>
+    result.failedCheck?.output ??
     [result.stdout, result.stderr].filter(Boolean).join('\n').trim();
-  const verifyFailed = (result: ProcessRunResult) => {
+  const verifyFailed = (result: FrozenCheckResult) => {
     if (result.timedOut) input.incompleteCheck?.('diagnosis');
     else if (result.exitCode === null)
       input.incompleteCheck?.('infrastructure');
     const detail = verifyLog(result);
-    const log = input.frozen?.taskTest
-      ? input.frozen.taskTest + '\n' + (result.stderr || detail).slice(0, 1800)
+    const failed = result.failedCheck;
+    const log = failed
+      ? failed.command + '\n' + detail.slice(0, 1800)
       : detail.slice(-1800);
     return failure(
-      `Verification failed on ${worktree.branchName}: ${verifyCommand} (exit ${result.exitCode}, timeout ${result.timedOut}).\n${log}`.trim(),
-      `验证失败。分支 ${worktree.branchName}，验证入口 ${verifyCommand}，整体验证退出码 ${result.exitCode}，超时：${result.timedOut ? '是' : '否'}。\n${log}`.trim(),
+      `Verification failed on ${worktree.branchName}: entry ${verifyCommand} (exit ${result.exitCode}, timeout ${result.timedOut}).${failed ? ' Failed step:' : ''}\n${log}`.trim(),
+      `验证失败。分支 ${worktree.branchName}，验证入口 ${verifyCommand}，整体验证退出码 ${result.exitCode}，超时：${result.timedOut ? '是' : '否'}。${failed ? '失败步骤：' : '未定位失败步骤。'}\n${log}`.trim(),
     );
   };
   if (!verificationStillCurrent()) return staleVerification();
@@ -4541,9 +4653,10 @@ async function runScopedEdit(
     );
   if (canPrepare) {
     const failedAttempt = verifyLog(verification).slice(-1_800);
+    const failedCommand = verification.failedCheck?.command ?? verifyCommand;
     record(
-      `Initial verification failed (exit=${verification.exitCode}, durationMs=${verification.durationMs}): ${verifyCommand}\n${failedAttempt}`,
-      `首次验证失败（退出码=${verification.exitCode}，用时毫秒=${verification.durationMs}）：${verifyCommand}\n${failedAttempt}`,
+      `Initial verification failed (exit=${verification.exitCode}, durationMs=${verification.durationMs}): ${failedCommand}\n${failedAttempt}`,
+      `首次验证失败（退出码=${verification.exitCode}，用时毫秒=${verification.durationMs}）：${failedCommand}\n${failedAttempt}`,
     );
     try {
       verification = await verify(true);
