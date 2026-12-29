@@ -336,6 +336,20 @@ test('draft rejection survives restart and only corrected QA coverage can advanc
     publish(badCase({id: 'ac01', taskId: 'T1'}));
     assert.deepEqual(check(), plan);
     publish(plan);
+    const pendingReview = () =>
+      preflightDraft(
+        host.store,
+        {
+          ...w,
+          reviewRounds: w.reviewRounds.map(r => ({
+            ...r,
+            outcome: 'changes_requested' as const,
+          })),
+        },
+        args.acceptancePlan,
+      );
+    assert.throws(pendingReview, /UPSTREAM_CHANGED/);
+    assert.throws(pendingReview, /UPSTREAM_CHANGED/);
     assert.deepEqual(check(), plan);
     assert.ok(permission(true).consume(tool, args));
     const updated = register();

@@ -625,6 +625,47 @@ test('a scoped task revision preserves the DAG, unedited cards, and prior obliga
     req: base.req,
   };
   const roles = 'owner:core-builder verifier:qa-visual-verifier';
+  const scaffold = (
+    expand: 'first' | 'later',
+    maxFiles = 12,
+    needsBootstrap = true,
+  ) => {
+    const assets = ['public/index.html', 'public/styles.css'];
+    const tasks = [
+      {...base, scope: [...base.scope, ...(expand === 'first' ? assets : [])]},
+      {
+        ...base,
+        key: 'page',
+        deps: ['lib'],
+        verify: 'node --test tests/view.test.mjs',
+        scope: [
+          'view.mjs',
+          'nav.mjs',
+          'tests/view.test.mjs',
+          ...(expand === 'later' ? assets : []),
+        ],
+      },
+    ];
+    return renderTaskPlan(
+      {stages: [{name: 'Setup', gate: 'module', tasks}]},
+      {
+        changeId: 'demo',
+        project: 'demo',
+        dependencies: [],
+        needsBootstrap,
+        formal: true,
+        maxFiles,
+        moduleMaxFiles: 4,
+      },
+    );
+  };
+  assert.equal(
+    parseTasksMarkdown(scaffold('first')).tasks[0]!.scope?.length,
+    5,
+  );
+  assert.throws(() => scaffold('later'), /per-task limit of 4/);
+  assert.throws(() => scaffold('first', 4), /per-task limit of 4/);
+  assert.throws(() => scaffold('first', 12, false), /per-task limit of 4/);
   assert.ok(md.includes('scripts.start 为 \x60node src/lib.mjs\x60。'));
   const assignment = parseTasksMarkdown(md).tasks[1]!;
   assert.equal(assignment.owner, 'core-builder');
@@ -674,6 +715,26 @@ test('a scoped task revision preserves the DAG, unedited cards, and prior obliga
   const revision = bootstrapRevision(broken, 'demo', 4);
   assert.ok(revision);
   assert.equal(revision.render({revisions: [options]}), md);
+  const repair = bootstrapRevision(broken, 'demo', 12, 4)!;
+  const files = ['index.html', 'styles.css', 'nav.js'];
+  const init = {
+    ...options,
+    id: '1.1.1',
+    scope: [...base.scope, ...files],
+    verify: base.verify,
+  };
+  assert.equal(
+    parseTasksMarkdown(repair.render({revisions: [init]})).tasks[0]?.scope
+      ?.length,
+    6,
+  );
+  assert.throws(
+    () =>
+      repair.render({
+        revisions: [{...options, scope: [...options.scope, ...files]}],
+      }),
+    /file limit/,
+  );
   assert.throws(() => revision.render({revisions: [options, options]}), /once/);
   assert.throws(
     () => revision.render({revisions: [{...options, req: ['REQ-02']}]}),

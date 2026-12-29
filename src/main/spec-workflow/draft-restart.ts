@@ -1,4 +1,5 @@
 import {realpathSync} from 'node:fs';
+import type {DatabaseSync} from 'node:sqlite';
 import {join, relative} from 'node:path';
 import type {
   SessionJournalEntry,
@@ -17,9 +18,263 @@ import {
   draftAuthorScope,
   draftRestartDigest,
   draftWriterCeiling,
+  reviewContent,
 } from './draft-document-gate.ts';
+import {requestedDelivery} from './user-input.ts';
+import {availableWorkflow} from './spec-workflow-store.ts';
+import {approvedSource} from './source-review.ts';
+import {listChangePackageFiles} from './change-package-documents.ts';
+import {sha256Canonical} from '../core/canonical-json.ts';
+import {previousNativeSelection} from '../session/previous-native-selection.ts';
 
 export const interruptedCheckout = '运行时中断，需重新核对工作树';
+
+export function interruptedHandoff(
+  runtime: Pick<ForgeRuntime, 'store' | 'master'>,
+  wf: RequirementSpecWorkflow,
+  turn: SessionTurnSnapshot,
+  entries: readonly SessionJournalEntry[],
+) {
+  const {sessionId, channelId, sourcePostId} = turn;
+  const manifest = wf.freezeManifest;
+  const round = wf.reviewRounds.at(-1);
+  const tasks = wf.taskBindings;
+  const {db} = runtime.store;
+  if (
+    !manifest ||
+    !wf.handedOffAt ||
+    wf.handedOffAt < manifest.frozenAt ||
+    !tasks?.length ||
+    tasks.length !== wf.handedOffTaskIds.length ||
+    new Set(wf.handedOffTaskIds).size !== tasks.length ||
+    round?.reviewStage !== 'tasks_and_test' ||
+    round.outcome !== 'approved' ||
+    round.round !== manifest.reviewRound ||
+    !round.panelComplete ||
+    wf.userInput?.versions[0]?.messageId !== sourcePostId ||
+    !previousNativeSelection(runtime.store, sessionId, channelId)
+  )
+    return false;
+  const call = entries.findLast(
+    e =>
+      e.kind === 'tool_call' &&
+      e.payload.tool === 'spec_workflow_run' &&
+      (e.payload.input as {action?: string})?.action === 'freeze',
+  );
+  if (
+    !call ||
+    (call.payload.input as {workflowId?: string})?.workflowId !== wf.id ||
+    call.status !== 'completed' ||
+    call.payload.ok !== true ||
+    call.updatedAt < wf.handedOffAt ||
+    call.createdAt > manifest.frozenAt
+  )
+    return false;
+  const after = entries.filter(e => e.seq > call.seq);
+  const prompts = after.filter(e => e.kind === 'native_prompt');
+  const answer = prompts[0];
+  const prompt = answer?.payload.prompt as
+    | import('../../shared/native-provider-prompt.ts').NativeProviderPrompt
+    | undefined;
+  if (
+    prompts.length !== 1 ||
+    answer?.status !== 'completed' ||
+    answer.updatedAt > manifest.frozenAt ||
+    answer.createdAt < call.createdAt ||
+    prompt?.toolName !== 'spec_signoff' ||
+    prompt.source !== 'host' ||
+    prompt.sessionId !== sessionId ||
+    !prompt.personOnly ||
+    prompt.status !== 'answered' ||
+    prompt.answeredBy !== 'person' ||
+    prompt.decision !== 'allow' ||
+    after.some(
+      e =>
+        e.kind === 'turn_completed' ||
+        e.kind === 'turn_error' ||
+        (e.kind === 'tool_call' &&
+          (e.payload.tool !== 'spec_workflow_run' ||
+            e.payload.ok !== true ||
+            (e.payload.input as {action?: string})?.action !== 'status' ||
+            (e.payload.input as {workflowId?: string})?.workflowId !== wf.id)),
+    ) ||
+    db
+      .prepare(
+        "SELECT 1 FROM v4_command_approvals WHERE session_id=? AND status='pending' LIMIT 1",
+      )
+      .get(sessionId)
+  )
+    return false;
+  const idle = db.prepare(`SELECT 1 FROM v4_engineering_tasks
+    WHERE id=? AND session_id=? AND linked_entity_type='change_spec' AND linked_entity_id=?
+      AND status='open' AND dispatch_status='idle' AND dispatch_run_id IS NULL
+      AND NOT EXISTS (SELECT 1 FROM chief_threads WHERE orca_task_id=v4_engineering_tasks.id)
+      AND NOT EXISTS (SELECT 1 FROM orch_coding_budget WHERE card=v4_engineering_tasks.id)`);
+  if (
+    !tasks.every(
+      (task, i) =>
+        task.frozenAt === manifest.frozenAt &&
+        task.taskId === wf.handedOffTaskIds[i] &&
+        idle.get(task.taskId, sessionId, wf.changeId),
+    )
+  )
+    return false;
+  const service = runtime.master.specWorkflows;
+  if (!service.verifyFreezeIntegrity(wf.id).ok) return false;
+  const current = service
+    .frozenThreadTasks(wf.workspacePath, sessionId)
+    .filter(t => t.workflowId === wf.id);
+  return (
+    current.length === tasks.length &&
+    current.every(t =>
+      tasks.some(b => b.taskId === t.taskId && b.code === t.code),
+    )
+  );
+}
+
+export function qaDraftHistory(db: DatabaseSync, repoId: string, key: string) {
+  const match = `FROM chief_thread_events e JOIN chief_threads t ON t.id=e.thread_id
+    WHERE e.kind='qa-draft-rejected' AND t.repo_id=? AND json_extract(e.data_json,'$.key')=?`;
+  const prior = db
+    .prepare(
+      "SELECT json_extract(e.data_json,'$.content') AS content " +
+        match +
+        ' ORDER BY e.id DESC LIMIT 1',
+    )
+    .get(repoId, key);
+  const duplicate = db.prepare(
+    'SELECT 1 ' +
+      match +
+      " AND json_extract(e.data_json,'$.request')=? LIMIT 1",
+  );
+  const fingerprint = (receipt?: Record<string, unknown>) =>
+    receipt?.toolFree === true &&
+    receipt.schema === true &&
+    receipt.baseCommit &&
+    receipt.systemHash &&
+    receipt.promptHash
+      ? sha256Canonical([
+          receipt.baseCommit,
+          receipt.systemHash,
+          receipt.promptHash,
+        ])
+      : undefined;
+  return {
+    rejected: typeof prior?.content === 'string' ? prior.content : undefined,
+    check(receipt?: Record<string, unknown>) {
+      const request = fingerprint(receipt);
+      if (request && duplicate.get(repoId, key, request))
+        throw Error(
+          'UNCHANGED_QA_REQUEST: This proposal already failed validation. Keep the retained draft and supply a targeted correction or new evidence.',
+        );
+    },
+    rejection: (content: string, receipt?: Record<string, unknown>) => ({
+      key,
+      content,
+      request: fingerprint(receipt),
+    }),
+  };
+}
+
+export function reviewedDraftRecovery(
+  db: DatabaseSync,
+  wf: RequirementSpecWorkflow,
+  postId: string,
+  threadId: string,
+) {
+  const source = wf.userInput;
+  const latest = wf.reviewRounds.at(-1);
+  if (
+    !source ||
+    !wf.repoId ||
+    wf.status !== 'drafting' ||
+    wf.freezeManifest ||
+    wf.acceptancePlan ||
+    latest?.reviewStage !== 'spec' ||
+    !approvedSource(latest) ||
+    !latest.diagnostics?.resolvedBlockers?.length ||
+    latest.diagnostics.unresolved ||
+    latest.diagnostics.invalid.length ||
+    latest.diagnostics.missing.length ||
+    source.versions[0]?.messageId !== postId
+  )
+    return;
+  const file = 'docs/changes/' + wf.changeId + '/test.md';
+  const row = db
+    .prepare(
+      `
+    SELECT e.id,e.created_at,t.worktree_path,t.base_commit,t.branch FROM v4_visible_chief_threads t
+    JOIN chief_thread_events e ON e.id=(SELECT max(id) FROM chief_thread_events WHERE thread_id=t.id)
+    WHERE t.id=? AND t.repo_id=? AND t.session_id=? AND t.source_session_id=t.session_id
+      AND t.channel_id=? AND t.source_post_id=? AND t.scope_json=?
+      AND t.bot_id='qa-visual-verifier' AND t.status='paused' AND t.operation IS NULL
+      AND t.mode='single_worker' AND t.thread_kind='engineering' AND t.worktree_path<>'' AND t.base_commit<>''
+      AND t.terminal_id IS NULL AND t.orca_task_id IS NULL AND t.dispatch_id IS NULL
+      AND e.kind='route-blocked' AND json_extract(e.data_json,'$.sourcePostId')=t.source_post_id
+      AND json_extract(e.data_json,'$.workflowId')=? AND json_extract(e.data_json,'$.pausedDraft')=?
+      AND json_extract(e.data_json,'$.effect')='freeze_and_consult_critic'
+      AND json_extract(e.data_json,'$.reasonCodes')='["repeated_error_fingerprint"]'
+      AND EXISTS(SELECT 1 FROM chief_thread_events WHERE thread_id=t.id AND kind='qa-draft-rejected')
+      AND NOT EXISTS(SELECT 1 FROM chief_thread_events WHERE thread_id=t.id AND
+        (kind IN ('runtime-override','draft-documents-written') OR
+         (kind='resumed' AND json_extract(data_json,'$.reviewedDraft') IS NOT NULL)))
+      AND NOT EXISTS(SELECT 1 FROM chief_threads WHERE repo_id=t.repo_id AND scope_json=t.scope_json
+        AND (operation IS NOT NULL OR status IN ('queued','starting','running','awaiting_human')))
+      AND NOT EXISTS(SELECT 1 FROM session_journal_entries j WHERE j.session_id=t.session_id AND j.channel_id=t.channel_id
+        AND j.superseded_by_attempt_id IS NULL AND j.kind IN ('decision_prompt','native_prompt')
+        AND (j.status='pending' OR j.turn_id=t.source_post_id))
+  `,
+    )
+    .get(
+      threadId,
+      wf.repoId,
+      source.sessionId,
+      source.channelId,
+      postId,
+      JSON.stringify([file]),
+      wf.id,
+      file,
+    );
+  if (
+    !row ||
+    typeof row.created_at !== 'string' ||
+    latest.startedAt <= row.created_at
+  )
+    return;
+  const pausedAt = row.created_at;
+  const before = wf.reviewRounds.findLast(
+    r => r.reviewStage === 'spec' && r.completedAt <= pausedAt,
+  );
+  const base = reviewContent(before?.baseline);
+  const updated = reviewContent(latest.baseline);
+  if (
+    !before?.panelComplete ||
+    !approvedSource(before) ||
+    before.requirementDigest !== latest.requirementDigest ||
+    !base ||
+    !updated ||
+    base === updated ||
+    !requestedDelivery(db, wf, postId) ||
+    !availableWorkflow(wf) ||
+    listChangePackageFiles(wf.workspacePath, wf.changeId).includes(file) ||
+    !draftAuthorScope(wf, 'qa-visual-verifier', [file]) ||
+    draftWriterCeiling(db, wf, file)
+  )
+    return;
+  const snapshot = draftRestartDigest(wf);
+  if (snapshot)
+    return {
+      threadId,
+      workflowId: wf.id,
+      file,
+      pausedEvent: Number(row.id),
+      round: latest.round,
+      snapshot,
+      baseCommit: String(row.base_commit),
+      branch: String(row.branch),
+      worktreePath: String(row.worktree_path),
+    };
+}
 
 function exited(pid: number) {
   if (!isSafeReapPid(pid)) return false;

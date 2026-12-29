@@ -356,7 +356,7 @@ function checkBootstrapBindings(
   const markdown = docs.find(d => d.file.endsWith('/tasks.md'))?.content ?? '';
   const {tasks, cards} = linkedCards(w, docs);
   if (!usesNodeBootstrap(tasks.tasks)) return;
-  const structural = bootstrapTaskIssues(markdown, tasks.tasks, true);
+  const structural = bootstrapTaskIssues(markdown, tasks.tasks, true, docs);
   if (structural.length)
     reject(
       'INVALID_TASK_PLAN',
@@ -386,6 +386,7 @@ function checkBootstrapBindings(
       first.scope,
       card,
       first.verifyCommand,
+      docs,
     );
     if (scriptIssues.length)
       reject(
@@ -797,7 +798,7 @@ export function compileDraft(
       'UPSTREAM_CHANGED',
       'workflowId',
       {},
-      'Check approval and perform impact analysis before revising.',
+      'Check the changed upstream files and obtain a current independent spec review before registering the plan. Preserve the QA draft.',
       false,
     );
   const test = docs.find(d => d.file.endsWith('/test.md'))?.content ?? '';
@@ -1446,17 +1447,22 @@ export function preflightDraft(
   const history = store.getMeta<{digest: string; attempts: string[]}>(key);
   const attempts = history?.digest === digest ? history.attempts : [];
   const stamp = sha256Canonical(input ?? null);
-  if (attempts.includes(stamp))
-    reject(
-      'REPAIR_REQUIRED',
-      'acceptancePlan',
-      {},
-      'Stop retrying. Delegate targeted test.md correction to qa-visual-verifier before resubmitting.',
-      false,
-    );
   try {
     return compileDraft(wf, input, docs);
   } catch (error) {
+    if (
+      error instanceof ForgeError &&
+      error.details?.errorCode === 'UPSTREAM_CHANGED'
+    )
+      throw error;
+    if (attempts.includes(stamp))
+      reject(
+        'REPAIR_REQUIRED',
+        'acceptancePlan',
+        {},
+        'Stop retrying. Delegate targeted test.md correction to qa-visual-verifier before resubmitting.',
+        false,
+      );
     if (attempts.length >= 3)
       reject(
         'REPAIR_LIMIT',

@@ -65,10 +65,11 @@ import type {ForgeStore} from '../persistence/database.ts';
 import type {MasterSession} from '../../shared/v4-types.ts';
 
 type Args = Record<string, unknown>;
+type WaitListener = (waiting: boolean, executing?: boolean) => void;
 export interface ProjectHostPermission {
   blockedReview?(tool: string, args: Args): boolean;
   approvalContext?(): string;
-  observeWait?(listener: (waiting: boolean) => void): void;
+  observeWait?(listener: WaitListener): void;
   autonomous(tool: string, args: Args): boolean;
   confirmed(tool: string, args: Args): void;
 }
@@ -370,6 +371,7 @@ export function projectControlOperation(
 }
 
 interface AutoScope {
+  resumeDraft?(threadId: string): boolean;
   coordinatorName?(): string | undefined;
   acceptance?: IntegratedRepairSource;
   verifyFrozen?(workflowId: string): boolean;
@@ -703,6 +705,8 @@ function routineOperation(
       return false;
     try {
       const {threadId} = chiefToolSchemas[tool].parse(args);
+      if (tool === 'thread_resume' && scope.resumeDraft?.(threadId))
+        return scope.enabled('qa-visual-verifier');
       const author = activeFeedbackAuthor(store, session, tool, args);
       if (author)
         return (
@@ -1911,16 +1915,23 @@ export function turnHostPermission(
     );
   };
   const waiting = new Set<string>();
-  let notify: ((waiting: boolean) => void) | undefined;
+  const executing = new Set<symbol>();
+  let notify: WaitListener | undefined;
+  const report = () => notify?.(waiting.size > 0, executing.size > 0);
   return {
-    observeWait(listener: (waiting: boolean) => void) {
+    observeWait(listener: WaitListener) {
       notify = listener;
-      listener(waiting.size > 0);
+      report();
+    },
+    setExecuting(id: symbol, active: boolean) {
+      if (active) executing.add(id);
+      else executing.delete(id);
+      report();
     },
     setWaiting(id: string, pending: boolean) {
       if (pending) waiting.add(id);
       else waiting.delete(id);
-      notify?.(waiting.size > 0);
+      report();
     },
     autonomous,
     normalizeDispatch(tool: string, args: Args) {

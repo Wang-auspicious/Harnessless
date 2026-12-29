@@ -3,6 +3,7 @@ import {
   turnHostPermission,
 } from '../../src/main/session/project-operation-permission.ts';
 import {draftWriterCeiling} from '../../src/main/spec-workflow/draft-document-gate.ts';
+import {qaDraftHistory} from '../../src/main/spec-workflow/draft-restart.ts';
 import {recordCheckpointMemory} from '../../src/main/memory/checkpoint-memory.ts';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
@@ -370,6 +371,44 @@ test('chief threads use real worktrees and PTYs, restrict writes, and advance on
     assert.equal(duplicate.id, initial.id);
     assert.equal(duplicate.status, 'starting');
     assert.equal(initial.status, 'ready');
+    await t.test(
+      'a rejected QA response survives re-dispatch and blocks an identical stateless proposal',
+      () => {
+        const {db} = runtime.store;
+        const key = 'approved-inputs';
+        const ledger = (baseline = key) =>
+          qaDraftHistory(db, initial.repoId, baseline);
+        const request = {
+          toolFree: true,
+          schema: true,
+          baseCommit: original,
+          systemHash: 'system-a',
+          promptHash: 'prompt-a',
+        };
+        const prior = ledger();
+        assert.equal(prior.rejected, undefined);
+        prior.check(request);
+        prior.check(request);
+        db.prepare(
+          "INSERT INTO chief_thread_events(thread_id,kind,data_json,created_at) VALUES(?, 'qa-draft-rejected', ?, 'now')",
+        ).run(
+          initial.id,
+          JSON.stringify(prior.rejection('preserved plan', request)),
+        );
+        const again = ledger();
+        assert.equal(again.rejected, 'preserved plan');
+        assert.throws(() => again.check(request), /UNCHANGED_QA_REQUEST/);
+        again.check({...request, promptHash: 'revised'});
+        again.check({...request, baseCommit: 'new'});
+        again.check({...request, systemHash: 'new'});
+        again.check({...request, toolFree: false});
+        ledger('other-baseline').check(request);
+        assert.equal(
+          qaDraftHistory(db, 'other-project', key).rejected,
+          undefined,
+        );
+      },
+    );
     const permission = turnHostPermission(
       runtime.store,
       detail.session,

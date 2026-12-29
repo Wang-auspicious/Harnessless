@@ -1,4 +1,5 @@
 import {availableWorkflow} from '../spec-workflow/spec-workflow-store.ts';
+import {reviewedDraftRecovery} from '../spec-workflow/draft-restart.ts';
 import {
   chiefReviewRequest,
   lastRepairDecision,
@@ -2544,6 +2545,8 @@ export class NativeSessionRunner {
       readonly summary?: string;
       readonly durationMs?: number;
       readonly ok?: boolean;
+      readonly draftSnapshot?: string;
+      readonly draftWorkflowId?: string;
     }) => {
       if (!isCurrent()) return;
       if (ev.status === 'started') {
@@ -2572,6 +2575,12 @@ export class NativeSessionRunner {
           ...(ev.input ? {input: ev.input} : {}),
           summary: ev.summary ?? ev.tool,
           output: ev.output ?? null,
+          ...(ev.draftSnapshot
+            ? {
+                draftSnapshot: ev.draftSnapshot,
+                draftWorkflowId: ev.draftWorkflowId,
+              }
+            : {}),
           durationMs: ev.durationMs ?? null,
           ...(ev.status === 'started'
             ? {}
@@ -2799,6 +2808,28 @@ export class NativeSessionRunner {
         )
           return wf;
       };
+      const resumeDraft = (threadId: string) => {
+        if (!managedProject || blockedByPrompt || !isCurrent() || needsHuman())
+          return;
+        const workflows =
+          this.getSpecWorkflows?.()?.store.list(cwd).filter(scoped()) ?? [];
+        for (const wf of workflows) {
+          if (
+            wf.repoId !== session.repoId ||
+            wf.userInput?.sessionId !== session.id ||
+            wf.userInput.channelId !== post.channelId ||
+            repairDecision(wf)
+          )
+            continue;
+          const eligible = reviewedDraftRecovery(
+            this.store.db,
+            wf,
+            post.id,
+            threadId,
+          );
+          if (eligible) return eligible;
+        }
+      };
       const hostPermission = turnHostPermission(
         this.store,
         session,
@@ -2840,6 +2871,7 @@ export class NativeSessionRunner {
         permissionMode === 'auto' && !turn.readOnly
           ? {
               acceptance: this.getRunAcceptance?.() ?? undefined,
+              resumeDraft: id => !!resumeDraft(id),
               repairDecision,
               verifyFrozen: id =>
                 this.getSpecWorkflows?.()?.verifyFreezeIntegrity(id).ok ===
@@ -2929,7 +2961,16 @@ export class NativeSessionRunner {
             workflowId,
             file,
           );
-        if (held)
+        if (held) {
+          const recovery = resumeDraft(String(held.id));
+          if (recovery?.workflowId === workflowId && recovery.file === file)
+            return {
+              tool: 'thread_resume' as const,
+              threadId: recovery.threadId,
+              reason: 'reviewed_inputs_changed',
+              instruction:
+                'Draft the test plan against the corrected, independently approved specification. Check current source obligations, task bindings, execution suites and titles. Preserve all required coverage. Ignore obsolete contract details.',
+            };
           return {
             workflowId,
             file,
@@ -2939,9 +2980,21 @@ export class NativeSessionRunner {
             instruction:
               'Preserve the pause. Do not retry or replace this writer for this request.',
           };
+        }
       };
-      const checkDraftPause = (workflowId: string, file: string) => {
+      const checkDraftPause = (
+        workflowId: string,
+        file: string,
+        resumeId?: string,
+      ) => {
         const pause = draftPause(workflowId, file);
+        if (
+          pause &&
+          'tool' in pause &&
+          pause.tool === 'thread_resume' &&
+          pause.threadId === resumeId
+        )
+          return;
         if (pause) throw Error(JSON.stringify(pause));
       };
       const checkDispatchStage = (
@@ -3189,7 +3242,12 @@ export class NativeSessionRunner {
                   upstream,
               );
             if (draft) {
-              if (!args.readOnly) checkDraftPause(draft.id, paths[0]);
+              if (!args.readOnly)
+                checkDraftPause(
+                  draft.id,
+                  paths[0],
+                  toolName === 'thread_resume' ? args.threadId : undefined,
+                );
               if (
                 !args.readOnly &&
                 !draftAuthorScope(draft, prior.bot_id, paths)
@@ -3484,9 +3542,11 @@ export class NativeSessionRunner {
           reason ??
           (chiefDispatch(wf)
             ? 'adjudicate'
-            : verifiedReviewProgress(last.diagnostics)
-              ? 'repair_after_closure'
-              : 'change_approach');
+            : last.diagnostics?.boundConflict
+              ? 'repair_bound_conflict'
+              : verifiedReviewProgress(last.diagnostics)
+                ? 'repair_after_closure'
+                : 'change_approach');
         this.journalStore.upsertStreamItem({
           sessionId: session.id,
           channelId: post.channelId,
@@ -3831,9 +3891,12 @@ export class NativeSessionRunner {
                 missing: evidence.missing,
                 invalid: evidence.invalid,
                 resolvedBlockers: evidence.resolvedBlockers,
-                method: verifiedReviewProgress(evidence)
-                  ? 'Close only remaining defects.'
-                  : 'Change approach. Compare the actual counterexample and upstream contract. Do not repeat the failed correction.',
+                boundConflict: evidence.boundConflict,
+                method: evidence.boundConflict
+                  ? 'Reproduce the newly conflicting bounds at the cited line. Check the feasible capacity of every supported input with uniqueness and distribution constraints together. Simplify only unrequested assumptions. Align every affected contract before rechecking.'
+                  : verifiedReviewProgress(evidence)
+                    ? 'Close only remaining defects.'
+                    : 'Change approach. Compare the actual counterexample and upstream contract. Do not repeat the failed correction.',
                 responsibility:
                   'For invalid contracts ask the original reviewer to supply the missing fields against the current snapshot. Authors can address reproducible issues only. Reviewers must independently correct missing or invalid votes before approval.',
               }
@@ -3880,7 +3943,7 @@ export class NativeSessionRunner {
             ])
         ) {
           const step = draftDispatch(workflow, next);
-          if (step.action !== 'review')
+          if (!('action' in step) || step.action !== 'review')
             return {...decision, draftDispatch: step};
         }
         if (registerEdits && !writable.length && published.length)
@@ -4046,6 +4109,21 @@ export class NativeSessionRunner {
         progressDraft &&
         !requestsDraftOnly(post.content) &&
         (!confirmation || continuingDelivery);
+      if (
+        progressLocalWork &&
+        attemptId > 1 &&
+        original?.freezeManifest &&
+        history.some(
+          e =>
+            e.attemptId === attemptId &&
+            e.kind === 'dispatch_notice' &&
+            e.payload.event === 'workflow-restart' &&
+            e.payload.workflowId === original.id &&
+            e.payload.frozenAt === original.freezeManifest?.frozenAt,
+        ) &&
+        requestedDelivery(this.store.db, original, post.id, 'handoff')
+      )
+        handedOffDelivery = original.id;
       const pendingChecks = new Map<
         string,
         {publication: number; done: Promise<void>}
@@ -4562,6 +4640,12 @@ export class NativeSessionRunner {
             assertToolScope();
           }
           let check = checkDispatchStage(toolName, args, !!readOnlyReview);
+          const reviewedDraft =
+            toolName === 'thread_resume' &&
+            typeof args.threadId === 'string' &&
+            !args.readOnly
+              ? resumeDraft(args.threadId)
+              : undefined;
           if (
             pending &&
             (!check?.receipt ||
@@ -5766,6 +5850,7 @@ export class NativeSessionRunner {
                     specWorkflows.verifyFreezeIntegrity(wfId).ok
                   ) {
                     handedOffDelivery = wfId;
+                    frozenTasks = tasks;
                     deliveryBaseline = tasks;
                   }
                 }
@@ -5968,6 +6053,7 @@ export class NativeSessionRunner {
                 pinnedClaim: claim,
                 testPilotReplay:
                   toolName === 'thread_resume' ? testPilotReplay : undefined,
+                reviewedDraft,
                 approvedResume:
                   permission === 'approved' &&
                   toolName === 'thread_resume' &&
@@ -5991,6 +6077,8 @@ export class NativeSessionRunner {
             );
           }
 
+          let draftSnapshot: string | undefined;
+          let draftWorkflowId: string | undefined;
           if (
             result &&
             typeof result === 'object' &&
@@ -6017,6 +6105,15 @@ export class NativeSessionRunner {
             ) {
               publishedDraftId = wf.id;
               activeWorkflowId = wf.id;
+              if (
+                publication &&
+                typeof publication === 'object' &&
+                'draftSnapshot' in publication &&
+                typeof publication.draftSnapshot === 'string'
+              ) {
+                draftWorkflowId = wf.id;
+                draftSnapshot = publication.draftSnapshot;
+              }
             }
             if (wf?.status === 'drafting')
               result = {...result, draftDispatch: draftDispatch(wf)};
@@ -6125,6 +6222,8 @@ export class NativeSessionRunner {
             status: ok ? 'completed' : 'failed',
             target,
             description: blocked ? resultLabel : description,
+            draftWorkflowId,
+            draftSnapshot,
             input: compactInput,
             output: displayOutput,
             summary: resultLabel,
@@ -6215,6 +6314,7 @@ export class NativeSessionRunner {
       const dispatchMissingExecution = async (
         node: NonNullable<ReturnType<typeof nextNode>>,
         requestedPlan?: ReturnType<typeof currentPlan>,
+        handoff = false,
       ) => {
         const pre = node.prerequisite;
         if (
@@ -6223,7 +6323,7 @@ export class NativeSessionRunner {
           blockedByPrompt ||
           runnable ||
           deferred ||
-          lateResults.length ||
+          (lateResults.length && !handoff) ||
           !isCurrent() ||
           !hostToolNames.has('thread_spawn') ||
           repoIds.length !== 1 ||
@@ -6233,7 +6333,11 @@ export class NativeSessionRunner {
           return false;
         if (requestedPlan) {
           const wf = signedHandoff(pre.workflowId);
-          const verified = frozenBindings(requestedPlan).filter(
+          const bindings = frozenBindings(requestedPlan);
+          const owner = bindings.find(
+            t => t.bindingId === pre.orchTaskId && t.id === pre.code,
+          );
+          const verified = bindings.filter(
             t =>
               t.workflowId === pre.workflowId &&
               t.status === 'completed' &&
@@ -6243,8 +6347,14 @@ export class NativeSessionRunner {
               t.acceptance?.state === 'passed',
           );
           if (
-            requestedTask !== pre.code ||
-            node.id !== pre.code ||
+            (!handoff && requestedTask !== pre.code) ||
+            (node.parentId ?? node.id) !== pre.code ||
+            !owner ||
+            owner.status !== 'pending' ||
+            owner.writerBusy ||
+            owner.integratedTree ||
+            owner.stale ||
+            owner.linkedThreadId ||
             node.status !== 'pending' ||
             node.stale ||
             node.integratedTree ||
@@ -6256,7 +6366,7 @@ export class NativeSessionRunner {
             ) ||
             !pre.botId ||
             !eligibleBots().has(pre.botId) ||
-            node.deps?.some(id => !verified.some(t => t.id === id))
+            owner.deps?.some(id => !verified.some(t => t.id === id))
           )
             return false;
         } else {
@@ -6288,7 +6398,11 @@ export class NativeSessionRunner {
           repoId: session.repoId,
           orchTaskId: task.taskId,
           botId: task.owner,
-          title: node.title.slice(0, 240),
+          title: (
+            requestedPlan?.phases
+              .flatMap(p => p.tasks)
+              .find(t => t.bindingId === task.taskId)?.title ?? node.title
+          ).slice(0, 240),
           goal:
             'Implement the assigned frozen task ' +
             task.code +
@@ -6315,7 +6429,7 @@ export class NativeSessionRunner {
             clipText(String(error), 400);
         }
         requestedExecutions.set(task.taskId, 'attempted');
-        if (requestedPlan) localReceipts.push(summary);
+        if (requestedPlan && !handoff) localReceipts.push(summary);
         else lateResults.push({workflowId: pre.workflowId, summary});
         return true;
       };
@@ -6338,8 +6452,7 @@ export class NativeSessionRunner {
         hostToolNames.has(name) &&
         (permissionMode === 'full-access' ||
           hostPermission.autonomous(name, args));
-      const canVerifyProject = () =>
-        canAdvance &&
+      const executionCurrent = () =>
         !blockedByPrompt &&
         !pendingReviewDecision &&
         !signal?.aborted &&
@@ -6359,6 +6472,50 @@ export class NativeSessionRunner {
         currentRepository(this.store, registered) &&
         this.store.v4.getSession(session.id)?.permissionMode ===
           session.permissionMode;
+      const canVerifyProject = () => canAdvance && executionCurrent();
+      const startSignedWork = async () => {
+        if (
+          !handedOffDelivery ||
+          !progressLocalWork ||
+          explicitlyLimited ||
+          locked ||
+          turn.readOnly ||
+          turn.workerEscalations?.length ||
+          turn.workerReports?.length ||
+          requestedTask ||
+          requestedExecutions.size ||
+          lateResults.some(r => r.stop) ||
+          !executionCurrent()
+        )
+          return;
+        const wf = signedHandoff(handedOffDelivery);
+        if (!wf || !requestedDelivery(this.store.db, wf, post.id, 'handoff'))
+          return;
+        const plan = currentPlan();
+        const node = nextNode(plan.phases);
+        if (
+          node?.prerequisite?.action !== 'dispatch' ||
+          node.prerequisite.workflowId !== wf.id ||
+          plan.missingTaskCards?.length
+        )
+          return;
+        const bindings = frozenBindings(plan);
+        if (
+          !bindings.length ||
+          bindings.length !== wf.taskBindings?.length ||
+          bindings.some(
+            t =>
+              t.workflowId !== wf.id ||
+              t.status !== 'pending' ||
+              t.linkedThreadId ||
+              t.integratedTree ||
+              t.writerBusy ||
+              t.stale,
+          )
+        )
+          return;
+        await dispatchMissingExecution(node, plan, true);
+      };
       const active =
         !locked && (turn.workerReports?.length || executeBatch)
           ? liveAssignments()
@@ -7267,7 +7424,7 @@ export class NativeSessionRunner {
           session.id,
           post.channelId,
         );
-        const recoveryContext = () => {
+        const recoveryContext = (requirePublication = false) => {
           if (
             progressLocalWork &&
             managedProject &&
@@ -7293,6 +7450,11 @@ export class NativeSessionRunner {
               const wf = this.getSpecWorkflows?.()?.store.get(id);
               if (
                 !wf ||
+                !registered ||
+                !currentRepository(this.store, registered) ||
+                this.store.v4.getSessionOrThrow(session.id).permissionMode !==
+                  session.permissionMode ||
+                needsHuman() ||
                 wf.repoId !== session.repoId ||
                 wf.userInput?.sessionId !== session.id ||
                 wf.userInput.channelId !== post.channelId ||
@@ -7306,7 +7468,12 @@ export class NativeSessionRunner {
               )
                 return '';
               const round = reviewResumePoint(wf, entries);
-              if (!round) return '';
+              if (
+                !round ||
+                (requirePublication &&
+                  (!round.publication || id !== publishedDraftId))
+              )
+                return '';
               return (
                 'Resume from this completed independent review. Check workflow status first. Follow the current dispatch, preserving scope, existing decisions, budgets and formal signoff. Never repeat a completed review or publication on the same inputs. ' +
                 JSON.stringify({
@@ -7315,10 +7482,14 @@ export class NativeSessionRunner {
                   round: round.round,
                   outcome: round.outcome,
                   documentDigest: round.documentDigest,
+                  ...(round.publication
+                    ? {verifiedPublicationAfterReview: round.publication}
+                    : {}),
                 })
               );
             }
           }
+          if (requirePublication) return '';
           const receipts = this.store.db
             .prepare(
               `SELECT c.result_json FROM v4_chief_tool_calls c
@@ -7400,11 +7571,21 @@ export class NativeSessionRunner {
                   };
                 })
               : undefined;
+          // Worktree acquisition and publication consume the hard budget without a model stream.
+          const operation = [
+            'thread_spawn',
+            'thread_steer',
+            'thread_resume',
+          ].includes(name)
+            ? Symbol(name)
+            : undefined;
+          if (operation) hostPermission.setExecuting(operation, true);
           const call = executeHostTool(name, args, callId, undefined, onWait);
           pendingHostCalls.set(call, name);
           try {
             return await (waiting ? Promise.race([call, waiting]) : call);
           } finally {
+            if (operation) hostPermission.setExecuting(operation, false);
             if (!parked) pendingHostCalls.delete(call);
           }
         };
@@ -7432,6 +7613,7 @@ export class NativeSessionRunner {
             post.content,
           );
         let modelStep = 0;
+        let resumedProvider = false;
         const invokeNativeTurn = async (
           prompt: string,
           resumeSessionId: string | undefined,
@@ -7568,10 +7750,12 @@ export class NativeSessionRunner {
                     ? reply.timeoutKind === 'idle_timeout'
                     : reply.providerInterruption) &&
                   cliId === 'codex'
-                    ? recoveryContext()
+                    ? recoveryContext(step > 1)
                     : '';
                 if (
-                  step === 1 &&
+                  !resumedProvider &&
+                  !recheck &&
+                  step < MAX_COORDINATOR_STEPS &&
                   continuation &&
                   reply.providerSessionId &&
                   reply.providerSessionId ===
@@ -7580,6 +7764,7 @@ export class NativeSessionRunner {
                   !acquired.handle.isRunning &&
                   canResume()
                 ) {
+                  resumedProvider = true;
                   providerNotice(
                     language === 'en'
                       ? 'The interrupted Codex turn ended. Resuming once with the completed workflow receipts.'
@@ -7660,6 +7845,14 @@ export class NativeSessionRunner {
             }
           }
 
+          if (
+            handedOffDelivery &&
+            !recheck &&
+            reply.ok &&
+            !reply.aborted &&
+            !reply.timedOut
+          )
+            await startSignedWork();
           return reply;
         };
         const resumeKey = turnId + '/' + attemptId;
@@ -8068,7 +8261,11 @@ export class NativeSessionRunner {
                 ...repairDispatch(planning),
               }
             : undefined;
-          if (guide?.draftDispatch?.action === 'paused') {
+          if (
+            guide?.draftDispatch &&
+            'action' in guide.draftDispatch &&
+            guide.draftDispatch.action === 'paused'
+          ) {
             followUpPaused = true;
             break;
           }

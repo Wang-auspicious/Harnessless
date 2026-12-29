@@ -82,6 +82,7 @@ import {
   closeAdjudicatedAnnotations,
   needsAnnotationDecision,
   currentReviewNotes,
+  changedBoundConflict,
   parseAnnotationVotes,
   pendingAnnotations,
   recordAnnotationReview,
@@ -2689,10 +2690,31 @@ export class SpecWorkflowService {
         );
         return original && !repeated.has(issueKey(original)) ? [item.id] : [];
       });
+      const conflictItem =
+        scope.focused &&
+        panelComplete &&
+        !missing.length &&
+        !invalid.length &&
+        (!sourceTrace || sourceCheck) &&
+        !blockingCount &&
+        outstanding.length === 1 &&
+        !resolvedBlockers.length &&
+        !verifiedReviewProgress(last?.diagnostics)
+          ? outstanding[0]
+          : undefined;
+      const boundConflict =
+        conflictItem &&
+        changedBoundConflict(
+          existing,
+          conflictItem,
+          ballots.get(conflictItem.id) ?? [],
+          baseline.find(d => d.file === conflictItem.filePath)?.content ?? '',
+        );
       const stalled =
         last?.reviewStage === reviewStage &&
         !!ballotItems.length &&
         !resolvedBlockers.length &&
+        !boundConflict &&
         (!scope.changes.length ||
           (!verifiedReviewProgress(last.diagnostics) && last.round > 1));
       if (
@@ -2745,6 +2767,7 @@ export class SpecWorkflowService {
                   : undefined,
           closed: closed.length,
           resolvedBlockers,
+          ...(boundConflict ? {boundConflict} : {}),
           duplicates: roundFindings.length - added - obligations.length,
           missing,
           invalid,
@@ -3203,7 +3226,7 @@ export class SpecWorkflowService {
           .split(/[。.；;\n](?!md\b)/i)
           .filter(
             line =>
-              /同步|统一|对齐|补齐|更新|修订|\b(?:align|sync|synchronize|update|revise)\b/i.test(
+              /同步|统一|对齐|补齐|更新|修订|保持一致|一致(?:给出|规定|定义|描述)|\b(?:align|sync|synchronize|update|revise|keep consistent)\b/i.test(
                 line,
               ) &&
               !/不要|不必|不改|无须|无需|不得|禁止|只读|\b(?:not|never|unchanged|read.only)\b/i.test(

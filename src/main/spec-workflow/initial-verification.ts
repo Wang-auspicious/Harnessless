@@ -125,11 +125,15 @@ export function initialTask(rows: readonly ParsedTaskMdItem[]) {
     return roots[0];
 }
 
-function testCommands(text: string) {
+function testCommands(text: string, includeBrowser = false) {
   const commands = new Set<string>();
   const addIfTest = (candidate: string) => {
     const trimmed = candidate.trim();
-    if (trimmed.startsWith('node --test ') || pythonTestFile(trimmed))
+    if (
+      trimmed.startsWith('node --test ') ||
+      pythonTestFile(trimmed) ||
+      (includeBrowser && trimmed.startsWith('npx playwright test '))
+    )
       commands.add(trimmed);
   };
   for (const line of text.split(/\r?\n/)) {
@@ -200,7 +204,7 @@ export function formalBootstrap(w?: RequirementSpecWorkflow) {
 
 export const nodeBootstrapContract =
   'For browser apps, assign one task to load all feature modules from the real page. Prefer integrating after module delivery. If the entry comes first, define downstream paths, a startup event contract and an integration check on the assembled page. ' +
-  'For a new Node project declare package.json and its scripts only on the initial module if needed. Default scripts.test to the exact first verify command. No wildcards or arbitrary aliases. For an explicitly required full Node and Playwright test script, list `test` = `npm run test:unit && npm run test:e2e`, `test:unit` = one quoted node --test command with every Node test path in task order and `test:e2e` = the quoted Playwright commands joined by && in task order. Use backticks. Keep first verify module-only. Optional `dev` repeats start and `build` requires a quoted node command for one owned build module. For a start script the initial task must quote the exact Node entry command between backticks: `scripts.start` = `node relative/entry.mjs` with the actual entry in scope here or in a dependent task. Each coding task owns a real deliverable and its scoped, assertion-bearing check. Use node --test tests/<name>.test.mjs or npx playwright test tests/<name>.spec.mjs with @playwright/test. Use flat tests/ paths or the approved test/ directory for Node checks, distinct suites and exact commands in the QA narrative. A Playwright suite cannot run as node --test. A local-only builder + check pair is not a frozen test. Plan the source files, omit generated metadata, and exercise any build inside the test. Never assign a test-only coding task. The builder implements the tests, independent QA executes and signs.';
+  'For a new Node project declare package.json and its scripts only on the initial module if needed. Keep one manifest throughout. Never schedule a later script rewrite. Verify only the first module initially, including required assets. Use the first verify command as scripts.test unless an aggregate script is required. No wildcards or arbitrary aliases. For an explicitly required full Node and Playwright test script, list `test` = `npm run test:unit && npm run test:e2e`, `test:unit` = one quoted node --test command with every Node test path in task order and `test:e2e` = the quoted Playwright commands joined by && in task order. Use backticks. Keep first verify module-only. Optional `dev` repeats start and `build` requires a quoted node command for one owned build module. For a start script the initial task must quote the exact Node entry command between backticks: `scripts.start` = `node relative/entry.mjs` with the actual entry in scope here or in a dependent task. Each coding task owns a real deliverable and its scoped, assertion-bearing check. Use node --test tests/<name>.test.mjs or npx playwright test tests/<name>.spec.mjs with @playwright/test. Use flat tests/ paths or the approved test/ directory for Node checks, distinct suites and exact commands in the QA narrative. A Playwright suite cannot run as node --test. A local-only builder + check pair is not a frozen test. Plan the source files, omit generated metadata, and exercise any build inside the test. Never assign a test-only coding task. The builder implements the tests, independent QA executes and signs.';
 
 export const codingScopeConflict =
   'Coding tasks require a production file scope outside independent tests and their configuration.';
@@ -343,10 +347,18 @@ function plannedReferences(lines: string[], task: ParsedTaskMdItem) {
   return paths;
 }
 
+function initialTaskBody(markdown: string, rows: readonly ParsedTaskMdItem[]) {
+  return markdown
+    .split(/\r?\n/)
+    .slice(rows[0]!.lineNumber, rows[1] ? rows[1].lineNumber - 1 : undefined)
+    .join('\n');
+}
+
 export function bootstrapTaskIssues(
   markdown: string,
   items: readonly ParsedTaskMdItem[],
   formal: boolean,
+  specifications: Specification = [],
 ) {
   const rows = items.filter(row => !row.parentId);
   const first = rows[0];
@@ -366,16 +378,19 @@ export function bootstrapTaskIssues(
     !plannedInitialTest(markdown, first.scope)
   )
     errors.push(
-      'First Node task must have no deps and include the actual test file. Set verify to node --test <scoped-file>.test.js (.mjs and .cjs also supported). If using package.json, include it here and match scripts.test to verify.',
+      'First Node task must have no deps and include the actual test file. Set verify to node --test <scoped-file>.test.js (.mjs and .cjs also supported). Declare package.json here if needed. Use the scoped command directly. Declare the final aggregate once if required.',
     );
   if (!formal) return errors;
   if (first.scope?.includes('package.json') && first.verifyCommand) {
-    const body = markdown
-      .split(/\r?\n/)
-      .slice(first.lineNumber, rows[1] ? rows[1].lineNumber - 1 : undefined)
-      .join('\n');
+    const body = initialTaskBody(markdown, rows);
     errors.push(
-      ...initialScriptIssues(markdown, first.scope, body, first.verifyCommand),
+      ...initialScriptIssues(
+        markdown,
+        first.scope,
+        body,
+        first.verifyCommand,
+        specifications,
+      ),
     );
   }
   const lines = markdown.split(/\r?\n/);
@@ -519,12 +534,121 @@ export function bootstrapTaskIssues(
 
 const aggregateTest = 'npm run test:unit && npm run test:e2e';
 
-function deliveryScripts(
+type Specification = readonly {file: string; content: string}[];
+export function scriptOwnerConflict(text: string) {
+  if (!text.includes(aggregateTest)) return;
+  const conflict = text
+    .split(/[。；;\n]/)
+    .some(
+      line =>
+        !/(?:不得|不可|禁止|不再|不允许|无需|不需|不修改|不应|不更新|示例|例如|do not|must not|never|without|example)/i.test(
+          line,
+        ) &&
+        (/(?:集成(?:后|完成后|任务)|交付时|(?:after|during) integration|integration task).{0,40}(?:(?:更新|修改|改写|重写|补齐|(?:update|change|rewrite)s?)\s*[\x60"']?(?:package\.json|scripts?\.test)\b|(?:package\.json|scripts?\.test)[\x60"']?\s*(?:更新|修改|改写|重写|补齐))/i.test(
+          line,
+        ) ||
+          /(?:初始|最初|initial(?:ly)?).{0,32}\bscripts\.test\b[\x60"']?\s*(?:必须为|必须设为|设为|=|must (?:be|equal))\s*(?:首个|第一|[\x60"']?node --test |the first)/i.test(
+            line,
+          )),
+    );
+  if (conflict)
+    return 'SCRIPT_OWNER_CONFLICT Only the initial task owns package.json. Declare all final scripts there once. Run the initial module test directly before downstream files exist. Run the full suite after integration. Keep every test.';
+}
+function declaredScripts(documents: Specification) {
+  for (const {file, content} of documents) {
+    if (!file.endsWith('/spec.md')) continue;
+    for (const [, lead, body] of content.matchAll(
+      /^([^\n]+)\r?\n(?:[ \t]*\r?\n)*\x60{3}json[ \t]*\r?\n([\s\S]*?)^\x60{3}[ \t]*\r?$/gim,
+    )) {
+      if (
+        !/scripts?.*(?:必须|精确|must|shall|exact)/i.test(lead!) ||
+        /示例|例如|可选|不必|无需|禁止|旧版|example|optional|deprecated|must not/i.test(
+          lead!,
+        )
+      )
+        continue;
+      try {
+        const parsed = JSON.parse(body!);
+        const scripts = parsed?.scripts ?? parsed;
+        const unit = scripts?.['test:unit'];
+        const e2e = scripts?.['test:e2e'];
+        if (
+          scripts?.test === aggregateTest &&
+          typeof unit === 'string' &&
+          nodeTestFiles(unit).length &&
+          typeof e2e === 'string' &&
+          frozenTestFiles(e2e).length &&
+          e2e.split(' && ').every(cmd => cmd.startsWith('npx playwright test '))
+        )
+          return {file, unit, e2e, conflict: scriptOwnerConflict(content)};
+      } catch {
+        continue;
+      }
+    }
+  }
+}
+
+function browserScriptAssignments(text: string, upstream = false) {
+  const commands = new Set<string>();
+  let fenced = false;
+  for (const line of text.split(/\r?\n/)) {
+    if (/^\s*(?:\x60{3}|~~~)/.test(line)) {
+      fenced = !fenced;
+      continue;
+    }
+    if (
+      fenced ||
+      (upstream &&
+        (!/package\.json|manifest|脚本|scripts?\b/i.test(line) ||
+          !/唯一|保持|必须|固定|精确|\b(?:must|shall|exact|only|required)\b/i.test(
+            line,
+          ))) ||
+      /示例|例如|可选|不必|无需|禁止|旧版|example|optional|deprecated|must not|do not/i.test(
+        line,
+      )
+    )
+      continue;
+    for (const match of line.matchAll(
+      /(?:\x60(?:scripts\.)?test:e2e\x60|"test:e2e"|\bscripts\.test:e2e\b)\s*(?:[:：=]|为)\s*(?:\x60([^\x60\r\n]*)\x60|"([^"\r\n]*)")/g,
+    ))
+      commands.add(match[1] ?? match[2]!);
+  }
+  return commands;
+}
+
+function startCommand(
+  plan: NonNullable<ReturnType<typeof initialPlan>>,
+  scope: readonly string[],
   card: string,
-  tasks: readonly ParsedTaskMdItem[],
-  start?: string,
 ) {
-  if (!start || !card.includes('\x60' + aggregateTest + '\x60')) return;
+  const {task, tasks, test} = plan;
+  const downstream = new Set([task.id]);
+  for (const row of tasks)
+    if (row.deps.some(id => downstream.has(id))) downstream.add(row.id);
+  const entries = tasks.flatMap(row =>
+    downstream.has(row.id) ? (row.scope ?? []) : [],
+  );
+  const starts = [...new Set(entries)].filter(
+    file =>
+      /^[a-zA-Z0-9_][a-zA-Z0-9_/.-]*\.(mjs|cjs|js)$/.test(file) &&
+      isSafeRelativeFilePath(file) &&
+      (scope.includes(file) || (test && !inTestDirectory(file))) &&
+      !(
+        card.includes(aggregateTest) &&
+        card.includes('\x60build\x60') &&
+        /(?:^|\/)build\.[cm]?js$/.test(file)
+      ) &&
+      card.includes('\x60node ' + file + '\x60'),
+  );
+  if (
+    starts.length === 1 &&
+    /(?:\x60(?:scripts\.)?start\x60|\bscripts\.start\b)/.test(card) &&
+    !/(?:不加|不定义|不含|无)\s*\x60(?:scripts\.)?start\x60/.test(card)
+  )
+    return 'node ' + starts[0];
+}
+
+function suiteCommands(tasks: readonly ParsedTaskMdItem[]) {
   const unit = new Set<string>();
   const browser = new Set<string>();
   for (const row of tasks) {
@@ -534,18 +658,27 @@ function deliveryScripts(
       for (const file of files) {
         if (tasks.filter(t => t.scope?.includes(file)).length !== 1) return;
         if (cmd.startsWith('node --test ')) unit.add(file);
-        else browser.add(cmd);
+        else if (cmd.startsWith('npx playwright test ')) browser.add(cmd);
+        else return;
       }
     }
   }
   const unitCommand = 'node --test ' + [...unit].join(' ');
   const e2eCommand = [...browser].join(' && ');
+  if (unit.size && browser.size) return {unitCommand, e2eCommand};
+}
+
+function deliveryScripts(
+  card: string,
+  tasks: readonly ParsedTaskMdItem[],
+  start?: string,
+) {
+  if (!start || !card.includes('\x60' + aggregateTest + '\x60')) return;
+  const commands = suiteCommands(tasks);
+  if (!commands) return;
+  const {unitCommand, e2eCommand} = commands;
   const quoted = (s: string) => card.includes('\x60' + s + '\x60');
-  if (
-    !unit.size ||
-    !browser.size ||
-    ![unitCommand, e2eCommand, 'test:unit', 'test:e2e', 'test'].every(quoted)
-  )
+  if (![unitCommand, e2eCommand, 'test:unit', 'test:e2e', 'test'].every(quoted))
     return;
   const result: Record<string, string> = {
     start,
@@ -575,21 +708,92 @@ export function initialScriptIssues(
   scope: readonly string[],
   body: string,
   command: string,
+  specifications: Specification = [],
 ) {
   const issues: string[] = [];
   const scripts = [...body.matchAll(/\bscripts\.([\w-]+(?::[\w-]+)?)/g)].map(
     m => m[1]!,
   );
+  const plan = initialPlan(markdown, scope);
+  const start = plan && startCommand(plan, scope, body);
+  const expected = declaredScripts(specifications);
+  const conflict = expected?.conflict ?? scriptOwnerConflict(body);
+  if (conflict) issues.push(conflict);
+  const suites = plan && suiteCommands(plan.tasks);
+  const direct = browserScriptAssignments(body);
   if (
-    body.includes(aggregateTest) &&
-    initialVerification(markdown, scope, body + '\n' + command, command)
-      ?.scripts?.test !== aggregateTest
+    direct.size &&
+    (!suites || direct.size !== 1 || !direct.has(suites.e2eCommand))
   )
     issues.push(
-      'Aggregate npm test requires a unique start entry, literal test, test:unit and test:e2e names in backticks, and exact backtick commands covering every owned Node and Playwright file in task order. Declare build only with a uniquely owned build module.',
+      'Bind test:e2e to the exact owned Playwright suite commands in task order. ' +
+        (suites?.e2eCommand ?? 'Check browser file ownership.'),
     );
+  for (const {file, content} of specifications) {
+    if (!/\/(?:design|spec)\.md$/.test(file)) continue;
+    for (const required of browserScriptAssignments(content, true)) {
+      if (
+        !required.startsWith('npx playwright test ') ||
+        !frozenTestFiles(required).length ||
+        direct.has(required) ||
+        (body.includes(aggregateTest) &&
+          deliveryScripts(body, plan?.tasks ?? [], start)?.['test:e2e'] ===
+            required)
+      )
+        continue;
+      issues.push(
+        'STALE_CONTRACT ' +
+          file +
+          ' requires `test:e2e`=`' +
+          required +
+          '`. Declare it in the initial package.json task. Run the browser suite after integration only.',
+      );
+    }
+  }
+  if (
+    body.includes(aggregateTest) &&
+    (!plan || !deliveryScripts(body, plan.tasks, start))
+  ) {
+    issues.push(
+      'Aggregate npm test requires a unique start entry, literal test, test:unit and test:e2e names in backticks, and exact commands covering every owned Node and Playwright file in task order. Declare build only with a uniquely owned build module.' +
+        (suites
+          ? ' Current task ownership requires test:unit = ' +
+            suites.unitCommand +
+            ' and test:e2e = ' +
+            suites.e2eCommand +
+            '.'
+          : ''),
+    );
+  }
+  if (expected && !body.includes(aggregateTest))
+    issues.push(
+      'STALE_CONTRACT ' +
+        expected.file +
+        ' requires the full test script. Assign it to the initial manifest. Keep the first module check separate.',
+    );
+  if (expected && suites) {
+    for (const [name, required, actual] of [
+      ['test:unit', expected.unit, suites.unitCommand],
+      ['test:e2e', expected.e2e, suites.e2eCommand],
+    ]) {
+      if (required !== actual)
+        issues.push(
+          'STALE_CONTRACT ' +
+            expected.file +
+            ' requires ' +
+            name +
+            ' = ' +
+            required +
+            '. Current tasks require ' +
+            actual +
+            '. Reconcile the file ownership and commands in one revision. Preserve every assertion. Check that each module can run before later tasks exist.',
+        );
+    }
+  }
   const other = scripts.filter(
-    name => !['start', 'test', 'test:browser'].includes(name),
+    name =>
+      !['start', 'test', 'test:browser'].includes(name) &&
+      !(name === 'test:e2e' && direct.size),
   );
   if (other.length)
     issues.push(
@@ -606,11 +810,7 @@ export function initialScriptIssues(
         command +
         ' without wildcard or extra flags.',
     );
-  if (
-    scripts.includes('start') &&
-    !initialVerification(markdown, scope, body + '\n' + command, command)
-      ?.scripts?.start
-  )
+  if (scripts.includes('start') && !start)
     issues.push(
       'Quote the exact scripts.start Node entry command in backticks in the initial task. Use one real file owned by this task or a dependent card.',
     );
@@ -638,30 +838,8 @@ export function initialVerification(
     return {command: test, http: false};
   }
   const scripts: Record<string, string> = {};
-  const downstream = new Set([task.id]);
-  for (const row of tasks)
-    if (row.deps.some(id => downstream.has(id))) downstream.add(row.id);
-  const entries = tasks.flatMap(row =>
-    downstream.has(row.id) ? (row.scope ?? []) : [],
-  );
-  const starts = [...new Set(entries)].filter(
-    file =>
-      /^[a-zA-Z0-9_][a-zA-Z0-9_/.-]*\.(mjs|cjs|js)$/.test(file) &&
-      isSafeRelativeFilePath(file) &&
-      (scope.includes(file) || (test && !inTestDirectory(file))) &&
-      !(
-        card.includes(aggregateTest) &&
-        card.includes('\x60build\x60') &&
-        /(?:^|\/)build\.[cm]?js$/.test(file)
-      ) &&
-      card.includes('\x60node ' + file + '\x60'),
-  );
-  if (
-    starts.length === 1 &&
-    /(?:\x60(?:scripts\.)?start\x60|\bscripts\.start\b)/.test(card) &&
-    !/(?:不加|不定义|不含|无)\s*\x60(?:scripts\.)?start\x60/.test(card)
-  )
-    scripts.start = 'node ' + starts[0];
+  const start = startCommand(plan, scope, card);
+  if (start) scripts.start = start;
   if (test) {
     if (!card.includes(test) || !qa.includes(test)) return;
     if (card.includes(aggregateTest)) {
@@ -671,6 +849,22 @@ export function initialVerification(
         : undefined;
     }
     scripts.test = test;
+    const direct = browserScriptAssignments(card);
+    const assigned = browserScriptAssignments(initialTaskBody(markdown, tasks));
+    if (direct.size || assigned.size) {
+      const command = suiteCommands(tasks)?.e2eCommand;
+      const verified = testCommands(qa, true);
+      if (
+        !command ||
+        direct.size !== 1 ||
+        !direct.has(command) ||
+        assigned.size !== 1 ||
+        !assigned.has(command) ||
+        !command.split(' && ').every(step => verified.has(step))
+      )
+        return;
+      scripts['test:e2e'] = command;
+    }
     if (/\x60(?:scripts\.)?test:browser\x60/.test(card)) {
       const commands = new Set(
         [...qa.matchAll(/\x60(node --test [^\x60\r\n]+)\x60/g)]

@@ -4,7 +4,11 @@ import {progressInquiry, requestedDelivery} from './user-input.ts';
 import {isHardCeilingFailure} from '../../shared/turn-notice-classifier.ts';
 import {currentSpecificationApproved} from './change-package-documents.ts';
 import {reviewResumePoint} from './draft-document-gate.ts';
-import {interruptedCheckout, interruptedDraftAuthor} from './draft-restart.ts';
+import {
+  interruptedCheckout,
+  interruptedDraftAuthor,
+  interruptedHandoff,
+} from './draft-restart.ts';
 import {
   beginWorkflowScope,
   inWorkflowScope,
@@ -2741,7 +2745,8 @@ export class RequirementsCollabEngine {
 
   async resumeInterruptedReviews(
     turns: readonly SessionTurnSnapshot[],
-    runtime?: Parameters<typeof interruptedDraftAuthor>[0],
+    runtime?: Parameters<typeof interruptedDraftAuthor>[0] &
+      Parameters<typeof interruptedHandoff>[0],
   ) {
     for (const turn of turns) {
       try {
@@ -2759,12 +2764,16 @@ export class RequirementsCollabEngine {
           e =>
             e.kind === 'tool_call' &&
             e.payload.tool === 'spec_workflow_run' &&
-            (e.payload.input as {action?: string} | undefined)?.action ===
-              'review',
+            ['review', 'freeze'].includes(
+              String(
+                (e.payload.input as {action?: string} | undefined)?.action,
+              ),
+            ),
         );
         const input = last?.payload.input as
           {action?: string; workflowId?: string} | undefined;
-        if (input?.action !== 'review' || !input.workflowId) continue;
+        if (!input?.workflowId) continue;
+        const handoff = input.action === 'freeze';
         const query = this.db.prepare(
           'SELECT record_json FROM req_spec_workflows WHERE id=?',
         );
@@ -2775,9 +2784,11 @@ export class RequirementsCollabEngine {
           wf.id !== input.workflowId ||
           wf.userInput?.sessionId !== sessionId ||
           wf.userInput.channelId !== channelId ||
-          !['drafting', 'changes_requested', 'awaiting_human'].includes(
-            wf.status,
-          )
+          !(
+            handoff
+              ? ['handed_off']
+              : ['drafting', 'changes_requested', 'awaiting_human']
+          ).includes(wf.status)
         )
           continue;
         const canResume = () => {
@@ -2804,22 +2815,35 @@ export class RequirementsCollabEngine {
             currentRepository(this.store, repo) &&
             inWorkflowScope(this.store, sessionId, session.repoId)(wf) &&
             availableWorkflow(wf) &&
-            requestedDelivery(this.db, wf, sourcePostId)
+            requestedDelivery(
+              this.db,
+              wf,
+              sourcePostId,
+              handoff ? 'handoff' : 'planning',
+            )
           );
         };
         if (!canResume()) continue;
-        const review = reviewResumePoint(wf, entries);
+        if (
+          handoff &&
+          (!runtime || !interruptedHandoff(runtime, wf, turn, entries))
+        )
+          continue;
+        const review = handoff ? undefined : reviewResumePoint(wf, entries);
         const author =
+          !handoff &&
           !review &&
           runtime &&
           last?.status === 'completed' &&
           last.payload.ok !== false
             ? await interruptedDraftAuthor(runtime, turn, wf, entries)
             : undefined;
-        const r = author ? wf.reviewRounds.at(-1) : review;
+        const r = author || handoff ? wf.reviewRounds.at(-1) : review;
         if (
           !r ||
-          (r.outcome === 'approved' && !currentSpecificationApproved(wf))
+          (!handoff &&
+            r.outcome === 'approved' &&
+            !currentSpecificationApproved(wf))
         )
           continue;
         if (
@@ -2895,12 +2919,21 @@ export class RequirementsCollabEngine {
               round: r.round,
               stage: r.reviewStage,
               outcome: r.outcome,
-              ...(author
-                ? {interruptedAuthor: author}
-                : {documentDigest: r.documentDigest}),
-              content: author
-                ? '已核对文档、工作树和中断的无工具请求，管家将从原作者的未完成修订继续。'
-                : '已核对重启前的独立评审回执，管家将从当前阶段继续。',
+              ...(handoff
+                ? {frozenAt: wf.freezeManifest?.frozenAt}
+                : author
+                  ? {interruptedAuthor: author}
+                  : {
+                      documentDigest: r.documentDigest,
+                      publication: review?.publication,
+                    }),
+              content: handoff
+                ? '已核对本人签批、冻结文件和未派发的任务，从现有交接继续执行。'
+                : author
+                  ? '已核对文档、工作树和中断的无工具请求，管家将从原作者的未完成修订继续。'
+                  : review?.publication
+                    ? '已核对独立评审与作者交稿，保留已发布的修订，从剩余任务继续。'
+                    : '已核对重启前的独立评审回执，管家将从当前阶段继续。',
             },
           });
           this.store.afterCommit(() =>

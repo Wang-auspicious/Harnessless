@@ -58,7 +58,12 @@ test('a retrying Codex writer remains leased until native interruption is confir
     const ceiling = await session.runTurn({
       prompt: 'check',
       model: 'chosen',
-      idleTimeoutMs: 5000,
+      hostPermission: {
+        autonomous: () => false,
+        confirmed: () => {},
+        observeWait: observe => observe(false, true),
+      },
+      idleTimeoutMs: 100,
       hardCeilingMs: 300,
       signal: AbortSignal.timeout(8000),
     });

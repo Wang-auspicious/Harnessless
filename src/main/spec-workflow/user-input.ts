@@ -112,6 +112,12 @@ export function sourceMessages(w: Binding) {
 }
 export function progressInquiry(content: unknown, attachments: unknown) {
   if (attachments !== '[]' || typeof content !== 'string') return false;
+  if (
+    /^(?:(?:请问|麻烦问下)?(?:现在|目前)?(?:大概|预计|估计)?还(?:要|需(?:要)?|得|有)(?:多久|多长时间|多少时间)(?:能(?:做完|完成|结束|交付))?(?:呢|啊)?|how (?:much longer|long (?:is )?(?:left|remaining))|eta)\s*[?？。!！.]*$/i.test(
+      content.trim(),
+    )
+  )
+    return true;
   return /^(?:(?:请问|请|麻烦)?(?:查看|查询|汇报|说说)?(?:一下)?(?:现在|目前|当前)?(?:的)?(?:进展|进度|状态)(?:怎么样了?|如何了?|到哪(?:里)?了|呢)?|(?:现在|目前)?(?:做到哪(?:里)?了|完成了吗)|(?:what(?:'s| is) (?:the )?)?(?:current )?(?:status|progress)(?: update)?)[?？。!！.]*$/i.test(
     content.trim(),
   );
@@ -160,13 +166,29 @@ export function delegatedConvention(
   );
 }
 
+function narrowsDelivery(text: string) {
+  return /(?:^|[。！？!?，,、；;\n])\s*(?:本次|这次|现在|后续|接下来)?(?:请|先|暂时)?(?:缩小(?:开发|交付|本次)?范围|(?:只|仅)(?:限于?|改|写|更新|修订|修改|做)?(?:需求分析|文档|规格|评审|规划|计划)(?:阶段|文件)?|不(?:再|做|进行|用|要)?(?:开发|实现|编码|交付))(?=$|[。！？!?，,、；;：:\s])|\b(?:documentation only|docs only|only (?:change|update|edit) (?:the )?(?:docs|documentation)|do not (?:develop|code|deliver))\b/i.test(
+    text,
+  );
+}
+
 export function requestedDelivery(
   db: DatabaseSync,
   w: Workflow,
   postId: string,
+  stage: 'planning' | 'handoff' = 'planning',
 ) {
   const source = w.userInput;
-  if (!source || w.freezeManifest) return false;
+  if (
+    !source ||
+    (stage === 'planning'
+      ? !!w.freezeManifest
+      : !w.freezeManifest ||
+        !w.humanConfirmed ||
+        w.status !== 'handed_off' ||
+        source.digest !== w.freezeManifest.sourceDigest)
+  )
+    return false;
   const messages = sourceMessages(w);
   const rows = db
     .prepare(
@@ -198,12 +220,15 @@ export function requestedDelivery(
         .get(decisionEntryId, source.sessionId, source.channelId);
       if (!d) return false;
       const choice = JSON.parse(String(d.payload_json));
+      const instruction =
+        String(choice.chosenLabel ?? '') + ' ' + String(choice.rationale ?? '');
       if (
         choice.workflowId !== w.id ||
         choice.decidedBy !== 'user' ||
         choice.chosenOptionId === 'pause' ||
+        narrowsDelivery(instruction) ||
         /暂停|停止|取消|先不|仅评审|\b(?:pause|cancel|stop)\b/i.test(
-          String(choice.chosenLabel) + ' ' + String(choice.rationale ?? ''),
+          instruction,
         )
       )
         return false;
@@ -220,6 +245,7 @@ export function requestedDelivery(
       continue;
     }
     if (
+      narrowsDelivery(text) ||
       /(?:暂停|先停|取消(?:任务|开发|项目)|^取消[。!！\s]*$|到此为止|(?:暂不|不要|停止|禁止)(?:继续|实现|开发|编码|交付)|(?:只|仅)(?:需|做|要|到|完成|进行)?(?:需求|分析|设计|规格|草稿|文档|评审|规划|计划|审计|测试|检查|复评)|(?:暂不|不要|停止|禁止)(?:再)?(?:执行|写代码|派工|修改)|等我(?:确认|批准)|\b(?:stop|pause|cancel|review only|plan only|do not implement)\b)/i.test(
         text,
       )
