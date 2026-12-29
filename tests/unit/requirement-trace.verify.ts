@@ -24,6 +24,7 @@ import {
 import {
   checkDraftDocument,
   draftCorrection,
+  draftWriteConflict,
 } from '../../src/main/spec-workflow/draft-document-gate.ts';
 import {
   readSourceCheck,
@@ -536,6 +537,23 @@ test('source decisions, atomic coverage and evidence are bound to the original p
       ],
     };
     assert.deepEqual([...disputedChecks(reviewed).keys()], ['AC-01']);
+    for (const instruction of [
+      '先暂停任何文件编辑。说明为何条件未修改，不要改文件、不要宣称已解决。',
+      'Inspect the plan. Do not edit any files. Report missing assertions.',
+    ]) {
+      assert.match(
+        draftWriteConflict(reviewed, testFile, instruction) ?? '',
+        /DRAFT_READ_ONLY/,
+      );
+    }
+    for (const instruction of [
+      '独立只读核查已确认缺口。请修订 test.md，不要改文件名。',
+      'Edit test.md. Do not edit any other files.',
+    ])
+      assert.equal(
+        draftWriteConflict(reviewed, testFile, instruction),
+        undefined,
+      );
     const finding = reviewed.critiqueFindings[0]!;
     const crossReference = {
       ...finding,
@@ -813,6 +831,131 @@ test('source decisions, atomic coverage and evidence are bound to the original p
         ],
       });
       const assigned = ownerDraft('node --test tests/queue.test.mjs');
+      if (role === 'pm') {
+        const policy = w.acceptancePlan.policy;
+        const privacy = policy.tasks['Queue/Privacy'];
+        const original = w.acceptancePlan.criteria[0]!;
+        const sharedPlan = {
+          ...w.acceptancePlan,
+          criteria: [
+            original,
+            {
+              ...original,
+              id: 'AC-02',
+              requirementId: 'REQ-02',
+              condition: 'Check quota',
+            },
+          ],
+          policy: {
+            ...policy,
+            tasks: {
+              'Queue/Privacy': {
+                ...privacy,
+                acceptanceCases: {
+                  ...privacy.acceptanceCases,
+                  'AC-02': 'checks quota',
+                },
+              },
+            },
+          },
+        };
+        const sharedText = content.replace(
+          JSON.stringify(w.acceptancePlan),
+          JSON.stringify(sharedPlan),
+        );
+        const source = {
+          ...assigned,
+          requirements: split.requirements,
+          acceptancePlan: sharedPlan,
+        };
+        const baseline = assigned.reviewRounds[0]!.baseline.map(doc => ({
+          ...doc,
+          content:
+            doc.file === testFile
+              ? sharedText
+              : doc.content.replace('req:REQ-01 ', 'req:REQ-01,REQ-02 '),
+        }));
+        const first = {
+          ...assigned.reviewRounds[0]!,
+          baseline,
+          acceptanceDigest: acceptanceReviewDigest(source),
+          requirementDigest: requirementDigest(source),
+        };
+        const again = {...first, ...round('v3', 3), replies: first.replies};
+        const objection = {
+          ...disputed,
+          contract: {
+            ...disputed.contract,
+            requirement: 'REQ-02',
+            owner: 'core-builder',
+            evidence: 'AC-01 misses the limit checked in AC-02.',
+            fix: 'Extend AC-01 with the boundary case.',
+          },
+        };
+        const coupled = {
+          ...source,
+          reviewRounds: [first, again],
+          critiqueFindings: [objection],
+        };
+        assert.equal(disputedChecks(coupled).size, 0);
+        recordAnnotationReview(
+          workspacePath,
+          [entry],
+          new Map([
+            [
+              entry.id,
+              participants
+                .filter(p => ['pm', 'critic'].includes(p.role))
+                .map(p => ({
+                  actorId: p.botId,
+                  actorName: p.botName,
+                  role: p.role as 'pm' | 'critic',
+                  stance: 'revise' as const,
+                  note: 'The registered JSON condition for AC-01 still lacks a boundary check.',
+                  votedAt: w.createdAt,
+                  reviewMessageId: 'recheck',
+                  documentDigest: 'v3',
+                })),
+            ],
+          ]),
+          {messageId: 'recheck', documentDigest: 'v3', raisedAgain: new Set()},
+        );
+        assert.deepEqual([...disputedChecks(coupled)], [['AC-01', 'REQ-01']]);
+        const change = acceptanceRevision(coupled, sharedText)!;
+        assert.throws(() => change.render(patch), /machine assertions.*AC-01/);
+        const condition = 'Check the limit before reserving a slot';
+        const extended = acceptancePlanBlock(
+          change.render({...patch, conditions: [{id: 'AC-01', condition}]}),
+        );
+        const expected = original.condition + '\n' + condition;
+        assert.deepEqual(extended, {
+          ...sharedPlan,
+          criteria: [
+            {...original, condition: expected},
+            sharedPlan.criteria[1],
+          ],
+        });
+        assert.deepEqual(
+          acceptanceResolutions(coupled, {
+            ...coupled,
+            acceptancePlan: extended,
+            revisionDigest: 'updated',
+          }),
+          {[objection.id]: 'test.md · AC-01 ' + expected},
+        );
+        for (const last of [
+          {...again, panelComplete: false},
+          {...again, annotationMessageId: 'other'},
+          {
+            ...again,
+            baseline: baseline.filter(d => !d.file.endsWith('/tasks.md')),
+          },
+        ])
+          assert.equal(
+            disputedChecks({...coupled, reviewRounds: [first, last]}).size,
+            0,
+          );
+      }
       assert.deepEqual(
         [...disputedChecks(assigned)],
         role === 'qa' ? [['AC-01', 'REQ-01']] : [],
@@ -1311,7 +1454,41 @@ test('restart keeps unanswered decisions and a real pause, never a stopped or fa
       journal.pendingDecisions(sessionId, channelId).map(e => e.entryId),
       [waiting.entryId],
     );
-    assert.equal(pendingHumanCount(host.store.db), 1);
+    assert.equal(pendingHumanCount(host), 1);
+    const overview = () => host.master.superagent.getOverview();
+    const attention = overview();
+    assert.deepEqual(
+      attention.needsYou.map(item => [
+        item.sessionId,
+        item.prompt?.channelId,
+        item.prompt?.entryId,
+        item.question,
+        item.options,
+      ]),
+      [[sessionId, channelId, waiting.entryId, 'Which option?', []]],
+    );
+    assert.equal(attention.stats24h.totalNeedsYou, 1);
+    assert.equal(host.store.suite.listInbox().length, 0);
+    const original = service.getWorkflow(wf.id);
+    service.store.save({
+      ...original,
+      reviewRounds: [
+        ...original.reviewRounds,
+        {...original.reviewRounds[0]!, round: 4},
+      ],
+    });
+    assert.throws(
+      () =>
+        host.master.collab.queueDecision(sessionId, waiting.entryId, {
+          optionId: 'pause',
+        }),
+      /workflow changed/,
+    );
+    assert.equal(journal.getEntryById(waiting.entryId)?.status, 'pending');
+    assert.deepEqual(overview().needsYou, []);
+    assert.equal(pendingHumanCount(host), 0);
+    service.store.save(original);
+    assert.equal(pendingHumanCount(host), 1);
     assert.throws(
       () =>
         host.master.collab.retrySessionTurn(sessionId, {
@@ -1352,7 +1529,8 @@ test('restart keeps unanswered decisions and a real pause, never a stopped or fa
       /Review held: pause/,
     );
     assert.equal(service.getWorkflow(wf.id).reviewRounds.length, 1);
-    assert.equal(pendingHumanCount(host.store.db), 0);
+    assert.equal(pendingHumanCount(host), 0);
+    assert.deepEqual(overview().needsYou, []);
     assert.throws(
       () =>
         host.master.collab.retrySessionTurn(sessionId, {

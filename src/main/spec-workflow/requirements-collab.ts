@@ -2590,6 +2590,22 @@ export class RequirementsCollabEngine {
     return 0;
   }
 
+  pendingProjectDecisions(): SessionJournalEntry[] {
+    return this.chief.journalStore
+      .pendingInWorkspace()
+      .filter(
+        prompt =>
+          typeof prompt.payload.question === 'string' &&
+          prompt.payload.question.trim() &&
+          this.decisionScopeMatches(
+            prompt.sessionId,
+            prompt.channelId,
+            prompt.payload.workflowId,
+            prompt.payload.repairRound,
+          ),
+      );
+  }
+
   private decisionScopeMatches(
     sessionId: string,
     channelId: string,

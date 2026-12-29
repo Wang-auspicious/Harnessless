@@ -236,8 +236,7 @@ function citedAcceptanceCondition(
   criteria: readonly unknown[],
 ) {
   const contract = finding.contract;
-  if (!contract || !/#L[1-9]\d*(?:-L?[1-9]\d*)?$/.test(finding.targetDoc))
-    return;
+  if (!contract) return;
   const ids = new Set(citedChecks(contract.evidence));
   const [id] = ids;
   if (ids.size !== 1 || !id || !citedChecks(contract.closure).includes(id))
@@ -250,17 +249,7 @@ function citedAcceptanceCondition(
     typeof condition !== 'string'
   )
     return;
-  const lines = review.baseline
-    ?.find(d => d.file === finding.targetDoc.split('#')[0])
-    ?.content.split(/\r?\n/);
-  const {lineStart, lineEnd} = extractLineRangeFromAnchor(finding.targetDoc);
-  if (!lines || lineEnd > lines.length) return;
-  const citation = lines.slice(lineStart - 1, lineEnd).join('\n');
-  if (
-    !citation.includes(JSON.stringify(id)) ||
-    !citation.includes(JSON.stringify(condition))
-  )
-    return;
+  if (!citesCondition(review, finding.targetDoc, id, condition)) return;
   for (const [, text] of contract.evidence.matchAll(
     /[“"\x60]([^”"\x60\r\n]{4,500})[”"\x60]/gu,
   )) {
@@ -269,10 +258,30 @@ function citedAcceptanceCondition(
   }
 }
 
+function citesCondition(
+  review: JointReview,
+  anchor: string,
+  id: string,
+  condition: string,
+) {
+  if (!/#L[1-9]\d*(?:-L?[1-9]\d*)?$/.test(anchor)) return false;
+  const lines = review.baseline
+    ?.find(d => d.file === anchor.split('#')[0])
+    ?.content.split(/\r?\n/);
+  const {lineStart, lineEnd} = extractLineRangeFromAnchor(anchor);
+  if (!lines || lineEnd > lines.length) return false;
+  const citation = lines.slice(lineStart - 1, lineEnd).join('\n');
+  return (
+    citation.includes(JSON.stringify(id)) &&
+    citation.includes(JSON.stringify(condition))
+  );
+}
+
 function implementsReviewedCase(
   w: RequirementSpecWorkflow,
   review: JointReview,
   id: string,
+  related?: {requirement: string; evidence: string},
 ) {
   if (!review.baseline || !formalBootstrap(w)) return false;
   const {tasks, cards, card} = linkedCards(w, [...review.baseline]);
@@ -306,6 +315,16 @@ function implementsReviewedCase(
   );
   return (
     suites.length === 1 &&
+    (!related ||
+      (task.reqIds.includes(related.requirement) &&
+        plan.criteria.some(
+          c =>
+            c.required &&
+            c.taskId === task.id &&
+            c.requirementId === related.requirement &&
+            citedChecks(related.evidence).includes(c.id) &&
+            Object.hasOwn(suites[0]!.acceptanceCases, c.id),
+        ))) &&
     suites[0]!.files.length > 0 &&
     suites[0]!.files.every(
       file => task.scope?.includes(file) && files.includes(file),
@@ -320,8 +339,9 @@ function conditionReview(w: RequirementSpecWorkflow, docs?: DraftFiles) {
     .at(-1);
   const ids = new Map<string, string>();
   const corrections = new Set<string>();
+  const supplements = new Map<string, string>();
   const carried = new Map<string, ReturnType<typeof currentReviewNotes>>();
-  const result = {ids, corrections, carried};
+  const result = {ids, corrections, carried, supplements};
   if (
     !draftScope(w) ||
     w.status !== 'changes_requested' ||
@@ -392,9 +412,9 @@ function conditionReview(w: RequirementSpecWorkflow, docs?: DraftFiles) {
         f.authorBotId === reviewBotByRole.qa) ||
       (f.contract.category === 'business' &&
         f.authorBotId === reviewBotByRole.pm);
-    if (
+    const votes = currentReviewVotes(w, item, last);
+    const ownerReview =
       citedByOwner &&
-      origin === last &&
       last.panelComplete &&
       last.sourceCheck?.verdict === 'GAP' &&
       !last.diagnostics?.invalid.length &&
@@ -408,8 +428,8 @@ function conditionReview(w: RequirementSpecWorkflow, docs?: DraftFiles) {
         f.authorBotId === reviewBotByRole.qa ? 'qa' : 'pm',
       ) &&
       !w.openQuestions.some(q => q.requiresHuman && q.status === 'open') &&
-      !currentReviewVotes(w, item, last).some(v => v.stance !== 'revise')
-    ) {
+      !votes.some(v => v.stance !== 'revise');
+    if (ownerReview && origin === last) {
       const id = citedAcceptanceCondition(last, f, criteria);
       if (
         id &&
@@ -423,6 +443,52 @@ function conditionReview(w: RequirementSpecWorkflow, docs?: DraftFiles) {
       ) {
         ids.set(id, f.contract.requirement);
         corrections.add(id);
+      }
+    }
+    // A single integration test can exercise two requirements. Only extend its registered assertion.
+    if (
+      ownerReview &&
+      origin !== last &&
+      origin.panelComplete &&
+      last === head &&
+      f.contract.owner === 'core-builder'
+    ) {
+      const targets = new Set(citedChecks(f.contract.fix));
+      const [id] = targets;
+      const check = criteria.map(record).find(c => c.id === id);
+      const author = f.authorBotId === reviewBotByRole.qa ? 'qa' : 'pm';
+      if (
+        id &&
+        targets.size === 1 &&
+        check?.required &&
+        typeof check.condition === 'string' &&
+        typeof check.requirementId === 'string' &&
+        check.requirementId !== f.contract.requirement &&
+        citedChecks(f.contract.evidence).includes(id) &&
+        citesCondition(origin, f.targetDoc, id, check.condition) &&
+        ([author, 'critic'] as const).every(
+          role =>
+            last.replies.some(
+              r =>
+                r.botId === reviewBotByRole[role] && r.status === 'completed',
+            ) &&
+            votes.some(
+              v =>
+                v.role === role &&
+                v.actorId === reviewBotByRole[role] &&
+                /\b(?:JSON|acceptance-plan)\b|结构化(?:验收)?(?:条件|计划|断言)/i.test(
+                  v.note,
+                ) &&
+                citedChecks(v.note).includes(id),
+            ),
+        ) &&
+        sameReviewedCheck(w, origin, id, false) &&
+        sameReviewedCheck(w, last, id, false) &&
+        implementsReviewedCase(w, last, id, f.contract)
+      ) {
+        ids.set(id, check.requirementId);
+        corrections.add(id);
+        supplements.set(f.id, id);
       }
     }
     if (f.contract.category === 'business') continue;
@@ -440,7 +506,7 @@ function conditionReview(w: RequirementSpecWorkflow, docs?: DraftFiles) {
       !['qa-visual-verifier', 'core-builder'].includes(f.contract.owner)
     )
       continue;
-    const vote = currentReviewVotes(w, item, last).find(
+    const vote = votes.find(
       v => v.role === 'critic' && v.actorId === reviewBotByRole.critic,
     );
     if (vote && vote.stance !== 'revise') continue;
@@ -530,7 +596,7 @@ export function acceptanceResolutions(
     registered.acceptancePlan,
     requirements,
   ).criteria;
-  const disputed = disputedChecks(before);
+  const {ids: disputed, supplements} = conditionReview(before);
   const changed = current.filter(
     c =>
       c.required &&
@@ -548,8 +614,15 @@ export function acceptanceResolutions(
     )
       return;
     const cited = citedChecks(contract.evidence + ' ' + contract.closure);
-    const edits = changed.filter(
-      c => c.requirementId === contract.requirement && cited.includes(c.id),
+    const extended = supplements.get(finding.id);
+    const edits = changed.filter(c =>
+      extended
+        ? c.id === extended &&
+          original.some(
+            old =>
+              old.id === c.id && c.condition.startsWith(old.condition + '\n'),
+          )
+        : c.requirementId === contract.requirement && cited.includes(c.id),
     );
     if (!edits.length) return;
     resolutions[finding.id] = edits
@@ -845,12 +918,23 @@ export function acceptanceRevision(w: RequirementSpecWorkflow, text: string) {
     )
   )
     return;
-  const {ids: disputed, corrections: requested} = conditionReview(w);
+  const {
+    ids: disputed,
+    corrections: requested,
+    supplements,
+  } = conditionReview(w);
+  const extend = new Set(supplements.values());
   const schema = planRevision([...disputed.keys()]).json;
   return {
     schema,
+    editableConditions: [...disputed.keys()],
     instructions:
       'Include a Runtime Environment section (运行环境), working directory and concrete setup for the verification commands. ' +
+      (extend.size
+        ? 'For checks spanning multiple requirements ' +
+          JSON.stringify([...extend]) +
+          ' put the original condition followed by a newline and the missing assertion in conditions. The host preserves the original condition and all existing requirement, source and suite bindings. '
+        : '') +
       (requested.size
         ? 'Review requires machine corrections for ' +
           JSON.stringify([...requested]) +
@@ -893,7 +977,24 @@ export function acceptanceRevision(w: RequirementSpecWorkflow, text: string) {
                 : ' is not registered. Use additions for a new criterion.'),
           );
         }
-        corrections.set(c.id, c.condition);
+        const original = criteria.find(old => old.id === c.id)?.condition;
+        let value = c.condition;
+        if (extend.has(c.id) && typeof original === 'string') {
+          value = value.trim();
+          if (value.startsWith(original))
+            value = value.slice(original.length).trim();
+          if (!value || original.includes(value))
+            issues.push(
+              field + ' needs a new assertion beyond the registered condition.',
+            );
+          if (original.length + 1 + value.length > 1000)
+            issues.push(
+              field +
+                ' supplement exceeds the 1000 character total limit. Keep the registered text and add a separate executable criterion if necessary.',
+            );
+          value = original + '\n' + value;
+        }
+        corrections.set(c.id, value);
       }
       if (issues.length)
         issues.push(
@@ -1523,7 +1624,8 @@ export function compileDraft(
       );
     };
     const originalChecks: Fields[] = [];
-    const {ids: disputed, corrections} = conditionReview(w, docs);
+    const {ids: disputed, corrections, supplements} = conditionReview(w, docs);
+    const extend = new Set(supplements.values());
     const groupedConditions = new Set<string>();
     for (const [id, old] of entries) {
       const prior = record(old);
@@ -1621,6 +1723,10 @@ export function compileDraft(
               current.required === true &&
               typeof current.condition === 'string' &&
               current.condition.trim() &&
+              (!extend.has(ac) ||
+                (typeof old.condition === 'string' &&
+                  current.condition.startsWith(old.condition + '\n') &&
+                  current.condition.slice(old.condition.length).trim())) &&
               !/\b(?:skip|waive|disable|ignore)\b|跳过|豁免|无需验收/i.test(
                 current.condition,
               )

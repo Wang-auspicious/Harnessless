@@ -60,6 +60,7 @@ import {browserCheckKey} from './visual-run.ts';
 import {planningFiles} from '../spec-workflow/codebase-grounding.ts';
 import {searchDeliveredReports} from './chief-worker-reports.ts';
 import {
+  acceptanceRevision,
   draftDiagnostic,
   carriedTestObjections,
   disputedChecks,
@@ -147,6 +148,7 @@ import {
   draftRestartDigest,
   draftWriterDigest,
   draftWriterCeiling,
+  draftReadOnlyInstruction,
   draftWriteConflict,
   draftDocumentType,
   draftDocumentWorkflow,
@@ -3066,12 +3068,13 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
           .prepare('UPDATE chief_threads SET scope_json=? WHERE id=?')
           .run(JSON.stringify(writeScope), thread.id);
     }
-    const draft = writeScope.length ? currentDraft(thread) : undefined;
+    const document = currentDraft(thread);
+    const draft = writeScope.length ? document : undefined;
     if (
-      draft?.userInput &&
-      (draft.userInput.sessionId !== thread.sourceSessionId ||
-        draft.userInput.channelId !== thread.channelId ||
-        draft.repoId !== thread.repoId)
+      document?.userInput &&
+      (document.userInput.sessionId !== thread.sourceSessionId ||
+        document.userInput.channelId !== thread.channelId ||
+        document.repoId !== thread.repoId)
     )
       deny('Draft source belongs to a different project conversation.');
     const local = writeScope.length ? currentLocalTask(thread) : undefined;
@@ -3086,6 +3089,7 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
       deny('本次只能按顺序发布当前阶段的一份文档。');
     if (draft) {
       for (const spec of specs) {
+        if (spec.readOnly) continue;
         const issue = draftWriteConflict(draft, writeScope[0]!, spec.goal);
         if (issue) conflict(issue);
       }
@@ -3731,7 +3735,7 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
       const target = draftFile(file);
       const info = lstatSync(target, {throwIfNoEntry: false});
       if (!info) return null;
-      if (!info.isFile() || info.size > 128000)
+      if (!info.isFile() || info.nlink > 1 || info.size > 128000)
         deny('规格目标须为普通 UTF-8 文档。');
       return readFileSync(target, 'utf8');
     };
@@ -4937,15 +4941,42 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
               completed.push(done);
               return;
             }
-            const selected = files
-              .filter(
-                p =>
-                  !spec.fileScope.length ||
-                  isFileInsideScope(p, spec.fileScope),
-              )
-              .slice(0, 16);
+            const published =
+              document &&
+              thread.targetFiles.length === 1 &&
+              spec.fileScope.length === 1 &&
+              thread.targetFiles[0] === spec.fileScope[0]
+                ? thread.targetFiles[0]
+                : undefined;
+            const selected = published
+              ? [published]
+              : files
+                  .filter(
+                    p =>
+                      !spec.fileScope.length ||
+                      isFileInsideScope(p, spec.fileScope),
+                  )
+                  .slice(0, 16);
             const evidence = [];
             for (const path of selected) {
+              if (document && path === published) {
+                const content = readDraft(path);
+                if (content === null)
+                  conflict('The project draft has not been published.');
+                const revision = path.endsWith('/test.md')
+                  ? acceptanceRevision(document, content)
+                  : undefined;
+                evidence.push({
+                  path,
+                  content,
+                  source: 'current project draft',
+                  digest: createHash('sha256').update(content).digest('hex'),
+                  ...(revision && {
+                    editableConditions: revision.editableConditions,
+                  }),
+                });
+                continue;
+              }
               const size = Number(
                 (
                   await git.git(thread.worktreePath, [
@@ -4977,7 +5008,7 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
                 goal: spec.goal,
                 role: spec.role,
                 capsule,
-                commit: head,
+                commit: published ? undefined : head,
                 files: selected,
                 evidence,
               }),
@@ -11045,6 +11076,12 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
       let thread = get(input.threadId);
       if (
         input.action === 'continue' &&
+        draftReadOnlyInstruction(input.instruction) &&
+        currentDraft(thread)
+      )
+        input = {...input, readOnly: true};
+      if (
+        input.action === 'continue' &&
         history(thread.id, 'frozen-integration').length &&
         (!input.instruction?.trim() || !failedCheckpoint(thread))
       )
@@ -11771,6 +11808,12 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
     },
     async thread_resume(input: ChiefToolInput<'thread_resume'>) {
       const thread = get(input.threadId, true);
+      if (
+        input.instruction &&
+        draftReadOnlyInstruction(input.instruction) &&
+        currentDraft(thread)
+      )
+        input = {...input, readOnly: true};
       const reviewedDraft = source.reviewedDraft;
       if (reviewedDraft) {
         if (

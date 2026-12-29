@@ -134,7 +134,7 @@ export interface TwinWorkflowGraph {
 export type AttentionStage =
   'person_answer' | 'person_review' | 'person_blocked' | 'person_delivery';
 
-export type AttentionImpact = 'one_way_door' | 'two_way_door';
+export type AttentionImpact = 'one_way_door' | 'two_way_door' | 'unknown';
 
 export interface AttentionOption {
   readonly id: string;
@@ -150,6 +150,7 @@ export interface SuperAgentAttentionItem {
   readonly approvalId?: string;
   readonly nodeId?: string;
   readonly decision?: import('./command-types.ts').DecisionLedgerItem;
+  readonly prompt?: {readonly entryId: string; readonly channelId: string};
   readonly stage: AttentionStage;
   readonly impact: AttentionImpact;
   readonly title: string;

@@ -124,6 +124,7 @@ export class SuperAgentHub {
       sessions.map(session => session.id),
     );
     const recoveries = this.master.runAcceptance.pendingRecoveries({all: true});
+    const prompts = this.master.collab.pendingProjectDecisions();
     const allUnifiedThreads = listUnifiedThreads(this.store, this.master);
 
     for (const session of sessions) {
@@ -135,6 +136,26 @@ export class SuperAgentHub {
       );
 
       let sessionNeeds = 0;
+      for (const entry of prompts) {
+        if (entry.sessionId !== session.id) continue;
+        const {question} = entry.payload;
+        if (typeof question !== 'string' || !question.trim()) continue;
+        sessionNeeds++;
+        needsYou.push({
+          id: 'att:prompt:' + entry.entryId,
+          sessionId: session.id,
+          workflowTitle,
+          prompt: {entryId: entry.entryId, channelId: entry.channelId},
+          stage: 'person_answer',
+          impact: 'unknown',
+          title: isEn ? 'Waiting for your reply' : '等待你的答复',
+          question,
+          options: [],
+          recommendedOptionId: '',
+          sourceLabel: isEn ? 'Project chat' : '项目对话',
+          createdAt: entry.createdAt,
+        });
+      }
       for (const fact of formalDecisions.filter(
         item => item.sessionId === session.id,
       )) {

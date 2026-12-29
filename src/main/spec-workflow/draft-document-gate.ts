@@ -1045,11 +1045,33 @@ function excludesManifest(text: string) {
   return false;
 }
 
+export function draftReadOnlyInstruction(instruction: string) {
+  return instruction.split(/[。；;，,！!？?、：:\n.]/).some(part => {
+    const directive = part.trim().replace(/^(?:请\s*)?(?:先\s*)?/, '');
+    return (
+      /^(?:暂停|停止)(?:任何|所有|一切)?(?:文件|文档)?(?:编辑|写入|修改)$/.test(
+        directive,
+      ) ||
+      /^(?:不要|禁止|不得|不允许|勿|不)(?:再)?(?:改|修改|编辑|改动|写入)(?:任何|所有)?(?:文件|文档)$/.test(
+        directive,
+      ) ||
+      /^(?:please\s+)?(?:do not|don't|never)\s+(?:edit|modify|change|write to)\s+(?:(?:any|the)\s+)?(?:files?|documents?)$/i.test(
+        directive,
+      ) ||
+      /^(?:no\s+(?:file\s+)?edits?|read[- ]only(?:\s+review)?|只读(?:核查|诊断|检查)?)$/i.test(
+        directive,
+      )
+    );
+  });
+}
+
 export function draftWriteConflict(
   workflow: RequirementSpecWorkflow,
   file: string,
   instruction: string,
 ) {
+  if (draftReadOnlyInstruction(instruction))
+    return 'DRAFT_READ_ONLY: No author started. Inspect the current draft with review_read_file or continue the existing thread with readOnly:true.';
   const text = instruction.replaceAll('\\', '/');
   const targets = new Set<string>();
   for (const match of text.matchAll(

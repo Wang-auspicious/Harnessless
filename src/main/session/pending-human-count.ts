@@ -1,7 +1,5 @@
 import type {ForgeRuntime} from '../daemon/runtime.ts';
-import type {DatabaseSync} from 'node:sqlite';
 import {liveNativePromptIds} from '../providers/native-provider-prompts.ts';
-import {currentDecisionTurn} from './session-journal-store.ts';
 
 export async function pendingAcceptanceCount(runtime: ForgeRuntime) {
   const candidates = runtime.store.db
@@ -24,8 +22,8 @@ export async function pendingAcceptanceCount(runtime: ForgeRuntime) {
   return n;
 }
 
-export function pendingHumanCount(db: DatabaseSync) {
-  const row = db
+export function pendingHumanCount(runtime: ForgeRuntime) {
+  const row = runtime.store.db
     .prepare(
       `SELECT
     (SELECT count(*) FROM v4_command_approvals a
@@ -33,12 +31,6 @@ export function pendingHumanCount(db: DatabaseSync) {
       WHERE a.status='pending' AND NOT EXISTS(SELECT 1 FROM v4_removed_conversations c WHERE c.session_id=a.session_id)
       AND NOT EXISTS(SELECT 1 FROM v4_rewound_posts r WHERE r.post_id=a.source_post_id)
       AND (a.expires_at IS NULL OR a.expires_at > ?))
-    + (SELECT count(*) FROM session_journal_entries j
-      WHERE j.kind='decision_prompt' AND j.status='pending'
-      AND j.superseded_by_attempt_id IS NULL
-      AND NOT EXISTS(SELECT 1 FROM v4_removed_conversations c WHERE c.session_id=j.session_id)
-      AND ${currentDecisionTurn}
-      AND EXISTS (SELECT 1 FROM v4_master_sessions s WHERE s.id=j.session_id))
     + (SELECT count(DISTINCT entity_id) FROM v4_visible_inbox_items i
       WHERE entity_type='decision' AND resolved=0
       AND NOT EXISTS(SELECT 1 FROM v4_removed_conversations c WHERE c.session_id=i.session_id)
@@ -48,5 +40,9 @@ export function pendingHumanCount(db: DatabaseSync) {
     AS total`,
     )
     .get(new Date().toISOString());
-  return Number(row?.total ?? 0) + liveNativePromptIds().length;
+  return (
+    Number(row?.total ?? 0) +
+    runtime.master.collab.pendingProjectDecisions().length +
+    liveNativePromptIds().length
+  );
 }

@@ -974,15 +974,20 @@ export function ForgeStudioApp(): ReactElement {
             return next;
           });
         }
-        if (
-          activeSessionId &&
-          ev.turn.sessionId === activeSessionId &&
-          isTerminalTurnState(ev.turn.state)
-        ) {
+        if (isTerminalTurnState(ev.turn.state)) {
           queued = true;
-          needsDetail = true;
+          needsDetail ||= ev.turn.sessionId === activeSessionId;
           void refresh();
         }
+        return;
+      }
+      if (
+        ev.type === 'session.journal.superseded' ||
+        (ev.type === 'session.journal.entry' &&
+          ev.entry?.kind === 'decision_prompt')
+      ) {
+        queued = true;
+        void refresh();
         return;
       }
       if (
@@ -3509,10 +3514,9 @@ export function ForgeStudioApp(): ReactElement {
                   )
                 }
                 onOpenFormalDecision={handleOpenFormalDecision}
-                onFocusInChat={sid => {
-                  setActiveNav('chat');
-                  setActiveCenterTabId(`sess-${sid}`);
-                  void handleSelectSession(sid);
+                onFocusInChat={(sid, channelId) => {
+                  handleSelectSession(sid);
+                  if (channelId) handleSelectChannel(channelId);
                 }}
                 onOpenRecord={(page, id, inboxItemId) => {
                   if (page === 'workflows') {
