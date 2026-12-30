@@ -270,25 +270,38 @@ export function newDraftRejection(rounds: ReviewHistory) {
 }
 
 const revisionNumber = String.raw`(\d+|[一二两三四五六七八九]?十[一二三四五六七八九]?|[零一二两三四五六七八九])`;
-const atMost = String.raw`(?:(?:最多|至多)(?:只|仅)?|只|仅)(?:允许|准许|能|可|准)?(?:进行)?\s*`;
+const atMost = String.raw`(?:(?:最多|至多)(?:只|仅)?|只|仅)(?:允许|准许|接受|能|可|准)?(?:进行)?\s*`;
+const explicitOverride = new RegExp(
+  String.raw`^(?:但)?本次(?:实际|明确)?硬(?:上限|限制)(?:为|是)?\s*[:=]?\s*` +
+    revisionNumber +
+    String.raw`\s*(?:次|轮)$`,
+);
 const revisionCaps = new RegExp(
   [
-    String.raw`修订(?:次数|轮数)?\s*(?:最多|至多|不(?:得)?(?:超过|多于)|(?:硬)?(?:上限|限制)(?:为|是)?|限于|≤|<=)\s*[:=]?\s*` +
+    String.raw`修订(?:次数|轮数)?(?:的)?\s*(?:最多|至多|不(?:得)?(?:超过|多于)|(?:硬)?(?:上限|限制)(?:为|是)?|限于|≤|<=)\s*[:=]?\s*` +
       revisionNumber,
+    String.raw`修订\s*,\s*(?:最多|至多)\s*` +
+      revisionNumber +
+      String.raw`\s*(?:次|轮)`,
     atMost +
       String.raw`(?:自动)?修订\s*` +
       revisionNumber +
       String.raw`\s*(?:次|轮)`,
     atMost + revisionNumber + String.raw`\s*(?:次|轮)(?:自动)?修订`,
-    String.raw`\b(?:at most|no more than|max(?:imum)?(?: of)?)\s*(\d+)\s+(?:review )?revisions?\b`,
-    String.raw`\b(?:limit (?:review )?revisions? to|revisions? (?:must not exceed|limit(?: of)?))\s*(\d+)\b`,
+    String.raw`(?:硬)?上限(?:为|是)?\s*[:=]?\s*` +
+      revisionNumber +
+      String.raw`\s*(?:次|轮)(?:自动|技术)?修订`,
+    String.raw`\b(?:at most|up to|no more than|max(?:imum)?(?: of)?)\s*(\d+)\s+(?:review )?revisions?\b`,
+    String.raw`\b(?:limit (?:review )?revisions? to|(?:review )?revisions? (?:must not exceed|(?:hard )?(?:limit|cap)(?: of| is)?))\s*[:=]?\s*(\d+)\b`,
   ].join('|'),
   'gi',
 );
 
-function diagnosticThreshold(before: string, after: string) {
+// Omit an internal preset unless the request adopts it. Keep the preceding
+// stage selector so an adopted Spec cap cannot consume the joint review.
+function revisionRule(before: string, after: string, limit: number) {
   const qualifier = after.replace(
-    /^\s*(?:轮|次)?\s*[)”」"]?\s*[,。.:]?\s*/,
+    /^\s*(?:轮|次)?\s*[)”」"]?\s*[,。.:;]?\s*/,
     '',
   );
   if (
@@ -296,20 +309,43 @@ function diagnosticThreshold(before: string, after: string) {
       qualifier,
     )
   )
-    return true;
+    return;
   const preset =
-    /(?:系统|内部|产品|内置|平台)(?:设置的|的)?默认(?:值|限制|设置)?(?:为|是|的)?(?:修订(?:次数|轮数)?(?:限制|上限))?\s*[:(“"「]?\s*(?:自动)?$|\binternal default(?: is| of)?\s*$/i.exec(
+    /(?:(?:系统(?:内部|内置)?|产品(?:内部)?|内部|内置|平台)(?:设置的|的)?)?默认(?:值|限制|设置|上限)?(?:为|是|的)?(?:修订(?:次数|轮数)?(?:限制|上限))?\s*[:(“"「]?\s*(?:自动)?$|\b(?:(?:internal|system) )?default(?: is| of)?(?: a)?\s*$/i.exec(
       before,
     );
-  if (!preset) return false;
-  return !(
-    /(?:硬上限|硬限制)(?:为|是|按|采用|沿用|设为)?\s*[:=]?\s*$/.test(
-      before.slice(0, preset.index),
-    ) ||
-    /^(?:(?:本次|我(?:决定|要求)?)?(?:将其|这|此)?(?:也|就)?(?:是|为|作为|设为)(?:本次|我的|用户|明确|资源|的|指定)*(?:硬上限|硬限制)|use (?:it|this) as (?:a |the )?hard (?:limit|cap)\b)/i.test(
-      qualifier,
+  if (!preset) return {before, limit};
+  const prefix = before.slice(0, preset.index);
+  if (
+    /(?:组织策略|组织规定|组织政策|\borganization(?:al)? policy)\s*$/i.test(
+      prefix,
     )
-  );
+  )
+    return {before, limit};
+  const adopted =
+    /(?:硬上限|硬限制)(?:为|是|按|采用|沿用|设为)?\s*[:=]?\s*$/.exec(prefix);
+  if (adopted) return {before: prefix.slice(0, adopted.index), limit};
+  const clause = qualifier.split(/[,。.!！;；\n]/, 1)[0]!.trim();
+  const replacement = explicitOverride.exec(clause)?.[1];
+  if (replacement) return {before: prefix, limit: revisionCount(replacement)};
+  if (
+    /[?]|(?:硬上限|硬限制)\s*(?:为|是|[:=])?\s*[\d零一二两三四五六七八九十]/.test(
+      clause,
+    )
+  )
+    return;
+  if (
+    /^(?:但)?(?:本次)?(?:我(?:明确)?(?:决定|要求)?)?(?:采用|沿用)?(?:将|把)?(?:其|它|这|此|该(?:限制|上限))?(?:也|就)?(?:是|为|作为|设为|当作|(?:明确)?指定为)(?:本次|我的|用户|明确|资源|的|指定)*(?:硬上限|硬限制)/.test(
+      clause,
+    ) ||
+    /^(?:组织策略要求|组织规定)(?:本次)?(?:必须|严格)*遵守(?:该|此)(?:限制|上限)/.test(
+      clause,
+    ) ||
+    /^(?:i (?:explicitly )?)?(?:use|adopt) (?:it|this) as (?:a |the )?hard (?:limit|cap)\b/i.test(
+      clause,
+    )
+  )
+    return {before: prefix, limit};
 }
 
 function requestedRevisionLimits(
@@ -319,12 +355,24 @@ function requestedRevisionLimits(
   return sourceMessages(workflow).flatMap(message => {
     const text = message.text.normalize('NFKC');
     return [...text.matchAll(revisionCaps)].flatMap(m => {
-      const before = text.slice(Math.max(0, m.index - 50), m.index);
       const after = text.slice(
         m.index + m[0].length,
         m.index + m[0].length + 40,
       );
-      if (diagnosticThreshold(before, after)) return [];
+      if (
+        !/(?:次|轮|修订|revisions?)$/i.test(m[0]) &&
+        /^\s*(?:个|份|页|行|项|处|条|段|篇|分钟|小时|天|files?\b|pages?\b)/i.test(
+          after,
+        )
+      )
+        return [];
+      const rule = revisionRule(
+        text.slice(Math.max(0, m.index - 50), m.index),
+        after,
+        revisionCount(m.slice(1).find(v => v !== undefined)!),
+      );
+      if (!rule) return [];
+      const {before, limit} = rule;
       const scoped =
         /(?:规格|\bspec)\s*(?:评审|审查)?(?:阶段|phase|stage)?\s*[:,]?\s*(?:自动)?$/i.test(
           before,
@@ -338,7 +386,7 @@ function requestedRevisionLimits(
       if (scoped && stage && stage !== 'full' && scoped !== stage) return [];
       return [
         {
-          limit: revisionCount(m.slice(1).find(v => v !== undefined)!),
+          limit,
           perStage:
             !!scoped ||
             /(?:每(?:个)?阶段|各阶段|per stage)\s*(?:自动)?$/i.test(before) ||
