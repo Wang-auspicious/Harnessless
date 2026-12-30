@@ -91,6 +91,84 @@ function quotedEvidence(text: string) {
   return [...text.matchAll(/[“"`]([^”"`\r\n]{8,240})[”"`]/gu)].map(m => m[1]!);
 }
 
+// Textual overlap guides the author only. It cannot close a finding or veto a vote.
+export function retainedReviewClause(
+  wf: RequirementSpecWorkflow,
+  finding: SpecCritiqueFinding,
+  alignment: string,
+  documents: Snapshot,
+) {
+  const round = wf.reviewRounds.at(-1);
+  const source = findingFile(wf.changeId, finding);
+  const contract = finding.contract;
+  const edit = round?.authorEdits?.[source];
+  if (
+    !contract?.requirement ||
+    !round?.baseline ||
+    !round.panelComplete ||
+    finding.round !== round.round ||
+    !edit ||
+    (edit.requestedFindings?.length &&
+      !edit.requestedFindings.includes(finding.id)) ||
+    !/\/(?:spec|design)\.md$/.test(source) ||
+    !/#L[1-9]\d*(?:-L?[1-9]\d*)?$/.test(finding.targetDoc)
+  )
+    return;
+  const before = round.baseline.find(d => d.file === source);
+  const after = documents.find(d => d.file === source);
+  if (!before || !after || edit.digest !== sha256Text(after.content)) return;
+  const {lineStart, lineEnd} = extractLineRangeFromAnchor(finding.targetDoc);
+  const lines = before.content.split(/\r?\n/);
+  if (lineEnd > lines.length) return;
+  const cited = lines.slice(lineStart - 1, lineEnd).join('\n');
+  const terms = (text: string, pattern: RegExp) =>
+    [...new Set(Array.from(text.matchAll(pattern), m => m[1] ?? m[0]))].filter(
+      term => cited.includes(term),
+    );
+  const normalize = (text: string) =>
+    text
+      .normalize('NFKC')
+      .toLowerCase()
+      .replace(/[\s\p{P}]/gu, '');
+  const normalized = normalize(after.content);
+  const removed = terms(
+    contract.evidence,
+    /(?=(\p{Script=Han}{4}))|\b[a-z]{6,}\b/giu,
+  ).filter(term => !normalized.includes(normalize(term)));
+  if (!removed.length) return;
+  const retained = terms(
+    alignment,
+    /(?=(\p{Script=Han}{2}))|\b[a-z]{4,}\b/giu,
+  ).filter(
+    term =>
+      contract.evidence.includes(term) &&
+      after.content.includes(term) &&
+      !removed.some(old => old.includes(term)),
+  );
+  if (!retained.length) return;
+  const counterpart = source.endsWith('/design.md') ? '/spec.md' : '/design.md';
+  const matches = round.baseline.filter(
+    d =>
+      d.file.endsWith(counterpart) &&
+      !round.authorEdits?.[d.file] &&
+      d.content.match(/\bREQ-\d+\b/g)?.includes(contract.requirement) &&
+      documents.some(
+        current => current.file === d.file && current.content === d.content,
+      ) &&
+      d.content
+        .split(/\r?\n/)
+        .some(
+          line =>
+            !/旧版|示例|反例|弃用|已废弃|不得|禁止|\b(?:not|deprecated|example|legacy)\b/i.test(
+              line,
+            ) &&
+            removed.some(term => line.includes(term)) &&
+            retained.some(term => line.includes(term)),
+        ),
+  );
+  if (matches.length === 1) return matches[0]!.file;
+}
+
 export function changedRepairTarget(
   wf: RequirementSpecWorkflow,
   item: DocReviewAnnotation,
