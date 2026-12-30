@@ -2214,6 +2214,9 @@ test('a workspace decision commits one durable chief queue item with the vote, i
       '还需要多少时间才能全部交付',
       '现在那些问题修复到什么程度了',
       '现在优化的进度如何了',
+      '现在通过了吗',
+      '有什么需要我点击确认的吗',
+      '预计还要多久执行完啊',
       '这些问题现在解决到哪一步了？',
       'How much longer?',
     ]) {
@@ -2299,7 +2302,7 @@ test('a workspace decision commits one durable chief queue item with the vote, i
           "SELECT count(*) n FROM v4_collab_posts WHERE session_id=? AND author_kind='human'",
         )
         .get(session.id)?.n,
-      10,
+      13,
     );
     const narrowed = await host.master.collab.postToChannel(session.id, {
       channelId,
