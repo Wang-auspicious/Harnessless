@@ -22,6 +22,7 @@ import {
   reviewBotByRole,
 } from './doc-review-annotations.ts';
 import {mentionsFile} from './local-task-files.ts';
+import {declarations} from './inline-contracts.ts';
 import {
   declaredScripts,
   formalBootstrap,
@@ -282,29 +283,6 @@ export function changedRepairTarget(
     line: lineStart,
     findingId: cited.id,
   };
-}
-
-// Only a unique inline declaration can prove that another copy is stale.
-function declarations(text: string) {
-  const result = new Map<string, string | null>();
-  for (const m of text.matchAll(
-    /`(([a-zA-Z_$][\w.$]{0,100})[ \t]*\((?![ \t]*[\d'"])[^()`\r\n]{0,200}\)(?:[ \t]*(?:->|=>|:)[ \t]*[^`\r\n]{1,160})?)`/g,
-  )) {
-    const prefix = text.slice(Math.max(0, m.index - 64), m.index);
-    if (
-      /(?:反例|旧(?:版|签名|接口|写法)|弃用|不得(?:调用|使用)?|\b(?:deprecated(?: example)?|legacy|counterexample|do not (?:call|use)))[:： \t]*$/i.test(
-        prefix,
-      )
-    )
-      continue;
-    const name = m[2]!;
-    const value = m[1]!
-      .replace(/[ \t]*([(){},:=])[ \t]*/g, '$1')
-      .replace(/[ \t]*->\s*/g, '->');
-    if (result.has(name) && result.get(name) !== value) result.set(name, null);
-    else result.set(name, value);
-  }
-  return result;
 }
 
 function publishedInterfaces(content: string) {
