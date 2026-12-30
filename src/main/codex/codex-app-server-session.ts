@@ -1039,6 +1039,7 @@ export class CodexAppServerSession implements PersistentCliHandle {
       const watchdog = createStreamIdleWatchdog({
         idleTimeoutMs,
         hardCeilingMs,
+        workerClock: req.workerClock,
         signal: req.signal,
         onTimeout: reason => {
           const msg =
@@ -2001,6 +2002,7 @@ export class CodexDecisionSession {
       inputImages: req.inputImages,
       idleTimeoutMs: req.idleTimeoutMs ?? req.timeoutMs,
       hardCeilingMs: req.hardCeilingMs,
+      workerClock: req.workerClock,
       signal: req.signal,
       onProgress: req.onProgress,
       onToolEvent: req.onToolEvent,

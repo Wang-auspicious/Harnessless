@@ -31,6 +31,8 @@ export class VerificationCheckoutPending extends ForgeError {
   }
 }
 
+export class VerificationCleanupError extends ForgeError {}
+
 export class TaskGitCandidate {
   private readonly runner: ISandboxProcessRunner;
 
@@ -374,6 +376,7 @@ export class TaskGitCandidate {
     base: string,
     preparedTree: string | undefined,
   ): Promise<void> {
+    let removing = false;
     try {
       const sameCheckout = () => {
         const stat = lstatSync(checkout, {bigint: true});
@@ -433,6 +436,7 @@ export class TaskGitCandidate {
           return;
       }
       if (!sameCheckout() || held()) return;
+      removing = true;
       if (process.platform === 'win32') {
         // Unlink long package junctions only inside this run's private verification copy.
         await rm(toNamespacedPath(checkout), {
@@ -456,7 +460,8 @@ export class TaskGitCandidate {
           : detail.includes('临时目录身份已变更')
             ? '临时目录身份已变更'
             : '文件或 Git 登记尚未清理';
-      throw new ForgeError(
+      const Failure = removing ? VerificationCleanupError : ForgeError;
+      throw new Failure(
         'GATE_FAILED',
         `隔离验证目录清理失败（${category}）。`,
         422,

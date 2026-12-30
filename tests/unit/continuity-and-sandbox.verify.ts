@@ -45,6 +45,49 @@ it('checks the whole verification chain before starting a project script', async
   });
 });
 
+it(
+  'a finished Windows browser check releases a server orphaned by its launcher',
+  {
+    skip: process.platform !== 'win32',
+  },
+  async () => {
+    await withVerificationDirectory('task-check', async root => {
+      const project = join(root, '测试 & server');
+      const held = join(project, 'held');
+      mkdirSync(held, {recursive: true});
+      writeFileSync(
+        join(held, 'server.cjs'),
+        "require('node:fs').writeFileSync('child.pid', String(process.pid)); setTimeout(() => {}, 7000);",
+      );
+      writeFileSync(
+        join(project, 'launch.cjs'),
+        [
+          "const {spawn} = require('node:child_process');",
+          "const child = spawn(process.env.ComSpec, ['/d','/c','node','server.cjs'], {cwd: 'held', stdio: 'ignore', windowsHide: true});",
+          "const probe = setInterval(() => { if (require('node:fs').existsSync('held/child.pid')) { clearInterval(probe); child.kill(); } }, 20);",
+          'console.log(JSON.stringify(process.argv.slice(2)));',
+          "console.error('failed browser check');",
+          'process.exitCode = 7;',
+        ].join('\n'),
+      );
+      const args = ['测试 空格', 'a&b', 'value"arg', 'end\\', '', 'x%TEMP%'];
+      const result = await new SandboxProcessRunner().run({
+        executable: process.execPath,
+        args: ['launch.cjs', ...args],
+        cwd: project,
+        browserTest: true,
+        timeoutMs: 12000,
+      });
+      assert.equal(result.exitCode, 7, result.stderr);
+      assert.match(result.stderr, /failed browser check/);
+      assert.deepEqual(JSON.parse(result.stdout), args);
+      const pid = Number(readFileSync(join(held, 'child.pid'), 'utf8'));
+      assert.throws(() => process.kill(pid, 0), {code: 'ESRCH'});
+      rmSync(held, {recursive: true, maxRetries: 3, retryDelay: 80});
+    });
+  },
+);
+
 it('retires the finished check without deleting another check or a nested working tree', async t => {
   await withVerificationDirectory('task-check', async active => {
     const input = join(active, 'source.ts');

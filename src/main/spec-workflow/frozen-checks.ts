@@ -331,6 +331,7 @@ export async function runFrozenChecks(
           const result = await runner.run({
             executable: 'node',
             args: ['--test', ...tests],
+            browserTest: !!browser,
             extraEnv: {
               ...backgroundTestEnv,
               TMP: dir,

@@ -61,6 +61,7 @@ export interface PersistentCliTurnRequest {
   readonly inputImages?: readonly ResolvedInputImage[];
   readonly idleTimeoutMs?: number;
   readonly hardCeilingMs?: number;
+  readonly workerClock?: boolean;
   readonly signal?: AbortSignal;
   readonly onProgress?: (kind: 'summary' | 'text', delta: string) => void;
   readonly onProviderRetry?: (

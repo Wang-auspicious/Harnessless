@@ -2063,6 +2063,7 @@ export class ModelGatewayEngine {
     readonly signal?: AbortSignal;
     readonly cliTimeoutMs?: number;
     readonly cliHardCeilingMs?: number;
+    readonly cliWorkerExecutionMs?: number;
     readonly thinkingLevel?: LocalCliInvokeRequest['thinkingLevel'];
     readonly boundProviderAgent?: AgentPersonaRecord;
     readonly cliOverride?: LocalCliId;
@@ -2170,6 +2171,7 @@ export class ModelGatewayEngine {
         input.cliTimeoutMs ?? (input.enableTools ? 150_000 : 120_000);
       const hardCeilingMs =
         input.cliHardCeilingMs ??
+        input.cliWorkerExecutionMs ??
         (input.cliTimeoutMs
           ? Math.min(Math.max(input.cliTimeoutMs * 3, 900_000), 1_200_000)
           : input.enableTools
@@ -2270,6 +2272,9 @@ export class ModelGatewayEngine {
         thinkingLevel,
         idleTimeoutMs,
         hardCeilingMs,
+        workerClock:
+          input.cliWorkerExecutionMs !== undefined &&
+          input.cliHardCeilingMs === undefined,
       });
       attempted.add(JSON.stringify([cliId, result.model]));
       if (
