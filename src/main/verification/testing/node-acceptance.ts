@@ -908,7 +908,9 @@ export function nodeAcceptancePlan(
             !t.stale &&
             (status === 'pending' ||
               status === 'in_review' ||
-              (acceptance.state === 'failed' && t.reportedComplete === true))),
+              ((acceptance.state === 'failed' ||
+                acceptance.state === 'passed') &&
+                t.reportedComplete === true))),
         status,
         acceptance,
       };

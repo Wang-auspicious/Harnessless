@@ -855,9 +855,10 @@ export function browserDependencyReplay(
   const file = files[0]!;
   const row = store.db
     .prepare(
-      `WITH mode(pilot) AS (VALUES (?))
+      `WITH mode(pilot,preview) AS (VALUES (?,?))
        SELECT d.id blocked,b.grant_reason,b.grant_detail,d.worktree_path,
        p.id source,s.tree,s.candidate,s.fingerprint,t.repo_id,t.session_id,t.scope_json,t.base_commit,
+       f.id failure_id,b.failure current_failure,
        w.id event_id,w.data_json response,json_extract(f.data_json,'$.error') fault
      FROM mode CROSS JOIN chief_threads t
      JOIN orch_dispatches d ON d.id=? AND d.task_id=t.orca_task_id AND d.status='failed'
@@ -882,26 +883,36 @@ export function browserDependencyReplay(
        AND n.model=n.attested AND n.attested=json_extract(w.data_json,'$.receipt.actualModel')
        AND n.session_hash=json_extract(w.data_json,'$.receipt.sessionHash')
        AND n.cli=json_extract(w.data_json,'$.receipt.provider')
-     WHERE t.id=? AND t.session_id=t.source_session_id AND t.dispatch_id=?
+      WHERE t.id=? AND t.session_id=t.source_session_id AND t.dispatch_id=?
+        AND (NOT mode.preview OR (t.operation IS NULL AND t.status='failed'))
        AND d.attempt_number-p.attempt_number=(
          SELECT COUNT(*) FROM orch_dispatches x JOIN orch_dispatches prev ON prev.id=x.retry_of_dispatch_id
            AND prev.task_id=x.task_id AND prev.attempt_number=x.attempt_number-1
-         JOIN orch_coding_budget gap ON gap.dispatch=x.id AND gap.task=x.task_id
+          JOIN orch_coding_budget gap ON gap.dispatch=x.id AND gap.task=x.task_id
+            AND gap.project=b.project AND gap.workflow=b.workflow AND gap.card=b.card AND gap.owner=b.owner
          WHERE x.task_id=d.task_id AND x.run_id=d.run_id AND x.attempt_number BETWEEN p.attempt_number+1 AND d.attempt_number
            AND x.status='failed' AND x.provider_key=d.provider_key AND x.worktree_path=d.worktree_path
            AND x.assignee_handle=d.assignee_handle AND x.capability_revoked_at IS NOT NULL
-            AND (gap.failure='blocked' OR (mode.pilot AND gap.failure='edit'))
+            AND (gap.failure='blocked' OR (mode.pilot AND (gap.failure='edit'
+              OR (gap.failure='protocol' AND x.id=d.id AND prev.id=p.id AND gap.grant_reason IS NULL
+                AND CASE WHEN json_valid(x.last_failure) THEN json_extract(x.last_failure,'$.threadId')=t.id
+                AND json_extract(x.last_failure,'$.reason') LIKE '%INVALID_EDIT_FORMAT: BROWSER_DRAFT The saved test has no failed runtime check.%' END))))
             AND gap.tree IS NULL AND gap.candidate IS NULL AND gap.fingerprint=b.fingerprint
             AND (x.id=d.id OR gap.grant_reason='progress' OR (mode.pilot AND gap.grant_reason IS NULL)))
        AND NOT EXISTS(SELECT 1 FROM chief_thread_events e WHERE e.thread_id=t.id
          AND e.kind IN ('worker-end','frozen-integration','node-repair'))
         AND (d.id=t.dispatch_id OR EXISTS(SELECT 1 FROM orch_dispatches x
+         JOIN orch_coding_budget active ON active.dispatch=x.id AND active.task=x.task_id
+          AND active.project=b.project AND active.workflow=b.workflow AND active.card=b.card
+          AND active.owner=b.owner AND active.fingerprint=b.fingerprint
          WHERE x.id=t.dispatch_id AND x.task_id=d.task_id AND x.retry_of_dispatch_id=d.id
          AND x.run_id=d.run_id AND x.attempt_number=d.attempt_number+1 AND x.status='dispatched'
-         AND x.provider_key=d.provider_key AND x.worktree_path=d.worktree_path))`,
+          AND x.capability_revoked_at IS NULL AND x.assignee_handle=d.assignee_handle
+          AND x.provider_key=d.provider_key AND x.worktree_path=d.worktree_path))`,
     )
     .get(
       Number(pilot),
+      Number(typeof retry === 'object'),
       blocked,
       taskLimit,
       plan.workflowId,
@@ -913,8 +924,18 @@ export function browserDependencyReplay(
   if (
     !row ||
     typeof row.base_commit !== 'string' ||
-    typeof row.fault !== 'string' ||
-    !row.fault.includes(plan.taskTest!)
+    typeof row.fault !== 'string'
+  )
+    return;
+  const cleanup =
+    pilot &&
+    process.platform === 'win32' &&
+    /^(?:隔离候选验证未能完成：|Isolated candidate verification did not finish: )隔离验证目录清理失败（文件被占用或访问受限）。(?: 原提案可从本线程续修。)?$/.test(
+      row.fault,
+    );
+  if (
+    !cleanup &&
+    (!row.fault.includes(plan.taskTest!) || row.current_failure === 'protocol')
   )
     return;
   if (pilot) {
@@ -922,16 +943,47 @@ export function browserDependencyReplay(
     const pinned =
       lines.includes(missingBrowserLock) &&
       browserLock(String(row.worktree_path));
-    if (!lines.includes(testPilotDisabled) && !pinned) return;
+    if (cleanup) {
+      if (
+        row.grant_reason ||
+        (row.source !== row.blocked && row.current_failure !== 'protocol') ||
+        plan.taskTest !== 'npx playwright test ' + file ||
+        sha256Canonical(plan.task.scope) !==
+          sha256Canonical(JSON.parse(String(row.scope_json))) ||
+        !store.db
+          .prepare(
+            `SELECT 1 FROM chief_thread_events e
+           WHERE e.thread_id=? AND e.kind='worker-progress' AND e.id>? AND e.id<?
+             AND json_extract(e.data_json,'$.workerId')=?
+             AND (json_extract(e.data_json,'$.summary') LIKE '仓库命令已结束（exit=1, timeout=false, durationMs=%）。'
+               OR json_extract(e.data_json,'$.summary') LIKE 'Repository command finished (exit=1, timeout=false, durationMs=%).')
+             AND NOT EXISTS (SELECT 1 FROM chief_thread_events r WHERE r.thread_id=e.thread_id
+               AND r.kind='worker-replay' AND json_extract(r.data_json,'$.source.dispatchId')=?
+               AND json_extract(r.data_json,'$.dispatchId') IS NOT ?)`,
+          )
+          .get(
+            thread,
+            row.event_id!,
+            row.failure_id!,
+            JSON.parse(String(row.response)).workerId,
+            row.source!,
+            active ?? null,
+          )
+      )
+        return;
+    } else if (!lines.includes(testPilotDisabled) && !pinned) return;
     return savedProposalReplay(
       store,
       row,
       row.base_commit,
       ['trusted-testpilot', thread, active, plan.taskTest, row.fault],
       false,
-      file,
-      true,
-      pinned ? pinned.pin : undefined,
+      {
+        browserTest: file,
+        pilot: true,
+        provisionedPin: pinned ? pinned.pin : undefined,
+        cleanup,
+      },
     );
   }
   if (projectManagesDependencies(String(row.worktree_path))) return;
@@ -953,7 +1005,7 @@ export function browserDependencyReplay(
     row.base_commit,
     ['browser-dependency', thread, row.fault],
     !active,
-    file,
+    {browserTest: file},
   );
 }
 
@@ -963,9 +1015,17 @@ function savedProposalReplay(
   base: string,
   basis: readonly unknown[],
   offer: boolean,
-  browserTest?: string,
-  pilot = false,
-  provisionedPin?: string,
+  {
+    browserTest,
+    pilot,
+    provisionedPin,
+    cleanup,
+  }: {
+    browserTest?: string;
+    pilot?: boolean;
+    provisionedPin?: string;
+    cleanup?: boolean;
+  } = {},
 ) {
   if (
     typeof row.tree !== 'string' ||
@@ -990,7 +1050,7 @@ function savedProposalReplay(
   if (
     !repo ||
     !saved ||
-    (saved.previousThreadId && !provisionedPin) ||
+    (saved.previousThreadId && !provisionedPin && !cleanup) ||
     saved.baseCommit !== base ||
     saved.repoId !== repo.id ||
     saved.sessionId !== row.session_id ||
@@ -1005,7 +1065,10 @@ function savedProposalReplay(
         saved.authorizedPaths.includes(e.path) &&
         (e.path === browserTest ||
           dependencySource(e.path) ||
-          (pilot && e.path === 'test.md') ||
+          (cleanup &&
+            (e.path === 'README.md' ||
+              /^styles\/(?:[\w-]+\/)*[\w-]+\.css$/.test(e.path))) ||
+          (pilot && !cleanup && e.path === 'test.md') ||
           (provisionedPin &&
             (e.path === 'README.md' ||
               /^scripts\/[\w-]+\.[cm]?js$/.test(e.path)))) &&

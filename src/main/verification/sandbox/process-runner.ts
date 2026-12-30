@@ -34,6 +34,7 @@ import {pnpmOfflineStoreEnvironment} from './pnpm-offline-store.ts';
 import {parseCommandChain} from './command-chain.ts';
 import {backgroundTestEnv, checkBackgroundCommand} from './chromium.ts';
 import {nodeExecutable} from './node-host.ts';
+import {windowsTestJob} from './windows-test-job.ts';
 import {
   sharedChildProcessRegistry,
   sharedProcessGrowthBreaker,
@@ -417,6 +418,14 @@ export class SandboxProcessRunner implements ISandboxProcessRunner {
       options.extraEnv,
       options.inheritEnv,
     );
+    let cwd = options.cwd;
+    if (process.platform === 'win32' && options.browserTest) {
+      const job = windowsTestJob(spawnFile, spawnArgs, cwd);
+      spawnFile = job.file;
+      spawnArgs = job.args;
+      cwd = job.cwd;
+      Object.assign(env, job.env);
+    }
     let timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     if (options.executable === 'git') {
       const deadline = startedAt + timeoutMs;
@@ -461,7 +470,7 @@ export class SandboxProcessRunner implements ISandboxProcessRunner {
       sharedProcessGrowthBreaker.recordSpawn(options.executable);
 
       const child = spawn(spawnFile, spawnArgs, {
-        cwd: options.cwd,
+        cwd,
         env,
         shell: false,
         detached: process.platform !== 'win32',

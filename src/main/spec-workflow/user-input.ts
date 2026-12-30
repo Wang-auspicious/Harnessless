@@ -1,7 +1,10 @@
 import type {DatabaseSync} from 'node:sqlite';
 import {relative} from 'node:path';
 import {ForgeError} from '../../shared/errors.ts';
-import {needsReviewerSignature} from '../../shared/session-journal-types.ts';
+import {
+  needsReviewerSignature,
+  type SessionJournalEntry,
+} from '../../shared/session-journal-types.ts';
 import type {
   RequirementSpecWorkflow as Workflow,
   UserInputHistory,
@@ -118,7 +121,13 @@ export function progressInquiry(content: unknown, attachments: unknown) {
   )
     return false;
   if (
-    /^(?:(?:请问|麻烦问下)?(?:现在|目前)?(?:大概|预计|估计)?还(?:要|需(?:要)?|得|有)(?:多久|多长时间|多少时间)(?:(?:才?能|可以)?(?:全部|都)?(?:做完|完成|结束|交付))?(?:呢|啊)?|how (?:much longer|long (?:is )?(?:left|remaining))|eta)\s*[?？。!！.]*$/i.test(
+    /^(?:(?:请问|麻烦问下)?(?:现在|目前)?(?:大概|预计|估计)?还(?:要|需(?:要)?|得|有)(?:多久|多长时间|多少时间)(?:(?:才?能|可以)?(?:全部|都)?(?:做完|执行完|跑完|完成|结束|交付))?(?:呢|啊)?|how (?:much longer|long (?:is )?(?:left|remaining))|eta)\s*[?？。!！.]*$/i.test(
+      content.trim(),
+    )
+  )
+    return true;
+  if (
+    /^(?:请问)?(?:现在|目前|当前)?(?:(?:测试|验收|评审|检查)?(?:都)?通过了吗|有(?:什么|没有)?需要我(?:点击|点)?(?:确认|签批|批准)的(?:吗)?)[?？。!！.]*$/.test(
       content.trim(),
     )
   )
@@ -183,6 +192,16 @@ export function requestedDelivery(
   postId: string,
   stage: 'planning' | 'handoff' = 'planning',
 ) {
+  return deliveryIntent(db, w, postId, stage);
+}
+
+function deliveryIntent(
+  db: DatabaseSync,
+  w: Workflow,
+  postId: string,
+  stage: 'planning' | 'handoff',
+  integratedDecision?: string,
+) {
   const source = w.userInput;
   if (
     !source ||
@@ -217,6 +236,12 @@ export function requestedDelivery(
   for (const row of rows) {
     const text = String(row.content);
     const {decisionEntryId} = JSON.parse(String(row.payload_json));
+    if (
+      integratedDecision &&
+      row.id === postId &&
+      decisionEntryId === integratedDecision
+    )
+      continue;
     if (decisionEntryId || text.startsWith('决策确认：')) {
       const answer = confirmedDecision(
         db,
@@ -238,6 +263,194 @@ export function requestedDelivery(
       deliver = true;
   }
   return deliver;
+}
+
+// This is only authority to check the latest integrated result. It never
+// renews a worker grant or signs off the result.
+export function requestedVerification(
+  db: DatabaseSync,
+  w: Workflow,
+  postId: string,
+  pending: readonly SessionJournalEntry[],
+) {
+  const source = w.userInput;
+  const frozen = w.freezeManifest;
+  const repoId = w.repoId;
+  if (
+    !source ||
+    !frozen ||
+    !repoId ||
+    !w.humanConfirmed ||
+    w.status !== 'handed_off' ||
+    source.digest !== frozen.sourceDigest ||
+    !w.taskBindings?.length
+  )
+    return false;
+  const {sessionId, channelId} = source;
+  const receipts = db
+    .prepare(
+      `SELECT d.entry_id, d.payload_json, d.created_at, t.id AS thread, e.data_json
+       FROM v4_chief_tool_calls c
+       JOIN session_journal_entries m ON m.turn_id=c.post_id AND m.attempt_id=0 AND m.kind='user_message'
+       JOIN v4_visible_channel_posts p ON p.id=m.turn_id AND p.session_id=m.session_id AND p.channel_id=m.channel_id
+         AND p.author_kind='human' AND p.author_id='human'
+         AND p.content=json_extract(m.payload_json,'$.content') AND p.attachments_json='[]'
+       LEFT JOIN session_journal_entries d ON d.entry_id=json_extract(m.payload_json,'$.decisionEntryId')
+         AND d.session_id=m.session_id AND d.channel_id=m.channel_id AND d.seq<m.seq
+       JOIN chief_threads t ON t.id=json_extract(c.result_json,'$.threadId')
+         AND t.session_id=m.session_id AND t.source_session_id=m.session_id AND t.channel_id=m.channel_id
+       JOIN chief_thread_events e ON e.thread_id=t.id AND e.id=(SELECT max(id) FROM chief_thread_events
+         WHERE kind='frozen-integration' AND json_extract(data_json,'$.workflowId')=?
+           AND json_extract(data_json,'$.frozenAt')=?)
+       JOIN orch_coding_budget b ON b.task=t.orca_task_id AND b.dispatch=t.dispatch_id AND b.owner=t.bot_id
+         AND b.project=t.repo_id AND b.workflow=json_extract(e.data_json,'$.workflowId')
+         AND b.fingerprint=json_extract(e.data_json,'$.fingerprint') AND b.card=json_extract(e.data_json,'$.taskId')
+       JOIN orch_dispatches a ON a.id=b.dispatch AND a.task_id=b.task AND a.status='completed'
+      WHERE c.post_id=? AND c.name IN ('thread_resume','thread_spawn') AND c.state='done' AND json_valid(c.result_json)
+        AND json_extract(c.result_json,'$.blocked') IS NOT 1 AND m.session_id=? AND m.channel_id=?
+        AND c.created_at>=m.created_at AND c.created_at>=?
+        AND t.repo_id=? AND t.status='ready' AND e.created_at>=c.created_at
+        AND json_extract(c.result_json,'$.integrationCheckpoint')=json(e.data_json)
+        AND (json_type(m.payload_json,'$.decisionEntryId') IS NULL OR (
+          c.name='thread_resume' AND json_extract(c.result_json,'$.blocked')=0
+          AND d.kind='decision_prompt' AND d.status='resolved' AND d.superseded_by_attempt_id IS NULL
+          AND d.updated_at<=m.created_at AND d.created_at>=?
+          AND p.content='决策确认：'||json_extract(d.payload_json,'$.chosenLabel')||
+            char(10)||'问题：'||json_extract(d.payload_json,'$.question')))
+      LIMIT 2`,
+    )
+    .all(
+      w.id,
+      frozen.frozenAt,
+      postId,
+      sessionId,
+      channelId,
+      frozen.frozenAt,
+      repoId,
+      frozen.frozenAt,
+    );
+  const row = receipts.length === 1 ? receipts[0] : undefined;
+  if (!row) return false;
+  const cp = JSON.parse(String(row.data_json));
+  if (
+    cp.workflowId !== w.id ||
+    cp.frozenAt !== frozen.frozenAt ||
+    cp.verification?.exitCode !== 0 ||
+    !w.handedOffTaskIds.includes(cp.taskId) ||
+    !w.taskBindings.some(
+      b =>
+        b.taskId === cp.taskId &&
+        b.code === cp.code &&
+        b.frozenAt === cp.frozenAt,
+    )
+  )
+    return false;
+  if (!row.entry_id)
+    return (
+      !pending.length &&
+      source.versions.some(v => v.messageId === postId) &&
+      requestedDelivery(db, w, postId, 'handoff')
+    );
+  const choice = JSON.parse(String(row.payload_json));
+  const legacy =
+    choice.decisionKind === undefined && choice.workflowId === undefined;
+  if (
+    choice.decidedBy !== 'user' ||
+    choice.rationale ||
+    choice.reviewerSignature ||
+    typeof choice.chosenLabel !== 'string' ||
+    stopsDelivery(choice.chosenLabel, 'decision') ||
+    !choice.chosenOptionId ||
+    /^(?:hold|deny|decline|pause|stop|cancel)$/i.test(choice.chosenOptionId) ||
+    choice.repairRound ||
+    (legacy
+      ? !/^授权(?:在)?原线程(?:恢复|重试|续派)一次$/.test(choice.chosenLabel)
+      : choice.decisionKind !== 'authorization' ||
+        choice.workflowId !== w.id ||
+        choice.recoveryThreadId !== row.thread) ||
+    !Array.isArray(choice.options) ||
+    !choice.options.some(
+      (o: Record<string, unknown>) =>
+        o?.id === choice.chosenOptionId &&
+        o?.label === choice.chosenLabel &&
+        !needsReviewerSignature(o),
+    ) ||
+    (legacy &&
+      String(choice.question)
+        .match(/\bchief-[\w-]+/g)
+        ?.join() !== row.thread)
+  )
+    return false;
+  if (
+    typeof row.created_at !== 'string' ||
+    !deliveryIntent(db, w, postId, 'handoff', String(row.entry_id))
+  )
+    return false;
+  const answeredAt = row.created_at;
+  return pending.every(entry => {
+    const {payload} = entry;
+    if (
+      entry.sessionId !== sessionId ||
+      entry.channelId !== channelId ||
+      entry.kind !== 'decision_prompt' ||
+      entry.status !== 'pending' ||
+      entry.createdAt >= answeredAt ||
+      entry.createdAt < frozen.frozenAt ||
+      entry.supersededByAttemptId !== null ||
+      payload.workflowId ||
+      payload.repairRound ||
+      payload.decisionKind ||
+      !/hard ceiling/i.test(String(payload.question)) ||
+      !/同一线程.{0,8}(?:追加|恢复|重试)一次/.test(String(payload.question)) ||
+      !Array.isArray(payload.options) ||
+      !payload.options.length ||
+      payload.options.some(
+        o => !o || typeof o !== 'object' || needsReviewerSignature(o),
+      )
+    )
+      return false;
+    const code = String(payload.summary).match(/^Task ([\w.]+)\s/)?.[1];
+    const target = w.taskBindings?.find(
+      b => b.code === code && b.frozenAt === frozen.frozenAt,
+    );
+    if (!target || target.taskId === cp.taskId) return false;
+    // Older timeouts could leave a duplicate prompt after the user granted the
+    // actual budget card. Keep it pending, even after the same owner integrated.
+    return !!db
+      .prepare(
+        `SELECT 1 FROM session_journal_entries j
+       JOIN chief_threads t ON t.id=json_extract(j.payload_json,'$.input.threadId')
+         AND t.session_id=j.session_id AND t.channel_id=j.channel_id AND t.status='ready'
+       JOIN orch_coding_budget b ON b.task=t.orca_task_id AND b.dispatch=t.dispatch_id AND b.owner=t.bot_id
+       JOIN orch_dispatches d ON d.id=b.dispatch AND d.task_id=b.task AND d.status='completed'
+       JOIN orch_coding_budget f ON f.task=b.task AND f.project=b.project AND f.workflow=b.workflow AND f.owner=b.owner
+         AND f.card=b.card AND f.fingerprint=b.fingerprint AND f.lane=b.lane
+       JOIN orch_dispatches old ON old.id=f.dispatch AND old.task_id=f.task AND old.status='failed'
+       JOIN chief_thread_events a ON a.thread_id=t.id AND a.kind='budget-authorized'
+         AND json_extract(a.data_json,'$.via')='ui-grant' AND json_extract(a.data_json,'$.dispatch')=old.id
+      WHERE j.session_id=? AND j.channel_id=? AND j.turn_id=? AND j.attempt_id=? AND j.seq<?
+        AND j.kind='tool_call' AND j.status='failed' AND json_extract(j.payload_json,'$.tool')='thread_resume'
+        AND json_extract(j.payload_json,'$.output') LIKE '%hard ceiling exceeded%'
+        AND b.workflow=? AND b.card=? AND b.project=? AND t.repo_id=b.project
+        AND old.completed_at BETWEEN j.created_at AND j.updated_at
+        AND f.grant_reason='progress' AND f.failure='blocked'
+        AND f.grant_detail LIKE 'human: MANUAL_DIAGNOSIS / '||f.lane||' / %'
+        AND a.created_at BETWEEN ? AND d.dispatched_at AND d.completed_at<=?
+      LIMIT 1`,
+      )
+      .get(
+        sessionId,
+        channelId,
+        entry.turnId,
+        entry.attemptId,
+        entry.seq,
+        w.id,
+        target.taskId,
+        repoId,
+        entry.createdAt,
+        answeredAt,
+      );
+  });
 }
 
 export function confirmedDecision(

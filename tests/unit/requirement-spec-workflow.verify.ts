@@ -8,6 +8,7 @@ import {
   draftInputs,
   draftRestartDigest,
   nextDraftDocument,
+  pendingTaskRevision,
   reviewResumePoint,
   reviewHold,
   reviewRepairCount,
@@ -2487,12 +2488,22 @@ async function rejectedJointPlan(cap: string, shared: boolean) {
     const rejected = await review();
     const blocker = rejected.critiqueFindings.find(f => f.status === 'open')!;
     assert.equal(blocker.targetDoc.split('#')[0]?.split('/').at(-1), 'test.md');
+    const blockedTask = {
+      ...rejected,
+      critiqueFindings: [{...blocker, targetDoc: base + 'tasks.md#L13'}],
+    };
+    assert.equal(
+      pendingTaskRevision(blockedTask, base + 'test.md'),
+      base + 'tasks.md',
+    );
     const design = join(workspacePath, base + 'design.md');
     writeFileSync(
       design,
       readFileSync(design, 'utf8') +
         '\nReopen with the same persistent profile.\n',
     );
+    assert.equal(pendingTaskRevision(blockedTask, base + 'test.md'), undefined);
+    assert.equal(nextDraftDocument(blockedTask).reviewStage, 'spec');
     assert.equal(
       draftAuthorScope(rejected, 'qa-visual-verifier', [base + 'test.md']),
       false,
@@ -2864,6 +2875,100 @@ test('a rejected shared resource and revised public contracts must converge in b
     assert.equal(
       nextDraftDocument(service.getWorkflow(wf.id)).reviewStage,
       'spec',
+    );
+  } finally {
+    db.close();
+    await rm(root, {recursive: true, force: true});
+  }
+});
+
+test('a published correction routes a retained boundary to its counterpart in the same round without reopening unrelated requirements', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'hl-linked-clause-'));
+  const workspacePath = join(root, 'project');
+  const db = new DatabaseSync(':memory:');
+  try {
+    const rawRequest = '保留数据直到收到确认';
+    existingChange(workspacePath, 'frames', [rawRequest]);
+    const spec = 'docs/changes/frames/spec.md';
+    const design = 'docs/changes/frames/design.md';
+    const replace = (file: string, from: string, to: string) => {
+      const path = join(workspacePath, file);
+      writeFileSync(path, readFileSync(path, 'utf8').replace(from, to));
+    };
+    const before = '首次发送报文时释放缓存';
+    const retained = 'REQ-01 首次发送后立即清空缓存';
+    replace(spec, rawRequest, before);
+    replace(design, rawRequest, retained);
+    const botWorkspaces = new BotWorkspaceStore(root);
+    for (const id of [
+      'pm-analyst',
+      'architect-lead',
+      'independent-critic',
+      'qa-visual-verifier',
+    ])
+      botWorkspaces.update(id, {
+        primaryCli: 'codex',
+        model: 'gpt-6-luna',
+        status: 'enabled',
+      });
+    const botGroups = new BotGroupRuntime({
+      db,
+      botWorkspaces,
+      gateway: {} as never,
+      invokeMember: async ({bot}) => ({
+        modelLabel: 'codex · gpt-6-luna',
+        text:
+          bot.id === 'independent-critic'
+            ? '[BLOCKING] [spec.md#L13] technical | REQ-01 | 首次发送报文时释放缓存 | 传输中断时没有可用副本 | 丢失报文 | 违反确认约定 | 统一缓存释放条件为收到确认 | 未确认时可重发 | architect-lead'
+            : 'APPROVE',
+      }),
+    });
+    const service = new SpecWorkflowService({db, botWorkspaces, botGroups});
+    const wf = await service.startWorkflow({
+      workspacePath,
+      changeId: 'frames',
+      rawRequest,
+    });
+    const rejected = await service.runBotGroupReview(wf.id, {
+      reviewStage: 'spec',
+    });
+    const targets = () =>
+      service
+        .reviewAssignments(service.getWorkflow(wf.id))
+        .filter(j => j.file !== spec)
+        .map(j => [j.author, j.file, j.findingIds]);
+    assert.deepEqual(targets(), []);
+    replace(spec, before, '首次，发送报文时释放缓存');
+    service.recordDraftDocuments(wf.id, [spec]);
+    assert.deepEqual(targets(), []);
+    replace(spec, '首次，发送报文时释放缓存', '收到确认后才释放缓存');
+    service.recordDraftDocuments(wf.id, [spec]);
+    assert.deepEqual(targets(), [
+      ['architect-lead', design, [rejected.critiqueFindings[0]!.id]],
+    ]);
+    const published = service.getWorkflow(wf.id);
+    assert.deepEqual(
+      service
+        .reviewAssignments({
+          ...published,
+          critiqueFindings: published.critiqueFindings.map(f => ({
+            ...f,
+            contract: {...f.contract!, closure: '无需修改设计。'},
+          })),
+        })
+        .map(j => j.file),
+      [spec],
+    );
+    replace(spec, '收到确认后才释放缓存', '另一版文件');
+    assert.deepEqual(targets(), []);
+    replace(spec, '另一版文件', '收到确认后才释放缓存');
+    replace(design, retained, 'REQ-01 收到确认后释放缓存');
+    assert.deepEqual(targets(), []);
+    service.recordDraftDocuments(wf.id, [design]);
+    assert.deepEqual(targets(), []);
+    assert.equal(
+      service.getWorkflow(wf.id).critiqueFindings[0]!.status,
+      'open',
     );
   } finally {
     db.close();

@@ -12,6 +12,7 @@ export interface ProcessRunOptions {
   readonly maxOutputChars?: number;
   readonly extraEnv?: Readonly<Record<string, string>>;
   readonly stdinText?: string;
+  readonly browserTest?: boolean;
   readonly timeoutMs?: number;
   readonly blockedCommandPatterns?: readonly string[];
   readonly onStdoutLine?: (line: string) => void;

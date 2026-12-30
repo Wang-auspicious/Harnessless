@@ -574,6 +574,7 @@ export async function executeTestSuite(
       run = await runner.run({
         executable: command.executable,
         args: command.args,
+        browserTest: plan.framework === 'playwright',
         extraEnv: {
           ...command.extraEnv,
           ...(entry.framework === 'node'

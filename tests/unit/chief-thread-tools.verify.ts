@@ -578,6 +578,113 @@ test('chief threads use real worktrees and PTYs, restrict writes, and advance on
     );
     assert.equal(getChiefThread(runtime.store, initial.id)?.botId, draft.botId);
     assert.equal(failed.get(initial.id)?.n, 1);
+    await t.test(
+      'overlapping draft authors read the preceding publication before proposing edits',
+      async sub => {
+        const dir = 'docs/changes/search/';
+        const rules = dir + 'specs/index/spec.md';
+        const design = dir + 'design.md';
+        const document = (type: string, body: string) =>
+          `---\nid: search-${type}\nproject: search\ndescription: Search\ntype: ${type}\nversion: 1.0.0\nstatus: draft\ndepends_on: []\nupdated_at: 2026-01-01\n---\n\n# Search\n\n${body}\n`;
+        mkdirSync(join(root, dir, 'specs/index'), {recursive: true});
+        writeFileSync(
+          join(root, dir, 'prd.md'),
+          document(
+            'prd',
+            'GIVEN a site WHEN searching THEN it SHALL return matches.',
+          ),
+        );
+        writeFileSync(join(root, rules), document('spec', 'Old contract'));
+        writeFileSync(join(root, design), document('design', 'Old design'));
+        const spawn = (file: string) =>
+          actions.thread_spawn({
+            ...draft,
+            botId: 'architect-lead',
+            targetFiles: [file],
+            title: file,
+            goal: 'Align the search contract.',
+          });
+        const writer = await spawn(rules);
+        const reader = await spawn(design);
+        let started!: () => void;
+        let release!: () => void;
+        const entered = new Promise<void>(resolve => {
+          started = resolve;
+        });
+        const overlap = new Promise<void>(resolve => {
+          release = resolve;
+        });
+        const dependent = createChiefThreadHandlers({
+          ...context,
+          invocationSource: {
+            ...context.invocationSource,
+            onWorkerWait: (_operation: string, waiting: boolean) => {
+              if (waiting) release();
+            },
+          },
+        });
+        sub.mock.method(
+          runtime.master.gateway,
+          'invokeAgentModel',
+          async ({userPrompt, cwd}: {userPrompt: string; cwd: string}) => {
+            const upstream = userPrompt.includes(
+              'Publish the new lookup rule.',
+            );
+            if (upstream) {
+              started();
+              await overlap;
+            }
+            const file = upstream ? rules : design;
+            const body =
+              upstream || userPrompt.includes('lookup(query, limit)')
+                ? 'lookup(query, limit)'
+                : 'lookup(query)';
+            writeFileSync(
+              join(cwd, file),
+              document(upstream ? 'spec' : 'design', body),
+            );
+            return {
+              mode: 'live-api',
+              providerName: 'fixture',
+              modelLabel: 'fixture',
+              text: 'Updated.',
+            };
+          },
+        );
+        const publication = actions.thread_steer({
+          ...request,
+          threadId: writer.id,
+          instruction: 'Publish the new lookup rule.',
+        });
+        await Promise.race([
+          entered,
+          publication.then(() => assert.fail('missing author')),
+        ]);
+        const next = dependent
+          .thread_steer({
+            ...request,
+            threadId: reader.id,
+            instruction: 'Align the design with the latest rule.',
+          })
+          .finally(release);
+        const results = await Promise.allSettled([publication, next]);
+        for (const result of results)
+          if (result.status === 'rejected') throw result.reason;
+        assert.match(
+          readFileSync(join(root, design), 'utf8'),
+          /lookup\(query, limit\)/,
+        );
+        const evidence = runtime.store.db
+          .prepare(
+            "SELECT kind FROM chief_thread_events WHERE (thread_id=? AND kind='draft-documents-written') OR (thread_id=? AND kind='worker-request') ORDER BY id",
+          )
+          .all(writer.id, reader.id);
+        assert.deepEqual(
+          evidence.map(row => row.kind),
+          ['draft-documents-written', 'worker-request'],
+        );
+      },
+    );
     if (process.env.CHIEF_VERIFY_EVIDENCE) {
       proof.mainHeadAfter = git(root, 'rev-parse', 'HEAD');
       proof.trackedMainChanges = git(root, 'status', '--porcelain');

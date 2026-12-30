@@ -1,6 +1,10 @@
 import {previousNativeSelection} from '../session/previous-native-selection.ts';
 import {currentRepository} from '../persistence/project-identity.ts';
-import {progressInquiry, requestedDelivery} from './user-input.ts';
+import {
+  progressInquiry,
+  requestedDelivery,
+  requestedVerification,
+} from './user-input.ts';
 import {isHardCeilingFailure} from '../../shared/turn-notice-classifier.ts';
 import {currentSpecificationApproved} from './change-package-documents.ts';
 import {reviewResumePoint} from './draft-document-gate.ts';
@@ -123,6 +127,7 @@ import {
 } from '../session/native-session-runner.ts';
 import type {ListJournalTimelineOptions} from '../session/session-journal-store.ts';
 import {
+  handoffProgress,
   normalizeSessionChannelId,
   projectSessionPlan,
 } from '../session/session-plan-projection.ts';
@@ -2808,10 +2813,38 @@ export class RequirementsCollabEngine {
               ),
             ),
         );
-        const input = last?.payload.input as
-          {action?: string; workflowId?: string} | undefined;
+        const integration = entries.findLast(
+          e =>
+            e.kind === 'tool_call' &&
+            (e.payload.tool === 'thread_resume' ||
+              e.payload.tool === 'thread_spawn') &&
+            e.status === 'completed' &&
+            e.payload.ok === true,
+        );
+        const verificationOnly =
+          !!integration &&
+          (!last ||
+            (last.seq < integration.seq &&
+              (last.payload.input as {action?: string})?.action ===
+                'freeze')) &&
+          !entries.some(
+            e =>
+              e.kind === 'turn_completed' ||
+              e.kind === 'turn_error' ||
+              (e.kind === 'native_prompt' &&
+                (e.seq > integration.seq || e.status !== 'completed')) ||
+              e.payload.tool === 'qa_acceptance_run',
+          );
+        const input = verificationOnly
+          ? {
+              action: 'verify',
+              workflowId: sessionWorkflowScope(this.store, sessionId)
+                ?.workflowId,
+            }
+          : (last?.payload.input as
+              {action?: string; workflowId?: string} | undefined);
         if (!input?.workflowId) continue;
-        const handoff = input.action === 'freeze';
+        const handoff = verificationOnly || input.action === 'freeze';
         const query = this.db.prepare(
           'SELECT record_json FROM req_spec_workflows WHERE id=?',
         );
@@ -2841,7 +2874,8 @@ export class RequirementsCollabEngine {
             current.channelId === channelId &&
             current.sourcePostId === sourcePostId &&
             !this.chief.turnMachine.getActiveTurn(sessionId, channelId) &&
-            !journal.pendingDecisions(sessionId, channelId).length &&
+            (verificationOnly ||
+              !journal.pendingDecisions(sessionId, channelId).length) &&
             session.sessionKind === 'workspace' &&
             session.permissionMode === 'auto' &&
             wf.repoId === session.repoId &&
@@ -2853,16 +2887,47 @@ export class RequirementsCollabEngine {
             currentRepository(this.store, repo) &&
             inWorkflowScope(this.store, sessionId, session.repoId)(wf) &&
             availableWorkflow(wf) &&
-            requestedDelivery(
-              this.db,
-              wf,
-              sourcePostId,
-              handoff ? 'handoff' : 'planning',
-            )
+            (verificationOnly
+              ? requestedVerification(
+                  this.db,
+                  wf,
+                  sourcePostId,
+                  journal.pendingDecisions(sessionId, channelId),
+                )
+              : requestedDelivery(
+                  this.db,
+                  wf,
+                  sourcePostId,
+                  handoff ? 'handoff' : 'planning',
+                ))
           );
         };
         if (!canResume()) continue;
-        if (
+        if (verificationOnly) {
+          if (
+            !runtime ||
+            !previousNativeSelection(this.store, sessionId, channelId) ||
+            !runtime.master.specWorkflows.verifyFreezeIntegrity(wf.id).ok ||
+            this.db
+              .prepare(
+                `SELECT 1 FROM orch_task_quality q JOIN orch_tasks t ON t.id=q.task_id
+              JOIN orch_runs r ON r.id=t.run_id WHERE r.session_id=? AND json_extract(q.binding_json,'$.workflowId')=?
+              AND json_extract(q.binding_json,'$.stage')<>'coding' LIMIT 1`,
+              )
+              .get(sessionId, wf.id)
+          )
+            continue;
+          const plan = projectSessionPlan(this.store, sessionId, {
+            channelId,
+            journalStore: journal,
+          });
+          const progress = handoffProgress(plan, wf);
+          if (
+            !progress ||
+            progress.integrated.length !== progress.bindings.length
+          )
+            continue;
+        } else if (
           handoff &&
           (!runtime || !interruptedHandoff(runtime, wf, turn, entries))
         )
@@ -2958,20 +3023,22 @@ export class RequirementsCollabEngine {
               stage: r.reviewStage,
               outcome: r.outcome,
               ...(handoff
-                ? {frozenAt: wf.freezeManifest?.frozenAt}
+                ? {frozenAt: wf.freezeManifest?.frozenAt, verificationOnly}
                 : author
                   ? {interruptedAuthor: author}
                   : {
                       documentDigest: r.documentDigest,
                       publication: review?.publication,
                     }),
-              content: handoff
-                ? '已核对本人签批、冻结文件和未派发的任务，从现有交接继续执行。'
-                : author
-                  ? '已核对文档、工作树和中断的无工具请求，管家将从原作者的未完成修订继续。'
-                  : review?.publication
-                    ? '已核对独立评审与作者交稿，保留已发布的修订，从剩余任务继续。'
-                    : '已核对重启前的独立评审回执，管家将从当前阶段继续。',
+              content: verificationOnly
+                ? '已核对冻结版本和原线程集成回执，仅续接尚未开始的独立验收。'
+                : handoff
+                  ? '已核对本人签批、冻结文件和未派发的任务，从现有交接继续执行。'
+                  : author
+                    ? '已核对文档、工作树和中断的无工具请求，管家将从原作者的未完成修订继续。'
+                    : review?.publication
+                      ? '已核对独立评审与作者交稿，保留已发布的修订，从剩余任务继续。'
+                      : '已核对重启前的独立评审回执，管家将从当前阶段继续。',
             },
           });
           this.store.afterCommit(() =>

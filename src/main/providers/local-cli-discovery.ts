@@ -215,6 +215,7 @@ export interface LocalCliInvokeRequest {
   readonly timeoutMs?: number;
   readonly idleTimeoutMs?: number;
   readonly hardCeilingMs?: number;
+  readonly workerClock?: boolean;
   readonly maxRetries?: number;
   readonly enableTools?: boolean;
   readonly toolsOverride?: string;
@@ -2802,6 +2803,7 @@ async function invokeLocalCliUnchecked(
     const watchdog = createStreamIdleWatchdog({
       idleTimeoutMs,
       hardCeilingMs,
+      workerClock: req.workerClock,
       signal: req.signal,
       onTimeout: reason => terminateChild(reason),
       onAbort: () => terminateChild('aborted'),

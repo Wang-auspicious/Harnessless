@@ -1,8 +1,20 @@
 export type WatchdogStopReason = 'idle_timeout' | 'hard_timeout' | 'aborted';
 
+let suspendedAt: number | undefined;
+let completedSleepMs = 0;
+
+export function recordWorkerPower(event: 'suspend' | 'resume') {
+  if (event === 'suspend') suspendedAt ??= performance.now();
+  else if (suspendedAt !== undefined) {
+    completedSleepMs += performance.now() - suspendedAt;
+    suspendedAt = undefined;
+  }
+}
+
 export interface StreamIdleWatchdogOptions {
   readonly idleTimeoutMs: number;
   readonly hardCeilingMs?: number;
+  readonly workerClock?: boolean;
   readonly signal?: AbortSignal;
   readonly onTimeout?: (reason: 'idle_timeout' | 'hard_timeout') => void;
   readonly onAbort?: (reason: unknown) => void;
@@ -35,15 +47,15 @@ export function createStreamIdleWatchdog(
   let paused = false;
   let executing = false;
   let remaining = hardCeilingMs;
-  let resumedAt = performance.now();
+  const now = () =>
+    options.workerClock
+      ? (suspendedAt ?? performance.now()) - completedSleepMs
+      : performance.now();
+  let resumedAt = now();
   const armCeiling = () => {
     if (remaining === undefined) return;
-    resumedAt = performance.now();
-    hardTimer = setTimeout(
-      () => triggerTimeout('hard_timeout'),
-      Math.max(1, remaining),
-    );
-    hardTimer.unref?.();
+    resumedAt = now();
+    hardTimer = schedule('hard_timeout', remaining);
   };
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
   let hardTimer: ReturnType<typeof setTimeout> | undefined;
@@ -96,11 +108,37 @@ export function createStreamIdleWatchdog(
     options.onTimeout?.(reason);
   };
 
+  function schedule(reason: 'idle_timeout' | 'hard_timeout', ms: number) {
+    const deadline = now() + ms;
+    const check = () => {
+      if ((reason === 'idle_timeout' ? idleTimer : hardTimer) !== timer) return;
+      const left = deadline - (performance.now() - completedSleepMs);
+      if (!options.workerClock || left <= 0) return triggerTimeout(reason);
+      timer = arm(left);
+      if (reason === 'idle_timeout') idleTimer = timer;
+      else hardTimer = timer;
+    };
+    const arm = (delay: number) => {
+      const next = setTimeout(
+        () => {
+          // A queued resume may arrive after the overdue timer. Credit only paired events.
+          if (options.workerClock && suspendedAt !== undefined)
+            setImmediate(check);
+          else check();
+        },
+        Math.max(1, Math.ceil(delay)),
+      );
+      next.unref?.();
+      return next;
+    };
+    let timer = arm(ms);
+    return timer;
+  }
+
   const armIdleTimer = (): void => {
     if (disposed || stopReason !== null || paused || executing) return;
     if (idleTimer !== undefined) clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => triggerTimeout('idle_timeout'), idleTimeoutMs);
-    idleTimer.unref?.();
+    idleTimer = schedule('idle_timeout', idleTimeoutMs);
   };
 
   if (options.signal?.aborted) {
@@ -146,7 +184,7 @@ export function createStreamIdleWatchdog(
     pause() {
       if (disposed || stopReason !== null || paused) return;
       paused = true;
-      if (remaining !== undefined) remaining -= performance.now() - resumedAt;
+      if (remaining !== undefined) remaining -= now() - resumedAt;
       clearTimers();
     },
     resume() {

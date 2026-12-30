@@ -50,6 +50,7 @@ import {
   RendererRecoveryWatchdog,
 } from './renderer-recovery-watchdog.ts';
 import {discoverLocalClisAsync} from '../providers/local-cli-discovery.ts';
+import {recordWorkerPower} from '../providers/stream-idle-watchdog.ts';
 import {ForgeRuntime} from '../daemon/runtime.ts';
 import {linkReportReview} from '../verification/testing/qa-report-revision.ts';
 import {
@@ -1335,12 +1336,13 @@ if (!isSmoke && !app.requestSingleInstanceLock()) {
   });
 
   if (!isSmoke) {
-    const onPowerBoundary = (): void => {
+    const onPowerBoundary = (event: 'suspend' | 'resume'): void => {
+      recordWorkerPower(event);
       runtime?.eventLoopWatchdog.recordSuspend();
       activeRendererWatchdog?.recordSuspend();
     };
-    powerMonitor.on('suspend', onPowerBoundary);
-    powerMonitor.on('resume', onPowerBoundary);
+    powerMonitor.on('suspend', () => onPowerBoundary('suspend'));
+    powerMonitor.on('resume', () => onPowerBoundary('resume'));
   }
 
   app.on('web-contents-created', (_event, contents) => {

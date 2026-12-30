@@ -28,6 +28,7 @@ import {taskCardDigest, taskCheckFormat, taskOwnership} from './task-plan.ts';
 import {compactAcceptanceInstructions} from './compact-acceptance.ts';
 import {
   changedRepairTarget,
+  retainedReviewClause,
   reviewScope,
   staleContracts,
   reviewRoles,
@@ -3200,6 +3201,7 @@ export class SpecWorkflowService {
   ) {
     const pending = new Map(blockers.map(a => [a.id, a]));
     const carried = carriedTestObjections(wf);
+    let documents: ReturnType<typeof reviewDocuments> | undefined;
     let specificationApproved: boolean | undefined;
     const prefix = 'docs/changes/' + wf.changeId + '/';
     const work = new Map<
@@ -3359,6 +3361,26 @@ export class SpecWorkflowService {
       const evidence = active.join('\n');
       if (round.reviewStage === 'spec') {
         const named = active.filter(requestsAlignment);
+        if (
+          published &&
+          named.length &&
+          !wf.revisionDigest &&
+          ['technical', 'test', 'verification', 'boundary', 'risk'].includes(
+            contract.category,
+          ) &&
+          !/设计|规格|\b(?:design|spec(?:ification)?s?)\b/i.test(
+            [contract.fix, contract.closure, ...objections].join('\n'),
+          )
+        ) {
+          const target = retainedReviewClause(
+            wf,
+            finding,
+            named.join('\n'),
+            (documents ??= reviewDocuments(wf)),
+          );
+          if (target && job?.related.includes(target))
+            assign(target, finding.id, finding.annotationId);
+        }
         for (const d of round.baseline ?? []) {
           const rel = d.file.slice(prefix.length);
           if (
@@ -3392,7 +3414,7 @@ export class SpecWorkflowService {
     for (const b of blockers)
       if (!referenced.has(b.id)) assign(b.filePath, undefined, b.id);
     if (!wf.pendingAnnotationFreeze && wf.status === 'changes_requested')
-      for (const c of staleContracts(wf)) {
+      for (const c of staleContracts(wf, documents)) {
         const finding = wf.critiqueFindings.find(f => f.id === c.findingId);
         assign(
           c.file,

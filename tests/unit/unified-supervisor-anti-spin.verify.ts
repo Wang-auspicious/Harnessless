@@ -175,7 +175,7 @@ test('a delegated convention goes back to the team while contradictory product o
   }
 });
 
-test('verified author publications reach the independent review action beyond six coordinator replies and polling still stops', async t => {
+test('verified publications separated by diagnostic steps reach review, consecutive polling still stops', async t => {
   const root = mkdtempSync(join(tmpdir(), 'hl-planning-steps-'));
   const workspacePath = join(root, 'project');
   mkdirSync(workspacePath);
@@ -244,12 +244,13 @@ test('verified author publications reach the independent review action beyond si
         };
       },
     );
+    const inspected = new Set(['proposal.md']);
     t.mock.method(
       master.sessionRunner,
       'runCli',
       async (input: Parameters<typeof master.sessionRunner.runCli>[0]) => {
         const {botId, file} = next();
-        if (file) {
+        if (file && inspected.has(file)) {
           const reply = await callHostBridgeTool(
             input.hostBridge!,
             'thread_spawn',
@@ -268,6 +269,7 @@ test('verified author publications reach the independent review action beyond si
             JSON.stringify(reply).slice(0, 350),
           );
         } else {
+          if (file) inspected.add(file);
           await callHostBridgeTool(input.hostBridge!, 'spec_workflow_run', {
             action: 'status',
             workflowId: wf.id,

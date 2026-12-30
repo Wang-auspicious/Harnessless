@@ -818,6 +818,12 @@ test('ordered Node test extensions keep all earlier checks and bind later assert
     writers: ['1.2.1', '1.3.1'],
     assigned: ['AC-02'],
   });
+  assert.deepEqual(scoped(1)?.conditions, {
+    'AC-01': 'Reads a complete frame.',
+  });
+  assert.deepEqual(scoped(2)?.conditions, {
+    'AC-02': 'Round trip retains all fields.',
+  });
   assert.equal(scoped(2, criteria.slice(0, 1))?.sharedSuite, undefined);
   assert.equal(
     scoped(
@@ -1221,6 +1227,32 @@ test('a delivery manifest covers every declared suite without expanding the boot
     staleContracts(workflow, [dual[0]!, ...approved(final)]),
     [],
   );
+  const scriptLead =
+    '唯一 `package.json` 由首个模块创建并一次声明完整脚本。完整契约为：';
+  const design = manifest(
+    '唯一 `package.json` 在项目开始时声明完整脚本：',
+    {
+      ...full,
+      test: 'npm run test:unit && ' + browser,
+    },
+    true,
+  );
+  const shortened = manifest(scriptLead, {...full, 'test:unit': verify}, true);
+  const compareUpstream = (content: string) =>
+    staleContracts(workflow, [
+      {...dual[0]!, content},
+      ...approved(shortened),
+    ]).map(c => c.issue);
+  assert.match(
+    compareUpstream(design).join('\n'),
+    /STALE_CONTRACT.*test:unit.*tests\/ui.test.js/,
+  );
+  assert.deepEqual(compareUpstream('旧版示例：' + design), []);
+  assert.match(
+    check(shortened).join('\n'),
+    /STALE_CONTRACT.*test:unit.*tests\/ui.test.js/,
+  );
+  assert.deepEqual(check(manifest(scriptLead, full, true)), []);
   assert.deepEqual(
     staleContracts(workflow, [
       dual[0]!,

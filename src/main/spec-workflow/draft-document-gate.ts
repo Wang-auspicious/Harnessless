@@ -709,6 +709,47 @@ export function reviewResumePoint(
   }
 }
 
+function draftReads(
+  workflow: RequirementSpecWorkflow,
+  rel: string,
+  name: string,
+) {
+  if (rel === name || rel === 'proposal.md') return false;
+  if (name === 'test.md')
+    return (
+      !!workflow.acceptancePlan &&
+      (rel === 'tasks.md' || rel.startsWith('tasks/'))
+    );
+  if (rel === 'test.md') return true;
+  if (name.startsWith('tasks/')) return false;
+  if (name === 'tasks.md') return rel.startsWith('tasks/');
+  if (rel === 'prd.md')
+    return (
+      name === 'proposal.md' ||
+      (workflow.status === 'changes_requested' &&
+        (name === 'design.md' ||
+          name === 'spec.md' ||
+          name.startsWith('specs/')))
+    );
+  if (rel === 'design.md')
+    return (
+      ['proposal.md', 'prd.md', 'spec.md'].includes(name) ||
+      name.startsWith('specs/')
+    );
+  return true;
+}
+
+export function draftWritesOverlap(
+  workflow: RequirementSpecWorkflow,
+  left: string,
+  right: string,
+) {
+  const prefix = 'docs/changes/' + workflow.changeId + '/';
+  const a = left.slice(prefix.length);
+  const b = right.slice(prefix.length);
+  return a === b || draftReads(workflow, a, b) || draftReads(workflow, b, a);
+}
+
 export function draftInputs(workflow: RequirementSpecWorkflow, target: string) {
   const prefix = 'docs/changes/' + workflow.changeId + '/';
   const rel = target.slice(prefix.length);
@@ -739,32 +780,7 @@ export function draftInputs(workflow: RequirementSpecWorkflow, target: string) {
   }
   return reviewDocuments(
     workflow,
-    file => {
-      const name = file.slice(prefix.length);
-      if (file === target) return false;
-      if (name === 'test.md')
-        return (
-          !!workflow.acceptancePlan &&
-          (rel === 'tasks.md' || rel.startsWith('tasks/'))
-        );
-      if (rel === 'test.md') return true;
-      if (name.startsWith('tasks/')) return false;
-      if (name === 'tasks.md') return rel.startsWith('tasks/');
-      if (rel === 'prd.md')
-        return (
-          name === 'proposal.md' ||
-          (workflow.status === 'changes_requested' &&
-            (name === 'design.md' ||
-              name === 'spec.md' ||
-              name.startsWith('specs/')))
-        );
-      if (rel === 'design.md')
-        return (
-          ['proposal.md', 'prd.md', 'spec.md'].includes(name) ||
-          name.startsWith('specs/')
-        );
-      return true;
-    },
+    file => draftReads(workflow, rel, file.slice(prefix.length)),
     {trimForTaskStage: rel === 'test.md'},
   );
 }
@@ -1111,6 +1127,7 @@ export function pendingTaskRevision(
   const prefix = 'docs/changes/' + workflow.changeId + '/';
   const qa = target === prefix + 'test.md';
   if (!qa && !target.startsWith(prefix + 'tasks/')) return;
+  if (!currentSpecificationApproved(workflow)) return;
   for (const f of workflow.critiqueFindings) {
     if (f.severity !== 'blocking' || f.status !== 'open' || f.resolution)
       continue;

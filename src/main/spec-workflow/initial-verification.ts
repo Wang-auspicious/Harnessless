@@ -823,7 +823,7 @@ export function scriptContract(file: string, content: string) {
       }
       const {lead, body, closed, line} = section;
       if (
-        !/(?:精确|准确|固定)\s*(?:manifest\s*)?脚本(?:值)?(?:如下|为)|\bexact\s+scripts?\b|(?:scripts?\b|脚本).*(?:必须|精确|固定|一次性(?:定义|声明)|\b(?:must|shall|exact(?:ly)?)\b)|唯一\s*[\x60"“]?(?:manifest|package\.json).*(?:全部脚本|后续任务不得(?:重写|修改|改写)脚本)|package\.json.*(?:首模块|首卡|初始任务).*不得(?:重写|修改|改写).*(?:manifest|脚本)/i.test(
+        !/(?:精确|准确|固定)\s*(?:manifest\s*)?脚本(?:值)?(?:如下|为)|\bexact\s+scripts?\b|(?:scripts?\b|脚本).*(?:必须|精确|固定|一次性(?:定义|声明)|\b(?:must|shall|exact(?:ly)?)\b)|唯一\s*[\x60"“]?(?:manifest|package\.json).*(?:全部脚本|声明完整脚本|后续任务不得(?:重写|修改|改写)脚本)|package\.json.*(?:首模块|首卡|初始任务).*不得(?:重写|修改|改写).*(?:manifest|脚本)/i.test(
           lead,
         ) ||
         /示例|例如|可选|不必|无需|禁止|旧版|example|optional|deprecated|must not/i.test(
@@ -854,7 +854,12 @@ export function scriptContract(file: string, content: string) {
             ? scripts['test:unit'].replace(/ "([\w/.-]+)"(?= |$)/g, ' $1')
             : undefined;
         const e2e = scripts?.['test:e2e'];
-        if (scripts.test !== aggregateTest) {
+        // Compare the literal contract even when the second step names the runner directly.
+        const inlineBrowser =
+          typeof e2e === 'string' &&
+          scripts.test === 'npm run test:unit && ' + e2e &&
+          playwrightSuite(e2e);
+        if (scripts.test !== aggregateTest && !inlineBrowser) {
           if (
             typeof scripts.test === 'string' &&
             nodeTestFiles(scripts.test).length

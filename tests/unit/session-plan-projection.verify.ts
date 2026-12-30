@@ -1348,7 +1348,7 @@ test('a finished T1 task retains independent step receipts across a partial revi
     const dir = join(workspace, changeDir);
     mkdirSync(join(dir, 'tasks'), {recursive: true});
     const markdown = [
-      '- [ ] **T1** Clock <!-- id:T1 scope:clock.js -->',
+      '- [ ] **T1** Clock <!-- id:T1 scope:clock.js verify:node --test tests/clock.test.mjs -->',
       '- [ ] **T2** Display <!-- id:T2 deps:T1 scope:display.js -->',
     ].join('\n');
     writeFileSync(join(dir, 'tasks.md'), markdown);
@@ -1508,6 +1508,17 @@ test('a finished T1 task retains independent step receipts across a partial revi
       progress()?.integrated.map(t => t.id),
       ['T1'],
     );
+    event('frozen-integration', {
+      ...checkpoint,
+      taskTest: 'node --test tests/clock.test.mjs',
+    });
+    const tested = progress();
+    assert.equal(tested?.bindings[0]?.acceptance?.state, 'passed');
+    assert.deepEqual(
+      tested?.integrated.map(t => t.id),
+      ['T1'],
+    );
+    assert.equal(tested?.canDispatch, true);
     event('frozen-integration', {...checkpoint, candidate: 'd'.repeat(40)});
     assert.deepEqual(progress()?.integrated, []);
     assert.equal(nextNode(readPlan())?.action, 'execute');
