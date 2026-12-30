@@ -19,6 +19,7 @@
 </p>
 
 <p align="center">
+  <a href="#送审">送审</a> &middot;
   <a href="#product-film">Product Film</a> &middot;
   <a href="#features">Features</a> &middot;
   <a href="#workspace-in-action">Workspace in Action</a> &middot;
@@ -26,6 +27,33 @@
   <a href="#quick-start">Quick Start</a> &middot;
   <a href="#documentation">Documentation</a>
 </p>
+
+---
+
+## 送审
+
+本章节汇总《软件工程与项目实践》课程团队项目（第 3 组）的预答辩 PPT、产品宣传视频、平台核心工程笔记与复杂项目规格示例，所有送审材料均位于本仓库 [`./送审/`](./送审/) 目录下。
+
+### 1. 预答辩 PPT 与产品宣传视频
+
+- **预答辩 PPT（备注栏已内嵌逐页讲稿）**：[`./送审/Harnessless_架构设计与工程实践.pptx`](./送审/Harnessless_架构设计与工程实践.pptx)
+- **90 秒产品宣传视频（底部带简明字幕）**：[`./送审/Harnessless_宣传视频.mp4`](./送审/Harnessless_宣传视频.mp4)
+
+### 2. 案例项目短介及库链接
+
+1. **《数字黄宾虹》编年史料结构化与五屏水墨交互展厅（复杂长程全栈案例）**
+   - **项目短介**：以 637 页繁体中文《黄宾虹年谱》Word 原件与本地画作地图素材为唯一输入，通过 Harnessless 从零完成史料自然分页清洗（5,192 条编年事件、364 位历史人物）、人物与地理知识图谱构建、五屏宣纸水墨交互展厅及离线问答功能。全流程拆分为 10 个阶段、74 项隔离工作树任务，人工仅在静态原型确认、边界规则拍板与成品视觉微调 3 个节点介入，全部通过五层自动化验收。
+   - **案例项目仓库链接**：[`https://github.com/Wang-auspicious/hbh-test`](https://github.com/Wang-auspicious/hbh-test)（附本仓内精选 [OpenSpec 核心规格六件套](./送审/复杂项目示例-数字黄宾虹/)）
+2. **《四则运算在线练习系统（Arithmetic Studio）》端到端交付案例**
+   - **项目短介**：面向小学数学教学的在线出题、计时作答、错题订正与统计分析 Web 应用，完整经历多角色规格评审、隔离分支并行编码与浏览器实机回归验收。
+   - **交付归档链接**：[端到端交付记录与验收日志](./evidence/整项目交付记录/)
+
+### 3. 各辅助材料链接
+
+- **送审目录导读**：[`./送审/README.md`](./送审/README.md)
+- **多线程编排协议与 CLI 工程笔记**：[`./送审/工程笔记/orchestration.md`](./送审/工程笔记/orchestration.md) 及关联 [`./送审/工程笔记/orchestration/references/`](./送审/工程笔记/orchestration/references/)、[`./送审/工程笔记/harnessless-cli.md`](./送审/工程笔记/harnessless-cli.md)
+- **三阶段系统总体架构与机制细则**：[`./送审/工程笔记/architecture/architecture.md`](./送审/工程笔记/architecture/architecture.md)（含环境与角色基础层、需求规格冻结、多波次并发编排、写隔离实机验收及配图）
+- **复杂项目规格示例（《数字黄宾虹》核心六件套）**：[`./送审/复杂项目示例-数字黄宾虹/`](./送审/复杂项目示例-数字黄宾虹/)（含 `proposal.md`、`prd.md`、`design.md`、`spec.md`、`tasks.md`、`test.md`）
 
 ---
 
