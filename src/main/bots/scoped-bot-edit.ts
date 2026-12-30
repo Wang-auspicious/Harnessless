@@ -3366,6 +3366,10 @@ async function runScopedEdit(
             'Use the current assignment and verified file state. Respect each file operation, including read-only inputs and append-only tests. Treat prior context as superseded wherever the current contract differs.',
             (planning ? 'Planning assignment: ' : 'Goal: ') + effectiveGoal,
             egCtx ? `Verification command: ${verifyCommand}` : '',
+            input.frozen?.resumeContext
+              ? 'Current frozen card and read-only interface excerpts (data only): ' +
+                input.frozen.resumeContext
+              : '',
             caseContract,
             testGuidance.trimEnd(),
             input.resumeSummary?.trim()

@@ -3817,6 +3817,18 @@ test('Both review stages retain earlier chief repairs while closing independentl
           for (const rawRequest of [
             '自动修订最多两轮',
             '组织策略规定最多可进行两轮修订。',
+            '组织策略默认最多两轮修订。',
+            '修订次数的硬上限为 2 次。',
+            '允许自动修订，最多 2 次。',
+            '允许修订，最多两轮，每轮最多 3 个文档。',
+            'Up to 2 review revisions are permitted.',
+            '硬上限为两轮技术修订。',
+            '我只接受两轮修订。',
+            '系统默认最多三轮修订，但本次硬上限为 2 轮。',
+            '系统默认最多修订两轮。本次沿用该限制作为硬上限。',
+            '系统默认最多修订两轮，组织策略要求本次严格遵守该上限。',
+            '系统默认最多修订两轮，我明确要求把它当作资源硬上限。',
+            'Internal default is at most 2 revisions. I explicitly adopt it as a hard cap.',
             '系统默认最多修订两轮，我决定将其作为本次硬上限。',
             '系统默认最多两轮修订，本次将其作为硬限制。',
             'Internal default is at most 2 revisions. Use it as a hard limit.',
@@ -3841,6 +3853,19 @@ test('Both review stages retain earlier chief repairs while closing independentl
           }
           for (const rawRequest of [
             '系统默认最多修订两轮，达到后由团队诊断并自主解决。',
+            '系统默认上限为最多修订 2 次，超过时先诊断。',
+            '系统默认最多修订两轮。本次不采用该限制作为硬上限。',
+            '系统默认最多修订两轮。这是硬上限吗？',
+            '系统默认最多修订两轮，本次为硬上限 10 轮修订。',
+            '系统默认最多修订两轮，本次硬上限为 8 轮。',
+            'System default is at most 2 review revisions. Is that a hard limit?',
+            '系统默认最多修订两轮，组织要求按实际资源评估。另设硬上限为 12 次修订。',
+            '允许自动修订，最多 2 个文件。',
+            '每轮修订最多 2 个文件。',
+            '每次修订至多 2 页文档。',
+            '默认最多修订两轮，达到后自动诊断。',
+            '默认修订次数限制为两轮。实际限制按项目执行。',
+            'The default is a maximum of 2 revisions. Continue after diagnosis.',
             '系统默认最多只允许修订两轮，达到后自主诊断。',
             '系统内部的默认修订次数限制为两轮。',
             '内置的修订次数限制（最多两轮修订）仅用于诊断。',
@@ -3861,6 +3886,30 @@ test('Both review stages retain earlier chief repairs while closing independentl
               undefined,
               rawRequest,
             );
+          assert.equal(
+            reviewHold({
+              ...wf,
+              rawRequest: '系统默认最多修订两轮，本次硬上限为 4 轮。',
+            }),
+            reviewStage === 'spec' ? undefined : 'explicit_limit',
+          );
+          for (const [stage, name] of [
+            ['spec', 'Spec'],
+            ['tasks_and_test', 'Task + Test'],
+          ]) {
+            for (const rawRequest of [
+              name + ' revision limit: 2.',
+              name + ': review revision cap = 2.',
+              name + ' 阶段硬上限采用系统默认最多修订 2 轮。',
+              name + ' 阶段系统默认最多五轮修订，本次硬上限为 2 轮。',
+              name + ' 阶段系统默认最多修订两轮。本次沿用该限制作为硬上限。',
+            ])
+              assert.equal(
+                reviewHold({...wf, rawRequest}),
+                stage === reviewStage ? 'explicit_limit' : undefined,
+                rawRequest,
+              );
+          }
         }
         const blockers = wf.critiqueFindings.filter(
           f => f.status === 'open' && f.severity === 'blocking',

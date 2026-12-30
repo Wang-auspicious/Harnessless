@@ -35,6 +35,7 @@ import {
 import {compactDataBuild, compactInspectionTask} from './compact-acceptance.ts';
 import {isSafeRelativeFilePath} from './scoped-file-path.ts';
 import {projectFilesCurrent} from './local-task-files.ts';
+import {taskContractLines} from './inline-contracts.ts';
 
 export function earlierFrozenWork(
   db: DatabaseSync,
@@ -241,6 +242,7 @@ function compactTaskDocument(
   task: CompactTaskDescriptor,
   changeDir: string,
   maxBytes: number,
+  priority: ReadonlySet<string> | undefined,
 ): string {
   if (Buffer.byteLength(content) <= maxBytes) return content;
   const {frontmatter, sections} = splitMarkdownSections(content);
@@ -274,6 +276,9 @@ function compactTaskDocument(
   }
   const header =
     `[Compacted for Task ${task.id}; full read-only document on disk at ${changeDir}/${name}]\n` +
+    (priority?.size
+      ? 'Interface excerpts:\n' + [...priority].join('\n') + '\n\n'
+      : '') +
     frontmatter +
     (headings.length
       ? `Outline:\n${headings.slice(0, 40).join('\n')}\n\n`
@@ -281,7 +286,15 @@ function compactTaskDocument(
   let result = '';
   let remaining = maxBytes;
   const pool = matched.length ? matched : sections.slice(0, 3);
-  for (const chunk of [header, ...pool.map(block => block + '\n\n')]) {
+  const body = pool.map(block =>
+    priority
+      ? block
+          .split('\n')
+          .filter(line => !priority.has(line))
+          .join('\n')
+      : block,
+  );
+  for (const chunk of [header, ...body.map(block => block + '\n\n')]) {
     const bytes = Buffer.byteLength(chunk);
     if (bytes <= remaining) {
       result += chunk;
@@ -305,6 +318,7 @@ function compactFrozenDocuments(
   documents: readonly {readonly name: string; readonly content: string}[],
   task: CompactTaskDescriptor,
   changeDir: string,
+  contracts: ReadonlyMap<string, ReadonlySet<string>>,
 ): readonly {readonly name: string; readonly content: string}[] {
   const all = [{name: 'test.md', content: qa}, ...documents];
   const totalBytes = all.reduce(
@@ -320,6 +334,7 @@ function compactFrozenDocuments(
       task,
       changeDir,
       doc.name === 'prd.md' ? 5_000 : 9_000,
+      contracts.get(doc.name),
     ),
   }));
 }
@@ -510,6 +525,16 @@ export function frozenExecution(
       ? workflowTestPlan(wf, wf.userInput.sessionId)
       : undefined;
   const materializedOutputs = parseMaterializedOutputs(card, task.scope);
+  const contracts = taskContractLines(
+    documents,
+    card,
+    [...scope, ...(task.inputs ?? [])],
+    new Set(
+      rows.flatMap(row =>
+        task.deps.includes(row.id) ? (row.scope ?? []) : [],
+      ),
+    ),
+  );
   const rowMaterializedOutputs: Record<string, readonly string[]> = {};
   for (const row of rows) {
     if (!row.generated?.length) continue;
@@ -576,6 +601,14 @@ export function frozenExecution(
         ? fixedLoopbackPort(card, qa)
         : undefined,
     card,
+    resumeContext: JSON.stringify({
+      card,
+      changeDir: manifest.changeDir,
+      contracts: [...contracts].map(([name, lines]) => ({
+        name,
+        content: [...lines].join('\n'),
+      })),
+    }),
     context: JSON.stringify({
       userRequirements: wf.userInput ? userRequirements : undefined,
       card,
@@ -594,6 +627,7 @@ export function frozenExecution(
         documents,
         task,
         manifest.changeDir,
+        contracts,
       ),
     }),
   };

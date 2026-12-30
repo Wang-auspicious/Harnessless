@@ -780,6 +780,27 @@ test('recordExecutionReceipt(status=verified) checks tasks.md atomically with in
     const changeId = 'chg-checkbox-sync';
     existingChange(targetWs, changeId, ['Implement task A and task B']);
     const changeDir = join(targetWs, 'docs', 'changes', changeId);
+    const design = join(changeDir, 'design.md');
+    writeFileSync(
+      design,
+      [
+        readFileSync(design, 'utf8'),
+        '## REQ-01 background',
+        '编码边界'.repeat(3000),
+        '## Public API',
+        '| File | Exports |',
+        '| --- | --- |',
+        '| `src/a.mjs` | `createFrame() -> Frame[]` throws `FrameError` |',
+        '| `src/b.mjs` | `listAccounts() -> Account[]` |',
+        '## Legacy examples',
+        '- `Mode = "old"`',
+        '## Data contracts',
+        '- `Mode = "in" | "out"`',
+        '- `Frame = { mode: Mode, prior?: Frame }`',
+        '- `FrameError = { code: "RANGE" }`',
+        '- `Account = { name: string }`',
+      ].join('\n'),
+    );
     const tasksFile = join(changeDir, 'tasks.md');
     writeFileSync(
       tasksFile,
@@ -1056,6 +1077,11 @@ test('recordExecutionReceipt(status=verified) checks tasks.md atomically with in
       'node --test tests/b.test.mjs',
     );
     assert.equal(afterFrozenB.fingerprint, beforeFrozenB.fingerprint);
+    const consumer = JSON.parse(afterFrozenB.resumeContext).contracts[0]
+      .content;
+    assert.ok(consumer.includes('Account = { name: string }'));
+    assert.ok(consumer.includes('createFrame() -> Frame[]'));
+    assert.ok(consumer.includes('Mode = "in" | "out"'));
 
     // 5. P0-2: Checking an indented subtask AND uppercase [X] MUST NOT drift frozenExecution.fingerprint
     const checkedSub = service.markTaskChecked({
@@ -1108,6 +1134,17 @@ test('recordExecutionReceipt(status=verified) checks tasks.md atomically with in
     const documents: {name: string; content: string}[] = JSON.parse(
       beforeFrozen.context,
     ).documents;
+    const excerpt = documents.find(d => d.name === 'design.md')!.content;
+    assert.ok(excerpt.includes('createFrame() -> Frame[]'));
+    assert.ok(excerpt.includes('Frame = { mode: Mode, prior?: Frame }'));
+    assert.ok(excerpt.includes('Mode = "in" | "out"'));
+    assert.ok(excerpt.includes('FrameError = { code: "RANGE" }'));
+    assert.doesNotMatch(excerpt, /Account =|Mode = "old"|\uFFFD/);
+    assert.ok(Buffer.byteLength(excerpt) <= 9000);
+    const resumed = JSON.parse(beforeFrozen.resumeContext);
+    assert.equal(resumed.card, beforeFrozen.card);
+    assert.ok(resumed.contracts[0].content.includes('Mode = "in" | "out"'));
+    assert.doesNotMatch(resumed.contracts[0].content, /Account =|Mode = "old"/);
     assert.deepEqual(
       documents.filter(d => d.name === 'spec.md'),
       [{name: 'spec.md', content: readFileSync(rootSpec, 'utf8')}],
