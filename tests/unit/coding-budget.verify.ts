@@ -1141,6 +1141,14 @@ test('transient CLI connection errors classify as infrastructure instead of manu
     classifyFailure('fetch failed: ECONNREFUSED', false),
     'infrastructure',
   );
+  for (const prefix of ['codex: ', 'PROVIDER_FAILURE: ']) {
+    const failure = classifyFailure(
+      prefix + 'Codex app-server hard ceiling exceeded',
+      false,
+    );
+    assert.equal(failure, 'blocked');
+    assert.equal(recoveryStep(failure, '', false), null);
+  }
 });
 
 test('protocol evidence enables one focused correction after parsing advances, never an identical third failure', () => {
