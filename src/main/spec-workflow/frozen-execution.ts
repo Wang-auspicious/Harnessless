@@ -33,7 +33,7 @@ import {
   orderedNodeTestOwners,
 } from './initial-verification.ts';
 import {compactDataBuild, compactInspectionTask} from './compact-acceptance.ts';
-import {isSafeRelativeFilePath} from './scoped-file-path.ts';
+import {dependencySource, isSafeRelativeFilePath} from './scoped-file-path.ts';
 import {projectFilesCurrent} from './local-task-files.ts';
 import {taskContractLines} from './inline-contracts.ts';
 
@@ -525,14 +525,15 @@ export function frozenExecution(
       ? workflowTestPlan(wf, wf.userInput.sessionId)
       : undefined;
   const materializedOutputs = parseMaterializedOutputs(card, task.scope);
+  const upstream = new Map(rows.map(row => [row.id, row.scope]));
   const contracts = taskContractLines(
     documents,
     card,
     [...scope, ...(task.inputs ?? [])],
     new Set(
-      rows.flatMap(row =>
-        task.deps.includes(row.id) ? (row.scope ?? []) : [],
-      ),
+      [...dependencies]
+        .flatMap(id => upstream.get(id) ?? [])
+        .filter(file => dependencySource(file, task.inputs)),
     ),
   );
   const rowMaterializedOutputs: Record<string, readonly string[]> = {};

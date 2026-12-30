@@ -81,6 +81,8 @@ import {isConfiguredVerifyCommand} from '../../shared/repository-verification.ts
 import type {ScopedEditReceipt} from '../../shared/scoped-edit-receipt.ts';
 import type {VerifiedEngineeringEdit} from '../../shared/workspace-suite-types.ts';
 import type {ModelGatewayEngine} from '../providers/model-gateway.ts';
+import {ModelGatewayCallError} from '../providers/gateway-resilience.ts';
+import {isHardCeilingFailure} from '../../shared/turn-notice-classifier.ts';
 import {parseThreadModelLabel} from '../providers/flexible-model-resolver.ts';
 import {
   benchmarkModelLocked,
@@ -319,6 +321,7 @@ export function validateScopedWorkerSessionPersistence(input: {
 }
 
 function isScopedResumeFailureReason(reason: string): boolean {
+  if (isHardCeilingFailure(undefined, reason)) return false;
   return /thread\/resume|rollout|Codex did not open|This Codex thread uses|failed to (?:load|open|resume|find)[^\n]*(?:thread|session|rollout)|(?:thread|session)[^\n]*(?:not found|missing|does not exist|expired|invalid|corrupt)|no (?:saved |existing )?(?:thread|session|rollout)/i.test(
     reason,
   );
@@ -1877,6 +1880,7 @@ interface ScopedEditInput {
   readonly worktreesRoot: string;
   readonly repo: RepositoryEntry;
   readonly frozen?: FrozenExecution;
+  readonly frozenProposalBase?: string;
   readonly originalTests?: readonly {
     file: string;
     content: string;
@@ -2639,9 +2643,25 @@ async function runScopedEdit(
         paths.length === 1
           ? draftTextRevision(input.draftSources, paths[0]!, unpublishedTest)
           : undefined));
-    // Playwright artifacts live outside the edit scope. Schema-bound revisions use the host's exact baseline.
+    const newFrozenModule =
+      input.frozenProposalBase === baseCommit &&
+      !!input.frozen?.taskTest &&
+      !input.frozen.task.generated?.length &&
+      !captureOutputs.length &&
+      !legacyVisual &&
+      !input.frozen.migration &&
+      !input.frozen.inheritedSuite &&
+      !input.repair &&
+      !previous &&
+      !activeProviderSessionId &&
+      !input.executionGroupContext &&
+      !suppliedSources &&
+      !migrations.size &&
+      paths.every(file => sources.get(file) === null);
+    // The host already has the complete baseline for a new module and runs its checks.
     const useNativeWorktreeTools = Boolean(
       allowCli &&
+      !newFrozenModule &&
       !input.newTaskPlan &&
       !newTest &&
       !revision &&
@@ -2793,6 +2813,9 @@ async function runScopedEdit(
                 phase,
                 hardCeilingMs,
                 baseCommit,
+                ...(newFrozenModule
+                  ? {proposalReason: 'new_frozen_module'}
+                  : {}),
                 skill,
                 skillIncluded: effectivePrompt.startsWith(skill + '\n'),
                 skillTruncated: false,
@@ -2807,7 +2830,7 @@ async function runScopedEdit(
             : undefined;
         input.onExchange?.('worker-request', effectivePrompt, undefined, call);
         let retries = 0;
-        const reply = await gateway.invokeAgentModel({
+        const request: Parameters<typeof gateway.invokeAgentModel>[0] = {
           onRetry: () => {
             retries++;
           },
@@ -2815,8 +2838,12 @@ async function runScopedEdit(
           onWebFetch: input.onWebFetch,
           agentId,
           allowCli,
-          ...(input.hostBridge ? {hostBridge: input.hostBridge} : {}),
-          ...(input.extraEnv ? {extraEnv: input.extraEnv} : {}),
+          ...(input.hostBridge && !newFrozenModule
+            ? {hostBridge: input.hostBridge}
+            : {}),
+          ...(input.extraEnv && !newFrozenModule
+            ? {extraEnv: input.extraEnv}
+            : {}),
           ...(useNativeWorktreeTools
             ? {
                 cwd: worktree.worktreePath,
@@ -2867,7 +2894,34 @@ async function runScopedEdit(
                 : {}),
           systemPrompt: activeSystemPrompt,
           userPrompt: effectivePrompt,
-        });
+        };
+        let reply;
+        try {
+          reply = await gateway.invokeAgentModel(request);
+          if (isHardCeilingFailure(undefined, reply.error))
+            throw Error(reply.error);
+          if (reply.notice?.errorType === 'hard_ceiling_timeout')
+            throw new ModelGatewayCallError(reply.notice);
+        } catch (error) {
+          const message =
+            error instanceof Error ? error.message : String(error);
+          const ceiling = isHardCeilingFailure(
+            error instanceof ModelGatewayCallError
+              ? error.notice.errorType
+              : undefined,
+            message,
+          );
+          if (call)
+            input.onExchange?.('worker-provider-failure', '', undefined, {
+              ...call,
+              retries,
+              elapsedMs: Date.now() - started,
+              error: ceiling ? 'hard_ceiling_timeout' : 'PROVIDER_FAILURE',
+            });
+          if (ceiling && !isHardCeilingFailure(undefined, message))
+            throw Error('Worker hard ceiling exceeded', {cause: error});
+          throw error;
+        }
         if (reply.text || call)
           input.onExchange?.(
             reply.error || reply.mode === 'local-deterministic'
@@ -3400,7 +3454,7 @@ async function runScopedEdit(
             .join('\n')
         : undefined;
     const isTransientProposalGlitch = (reason: string): boolean =>
-      !/hard ceiling exceeded/i.test(reason) &&
+      !isHardCeilingFailure(undefined, reason) &&
       /(empty response|timed out|timeout|econnreset|etimedout|502|503|504|429|rate limit|overloaded|socket hang up)/i.test(
         reason,
       );

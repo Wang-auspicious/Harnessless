@@ -525,6 +525,18 @@ test('chief threads use real worktrees and PTYs, restrict writes, and advance on
       "SELECT count(*) n FROM chief_thread_events WHERE kind='worker-failed' AND thread_id=?",
     );
     assert.equal(failed.get(initial.id)?.n, 1);
+    const interrupted = runtime.store.db
+      .prepare(
+        `SELECT json_extract(r.data_json,'$.receipt.error') AS reason
+         FROM chief_thread_events r JOIN chief_thread_events q
+           ON q.thread_id=r.thread_id AND q.kind='worker-request' AND q.id<r.id
+          AND json_extract(q.data_json,'$.workerId')=json_extract(r.data_json,'$.workerId')
+          AND json_extract(q.data_json,'$.receipt.promptHash')=json_extract(r.data_json,'$.receipt.promptHash')
+         WHERE r.thread_id=? AND r.kind='worker-provider-failure'
+         ORDER BY r.id DESC LIMIT 1`,
+      )
+      .get(initial.id);
+    assert.equal(interrupted?.reason, 'hard_ceiling_timeout');
     const held = () =>
       draftWriterCeiling(runtime.store.db, workflow, draft.targetFiles[0]!);
     assert.equal(held()?.threadId, initial.id);

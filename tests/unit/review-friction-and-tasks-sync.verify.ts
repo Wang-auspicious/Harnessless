@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 import {mkdirSync, mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
 import {rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -7,6 +8,9 @@ import {DatabaseSync} from 'node:sqlite';
 import test from 'node:test';
 import {BotGroupRuntime} from '../../src/main/bots/bot-group-runtime.ts';
 import {BotWorkspaceStore} from '../../src/main/bots/bot-workspace.ts';
+import {executeScopedBotEdit} from '../../src/main/bots/scoped-bot-edit.ts';
+import {GitWorktreeManager} from '../../src/main/git/git-worktree.ts';
+import {SandboxProcessRunner} from '../../src/main/verification/sandbox/process-runner.ts';
 import {
   annotationProtocol,
   listDocAnnotations,
@@ -24,6 +28,95 @@ import type {DocReviewAnnotation} from '../../src/shared/doc-review-annotations.
 import type {SpecCritiqueFinding} from '../../src/shared/spec-workflow.ts';
 import type {EngineeringTaskRecord} from '../../src/shared/workspace-suite-types.ts';
 import {existingChange} from './existing-change.ts';
+
+async function checkNewModule(
+  frozen: ReturnType<typeof frozenExecution>,
+  localPath: string,
+  scratch: string,
+) {
+  const git = (...args: string[]) =>
+    execFileSync('git', args, {
+      cwd: localPath,
+      windowsHide: true,
+      encoding: 'utf8',
+      timeout: 10000,
+    }).trim();
+  git('init', '-q');
+  git('config', 'user.email', 'bot@example.test');
+  git('config', 'user.name', 'Test Bot');
+  git('add', 'src', 'tests', 'package.json');
+  git('commit', '-qm', 'baseline');
+  const base = git('rev-parse', 'HEAD');
+  const repo = {
+    id: 'sync-demo',
+    hubId: 'hub',
+    name: 'sync-demo',
+    tier: 'service' as const,
+    localPath,
+    defaultBranch: 'main',
+    verifyCommand: 'node --test tests/c.test.mjs',
+    verifyCommandRevision: 1,
+    contractSummary: '',
+    boundedContext: '',
+    lastHumanInteractionAt: new Date().toISOString(),
+    spacedReviewCount: 0,
+    createdAt: new Date().toISOString(),
+  };
+  const runner = new SandboxProcessRunner();
+  const source =
+    "import {b} from './b.mjs';\nexport const display = () => String(b);\n";
+  const check = [
+    "import test from 'node:test';",
+    "import assert from 'node:assert/strict';",
+    "import {display} from '../src/c.mjs';",
+    "test('uses upstream value', () => { assert.equal(display(), '2'); });",
+    '',
+  ].join('\n');
+  const result = await executeScopedBotEdit({
+    frozen,
+    frozenProposalBase: base,
+    initialTestStillCurrent: () => true,
+    repo,
+    currentRepository: () => repo,
+    worktrees: new GitWorktreeManager(runner),
+    runner,
+    worktreesRoot: join(scratch, 'worktrees'),
+    agentId: 'core-builder',
+    threadId: 'wk-new-module',
+    goal: 'Display the value from b',
+    paths: frozen.task.scope!,
+    context: frozen.context + '\n' + git('show', 'HEAD:src/b.mjs'),
+    isEn: true,
+    allowCli: true,
+    record: () => {},
+    gateway: {
+      invokeAgentModel: async input => {
+        assert.ok(input.toolFree && !input.enableTools && !input.hostBridge);
+        assert.ok(input.userPrompt.includes('export const b = 2;'));
+        return {
+          mode: 'live-cli',
+          providerName: 'codex',
+          modelLabel: 'codex · gpt-6-luna',
+          attestedModel: 'gpt-6-luna',
+          text: JSON.stringify([
+            {path: 'src/c.mjs', content: source},
+            {path: 'tests/c.test.mjs', content: check},
+          ]),
+        };
+      },
+    },
+  });
+  assert.equal(result.status, 'done', result.content);
+  assert.equal(result.artifact.verification.exitCode, 0);
+  assert.match(result.artifact.verification.output, /uses upstream value/);
+  const commit = result.artifact.commitSha;
+  assert.equal(git('show', commit + ':src/c.mjs'), source.trim());
+  assert.equal(git('show', commit + ':tests/c.test.mjs'), check.trim());
+  assert.equal(
+    git('rev-parse', commit + ':src/b.mjs'),
+    git('rev-parse', base + ':src/b.mjs'),
+  );
+}
 
 function createMemoryTaskAdapter(): TaskProjectionAdapter {
   const tasks: EngineeringTaskRecord[] = [];
@@ -778,7 +871,8 @@ test('recordExecutionReceipt(status=verified) checks tasks.md atomically with in
   const db = new DatabaseSync(':memory:');
   try {
     const changeId = 'chg-checkbox-sync';
-    existingChange(targetWs, changeId, ['Implement task A and task B']);
+    const request = 'Implement three linked modules A, B and C';
+    existingChange(targetWs, changeId, [request]);
     const changeDir = join(targetWs, 'docs', 'changes', changeId);
     const design = join(changeDir, 'design.md');
     writeFileSync(
@@ -792,6 +886,8 @@ test('recordExecutionReceipt(status=verified) checks tasks.md atomically with in
         '| --- | --- |',
         '| `src/a.mjs` | `createFrame() -> Frame[]` throws `FrameError` |',
         '| `src/b.mjs` | `listAccounts() -> Account[]` |',
+        '| `tests/a.test.mjs` | `privateFixture() -> Fixture` |',
+        '| `src/c.mjs` | `display() -> string` |',
         '## Legacy examples',
         '- `Mode = "old"`',
         '## Data contracts',
@@ -822,49 +918,34 @@ test('recordExecutionReceipt(status=verified) checks tasks.md atomically with in
         '  - [ ] **1.2.1.1** Export helper a <!-- id:1.2.1.1 parent:1.2.1 deps:- owner:core-builder req:REQ-01 -->',
         '- [ ] **Task 1.2.2** Build module B <!-- id:1.2.2 parent:- deps:1.2.1 owner:core-builder scope:src/b.mjs,tests/b.test.mjs req:REQ-01 spec:tasks/Task-1.2.2.md cp:cp-1.2.2 verify:node --test tests/b.test.mjs -->',
         '  - Export helper b',
+        '- [ ] **Task 1.2.3** Build module C <!-- id:1.2.3 parent:- deps:1.2.2 owner:core-builder scope:src/c.mjs,tests/c.test.mjs req:REQ-01 spec:tasks/Task-1.2.3.md cp:cp-1.2.3 verify:node --test tests/c.test.mjs -->',
+        '  - Display the result',
         '',
       ].join('\n'),
       'utf8',
     );
     mkdirSync(join(changeDir, 'tasks'), {recursive: true});
-    writeFileSync(
-      join(changeDir, 'tasks', 'Task-1.2.1.md'),
-      [
-        '---',
-        'id: task-1-2-1',
-        'project: sync-demo',
-        'type: other',
-        'version: 1.0.0',
-        'depends_on:',
-        '  - tasks@1.0.0',
-        'updated_at: 2026-12-23',
-        '---',
-        '# Task 1.2.1 (REQ-01)',
-        '## 完成校验命令',
-        'node --test tests/a.test.mjs',
-        '',
-      ].join('\n'),
-      'utf8',
-    );
-    writeFileSync(
-      join(changeDir, 'tasks', 'Task-1.2.2.md'),
-      [
-        '---',
-        'id: task-1-2-2',
-        'project: sync-demo',
-        'type: other',
-        'version: 1.0.0',
-        'depends_on:',
-        '  - tasks@1.0.0',
-        'updated_at: 2026-12-23',
-        '---',
-        '# Task 1.2.2 (REQ-01)',
-        '## 完成校验命令',
-        'node --test tests/b.test.mjs',
-        '',
-      ].join('\n'),
-      'utf8',
-    );
+    for (const [i, name] of ['a', 'b', 'c'].entries()) {
+      writeFileSync(
+        join(changeDir, 'tasks', `Task-1.2.${i + 1}.md`),
+        [
+          '---',
+          `id: task-1-2-${i + 1}`,
+          'project: sync-demo',
+          'type: other',
+          'version: 1.0.0',
+          'depends_on:',
+          '  - tasks@1.0.0',
+          'updated_at: 2026-12-23',
+          '---',
+          `# Task 1.2.${i + 1} (REQ-01)`,
+          '## 完成校验命令',
+          `node --test tests/${name}.test.mjs`,
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+    }
     writeFileSync(
       join(changeDir, 'test.md'),
       [
@@ -885,6 +966,7 @@ test('recordExecutionReceipt(status=verified) checks tasks.md atomically with in
         'REQ-01',
         '- `node --test tests/a.test.mjs`',
         '- `node --test tests/b.test.mjs`',
+        '- `node --test tests/c.test.mjs`',
         '',
       ].join('\n'),
       'utf8',
@@ -952,7 +1034,7 @@ test('recordExecutionReceipt(status=verified) checks tasks.md atomically with in
     const wf = await service.startWorkflow({
       workspacePath: targetWs,
       changeId,
-      rawRequest: 'Implement task A and task B',
+      rawRequest: request,
     });
     await service.runBotGroupReview(wf.id, {reviewStage: 'spec'});
     await service.runBotGroupReview(wf.id, {reviewStage: 'tasks_and_test'});
@@ -960,7 +1042,7 @@ test('recordExecutionReceipt(status=verified) checks tasks.md atomically with in
     service.freezeWorkflow(wf.id);
 
     const handoff = service.handoffToTasks(wf.id, adapter);
-    assert.equal(handoff.tasks.length, 2);
+    assert.equal(handoff.tasks.length, 3);
     const taskA = handoff.tasks[0]!;
     const taskB = handoff.tasks[1]!;
 
@@ -1082,6 +1164,23 @@ test('recordExecutionReceipt(status=verified) checks tasks.md atomically with in
     assert.ok(consumer.includes('Account = { name: string }'));
     assert.ok(consumer.includes('createFrame() -> Frame[]'));
     assert.ok(consumer.includes('Mode = "in" | "out"'));
+    const display = frozenExecution(
+      service.getWorkflow(wf.id),
+      handoff.tasks[2]!.id,
+      ['src/c.mjs', 'tests/c.test.mjs'],
+    );
+    assert.deepEqual(display.task.scope, ['src/c.mjs', 'tests/c.test.mjs']);
+    for (const doc of [
+      JSON.parse(display.resumeContext).contracts[0].content,
+      JSON.parse(display.context).documents.find(
+        (d: {name: string}) => d.name === 'design.md',
+      ).content,
+    ]) {
+      assert.ok(doc.includes('Mode = "in" | "out"'));
+      assert.ok(doc.includes('listAccounts() -> Account[]'));
+      assert.ok(!doc.includes('privateFixture()'));
+    }
+    await checkNewModule(display, targetWs, scratch);
 
     // 5. P0-2: Checking an indented subtask AND uppercase [X] MUST NOT drift frozenExecution.fingerprint
     const checkedSub = service.markTaskChecked({

@@ -3415,6 +3415,7 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
     let originalTests: Awaited<
       ReturnType<typeof frozenSources>
     >['originalTestsForMigration'] = [];
+    let frozenProposalBase: string | undefined;
     const draftHistory = failedDraft(thread, frozen, head, writeScope, repo);
     const {saved, lastFailure} = draftHistory;
     const continuation = repair?.system?.testExtension?.continuation;
@@ -3714,6 +3715,17 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
         repair?.system?.reason,
       );
       originalTests = snapshot.originalTestsForMigration;
+      if (
+        !repair &&
+        !previous &&
+        !lastFailure &&
+        !snapshot.missing.length &&
+        [...frozen.dependencies].every(id => state.done.has(id)) &&
+        (frozen.task.inputs ?? []).every(file =>
+          snapshot.sources.some(s => s.readOnly && s.file === file),
+        )
+      )
+        frozenProposalBase = snapshot.base;
       inherited.push(
         'Host read-only dependencies (never edit): ' +
           JSON.stringify({
@@ -4469,6 +4481,9 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
                         }
                       : undefined,
                   frozen,
+                  frozenProposalBase: predecessor
+                    ? undefined
+                    : frozenProposalBase,
                   originalTests,
                   missingContext: frozen
                     ? async reason => {
@@ -7326,10 +7341,7 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
                 task: budget.remaining.task,
               }
             : null,
-          canAutoContinue:
-            budget?.reason !== 'RESOURCE_LIMIT' &&
-            budget?.reason !== 'REVISION_LIMIT' &&
-            failOutcome !== 'circuit_broken',
+          canAutoContinue: !budget?.reason && failOutcome !== 'circuit_broken',
           transcriptRef: {
             sessionFile: threadSession?.transcript_path ?? null,
             providerSessionId: threadSession?.provider_session_id ?? null,

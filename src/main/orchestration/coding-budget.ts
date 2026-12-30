@@ -11,6 +11,7 @@ import type {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
 import {sha256Canonical} from '../core/canonical-json.ts';
 import {mentionsFile} from '../spec-workflow/local-task-files.ts';
+import {isHardCeilingFailure} from '../../shared/turn-notice-classifier.ts';
 
 export type FrozenCard = {
   repo: string;
@@ -33,6 +34,7 @@ export function classifyFailure(
   error: string,
   verified: boolean,
 ): FailureClass {
+  if (!verified && isHardCeilingFailure(undefined, error)) return 'blocked';
   if (/NO_PROGRESS|ANCHOR_MISMATCH/.test(error) && !verified) return 'edit';
   if (verified) return 'verification';
   if (error.startsWith('TEST_QUALITY: ')) return 'protocol';

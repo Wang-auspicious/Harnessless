@@ -6,9 +6,10 @@ import {
   earlierFrozenWork,
   type FrozenExecution,
 } from '../spec-workflow/frozen-execution.ts';
-import {isSafeRelativeFilePath} from '../spec-workflow/scoped-file-path.ts';
-import {isProtectedVerificationPath} from '../verification/write-isolation-and-risk.ts';
+import {dependencySource} from '../spec-workflow/scoped-file-path.ts';
 import {createHash} from 'node:crypto';
+
+export {dependencySource};
 
 export function priorFrozenDraft(
   store: ForgeStore,
@@ -89,21 +90,6 @@ export function advanceRepairBase(
         'UPDATE chief_threads SET base_commit=? WHERE id=? AND base_commit=? AND dispatch_id=?',
       )
       .run(expected, threadId, previous, dispatchId).changes === 1
-  );
-}
-
-export function dependencySource(file: string, inputs?: readonly string[]) {
-  return (
-    isSafeRelativeFilePath(file) &&
-    !isProtectedVerificationPath(file) &&
-    !/(?:^|\/)\.|(?:secret|credential|private[-_]?key|token|password|(?:^|\/)(?:tests?|fixtures?|evidence|__tests__)(?:\/|$))|\.(?:test|spec)\./i.test(
-      file,
-    ) &&
-    ((inputs?.includes(file) === true &&
-      /^[\w-]+\.(?:[cm]?[jt]sx?|html|css)$/.test(file)) ||
-      /^(?:index\.html|package\.json|server\.[cm]?js|(?:src|public)\/.+\.(?:[cm]?[jt]sx?|html|css|vue|svelte|py|rs|go|java))$/.test(
-        file,
-      ))
   );
 }
 

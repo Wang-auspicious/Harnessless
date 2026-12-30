@@ -815,6 +815,33 @@ test('engineering scoped edit persists providerSessionId to chief_threads and re
         };
       },
     };
+    await assert.rejects(
+      executeScopedBotEdit({
+        gateway: {
+          invokeAgentModel: async input => {
+            if (!input.resumeSessionId) return gateway2.invokeAgentModel(input);
+            throw Error(
+              'thread/resume: Codex app-server hard ceiling exceeded',
+            );
+          },
+        },
+        worktrees,
+        runner,
+        worktreesRoot,
+        repo,
+        currentRepository: () => repo,
+        agentId: 'core-builder',
+        threadId: 'wk-hard-ceiling',
+        goal: 'Change value to 3',
+        paths: ['app.mjs'],
+        context: bigSpecContext,
+        resumeSessionId: resumeId,
+        isEn: true,
+        allowCli: true,
+        record: () => {},
+      }),
+      /hard ceiling exceeded/,
+    );
     const secondResult = await executeScopedBotEdit({
       gateway: gateway2,
       worktrees,
