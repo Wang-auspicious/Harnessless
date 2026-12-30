@@ -29,7 +29,7 @@ export function taskContractLines(
 ) {
   type SourceLine = {file: string; line: string};
   const index = new Map<string, SourceLine[]>();
-  const upstream: SourceLine[] = [];
+  const upstream = new Map<string, SourceLine[]>();
   const selected = new Map<string, Set<string>>();
   const used = new Map<string, number>();
   const references = new Set<string>();
@@ -76,7 +76,11 @@ export function taskContractLines(
       const owner = /^\s*\|\s*`(?:\.\/)?([^`]+\.\w+)`\s*\|/.exec(line)?.[1];
       if (owner) {
         if (paths.has(owner)) include(name, line);
-        else if (dependencies.has(owner)) upstream.push({file: name, line});
+        else if (dependencies.has(owner)) {
+          const entries = upstream.get(owner) ?? [];
+          entries.push({file: name, line});
+          upstream.set(owner, entries);
+        }
         continue;
       }
       const symbols = new Set(declarations(line).keys());
@@ -100,7 +104,9 @@ export function taskContractLines(
     references.clear();
   };
   resolve();
-  for (const {file, line} of upstream) include(file, line);
+  for (const path of dependencies) {
+    for (const {file, line} of upstream.get(path) ?? []) include(file, line);
+  }
   resolve();
   return selected;
 }
