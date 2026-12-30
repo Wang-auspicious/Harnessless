@@ -955,6 +955,27 @@ function routineOperation(
         )
           return false;
       }
+      const grant =
+        typeof row.orca_task_id === 'string' &&
+        typeof row.dispatch_id === 'string' &&
+        store.db
+          .prepare(
+            `SELECT grant_reason, failure FROM orch_coding_budget WHERE dispatch=? AND task=? AND project=?
+               AND workflow=? AND card=? AND fingerprint=? AND owner=?
+               AND (grant_reason='progress' OR (?=1 AND grant_reason='task_limit'
+                 AND failure='context' AND candidate IS NULL AND tree IS NULL))
+               AND length(trim(grant_detail))>0`,
+          )
+          .get(
+            row.dispatch_id,
+            row.orca_task_id,
+            session.repoId,
+            plan.workflowId,
+            plan.taskId,
+            plan.fingerprint,
+            row.bot_id,
+            repair?.failures?.length ? 1 : 0,
+          );
       if (
         attempts.length >= 3 &&
         attempts
@@ -964,28 +985,7 @@ function routineOperation(
               a.kind === 'worker-failed' &&
               (!a.worker || !store.v4.getScopedEditReceipt(String(a.worker))),
           ) &&
-        !(
-          row.orca_task_id &&
-          row.dispatch_id &&
-          store.db
-            .prepare(
-              `SELECT 1 FROM orch_coding_budget WHERE dispatch=? AND task=? AND project=?
-               AND workflow=? AND card=? AND fingerprint=? AND owner=?
-               AND (grant_reason='progress' OR (?=1 AND grant_reason='task_limit'
-                 AND failure='context' AND candidate IS NULL AND tree IS NULL))
-               AND length(trim(grant_detail))>0`,
-            )
-            .get(
-              row.dispatch_id,
-              row.orca_task_id,
-              session.repoId,
-              plan.workflowId,
-              plan.taskId,
-              plan.fingerprint,
-              row.bot_id,
-              repair?.failures?.length ? 1 : 0,
-            )
-        ) &&
+        !grant &&
         !(
           tool === 'thread_resume' &&
           typeof row.dispatch_id === 'string' &&
@@ -1000,8 +1000,26 @@ function routineOperation(
             'SELECT 1 FROM chief_heartbeat_threads WHERE id=? AND consecutive>=2',
           )
           .get(threadId)
-      )
-        return false;
+      ) {
+        if (
+          tool !== 'thread_resume' ||
+          typeof row.dispatch_id !== 'string' ||
+          !grant ||
+          grant.grant_reason !== 'progress' ||
+          grant.failure !== 'blocked' ||
+          !store.db
+            .prepare(
+              `SELECT 1 FROM chief_thread_events e
+               WHERE e.thread_id=? AND e.kind='budget-authorized'
+               AND json_extract(e.data_json,'$.dispatch')=?
+               AND json_extract(e.data_json,'$.via')='ui-grant'
+               AND e.id > (SELECT MAX(id) FROM chief_thread_events WHERE thread_id=? AND kind='worker-failed'
+                 AND json_extract(data_json,'$.dispatchId')=?)`,
+            )
+            .get(threadId, row.dispatch_id, threadId, row.dispatch_id)
+        )
+          return false;
+      }
       const active = store.db
         .prepare(
           "SELECT scope_json FROM chief_threads WHERE repo_id=? AND id<>? AND (operation IS NOT NULL OR status IN ('running','starting','queued'))",

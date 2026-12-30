@@ -165,27 +165,41 @@ export function scopedTestCases(
       sharedSuite: {writers: owners.map(task => task.id), assigned: own},
     };
   };
-  return [...suites].flatMap(([key, suite]) =>
-    (suite.framework === 'node' ||
-      suite.framework === 'playwright' ||
-      suite.framework === 'pytest') &&
-    suite.files.length &&
-    suite.files.every(file => scope.includes(file) && files.includes(file)) &&
-    Object.keys(suite.acceptanceCases).length
-      ? [
-          {
-            key,
-            files: suite.files,
-            ...casesFor(
-              suite.framework === 'node' && suite.files.length === 1
-                ? suite.files[0]
-                : undefined,
-              suite.acceptanceCases,
-            ),
-          },
-        ]
-      : [],
-  );
+  return [...suites].flatMap(([key, suite]) => {
+    if (
+      !['node', 'playwright', 'pytest'].includes(suite.framework) ||
+      !suite.files.length ||
+      !suite.files.every(
+        file => scope.includes(file) && files.includes(file),
+      ) ||
+      !Object.keys(suite.acceptanceCases).length
+    )
+      return [];
+    const selected = casesFor(
+      suite.framework === 'node' && suite.files.length === 1
+        ? suite.files[0]
+        : undefined,
+      suite.acceptanceCases,
+    );
+    const conditions = binding?.criteria.filter(
+      c =>
+        c.taskId === binding.task.id &&
+        binding.task.reqIds.includes(c.requirementId) &&
+        Object.hasOwn(selected.acceptanceCases, c.id),
+    );
+    return [
+      {
+        key,
+        files: suite.files,
+        ...selected,
+        ...(conditions?.length && {
+          conditions: Object.fromEntries(
+            conditions.map(c => [c.id, c.condition]),
+          ),
+        }),
+      },
+    ];
+  });
 }
 
 function splitMarkdownSections(content: string): {
@@ -259,25 +273,27 @@ function compactTaskDocument(
     }
   }
   const header =
-    frontmatter +
     `[Compacted for Task ${task.id}; full read-only document on disk at ${changeDir}/${name}]\n` +
+    frontmatter +
     (headings.length
       ? `Outline:\n${headings.slice(0, 40).join('\n')}\n\n`
       : '');
-  let result = header;
-  let remaining = maxBytes - Buffer.byteLength(header);
+  let result = '';
+  let remaining = maxBytes;
   const pool = matched.length ? matched : sections.slice(0, 3);
-  for (const block of pool) {
-    const chunk = block + '\n\n';
+  for (const chunk of [header, ...pool.map(block => block + '\n\n')]) {
     const bytes = Buffer.byteLength(chunk);
     if (bytes <= remaining) {
       result += chunk;
       remaining -= bytes;
-    } else if (remaining > 600) {
-      result +=
-        chunk.slice(0, Math.floor(remaining * 0.6)) + '\n...[truncated]\n';
-      break;
     } else {
+      const marker = '\n...[truncated]\n';
+      const space = remaining - Buffer.byteLength(marker);
+      if (space >= 0)
+        result +=
+          new TextDecoder().decode(Buffer.from(chunk).subarray(0, space), {
+            stream: true,
+          }) + marker;
       break;
     }
   }

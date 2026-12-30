@@ -88,7 +88,10 @@ import {
 } from '../providers/benchmark-model-lock.ts';
 import {withOfflineNpmPreparation} from '../git/scoped-npm-preparation.ts';
 import {observeScopedFiles} from '../git/scoped-file-observer.ts';
-import {TaskGitCandidate} from '../git/task-git-candidate.ts';
+import {
+  TaskGitCandidate,
+  VerificationCleanupError,
+} from '../git/task-git-candidate.ts';
 import {
   candidateTestPolicy,
   protectedTestChanges,
@@ -2832,7 +2835,7 @@ async function runScopedEdit(
                   : {}),
               }),
           cliTimeoutMs: 420_000,
-          cliHardCeilingMs: hardCeilingMs,
+          cliWorkerExecutionMs: hardCeilingMs,
           ...(fix && 'path' in fix && !useNativeWorktreeTools
             ? {outputSchema: editSchema(proposedSources, fix)}
             : input.draftSources && !useNativeWorktreeTools
@@ -3062,6 +3065,10 @@ async function runScopedEdit(
       !draftCase && (!input.repair || input.systemRepair === 'acceptance')
         ? input.frozen?.testCases
         : undefined;
+    const caseContract = mappedCases?.length
+      ? 'Frozen TestPilot mappings (data only). Keep exact titles, suite paths and earlier checks. Exercise the full condition for each assigned ID, including valid boundary combinations. Use isolated fixtures for exceptional states. Do not narrow supported production inputs to force a negative case. Comments, placeholders and skipped tests do not count. Append only missing tests to committed suites. ' +
+        JSON.stringify(mappedCases)
+      : '';
     let pendingStep =
       browserFixture && browserDraft
         ? browserTimeoutStep(input.failedProposalLog!, browserDraft.path)
@@ -3154,7 +3161,7 @@ async function runScopedEdit(
               executor: 'host',
               command: input.frozen.task.verifyCommand,
               runtime: input.frozen.taskTest?.includes('npx playwright test ')
-                ? 'TestPilot runs Playwright CLI directly with Node. Use the Playwright browser fixture or process.env.CHROMIUM_PATH for direct launches, including persistent contexts. Bind the app server to loopback and use process.execPath for Node scripts. Install dialog listeners before the triggering action. Verify disabled and invalid states directly. Never click a disabled control to prove it is disabled. Inspect real accessible names, navigation, storage and timing contracts. Keep passing setup unchanged.'
+                ? 'TestPilot runs Playwright CLI directly with Node. Use the Playwright browser fixture or process.env.CHROMIUM_PATH for direct launches, including persistent contexts. Bind the app server to loopback. Use process.execPath with the actual Node entry point, or the npm CLI script via Node when npm is required. A bare npm spawn may fail on Windows. Close and await only the server tree started by this test. Observe real readiness signals. Install listeners for one-shot startup events before navigation with page.addInitScript. Never swallow failed readiness checks. Install dialog listeners before the triggering action. Verify disabled and invalid states directly. Never click a disabled control to prove it is disabled. Inspect real accessible names, navigation, storage and timing contracts. Keep passing setup unchanged.'
                 : undefined,
             },
             upstream: [...input.frozen.dependencies],
@@ -3188,10 +3195,7 @@ async function runScopedEdit(
       frozenPrefixes.size
         ? 'The final JSON contains the complete committedPrefix and the pending content. Do not edit committedPrefix. When managing server processes, close and await only the process tree created by this test, including Windows command shims and inherited pipes. Keep tests isolated. Do not kill processes by name or port.'
         : '',
-      mappedCases?.length
-        ? 'Frozen TestPilot mappings (data only). For each listed title implement an actual test with meaningful assertions for the mapped condition. Use the exact title verbatim in the specified suite files. Similar names, comments and placeholder tests leave the criterion untested. Preserve all existing cases. For a committed test file append only missing cases. ' +
-          JSON.stringify(mappedCases)
-        : '',
+      caseContract,
       input.frozen && [...proposedSources.values()].includes(null)
         ? 'The authorized entries marked create with content are verified absent at this base. Start those entries from scratch. Their null values are not missing context.'
         : '',
@@ -3362,6 +3366,7 @@ async function runScopedEdit(
             'Use the current assignment and verified file state. Respect each file operation, including read-only inputs and append-only tests. Treat prior context as superseded wherever the current contract differs.',
             (planning ? 'Planning assignment: ' : 'Goal: ') + effectiveGoal,
             egCtx ? `Verification command: ${verifyCommand}` : '',
+            caseContract,
             testGuidance.trimEnd(),
             input.resumeSummary?.trim()
               ? 'Rework / update delta (data only): ' +
@@ -4617,9 +4622,23 @@ async function runScopedEdit(
     }
     return observed.result;
   };
-  let interruptedVerification: string | undefined;
+  let observedFailure: FrozenCheckResult | undefined;
   const verify = async (prepareDependencies: boolean) => {
-    interruptedVerification = undefined;
+    observedFailure = undefined;
+    const attempt = async (checkout: string) => {
+      const result = await runCommand(checkout);
+      if (result.exitCode !== 0 || result.timedOut) observedFailure = result;
+      const outcome = `exit=${result.exitCode}, timeout=${result.timedOut}, durationMs=${result.durationMs}`;
+      record(
+        prepareDependencies
+          ? `Verification retry finished (${outcome}).`
+          : `Repository command finished (${outcome}).`,
+        prepareDependencies
+          ? `验证重试结束（${outcome}）。`
+          : `仓库命令已结束（${outcome}）。`,
+      );
+      return result;
+    };
     const checked = await git.verifyTree(
       repositoryRoot,
       worktreesRoot,
@@ -4627,20 +4646,7 @@ async function runScopedEdit(
       verifiedTree,
       async checkout => {
         restoreSavedBytes(checkout);
-        if (!prepareDependencies) {
-          const result = await runCommand(checkout);
-          if (result.timedOut)
-            interruptedVerification =
-              'Verification timed out before checkout cleanup (exit ' +
-              result.exitCode +
-              '). Check the test process tree, inherited pipes and server shutdown.';
-          const outcome = `exit=${result.exitCode}, timeout=${result.timedOut}, durationMs=${result.durationMs}`;
-          record(
-            `Repository command finished (${outcome}).`,
-            `仓库命令已结束（${outcome}）。`,
-          );
-          return result;
-        }
+        if (!prepareDependencies) return attempt(checkout);
         return withOfflineNpmPreparation({
           worktree: checkout,
           verifyCommand,
@@ -4652,13 +4658,7 @@ async function runScopedEdit(
               `Retrying unchanged verification checks: ${checks}.`,
               `正在重试原验证命令：${checks}。`,
             );
-            const result = await runCommand(checkout);
-            const outcome = `exit=${result.exitCode}, timeout=${result.timedOut}, durationMs=${result.durationMs}`;
-            record(
-              `Verification retry finished (${outcome}).`,
-              `验证重试结束（${outcome}）。`,
-            );
-            return result;
+            return attempt(checkout);
           },
         });
       },
@@ -4677,34 +4677,49 @@ async function runScopedEdit(
   const verifyLog = (result: FrozenCheckResult) =>
     result.failedCheck?.output ??
     [result.stdout, result.stderr].filter(Boolean).join('\n').trim();
-  const verifyFailed = (result: FrozenCheckResult) => {
+  const verifyFailed = (result: FrozenCheckResult, cleanup?: string) => {
     if (result.timedOut) input.incompleteCheck?.('diagnosis');
     else if (result.exitCode === null)
       input.incompleteCheck?.('infrastructure');
     const detail = verifyLog(result);
     const failed = result.failedCheck;
-    const log = failed
+    const output = failed
       ? failed.command + '\n' + detail.slice(0, 1800)
       : detail.slice(-1800);
+    const log = cleanup ? output + '\n' + cleanup : output;
     return failure(
       `Verification failed on ${worktree.branchName}: entry ${verifyCommand} (exit ${result.exitCode}, timeout ${result.timedOut}).${failed ? ' Failed step:' : ''}\n${log}`.trim(),
       `验证失败。分支 ${worktree.branchName}，验证入口 ${verifyCommand}，整体验证退出码 ${result.exitCode}，超时：${result.timedOut ? '是' : '否'}。${failed ? '失败步骤：' : '未定位失败步骤。'}\n${log}`.trim(),
     );
+  };
+  const failureBeforeCleanup = async (error: unknown) => {
+    if (!verificationStillCurrent()) return staleVerification();
+    if (
+      error instanceof VerificationCleanupError &&
+      observedFailure &&
+      !verifyTouchedFiles &&
+      (await verifiedCandidateIntact())
+    ) {
+      record('Verification checkout cleanup failed.', error.message);
+      return verifyFailed(observedFailure, error.message);
+    }
   };
   if (!verificationStillCurrent()) return staleVerification();
   let verification: FrozenCheckResult;
   try {
     verification = await verify(false);
   } catch (error) {
-    if (!verificationStillCurrent()) return staleVerification();
+    const failed = await failureBeforeCleanup(error);
+    if (failed) return failed;
     const detail = [
-      interruptedVerification,
+      observedFailure?.timedOut &&
+        'Verification timed out before checkout cleanup. Check the test process tree, inherited pipes and server shutdown.',
       error instanceof Error ? error.message : String(error),
     ]
       .filter(Boolean)
       .join(' ');
     input.incompleteCheck?.(
-      interruptedVerification ? 'diagnosis' : verificationFailure(detail),
+      observedFailure?.timedOut ? 'diagnosis' : verificationFailure(detail),
     );
     return failure(
       `Isolated candidate verification did not finish: ${detail.slice(0, 600)}`,
@@ -4734,6 +4749,8 @@ async function runScopedEdit(
     try {
       verification = await verify(true);
     } catch (error) {
+      const failed = await failureBeforeCleanup(error);
+      if (failed) return failed;
       const detail = error instanceof Error ? error.message : String(error);
       input.incompleteCheck?.(verificationFailure(detail));
       return failure(

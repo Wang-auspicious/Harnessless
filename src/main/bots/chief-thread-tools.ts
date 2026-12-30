@@ -145,6 +145,7 @@ import {
   checkDraftReassignment,
   draftCorrection,
   draftInputs,
+  draftWritesOverlap,
   draftRestartDigest,
   draftWriterDigest,
   draftWriterCeiling,
@@ -899,6 +900,13 @@ type RuntimeServices = Omit<ChiefThreadToolContext, 'invocationSource'>;
 const queueRuns = new WeakMap<ForgeStore, Promise<void>>();
 const queueWakeups = new WeakSet<ForgeStore>();
 const nativeBotTurns = new WeakMap<ForgeStore, Map<string, AbortController>>();
+type DraftWriter = {
+  workflowId: string;
+  repoId: string;
+  file: string;
+  done: Promise<boolean>;
+};
+const draftWriters = new WeakMap<ForgeStore, Set<DraftWriter>>();
 function savedLocalBinding(store: ForgeStore, threadId: string) {
   const row = store.db
     .prepare(
@@ -4442,7 +4450,20 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
                   beforeVerification:
                     frozen && typeof active === 'string'
                       ? (tree, content) => {
-                          if (replay && replay.tree !== tree)
+                          if (
+                            replay &&
+                            (replay.tree !== tree ||
+                              (pilotRetry &&
+                                !sql
+                                  .prepare(
+                                    "SELECT 1 FROM orch_coding_budget WHERE dispatch=? AND tree=? AND candidate=? AND failure='diagnosis'",
+                                  )
+                                  .get(
+                                    replay.dispatchId,
+                                    tree,
+                                    sha256Text(content),
+                                  )))
+                          )
                             conflict('原样重放的 Git 树与授权目标不一致。');
                           verificationStarted(sql, active, tree, content);
                         }
@@ -5575,6 +5596,7 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
       } catch (error) {
         if (
           recoveryAttempt >= 3 ||
+          source.testPilotReplay ||
           source.signal?.aborted ||
           source.authorizationCurrent?.() !== true
         )
@@ -5632,23 +5654,95 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
       }
     }
   }
-  function routedOnce(
+  async function routedOnce(
     thread: Thread,
     specs: readonly Subtask[],
     routing?: Routing,
     bindCoding = false,
   ) {
-    return nativeScope(
-      sql,
-      {
-        role: thread.botId,
-        session: thread.sessionId,
-        operation: thread.sourcePostId,
-        thread: thread.id,
-        workspace: store.getRepository(thread.repoId)?.localPath,
-      },
-      () => executeRouted(thread, specs, routing, bindCoding),
+    const run = () =>
+      nativeScope(
+        sql,
+        {
+          role: thread.botId,
+          session: thread.sessionId,
+          operation: thread.sourcePostId,
+          thread: thread.id,
+          workspace: store.getRepository(thread.repoId)?.localPath,
+        },
+        () => executeRouted(thread, specs, routing, bindCoding),
+      );
+    const file = thread.targetFiles.length === 1 && thread.targetFiles[0];
+    const draft =
+      file && specs.some(spec => !spec.readOnly) && currentDraft(thread);
+    if (!file || !draft) return run();
+    const writers = draftWriters.get(store) ?? new Set<DraftWriter>();
+    draftWriters.set(store, writers);
+    // Reserve before waiting so later authors can only depend on earlier publications.
+    const earlier = [...writers].filter(
+      other =>
+        other.workflowId === draft.id &&
+        other.repoId === thread.repoId &&
+        draftWritesOverlap(draft, file, other.file),
     );
+    const previous = lastDraftPublication(thread.id)?.eventId;
+    let release!: (published: boolean) => void;
+    const done = new Promise<boolean>(resolve => {
+      release = resolve;
+    });
+    const current = {workflowId: draft.id, repoId: thread.repoId, file, done};
+    writers.add(current);
+    let published = false;
+    try {
+      if (earlier.length) {
+        const {signal} = source;
+        signal.throwIfAborted();
+        event(thread.id, 'draft-waiting-for-input', {
+          workflowId: draft.id,
+          file,
+          sources: earlier.map(w => w.file),
+        });
+        let abort!: () => void;
+        const cancelled = new Promise<never>((_, reject) => {
+          abort = () => reject(signal.reason);
+          signal.addEventListener('abort', abort, {once: true});
+        });
+        const results = await withWorkerWait('draft-' + thread.id, () =>
+          Promise.race([Promise.all(earlier.map(w => w.done)), cancelled]),
+        ).finally(() => signal.removeEventListener('abort', abort));
+        const active = get(thread.id);
+        const live = currentDraft(active);
+        if (
+          !results.every(Boolean) ||
+          source.authorizationCurrent?.() === false ||
+          active.status !== 'running' ||
+          active.botId !== thread.botId ||
+          active.repoId !== thread.repoId ||
+          active.targetFiles.length !== 1 ||
+          active.targetFiles[0] !== file ||
+          live?.id !== draft.id ||
+          live.userInput?.digest !== draft.userInput?.digest ||
+          live.reviewRounds.at(-1)?.round !==
+            draft.reviewRounds.at(-1)?.round ||
+          live.pendingReview ||
+          live.pendingAnnotationFreeze ||
+          !draftAuthorScope(live, thread.botId, [file])
+        )
+          conflict(
+            'DRAFT_INPUT_NOT_READY: Check the latest author receipts and draft scope. No worker started.',
+          );
+      }
+      const result = await run();
+      const receipt = lastDraftPublication(thread.id);
+      published =
+        receipt?.workflowId === draft.id &&
+        receipt.eventId !== previous &&
+        receipt.files.includes(file);
+      return result;
+    } finally {
+      writers.delete(current);
+      release(published);
+    }
   }
   async function executeRouted(
     thread: Thread,
@@ -12135,6 +12229,7 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
         ? Math.max(0, Date.now() - updatedMs)
         : 0;
       const audit = evaluateWorkerTurnCompleteness({
+        testPilotReplay: source.testPilotReplay,
         threadId: thread.id,
         threadKind: thread.threadKind,
         goal: thread.goal,
@@ -12160,7 +12255,9 @@ function createChiefThreadScope(ctx: ChiefThreadToolContext) {
         canAutoContinue: audit.canAutoContinue,
         autoFollowUpPrompt: audit.autoFollowUpPrompt,
       });
-      return audit;
+      return audit.canAutoContinue && source.testPilotReplay
+        ? {...audit, nextAction: audit.autoFollowUpPrompt}
+        : audit;
     },
     async thread_verify_claim(input: ChiefToolInput<'thread_verify_claim'>) {
       const thread = get(input.threadId, true);

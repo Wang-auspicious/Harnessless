@@ -22,6 +22,7 @@ import {existsSync, readFileSync} from 'node:fs';
 import type {DatabaseSync} from 'node:sqlite';
 import {scopesOverlap} from '../core/glob-scope.ts';
 import type {OrchestrationStore} from '../orchestration/store.ts';
+import type {ChiefToolContext} from './chief-tool-contract.ts';
 import {
   evaluateProjectWip,
   type ActiveWipItem,
@@ -587,6 +588,7 @@ export function inspectThreadWorktreeDiff(input: {
 }
 
 export function evaluateWorkerTurnCompleteness(input: {
+  readonly testPilotReplay?: ChiefToolContext['testPilotReplay'];
   readonly threadId: string;
   readonly threadKind: string;
   readonly goal: string;
@@ -817,14 +819,29 @@ export function evaluateWorkerTurnCompleteness(input: {
   }
 
   const healthy = verdict === 'complete';
+  const replay =
+    input.testPilotReplay?.threadId === input.threadId &&
+    input.threadKind === 'engineering' &&
+    input.status === 'failed' &&
+    diff?.headSha &&
+    diff.headSha === diff.baseCommit &&
+    !diff.changedFiles.length &&
+    !diff.untrackedFiles.length &&
+    !diff.outOfScopeFiles.length &&
+    !diff.frozenFilesTouched.length &&
+    signals.every(s => s.code === 'WORKER_FAILED' || s.code === 'EMPTY_REPLY');
   const canAutoContinue =
-    !healthy &&
-    verdict !== 'failed' &&
-    verdict !== 'thrashing' &&
-    autoNudgeCount < maxAutoNudges;
+    !!replay ||
+    (!healthy &&
+      verdict !== 'failed' &&
+      verdict !== 'thrashing' &&
+      autoNudgeCount < maxAutoNudges);
 
   let autoFollowUpPrompt: string | null = null;
-  if (!healthy && verdict !== 'failed') {
+  if (replay) {
+    autoFollowUpPrompt =
+      'Use thread_resume on this thread to revalidate the saved candidate without changing the tests. The failed attempt remains unresolved. Inspect the new verification evidence before any repair.';
+  } else if (!healthy && verdict !== 'failed') {
     const bulletLines = signals.map(
       (s, i) => `${i + 1}. [${s.code}] ${s.evidence}`,
     );

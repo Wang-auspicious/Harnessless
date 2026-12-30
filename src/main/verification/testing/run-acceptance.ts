@@ -3592,6 +3592,33 @@ export class RunAcceptance {
     const requests = this.recoveryRequests(sessionId).filter(
       r => r.threadId && stopped.has(r.dispatchId),
     );
+    const targets =
+      question.match(/\b(?:chief-|reqwf-|task_|dsp_)[\w-]+/gu) ?? [];
+    if (
+      targets.length &&
+      !requests.some(r =>
+        targets.every(t =>
+          [r.threadId, r.workflowId, r.taskId, r.dispatchId].includes(t),
+        ),
+      )
+    )
+      return;
+    const [request] = requests;
+    if (
+      requests.length === 1 &&
+      request?.limit === 'MANUAL_DIAGNOSIS' &&
+      !/\b(?:task\s*)?\d+\.\d+(?:\.\d+)*\b/iu.test(question) &&
+      /hard ceiling exceeded/i.test(request.failure) &&
+      /hard ceiling|硬(?:时限|超时)/iu.test(question) &&
+      /(?:原(?:绑定)?|同一)线程|same thread/iu.test(question) &&
+      /(?:再试|重试|追加|恢复|续派).{0,8}(?:一次|1 次)|(?:one more|retry once)/iu.test(
+        question,
+      ) &&
+      !/扩大|增加(?:权限|预算|费用)|更换|更改|切换|解冻|提高|绕过|new (?:budget|scope)|increase|switch|bypass/iu.test(
+        question,
+      )
+    )
+      return request;
     return requests.find(
       r =>
         (requests.length === 1 && question.includes(r.limit)) ||

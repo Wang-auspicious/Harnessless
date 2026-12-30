@@ -152,6 +152,34 @@ test('Worker Supervision catches slacking, zero-diff claims, scope drift, thrash
     assert.equal(cappedAudit.canAutoContinue, false);
     assert.ok(cappedAudit.escalationSummary?.includes('autoNudges=2/2'));
 
+    const failed = {
+      threadId: 'th-replay',
+      threadKind: 'engineering',
+      goal: 'Verify the browser suite',
+      replyText: 'Verification failed',
+      expectCodeChanges: true,
+      diff: cleanDiff,
+      status: 'failed',
+    };
+    const testPilotReplay = {
+      threadId: failed.threadId,
+      workerId: 'wk-1',
+      blocked: 'dsp_1',
+      tree: 'a'.repeat(40),
+    };
+    const replay = evaluateWorkerTurnCompleteness({...failed, testPilotReplay});
+    assert.equal(replay.verdict, 'failed');
+    assert.equal(replay.healthy, false);
+    assert.equal(replay.canAutoContinue, true);
+    assert.equal(evaluateWorkerTurnCompleteness(failed).canAutoContinue, false);
+    assert.equal(
+      evaluateWorkerTurnCompleteness({
+        ...failed,
+        testPilotReplay: {...testPilotReplay, threadId: 'other'},
+      }).canAutoContinue,
+      false,
+    );
+
     // 3. Scope drift + TODO stub in real git diff + frozen test tamper detection.
     writeFileSync(
       join(repoDir, 'src', 'app.mjs'),
@@ -180,6 +208,14 @@ test('Worker Supervision catches slacking, zero-diff claims, scope drift, thrash
     });
     assert.equal(stubAndDriftAudit.verdict, 'slacking');
     assert.ok(stubAndDriftAudit.signals.some(s => s.code === 'SCOPE_DRIFT'));
+    assert.equal(
+      evaluateWorkerTurnCompleteness({
+        ...failed,
+        testPilotReplay,
+        diff: driftDiff,
+      }).canAutoContinue,
+      false,
+    );
     assert.ok(
       stubAndDriftAudit.signals.some(s => s.code === 'SLACKING_PLACEHOLDER'),
     );
